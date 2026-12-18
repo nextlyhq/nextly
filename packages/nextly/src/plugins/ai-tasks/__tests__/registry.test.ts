@@ -160,6 +160,15 @@ describe("the AI tasks a start records", () => {
   });
 });
 
+describe("an AI task's name", () => {
+  it("of 100 characters is registered whole, counted as the database counts them", () => {
+    for (const name of ["a".repeat(100), "😀".repeat(100)]) {
+      const [found] = collectAITasks([plugin("@test/seo", [task({ name })])]);
+      expect(found?.name).toBe(name);
+    }
+  });
+});
+
 describe("a start refuses", () => {
   it("one owner's two tasks of the same name, naming both", () => {
     expect(
@@ -182,6 +191,28 @@ describe("a start refuses", () => {
         collectAITasks([plugin("@test/seo", [task({ name: name as never })])])
       )
     ).toMatchObject({ reason: "ai-task-no-name", plugin: "@test/seo" });
+  });
+
+  it("a task whose name is past 100 characters, naming it, its owner and the limit", () => {
+    const name = "a".repeat(101);
+    expect(
+      refusalOf(() => collectAITasks([plugin("@test/seo", [task({ name })])]))
+    ).toMatchObject({
+      reason: "ai-task-name-too-long",
+      plugin: "@test/seo",
+      task: name,
+      limit: 100,
+    });
+  });
+
+  it("a name of 101 characters counted as the database counts them, not as JavaScript's length", () => {
+    expect(
+      refusalOf(() =>
+        collectAITasks([
+          plugin("@test/seo", [task({ name: "😀".repeat(101) })]),
+        ])
+      )
+    ).toMatchObject({ reason: "ai-task-name-too-long", limit: 100 });
   });
 
   it("a task with no input shape, naming it and its owner", () => {

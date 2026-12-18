@@ -18,6 +18,7 @@ import type {
 } from "../types";
 
 import { altTextTask, noTracer, requestFor } from "./fixtures";
+import { NOTHING_RECORDED } from "../steps/usage";
 
 const TASK = altTextTask({ version: 3 });
 
@@ -60,6 +61,7 @@ function recording(overrides: Partial<PipelineSteps> = {}): {
       Promise.resolve({ content: { input: RUN.request.input }, leftOut: [] }),
     cacheLook: () => Promise.resolve(undefined),
     request: () => ({ instructions: "i", data: "d" }),
+    spend: (_run, request) => Promise.resolve(request),
     call: () =>
       Promise.resolve({
         answer: { alt: "A red bicycle." },
@@ -77,7 +79,7 @@ function recording(overrides: Partial<PipelineSteps> = {}): {
     result: (_run, handed) => Promise.resolve(handed.answer),
     usage: record => {
       records.push(record);
-      return Promise.resolve();
+      return Promise.resolve(NOTHING_RECORDED);
     },
   };
   const merged = { ...base, ...overrides };
@@ -102,6 +104,7 @@ describe("the order a run takes its steps in", () => {
       "data",
       "cacheLook",
       "request",
+      "spend",
       "call",
       "check",
       "cacheKeep",
@@ -165,4 +168,55 @@ describe("the order a run takes its steps in", () => {
       ]);
     }
   );
+
+  it("refused by the budget's second check, once its request is built, sends nothing and records the refusal", async () => {
+    const refusal = new NextlyError({
+      code: "AI_BUDGET_USED_UP",
+      publicMessage: "refused",
+    });
+    const { steps, taken, records } = recording({
+      spend: () => Promise.reject(refusal),
+    });
+    await expect(runPipeline(RUN, steps, noTracer)).rejects.toBe(refusal);
+
+    expect(taken).toEqual([
+      "permissions",
+      "budget",
+      "instructions",
+      "data",
+      "cacheLook",
+      "request",
+      "spend",
+      "usage",
+    ]);
+    expect(records).toMatchObject([
+      { result: "refused", code: "AI_BUDGET_USED_UP" },
+    ]);
+  });
+
+  it("sends the request the budget's second check answers, its output capped", async () => {
+    const sent: unknown[] = [];
+    const { steps } = recording({
+      spend: (_run, request) =>
+        Promise.resolve({ ...request, maxOutputTokens: 1_000 }),
+      call: (_run, request) => {
+        sent.push(request);
+        return Promise.resolve({
+          answer: { alt: "A red bicycle." },
+          usage: {
+            model: "m1",
+            tokensIn: 11,
+            tokensOut: 7,
+            estimatedCostMicroUsd: null,
+          },
+          answeredBy: { provider: "box", model: "m1", tested: "untested" },
+        });
+      },
+    });
+    await runPipeline(RUN, steps, noTracer);
+
+    expect(sent).toEqual([
+      { instructions: "i", data: "d", maxOutputTokens: 1_000 },
+    ]);
+  });
 });
