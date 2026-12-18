@@ -39,6 +39,7 @@ import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { runDetachedFromRequest } from "../../../auth/caller-scope";
 import { runAsPrincipal } from "../../../auth/principal-scope";
 import type { RequestActor } from "../../../auth/request-actor";
+import { getService } from "../../../di";
 import { container } from "../../../di/container";
 import { getNextlyLogger } from "../../../observability/logger";
 import { loadNextModule, requireNextApi } from "../../../runtime/next-api";
@@ -56,7 +57,6 @@ import {
   readDocumentIn,
   type TranslatedDocument,
 } from "../pipeline/document-access";
-import { registeredEntity } from "../pipeline/source-review";
 import {
   TRANSLATION_OUT_OF_DATE_NOTICE,
   TRANSLATION_OUT_OF_DATE_OCCURRENCE,
@@ -476,7 +476,7 @@ async function languagesServed(
   document: SourceDocument,
   locales: readonly string[]
 ): Promise<string[]> {
-  const entity = await registeredEntity(translatedDocument(document));
+  const entity = await entityForRead(document);
   if (entity === null) return [];
   const now = new Date();
   const visibility = decidedOnce(releaseVisibilityFor(adapter));
@@ -498,6 +498,20 @@ async function languagesServed(
     if (live) served.push(locale);
   }
   return served;
+}
+
+/**
+ * The document's collection or Single, as registered, for a read that decides no write: a
+ * collection from the registry's row cache (`getCollectionBySlugForRead`), which spares a query
+ * per settlement. The Single registry has no cached read of one Single by slug, so a Single is
+ * read as stored.
+ */
+function entityForRead(document: SourceDocument) {
+  return document.scopeKind === "collection"
+    ? getService("collectionRegistryService").getCollectionBySlugForRead(
+        document.scopeSlug
+      )
+    : getService("singleRegistryService").getSingleBySlug(document.scopeSlug);
 }
 
 /** The codes of the languages the site has now. */

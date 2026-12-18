@@ -1,7 +1,8 @@
 /**
  * A change tells its translators exactly when readers are served it, on every dialect, as the read
- * path itself decides: a draft a due release reveals is served, and neither a published document
- * a due release withdraws nor a language the site has removed is. A release that comes due tells
+ * path itself decides, for a collection's document and a Single alike: a draft a due release
+ * reveals is served, and neither a published document a due release withdraws nor a language the
+ * site has removed is. A release that comes due tells
  * nobody by itself: its translators hear of a change at the next save that changes or publishes
  * that change's language, or once the release's run publishes it.
  * Where that question cannot be answered, the change still commits as written, nobody is told,
@@ -17,7 +18,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { grantTo } from "../../../../__tests__/fixtures/permission-holders";
 import { perLanguageStorageSuite } from "../../../../__tests__/storage-layout";
-import { defineCollection, text } from "../../../../config";
+import { defineCollection, defineSingle, text } from "../../../../config";
 import { container } from "../../../../di/container";
 import { getNextlyLogger } from "../../../../observability/logger";
 import { systemRunTargetFor } from "../../../audit/system-run";
@@ -28,8 +29,10 @@ import {
   type TestNextly,
 } from "../../../../plugins/test-nextly";
 import type { CollectionsHandler } from "../../../../services/collections-handler";
+import type { SingleEntryService } from "../../../../services/singles/single-entry-service";
 import type { CollectionRegistryService } from "../../../collections/services/collection-registry-service";
 import type { LanguageRegistry } from "../../language-registry";
+import type { SingleRegistryService } from "../../../singles/services/single-registry-service";
 import type { NoticesService } from "../../../notices/notices-service";
 import { seedPlainAuthor } from "../../../releases/__tests__/helpers/live-author";
 import {
@@ -85,6 +88,10 @@ const KIND = "i18n.translation-out-of-date";
 const EDITS: ReadonlyArray<[string, string]> = [
   ["read", "posts"],
   ["update", "posts"],
+  ["read", "notice"],
+  ["update", "notice"],
+  ["read", "bulletin"],
+  ["update", "bulletin"],
 ];
 
 async function boot(dialect: TestDialect): Promise<TestNextly> {
@@ -111,6 +118,38 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
           unpublish: () => true,
         },
         fields: [text({ name: "title" }), text({ name: "body" })],
+      }),
+    ],
+    singles: [
+      // A Single with Draft/Published, published as one document as the posts are: no language
+      // keeps a status of its own, so a due release decides for every language at once.
+      defineSingle({
+        slug: "notice",
+        status: true,
+        access: {
+          read: () => true,
+          update: () => true,
+          publish: () => true,
+          unpublish: () => true,
+        },
+        fields: [text({ name: "title" }), text({ name: "body" })],
+      }),
+      // A localized Single, where each language keeps a status of its own: a due release
+      // reveals the document, and a language still in draft stays unserved.
+      defineSingle({
+        slug: "bulletin",
+        localized: true,
+        status: true,
+        access: {
+          read: () => true,
+          update: () => true,
+          publish: () => true,
+          unpublish: () => true,
+        },
+        fields: [
+          text({ name: "title", localized: true }),
+          text({ name: "body", localized: true }),
+        ],
       }),
     ],
   });
@@ -142,6 +181,40 @@ async function save(
   if (!result.success) {
     throw new Error(`save refused: ${result.statusCode} ${result.message}`);
   }
+}
+
+/** A save of a Single's `data` in `locale` by `userId`, the notice's unless `slug` says. */
+async function saveNotice(
+  locale: string,
+  data: Record<string, unknown>,
+  userId: string,
+  slug = "notice"
+): Promise<void> {
+  const result = await container
+    .get<SingleEntryService>("singleEntryService")
+    .update(
+      slug,
+      { ...data, _overwrite: true },
+      { overrideAccess: true, locale, user: { id: userId } }
+    );
+  if (!result.success) {
+    throw new Error(`save refused: ${result.statusCode} ${result.message}`);
+  }
+}
+
+/** A Single's table, the notice's unless `slug` says, and its one row's id. */
+async function noticeRow(
+  slug = "notice"
+): Promise<{ table: string; id: string }> {
+  const record = await container
+    .get<SingleRegistryService>("singleRegistryService")
+    .getSingleBySlug(slug);
+  if (record === null) throw new Error(`no ${slug} Single`);
+  const rows = await app().adapter.select<{ id: string }>(record.tableName, {
+    columns: ["id"],
+  });
+  expect(rows).toHaveLength(1);
+  return { table: record.tableName, id: rows[0].id };
 }
 
 /** A document of `collection` written in English, in `status`. */
@@ -178,17 +251,21 @@ async function onlyItemOf(userId: string) {
  */
 async function dueRelease(
   entryId: string,
-  action: "publish" | "unpublish"
+  action: "publish" | "unpublish",
+  scope: { kind: "collection" | "single"; slug: string } = {
+    kind: "collection",
+    slug: "posts",
+  }
 ): Promise<void> {
   const t = app();
   const author = await seedPlainAuthor(t);
-  await grantTo(t, author, "update", ["posts"]);
-  await grantTo(t, author, action, ["posts"]);
+  await grantTo(t, author, "update", [scope.slug]);
+  await grantTo(t, author, action, [scope.slug]);
   const release = await t.nextly.releases.create({ title: "Go live" });
   await t.nextly.releases.addMember({
     releaseId: release.id,
-    scopeKind: "collection",
-    scopeSlug: "posts",
+    scopeKind: scope.kind,
+    scopeSlug: scope.slug,
     entryId,
     locale: null,
     action,
@@ -217,12 +294,13 @@ async function tableOf(slug: string): Promise<string> {
 }
 
 /**
- * The post's main row status as stored: what a due release decides over, unwritten until its run,
- * so a case reads the release's decision and not a status already written.
+ * A document's main row status as stored, a post's unless `table` says: what a due release
+ * decides over, unwritten until its run, so a case reads the release's decision and not a status
+ * already written.
  */
-async function storedStatusOf(id: string): Promise<unknown> {
+async function storedStatusOf(id: string, table?: string): Promise<unknown> {
   const rows = await app().adapter.select<{ status: unknown }>(
-    await tableOf("posts"),
+    table ?? (await tableOf("posts")),
     {
       columns: ["status"],
       where: { and: [{ column: "id", op: "=", value: id }] },
@@ -313,6 +391,91 @@ describe.each(getConfiguredTestDialects())(
 
       // Read as she left it: the change is one no reader is served.
       expect(await storedStatusOf(id)).toBe("published");
+      expect((await onlyItemOf("tara")).readAt).not.toBeNull();
+    });
+
+    it("tells of a draft Single once a due release reveals it to readers", async () => {
+      await boot(dialect);
+      await person(app(), "tara", EDITS);
+      await person(app(), "pat", EDITS);
+      await saveNotice("en", { title: "Notice", body: "We open." }, "pat");
+      await saveNotice("ur", { body: "Hum" }, "tara");
+      await saveNotice("en", { body: "We open at nine." }, "pat");
+      // A draft nothing reveals is served to nobody.
+      expect(await itemsOf("tara")).toEqual([]);
+
+      const notice = await noticeRow();
+      await dueRelease(notice.id, "publish", {
+        kind: "single",
+        slug: "notice",
+      });
+      await saveNotice("en", { body: "We open at ten." }, "pat");
+
+      expect(await storedStatusOf(notice.id, notice.table)).toBe("draft");
+      expect((await onlyItemOf("tara")).readAt).toBeNull();
+    });
+
+    it("tells nobody of a draft language a due release reveals the Single of, until it is published", async () => {
+      await boot(dialect);
+      await person(app(), "tara", EDITS);
+      await person(app(), "pat", EDITS);
+      const saveBulletin = (
+        locale: string,
+        data: Record<string, unknown>,
+        by: string
+      ) => saveNotice(locale, data, by, "bulletin");
+      await saveBulletin("en", { title: "Bulletin", body: "We open." }, "pat");
+      await saveBulletin("ur", { body: "Hum" }, "tara");
+      await saveBulletin("en", { body: "We open at nine." }, "pat");
+
+      // The release reveals the document, but English keeps its own status, still a draft: readers
+      // are not served it, so its change tells nobody.
+      const bulletin = await noticeRow("bulletin");
+      await dueRelease(bulletin.id, "publish", {
+        kind: "single",
+        slug: "bulletin",
+      });
+      await saveBulletin("en", { body: "We open at ten." }, "pat");
+      await settledForTests();
+      expect(await itemsOf("tara")).toEqual([]);
+
+      // The release's run publishes every language: English is served, and its translator hears.
+      await applyDueReleases({
+        repository: new ReleasesRepository(app().adapter),
+        mutations: createReleaseMutations({
+          contentApi: app().nextly,
+          lockServer: lockServerOf(app()),
+        }),
+        runAs: {
+          findUser: async userId => ({ id: userId, isActive: true }),
+          listRoleSlugs: async () => [],
+        },
+        runTarget: systemRunTargetFor(app().adapter),
+      });
+      await settledForTests();
+      expect((await onlyItemOf("tara")).readAt).toBeNull();
+    });
+
+    it("tells nobody of a published Single a due release withdraws from readers", async () => {
+      await boot(dialect);
+      await person(app(), "tara", EDITS);
+      await person(app(), "pat", EDITS);
+      await saveNotice("en", { title: "Notice", body: "We open." }, "pat");
+      await saveNotice("*", { status: "published" }, "pat");
+      await saveNotice("ur", { body: "Hum" }, "tara");
+      await saveNotice("en", { body: "We open at nine." }, "pat");
+      const told = await onlyItemOf("tara");
+      await notices().markRead({ userId: "tara", ids: [told.id] });
+
+      const notice = await noticeRow();
+      await dueRelease(notice.id, "unpublish", {
+        kind: "single",
+        slug: "notice",
+      });
+      await saveNotice("en", { body: "We open at ten." }, "pat");
+
+      // Read as she left it: the change is one no reader is served.
+      expect(await storedStatusOf(notice.id, notice.table)).toBe("published");
       expect((await onlyItemOf("tara")).readAt).not.toBeNull();
     });
 
