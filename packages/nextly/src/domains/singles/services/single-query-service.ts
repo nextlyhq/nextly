@@ -3189,7 +3189,9 @@ export class SingleQueryService extends BaseService {
     }
     // A creation that joins a caller's transaction can be refused by that
     // transaction alone, one opened to read only, which says nothing about
-    // the login: only a refusal met in a transaction of its own is kept.
+    // the login. That refusal is the caller's to handle, as any failure of
+    // work joining its transaction: on MySQL, with no savepoint for the
+    // joined part, the transaction can no longer commit.
     const joinsCallersTransaction = pooled.inTransaction();
     this.logger.info("Auto-creating Single document", { slug });
     try {
@@ -3200,11 +3202,8 @@ export class SingleQueryService extends BaseService {
     } catch (error) {
       // A login that may only read refuses the creation: the read still
       // answers, with the defaults built and not stored, and says so once.
-      if (!refusedWrite(error)) throw error;
-      if (
-        !joinsCallersTransaction &&
-        rememberRefusedCreation(pooled, singleMeta.tableName)
-      ) {
+      if (joinsCallersTransaction || !refusedWrite(error)) throw error;
+      if (rememberRefusedCreation(pooled, singleMeta.tableName)) {
         this.logger.warn(
           `Could not store the default document of the Single "${slug}": the database login may not write. Its defaults are answered and nothing is stored until someone saves it, or a login that may write reads it.`,
           { slug }

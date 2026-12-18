@@ -42,6 +42,7 @@ import { resetDispatcherForTests } from "../../../route-handler/auth-handler";
 import { createDynamicHandlers } from "../../../routeHandler";
 import { _resetEnvCache } from "../../../shared/lib/env";
 import { runReadsInTransaction } from "../../../shared/lib/read-transaction-scope";
+import { refusedWrite } from "../../../shared/lib/write-refusal";
 import { sanitizeConfig } from "../../../shared/types/config";
 import { SingleQueryService } from "../services/single-query-service";
 
@@ -97,6 +98,19 @@ describe.each(DIALECTS)(
           `SELECT COUNT(*) AS n FROM ${TABLE}`
         );
         return Number(rows[0]?.n);
+      } finally {
+        await owner.disconnect().catch(() => undefined);
+      }
+    }
+
+    /** The id of the Single's one stored document, read as the owner. */
+    async function storedId(): Promise<unknown> {
+      const owner = await adapterOn(url);
+      try {
+        const rows = await owner.executeQuery<{ id: unknown }>(
+          `SELECT id FROM ${TABLE}`
+        );
+        return rows[0]?.id;
       } finally {
         await owner.disconnect().catch(() => undefined);
       }
@@ -230,11 +244,15 @@ describe.each(DIALECTS)(
       };
 
       expect(answered.title).toBe("Welcome");
-      expect(again.id).toBe(answered.id);
       expect(await storedDocuments()).toBe(1);
+      // Both reads answer the stored row's own id, not merely the same value.
+      const stored = await storedId();
+      expect(typeof stored).toBe("string");
+      expect(answered.id).toBe(stored);
+      expect(again.id).toBe(stored);
     }, 180_000);
 
-    it("still stores the document later when a read inside a read-only transaction could not", async () => {
+    it("leaves a refusal inside a read-only transaction to it, and stores the document on a later read", async () => {
       const { nextly, handlers } = await productionStart(url);
       const adapter = getAdapterFromDI();
       if (adapter === undefined) throw new Error("no adapter registered");
@@ -257,17 +275,15 @@ describe.each(DIALECTS)(
           ),
         { readOnly: true }
       );
-      if (dialect === "postgresql") {
-        // The refused creation rolls back to its savepoint, and the read
-        // answers the defaults.
-        expect(((await inside) as { title?: unknown } | null)?.title).toBe(
-          "Welcome"
-        );
-      } else {
-        // MySQL has no savepoint for a part joining a transaction, so any
-        // failure inside it fails the whole transaction.
-        await expect(inside).rejects.toThrow(/READ ONLY transaction/);
-      }
+      // The refusal is the caller's transaction's to handle, as any failure
+      // of work joining it: the read does not answer defaults over it, which
+      // on MySQL, with no savepoint for the joined part, would hide that the
+      // transaction can no longer commit.
+      const refused = await inside.then(
+        () => undefined,
+        (error: unknown) => error
+      );
+      expect(refusedWrite(refused), String(refused)).toBe(true);
       expect(await storedDocuments()).toBe(0);
 
       // Outside it, the next read stores the document as on any login that
