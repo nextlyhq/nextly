@@ -1099,6 +1099,33 @@ describe.each(getConfiguredTestDialects())(
       expect(down ?? "").toContain(index);
     });
 
+    it("takes a removed plugin's index with its field on a later save, once an earlier save adopted the handed table", async () => {
+      const { t, table, index, save, fields } =
+        await handedWithRemovedPluginsIndex("fco_later");
+      // The first save changes nothing the index stands on, and adopts the table without it.
+      expect(
+        await save([...fields, { name: "extra", type: "text" } as Field], {})
+      ).toBeUndefined();
+      expect(await indexesOf(t, table)).toContain(index);
+      clearRegistryRowCache();
+      const after = (
+        (
+          await t
+            .getService("collectionRegistryService")
+            .getCollectionBySlug("fco_later")
+        )?.fields ?? []
+      ).map(field => ({ ...field }) as Field);
+
+      const saved = await save(
+        after.filter(field => field.name !== "code"),
+        dropping("code")
+      );
+
+      expect(saved, String(saved)).toBeUndefined();
+      expect(await columnsOf(t, table)).not.toContain("code");
+      expect(await indexesOf(t, table)).not.toContain(index);
+    });
+
     it("keeps a removed plugin's index on a field the save renames, once its collection is handed to the Builder", async () => {
       const { t, table, index, save, fields } =
         await handedWithRemovedPluginsIndex("fco_renamed");

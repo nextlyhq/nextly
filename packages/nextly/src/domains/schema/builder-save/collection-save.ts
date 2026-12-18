@@ -2655,9 +2655,9 @@ async function writeFiles(
     offset += 1;
   }
   const moves = await movesOf(deps, save, plan.table);
-  // An adopted table's history holds no other owner's index, so one that goes with a column the
-  // change removes is dropped first, before that column.
-  const going = await goingIndexDrops(deps, save, plan.table, adopt);
+  // The history holds no other owner's index on a table adopted from the database, so one that
+  // goes with a column the change removes is dropped first, before that column.
+  const going = await goingIndexDrops(deps, save, plan.table);
   const change = await generateFor(deps, {
     ...held,
     manifest: plan.next,
@@ -3710,20 +3710,19 @@ async function moveSentencesOf(
 
 /**
  * The statements that drop, first, each index a plugin no longer in the configuration added to
- * the collection's table that stands only on columns the save removes, where the save adopts its
- * table. Such an index goes with them (`removed-elements.ts`), and an adopted table's history does
- * not hold it, so no generated statement drops it: SQLite refuses to drop a column an index is on.
+ * the collection's table that stands only on columns the save removes, and that the migration
+ * history does not record. Such an index goes with them (`removed-elements.ts`); a table adopted
+ * from the database, at this save or an earlier one, was recorded without it, so no generated
+ * statement drops it, and SQLite refuses to drop a column an index is on. With their way back.
  */
 async function goingIndexDrops(
   deps: CollectionSaveDeps,
   save: CollectionSave,
-  table: string,
-  /** The adoption file the save wrote, where it adopts its table; none otherwise. */
-  adopt: string | undefined
+  table: string
 ): Promise<{ up: string[]; down: string[] }> {
   const none = { up: [], down: [] };
   const removed = columnsTheSaveRemoves(save);
-  if (adopt === undefined || removed.size === 0) return none;
+  if (removed.size === 0) return none;
   const dialect = deps.adapter.getCapabilities().dialect;
   const configured = getActiveConfiguredPlugins();
   const recorded = await readingOthersElements(`The save of ${table}`, () =>
@@ -3738,6 +3737,12 @@ async function goingIndexDrops(
         : []
     )
   );
+  // What the history records is dropped by the generated statements already.
+  const latest = await loadLatestSnapshot(join(deps.migrationsDir, "meta"));
+  for (const index of latest?.data.snapshot.tables.find(t => t.name === table)
+    ?.indexes ?? []) {
+    departed.delete(index.name.toLowerCase());
+  }
   if (departed.size === 0) return none;
   const live = (
     await introspectLiveSnapshot(deps.adapter.getDrizzle(), dialect, [table])
