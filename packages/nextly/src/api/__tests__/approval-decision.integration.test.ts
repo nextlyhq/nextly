@@ -606,6 +606,10 @@ for (const dialect of getConfiguredTestDialects()) {
         const decided = await decide(id, "ed", { approve });
         expect(decided.status, String(approve)).toBe(404);
       }
+      // Whose request it is comes before what an approval needs: with AI
+      // access Off, another person is still told only that it isn't found.
+      await storeLevel("off");
+      expect((await decide(id, "ed", { approve: true })).status).toBe(404);
       expect(
         (await read("0b6f3c1e-0000-4000-8000-000000000000", "ada")).status
       ).toBe(404);
