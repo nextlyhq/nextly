@@ -1,7 +1,8 @@
 import type { Tracer } from "@opentelemetry/api";
 import type { AIProviderRunRequest } from "nextly/ai-contract";
 
-import { pipelinePendingRunner } from "../provider";
+import { meteredEmbed } from "../ledger/embedding";
+import { embedAnswered, pipelinePendingRunner } from "../provider";
 import type { AIRunner, AIRuntime } from "../runtime";
 
 import { CALL_LIMITS, callModel, type CallLimits } from "./call";
@@ -12,7 +13,7 @@ import { buildRequest } from "./request";
 import { runPipeline } from "./run";
 import type { PipelineSite } from "./site";
 import { siteTracer } from "./spans";
-import { checkBudget } from "./steps/budget";
+import { checkBudget, checkRequestBudget } from "./steps/budget";
 import { keepInCache, lookInCache } from "./steps/cache";
 import type { StepDeps } from "./steps/deps";
 import { siteInstructions } from "./steps/instructions";
@@ -62,6 +63,7 @@ export function pipelineSteps(
     data: run => gatherData(run, sources.site),
     cacheLook: (run, prepared) => lookInCache(run, prepared, deps),
     request: (run, prepared) => buildRequest(run.task, prepared),
+    spend: (run, request) => checkRequestBudget(run, request, deps),
     call: (run, request, span) =>
       callModel(runtime, run, request, limits, tracer, span),
     check: checkWithCore,
@@ -91,8 +93,9 @@ function taskOf(request: AIProviderRunRequest): PipelineTask {
 /**
  * The runner every task's run goes through: the pipeline, with the task core
  * described and its role's model. Streaming a task's text isn't run through
- * it yet and stays refused; embedding runs no task, so it goes straight to
- * the embedding role's model as before.
+ * it yet and stays refused; embedding runs no task, so it goes to the
+ * embedding role's model, held to the budgets and recorded in the ledger on
+ * the way.
  */
 export function pipelineRunner(
   runtime: AIRuntime,
@@ -111,6 +114,10 @@ export function pipelineRunner(
       );
     },
     stream: request => pending.stream(request),
-    embed: request => pending.embed(request),
+    // Held to the budgets and recorded in the ledger as a run is.
+    embed: request =>
+      meteredEmbed(runtime, request, (next, role) =>
+        embedAnswered(runtime, next, role)
+      ),
   };
 }

@@ -64,6 +64,7 @@ Each start reads the tasks of the plugins that start. A start is refused, naming
 
 - a task has no `name`, or an empty one;
 - your plugin declares two tasks with the same `name`;
+- a task's `name` is longer than 100 characters (counted as characters, not bytes), the most the AI usage ledger keeps for a task's name: a longer one is refused, never shortened;
 - a task has no `input` shape;
 - a task has no `output` shape;
 - a task's `role` is missing or isn't one of the five;

@@ -621,6 +621,17 @@ describe.each(getConfiguredTestDialects())("provider keys on %s", dialect => {
         "PUT /never-send": {
           fields: [{ collection: "posts", field: "notes" }],
         },
+        "PUT /budgets": { site: 50, perPerson: null, tasks: [] },
+        "PUT /prices": {
+          overrides: [
+            {
+              provider: "stub",
+              model: "small",
+              inUsdPerMillion: 0,
+              outUsdPerMillion: 0,
+            },
+          ],
+        },
       };
       const answers: string[] = [];
       const routes = definition.contributes?.routes ?? [];
