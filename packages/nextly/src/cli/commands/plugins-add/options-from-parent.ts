@@ -27,7 +27,7 @@ export function optionsDocument(options: readonly string[]): string {
  */
 export async function optionsFromParent(
   input: NodeJS.ReadableStream = process.stdin,
-  env: NodeJS.ProcessEnv = process.env
+  env: Record<string, string | undefined> = process.env
 ): Promise<string[] | undefined> {
   if (env[OPTIONS_ON_STDIN] !== "1") return undefined;
   delete env[OPTIONS_ON_STDIN];

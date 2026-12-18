@@ -17,7 +17,7 @@ const input = (text: string) => Readable.from([text]);
 
 describe("the options a parent run passes on standard input", () => {
   it("are read where the run was told they come there, and the marker is taken away", async () => {
-    const env: NodeJS.ProcessEnv = { [OPTIONS_ON_STDIN]: "1" };
+    const env: Record<string, string | undefined> = { [OPTIONS_ON_STDIN]: "1" };
     expect(
       await optionsFromParent(
         input(
