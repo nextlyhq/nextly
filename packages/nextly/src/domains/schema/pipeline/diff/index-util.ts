@@ -1,3 +1,4 @@
+import { defaultLocalizedForType } from "../../../i18n/classify-fields";
 import {
   fieldProducesColumn,
   toSnakeCase,
@@ -97,24 +98,41 @@ const SYSTEM_INDEX_NAMES: ReadonlySet<string> = new Set([
 /**
  * Why an index cannot name a field kept per language, and what to do.
  *
- * A field that says `localized: true` is per language by its own word, so the
- * fix is to take the word back. Every other such field is text-like and per
- * language by default, on every site and in a collection that is not
+ * The fix is the same for every field: `localized: false`, which keeps its
+ * column on the entity's table. For a field that says `localized: true` that
+ * means changing the flag, not removing it, since a text-like field left
+ * unmarked is per language again by default. An unmarked field is text-like
+ * and per language by default, on every site and in a collection that is not
  * translated too, which surprises an author who translates nothing: the
- * message says so, and names `localized: false` for a key that is never
- * translated. That keeps the column on the entity's table, where only a field
- * of bounded width can be part of an index, so the unbounded text types are
- * named as ones no index can use.
+ * message says so. Only a field of bounded width can be part of an index on
+ * the entity's table, so for a text-like field the unbounded types are named
+ * as ones no index can use even there.
  */
-function perLanguageIndexRefusal(
-  fieldName: string,
-  saysLocalized: boolean
-): string {
-  const where = `so its column is in the companion "_locales" table, not this one.`;
-  if (saysLocalized) {
-    return `Index names "${fieldName}", which says localized: true, ${where} An index can name only a field whose column is on this table: remove localized: true from "${fieldName}" if its value is the same in every language.`;
+function perLanguageIndexRefusal(field: {
+  name: string;
+  type?: unknown;
+  localized?: unknown;
+}): string {
+  const name = field.name;
+  const textLike =
+    typeof field.type === "string" && defaultLocalizedForType(field.type);
+  const parts =
+    field.localized === true
+      ? [
+          `Index names "${name}", which says localized: true, so its column is in the companion "_locales" table, not this one.`,
+          `If "${name}" is a key that is never translated, change localized: true to localized: false on "${name}": its column then stays on this table.`,
+        ]
+      : [
+          `Index names "${name}", a field kept per language, so its column is in the companion "_locales" table, not this one.`,
+          "Every site keeps its text fields (text, textarea, rich text, email, code) per language, a collection that is not translated included.",
+          `If "${name}" is a key that is never translated, add localized: false to "${name}": its column then stays on this table.`,
+        ];
+  if (textLike) {
+    parts.push(
+      "A text or email field there can be part of an index; a textarea, rich text or code field has no bounded width, so no index can name it."
+    );
   }
-  return `Index names "${fieldName}", a field kept per language, ${where} Every site keeps its text fields (text, textarea, rich text, email, code) per language, a collection that is not translated included. If "${fieldName}" is a key that is never translated, add localized: false to "${fieldName}": its column then stays on this table. A text or email field there can be part of an index; a textarea, rich text or code field has no bounded width, so no index can name it.`;
+  return parts.join(" ");
 }
 
 /** What one name in a declared index's `fields` resolves to. */
@@ -165,7 +183,7 @@ export function resolveDeclaredIndexName<
     if (localizedNames.has(fieldName)) {
       return {
         kind: "refused",
-        message: perLanguageIndexRefusal(fieldName, field.localized === true),
+        message: perLanguageIndexRefusal(field),
       };
     }
     return { kind: "field", field };

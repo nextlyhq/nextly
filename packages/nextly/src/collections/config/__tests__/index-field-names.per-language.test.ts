@@ -146,8 +146,28 @@ describe("the fix the refusal names", () => {
       localized: true,
     });
     expect(message).toContain('"price", which says localized: true');
-    expect(message).toContain('remove localized: true from "price"');
+    expect(message).toContain(
+      'change localized: true to localized: false on "price"'
+    );
     expect(message).not.toContain("Every site keeps its text fields");
+  });
+
+  it("tells a text key that says localized: true to say localized: false, which the index then accepts", () => {
+    // Removing the flag would leave a text field per language by default, so
+    // the fix named is the value that keeps the column on the table.
+    const message = refusalFor({
+      name: "sku",
+      type: "text",
+      localized: true,
+    });
+    expect(message).toContain(
+      'change localized: true to localized: false on "sku"'
+    );
+    expect(message).not.toContain("remove localized: true");
+    expect(refusalFor({ name: "sku", type: "text" })).toBeDefined();
+    expect(
+      refusalFor({ name: "sku", type: "text", localized: false })
+    ).toBeUndefined();
   });
 
   it("names a many-to-many marked localized: true as having no column at all", () => {
