@@ -58,6 +58,7 @@ import {
   useSaveChipDrawn,
 } from "./DocumentActionsContext";
 import { useDocumentIdentity } from "./EntryFormContext";
+import { reofferedNotice } from "./keep-refusals";
 import { pairRows } from "./pair-arrow";
 import {
   LIFE_STAGE_LABEL,
@@ -293,8 +294,10 @@ function HostedSaveAndPublish({
               label={save.label}
               offer={offer}
               // In front of the author as the page opens: the Save button
-              // alone was too quiet a place for work from a last visit.
+              // alone was too quiet a place for work from a last visit. So
+              // too when drawn again after a Save that stored nothing.
               openOnArrival
+              reoffered={hosted.keepReoffered}
               save={{
                 run: () => {
                   void hosted.run("save");
@@ -341,6 +344,13 @@ function HostedSaveAndPublish({
           publish={publish}
           failure={failure}
           nothingToSave={nothingToSave}
+          // Drawn again after a Save that stored nothing, the offer is
+          // announced with why, as its popover says it.
+          offeredNotice={
+            hosted.keepReoffered && offer !== null
+              ? reofferedNotice(offer.olderVersion === true)
+              : LAST_VISIT_NOTICE
+          }
         />
       </div>
     </FailureNotice>
@@ -786,11 +796,14 @@ function PairLiveRegions({
   publish,
   failure,
   nothingToSave,
+  offeredNotice,
 }: {
   save: SaveButtonView;
   publish: PublishButtonView | null;
   failure: Failure | null;
   nothingToSave: number;
+  /** What changes from the last visit, on offer, are announced with. */
+  offeredNotice: string;
 }): JSX.Element {
   const [polite, setPolite] = useState<{ text: string; n: number }>({
     text: "",
@@ -814,7 +827,7 @@ function PairLiveRegions({
     before.current = { save: saveKind, publish: publishKind };
     if (last === null) {
       // On open, only what the author has to decide about.
-      if (saveKind === "offered") say(LAST_VISIT_NOTICE);
+      if (saveKind === "offered") say(offeredNotice);
       return;
     }
     if (publishKind === "published" && publishing.current) {
@@ -823,9 +836,11 @@ function PairLiveRegions({
     } else if (saveKind === "saved" && last.save !== "saved") {
       say("Saved");
     } else if (saveKind === "offered" && last.save !== "offered") {
-      say(LAST_VISIT_NOTICE);
+      say(offeredNotice);
     }
-  }, [saveKind, publishKind]);
+    // A change of the notice alone says nothing: each saying above needs the
+    // kind it reports to have just changed.
+  }, [saveKind, publishKind, offeredNotice]);
 
   useEffect(() => {
     if (nothingToSave > 0) say(NOTHING_TO_SAVE);

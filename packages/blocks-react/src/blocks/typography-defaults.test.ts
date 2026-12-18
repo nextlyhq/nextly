@@ -107,15 +107,15 @@ describe("the element tier a page compiles with", () => {
     const today = { h1: 36, h2: 28, h3: 22, h4: 18, h5: 16, h6: 14 };
     for (const [level, px] of Object.entries(today)) {
       const rule = new RegExp(
-        `:where\\(${level}\\) \\{[^}]*font-size: var\\(--site-font-size-${level}\\)`
+        `:where\\(\\.nx-pb-page\\) ${level} \\{[^}]*font-size: var\\(--site-font-size-${level}\\)`
       );
       expect(css).toMatch(rule);
       const value = builtIn.get(`font-size.${level}`) ?? "";
       expect(value.endsWith("rem")).toBe(true);
       expect(Number.parseFloat(value) * 16).toBe(px);
     }
-    expect(css).not.toMatch(/:where\(a\)/);
-    expect(css).not.toMatch(/:where\(figcaption\)/);
+    expect(css).not.toMatch(/:where\(\.nx-pb-page\) a \{/);
+    expect(css).not.toMatch(/:where\(\.nx-pb-page\) figcaption \{/);
     expect(css).not.toMatch(/^\.nx-pb-page \{/m);
   });
 
@@ -159,10 +159,10 @@ describe("links in text", () => {
       },
     });
     expect(css).toMatch(
-      /:where\(a\) \{ color: #0044cc; text-decoration: none \}/
+      /:where\(\.nx-pb-page\) a \{ color: #0044cc; text-decoration: none \}/
     );
     expect(css).toMatch(
-      /:where\(a:where\(:hover\)\) \{ color: #002266; text-decoration: underline \}/
+      /:where\(\.nx-pb-page\) a:where\(:hover\) \{ color: #002266; text-decoration: underline \}/
     );
     // No size on the link: in the paragraph it is the body's, in the heading
     // the heading's, by inheritance.
@@ -222,7 +222,9 @@ describe("buttons and captions", () => {
       /:where\(\.nx-bp-core--image--caption\) \{[^}]*\}/
     )?.[0];
     expect(caption).toContain("font-size: 13px");
-    expect(css).toMatch(/:where\(figcaption\) \{ font-size: 13px \}/);
+    expect(css).toMatch(
+      /:where\(\.nx-pb-page\) figcaption \{ font-size: 13px \}/
+    );
   });
 
   it("lays the Captions row over a Quote's attribution, its figcaption", () => {
@@ -367,7 +369,7 @@ describe("a row that follows a text style", () => {
         siteText: { h1: { fontSize: "40px", textStyle: "t-display" } },
       }
     );
-    const h1 = css.match(/:where\(h1\) \{[^}]*\}/)?.[0];
+    const h1 = css.match(/:where\(\.nx-pb-page\) h1 \{[^}]*\}/)?.[0];
     expect(h1).toContain("font-size: 56px");
     expect(h1).toContain("font-weight: 800");
     expect(h1).not.toContain("40px");
