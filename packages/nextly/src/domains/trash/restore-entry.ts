@@ -36,7 +36,10 @@ import { VERSIONS_TABLE } from "../../schemas/versions/types";
 import { toCamelCase, toSnakeCase } from "../../shared/lib/case-conversion";
 import { reopenEndedLife } from "../content-events/reopen-life";
 import { recordWriteEvent } from "../content-events/write-event";
-import { SLUG_COLUMNS } from "../entity-rename/slug-columns";
+import {
+  SLUG_COLUMNS,
+  type SlugDerivedColumns,
+} from "../entity-rename/slug-columns";
 import { COMPANION_PARENT_COLUMN } from "../i18n/companion-columns";
 import { isTextKind } from "../i18n/migration/companion-unique-indexes";
 import { fieldToLocalizedColumnSpec } from "../i18n/migration/field-to-column-spec";
@@ -782,30 +785,42 @@ function underSlug(
   for (const column of columns) {
     if (column in row) row[column] = slug;
   }
-  if (from === undefined || from === slug) return;
-  const derived = SLUG_COLUMNS.find(
-    each => each.table === table && "derived" in each
-  );
-  if (derived === undefined || !("derived" in derived) || !derived.derived) {
-    return;
+  if (from !== undefined && from !== slug) rekeyed(table, row, slug, from);
+}
+
+/** How a rename keys `table`'s rows again, where it does (`SLUG_COLUMNS`). */
+function derivedKeysOf(table: string): SlugDerivedColumns | undefined {
+  for (const each of SLUG_COLUMNS) {
+    if (each.table === table && "derived" in each && each.derived) {
+      return each.derived;
+    }
   }
-  // Only rows the rename itself would key again: a working draft carries a
-  // `draft_key`, a recovery point keeps it empty.
-  const onlyWhereSet = derived.derived.onlyWhereSet;
+  return undefined;
+}
+
+/**
+ * `row`'s keys made from the slug, made again under `slug` by the rename's own
+ * function. Only a row the rename itself keys again: a working draft carries a
+ * `draft_key`, a recovery point keeps it empty (`onlyWhereSet`).
+ */
+function rekeyed(
+  table: string,
+  row: Record<string, unknown>,
+  slug: string,
+  from: string
+): void {
+  const derived = derivedKeysOf(table);
+  if (derived === undefined) return;
   // The kept row's keys are its fields' names; the rename reads columns.
   const view: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(row)) {
     view[key] = value;
     view[toSnakeCase(key)] = value;
   }
-  if (
-    onlyWhereSet !== undefined &&
-    (view[onlyWhereSet] === null || view[onlyWhereSet] === undefined)
-  ) {
-    return;
-  }
+  const only = derived.onlyWhereSet;
+  if (only !== undefined && (view[only] ?? null) === null) return;
   for (const [column, value] of Object.entries(
-    derived.derived.derive(view, slug, from)
+    derived.derive(view, slug, from)
   )) {
     row[toCamelCase(column) in row ? toCamelCase(column) : column] = value;
   }
