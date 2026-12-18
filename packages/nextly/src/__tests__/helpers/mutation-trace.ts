@@ -21,10 +21,13 @@
  * What varies from run to run is replaced per scenario, by first appearance, so one value keeps
  * one name and a swapped or extra value still shows: ids as `<id#k>`, hashes taken over text that
  * holds one (a cache tag's key) as `<hash#k>`, connections as `<conn#k>`, savepoint names as
- * `<sp#k>`, times as `<time>`. Statement text, placeholders, values and
- * their order are kept. The only statements left out are MySQL's per-connection setup and its
- * health check (`POOL_NOISE`), which come from whether the pool opened a connection, not from
- * the write; a transaction's own boundaries are never among them.
+ * `<sp#k>`, times as `<time>`. Statement text, placeholders, values and their order are kept.
+ *
+ * Three statements are left out, each matched exactly (its whole text and values) and named with
+ * why (`LEFT_OUT`), because whether a run sends them depends on something other than the write:
+ * MySQL's pinning of a connection its pool opens, which comes from the pool; and two reads a
+ * cache paces by the clock, which come from how long the run took. A transaction's own
+ * boundaries are never among them.
  *
  * @module __tests__/helpers/mutation-trace
  */
@@ -53,16 +56,71 @@ interface Scenario {
   ranEffects: number;
 }
 
+/** A statement the driver was handed, as the trace reads it. */
+interface Sent {
+  text: string;
+  values: readonly unknown[];
+}
+
 /**
- * Statements that only say a connection was opened or checked, by dialect, with why each is
- * left out: MySQL sets a new connection's session (`autocommit`, `time_zone`, `sql_mode`) and
- * asks a pooled one `SELECT 1` before handing it out.
+ * A match for one statement exactly: its whole text, in any dialect's quoting and placeholders,
+ * and every value it was sent with. A statement that differs in any part is not it, so a read
+ * left out takes nothing beside it, and a changed one shows.
  */
-const POOL_NOISE: Record<TestDialect, readonly RegExp[]> = {
-  mysql: [/^SET SESSION (autocommit|time_zone|sql_mode)\b/i, /^SELECT 1$/i],
-  postgresql: [],
-  sqlite: [],
-};
+function exactly(
+  text: string,
+  values: readonly unknown[]
+): (sent: Sent) => boolean {
+  const spelled = (statement: string): string =>
+    statement
+      .replace(/`/g, '"')
+      .replace(/\$\d+/g, "?")
+      .replace(/\s+/g, " ")
+      .trim();
+  return sent =>
+    spelled(sent.text) === text &&
+    sent.values.length === values.length &&
+    sent.values.every((value, i) => value === values[i]);
+}
+
+/**
+ * The statements left out of every trace, each with why: whether they are sent depends on
+ * something other than the write, so two runs of one commit would differ by them.
+ */
+const LEFT_OUT: ReadonlyArray<{
+  why: string;
+  dialects: readonly TestDialect[];
+  is: (sent: Sent) => boolean;
+}> = [
+  {
+    why:
+      "adapter-mysql pins each connection its pool opens to UTC as the pool opens it, so whether " +
+      "a scenario holds it depends on the pool. The same text on a connection opened on purpose " +
+      "follows that connection's own `SET SESSION autocommit = 1`, which the trace keeps",
+    dialects: ["mysql"],
+    is: exactly("SET SESSION time_zone = '+00:00'", []),
+  },
+  {
+    why:
+      "services/lib/rbac-epoch.ts `refreshEpoch` reads the access epoch at most once per " +
+      "EPOCH_TTL_MS (1s), so whether a scenario holds the read depends on how long the run took",
+    dialects: ["postgresql", "mysql", "sqlite"],
+    is: exactly(
+      'select "revision", "generation" from "nextly_rbac_epoch" where "nextly_rbac_epoch"."id" = ? limit ?',
+      ["global", 1]
+    ),
+  },
+  {
+    why:
+      "domains/schema/schema-version.ts `readSchemaVersion`, the one module that spells the key, " +
+      "is asked at most once per SCHEMA_VERSION_READ_INTERVAL_MS, so likewise",
+    dialects: ["postgresql", "mysql", "sqlite"],
+    is: exactly(
+      'select "value" from "nextly_meta" where "nextly_meta"."key" = ? limit ?',
+      ["schema_version", 1]
+    ),
+  },
+];
 
 /** A transaction's own boundaries, which the trace exists to place and never leaves out. */
 const BOUNDARY =
@@ -340,7 +398,7 @@ export async function traceMutations(
     adapter.afterCommit = afterCommit;
   });
 
-  const dropped = POOL_NOISE[dialect];
+  const leftOut = LEFT_OUT.filter(rule => rule.dialects.includes(dialect));
 
   return {
     async run(name, act) {
@@ -376,7 +434,8 @@ export async function traceMutations(
       }
       for (const call of recorder.calls.slice(from)) {
         if (typeof call.context !== "number") continue;
-        if (dropped.some(pattern => pattern.test(call.text.trim()))) {
+        const sent = { text: call.text.trim(), values: call.values };
+        if (leftOut.some(rule => rule.is(sent))) {
           if (BOUNDARY.test(call.text.trim())) {
             throw new Error(
               `a transaction boundary is never noise: ${call.text}`
