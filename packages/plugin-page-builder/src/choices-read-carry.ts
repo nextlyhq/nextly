@@ -166,7 +166,7 @@ export async function carryChoicesRead(
   // its action and resource and creates no row, so the read must be here
   // before any role is granted it.
   if ((await readComponentsRead(deps)) !== null) {
-    await carryToRoles(deps, await liveReadResources(deps));
+    await carryToRoles(deps);
   }
   // LAST, in the seed's own order (`ensure-default`): a carry that fails
   // part way writes no marker, so the next start retries whole.
@@ -207,44 +207,22 @@ async function readComponentsRead(
 }
 
 /**
- * The resources a live `read` permission names, from the catalogue's own
- * list. A permission a retired collection left behind is off this list —
- * the catalogue answers for what is declared, and an upgraded site's
- * retired layouts read (named for whatever the collection was called when
- * it was seeded, a host's rename included) sits only on the roles that
- * hold it.
- */
-async function liveReadResources(
-  deps: ChoicesReadCarryDeps & { readonly nextly: ChoicesReadCarryDirectApi }
-): Promise<Set<string>> {
-  const live = new Set<string>();
-  for (let page = 1; ; page += 1) {
-    const found = await deps.nextly.permissions.find({
-      action: "read",
-      limit: PAGE,
-      page,
-      overrideAccess: true,
-    });
-    for (const permission of found.items) {
-      live.add(permission.resource.toLowerCase());
-    }
-    if (!found.meta.hasNext) return live;
-  }
-}
-
-/**
- * Grant the components' read to every role that holds a retired read and
- * not the new one. A role's holdings are read with its grants, the retired
- * one among them: a permission nothing declares any more is off the
+ * Grant the components' read to every role that holds the retired layouts
+ * read and not the new one. A role's holdings are read with its grants, the
+ * retired one among them: a permission nothing declares any more is off the
  * permission list, but a role holding it is read as holding it, which is
- * the state an upgraded site's custom role is in. The retired read is
- * matched as a read the install no longer declares — whatever the layouts
- * collection was called when its permission was seeded, a host's rename
- * included — so a role holding it by a resolved name is carried too.
+ * the state an upgraded site's custom role is in.
+ *
+ * The retired read is known by what a role holding it holds, not by a
+ * declared name: the layouts collection's permission was seeded under
+ * whatever the collection was called when it was declared, a host's rename
+ * included, so the resource a role holds keeps that name ("layouts" and
+ * "site_layouts" are both it). A read names a layout when its resource does
+ * — a retired read on anything else, another package's own retirement, is
+ * not this one and grants nothing.
  */
 async function carryToRoles(
-  deps: ChoicesReadCarryDeps & { readonly nextly: ChoicesReadCarryDirectApi },
-  liveReads: ReadonlySet<string>
+  deps: ChoicesReadCarryDeps & { readonly nextly: ChoicesReadCarryDirectApi }
 ): Promise<void> {
   for (let page = 1; ; page += 1) {
     const roles = await deps.nextly.roles.find({
@@ -261,7 +239,7 @@ async function carryToRoles(
         permission =>
           permission.action.toLowerCase() === "read" &&
           (permission.resource.toLowerCase() === RETIRED_LAYOUTS_RESOURCE ||
-            !liveReads.has(permission.resource.toLowerCase()))
+            permission.resource.toLowerCase().includes("layout"))
       );
       const heldComponentsRead = held.some(
         permission =>

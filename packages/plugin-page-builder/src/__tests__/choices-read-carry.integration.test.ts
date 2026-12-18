@@ -273,6 +273,30 @@ describe.each(getConfiguredTestDialects())(
       });
     }
 
+    /** A permission row as an upgrade leaves a retired one: owned by the
+     * package that declared it and marked orphaned, off the catalogue. */
+    async function seedOrphanedRead(row: {
+      id: string;
+      slug: string;
+      resource: string;
+      owner: string;
+      name: string;
+    }): Promise<void> {
+      await (
+        db() as unknown as {
+          raw: {
+            insert: (table: unknown) => {
+              values: (values: Record<string, unknown>) => Promise<unknown>;
+            };
+          };
+        }
+      ).raw.insert(sqlitePermissions).values({
+        action: "read",
+        orphanedAt: new Date(),
+        ...row,
+      });
+    }
+
     it("grants the components' read to a role holding the retired read alone", async () => {
       const t = await boot();
       await forgetCarry();
@@ -496,22 +520,12 @@ describe.each(getConfiguredTestDialects())(
       // marked orphaned — off the catalogue, and only on the roles that
       // hold it. Laid down here as the upgraded site's row is.
       const retiredId = crypto.randomUUID();
-      await (
-        db() as unknown as {
-          raw: {
-            insert: (table: unknown) => {
-              values: (values: Record<string, unknown>) => Promise<unknown>;
-            };
-          };
-        }
-      ).raw.insert(sqlitePermissions).values({
+      await seedOrphanedRead({
         id: retiredId,
         name: "Read Site layouts",
         slug: "read-site_layouts",
-        action: "read",
         resource: "site_layouts",
         owner: PAGE_BUILDER_PLUGIN_NAME,
-        orphanedAt: new Date(),
       });
       const alone = await t.nextly.roles.create({
         data: {
@@ -528,6 +542,36 @@ describe.each(getConfiguredTestDialects())(
       const after = await held(t, alone.item.id);
       expect(after).toContain("read-site_layouts");
       expect(after).toContain("read-components");
+      expect(await marker()).not.toBeNull();
+    });
+
+    it("leaves a role holding another package's retired read alone", async () => {
+      const t = await boot();
+      await forgetCarry();
+      // Another package's own retired read: orphan-marked like the layouts
+      // read, owned by someone else. The carry carries the layouts read's
+      // holders, not every holder of every retired read.
+      const otherId = crypto.randomUUID();
+      await seedOrphanedRead({
+        id: otherId,
+        name: "Read Other thing",
+        slug: "read-other_thing",
+        resource: "other_thing",
+        owner: "@other/plugin",
+      });
+      const alone = await t.nextly.roles.create({
+        data: {
+          name: "Other reader",
+          slug: "other-reader",
+          permissionIds: [otherId],
+        },
+      });
+
+      await carryOn(t, COMPONENTS_SLUG, t.nextly);
+
+      // Nothing carried to it: the read it holds was never the layouts
+      // read, and the components' read is not granted beside it.
+      expect(await held(t, alone.item.id)).toEqual(["read-other_thing"]);
       expect(await marker()).not.toBeNull();
     });
   }
