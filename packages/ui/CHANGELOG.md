@@ -1,5 +1,17 @@
 # @nextlyhq/ui
 
+## 0.0.2-alpha.94
+
+### Patch Changes
+
+- [#6190](https://github.com/nextlyhq/nextly/pull/6190) [`36139d1`](https://github.com/nextlyhq/nextly/commit/36139d1a3143321ff12d7a5146351f59edc8c0a1) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - Opening the Page Builder's Components list no longer logs a "Cannot update a component while rendering a different component" error in the browser console. The list's Delete component row action is still offered on every row.
+
+- [#6191](https://github.com/nextlyhq/nextly/pull/6191) [`160bca9`](https://github.com/nextlyhq/nextly/commit/160bca97e17f5b5c57c3a5642f806b1081c9fb48) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - Running CLI commands such as `nextly migrate` and `nextly plugins install` on a fresh site no longer adds extra starter headers and footers to the Page Builder components list. The command now lets the Page Builder finish making the starter header and footer, or remove what it made, before it shuts the site down.
+
+- [#6188](https://github.com/nextlyhq/nextly/pull/6188) [`f5eadf5`](https://github.com/nextlyhq/nextly/commit/f5eadf542c63d59d64635ff1f338f54a67e3f0cb) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - `nextly upgrade` now moves Next.js and React into the range the new release needs. A release declares the Next.js, React and React DOM it runs on, and refuses to start outside them. Until now the upgrade moved only the Nextly packages, so a project could be left on a Next.js the new release refuses, and the next `nextly migrate` failed. The upgrade now reads the chosen release's ranges from the registry. It moves each of `next`, `react` and `react-dom` that is installed outside its range to the newest version inside it, in the same install. It keeps a `^` or `~` the old declaration had, lists the move in `--dry-run`, and puts it back with the rest if the install fails. Running `nextly upgrade` again on a project already at the release moves just those packages. Where the registry can't be read, or a package isn't declared as a registry version in this `package.json`, the upgrade leaves it alone and says which range to install.
+
+  A command stopped by a configuration or internal error now says what to change. `nextly migrate` printed only "onMigrate failed: Server configuration error." when a plugin's after-migrate step could not start. That covers a Next.js outside nextly's range, where nothing said which version to install. The same went for any command ending on such an error. The message now gives the error's own explanation and its underlying cause, in the terminal and in `--json`. That text is redacted first: passwords in database addresses, tokens, and values named like secrets are removed, and paths under the home folder are shortened to `~`. Messages sent to visitors and API callers are unchanged.
+
 ## 0.0.2-alpha.93
 
 ### Patch Changes
