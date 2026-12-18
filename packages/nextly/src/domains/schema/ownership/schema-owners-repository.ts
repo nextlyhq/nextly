@@ -10,7 +10,7 @@
  * @module domains/schema/ownership/schema-owners-repository
  * @since 1.0.0
  */
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, or } from "drizzle-orm";
 
 import type { SupportedDialect } from "../../../database/schema-registry";
 import {
@@ -196,12 +196,37 @@ export class SchemaOwnersRepository {
    * called `app`, or a collection's slug), whose rows must stay.
    */
   async deletePluginOwner(pluginName: string): Promise<void> {
+    await this.deletePluginRows(pluginName);
+  }
+
+  /**
+   * Delete the plugin's rows that its own modules account for: its tables, and the elements its
+   * modules carry (`carriedByPlugin`). What it added to a collection's, Single's, field group's or
+   * core table rides the app's migrations, which no module of the plugin undoes, so those elements
+   * stay, and so do the rows that say whose they are.
+   */
+  async deletePluginOwnStream(pluginName: string): Promise<void> {
+    await this.deletePluginRows(
+      pluginName,
+      or(
+        eq(this.table.elementKind, "table"),
+        eq(this.table.migratedBy, `plugin:${pluginName}`)
+      )
+    );
+  }
+
+  /** Delete the plugin's rows, those `only` matches where given. */
+  private async deletePluginRows(
+    pluginName: string,
+    only?: ReturnType<typeof or>
+  ): Promise<void> {
     await this.db
       .delete(this.table)
       .where(
         and(
           eq(this.table.ownerKind, "plugin"),
-          eq(this.table.ownerId, pluginName)
+          eq(this.table.ownerId, pluginName),
+          only
         )
       );
   }

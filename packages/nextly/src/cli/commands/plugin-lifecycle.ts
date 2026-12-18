@@ -208,10 +208,13 @@ export interface PluginLifecycleDeps {
   ) => Promise<UninstallDependent[]>;
   /**
    * Forget a fully uninstalled plugin: delete its settings (secrets
-   * included), its migration-ledger rows and its owner records, so a later
-   * install starts from nothing and applies every module again. Its
-   * `plugin_lifecycle` record stays: the boot reads it. Each delete matches
-   * nothing the second time, so a resumed uninstall can run it again.
+   * included), its migration-ledger rows and the owner records of what its
+   * modules made, so a later install starts from nothing and applies every
+   * module again. Its `plugin_lifecycle` record stays: the boot reads it. So
+   * do the owner records of what it added to an entity's or a core table,
+   * which the app's migrations carry and the uninstall leaves in place. Each
+   * delete matches nothing the second time, so a resumed uninstall can run it
+   * again.
    */
   forgetPlugin: (plugin: LifecyclePlugin) => Promise<void>;
   /**

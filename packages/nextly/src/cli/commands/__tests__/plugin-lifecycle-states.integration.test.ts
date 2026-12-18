@@ -612,7 +612,7 @@ describe.each(getConfiguredTestDialects())(
       expect(await exists("lc__tags")).toBe(true);
     });
 
-    it("drops what its own modules made and leaves the index the app's migrations carry, forgetting both", async () => {
+    it("drops what its own modules made and forgets them, and leaves the index the app's migrations carry with its record", async () => {
       await install();
       // An index of the plugin's on an app's table, recorded as a push records what a plugin adds
       // to an entity's or a core table: the app's migrations carry it, so no DOWN of the plugin's
@@ -648,11 +648,13 @@ describe.each(getConfiguredTestDialects())(
       expect([
         ...(await readIndexNames(db(), dialect, "app_entries")),
       ]).toContain("lc_idx_on_entries");
+      // Its own tables' rows go with them; the index the app's migrations carry keeps the row that
+      // says it is the plugin's, so no road takes it for the app's to drop.
       expect(
-        (await new SchemaOwnersRepository(db(), dialect).read()).filter(
-          row => row.ownerId === PLUGIN
-        )
-      ).toEqual([]);
+        (await new SchemaOwnersRepository(db(), dialect).read())
+          .filter(row => row.ownerId === PLUGIN)
+          .map(row => [row.tableName, row.elementKind, row.elementName])
+      ).toEqual([["app_entries", "index", "lc_idx_on_entries"]]);
       await expect(boot()).rejects.toMatchObject({
         code: "PLUGIN_SCHEMA_UNINSTALLED",
       });
