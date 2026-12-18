@@ -461,6 +461,27 @@ describeEachDialect(
         const { moveValuesOfFieldsJoiningTranslation } = await import(
           "../../i18n/runtime/move-joining-values"
         );
+        const { resolveTransitionStore } = await import(
+          "../../i18n/migration/transition-recorder"
+        );
+        const { markI18nSeedPendingSeeded, recordI18nSeedPending } =
+          await import("../../i18n/migration/transition-state");
+        const transitionStore = await resolveTransitionStore(
+          adapter() as unknown as Parameters<typeof resolveTransitionStore>[0]
+        );
+        // The boot's own copy, recorded: the column's seed ran before the edit and the save.
+        await recordI18nSeedPending(
+          transitionStore,
+          fieldGroup ? "fieldGroup" : "collection",
+          fieldGroup ? "lug_parts" : "posts",
+          ["subtitle"],
+          "en"
+        );
+        await markI18nSeedPendingSeeded(
+          transitionStore,
+          fieldGroup ? "fieldGroup" : "collection",
+          fieldGroup ? "lug_parts" : "posts"
+        );
         const moved = await moveValuesOfFieldsJoiningTranslation(
           adapter() as unknown as Parameters<
             typeof moveValuesOfFieldsJoiningTranslation
@@ -481,6 +502,8 @@ describeEachDialect(
             isLocalized: true,
             wasStatus: false,
             status: false,
+            kind: fieldGroup ? "fieldGroup" : "collection",
+            transitionStore,
           }
         );
         expect(moved).toContain("subtitle");

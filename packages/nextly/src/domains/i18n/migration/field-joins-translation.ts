@@ -121,6 +121,14 @@ export function buildFieldsJoiningTranslationStatements(args: {
    * move into it.
    */
   companionExists: boolean;
+  /**
+   * Columns whose copy an earlier pass already made — an unattended boot seeded them from the
+   * main table and marked them so in the pending record. Their companion values are
+   * authoritative now: the copy skips them, so a value the author cleared after that seed stays
+   * cleared instead of being replaced by the stale main value the record's absence cannot tell
+   * apart from an unseeded one.
+   */
+  alreadySeeded?: ReadonlySet<string>;
   /** The companion's columns as they are now, when the caller has asked; omitted, every column is added. */
   companionColumns?: ReadonlySet<string>;
   /**
@@ -166,17 +174,27 @@ export function buildFieldsJoiningTranslationStatements(args: {
     defaultLocale: args.defaultLocale,
   };
   const names = columns.map(c => c.name);
-  const copy = [
-    buildMissingDefaultRowsInsert(ref, names, {
-      status: args.status && (args.companionStatus ?? args.status),
-    }),
-    // Existing rows keep their own publishing state: only the values move. And they keep their
-    // own VALUES too (`keepWritten`): the companion column may already hold values written after
-    // an unattended boot seeded it from main — the default language's edit, made while the main
-    // column stood stale beside it. Copying main over it unconditionally would replace that edit
-    // with the stale value; a column born in this plan holds nothing, and is filled as before.
-    ...buildDefaultLocaleRefreshStatements(ref, names, { keepWritten: true }),
-  ];
+  // A column an earlier pass already seeded has had its copy: the companion is authoritative for
+  // it, a deliberate `null` included — the refresh's COALESCE cannot tell that from an unseeded
+  // cell, so such columns stay out of the copy entirely.
+  const copying = names.filter(name => !args.alreadySeeded?.has(name));
+  const copy =
+    copying.length > 0
+      ? [
+          buildMissingDefaultRowsInsert(ref, copying, {
+            status: args.status && (args.companionStatus ?? args.status),
+          }),
+          // Existing rows keep their own publishing state: only the values move. And they keep
+          // their own VALUES too (`keepWritten`): the companion column may already hold values
+          // written after an unattended boot seeded it from main — the default language's edit,
+          // made while the main column stood stale beside it. Copying main over it
+          // unconditionally would replace that edit with the stale value; a column born in this
+          // plan holds nothing, and is filled as before.
+          ...buildDefaultLocaleRefreshStatements(ref, copying, {
+            keepWritten: true,
+          }),
+        ]
+      : [];
 
   if (!args.companionExists) {
     const spec = deriveCompanionSpec({
