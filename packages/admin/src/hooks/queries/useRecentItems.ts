@@ -15,6 +15,7 @@ import {
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 
 import { protectedApi } from "@admin/lib/api/protectedApi";
+import { takeStartupResponse } from "@admin/lib/api/startup-request";
 import {
   deviceMemorySession,
   onDeviceMemoryChange,
@@ -80,6 +81,10 @@ export function recentItemHref(
  * item goes on, and it is recorded on its next open.
  */
 function recordOpen(queryClient: QueryClient, target: RecentTarget): void {
+  // The page-load answer no longer holds once an open is recorded: taken and
+  // dropped here, so a read that comes after (⌘K opened for the first time,
+  // say) asks the server rather than answering with the list from before.
+  void takeStartupResponse(RECENT_PATH);
   void protectedApi.post(RECENT_PATH, target).then(
     () => queryClient.invalidateQueries({ queryKey: RECENT_ITEMS_KEY }),
     () => {
@@ -114,6 +119,9 @@ export function useRecentItems({ enabled = true }: { enabled?: boolean } = {}) {
       return answer.items;
     },
     enabled,
+    // Not asked again on a failure: the Content panel waits for this read,
+    // and a read that failed hides Recent rather than holding the panel.
+    retry: false,
   });
 }
 

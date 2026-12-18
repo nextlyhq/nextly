@@ -19,6 +19,7 @@ import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
 import { container } from "../../di/container";
 import { NextlyError } from "../../errors/nextly-error";
+import { getNextlyLogger } from "../../observability/logger";
 import {
   bootedHeadingRegistries,
   type DocumentHeading,
@@ -30,10 +31,11 @@ import {
 import type { ReadCaller } from "../../services/dashboard/readable-resources";
 
 import {
+  type ListedRecentItem,
   MAX_RECENT_PER_PERSON,
-  type RecentItem,
   RecentItems,
   type RecentTarget,
+  targetColumns,
 } from "./recent-items";
 
 /**
@@ -51,11 +53,54 @@ export interface ShownRecentItem extends DocumentHeading {
 
 /** The document a record names, as the headings are keyed. */
 function refOf(
-  item: Pick<RecentItem, "targetType" | "targetSlug" | "entryId">
+  item: Pick<ListedRecentItem, "targetType" | "targetSlug" | "entryId">
 ): DocumentRef {
   return item.targetType === "single"
     ? { kind: "single", slug: item.targetSlug, entryId: "" }
     : { kind: "collection", slug: item.targetSlug, entryId: item.entryId };
+}
+
+/**
+ * The headings of `refs` the person may read now: in one go, and where that
+ * fails (a collection whose table cannot be read, say), one collection or
+ * Single at a time, leaving out those whose read fails, so one broken item
+ * never hides the rest of the person's list. Each left out is logged.
+ */
+async function headingsOf(
+  refs: readonly DocumentRef[],
+  caller: ReadCaller,
+  registries: HeadingRegistries
+): Promise<Map<string, DocumentHeading>> {
+  try {
+    return await readableHeadings(refs, caller, registries);
+  } catch {
+    const headings = new Map<string, DocumentHeading>();
+    const bySlug = new Map<string, DocumentRef[]>();
+    for (const ref of refs) {
+      const key = `${ref.kind}:${ref.slug}`;
+      bySlug.set(key, [...(bySlug.get(key) ?? []), ref]);
+    }
+    for (const [key, group] of bySlug) {
+      try {
+        for (const [found, heading] of await readableHeadings(
+          group,
+          caller,
+          registries
+        )) {
+          headings.set(found, heading);
+        }
+      } catch (error) {
+        getNextlyLogger().warn({
+          op: "recent-items-heading-read-failed",
+          message:
+            "A recent item's collection or Single could not be read; its items are left out of Recent.",
+          item: key,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+    return headings;
+  }
 }
 
 export class RecentItemsService {
@@ -76,7 +121,7 @@ export class RecentItemsService {
       MAX_RECENT_PER_PERSON
     );
     if (records.length === 0) return [];
-    const headings = await readableHeadings(
+    const headings = await headingsOf(
       records.map(refOf),
       caller,
       this.registries
@@ -103,11 +148,7 @@ export class RecentItemsService {
    * record tells nobody what they could not open.
    */
   async record(caller: ReadCaller, target: RecentTarget): Promise<void> {
-    const ref = refOf({
-      targetType: target.targetType,
-      targetSlug: target.targetSlug,
-      entryId: target.targetType === "entry" ? target.entryId : "",
-    });
+    const ref = refOf(targetColumns(target));
     const headings = await readableHeadings([ref], caller, this.registries);
     if (!headings.has(headingKey(ref))) {
       throw NextlyError.notFound({

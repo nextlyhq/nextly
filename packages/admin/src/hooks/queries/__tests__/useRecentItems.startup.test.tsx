@@ -21,6 +21,7 @@ import {
   RECENT_PATH,
   type RecentItem,
   useRecentItems,
+  useRecordOpen,
 } from "../useRecentItems";
 
 const ITEMS: RecentItem[] = [
@@ -72,5 +73,56 @@ describe("the person's recent items at startup", () => {
     await waitFor(() => expect(result.current.data).toEqual(ITEMS));
     // The startup request alone.
     expect(network).toHaveBeenCalledTimes(1);
+  });
+
+  it("are read afresh once an open is recorded before anything read them", async () => {
+    const opened: RecentItem = { ...ITEMS[0]!, entryId: "p2", title: "Opened" };
+    // The startup request answers the list from before; the server's own
+    // answer after the record holds the item opened.
+    network.mockImplementation(async (url: string, init?: RequestInit) => {
+      const json = (body: unknown) =>
+        new Response(JSON.stringify(body), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      if (String(url).includes("/startup?")) {
+        return json({
+          parts: [{ path: RECENT_PATH, status: 200, body: { items: ITEMS } }],
+        });
+      }
+      return init?.method === "POST"
+        ? json({ message: "Recorded.", recorded: true })
+        : json({ items: [opened, ...ITEMS] });
+    });
+    beginStartupRequest("http://localhost/admin/api", adminStartupPaths());
+    await startupResponseHeaders();
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+
+    // An editor records its open while nothing shows the person's items.
+    renderHook(
+      () =>
+        useRecordOpen({
+          targetType: "entry",
+          targetSlug: "posts",
+          entryId: "p2",
+        }),
+      { wrapper }
+    );
+    await waitFor(() =>
+      expect(
+        network.mock.calls.some(
+          ([, init]) => (init as RequestInit | undefined)?.method === "POST"
+        )
+      ).toBe(true)
+    );
+
+    // Then ⌘K reads them for the first time.
+    const { result } = renderHook(() => useRecentItems(), { wrapper });
+    await waitFor(() => expect(result.current.data?.[0]?.title).toBe("Opened"));
   });
 });

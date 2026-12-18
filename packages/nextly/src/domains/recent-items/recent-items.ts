@@ -86,12 +86,19 @@ export interface RecentItemsDb extends TableProbe {
   select<T = unknown>(
     table: string,
     options?: {
+      columns?: string[];
       where?: VersionsWhere;
       orderBy?: { column: string; direction?: "asc" | "desc" }[];
       limit?: number;
     }
   ): Promise<T[]>;
 }
+
+/** A record as the list reads it: the item it names, and when. */
+export type ListedRecentItem = Pick<
+  RecentItem,
+  "targetType" | "targetSlug" | "entryId" | "openedAt"
+>;
 
 /** A record's item columns, and its id, as the write reads them. */
 type StoredRecord = Pick<
@@ -104,7 +111,7 @@ type StoredRecord = Pick<
  * than NULL: the unique index over (person, item) then holds on every dialect
  * without a partial index.
  */
-function targetColumns(target: RecentTarget): {
+export function targetColumns(target: RecentTarget): {
   targetType: "entry" | "single";
   targetSlug: string;
   entryId: string;
@@ -194,9 +201,10 @@ export class RecentItems {
   }
 
   /** `userId`'s newest `limit` records, newest first; none until the table exists. */
-  async list(userId: string, limit: number): Promise<RecentItem[]> {
+  async list(userId: string, limit: number): Promise<ListedRecentItem[]> {
     if (!(await this.present())) return [];
-    return this.db.select<RecentItem>(RECENT_ITEMS_TABLE, {
+    return this.db.select<ListedRecentItem>(RECENT_ITEMS_TABLE, {
+      columns: ["targetType", "targetSlug", "entryId", "openedAt"],
       where: { and: [{ column: "userId", op: "=", value: userId }] },
       orderBy: NEWEST_FIRST,
       limit,

@@ -236,6 +236,24 @@ describe.each(getConfiguredTestDialects())(
       expect(await titles(ben)).toEqual(["Open", "Gated"]);
     });
 
+    it("still lists the rest when one collection's items cannot be read", async () => {
+      const t = await boot();
+      const ana = as(await superAdminUser(t, "ri-ana"));
+      const broken = await note(t, "Broken");
+      const kept = await note(t, "Kept", OTHER);
+      const recent = recentItemsService();
+      await recent.record(ana, entry(broken));
+      await recent.record(ana, entry(kept, OTHER));
+      // The notes' table gone behind the registry's back, as a failed
+      // migration can leave it: reading those entries throws.
+      const notes = await t
+        .getService("collectionRegistryService")
+        .getCollectionBySlug(NOTES);
+      await t.adapter.dropTable(notes!.tableName, { ifExists: true });
+
+      expect(await titles(ana)).toEqual(["Kept"]);
+    });
+
     it("refuses to record what the person may not read or what does not exist, writing nothing", async () => {
       const t = await boot();
       const ben = as(await userWhoMay(t, "ri-ben", "read", [OTHER]));
