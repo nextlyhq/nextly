@@ -30,8 +30,13 @@ import {
   registerDeclaredBlocks,
   runningBlocks,
 } from "./blocks/registration-service";
+import {
+  carryChoicesReadAtStart,
+  choicesReadTargetCollection,
+} from "./choices-read-carry";
 import { clientRoles } from "./client-roles";
 import { collectionReach } from "./collection-reach";
+import { COMPONENTS_SLUG } from "./collections/components";
 import { ensureCompositionGraphRow } from "./composition-graph-lock";
 import {
   SITE_CSS_SERVICE,
@@ -101,7 +106,6 @@ import {
 } from "./plugin-definition/install-context";
 import {
   installLayoutComponentGuard,
-  installLayoutReadinessNotice,
   routesForLayouts,
 } from "./plugin-definition/layouts";
 import {
@@ -365,18 +369,17 @@ export const pageBuilder = (
       // collection, because it is a property of the plugin being INSTALLED: the
       // index table exists whether or not anything maintains it, and a host
       // that installs the plugin is asking for both.
-      // Refuse deleting a component a Layout still names. Registered beside
-      // the index maintenance because both answer "is this still in use", and
-      // separately because they answer it about different things: the index is
-      // a count over many pages, this is a refusal over few Layouts, and the
-      // refusal has to be exact at the moment it refuses.
+      // Refuse deleting a component the site names as its default header or
+      // footer. Registered beside the index maintenance because both answer
+      // "is this still in use", and separately because they answer it about
+      // different things: the index is a count over many pages, this is a
+      // refusal about the site's own choice, exact at the moment it refuses.
       installLayoutComponentGuard(ctx);
 
       // One template per collection, and the hooks around it.
       const templatesSlug = installTemplates(ctx, def);
 
-      // The site's one default Layout: refuse deleting or unpublishing it, and
-      // queue the repair when a write gets past that.
+      // A fresh site's starter header and footer, and the first fill.
       state.defaultLayoutSetup = installDefaultLayout(ctx, {
         siteHeaderFooter: def.siteHeaderFooter,
         componentStore: componentStoreOf(opts),
@@ -406,9 +409,8 @@ export const pageBuilder = (
       registerReadinessNotice(ctx, opts);
       // Who holds each address: pages and collection entries.
       installAddressClaims(ctx, def);
-      installLayoutReadinessNotice(ctx);
       // A component's retired fields, its removal hold and cleanup, the
-      // fence on every write, the component guards (after the Layout guard),
+      // fence on every write, the component guards (after the default guard),
       // and the rewrite's install.
       const rewriteInstall = installComponentRemoval(
         ctx,
@@ -450,8 +452,8 @@ export const pageBuilder = (
     destroy: async () => {
       await stopAddressClaims(state);
     },
-    // Seed the default Layout once the system is assembled, so a fresh site
-    // has one before its first page is drawn. Deliberately not awaited:
+    // Seed a fresh site's starter header and footer once the system is
+    // assembled, before its first page is drawn. Deliberately not awaited:
     // `seedDefaultLayoutAtStart` says why, and catches every failure itself.
     onReady: async ctx => {
       // The graph lock's row, where no data migration put it, in place before
@@ -462,6 +464,18 @@ export const pageBuilder = (
       await startAddressClaims(state);
       const setup = state.defaultLayoutSetup;
       if (setup !== null) void seedDefaultLayoutAtStart(setup);
+      // The components' read, carried once to the roles that held the
+      // retired layouts read. Deliberately not awaited: the carry catches
+      // every failure itself (`choices-read-carry`). The collection named
+      // here is the one the choices route admits by — the component store's
+      // own first, as `layoutChoicesAdmission` reads it — so the carried
+      // read is the read that reaches the route.
+      void carryChoicesReadAtStart({
+        components: choicesReadTargetCollection(opts, ctx.self),
+        db: ctx.db,
+        dialect: ctx.dialect,
+        warn: (message, meta) => ctx.logger.warn(message, meta),
+      });
     },
     // Moves with every migration of the plugin's own tables below.
     schemaVersion: pageBuilderSchemaPlugin.schemaVersion,
@@ -629,9 +643,6 @@ export const pageBuilder = (
         ...components.componentDelete,
         layouts.layoutChoices,
         layouts.fillNotices,
-        // Why the header & footer conversion has not finished, for the
-        // admin's notice to those who may manage the site.
-        layouts.carryOverNotice,
         layouts.areaComponents,
         pages.pageCollection,
         breakpoints.siteSettings,

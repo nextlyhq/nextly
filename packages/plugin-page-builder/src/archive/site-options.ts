@@ -52,6 +52,15 @@ const FILL_MARK_OPTIONS: ReadonlySet<string> = new Set([
   "filled-footer",
 ]);
 
+/** The option rows a backup carries but an export does not: the fill marks,
+ * and the choices read the carry granted once. A restored backup lands
+ * without that one, and re-running the carry could grant what an
+ * administrator took away. */
+const BACKUP_ONLY_OPTIONS: ReadonlySet<string> = new Set([
+  ...FILL_MARK_OPTIONS,
+  "choices-read-carried",
+]);
+
 /** What only a backup carries. */
 const BACKUP_ONLY: PluginArchiveRowLabel = {
   label: "runtime",
@@ -92,7 +101,7 @@ export function siteOptionLabel(name: unknown): PluginArchiveRowLabel {
   if (isSiteCss(name) || name === CUSTOM_WORD_COLOURS_OPTION) {
     return "settings";
   }
-  if (name === STARTER_OPTION || FILL_MARK_OPTIONS.has(name)) {
+  if (name === STARTER_OPTION || BACKUP_ONLY_OPTIONS.has(name)) {
     return BACKUP_ONLY;
   }
   return "runtime";
@@ -105,7 +114,7 @@ type Ids = Parameters<PluginArchiveTable["import"]>[1]["ids"];
 
 /**
  * A row's value with the ids it names given the ids the import gave them:
- * the starter's layout set and components, a fill mark's component and the
+ * the starter's components, a fill mark's component and the
  * person it is to tell. Anything else, or a value this code did not write,
  * is kept as it came.
  */
@@ -114,7 +123,6 @@ function valueHere(name: string, value: string, ids: Ids): string {
     const record = decodeStarterRecord(value);
     if (record === null) return value;
     return encodeStarterRecord({
-      set: ids.id("layouts", record.set),
       header: { ...record.header, id: ids.id("components", record.header.id) },
       footer: { ...record.footer, id: ids.id("components", record.footer.id) },
     });

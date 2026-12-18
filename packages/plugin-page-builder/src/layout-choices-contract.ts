@@ -15,8 +15,6 @@ import type {
   StoredSiteParts,
 } from "@nextlyhq/blocks-engine";
 
-import type { FencedLayoutState } from "./layout-removal/words";
-
 /** Where the Layout choices are read, under this plugin's own namespace. */
 export const LAYOUT_CHOICES_ROUTE_PATH = "/layouts/choices";
 
@@ -171,13 +169,6 @@ export interface LayoutChoice {
    * menu's note says ("Header only", "Footer only", "Header and footer").
    */
   readonly areasFilled: readonly RegionArea[];
-  /**
-   * Where the Layout stands with Remove Layout, when it is behind its fence:
-   * being removed now, or unpublished by it and not published since. A page
-   * write naming it is refused, so the picker offers it no longer. Absent for
-   * every other Layout.
-   */
-  readonly removal?: FencedLayoutState;
 }
 
 /** What the editor needs to know about one region's component. */

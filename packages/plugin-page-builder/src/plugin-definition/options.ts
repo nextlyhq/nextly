@@ -56,11 +56,9 @@ import type { PageBuilderTemplateOptions } from "../templates/template-addresses
  */
 export function pagesOptions(
   opts: PageBuilderOptions,
-  configStyle: SiteStyleData,
-  validateLayout: PagesCollectionOptions["validateLayout"]
+  configStyle: SiteStyleData
 ): PagesCollectionOptions {
   return {
-    ...(validateLayout === undefined ? {} : { validateLayout }),
     ...(opts.pagePreviewPath === undefined
       ? {}
       : { previewPath: opts.pagePreviewPath }),

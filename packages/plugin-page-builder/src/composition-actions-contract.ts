@@ -71,15 +71,10 @@ export interface PageActionRequest {
 export interface PageActionResult {
   readonly dryRun: boolean;
   readonly page: { readonly collection: string; readonly id: string };
-  /** The edits to the blocks field, as the editor would apply them; none for `set-layout`. */
+  /** The edits to the blocks field, as the editor would apply them. */
   readonly ops: readonly BuilderOp[];
   /** The page's blocks field as the action leaves it. */
   readonly document?: BlockDocument;
-  /** For `set-layout`: the page's Layout fields as the action leaves them. */
-  readonly layout?: {
-    readonly layout: string | null;
-    readonly noHeaderFooter: boolean;
-  };
   /** The id of a block the action added, for the next action to address. */
   readonly insertedId?: string;
   /** For `unbind-prop`: what was kept in the prop's place, and why. */

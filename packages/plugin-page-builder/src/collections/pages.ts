@@ -16,7 +16,6 @@ import { blocks } from "../fields/blocksHelper";
 import { PAGE_TITLE_WORDS, pageTitleProblem } from "../pages-write-contract";
 
 import { COMPONENTS_SLUG } from "./components";
-import { LAYOUTS_SLUG } from "./layouts";
 
 /** The slug pages are stored under, before any rename a host applies. */
 export const PAGES_SLUG = "pages";
@@ -127,14 +126,6 @@ export interface PagesCollectionOptions {
   breakpoints?: PreviewViewportsDeclaration;
 
   /**
-   * The `layout` field's own check, run on every write that sends a value for
-   * it, hooks or not: the floor that refuses a page put on a Layout being
-   * removed (`layout-removal/page-reference-guard`). Absent, the field checks
-   * nothing beyond its relationship.
-   */
-  validateLayout?: (value: unknown) => Promise<string | true>;
-
-  /**
    * How many characters (code points) the site's database column holds for
    * a title, read per write; undefined where it holds any length. A title
    * past it is refused on Title in plain words, never cut and never left to
@@ -162,13 +153,7 @@ export interface PagesCollectionOptions {
 export function pagesCollection(
   options: PagesCollectionOptions = {}
 ): CollectionConfig {
-  const {
-    previewPath,
-    publicAddress,
-    breakpoints,
-    validateLayout,
-    titleColumnHolds,
-  } = options;
+  const { previewPath, publicAddress, breakpoints, titleColumnHolds } = options;
 
   return defineCollection({
     slug: PAGES_SLUG,
@@ -204,50 +189,14 @@ export function pagesCollection(
       // builder arm: a page already holding a block document keeps rendering
       // rather than reading as empty against a field with a new name.
       blocks({ name: PAGES_CONTENT_FIELD, label: "Page Builder" }),
-      // The Layout this page is drawn inside. Empty means the site's default,
-      // which is the ordinary case: a page names a Layout only to differ from
-      // the rest of the site. A named Layout that is not published falls back
-      // to the default rather than drawing unpublished regions.
-      //
-      // Hidden, as is the switch below: the form keeps both values, and the
-      // page builder draws ONE Layout picker that writes them together (in the
-      // editor's Settings and on the Page Builder card), so an author makes one
-      // choice rather than reconciling two controls.
-      relationship({
-        name: "layout",
-        label: "Header & footer",
-        relationTo: LAYOUTS_SLUG,
-        admin: {
-          description: "Leave empty to use the site's default header & footer.",
-          hidden: true,
-        },
-        // A function, so it is no part of the stored schema: adding it changes
-        // no column and needs no migration.
-        ...(validateLayout === undefined
-          ? {}
-          : { validate: (value: unknown) => validateLayout(value) }),
-      }),
-      // Draw this page with no header or footer at all. It wins over any
-      // Layout the page also names, whoever wrote either field: a landing page
-      // switched off stays switched off when someone later picks a Layout.
-      // Any writer that may update the page may set it; it changes this page
-      // only.
-      checkbox({
-        name: "noHeaderFooter",
-        label: "No header or footer",
-        defaultValue: false,
-        admin: { hidden: true },
-      }),
       // The page's header and its footer, each chosen on its own: a part
       // that names nothing and is not switched off follows the site's
       // default for that part, so a page that changes its header keeps
       // following the site's footer. None wins over a component the same
-      // part also names, as the switch above does for a set. While a page
-      // still names a set (`layout`, `noHeaderFooter`), a part it has not
-      // chosen here keeps drawing what the set draws (`pagePartChoices`).
+      // part also names.
       //
-      // Hidden, as the set's fields are: the page builder draws the Header
-      // and Footer rows that write them.
+      // Hidden: the page builder draws the Header and Footer rows that
+      // write them.
       ...PAGE_PARTS.flatMap(part => [
         relationship({
           name: part,

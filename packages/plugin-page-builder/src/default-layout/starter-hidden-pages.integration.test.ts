@@ -2,9 +2,9 @@
  * A site whose visitors may not read its pages, on every configured dialect.
  * Its components store refuses the starter footer's Pages column, a list of
  * the pages sorted by a field visitors cannot see. The seed still gives the
- * site its starter header and footer and its default Layout, the footer
- * without that column and the rest of it as designed, and a start of the
- * site unchanged since writes nothing.
+ * site its starter header and footer, chosen straight as its default header
+ * and footer, the footer without that column and the rest of it as designed,
+ * and a start of the site unchanged since writes nothing.
  */
 process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
@@ -21,11 +21,9 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { COMPONENTS_SLUG } from "../collections/components";
-import { LAYOUTS_SLUG } from "../collections/layouts";
 import { PAGES_SLUG } from "../collections/pages";
 import { deleteUnplacedComponent } from "../component-delete/system-delete";
 import { fenceStore } from "../host-rewrite/fence";
-import { layoutRemovalStore } from "../layout-removal/store";
 import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
 import { pageBuilder } from "../plugin";
 import { startupSettled } from "../__tests__/entry-page-claims-harness";
@@ -47,7 +45,6 @@ import { starterRecordStore } from "./starter-record";
 import { readLayoutSettings } from "./store";
 
 const SLUGS = {
-  layouts: LAYOUTS_SLUG,
   settings: PAGE_BUILDER_SETTINGS_SLUG,
 } as const;
 
@@ -60,7 +57,7 @@ type Row = Record<string, unknown>;
 /** What a probe plugin reaches: the page builder's own tables. */
 interface Probe {
   db?: PluginDatabase;
-  dialect?: Parameters<typeof layoutRemovalStore>[1];
+  dialect?: Parameters<typeof starterRecordStore>[1];
 }
 
 function probePlugin(probe: Probe): PluginDefinition {
@@ -119,7 +116,6 @@ describe.each(getConfiguredTestDialects())(
         nextly: t.nextly,
         slugs: SLUGS,
         pagesSlug: PAGES_SLUG,
-        removals: layoutRemovalStore(db, on),
         warn: () => {},
         starter: {
           components: COMPONENTS_SLUG,
@@ -157,7 +153,7 @@ describe.each(getConfiguredTestDialects())(
       return found.items as Row[];
     }
 
-    it("gets its starter and default Layout, the footer without its Pages column, and an unchanged start writes nothing", async () => {
+    it("gets its starter and its default header and footer, the footer without its Pages column, and an unchanged start writes nothing", async () => {
       const on = await siteDatabase(dialect, "pb_starter_hidden");
       database = on;
       const t = await start(on);
@@ -193,10 +189,17 @@ describe.each(getConfiguredTestDialects())(
         )
       ).toBe(false);
       expect(JSON.stringify(footer?.content)).not.toContain('"Pages"');
-      // And the site's default Layout is the seed.
-      const settings = await readLayoutSettings(t.nextly, SLUGS);
-      expect(settings.seededLayout).not.toBeNull();
-      expect(settings.defaultLayout).toBe(settings.seededLayout);
+      // And the seed's own components are the site's default header and
+      // footer.
+      const header = made.find(row => row.title === "Starter header");
+      expect(await readLayoutSettings(t.nextly, SLUGS)).toMatchObject({
+        parts: {
+          defaultHeader: String(header?.id),
+          noDefaultHeader: false,
+          defaultFooter: String(footer?.id),
+          noDefaultFooter: false,
+        },
+      });
 
       // The start after it, which catches the address store up with the
       // page made above, as any start after a change does.

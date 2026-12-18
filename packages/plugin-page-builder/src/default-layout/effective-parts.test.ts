@@ -164,193 +164,38 @@ describe("effectivePartsFor", () => {
 
   it("draws none, as the site chose, for a part whose site default is None", async () => {
     const { nextly } = siteReading({
-      settings: { defaultLayout: "main", noDefaultHeader: true },
-      sets: [MAIN_SET],
+      settings: { noDefaultHeader: true, defaultFooter: "main-footer" },
       published: LIVE,
     });
     expect(await effectivePartsFor({}, { nextly, slugs })).toEqual({
       header: { kind: "none", reason: "default-none" },
-      footer: {
-        kind: "component",
-        id: "main-footer",
-        source: "default",
-        set: "main",
-      },
+      footer: { kind: "component", id: "main-footer", source: "default" },
     });
   });
 
-  describe("while a page or the site still names a header & footer set", () => {
-    it("draws the default set's parts for a page that names nothing", async () => {
-      const { nextly } = siteReading({
-        settings: { defaultLayout: "main" },
-        sets: [MAIN_SET],
-        published: LIVE,
-      });
-      expect(await effectivePartsFor({}, { nextly, slugs })).toEqual({
-        header: {
-          kind: "component",
-          id: "main-header",
-          source: "default",
-          set: "main",
-        },
-        footer: {
-          kind: "component",
-          id: "main-footer",
-          source: "default",
-          set: "main",
-        },
-      });
-    });
-
-    it("draws the set a page names, part by part, unless the page chose that part", async () => {
-      const { nextly } = siteReading({
-        settings: { defaultLayout: "main" },
-        sets: [
-          MAIN_SET,
-          { id: "promo-set", header: "promo-header", footer: "main-footer" },
-        ],
-        published: LIVE,
-      });
-      expect(
-        await effectivePartsFor({ layout: "promo-set" }, { nextly, slugs })
-      ).toEqual({
-        header: {
-          kind: "component",
-          id: "promo-header",
-          source: "page",
-          set: "promo-set",
-        },
-        footer: {
-          kind: "component",
-          id: "main-footer",
-          source: "page",
-          set: "promo-set",
-        },
-      });
-      expect(
-        await effectivePartsFor(
-          { layout: "promo-set", footer: "new-footer" },
-          { nextly, slugs }
-        )
-      ).toEqual({
-        header: {
-          kind: "component",
-          id: "promo-header",
-          source: "page",
-          set: "promo-set",
-        },
-        footer: { kind: "component", id: "new-footer", source: "page" },
-      });
-    });
-
-    it("follows the site for a page naming a set that is not published", async () => {
-      const { nextly } = siteReading({
-        settings: { defaultLayout: "main" },
-        sets: [MAIN_SET, { id: "draft-set", header: "promo-header" }],
-        published: LIVE,
-      });
-      expect(
-        await effectivePartsFor({ layout: "draft-set" }, { nextly, slugs })
-      ).toEqual({
-        header: {
-          kind: "component",
-          id: "main-header",
-          source: "default",
-          set: "main",
-        },
-        footer: {
-          kind: "component",
-          id: "main-footer",
-          source: "default",
-          set: "main",
-        },
-      });
-    });
-
-    it("draws none for both parts while the old switch is on, without reading the sets", async () => {
-      const { nextly, reads } = siteReading({
-        settings: { defaultLayout: "main" },
-        sets: [MAIN_SET],
-        published: LIVE,
-      });
-      expect(
-        await effectivePartsFor(
-          { layout: "main", noHeaderFooter: true },
-          { nextly, slugs }
-        )
-      ).toEqual({
-        header: { kind: "none", reason: "chose-none" },
-        footer: { kind: "none", reason: "chose-none" },
-      });
-      expect(reads.some(read => read.startsWith("layouts:"))).toBe(false);
-    });
-
-    it("falls back to the default set's header for a page whose own header is a draft while the old switch is on", async () => {
-      // The page names a header, which beats the switch for that part; while
-      // it is a draft the page draws the site's header, here the default
-      // set's, as the route draws it. The footer stays off with the switch.
-      const { nextly } = siteReading({
-        settings: { defaultLayout: "main" },
-        sets: [MAIN_SET],
-        published: LIVE,
-      });
-      expect(
-        await effectivePartsFor(
-          { noHeaderFooter: true, header: "draft-header" },
-          { nextly, slugs }
-        )
-      ).toEqual({
-        header: {
-          kind: "component",
-          id: "main-header",
-          source: "default",
-          set: "main",
-          fellBackFrom: "draft-header",
-        },
-        footer: { kind: "none", reason: "chose-none" },
-      });
-    });
-
-    it("says no default is set where the default set is not published", async () => {
-      const { nextly } = siteReading({
-        settings: { defaultLayout: "main" },
-        sets: [MAIN_SET],
-        published: ["main-header", "main-footer"],
-      });
-      expect(await effectivePartsFor({}, { nextly, slugs })).toEqual({
-        header: { kind: "none", reason: "no-default" },
-        footer: { kind: "none", reason: "no-default" },
-      });
-    });
-  });
-
-  it("draws a set's parts as the set draws them, asking nothing about their components", async () => {
+  it("reads no header & footer set a page or the site still holds", async () => {
+    // A page and settings stored before the sets were dropped: the set and
+    // the switch they name are left alone, and the parts follow the site.
     const { nextly, reads } = siteReading({
-      settings: { defaultLayout: "main" },
+      settings: { defaultLayout: "main", defaultHeader: "main-header" },
       sets: [MAIN_SET],
-      published: ["main"],
+      published: LIVE,
     });
-    expect(await effectivePartsFor({}, { nextly, slugs })).toEqual({
-      header: {
-        kind: "component",
-        id: "main-header",
-        source: "default",
-        set: "main",
-      },
-      footer: {
-        kind: "component",
-        id: "main-footer",
-        source: "default",
-        set: "main",
-      },
+    expect(
+      await effectivePartsFor(
+        { layout: "main", noHeaderFooter: true },
+        { nextly, slugs }
+      )
+    ).toEqual({
+      header: { kind: "component", id: "main-header", source: "default" },
+      footer: { kind: "none", reason: "no-default" },
     });
-    expect(reads).toEqual(["settings", "layouts:main"]);
+    expect(reads.some(read => read.startsWith("layouts:"))).toBe(false);
   });
 
-  it("asks about published components in one read, and reads no set it does not need", async () => {
+  it("asks about published components in one read", async () => {
     const { nextly, reads } = siteReading({
       settings: {
-        defaultLayout: "main",
         defaultHeader: "main-header",
         defaultFooter: "main-footer",
       },

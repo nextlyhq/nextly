@@ -3,8 +3,8 @@
  * through Nextly's own request handler with a signed session: the number the
  * bar says while the header is edited in place ("changes show on N pages")
  * and the header's own view says, read from the one component facts route.
- * Distinct pages, through the site's default set, a named set and a direct
- * placement, a page reached two ways counted once.
+ * Distinct pages, through the site's default, a page's own header and a
+ * direct placement, a page reached two ways counted once.
  *
  * @module __tests__/component-reach.integration.test
  */
@@ -16,7 +16,6 @@ process.env.NEXTLY_SECRET =
 
 import { COMPONENT_INSTANCE_TYPE } from "@nextlyhq/blocks-engine";
 import {
-  createTestNextly,
   getConfiguredTestDialects,
   type TestDialect,
   type TestNextly,
@@ -26,8 +25,6 @@ import { buildClaims, signAccessToken } from "nextly/auth";
 import { createDynamicHandlers } from "nextly/runtime";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { LAYOUTS_SLUG } from "../collections/layouts";
-import { ensureDefaultLayout } from "../default-layout/ensure-default";
 import { PAGE_BUILDER_SETTINGS_SLUG } from "../default-layout/settings-single";
 import {
   readLayoutSettings,
@@ -47,8 +44,9 @@ import {
 } from "../usage-health-service";
 import { componentUsageIndex } from "../component-usage";
 
+import { createTestNextly } from "./testing-after-start-seed";
+
 const SLUGS = {
-  layouts: LAYOUTS_SLUG,
   settings: PAGE_BUILDER_SETTINGS_SLUG,
 } as const;
 const ORIGIN = "http://localhost";
@@ -74,13 +72,6 @@ describe.each(getConfiguredTestDialects())(
         dialect,
         plugins: [plugin],
         seedPublic: true,
-      });
-      // The boot waited for its own seed, so the default is settled here
-      // and every case starts from it.
-      await ensureDefaultLayout({
-        nextly: current.nextly,
-        slugs: SLUGS,
-        warn: () => {},
       });
       return current;
     }
@@ -189,29 +180,10 @@ describe.each(getConfiguredTestDialects())(
       );
     }
 
-    async function set(
-      t: TestNextly,
-      slug: string,
-      header: string
-    ): Promise<string> {
-      return idOf(
-        await t.nextly.create({
-          collection: LAYOUTS_SLUG,
-          data: {
-            title: slug,
-            slug,
-            areas: [{ area: "header", component: header }],
-            status: "published",
-          },
-          overrideAccess: true,
-        })
-      );
-    }
-
     async function page(
       t: TestNextly,
       slug: string,
-      choice: { layout?: string; noHeaderFooter?: boolean },
+      choice: { header?: string; noHeader?: boolean },
       places?: string
     ): Promise<string> {
       return idOf(
@@ -243,31 +215,28 @@ describe.each(getConfiguredTestDialects())(
       );
     }
 
-    it("counts every page showing the header, through the default set, a named set and a direct placement, once each", async () => {
+    it("counts every page showing the header, through the site's default, a page's own and a placement, once each", async () => {
       const t = await boot();
       const header = await component(t, "site-header");
       const other = await component(t, "other-header");
-      const everywhere = await set(t, "everywhere", header);
-      const landing = await set(t, "landing", header);
-      const elsewhere = await set(t, "elsewhere", other);
       await writeLayoutSettings(
         t.nextly,
         SLUGS,
         await readLayoutSettings(t.nextly, SLUGS),
-        { defaultLayout: everywhere }
+        { defaultHeader: header }
       );
-      // Through the default set: one page following it, one naming it.
+      // Through the site's default: pages choosing no header of their own.
       await page(t, "home", {});
-      await page(t, "contact", { layout: everywhere });
-      // Through a named set.
-      await page(t, "about", { layout: landing });
-      // Placed on the page directly, with no set's header around it.
-      await page(t, "promo", { layout: landing, noHeaderFooter: true }, header);
+      await page(t, "contact", {});
+      // Through a page's own header.
+      await page(t, "about", { header });
+      // Placed on the page directly, with the header switched off besides.
+      await page(t, "promo", { noHeader: true }, header);
       // Reached two ways, counted once.
-      await page(t, "both", { layout: landing }, header);
-      // Not reached: another set's header, and no header at all.
-      await page(t, "press", { layout: elsewhere });
-      await page(t, "bare", { layout: landing, noHeaderFooter: true });
+      await page(t, "both", { header }, header);
+      // Not reached: another header of its own, and the header switched off.
+      await page(t, "press", { header: other });
+      await page(t, "bare", { noHeader: true });
 
       await indexSettled();
       const answer = await facts(await author(t), header);
@@ -280,20 +249,18 @@ describe.each(getConfiguredTestDialects())(
       const t = await boot();
       const header = await component(t, "site-header");
       const other = await component(t, "welcome-header");
-      const everywhere = await set(t, "everywhere", header);
-      const own = await set(t, "welcome-own", other);
       await writeLayoutSettings(
         t.nextly,
         SLUGS,
         await readLayoutSettings(t.nextly, SLUGS),
-        { defaultLayout: everywhere }
+        { defaultHeader: header }
       );
-      // Five pages following the site's header, and one with a set of its
+      // Five pages following the site's header, and one with a header of its
       // own: exactly five pages show it.
       for (const slug of ["home", "about", "work", "blog", "contact"]) {
         await page(t, slug, {});
       }
-      await page(t, "welcome", { layout: own });
+      await page(t, "welcome", { header: other });
 
       // Before the index has swept the documents stored, the count may be a
       // floor: a document not swept yet may place the header too. Whether

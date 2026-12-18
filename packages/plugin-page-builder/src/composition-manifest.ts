@@ -1,16 +1,15 @@
 /**
  * The composition manifest: what an API client or an agent reads before it
  * composes a page. It lists the site's patterns, its components with their
- * exposed fields, slots and variants (names and stable ids), its Layouts with
- * their regions and which is the site default, the collections each lives in,
- * and the actions that change them, each with its route, its service call and
- * the JSON Schema of its request.
+ * exposed fields, slots and variants (names and stable ids), the collections
+ * each lives in, and the actions that change them, each with its route, its
+ * service call and the JSON Schema of its request.
  *
  * Read AS THE CALLER, every part of it, through the same readers the editor's
- * panels use: the pattern and component libraries and the Layout choices. A
- * part the caller may not read is answered `readable: false` with no items,
- * rather than refusing the whole manifest, since an author who may place
- * components but not edit Layouts still composes pages. Every id a page
+ * panels use: the pattern and component libraries. A part the caller may not
+ * read is answered `readable: false` with no items, rather than refusing the
+ * whole manifest, since an author who may place components but not read
+ * patterns still composes pages. Every id a page
  * action takes is one this answers, as are the field, slot and variant ids a
  * definition edit takes, so a client need not guess one. An edit pointing at
  * a block inside a component names it by its node id in the definition, which
@@ -22,13 +21,10 @@
  * @experimental Settles when the composition API ships.
  * @module composition-manifest
  */
-import {
-  DEFAULT_LIMITS,
-  REGION_AREAS,
-  type ComponentDocument,
-  type DocumentLimits,
-  type RegionArea,
-  type NamedQueryDeclaration,
+import type {
+  ComponentDocument,
+  DocumentLimits,
+  NamedQueryDeclaration,
 } from "@nextlyhq/blocks-engine";
 import {
   DEFINITION_ACTION_KINDS,
@@ -36,14 +32,12 @@ import {
   TEMPLATE_ACTION_KINDS,
 } from "@nextlyhq/builder/ops";
 import {
-  getCachedNextly,
   NextlyError,
   respondDoc,
   type PluginRouteContext,
 } from "@nextlyhq/plugin-sdk";
 import { z } from "nextly/zod";
 
-import { LAYOUTS_SLUG } from "./collections/layouts";
 import { PAGES_SLUG } from "./collections/pages";
 import { PATTERNS_SLUG } from "./collections/patterns";
 import { TEMPLATES_SLUG } from "./collections/templates";
@@ -54,8 +48,6 @@ import {
 import { parsedWith, storeOf } from "./composition-route-kit";
 import { definitionActionRequestJsonSchema } from "./definition-actions-route";
 import { LAYOUT_LOCALE_MAX } from "./layout-choices-contract";
-import { fenceStates, readLayoutChoices } from "./layout-choices-route";
-import { layoutRemovalStore } from "./layout-removal/store";
 import {
   DEFAULT_COMPONENT_STORE,
   directComponentReads,
@@ -128,20 +120,6 @@ export interface ManifestComponent {
   readonly variants: readonly { readonly id: string; readonly label: string }[];
 }
 
-/** One Layout, by the id `set-layout` takes. */
-export interface ManifestLayout {
-  readonly id: string;
-  readonly title: string;
-  /** Whether it is published now; only a published Layout draws regions. */
-  readonly published: boolean;
-  /** Whether it is the site's default Layout. */
-  readonly isDefault: boolean;
-  readonly regions: readonly {
-    readonly area: RegionArea;
-    readonly componentId: string;
-  }[];
-}
-
 /** One action, as a client calls it over HTTP or through the service. */
 export interface ManifestAction {
   /** The service method that runs it. */
@@ -188,7 +166,6 @@ export interface CompositionManifest {
     readonly components: string;
     /** The field of a component row its definition is stored in. */
     readonly componentField: string;
-    readonly layouts: string;
     /**
      * The collection templates and entries' own designs are kept in, as the
      * host named it: the collection a page action on a template names, and
@@ -204,10 +181,6 @@ export interface CompositionManifest {
   };
   readonly patterns: ManifestTier<ManifestPattern>;
   readonly components: ManifestTier<ManifestComponent>;
-  readonly layouts: ManifestTier<ManifestLayout> & {
-    /** The site default's id; null when none is set or the caller cannot read it. */
-    readonly defaultLayout: string | null;
-  };
   readonly actions: readonly ManifestAction[];
   /** The site's named queries, which a list's `namedQuery` may name. */
   readonly namedQueries: readonly ManifestNamedQuery[];
@@ -261,7 +234,6 @@ export const compositionManifestSchema: z.ZodType<CompositionManifest> =
       patterns: id,
       components: id,
       componentField: id,
-      layouts: id,
       // Optional so a manifest from a server that predates it still parses.
       templates: id.optional(),
     }),
@@ -296,17 +268,6 @@ export const compositionManifestSchema: z.ZodType<CompositionManifest> =
         variants: z.array(z.strictObject({ id, label: text })),
       })
     ),
-    layouts: tier(
-      z.strictObject({
-        id,
-        title: text,
-        published: z.boolean(),
-        isDefault: z.boolean(),
-        regions: z.array(
-          z.strictObject({ area: z.enum(REGION_AREAS), componentId: id })
-        ),
-      })
-    ).extend({ defaultLayout: id.nullable() }),
     actions: z.array(
       z.strictObject({
         name: z.enum(["pageAction", "definitionAction", "templateAction"]),
@@ -369,18 +330,14 @@ export async function readCompositionManifest(
     patterns: ctx.self.collections[PATTERNS_SLUG] ?? PATTERNS_SLUG,
     components: store.collection,
     componentField: store.field,
-    layouts: ctx.self.collections[LAYOUTS_SLUG] ?? LAYOUTS_SLUG,
     // Named, not read: a client needs the slug to address a template with
     // the page actions, whether or not it may read the templates.
     templates: ctx.self.collections[TEMPLATES_SLUG] ?? TEMPLATES_SLUG,
   };
-  const [patterns, components, layouts] = await Promise.all([
+  const [patterns, components] = await Promise.all([
     readableTier(ctx, collections.patterns, () => patternTier(ctx)),
     readableTier(ctx, collections.components, () =>
       componentTier(ctx, setup, request.locale)
-    ),
-    readableTier(ctx, collections.layouts, () =>
-      layoutTier(ctx, setup, request.locale)
     ),
   ]);
   return {
@@ -388,7 +345,6 @@ export async function readCompositionManifest(
     collections,
     patterns,
     components,
-    layouts: { defaultLayout: null, ...layouts },
     actions: manifestActions(),
     namedQueries: (setup.namedQueries?.() ?? []).map(manifestNamedQuery),
   };
@@ -544,39 +500,6 @@ export function componentFacts(
         label: variant.label === "" ? variantId : variant.label,
       })
     ),
-  };
-}
-
-async function layoutTier(
-  ctx: PluginRouteContext,
-  setup: ManifestSetup,
-  locale: string | undefined
-) {
-  const choices = await readLayoutChoices(ctx, await getCachedNextly(), {
-    selected: null,
-    fence: fenceStates(layoutRemovalStore(ctx.db, ctx.dialect)),
-    store: setup.store ?? DEFAULT_COMPONENT_STORE,
-    limits: setup.limits?.() ?? DEFAULT_LIMITS,
-    ...(locale === undefined ? {} : { locale }),
-  });
-  const defaultLayout = choices.meta.defaultLayout;
-  return {
-    // A Layout behind Remove Layout's fence is refused by a page write, so
-    // it is no choice to offer.
-    items: choices.items
-      .filter(layout => layout.removal === undefined)
-      .map(layout => ({
-        id: layout.id,
-        title: layout.title,
-        published: layout.published,
-        isDefault: layout.id === defaultLayout,
-        regions: layout.regions.map(region => ({
-          area: region.area,
-          componentId: region.componentId,
-        })),
-      })),
-    truncated: choices.meta.more,
-    defaultLayout,
   };
 }
 

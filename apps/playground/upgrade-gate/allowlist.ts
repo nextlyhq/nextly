@@ -63,7 +63,22 @@ export const UPGRADE_CONSENT: readonly string[] = [
   "dc_form_uploads_locales.field",
   "dc_form_submission_resends_locales.notification",
   "dc_form_submission_resends_locales.requested_by",
+  // The retired header & footer sets' storage (#2869's contract step): the
+  // sets' tables, the pages' set columns and the settings' set columns are
+  // dropped; a site draws its header and footer from its own choices and the
+  // site's defaults from here on (see the changeset's upgrade note).
+  "dc_layouts",
+  "dc_layouts_locales",
+  "dc_pages.layout",
+  "dc_pages.no_header_footer",
+  "single_page_builder_settings.default_layout",
+  "single_page_builder_settings.default_layout_changed_by",
+  "single_page_builder_settings.seeded_layout",
 ];
+
+/** Why the retired header & footer sets' storage goes. */
+const SET_STORAGE_DROPPED =
+  "The header & footer sets' storage is dropped (the contract step of the sets' retirement, #2869): the sets' tables, a page's set columns and the settings' set columns go, and each site draws its header and footer from its own choices and the site's defaults from here on. Nothing an install keeps lives in them: the carry-over of the releases before moved every set into the pages' own choices and the site's defaults, and the changeset says a site coming from earlier must start once on alpha.91 or alpha.92 first.";
 
 /** Why the table keeping the source text of translations is created. */
 const TRANSLATION_SOURCES_KEPT =
@@ -1802,11 +1817,6 @@ export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
     reason: DRAFT_REQUIRED_NULLABLE,
   },
   {
-    operation: "change column dc_layouts.slug: text not null -> text null",
-    dialects: ["postgresql", "sqlite"],
-    reason: DRAFT_REQUIRED_NULLABLE,
-  },
-  {
     operation:
       "change column dc_patterns.granularity: text not null -> text null",
     dialects: ["postgresql", "sqlite"],
@@ -1915,12 +1925,6 @@ export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
       "change column dc_forms.slug: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) not null collate utf8mb4_0900_bin",
     dialects: ["mysql"],
     reason: SLUG_EXACT_COLLATION,
-  },
-  {
-    operation:
-      "change column dc_layouts.slug: varchar(255) not null collate utf8mb4_0900_ai_ci -> varchar(255) null collate utf8mb4_0900_bin",
-    dialects: ["mysql"],
-    reason: SLUG_EXACT_COLLATION_AND_DRAFT_REQUIRED_NULLABLE,
   },
   {
     operation:
@@ -2048,5 +2052,50 @@ export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
     operation: "add column single_site_style.design_changes: json null",
     dialects: ["mysql"],
     reason: DESIGN_CHANGES_KEPT,
+  },
+  {
+    operation: "drop table dc_layouts",
+    reason: SET_STORAGE_DROPPED,
+  },
+  {
+    operation: "drop table dc_layouts_locales",
+    reason: SET_STORAGE_DROPPED,
+  },
+  {
+    operation: "drop column dc_pages.layout",
+    reason: SET_STORAGE_DROPPED,
+  },
+  {
+    operation: "drop column dc_pages.no_header_footer",
+    reason: SET_STORAGE_DROPPED,
+  },
+  {
+    operation: "drop index dc_pages.idx_dc_pages_layout",
+    reason: SET_STORAGE_DROPPED,
+  },
+  {
+    operation:
+      "drop column single_page_builder_settings.default_layout",
+    reason: SET_STORAGE_DROPPED,
+  },
+  {
+    operation:
+      "drop column single_page_builder_settings.default_layout_changed_by",
+    reason: SET_STORAGE_DROPPED,
+  },
+  {
+    operation:
+      "drop column single_page_builder_settings.seeded_layout",
+    reason: SET_STORAGE_DROPPED,
+  },
+  {
+    operation:
+      "drop index single_page_builder_settings.idx_single_page_builder_settings_default_layout",
+    reason: SET_STORAGE_DROPPED,
+  },
+  {
+    operation:
+      "drop index single_page_builder_settings.idx_single_page_builder_settings_seeded_layout",
+    reason: SET_STORAGE_DROPPED,
   },
 ];

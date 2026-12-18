@@ -14,9 +14,9 @@ import type { DefaultLayoutSlugs } from "../default-layout/store";
 import type { HostAddress } from "../host-rewrite/contract";
 import { layoutAreasDocument } from "../layout-areas-document";
 
-/** What reading a page's Layout needs. */
+/** What reading a page's header and footer needs. */
 export interface LayoutRegionsDeps {
-  /** The pages collection, as renamed: only its entries are drawn in a Layout. */
+  /** The pages collection, as renamed: only its entries have a header and footer. */
   readonly pages: string;
   readonly slugs: DefaultLayoutSlugs;
   /** The components collection, as renamed. */
@@ -26,8 +26,7 @@ export interface LayoutRegionsDeps {
 /**
  * The header and footer a page is drawn with, as one document placing each,
  * or `undefined` for a document that is no page, or a page drawn with
- * neither. `id` names where they come from: the Layout, when every part
- * drawn comes from the same one, otherwise the first component drawn.
+ * neither. `id` names the first component drawn.
  */
 export async function layoutRegionsOf(
   at: Pick<HostAddress, "kind" | "slug" | "id">,
@@ -48,7 +47,7 @@ export async function layoutRegionsOf(
     depth: 0,
     status: "all",
     // The working draft where there is one: the blocks judged are the
-    // draft's, so the Layout must be the one that draft chooses.
+    // draft's, so the parts must be the ones that draft chooses.
     draft: true,
     overrideAccess: true,
   });
@@ -64,13 +63,11 @@ export async function layoutRegionsOf(
     return answer.kind === "component" ? [answer] : [];
   });
   if (drawn.length === 0) return undefined;
-  const sets = new Set(drawn.map(answer => answer.set));
-  const fromOneSet = sets.size === 1 ? [...sets][0] : undefined;
   // The parts as placements, by the one builder every header and footer
   // reader uses, so the report composes them as the render and the publish
   // check do.
   return {
-    id: fromOneSet ?? drawn[0].id,
+    id: drawn[0].id,
     value: layoutAreasDocument(drawn.map(answer => answer.id)),
   };
 }

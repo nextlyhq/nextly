@@ -262,6 +262,22 @@ function columnOf(field: string): string {
 }
 
 /**
+ * The retired header & footer sets' storage, which the upgrade drops whole:
+ * a value written there goes with its table or column on purpose, so the
+ * check counts nothing of it lost (the seeding still writes it, so the drop
+ * runs against a table that holds a row, as an upgraded site's does).
+ */
+const DROPPED_SET_STORAGE: readonly string[] = [
+  "dc_layouts",
+  "dc_layouts_locales",
+  "dc_pages.layout",
+  "dc_pages.no_header_footer",
+  "single_page_builder_settings.default_layout",
+  "single_page_builder_settings.default_layout_changed_by",
+  "single_page_builder_settings.seeded_layout",
+];
+
+/**
  * Each of `seeded` the database at `url` no longer holds where Nextly keeps it
  * (see the file's header), as `table.column`.
  */
@@ -273,6 +289,12 @@ export async function lostValues(
   return withQuery(dialect, url, async query => {
     const lost: string[] = [];
     for (const { table, id, column, value, locale } of seeded) {
+      if (
+        DROPPED_SET_STORAGE.includes(`${table}.${column}`) ||
+        DROPPED_SET_STORAGE.includes(table)
+      ) {
+        continue;
+      }
       const read = async (from: string, where: string, params: unknown[]) => {
         try {
           const [row] = await query(

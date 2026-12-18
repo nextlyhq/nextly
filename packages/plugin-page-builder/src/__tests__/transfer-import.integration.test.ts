@@ -40,12 +40,8 @@ import {
   PAGE_BUILDER_PLUGIN,
 } from "../blocks/registration-service";
 import { COMPONENTS_SLUG } from "../collections/components";
-import { LAYOUTS_SLUG } from "../collections/layouts";
 import { PATTERNS_SLUG } from "../collections/patterns";
-import {
-  readLayoutSettings,
-  writeLayoutSettings,
-} from "../default-layout/store";
+import { readLayoutSettings } from "../default-layout/store";
 import { PAGE_BUILDER_SETTINGS_SLUG } from "../default-layout/settings-single";
 import { blocksOf } from "../index";
 import { pageBuilder } from "../plugin";
@@ -85,10 +81,8 @@ const WRITES_EVERYTHING = [
   ...READS_EVERYTHING,
   "create-components",
   "create-patterns",
-  "create-layouts",
   "publish-components",
   "publish-patterns",
-  "publish-layouts",
   "update-site-style",
   ...PAGE_EDITOR_PERMISSIONS,
   "create-media",
@@ -308,7 +302,7 @@ describe.each(getConfiguredTestDialects())(
 
     /** A source site's item, exported, the source then shut down. */
     async function exported(
-      kind: "patterns" | "components" | "layouts",
+      kind: "patterns" | "components",
       pick: (site: SourceSite) => string
     ): Promise<{ file: TransferFile; site: SourceSite }> {
       const t = await boot();
@@ -398,7 +392,6 @@ describe.each(getConfiguredTestDialects())(
       return JSON.stringify({
         components: await rows(t, COMPONENTS_SLUG),
         patterns: await rows(t, PATTERNS_SLUG),
-        layouts: await rows(t, LAYOUTS_SLUG),
         pages: await rows(t, "pages"),
         media: await mediaCount(t),
         style: await siteStyle(t),
@@ -706,7 +699,6 @@ describe.each(getConfiguredTestDialects())(
         for (const kind of [
           "components",
           "patterns",
-          "layouts",
           "pages",
         ] as const) {
           const now = new Map(
@@ -1717,29 +1709,29 @@ describe.each(getConfiguredTestDialects())(
     it("imports a file made from a header & footer set as its header and footer components, adding no set and changing no default", async () => {
       const source = await boot();
       const site = await sourceSite(source);
-      const slugs = {
-        layouts: LAYOUTS_SLUG,
-        settings: PAGE_BUILDER_SETTINGS_SLUG,
-      };
-      // The source's default becomes the Layout exported, written as the
-      // settings' own writer writes it.
-      await writeLayoutSettings(
-        source.nextly,
-        slugs,
-        await readLayoutSettings(source.nextly, slugs),
-        { defaultLayout: site.layout }
-      );
-      expect(
-        (await readLayoutSettings(source.nextly, slugs)).defaultLayout
-      ).toBe(site.layout);
       const reader = await holding(source, READS_EVERYTHING);
       const exportedAnswer = await post(reader.cookie, [
         "transfer",
-        "layouts",
-        site.layout,
+        "components",
+        site.outer,
         "export",
       ]);
-      const file = exportedAnswer.body as unknown as TransferFile;
+      const exported = exportedAnswer.body as unknown as TransferFile;
+      // A file as a release that still kept sets made it from one: the set
+      // naming the header, and the file made from the set.
+      const file: TransferFile = {
+        ...exported,
+        root: { kind: "layout", id: "set-1" },
+        layouts: [
+          {
+            id: "set-1",
+            title: "Marketing",
+            slug: "marketing",
+            status: "published",
+            areas: [{ area: "header", component: site.outer }],
+          },
+        ],
+      };
 
       const t = await boot();
       await created(t, "pages", {
@@ -1747,8 +1739,8 @@ describe.each(getConfiguredTestDialects())(
         slug: unique("page"),
         content: { formatVersion: 1, kind: "page", nodes: [heading("x")] },
       });
+      const slugs = { settings: PAGE_BUILDER_SETTINGS_SLUG };
       const before = await readLayoutSettings(t.nextly, slugs);
-      const layoutsBefore = await rows(t, LAYOUTS_SLUG);
       const { cookie } = await holding(t, [
         ...WRITES_EVERYTHING,
         "manage-page-builder-site",
@@ -1762,7 +1754,6 @@ describe.each(getConfiguredTestDialects())(
 
       expect(answer.status).toBe(201);
       const after = await readLayoutSettings(t.nextly, slugs);
-      expect(after.defaultLayout).toBe(before.defaultLayout);
       expect(after.parts).toEqual(before.parts);
       // The set's header arrived as a component, and the file reads as made
       // from it; no set was added.
@@ -1773,7 +1764,6 @@ describe.each(getConfiguredTestDialects())(
         status: "published",
       });
       expect(answer.result.created?.layouts ?? {}).toEqual({});
-      expect(layoutsBefore).toEqual(await rows(t, LAYOUTS_SLUG));
     });
   }
 );

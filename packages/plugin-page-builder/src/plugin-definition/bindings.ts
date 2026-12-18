@@ -34,7 +34,6 @@ import { bindingUsesReader } from "../bindings-report/uses-store";
 import { canvasBindingsRoute } from "../canvas-bindings-route";
 import { canvasSourcesChangedRoute } from "../canvas-sources-changed-route";
 import { COMPONENTS_SLUG } from "../collections/components";
-import { LAYOUTS_SLUG } from "../collections/layouts";
 import { PAGES_SLUG } from "../collections/pages";
 import { PATTERNS_SLUG } from "../collections/patterns";
 import {
@@ -111,8 +110,9 @@ export function bindingReportParts(def: Definition): BindingReportParts {
       return {
         hostsOf: at => documentHosts(site, at),
         read,
-        // A page's Layout, as visitors are served it: its regions' components
-        // placed, so their bindings are judged against the page's entry.
+        // A page's header and footer, as visitors are served them: their
+        // components placed, so their bindings are judged against the page's
+        // entry.
         layoutOf: at => {
           const ctx = state.bindingReportCtx;
           const setup = state.defaultLayoutSetup;
@@ -181,7 +181,6 @@ export function bindingReportParts(def: Definition): BindingReportParts {
       )
         return "components";
       if (at.slug === named(PATTERNS_SLUG)) return "patterns";
-      if (at.slug === named(LAYOUTS_SLUG)) return "layouts";
       return "entries";
     },
   };
@@ -245,10 +244,9 @@ export function bindingReportParts(def: Definition): BindingReportParts {
             designs: async () => {
               const saves = await latestSave([
                 state.rewriteInstall?.store.collection ?? COMPONENTS_SLUG,
-                state.defaultLayoutSetup?.slugs.layouts ?? LAYOUTS_SLUG,
               ]);
-              // And the site's defaults, the Layout and each part's own,
-              // which every page following the site is drawn with.
+              // And the site's default for each part, which every page
+              // following the site is drawn with.
               const setup = state.defaultLayoutSetup;
               if (setup === null) return saves;
               const { getCachedNextly } = await import("@nextlyhq/plugin-sdk");

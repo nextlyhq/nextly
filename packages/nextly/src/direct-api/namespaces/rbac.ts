@@ -47,6 +47,7 @@ import type {
   FindRoleByIDArgs,
   FindRolesArgs,
   GetRolePermissionsArgs,
+  AddRolePermissionArgs,
   ListApiKeysArgs,
   ListResult,
   MutationResult,
@@ -83,6 +84,9 @@ export interface RolesNamespace {
   delete(args: DeleteRoleArgs): Promise<MutationResult<{ id: string }>>;
   getPermissions(args: GetRolePermissionsArgs): Promise<Permission[]>;
   setPermissions(args: SetRolePermissionsArgs): Promise<Permission[]>;
+  addPermission(
+    args: AddRolePermissionArgs
+  ): Promise<MutationResult<{ added: boolean }>>;
 }
 
 /**
@@ -273,6 +277,36 @@ export function createRolesNamespace(ctx: NextlyContext): RolesNamespace {
       );
 
       return fullPerms.filter((p): p is Permission => p !== null);
+    },
+
+    async addPermission(
+      args: AddRolePermissionArgs
+    ): Promise<MutationResult<{ added: boolean }>> {
+      await checkWrite(
+        ctx.defaultConfig,
+        args,
+        SYSTEM_WRITE_POLICY.roles.setPermissions
+      );
+      // The service adds under the lock on the role's row, reading what the
+      // role holds there: a change another writer lands while this call runs
+      // is kept, where a replace from a list read outside the lock would
+      // take it back off.
+      const added = await ctx.rbacRolePermissionService.addPermissionToRole(
+        args.roleId,
+        {
+          action: args.action,
+          resource: args.resource,
+          name: args.name,
+          slug: args.slug,
+        },
+        directApiSecurityActor(ctx.defaultConfig, args)
+      );
+      return {
+        message: added
+          ? "The permission was added to the role."
+          : "The role holds the permission already.",
+        item: { added },
+      };
     },
   };
 }

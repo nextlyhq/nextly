@@ -1,24 +1,17 @@
 /**
- * The store's Layout lookups ask only for ids.
- *
- * Each answers "which of these exist" or "which are published", and only the
- * id is read from the rows. A read that fetched whole rows would pass every
- * behavioural test while loading each Layout's areas, so the request itself is
- * what is asserted: a recording fake keeps every `find` it is asked.
+ * The settings store: its one write sends the version it was read at, and the
+ * defaults' fingerprint changes exactly when what a part's default names does.
  */
 import { describe, expect, it } from "vitest";
 
 import {
-  changedByOf,
   defaultsFingerprint,
-  layoutExists,
-  publishedLayoutIds,
   readLayoutSettings,
   writeLayoutSettings,
   type DefaultLayoutDirectApi,
 } from "./store";
 
-const SLUGS = { layouts: "layouts", settings: "page-builder-settings" };
+const SLUGS = { settings: "page-builder-settings" };
 
 /** A Direct API that answers every `find` with `rows` and records the asks. */
 function recording(rows: { id: string }[]) {
@@ -31,30 +24,6 @@ function recording(rows: { id: string }[]) {
   } as unknown as Pick<DefaultLayoutDirectApi, "find">;
   return { nextly, asked };
 }
-
-describe("the store's Layout lookups", () => {
-  it("asks only for ids when answering which Layouts are published", async () => {
-    const { nextly, asked } = recording([{ id: "a" }]);
-
-    const published = await publishedLayoutIds(nextly, SLUGS, ["a", "b"]);
-
-    expect([...published]).toEqual(["a"]);
-    expect(asked).toHaveLength(1);
-    expect(asked[0]).toMatchObject({
-      status: "published",
-      select: { id: true },
-    });
-  });
-
-  it("asks only for ids when answering whether a Layout exists", async () => {
-    const { nextly, asked } = recording([{ id: "a" }]);
-
-    expect(await layoutExists(nextly, SLUGS, "a")).toBe(true);
-
-    expect(asked).toHaveLength(1);
-    expect(asked[0]).toMatchObject({ status: "all", select: { id: true } });
-  });
-});
 
 describe("writing the settings from a read of them", () => {
   // A write decided on a read sends that read's version, so a default chosen
@@ -72,13 +41,13 @@ describe("writing the settings from a read of them", () => {
   }
 
   it("sends the version the settings were read at", async () => {
-    const { nextly, written } = settingsApi({ defaultLayout: "a", _rev: "4" });
+    const { nextly, written } = settingsApi({ defaultHeader: "a", _rev: "4" });
     const read = await readLayoutSettings(nextly, SLUGS);
     expect(read.rev).toBe("4");
 
-    await writeLayoutSettings(nextly, SLUGS, read, { defaultLayout: "b" });
+    await writeLayoutSettings(nextly, SLUGS, read, { defaultHeader: "b" });
 
-    expect(written).toEqual([{ defaultLayout: "b", _rev: "4" }]);
+    expect(written).toEqual([{ defaultHeader: "b", _rev: "4" }]);
   });
 
   it("sets settings never stored whatever is there, since there is nothing to be out of date with", async () => {
@@ -86,48 +55,31 @@ describe("writing the settings from a read of them", () => {
     const read = await readLayoutSettings(nextly, SLUGS);
     expect(read.rev).toBeUndefined();
 
-    await writeLayoutSettings(nextly, SLUGS, read, { defaultLayout: "b" });
+    await writeLayoutSettings(nextly, SLUGS, read, { defaultHeader: "b" });
 
-    expect(written).toEqual([{ defaultLayout: "b", _overwrite: true }]);
+    expect(written).toEqual([{ defaultHeader: "b", _overwrite: true }]);
   });
 
   // A write decided on no read of the settings, such as choosing a default,
   // sets its values over whatever they hold, version or not.
   it("sets the values whatever the settings hold when the write says so", async () => {
-    const { nextly, written } = settingsApi({ defaultLayout: "a", _rev: "4" });
+    const { nextly, written } = settingsApi({ defaultHeader: "a", _rev: "4" });
 
     await writeLayoutSettings(nextly, SLUGS, "overwrite", {
-      defaultLayout: "b",
+      defaultHeader: "b",
     });
 
-    expect(written).toEqual([{ defaultLayout: "b", _overwrite: true }]);
-  });
-});
-
-describe("who chose the default, as the settings record it", () => {
-  it("names an API key as the key, and a person as the person", () => {
-    expect(
-      changedByOf({ kind: "api-key", userId: "owner-1", apiKeyId: "key-1" })
-    ).toBe("api-key:key-1");
-    expect(changedByOf({ kind: "user", userId: "person-1" })).toBe(
-      "user:person-1"
-    );
+    expect(written).toEqual([{ defaultHeader: "b", _overwrite: true }]);
   });
 });
 
 describe("defaultsFingerprint", () => {
-  const settings = (
-    parts: Record<string, unknown>,
-    defaultLayout: string | null = "main"
-  ) => ({
-    defaultLayout,
-    seededLayout: null,
-    defaultLayoutChangedBy: null,
+  const settings = (parts: Record<string, unknown>) => ({
     parts,
     rev: undefined,
   });
 
-  it("changes when the site's default header or footer changes, not only its set", () => {
+  it("changes when the site's default header or footer changes", () => {
     const before = defaultsFingerprint(
       settings({ defaultHeader: "site-header", defaultFooter: "site-footer" })
     );
@@ -147,14 +99,6 @@ describe("defaultsFingerprint", () => {
     expect(
       defaultsFingerprint(
         settings({ noDefaultHeader: true, defaultFooter: "site-footer" })
-      )
-    ).not.toBe(before);
-    expect(
-      defaultsFingerprint(
-        settings(
-          { defaultHeader: "site-header", defaultFooter: "site-footer" },
-          "other"
-        )
       )
     ).not.toBe(before);
   });
