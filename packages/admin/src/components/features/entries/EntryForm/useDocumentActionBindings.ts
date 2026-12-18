@@ -27,7 +27,6 @@ import {
 import { useDocumentHistory } from "@admin/components/features/versions/document-history-context";
 import { REVIEW_REREADING } from "@admin/hooks/queries/useReviewState";
 import type { RestoreOutcome } from "@admin/hooks/useAutosaveRecovery";
-import { useCan } from "@admin/hooks/useCan";
 import { useLocalization } from "@admin/hooks/useLocalization";
 import type { PartReview } from "@admin/types/workflows";
 
@@ -46,6 +45,7 @@ import {
 } from "./DocumentActionBar";
 import { useCopyIdAction } from "./DocumentIdCopy";
 import { effectiveEntryStatus, everPublishedOnRecord } from "./entry-address";
+import { usePublishPermissions } from "./publish-permissions";
 import type {
   DeleteOutcome,
   SubmitOutcome,
@@ -474,6 +474,12 @@ export interface DocumentLifecycle {
   draftsEnabled: boolean;
   /** Whether this person may publish it. */
   canPublish: boolean;
+  /**
+   * Whether the answer behind `canPublish` is in hand: while it is not
+   * (`false`), `canPublish` is false for now rather than a refusal. Left out,
+   * it is in hand, as for a lifecycle a surface builds for itself.
+   */
+  publishAccessKnown?: boolean;
   /** The active language's lifecycle status. */
   status: "draft" | "published";
   /** Whether saved changes wait beside the live version. */
@@ -759,8 +765,11 @@ export function useDocumentActionBindings({
   // that moves a document into `published` from a caller lacking it. An author
   // keeps Save Draft and stops there. Unpublish is gated separately, since
   // taking content down is a different responsibility from putting it up.
-  const canPublishDocument = useCan(`publish-${collectionSlug}`);
-  const canUnpublishDocument = useCan(`unpublish-${collectionSlug}`);
+  const {
+    canPublish: canPublishDocument,
+    canUnpublish: canUnpublishDocument,
+    publishAccessKnown,
+  } = usePublishPermissions(collectionSlug);
 
   // - hasStatus + create or hasStatus+edit+draft → Save Draft + Publish
   //   (the user is working on something not yet live).
@@ -973,6 +982,7 @@ export function useDocumentActionBindings({
       hasStatus,
       draftsEnabled,
       canPublish: canPublishDocument,
+      publishAccessKnown,
       status: effectiveStatus === "published" ? "published" : "draft",
       hasWorkingDraft,
       everPublished:
