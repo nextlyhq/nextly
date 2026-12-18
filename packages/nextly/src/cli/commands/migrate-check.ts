@@ -2,7 +2,11 @@
  * `nextly migrate:check`.
  *
  * CI-friendly integrity verification for migration files. Does NOT
- * connect to a database. Every check runs, and every finding is reported
+ * connect to a database, with one exception: on a history whose newest
+ * snapshot predates recording each entity's plugin, it asks the database
+ * `DATABASE_URL` reaches, read-only, which plugin a collection, Single or
+ * field group the configuration no longer declares belongs to, as
+ * `migrate:create` does. Every check runs, and every finding is reported
  * with its own error code, so one CI run shows all that needs fixing:
  *
  *   1. CHECKSUM_MISMATCH  - A `.sql` file's content differs from the
@@ -102,6 +106,10 @@ import {
 } from "../../domains/schema/migrate/unwritten-changes";
 import { reportMigrationAddresses } from "../../domains/schema/migrate-create/addresses";
 import { withFieldGroupTables } from "../../domains/schema/migrate-create/app-migration-inputs";
+import {
+  departedPluginEntities,
+  type EntityProvenance,
+} from "../../domains/schema/migrate-create/departed-plugin-entities";
 import { describeSettingsChange } from "../../domains/schema/migrate-create/entity-settings";
 import type { MinimalConfigEntity } from "../../domains/schema/migrate-create/generate";
 import { reportMigrationSiblingFields } from "../../domains/schema/migrate-create/sibling-fields";
@@ -336,6 +344,10 @@ export async function runMigrateCheck(
     // The changes not yet in a migration, as `migrate:create` plans them from the inputs it reads:
     // the configuration, the plugins, the Builder's definitions and the app's extension tables.
     // This check reads no database, so settings an earlier snapshot never recorded are a notice.
+    // One exception: where the newest snapshot predates recording each entity's plugin, which
+    // plugin an entity belongs to is read from the database `DATABASE_URL` reaches, read-only, as
+    // `migrate:create` reads it (`databaseEntityProvenance`). Asked only then; with no database
+    // reachable, the history's own record is all the check has.
     unwritten: () =>
       unwrittenChangesOf({
         config: configResult.config,
@@ -346,6 +358,7 @@ export async function runMigrateCheck(
         migrationsDir,
         dialect,
         logger,
+        entityProvenance: () => checkEntityProvenance(dialect),
       }),
     dialect,
     declared,
@@ -361,6 +374,9 @@ export async function runMigrateCheck(
       dialect,
     }),
     definitions,
+    configuredPlugins: new Set(
+      (configResult.config.plugins ?? []).map(plugin => plugin.name)
+    ),
     earlier,
     // Asked again, its notices already given once.
     beforeVerdict: () => refuseLeftSave(() => undefined),
@@ -616,6 +632,12 @@ export async function runChecks(args: {
    * checked.
    */
   definitions?: BuilderDefinitions;
+  /**
+   * Every plugin the configuration lists, by name: a collection the newest snapshot records for a
+   * plugin no longer among them is kept (`departedPluginEntities`), so a Builder relationship to it
+   * is judged as `migrate:create` judges it. Omitted, none is taken for kept.
+   */
+  configuredPlugins?: ReadonlySet<string>;
   /** What the command found before these checks ran, reported with theirs. */
   earlier?: readonly CheckFinding[];
   /**
@@ -728,7 +750,7 @@ export async function runChecks(args: {
     });
   }
   if (latest !== undefined) {
-    findings.push(...againstLatest(args, latest, logger));
+    findings.push(...(await againstLatest(args, latest, logger)));
   }
 
   const withheld = findings.find(
@@ -754,22 +776,56 @@ export async function runChecks(args: {
 }
 
 /**
+ * Which plugin each entity the reachable database records belongs to, read-only, through the one
+ * reader `migrate:create` asks (`databaseEntityProvenance`). Asked only on a history whose newest
+ * snapshot does not name an entity's plugin; undefined where no database can be read.
+ */
+async function checkEntityProvenance(
+  dialect: SupportedDialect
+): Promise<EntityProvenance | undefined> {
+  const { databaseEntityProvenance } = await import("./migrate-create");
+  return databaseEntityProvenance(dialect);
+}
+
+/**
  * What the checks against the newest snapshot find: the Builder's definitions, the addresses and
  * the sibling fields, each judged as `migrate:create` judges them.
  */
-function againstLatest(
-  args: Pick<Parameters<typeof runChecks>[0], "definitions" | "entities">,
+async function againstLatest(
+  args: Pick<
+    Parameters<typeof runChecks>[0],
+    "definitions" | "entities" | "configuredPlugins" | "dialect"
+  >,
   latest: Awaited<ReturnType<typeof loadLatestSnapshot>>,
   logger: CommandContext["logger"]
-): CheckFinding[] {
+): Promise<CheckFinding[]> {
   const findings: CheckFinding[] = [];
   // The Builder's definitions, judged before the drift that would show a lost
   // entity as a drop: `migrate:create` refuses each of these with this message.
   if (args.definitions !== undefined) {
     try {
+      // The collections a departed plugin keeps, as `migrate:create` carries them: a relationship
+      // to one still has its table. On a history older than the plugin record, the plugin is read
+      // from the reachable database, as the unwritten-changes check reads it.
+      const { dialect } = args;
+      const kept =
+        args.configuredPlugins === undefined
+          ? []
+          : (
+              await departedPluginEntities({
+                recorded: latest?.data.entities,
+                permissions: undefined,
+                declared: args.definitions.merged,
+                configured: args.configuredPlugins,
+                ...(dialect === undefined
+                  ? {}
+                  : { fromDatabase: () => checkEntityProvenance(dialect) }),
+              })
+            ).collections.map(collection => collection.slug);
       judgeBuilderDefinitions({
         definitions: args.definitions,
         recorded: latest?.data.entities,
+        keptCollections: kept,
       });
     } catch (error) {
       findings.push(findingOrExit(error, logger));
