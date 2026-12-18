@@ -32,11 +32,12 @@ import type { StyleFieldSurroundings } from "./style-field-surroundings";
 /**
  * The gap a block meets: `own` where its own margin overrides it, `gap` where
  * the gap is the block's top margin. `size` is the gap's computed length
- * ("16px"), `container` the container's name in the Layers panel.
+ * ("16px"), `undefined` where the canvas shows none to read; `container` is
+ * the container's name in the Layers panel.
  */
 export interface MarginGap {
   readonly kind: "gap" | "own";
-  readonly size: string;
+  readonly size: string | undefined;
   readonly container: string;
 }
 
@@ -89,7 +90,8 @@ export function useMarginGap(
  * A computed length as the panel says it: "16 px", rounded to a tenth, as a
  * fluid gap computes to a length no author typed ("23.9937px").
  */
-function gapSizeWords(size: string): string {
+function gapSizeWords(size: string | undefined): string | undefined {
+  if (size === undefined) return undefined;
   const match = /^(-?[\d.]+)([a-z%]*)$/i.exec(size.trim());
   if (match === null) return size.trim();
   const rounded = String(Math.round(Number(match[1]) * 10) / 10);
@@ -113,7 +115,7 @@ export function marginStartingNumber(
 ): string | undefined {
   if (!writesTop || gap?.kind !== "gap") return inForce;
   // Said without the space the panel's words put before a unit, as typed.
-  return gapSizeWords(gap.size).replace(" ", "");
+  return gapSizeWords(gap.size)?.replace(" ", "");
 }
 
 /** The line under a block's Margin where its own margin overrides the gap. */
