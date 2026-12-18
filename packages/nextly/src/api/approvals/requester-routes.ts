@@ -19,40 +19,30 @@
 import { z } from "zod";
 
 import { acceptedOwnOrigin } from "../../auth/csrf/validate";
-import { approvalPagePath } from "../../domains/agent-access/approvals/approval-notice";
 import type { ApprovalRequests } from "../../domains/agent-access/approvals/approval-requests";
-import { stateAt } from "../../domains/agent-access/approvals/request-states";
-import type { ApprovalRequestRow } from "../../domains/agent-access/approvals/types";
+import {
+  APPROVAL_REQUESTS_PAGE_MOST,
+  approvalRequestView as viewOf,
+} from "../../domains/agent-access/approvals/request-view";
 import { genericPublicMessage } from "../../errors/error-codes";
 import { NextlyError } from "../../errors/nextly-error";
-import type { ApprovalRequestState } from "../../schemas/approval-requests/types";
 import type { CommandDoorCaller } from "../command-door/authenticate";
 import { respondAction, respondDoc, respondList } from "../response-shapes";
 
 /** The first path segment the routes answer under `{api}/command`. */
 const APPROVALS = "approvals";
 
-/** The most requests one list answers, and the page size when none is asked. */
-const LIST_LIMIT = 50;
+/**
+ * The most requests one list answers, and the page size when none is asked:
+ * the most a page of a caller's requests holds, however it is read.
+ */
+const LIST_LIMIT = APPROVAL_REQUESTS_PAGE_MOST;
 
 /** A list's page and size, from its query: page 1 of 50 unless asked. */
 const LIST_QUERY = z.object({
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(LIST_LIMIT).default(LIST_LIMIT),
 });
-
-/** Each stored state as the caller reads it: running is still approved. */
-const STATE_WORDS: Readonly<Record<ApprovalRequestState, string>> = {
-  waiting: "waiting",
-  approved: "approved",
-  running: "approved",
-  ran: "ran",
-  failed: "failed",
-  out_of_date: "out of date",
-  refused: "refused",
-  withdrawn: "withdrawn",
-  expired: "expired",
-};
 
 /**
  * Whether `params` (the path below the API's base) names these routes.
@@ -66,35 +56,6 @@ export function isApprovalsPath(params: readonly string[]): boolean {
 /** The sign-in family a caller's requests are kept under, or null for a key. */
 function familyOf(caller: CommandDoorCaller): string | null {
   return caller.kind === "cli" ? caller.credential.familyId : null;
-}
-
-/**
- * A request as its caller reads it: what it holds and where it stands, the
- * page's link, and its result. Never the inputs: the caller sent them.
- */
-function viewOf(row: ApprovalRequestRow, origin: string, now: number) {
-  return {
-    id: row.id,
-    state: STATE_WORDS[stateAt(row, now)],
-    link: `${origin}${approvalPagePath(row.id)}`,
-    summary: row.summary,
-    agent: row.agentName,
-    operations: row.items.map(item => ({
-      operation: item.operation,
-      command: item.command,
-      level: item.level,
-      steps: item.steps,
-      summary: item.summary,
-    })),
-    createdAt: new Date(row.createdAt).toISOString(),
-    expiresAt: new Date(row.endsAt).toISOString(),
-    decidedAt:
-      row.decidedAt === null ? null : new Date(row.decidedAt).toISOString(),
-    decidedVia: row.decidedVia,
-    result: row.result,
-    errorCode: row.errorCode,
-    ranAt: row.ranAt === null ? null : new Date(row.ranAt).toISOString(),
-  };
 }
 
 function notFound(): NextlyError {
@@ -140,7 +101,10 @@ async function familyList(
   const { rows, total } =
     family === null
       ? { rows: [], total: 0 }
-      : await approvals().listForFamily(family, { page, limit });
+      : await approvals().listForFamily(family, {
+          limit,
+          offset: (page - 1) * limit,
+        });
   const origin = acceptedOwnOrigin(req);
   const totalPages = Math.max(1, Math.ceil(total / limit));
   return respondList(
@@ -175,8 +139,9 @@ export async function answerApprovals(
   if (req.method !== method) throw methodNotAllowed();
   if (id === undefined) return familyList(req, family, approvals);
   if (action === undefined) {
-    const row = await approvals().get(id);
-    if (row === null || row.credentialFamilyId !== family) throw notFound();
+    // A key has no family, so no request is its own.
+    if (family === null) throw notFound();
+    const row = await approvals().getForFamily(id, { familyId: family });
     return respondDoc(viewOf(row, origin, Date.now()));
   }
   // The withdrawal, the one address left.

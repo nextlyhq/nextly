@@ -842,6 +842,10 @@
     "count": 1,
     "digests": ["75133300085c5b1d"]
   },
+  "packages/nextly/src/route-handler/request/direct-dispatch.ts": {
+    "count": 1,
+    "digests": ["c2df31454df025bd"]
+  },
   "packages/nextly/src/route-handler/route-parser.ts": {
     "count": 1,
     "digests": ["618413b00a8fa802"]
@@ -855,8 +859,8 @@
     "digests": ["d1938ae75e12cb5f"]
   },
   "packages/nextly/src/routeHandler.ts": {
-    "count": 2,
-    "digests": ["88cc9af4e10532f7", "c2df31454df025bd"]
+    "count": 1,
+    "digests": ["88cc9af4e10532f7"]
   },
   "packages/nextly/src/runtime/notifications/__tests__/build-event.test.ts": {
     "count": 1,

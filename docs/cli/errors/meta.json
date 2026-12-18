@@ -26,6 +26,7 @@
     "ai-target-not-an-entry",
     "ai-target-not-found",
     "ai-task-not-described",
+    "approval-requests-need-sign-in",
     "approvals-not-available",
     "background-run-cancelled",
     "background-run-failed",
