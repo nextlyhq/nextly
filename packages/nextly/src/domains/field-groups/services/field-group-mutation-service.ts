@@ -1286,7 +1286,7 @@ export class FieldGroupMutationService extends BaseService {
     scope?.placementEntities.push(
       params.componentSlug !== undefined
         ? { kind: "fieldGroup", slug: params.componentSlug }
-        : isNotAnEntryWrite(write)
+        : write === undefined || isNotAnEntryWrite(write)
           ? { kind: "collection", slug: "" }
           : { kind: write.kind, slug: write.slug }
     );
@@ -1525,7 +1525,7 @@ export class FieldGroupMutationService extends BaseService {
     scope?.placementEntities.push(
       params.componentSlug !== undefined
         ? { kind: "fieldGroup", slug: params.componentSlug }
-        : isNotAnEntryWrite(write)
+        : write === undefined || isNotAnEntryWrite(write)
           ? { kind: "collection", slug: "" }
           : { kind: write.kind, slug: write.slug }
     );
