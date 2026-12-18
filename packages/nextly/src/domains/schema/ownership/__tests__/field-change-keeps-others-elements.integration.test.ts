@@ -1051,6 +1051,8 @@ describe.each(getConfiguredTestDialects())(
             .filter(field => field.name !== "code"),
           confirmed: true,
           schemaVersion: await schemaVersionOf(t, "dynamic_collections", slug),
+          // MySQL's push made the text fields `varchar(255)`, which the Builder brings to `text`.
+          acknowledgedConversions: ["title", "note"],
           ...dropping("code"),
         }
       ).then(
@@ -1175,7 +1177,8 @@ describe.each(getConfiguredTestDialects())(
           (error: unknown) => error
         );
 
-      const saved = await save({});
+      // MySQL's push made the text field `varchar(255)`, which the Builder brings to `text`.
+      const saved = await save({ acknowledgedConversions: ["title"] });
 
       expect(saved, String(saved)).toBeUndefined();
       const after = await markerOf(t);
