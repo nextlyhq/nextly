@@ -176,12 +176,12 @@ function endingColumns(
 
 /**
  * The approval page's reference to a request, as a held run hands it back:
- * the page's link on the site at `origin`.
+ * the page's link on the site at `origin`, and what it asks in one line.
  *
  * @experimental
  */
 export function approvalRequestRef(
-  request: Pick<ApprovalRequestRow, "id" | "endsAt">,
+  request: Pick<ApprovalRequestRow, "id" | "endsAt" | "summary">,
   origin: string
 ): ApprovalRequestRef {
   return {
@@ -189,6 +189,7 @@ export function approvalRequestRef(
     link: `${origin}${approvalPagePath(request.id)}`,
     expiresAt: new Date(request.endsAt).toISOString(),
     state: "waiting",
+    summary: request.summary.title,
   };
 }
 
