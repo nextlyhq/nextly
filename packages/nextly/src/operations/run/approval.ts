@@ -93,6 +93,12 @@ export interface ApprovalRequestRef {
   /** When the request ends unanswered, as an ISO 8601 time. */
   readonly expiresAt: string;
   readonly state: "waiting";
+  /**
+   * What it asks, in one line ("Publish 3 posts, delete 1 post"), for the
+   * command line to print beside the link. Absent from a request whose rules
+   * gave none.
+   */
+  readonly summary?: string;
 }
 
 /**
