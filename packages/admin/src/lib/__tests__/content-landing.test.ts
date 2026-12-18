@@ -394,6 +394,23 @@ describe("where Content lands for a person leaving a Single by its back link", (
     ).toEqual({ kind: "open", href: "/admin" });
   });
 
+  it("passes over a plugin's link to the Single being left written without the admin prefix", () => {
+    // Every forward adds the prefix, so "/singles/homepage" opens the
+    // Homepage as "/admin/singles/homepage" does. Fails against comparing the
+    // link as written: Back to content would reopen the Single being left.
+    expect(
+      land(null, {
+        lists: { collections: [], singles: [single("homepage")] },
+        leaving: "homepage",
+        pluginItemHrefs: [
+          "/singles/homepage",
+          "singles/homepage/builder",
+          "/plugins/shop/orders",
+        ],
+      })
+    ).toEqual({ kind: "open", href: "/plugins/shop/orders" });
+  });
+
   it("still opens a kept list that is not the Single being left", () => {
     expect(land("collection:posts", { leaving: "homepage" })).toEqual({
       kind: "open",

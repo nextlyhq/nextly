@@ -22,6 +22,7 @@ import {
   relationship,
 } from "nextly";
 
+import { hiddenPrefillProblems } from "../config/hidden-prefill";
 import {
   choiceLimitProblems,
   keepInPlaceProblems,
@@ -148,8 +149,8 @@ function withHostHooks<T>(
 
 /**
  * Refuse a write whose fields give a choice the value the Other tick sends,
- * limits on picks that can't be met, or a choice's place that isn't a yes or
- * a no, by the same rules a form in code is checked by. A write that sets no
+ * limits on picks that can't be met, a choice's place that isn't a yes or
+ * a no, or a hidden field a prefill the page can't fill, by the same rules a form in code is checked by. A write that sets no
  * fields
  * changes none, and is let through.
  */
@@ -160,6 +161,7 @@ function refuseOtherValueCollisions(data: unknown): void {
     ...otherValueCollisions(field as FormField, `fields.${String(index)}`),
     ...choiceLimitProblems(field as FormField, `fields.${String(index)}`),
     ...keepInPlaceProblems(field as FormField, `fields.${String(index)}`),
+    ...hiddenPrefillProblems(field as FormField, `fields.${String(index)}`),
   ]);
   if (errors.length === 0) return;
   throw NextlyError.validation({
