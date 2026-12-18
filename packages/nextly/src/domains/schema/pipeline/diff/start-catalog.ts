@@ -14,6 +14,7 @@ import {
   type RawSqlExecutor,
 } from "../../utils/read-identifier-case";
 import { identifierCaseRules } from "../../utils/resolve-catalog-name";
+import { pgRelationOfStored } from "../pg-visible-relation";
 
 import type { StartCatalog, StartCatalogRelation } from "./start-catalog-scope";
 
@@ -58,10 +59,11 @@ async function readRelations(
   dialect: SupportedDialect
 ): Promise<StartCatalogRelation[]> {
   if (dialect === "postgresql") {
+    // Reachable where the stored name, quoted before it is resolved, reaches this very relation.
     const raw = await (db as { execute(q: unknown): Promise<unknown> }).execute(
       sql`SELECT table_name AS name, table_schema AS schema, table_type AS kind,
                  (format('%I.%I', table_schema, table_name)::regclass
-                    = to_regclass(quote_ident(table_name))) AS reachable
+                    = ${pgRelationOfStored(sql`table_name`)}) AS reachable
           FROM information_schema.tables
           WHERE table_schema NOT IN ('pg_catalog', 'information_schema')`
     );

@@ -90,12 +90,12 @@ import {
   type GlobalOptions,
 } from "../context";
 import { projectPath } from "../dry-run";
-import { environmentFolder } from "../environment";
 import { exitWithError } from "../errors";
 import { packageInstallFailed } from "../errors/areas/commands";
 import {
   pluginAddFailed,
   pluginAddNeedsApproval,
+  pluginAddNeedsConsent,
   pluginAddOnSite,
   pluginConfigNotEditable,
   pluginDeclarationDisagrees,
@@ -118,10 +118,15 @@ import {
 } from "../utils/config-loader";
 import { answered } from "../utils/prompt-cancelled";
 
+import { appConsentFor, declarationIn } from "./plugins-add/access";
+import { approvalWay, type ApprovalWay } from "./plugins-add/access-record";
 import {
   ApplyStopped,
   applyPlan,
+  checkConsentName,
+  checkInstalledAccess,
   HealthCheckFailed,
+  runAccessStep,
   runDatabaseStep,
   runEnvStep,
   runFilesStep,
@@ -133,6 +138,7 @@ import {
   pluginRegistrationEdit,
 } from "./plugins-add/config-registration";
 import { plannedEnvVars } from "./plugins-add/env-vars";
+import { environmentReadElsewhere } from "./plugins-add/environment-elsewhere";
 import type { SnapshotPaths } from "./plugins-add/file-snapshot";
 import {
   checkPluginFits,
@@ -149,6 +155,7 @@ import {
   differencesFromPlan,
   envAndFileNextSteps,
   lineDiff,
+  pluginAddApprovalQuestion,
   pluginAddPlan,
   pluginAddPlanText,
   pluginAddResultText,
@@ -722,9 +729,8 @@ async function projectSite(
   notes: string[]
 ): Promise<PluginSiteFacts> {
   const installed = await siteNextlyVersion(cwd);
-  const environment = environmentFolder();
-  const elsewhere =
-    environment !== undefined && resolve(environment) !== resolve(cwd);
+  const environment = environmentReadElsewhere(cwd);
+  const elsewhere = environment !== undefined;
   if (elsewhere && site.database !== undefined) {
     notes.push(
       `The environment files were read from ${environment}, not from ${resolve(cwd)}, so the database was not checked.`
@@ -853,6 +859,8 @@ async function planAdd(
     config,
     env: await plannedEnvVars(cwd, declared.env ?? []),
     files: await plannedFiles(cwd, read.name, declared, parse),
+    // What the app lists plugins for, read only for one asking for such access.
+    consent: await appConsentFor(check.reading, cwd, options.config),
     build: await buildSection(read.name, cwd),
     alreadyAdded: added,
     newerVersion:
@@ -877,6 +885,8 @@ interface Registered {
   registration: Registration;
   values: Record<string, string>;
   plugin: PluginShape;
+  /** The installed package's declaration; undefined where it has none. */
+  declaration: PluginPackageDeclaration | undefined;
 }
 
 /**
@@ -938,7 +948,12 @@ async function planRegistration(
       );
     }
   }
-  return { registration, values, plugin };
+  return {
+    registration,
+    values,
+    plugin,
+    declaration: declarationIn(reading),
+  };
 }
 
 /** The config file to register the plugin in: the one `--config` names, or the one the project has. */
@@ -1317,7 +1332,7 @@ async function approved(
   }
   const answer = await answered(
     await clack.confirm({
-      message: `Apply this plan?`,
+      message: pluginAddApprovalQuestion(plan),
       initialValue: plan.tier !== "community",
     })
   );
@@ -1333,7 +1348,8 @@ async function apply(
   planned: Planned,
   cwd: string,
   options: ResolvedAddOptions,
-  context: CommandContext
+  context: CommandContext,
+  how: ApprovalWay
 ): Promise<{ applied: PluginAddApplied; exitCode: number; error?: unknown }> {
   const name = planned.read.name;
   const ran = { install: false };
@@ -1357,7 +1373,19 @@ async function apply(
         // It may wait at a prompt for an option, and starts nothing.
         stopsAtOnce: true,
         run: async () => {
+          // The installed package must declare the access the plan showed and
+          // the person approved, checked before its code is imported.
+          await checkInstalledAccess({
+            cwd,
+            packageName: name,
+            planned: declarationIn(reading),
+          });
           registered = await planRegistration(name, cwd, options);
+          checkConsentName({
+            packageName: name,
+            pluginName: registered.plugin.name,
+            installed: registered.declaration,
+          });
           return {
             outcome: "done",
             detail: "matches the plugin's own definition",
@@ -1376,6 +1404,18 @@ async function apply(
             cwd,
             packageName: name,
             declaration: declared,
+            recordFile: pluginRecordFile(cwd, configFileOf(cwd, options)),
+          }),
+      },
+      {
+        step: "access",
+        run: () =>
+          runAccessStep({
+            cwd,
+            config: options.config,
+            packageName: name,
+            declaration: registered?.declaration,
+            how,
             recordFile: pluginRecordFile(cwd, configFileOf(cwd, options)),
           }),
       },
@@ -1462,6 +1502,15 @@ export async function runAdd(
   };
   print(pluginAddPlanText(planned.plan));
   if (planOnly) return { plan: planned.plan, exitCode: 0 };
+  // Access only the app's own config grants is never granted here, `--yes`
+  // or not: refused before the question, with the line for the person to add.
+  if (planned.plan.consent.length > 0) {
+    const error = pluginAddNeedsConsent(
+      planned.plan.plugin.package,
+      planned.plan.consent
+    );
+    return { plan: planned.plan, exitCode: exitCodeOf(error), error };
+  }
   let approval: boolean;
   try {
     approval = await approved(planned.plan, given, options);
@@ -1475,11 +1524,14 @@ export async function runAdd(
     return { plan: planned.plan, exitCode: 0 };
   }
 
+  // How it was approved, as the record says: answered, or skipped with `--yes`.
+  const how = approvalWay(options.yes === true, canPrompt());
   const { applied, exitCode, error } = await apply(
     planned,
     cwd,
     options,
-    context
+    context,
+    how
   );
   const plan = { ...planned.plan, applied };
   print(pluginAddResultText(applied));
@@ -1508,6 +1560,9 @@ export async function runAdd(
 const REFUSALS: ReadonlySet<string> = new Set([
   "PLUGIN_ADD_ON_SITE",
   "PLUGIN_ADD_NEEDS_APPROVAL",
+  "PLUGIN_ADD_NEEDS_CONSENT",
+  "PLUGIN_ADD_ACCESS_DIFFERS",
+  "PLUGIN_ADD_CONSENT_NAME_DIFFERS",
   "PLUGIN_DECLARATION_DISAGREES",
   "PLUGIN_HAS_INSTALL_SCRIPT",
   "PLUGIN_DOES_NOT_FIT",

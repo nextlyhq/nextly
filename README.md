@@ -1,99 +1,88 @@
-<!-- Add a social preview image at GitHub repo Settings → Social preview to control the link card shown when this repo is shared. -->
-
 <p align="center">
   <a href="https://nextlyhq.com">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="./.github/assets/nextly-github-banner-dark.webp">
-      <img alt="Nextly" src="./.github/assets/nextly-github-banner-light.webp" width="100%">
+      <img alt="Nextly: an open-source Next.js CMS with a visual page builder that runs inside your Next.js app." src="./.github/assets/nextly-github-banner-light.webp" width="100%">
     </picture>
   </a>
 </p>
 
-<p align="left">
+# Nextly: open-source Next.js CMS with a visual page builder
+
+Nextly is an open-source Next.js CMS with a visual page builder. It runs inside your Next.js app, keeps content in your own database, and is MIT licensed and in alpha.
+
+It's for developers who build sites other people edit. You build the site with Next.js and React. After you set it up and deploy it, your clients and marketers edit content and build pages by drag and drop in the admin.
+
+<p>
   <a href="https://nextlyhq.com/docs"><strong>Docs</strong></a> ·
+  <a href="https://nextlyhq.com/page-builder"><strong>Page builder</strong></a> ·
+  <a href="https://nextlyhq.com"><strong>Website</strong></a> ·
   <a href="https://github.com/nextlyhq/nextly/discussions"><strong>Discussions</strong></a> ·
-  <a href="https://github.com/nextlyhq/nextly/issues"><strong>Issues</strong></a> ·
-  <a href="https://discord.gg/t2qN6H5tMj"><strong>Discord</strong></a> ·
-  <a href="https://nextlyhq.com"><strong>Website</strong></a>
+  <a href="https://discord.gg/t2qN6H5tMj"><strong>Discord</strong></a>
 </p>
 
-<p align="left">
-  <a href="https://www.npmjs.com/package/nextly"><img alt="npm" src="https://img.shields.io/npm/v/nextly?style=flat-square&label=npm&color=cb3837" /></a>
+<p>
+  <a href="https://www.npmjs.com/package/nextly"><img alt="npm alpha" src="https://img.shields.io/npm/v/nextly/alpha?style=flat-square&label=npm%20alpha&color=333333" /></a>
   <a href="https://github.com/nextlyhq/nextly/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/nextlyhq/nextly/ci.yml?branch=main&style=flat-square&label=CI" /></a>
-  <a href="https://github.com/nextlyhq/nextly/blob/main/LICENSE.md"><img alt="License" src="https://img.shields.io/github/license/nextlyhq/nextly?style=flat-square&color=blue" /></a>
-  <a href="https://github.com/nextlyhq/nextly/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/nextlyhq/nextly?style=flat-square&color=yellow" /></a>
-  <a href="https://github.com/nextlyhq/nextly/commits/main"><img alt="Last commit" src="https://img.shields.io/github/last-commit/nextlyhq/nextly?style=flat-square&color=green" /></a>
 </p>
-
-<p align="left">
-  <a href="https://vercel.com/open-source-program">
-    <img alt="Vercel OSS Program" src="https://vercel.com/oss/program-badge-2026.svg" />
-  </a>
-</p>
-
-<br/>
 
 > [!IMPORTANT]
 > Nextly is in alpha. APIs may change before 1.0. Pin exact versions in production.
 
-Nextly is an open-source Next.js CMS with a visual page builder. It runs inside your Next.js app, keeps content in your own database, and is MIT licensed and in alpha.
+## Quick start
 
-Developers define the content model in TypeScript, or build it in the admin with the Visual Schema Builder; either way it is the same data model. Your team then composes pages in the Visual Page Builder, translates them, keeps a version history, and schedules what goes live. The database can be PostgreSQL, MySQL or SQLite. SQLite is great on your own machine and on a single server; on Vercel, choose PostgreSQL.
-
-## Why Nextly?
-
-- **Model in code, or in the admin.** Define your content types (we call them collections) in TypeScript, or build them in the Visual Schema Builder. Same data model either way.
-- **Compose pages visually.** The Visual Page Builder gives your team a canvas of blocks your developers registered. Pages render on the server, and the core blocks add no JavaScript of their own.
-- **Run in several languages.** The same site in multiple locales, with a fallback when a translation is missing. Each language has its own draft and published state, so you can publish one language without publishing the rest.
-- **Keep a version history.** Compare any two versions of a document and restore one. Restoring snapshots the current state first, so nothing is destroyed.
-- **Schedule what goes live.** Group entries into a release and publish or unpublish them together, at a time you choose.
-- **Control who can edit what.** Roles and permissions, down to individual fields.
-- **Connect it to the rest of your stack.** Webhooks with signing secrets and retries, background jobs, and dashboard widgets in the admin.
-- **Extend it.** A plugin SDK covering schema, services, routes, admin UI and permissions. The Visual Page Builder is itself a plugin.
-- **Typed from your config.** `nextly generate:types` writes types for the collections, singles and field groups in your config. Those made in the Visual Schema Builder get none.
-- **Your database, your storage.** PostgreSQL, MySQL, or SQLite. Local disk by default; Amazon S3 and S3-compatible services (Cloudflare R2, DigitalOcean Spaces, Supabase Storage, self-hosted servers) or Vercel Blob for production.
-- **Self-hosted, MIT-licensed.** Your stack, your data, no vendor lock-in.
-
-## Quickstart
+One command creates a project with the admin and a database:
 
 ```bash
-# pnpm
-pnpm create nextly-app@alpha my-app
-
-# npm
 npx create-nextly-app@alpha my-app
-
-# yarn
-yarn create nextly-app@alpha my-app
-
-# bun
-bun create nextly-app@alpha my-app
 ```
 
-That's it. Follow the prompts and you'll have a running CMS with an admin panel and a database.
+The installer asks a few questions. Its default start, Website, creates the project with the official page builder, SEO and Form Builder plugins added. The default database is SQLite. With PostgreSQL or MySQL, give the connection string, or the installer prints the command that adds each plugin.
 
-> Prefer a manual setup? See the [installation guide](https://nextlyhq.com/docs/getting-started/installation) for clone-and-configure instructions, Docker, and database options.
+```bash
+cd my-app
+npm run dev
+```
 
-## A tiny example
+Open [localhost:3000/admin/setup](http://localhost:3000/admin/setup) and create the first admin. To show the page builder's pages on your site, add one route file: [render the pages](https://nextlyhq.com/docs/page-builder#render-the-pages).
 
-A minimal `nextly.config.ts` that defines a `posts` collection and exposes a typed API:
+pnpm, yarn and bun work too, and Nextly can be added to an existing Next.js app: see the [installation guide](https://nextlyhq.com/docs/getting-started/installation). Installing Nextly needs no account and no licence key. The installer sends anonymous usage data; see [Telemetry](#telemetry) for how to turn it off.
+
+## What you get
+
+### The CMS
+
+- **Content types in code or in the admin.** Create content types in code or in the admin. Both ways feed the same Nextly runtime, admin and APIs.
+- **Inside your Next.js app, or headless.** Read content straight from your database in your page code (the Direct API), or over REST, so it also works as a headless CMS behind another front end.
+- **Typed.** `nextly generate:types` writes types for your collections, Singles and field groups, those made in code and those made in the admin's Schema Builder, so a Direct API call is type-checked.
+- **Drafts, versions and review.** Working drafts with autosave, a version history you can compare and restore from, and review before publishing for the collections and Singles you choose (not for the page builder's built-in Pages).
+- **Scheduled publishing.** Group up to 200 documents' changes into a Content Release and publish or unpublish them together at a time you choose, with a scheduler configured.
+- **Languages.** Translate collections, singles and components, with a fallback language when a translation is missing.
+- **Roles and permissions.** Role-based permissions for each collection and action, plus field-level read and write rules in code.
+- **Media.** A media library, stored on local disk by default, or on S3 and S3-compatible services (such as Cloudflare R2) or Vercel Blob.
+- **Your database.** PostgreSQL 15 or later, MySQL 8 or later, or SQLite 3.38 or later. SQLite works on your own computer and on a single server. On Vercel and similar hosts, use PostgreSQL or MySQL.
+- **Connect the rest of your stack.** Signed webhooks with retries and a delivery log, background jobs run by calling one endpoint from your scheduler, and sign-in for your team with email and password, sessions and API keys.
+
+### Official plugins
+
+- **Visual page builder.** A drag-and-drop page builder your clients use in the admin. Pages render on the server with React, and the core blocks add no JavaScript of their own. It comes with 24 blocks, and a plugin can add your own React blocks to its editor (experimental). [Page builder docs](https://nextlyhq.com/docs/page-builder)
+- **SEO.** An SEO tab on each entry with a preview of how Google lists the page, plus the site's sitemap and robots.txt once they are set up. [SEO docs](https://nextlyhq.com/docs/plugins/seo)
+- **Form Builder.** Build forms and capture submissions. [Form Builder docs](https://nextlyhq.com/docs/plugins/form-builder)
+
+Nextly also has an alpha plugin SDK for schema, services, routes, admin UI and permissions, so you can write your own plugins. Parts are marked experimental; pin exact versions.
+
+## A small example
+
+A `nextly.config.ts` with one content type:
 
 ```ts
-import {
-  defineConfig,
-  defineCollection,
-  text,
-  richText,
-  relationship,
-} from "nextly";
+import { defineConfig, defineCollection, text, richText } from "nextly";
 
 const Posts = defineCollection({
   slug: "posts",
-  fields: [
-    text({ name: "title", required: true }),
-    richText({ name: "body" }),
-    relationship({ name: "author", relationTo: "users" }),
-  ],
+  fields: [text({ name: "title", required: true }), richText({ name: "body" })],
+  // Visitors may read posts, so a page can show them without a signed-in user.
+  access: { read: true },
 });
 
 export default defineConfig({
@@ -101,168 +90,88 @@ export default defineConfig({
 });
 ```
 
-Set `DATABASE_URL` (and `DB_DIALECT`) in your `.env`; Nextly picks the dialect automatically. `Posts.title` and `Posts.body` are typed end to end, queryable via REST or Direct API, and editable from the admin panel.
+Editors manage posts in the admin. Your page code reads them with the Direct API (`@nextly-config` is the path alias new projects have for `nextly.config.ts`):
+
+```ts
+import { getNextly } from "nextly";
+import config from "@nextly-config";
+
+const nextly = await getNextly({ config });
+const posts = await nextly.find({ collection: "posts", limit: 10 });
+```
+
+The [blog tutorial](https://nextlyhq.com/docs/getting-started/build-a-blog) builds a full example step by step.
 
 ## Packages
 
-### Core
+Every Nextly package is released together, at the same version.
 
-| Package               | Description                                                     |
-| --------------------- | --------------------------------------------------------------- |
-| **nextly**            | Core CMS: database, services, REST and Direct APIs, RBAC, hooks |
-| **@nextlyhq/admin**   | Admin dashboard and management interface                        |
-| **@nextlyhq/ui**      | Headless UI components shared across packages and plugins       |
-| **create-nextly-app** | CLI scaffold for new Nextly projects                            |
+| Package                           | What it is                                                |
+| --------------------------------- | --------------------------------------------------------- |
+| **create-nextly-app**             | Creates a Nextly project, or adds Nextly to a Next.js app |
+| **nextly**                        | The CMS: runtime, Direct API and REST API, permissions    |
+| **@nextlyhq/admin**               | The admin your team and clients use                       |
+| **@nextlyhq/plugin-page-builder** | The visual page builder plugin                            |
+| **@nextlyhq/plugin-seo**          | The SEO plugin                                            |
+| **@nextlyhq/plugin-form-builder** | The Form Builder plugin                                   |
+| **@nextlyhq/plugin-sdk**          | Build your own plugins                                    |
 
-### Page builder
+Also published:
 
-| Package                     | Description                                                       |
-| --------------------------- | ----------------------------------------------------------------- |
-| **@nextlyhq/builder**       | The Visual Page Builder editor: shell, canvas, and op store       |
-| **@nextlyhq/blocks-engine** | Block document model, tree operations, and validation. No runtime |
-| **@nextlyhq/blocks-react**  | React Server Component renderer for block documents               |
-
-### Database adapters
-
-| Package                        | Description                                                                                     |
-| ------------------------------ | ----------------------------------------------------------------------------------------------- |
-| **@nextlyhq/adapter-postgres** | PostgreSQL adapter (recommended for production)                                                 |
-| **@nextlyhq/adapter-mysql**    | MySQL adapter                                                                                   |
-| **@nextlyhq/adapter-sqlite**   | SQLite adapter (great on your own machine and on a single server; on Vercel, choose PostgreSQL) |
-
-### Storage adapters
-
-| Package                           | Description                |
-| --------------------------------- | -------------------------- |
-| **@nextlyhq/storage-s3**          | Amazon S3 or S3-compatible |
-| **@nextlyhq/storage-vercel-blob** | Vercel Blob storage        |
-
-### Plugins
-
-Nextly has a plugin SDK, in alpha: pin exact versions. The Visual Page Builder is itself a plugin.
-
-| Package                           | Description                                                                                                           |
-| --------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| **@nextlyhq/plugin-page-builder** | Visual Page Builder: blocks, canvas, server-first rendering                                                           |
-| **@nextlyhq/plugin-seo**          | SEO fields and a sitemap for your content                                                                             |
-| **@nextlyhq/plugin-form-builder** | Visual form builder and submission capture                                                                            |
-| **@nextlyhq/plugin-sdk**          | Build your own plugins: schema, services, routes, admin UI                                                            |
-| **@nextlyhq/plugin-mcp**          | Experimental, off by default: a read-only MCP endpoint with one tool that tells an agent what its credential may read |
-| **@nextlyhq/plugin-accounts**     | Experimental: site accounts for visitors who sign up, sign in and keep their own account, never staff                 |
-| **@nextlyhq/plugin-ai**           | Experimental, opt-in: AI for a site, with the providers it may call, a model per role, and who may use AI             |
-
-> Nextly is in alpha, and some plugin surfaces are still settling. The [stability ladder](https://nextlyhq.com/docs/plugins/stability) says which parts are stable today and which are experimental.
-
-### Tooling
-
-| Package                       | Description                                                        |
-| ----------------------------- | ------------------------------------------------------------------ |
-| **@nextlyhq/adapter-drizzle** | Shared Drizzle ORM adapter logic behind the database adapters      |
-| **@nextlyhq/admin-css**       | Scopes and compiles the admin CSS, for the admin build and plugins |
-| **@nextlyhq/eslint-plugin**   | ESLint rules keeping admin UI on the design-token system           |
+- **Databases:** `@nextlyhq/adapter-postgres`, `@nextlyhq/adapter-mysql`, `@nextlyhq/adapter-sqlite`, and `@nextlyhq/adapter-drizzle`, the Drizzle ORM layer they share.
+- **File storage:** `@nextlyhq/storage-s3` (Amazon S3 and S3-compatible services) and `@nextlyhq/storage-vercel-blob`.
+- **Page builder parts:** `@nextlyhq/builder` (the editor), `@nextlyhq/blocks-engine` (the page document model) and `@nextlyhq/blocks-react` (renders pages with React Server Components).
+- **Admin parts:** `@nextlyhq/ui` (React components for plugins and custom admin screens), `@nextlyhq/admin-css` (builds the admin's CSS) and `@nextlyhq/eslint-plugin` (lint rules for admin UI code).
+- **Experimental plugins:** `@nextlyhq/plugin-mcp`, an MCP plugin, off by default: an agent with an API key can read what its key may read and where documents stand in review, and can submit a document for review; no tool approves, publishes or changes content. `@nextlyhq/plugin-accounts` lets a site's visitors sign up, sign in and look after their own account, never reaching the admin. `@nextlyhq/plugin-ai` sets which AI providers a site may call, which model serves each role and who may use AI.
 
 ## Requirements
 
-| Tool       | Minimum                                                                                                        |
-| ---------- | -------------------------------------------------------------------------------------------------------------- |
-| Node.js    | `^22.22.2 \|\| ^24.15.0 \|\| >=26.0.0` (not 23 or 25; Node 24 LTS recommended)                                 |
-| pnpm       | 9+ recommended; npm, yarn, and bun also supported                                                              |
-| Next.js    | [Supported versions](https://nextlyhq.com/docs/getting-started/installation#requirements), App Router required |
-| React      | [Supported versions](https://nextlyhq.com/docs/getting-started/installation#requirements)                      |
-| TypeScript | 5+                                                                                                             |
-
-### Database support
-
-| Database                                                  | Minimum | Notes                                                                                                          |
-| --------------------------------------------------------- | ------- | -------------------------------------------------------------------------------------------------------------- |
-| [PostgreSQL](https://nextlyhq.com/docs/database/postgres) | 15.0+   | Standard PG, Neon (also reachable via Vercel Marketplace), Supabase, RDS, Aurora PG, Railway, Cloud SQL.       |
-| [MySQL](https://nextlyhq.com/docs/database/mysql)         | 8.0+    | MariaDB, TiDB, Aurora MySQL, PlanetScale, Vitess on best-effort.                                               |
-| [SQLite](https://nextlyhq.com/docs/database/sqlite)       | 3.38+   | Bundled with `better-sqlite3`. Great on your own machine and on a single server; on Vercel, choose PostgreSQL. |
-
-See the [database support docs](https://nextlyhq.com/docs/database/support) for the full version policy and cloud-provider notes.
+| Tool     | Supported                                                                                                      |
+| -------- | -------------------------------------------------------------------------------------------------------------- |
+| Node.js  | 22.22.2 or a later 22.x, 24.15 or a later 24.x, or 26 and later                                                |
+| Next.js  | [Supported versions](https://nextlyhq.com/docs/getting-started/installation#requirements), with the App Router |
+| React    | [Supported versions](https://nextlyhq.com/docs/getting-started/installation#requirements)                      |
+| Database | PostgreSQL, MySQL or SQLite: see [database support](https://nextlyhq.com/docs/database/support)                |
 
 ## Documentation
 
-- [**Installation**](https://nextlyhq.com/docs/getting-started/installation): add Nextly to a new or existing project
-- [**Quick start**](https://nextlyhq.com/docs/getting-started/quick-start): create a project, start it and create the first admin
-- [**Tutorial: build a blog**](https://nextlyhq.com/docs/getting-started/build-a-blog): posts and categories, step by step
-- [**Configuration**](https://nextlyhq.com/docs/configuration): collections, singles, fields, hooks
-- [**Visual Schema Builder**](https://nextlyhq.com/docs/schema-builder): define schema in the admin UI
-- [**Authentication & permissions**](https://nextlyhq.com/docs/guides/authentication): RBAC, API keys, JWT
-- [**REST API**](https://nextlyhq.com/docs/api-reference/rest-api) and [**Direct API**](https://nextlyhq.com/docs/api-reference/direct-api)
-- [**Database**](https://nextlyhq.com/docs/database): Postgres, MySQL, SQLite adapters
-- [**Admin customization**](https://nextlyhq.com/docs/admin/customization): extend the dashboard
-- [**Plugin development**](https://nextlyhq.com/docs/plugins): build your own integrations
-- [**Deployment**](https://nextlyhq.com/docs/guides/deployment): Vercel, Docker, and more
+- [Installation](https://nextlyhq.com/docs/getting-started/installation): a new project or an existing Next.js app
+- [Quick start](https://nextlyhq.com/docs/getting-started/quick-start) and the [blog tutorial](https://nextlyhq.com/docs/getting-started/build-a-blog)
+- [Content types and fields](https://nextlyhq.com/docs/configuration), and the [Schema Builder](https://nextlyhq.com/docs/schema-builder) for making them in the admin
+- [Page builder](https://nextlyhq.com/docs/page-builder)
+- [Direct API](https://nextlyhq.com/docs/api-reference/direct-api) and [REST API](https://nextlyhq.com/docs/api-reference/rest-api)
+- [Deployment](https://nextlyhq.com/docs/guides/deployment) and [upgrading](https://nextlyhq.com/docs/guides/upgrading)
+- [Building plugins](https://nextlyhq.com/docs/plugins)
 
 ### With a coding agent
 
-Skills that teach Claude Code, Codex, Cursor and other agents to install
-Nextly, define collections, set up authentication and deploy live in
-[`skills/`](./skills). Add them to your project with:
+Every new Nextly project ships with an AGENTS.md and CLAUDE.md written for coding agents, and with agent skills for installing Nextly, collections, authentication and deploying. The skills are also published with each release:
 
 ```bash
 npx skills add nextlyhq/nextly
 ```
 
-## Examples
+## Community and contributing
 
-- [**Blog template**](./templates/blog): production-quality blog with seeded content, RSS, sitemap, search
-- [**Blank template**](./templates/blank): minimal starter for building from scratch
+- [Discussions](https://github.com/nextlyhq/nextly/discussions) for questions and ideas
+- [Issues](https://github.com/nextlyhq/nextly/issues) for bugs and feature requests
+- [Discord](https://discord.gg/t2qN6H5tMj) to chat with the team and other developers
+- [Contributing guide](./CONTRIBUTING.md) for local setup and pull requests. From a fresh clone, `pnpm install && pnpm dev:app` starts a working admin with demo content.
+- [Security policy](./SECURITY.md) to report a vulnerability privately
+- [Code of Conduct](./CODE_OF_CONDUCT.md)
 
-## How Nextly compares
+[Compare Nextly with other CMSs](https://nextlyhq.com/compare) · [Roadmap](https://nextlyhq.com/roadmap)
 
-Nextly draws inspiration from each of these projects. The table compares Nextly against the most common Next.js CMS choices, both self-hosted and SaaS. If you want a fully managed SaaS that you do not run yourself, Sanity is the strongest pick on the right; if you want to own your stack and your data, look at the left.
+<a href="https://vercel.com/open-source-program"><img alt="Part of the Vercel Open Source Program" src="https://vercel.com/oss/program-badge-2026.svg" /></a>
 
-Checked on 2026-10-16 against each project's own documentation, linked below.
-
-| Dimension                      | Nextly                  | Payload                   | Strapi v5                                       | Sanity                                                  |
-| ------------------------------ | ----------------------- | ------------------------- | ----------------------------------------------- | ------------------------------------------------------- |
-| License                        | MIT                     | MIT                       | MIT (+ EE)                                      | MIT (Studio); proprietary SaaS (Content Lake)           |
-| Self-hostable                  | yes                     | yes                       | yes                                             | no (the Studio can be; the Content Lake is hosted SaaS) |
-| Hosted in your Next.js app     | yes                     | yes                       | no (separate Node server)                       | no (Studio mounts in your app; data is hosted SaaS)     |
-| Code-first schema              | yes                     | yes                       | partial (`strapi generate` writes JSON schemas) | yes                                                     |
-| Visual schema builder          | yes                     | no                        | yes (in development only)                       | no                                                      |
-| Both code-first **and** visual | yes                     | no                        | partial                                         | no                                                      |
-| Database / storage             | Postgres, MySQL, SQLite | Postgres, MongoDB, SQLite | Postgres, MySQL/MariaDB, SQLite                 | Sanity Content Lake (managed)                           |
-
-"Partial" for Strapi: a content type is a JSON schema file, written by `strapi generate` or by the admin's Content-type Builder, and the builder works in development only.
-
-Sources:
-
-- **Nextly:** [licence](./LICENSE.md), [installation](https://nextlyhq.com/docs/getting-started/installation), [configuration](https://nextlyhq.com/docs/configuration), [Visual Schema Builder](https://nextlyhq.com/docs/schema-builder), [database support](https://nextlyhq.com/docs/database/support).
-- **Payload:** [licence](https://github.com/payloadcms/payload/blob/main/LICENSE.md), [what Payload is](https://payloadcms.com/docs/getting-started/what-is-payload), [databases](https://payloadcms.com/docs/database/overview).
-- **Strapi:** [licence](https://github.com/strapi/strapi/blob/develop/LICENSE), [installation](https://docs.strapi.io/cms/installation/cli), [CLI](https://docs.strapi.io/cms/cli), [Content-type Builder](https://docs.strapi.io/cms/features/content-type-builder), [databases](https://docs.strapi.io/cms/configurations/database).
-- **Sanity:** [Studio licence](https://github.com/sanity-io/sanity/blob/main/LICENSE), [setup and deployment](https://www.sanity.io/docs/setup-and-deployment), [Studio in Next.js](https://www.sanity.io/docs/nextjs/embedding-sanity-studio-in-nextjs), [Content Lake](https://www.sanity.io/docs/content-lake).
-
-## Roadmap
-
-See [`nextlyhq.com/roadmap`](https://nextlyhq.com/roadmap) for what's next.
-
-## Community
-
-- [**GitHub Discussions**](https://github.com/nextlyhq/nextly/discussions) for questions, ideas, and show-and-tell
-- [**Issues**](https://github.com/nextlyhq/nextly/issues) for bug reports and feature requests
-- [**Discord**](https://discord.gg/t2qN6H5tMj) for real-time chat with the team and other users
-- [**Contributing guide**](./CONTRIBUTING.md) for local setup, the dev workflow, and PR conventions
-- [**Code of Conduct**](./CODE_OF_CONDUCT.md) for how we behave as a community
-
-## Contributing
-
-Contributions of every size are welcome: typo fixes, new database adapters, plugins, docs improvements, anything. Start with the [Contributing guide](./CONTRIBUTING.md) for local setup, the development workflow, and our PR/commit conventions.
-
-Local boot is one command: `pnpm install && pnpm dev:app` from a fresh clone lands a working `/admin` with seeded demo content. SQLite by default, no Docker required. `pnpm dev:postgres` and `pnpm dev:mysql` are opt-in if you want to test against those.
+Part of the [Vercel Open Source Program](https://vercel.com/open-source-program).
 
 ## Telemetry
 
-Nextly sends anonymous usage data under a random ID, so the team can see which features are used and where installs fail. Never sent: your name or email, file paths or folder names, project or site names, URLs or host names, the names you give collections, fields or plugins, content of any kind, environment values, connection strings, keys, or error messages and stack traces.
+Nextly sends anonymous usage data under random IDs: never your name, code, content, file paths or secrets. The installer and the `nextly` CLI send it, and so does a running site while its "Share anonymous usage data" switch is on.
 
-The installer (`create-nextly-app`) and, from 0.0.2-alpha.88, the `nextly` CLI count runs the same way: runs by coding agents are counted and marked as an agent's, and so are runs in Docker, in production mode and with no terminal, while CI runs and deploy builds send nothing. The CLI sends at most one event for each command, with the command's name and how it ended, never an argument, option or value you typed. A running site sends three first-time milestones and one small daily summary from its server, while its "Share anonymous usage data" switch is on.
-
-Earlier releases: the installer has sent this usage data since 0.0.2-alpha.86. Before 0.0.2-alpha.88, the `nextly` CLI sent the earlier usage data, as the installer did before 0.0.2-alpha.86, and sent nothing in CI, in Docker, with `NODE_ENV=production` or with no terminal. When a command failed, it sent the first word typed after `nextly`, and that word could be an option with its value, such as a folder path given as `--cwd=…`. Such an event is dropped before it is stored unless that word is a plain command name, so a path given this way is never stored. A running site sent nothing.
-
-To turn it off, run `nextly telemetry disable`, set `NEXTLY_TELEMETRY_DISABLED=1` or `DO_NOT_TRACK=1`, run the installer with `--no-telemetry`, or turn off a site's switch in its Settings. [nextlyhq.com/docs/telemetry](https://nextlyhq.com/docs/telemetry) lists every event and property, every way to turn it off, and what each earlier release sent.
+To turn it off, run the installer with `--no-telemetry` or run `nextly telemetry disable` (both cover that machine), turn off the site's switch in Settings, or set `NEXTLY_TELEMETRY_DISABLED=1` or `DO_NOT_TRACK=1` on the machine or server. [What Nextly sends](https://nextlyhq.com/docs/telemetry) lists every event.
 
 ## License
 
-[MIT](./LICENSE.md). Free to use, modify, and distribute.
+[MIT](./LICENSE.md)

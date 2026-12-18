@@ -27,6 +27,7 @@ import {
 import type {
   Door,
   OperationEffects,
+  OperationPlanSummary,
   OperationTrigger,
   RiskLevel,
 } from "../definition";
@@ -60,6 +61,19 @@ export interface ApprovalQuestion {
    */
   readonly plan: PolicyPlan | null;
   /**
+   * What a run held for a person's approval keeps of its plan, so the
+   * approval request can hold exactly what was asked and run it bound to
+   * that plan: its fingerprint, its steps and its summary. Null for a read
+   * that has no plan.
+   */
+  readonly heldPlan: {
+    /** The plan's id, read with its fingerprint so the two never come apart. */
+    readonly id: string;
+    readonly fingerprint: string;
+    readonly steps: readonly string[];
+    readonly summary: OperationPlanSummary | null;
+  } | null;
+  /**
    * Whether only the plan is asked for, not the run: a dry run, or a bound
    * run whose plan changed. The rules answer as for the run itself, and must
    * not start an approval request for it.
@@ -79,6 +93,12 @@ export interface ApprovalRequestRef {
   /** When the request ends unanswered, as an ISO 8601 time. */
   readonly expiresAt: string;
   readonly state: "waiting";
+  /**
+   * What it asks, in one line ("Publish 3 posts, delete 1 post"), for the
+   * command line to print beside the link. Absent from a request whose rules
+   * gave none.
+   */
+  readonly summary?: string;
 }
 
 /**

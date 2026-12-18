@@ -43,6 +43,12 @@ const RENAME_TABLE: readonly {
     becomes: `jobs ${verb}`,
     operation: `jobs.${verb}`,
   })),
+  // New with the operation list, on a site's door alone: no older name to answer to.
+  ...["list", "get", "reject"].map(verb => ({
+    today: `approvals ${verb}`,
+    becomes: `approvals ${verb}`,
+    operation: `approvals.${verb}`,
+  })),
   // New with the list, so its name today is the name it keeps.
   {
     today: "plugins search",

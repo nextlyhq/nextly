@@ -444,7 +444,6 @@ for (const dialect of getConfiguredTestDialects()) {
         null
       );
 
-      const before = (await t.adapter.select("activity_log")).length;
       for (const token of [
         first.accessToken,
         first.accessToken,
@@ -452,6 +451,15 @@ for (const dialect of getConfiguredTestDialects()) {
       ]) {
         expect((await serve(readCall, token)).status).toBe(200);
       }
+      // The read has no order, and MySQL returns rows of equal standing in
+      // either order, so this test's rows are picked by the two passes'
+      // credentials and compared sorted. Sorting keeps the counts: two calls
+      // of the first pass must stay one session, and the second its own.
+      const ours = new Set([first.credentialId, second.credentialId]);
+      const sorted = (list: Array<Array<string | null>>) =>
+        [...list].sort((a, b) =>
+          JSON.stringify(a).localeCompare(JSON.stringify(b))
+        );
       const rows = (
         await t.adapter.select<{
           collection: string;
@@ -459,16 +467,23 @@ for (const dialect of getConfiguredTestDialects()) {
           agentSessionId: string | null;
           credentialId: string | null;
         }>("activity_log")
-      )
-        .slice(before)
-        .filter(row => row.collection === OPERATION_RUN_ACTIVITY_COLLECTION);
+      ).filter(
+        row =>
+          row.collection === OPERATION_RUN_ACTIVITY_COLLECTION &&
+          row.credentialId !== null &&
+          ours.has(row.credentialId)
+      );
       expect(
-        rows.map(row => [row.agentName, row.agentSessionId, row.credentialId])
-      ).toEqual([
-        ["an agent", first.credentialId, first.credentialId],
-        ["an agent", first.credentialId, first.credentialId],
-        ["Claude Code", second.credentialId, second.credentialId],
-      ]);
+        sorted(
+          rows.map(row => [row.agentName, row.agentSessionId, row.credentialId])
+        )
+      ).toEqual(
+        sorted([
+          ["an agent", first.credentialId, first.credentialId],
+          ["an agent", first.credentialId, first.credentialId],
+          ["Claude Code", second.credentialId, second.credentialId],
+        ])
+      );
     });
 
     it.each([

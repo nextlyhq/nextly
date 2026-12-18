@@ -9,7 +9,7 @@ This guide walks you through building a blog with posts and categories. You will
 
 ## 1. Define Your Collections
 
-<Tabs items={["Code-First", "Visual Schema Builder"]}>
+<Tabs items={["Code-First", "Schema Builder"]}>
 <Tab value="Code-First">
 
 Open `nextly.config.ts` and define a `posts` collection and a `categories` collection:
@@ -75,7 +75,7 @@ After you save `nextly.config.ts` and reload the admin, a **Collections** entry 
 </YouShouldSee>
 
 </Tab>
-<Tab value="Visual Schema Builder">
+<Tab value="Schema Builder">
 
 1. Open the admin panel at [http://localhost:3000/admin](http://localhost:3000/admin)
 2. Navigate to **Collections** in the sidebar
@@ -92,7 +92,7 @@ After you save `nextly.config.ts` and reload the admin, a **Collections** entry 
    - `name` -- Text, required
    - `slug` -- Text, required, unique
 
-The Visual Schema Builder creates the database tables automatically. No migration step needed in development.
+The Schema Builder creates the database tables automatically. No migration step needed in development.
 
 </Tab>
 </Tabs>
@@ -184,7 +184,7 @@ export default async function PostPage({
 
 Singles are perfect for site-wide settings. Add a blog settings single to your config:
 
-<Tabs items={["Code-First", "Visual Schema Builder"]}>
+<Tabs items={["Code-First", "Schema Builder"]}>
 <Tab value="Code-First">
 
 ```typescript title="nextly.config.ts"
@@ -210,7 +210,7 @@ export default defineConfig({
 In development, save `nextly.config.ts` and the schema syncs automatically. For production, run `pnpm nextly migrate:create <name>`, commit the file, then run `pnpm nextly migrate` where you deploy.
 
 </Tab>
-<Tab value="Visual Schema Builder">
+<Tab value="Schema Builder">
 
 1. In the admin panel, go to **Singles**
 2. Click **Create Single**

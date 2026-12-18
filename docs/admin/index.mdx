@@ -24,14 +24,14 @@ The top-level sections (in order) are:
 | Section       | Route                        | What it contains                                                                                                                                      |
 | ------------- | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Dashboard     | `/admin`                     | Landing page after login                                                                                                                              |
-| Builder       | `/admin/builder/collections` | Schema management for Collections / Singles / Components — the [Visual Schema Builder](/docs/schema-builder)                                          |
+| Builder       | `/admin/builder/collections` | Schema management for Collections / Singles / Components — the [Schema Builder](/docs/schema-builder)                                          |
 | Collections   | `/admin/collections/[slug]`  | Per-collection content surface; the icon appears in the sidebar once at least one collection exists and lands on the most-recently-created collection |
 | Singles       | `/admin/singles/[slug]`      | Per-single content surface; same dynamic visibility rule as Collections                                                                               |
 | Media Library | `/admin/media`               | Upload, browse, and edit files referenced by `upload` fields                                                                                          |
 | Plugins       | `/admin/plugins`             | Only visible when at least one plugin is installed and registers admin pages                                                                          |
 | Settings      | `/admin/settings`            | Site (General, Email), People (Users, Roles), Developers (API keys, Webhooks, Background jobs), then any plugin's settings                            |
 
-Collection and Single icons are added to the primary sidebar dynamically as you register collections / singles in `nextly.config.ts` (or create them via the Visual Schema Builder). The Builder icon is present outside production unless `admin.branding.showBuilder` is `false`, and never in production, where schema arrives through migrations; see [Schema Builder visibility](/docs/admin/branding#schema-builder-visibility).
+Collection and Single icons are added to the primary sidebar dynamically as you register collections / singles in `nextly.config.ts` (or create them via the Schema Builder). The Builder icon is present outside production unless `admin.branding.showBuilder` is `false`, and never in production, where schema arrives through migrations; see [Schema Builder visibility](/docs/admin/branding#schema-builder-visibility).
 
 ## What you can do in each section
 
@@ -45,9 +45,9 @@ Singles render a single editing form at `/admin/singles/[slug]` instead of a lis
 
 A central media library at `/admin/media` supports drag-and-drop uploads, thumbnails, and file metadata editing. `upload` fields across all collections reference this library; uploading from inside an `upload` field writes to the same store. The default backend writes to `./.nextly/uploads/` on local disk; configure a different storage adapter in `nextly.config.ts` to use S3 or Vercel Blob.
 
-### Visual Schema Builder
+### Schema Builder
 
-The Visual Schema Builder lets you create and edit Collections, Singles, and Field Groups without writing TypeScript. It generates the same artifacts the code-first approach produces. See [Visual Schema Builder](/docs/schema-builder) for the full reference.
+The Schema Builder lets you create and edit Collections, Singles, and Field Groups without writing TypeScript. It generates the same artifacts the code-first approach produces. See [Schema Builder](/docs/schema-builder) for the full reference.
 
 ### Settings
 
@@ -113,7 +113,7 @@ A plugin can register sidebar entries via its `admin.placement` setting. Until a
 
 ## Next steps
 
-- [Visual Schema Builder](/docs/schema-builder) — design content types without writing code
+- [Schema Builder](/docs/schema-builder) — design content types without writing code
 - [Customization](/docs/admin/customization) — sidebar config, navigation permissions, plugin overrides
 - [Branding](/docs/admin/branding) — logo, favicon, color scheme, Builder visibility
 - [Collections](/docs/configuration/collections) — code-first collection definitions
