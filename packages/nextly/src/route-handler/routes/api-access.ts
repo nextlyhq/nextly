@@ -82,6 +82,18 @@ export function parseApiKeyRoutes(
 }
 
 /**
+ * Routes as data: each row a verb, a path whose `:name` parts are read into
+ * the route's params, the handler's method and the dispatcher's operation
+ * word.
+ */
+export type RouteTable = ReadonlyArray<{
+  verb: string;
+  path: readonly string[];
+  method: string;
+  operation: OperationType;
+}>;
+
+/**
  * The command line's sign-in routes and a person's list of their sign-ins
  * (@experimental), as data: each row a verb, a path whose `:name` parts are
  * read into the route's params, the handler's method and the dispatcher's
@@ -102,12 +114,7 @@ export function parseApiKeyRoutes(
  * - `GET /cli-sign-ins` lists the person's sign-ins and agent passes, and
  *   `DELETE /cli-sign-ins/:credentialId` ends one.
  */
-const CLI_SIGN_IN_ROUTES: ReadonlyArray<{
-  verb: string;
-  path: readonly string[];
-  method: string;
-  operation: OperationType;
-}> = [
+const CLI_SIGN_IN_ROUTES: RouteTable = [
   {
     verb: "POST",
     path: ["cli-sign-in", "browser"],
@@ -218,23 +225,44 @@ function matchRoutePath(
   return named;
 }
 
-export function parseCliSignInRoutes(
+/**
+ * The route of `table` that `params` and `httpMethod` name, as `service`'s,
+ * or null: only a path of exactly a row's length matches, so a longer path
+ * is not mistaken for a shorter route.
+ */
+export function parseRouteTable(
+  service: string,
+  table: RouteTable,
   params: readonly string[],
   httpMethod: string,
   routeParams: Record<string, string>
 ): ParsedRoute | null {
-  for (const route of CLI_SIGN_IN_ROUTES) {
+  for (const route of table) {
     if (route.verb !== httpMethod) continue;
     const named = matchRoutePath(route.path, params);
     if (named === null) continue;
     // The path's own parts win over a query parameter of the same name.
     Object.assign(routeParams, named);
     return {
-      service: "cliSignIn",
+      service,
       operation: route.operation,
       method: route.method,
       routeParams,
     };
   }
   return null;
+}
+
+export function parseCliSignInRoutes(
+  params: readonly string[],
+  httpMethod: string,
+  routeParams: Record<string, string>
+): ParsedRoute | null {
+  return parseRouteTable(
+    "cliSignIn",
+    CLI_SIGN_IN_ROUTES,
+    params,
+    httpMethod,
+    routeParams
+  );
 }
