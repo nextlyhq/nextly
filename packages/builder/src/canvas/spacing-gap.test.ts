@@ -276,6 +276,23 @@ describe("whose space a block's top margin is", () => {
     expect(gapReadingOf(third)).toMatchObject({ kind: "own", size: undefined });
   });
 
+  it("leaves the size unsaid at another font size even where it equals the container's CSS gap", () => {
+    // A 1em gap on a container whose font is 20px: the container's CSS gap
+    // and a 20px neighbour's margin both read 20px, but the gap this block's
+    // own margin overrides is 40px, at its own 40px font.
+    const [, second, third] = boxDrawn("block", {
+      gap: "20px",
+      rowGap: "20px",
+    });
+    (second as HTMLElement).style.fontSize = "20px";
+    (third as HTMLElement).style.fontSize = "40px";
+    expect(gapReadingOf(third)).toEqual({
+      kind: "own",
+      ownerId: "box",
+      size: undefined,
+    });
+  });
+
   it("is the block's own where the gap is a small length, not zero", () => {
     const [, , third] = boxDrawn("block", { gap: "0.5%" });
     expect(gapReadingOf(third)).toEqual({

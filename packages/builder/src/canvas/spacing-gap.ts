@@ -91,7 +91,7 @@ function spacesWithGap(display: string): boolean {
  * block sits apart by, or would without its own margin ("24px"): the margin
  * the gap rule gives it, never the container's CSS `gap`, which differs where
  * a Grid's gap stays behind as the Grid becomes a Stack on a smaller device.
- * `undefined` where no block beside it shows that length.
+ * `undefined` where no block beside it, at its font size, shows that length.
  */
 export type GapReading =
   | { readonly kind: "none" }
@@ -143,7 +143,7 @@ export function gapReadingOf(block: Element): GapReading {
   if (spacesWithGap(held.display)) return NO_GAP;
   const size = marginFromGap(view, block, holder);
   if (size !== undefined) return { kind: "gap", ownerId, size };
-  const beside = gapBeside(view, block, holder, held.rowGap);
+  const beside = gapBeside(view, block, holder);
   if (beside !== undefined) return { kind: "own", ownerId, size: beside.size };
   // Taking out a gap of zero moves no margin either, and there is no gap for
   // the block's own to override. The compiler writes the container type's
@@ -162,23 +162,22 @@ export function gapReadingOf(block: Element): GapReading {
  * Read from a neighbour because the block's own rule cannot be taken out to
  * look under it: taking its classes off, even for one synchronous read,
  * restarts its animations. A gap in `em` is a different length on each block,
- * so the size is said only where the neighbour's is this block's too: it is
- * the container's own CSS gap, or the two share a font size.
+ * so the size is said only where the two share a font size. A neighbour's
+ * margin equal to the container's CSS gap doesn't show the gap is the same
+ * length on both: a `1em` gap beside text of the container's size is equal too.
  */
 function gapBeside(
   view: Window,
   block: Element,
-  holder: Element,
-  rowGap: string
+  holder: Element
 ): { readonly size: string | undefined } | undefined {
   for (const neighbour of block.parentElement?.children ?? []) {
     if (neighbour === block) continue;
     const size = marginFromGap(view, neighbour, holder);
     if (size === undefined) continue;
     const shared =
-      size === rowGap ||
       view.getComputedStyle(neighbour).fontSize ===
-        view.getComputedStyle(block).fontSize;
+      view.getComputedStyle(block).fontSize;
     return { size: shared ? size : undefined };
   }
   return undefined;

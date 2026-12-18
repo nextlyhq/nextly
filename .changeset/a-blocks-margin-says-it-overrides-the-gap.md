@@ -29,4 +29,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-In the page builder's Style tab, a block's Margin now says when its own margin overrides the gap of the container holding it, naming the gap's size and the container ("This block's own margin overrides the 24 px gap from Section."), as the container's Gap already names the block. Where the gap reaches a block, "Custom…" on its top margin starts from the gap's size. Nothing on a page moves: in normal flow a block's own top margin still replaces the gap, and in flex or grid it still adds to it.
+In the page builder's Style tab, a block's Margin now says when its own margin overrides the gap of the container holding it, naming the container and, where a block beside it at the same font size shows it, the gap's size ("This block's own margin overrides the 24 px gap from Section."), as the container's Gap already names the block. Where the gap reaches a block, "Custom…" on its top margin starts from the gap's size. Nothing on a page moves: in normal flow a block's own top margin still replaces the gap, and in flex or grid it still adds to it.
