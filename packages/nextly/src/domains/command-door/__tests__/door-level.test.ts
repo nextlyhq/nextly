@@ -1,6 +1,6 @@
 /**
  * The command door's rules the approval policy does not hold: an act kept for
- * a person, and no agent pass issued at Off.
+ * a person, no agent pass issued at Off, and an agent's key refused at Off.
  *
  * The level rule this file used to test (an agent pass capped by the AI
  * access level, and every critical run refused) moved into the one approval
@@ -13,6 +13,7 @@ import { describe, expect, it } from "vitest";
 
 import { AI_ACCESS_LEVELS } from "../../ai/ai-contract";
 import {
+  agentKeyAIAccessRefusal,
   agentPassIssuanceRefusal,
   COMMAND_DOOR_CREDENTIALS,
   personOnlyRefusal,
@@ -83,5 +84,35 @@ describe("agentPassIssuanceRefusal", () => {
         agentPassIssuanceRefusal({ level: "full", lockedBy: "NEXTLY_AI=off" })
       )
     ).toBe("AGENT_PASS_AI_ACCESS_OFF");
+  });
+});
+
+describe("agentKeyAIAccessRefusal", () => {
+  // Every state the level and the lock can be read in, the lock's two
+  // spellings included.
+  const states = AI_ACCESS_LEVELS.flatMap(level =>
+    [null, "NEXTLY_AI=off", 'ai: "off"'].map(lockedBy => ({ level, lockedBy }))
+  );
+
+  it("shuts an agent's key out exactly where no agent pass is issued", () => {
+    for (const state of states) {
+      const pass = agentPassIssuanceRefusal(state);
+      const key = agentKeyAIAccessRefusal(state);
+      expect(key === null, JSON.stringify(state)).toBe(pass === null);
+      expect(codeOf(key), JSON.stringify(state)).toBe(
+        pass === null ? null : "AGENT_KEY_AI_ACCESS_OFF"
+      );
+    }
+  });
+
+  it("names the setting at Off, and the lock where one holds it there, with a 403", () => {
+    const off = agentKeyAIAccessRefusal({ level: "off", lockedBy: null });
+    expect(off?.statusCode).toBe(403);
+    expect(off?.publicMessage).toContain("Settings › AI › Access");
+    for (const lock of ["NEXTLY_AI=off", 'ai: "off"']) {
+      const locked = agentKeyAIAccessRefusal({ level: "full", lockedBy: lock });
+      expect(locked?.statusCode).toBe(403);
+      expect(locked?.publicMessage).toContain(`\`${lock}\``);
+    }
   });
 });
