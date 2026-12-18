@@ -239,9 +239,9 @@ export const PLUGIN_CASES = {
   PLUGIN_ADD_FAILED: () =>
     pluginAddFailed({
       name: "@acme/seo",
-      step: "types",
-      reason: "It ended with exit code 1, after the error printed above.",
-      restored: ["nextly.config.ts", "package.json", "pnpm-lock.yaml"],
+      step: "config",
+      reason: "EACCES: permission denied, open 'nextly.config.ts'",
+      restored: ["package.json", "pnpm-lock.yaml"],
       reinstalled: true,
     }),
   PLUGIN_NOT_ADDED: () => pluginNotAdded("@acme/notes"),
