@@ -2913,8 +2913,8 @@ created by its migration: run `nextly migrate` after upgrading. Rows of other bu
 dropped once they are 90 days old.
 
 A record that fails for any reason but Nextly being unavailable costs only the record: the page
-is still built with its SEO, and the build logs one warning saying so, however many pages it
-misses. Nextly being unavailable fails the build, as below. With Cache Components on, the record
+is still built with its SEO, and each build process logs one warning saying so, however many
+pages it misses. Nextly being unavailable fails the build, as below. With Cache Components on, the record
 runs inside a cached read keyed by the build process and the page's address, so `next build` can
 wait for it: each build process leaves one small cache entry per page it renders, under a key no
 later build reads. Nextly's cache handlers keep entries in each process's memory, so these go
