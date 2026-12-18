@@ -1,7 +1,7 @@
 /**
  * The flags a built command takes, read from its operation's declaration, each with one meaning
  * on every command that takes it: `--json` on every one, `--dry-run` where a dry run returns the plan, `--no-wait` where
- * the run goes on in the background, `--fields` on every list and get, `--limit`, `--after` and
+ * the run goes on in the background or can be held for a person's approval on a live site, `--fields` on every list and get, `--limit`, `--after` and
  * `--all` on every list, `--locale` where the operation reads or writes content, `--reveal`
  * where it can print a secret, and `--production-database` where a run on this machine can be
  * refused for its database's production stamp (a critical run, or one that removes data). A command whose operation declares none of these takes none of
@@ -19,6 +19,7 @@ import { InvalidArgumentError, type Command } from "commander";
 
 import { mayRefuseForProductionStamp } from "../../domains/agent-access/policy/policy";
 import type { OperationDefinition } from "../../operations/definition";
+import { mayWrite } from "../../operations/start-up-checks";
 import { withDryRun } from "../dry-run";
 
 import { addInputFlags } from "./input-flags";
@@ -42,7 +43,7 @@ export type FlaggedOperation = Pick<
 export const FLAG_HELP = Object.freeze({
   json: "Write one JSON document to standard output, and everything else to standard error",
   noWait:
-    "Return the background run's ID at once, without waiting for it to end",
+    "Don't wait: return a background run's ID, or a held run's approval request, at once",
   fields: "Return only these fields, separated by commas",
   limit: "Return at most this many",
   after: "Start after this cursor, from the page before",
@@ -52,6 +53,24 @@ export const FLAG_HELP = Object.freeze({
   productionDatabase:
     "Run it even though this database is stamped production, for this run only",
 });
+
+/**
+ * Whether a run of `operation` can be held for a person's approval, which the command line then
+ * waits on: one that may write (`mayWrite`: a level above `read`, a rule that raises it, or a long
+ * run), on a live site's door. The level its input reaches is what the site's approval policy
+ * weighs, so a read a rule can raise is held too.
+ */
+function canBeHeld(operation: FlaggedOperation): boolean {
+  return (
+    (operation.doors ?? []).includes("site") &&
+    operation.level !== undefined &&
+    mayWrite({
+      level: operation.level,
+      raise: operation.raise,
+      long: operation.long,
+    })
+  );
+}
 
 /** `--limit`'s value: a whole number from 1, refused at parse time otherwise. */
 function wholeFromOne(value: string): number {
@@ -71,7 +90,9 @@ export function addOperationFlags(
   // Every command writes the one document when asked (`output-mode.ts`).
   command.option("--json", FLAG_HELP.json);
   if (operation.dryRun) withDryRun(command);
-  if (operation.long) command.option("--no-wait", FLAG_HELP.noWait);
+  if (operation.long || canBeHeld(operation)) {
+    command.option("--no-wait", FLAG_HELP.noWait);
+  }
   if (verb === "list" || verb === "get") {
     command.option("--fields <a,b>", FLAG_HELP.fields);
   }

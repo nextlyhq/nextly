@@ -3450,14 +3450,33 @@
         "count": 1
       }
     },
-    "packages/nextly/src/routeHandler.ts": {
+    "packages/nextly/src/route-handler/request/admin-meta.ts": {
       "complexity_critical": {
-        "count": 3
+        "count": 1
       },
       "crap_critical": {
-        "count": 4
+        "count": 1
+      }
+    },
+    "packages/nextly/src/route-handler/request/authorization.ts": {
+      "complexity_critical": {
+        "count": 1
+      },
+      "crap_critical": {
+        "count": 1
       },
       "crap_moderate": {
+        "count": 1
+      }
+    },
+    "packages/nextly/src/routeHandler.ts": {
+      "complexity_critical": {
+        "count": 1
+      },
+      "crap_critical": {
+        "count": 1
+      },
+      "crap_high": {
         "count": 1
       }
     },

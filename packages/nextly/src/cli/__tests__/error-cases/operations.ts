@@ -7,6 +7,7 @@
  * @module cli/__tests__/error-cases/operations
  */
 import {
+  approvalRequestsNeedSignIn,
   approvalsNotAvailable,
   backgroundRunCancelled,
   backgroundRunFailed,
@@ -110,6 +111,8 @@ export const OPERATION_CASES = {
       command: ["media", "orphans"],
       personOnly: true,
     }),
+  APPROVAL_REQUESTS_NEED_SIGN_IN: () =>
+    approvalRequestsNeedSignIn(["approvals", "list"]),
   OPERATION_NOT_TRUSTED: () =>
     operationNotTrusted(["media", "orphans"], "maintenance"),
   OPERATION_PLAN_CHANGED: () => operationPlanChanged(["events", "abandon"]),
