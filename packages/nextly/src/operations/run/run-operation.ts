@@ -269,6 +269,12 @@ function runsContextOf(
   });
 }
 
+/** Each approvals context's reads for a plan, which settle nothing, kept beside it. */
+const PLAN_READS = new WeakMap<
+  OperationApprovalsContext,
+  OperationApprovalsContext
+>();
+
 /**
  * The caller's own approval requests, as an operation that declares `own-approval-requests` is
  * given them: the one place they are held to the caller's sign-in family, which the door took
@@ -286,18 +292,35 @@ function approvalsContextOf(
   const caller = { familyId };
   const view = (row: Parameters<typeof approvalRequestView>[0]) =>
     approvalRequestView(row, origin, Date.now());
-  return Object.freeze({
-    // Reads write nothing, so a plan made of them, such as a rejection's dry run, writes nothing:
-    // the expiry or abandoned run a read could record is left to the request's own writers.
+  // A run reads each request settled, as the caller's route does: an expiry, an abandoned run
+  // or a cancelled background run is recorded, so the state it answers is the request's own.
+  const live: OperationApprovalsContext = Object.freeze({
     list: async (page: { readonly limit: number; readonly offset: number }) => {
-      const { rows, total } = await requests.listForFamily(familyId, page, {
-        settle: false,
-      });
+      const { rows, total } = await requests.listForFamily(familyId, page);
       return { items: rows.map(view), total };
     },
-    get: async (id: string) => view(await requests.peekForFamily(id, caller)),
+    get: async (id: string) => view(await requests.getForFamily(id, caller)),
     withdraw: async (id: string) => view(await requests.withdraw(id, caller)),
   });
+  // A plan writes nothing, so it reads each request as stored, its expiry derived from the clock
+  // (`stateWordAt`), and may not withdraw one (`readOnlyForPlan`).
+  PLAN_READS.set(
+    live,
+    Object.freeze({
+      list: async (page: {
+        readonly limit: number;
+        readonly offset: number;
+      }) => {
+        const { rows, total } = await requests.listForFamily(familyId, page, {
+          settle: false,
+        });
+        return { items: rows.map(view), total };
+      },
+      get: async (id: string) => view(await requests.peekForFamily(id, caller)),
+      withdraw: refusedInPlan("plan-withdrew-an-approval-request"),
+    })
+  );
+  return live;
 }
 
 /**
@@ -378,10 +401,12 @@ function readOnlyForPlan<C extends OperationContext>(context: C): C {
     ...(approvals === undefined
       ? {}
       : {
-          approvals: Object.freeze({
-            ...approvals,
-            withdraw: refusedInPlan("plan-withdrew-an-approval-request"),
-          }),
+          approvals:
+            PLAN_READS.get(approvals) ??
+            Object.freeze({
+              ...approvals,
+              withdraw: refusedInPlan("plan-withdrew-an-approval-request"),
+            }),
         }),
   };
 }

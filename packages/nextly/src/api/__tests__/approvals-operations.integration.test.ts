@@ -48,6 +48,7 @@ import {
   makeSuperAdmin,
   minute,
 } from "../../cli/__tests__/helpers/local-people";
+import { INLINE_RUN_LEASE_MS } from "../../domains/agent-access/approvals/request-states";
 import { APPROVAL_REQUESTS_TABLE } from "../../schemas/approval-requests/table-name";
 import { ApprovalRequests } from "../../domains/agent-access/approvals/approval-requests";
 import { forgetAILock, recordAILock } from "../../domains/ai/ai-switch";
@@ -520,6 +521,27 @@ for (const dialect of getConfiguredTestDialects()) {
         }
       );
       expect(stored.state).toBe("waiting");
+    });
+
+    it("reads an abandoned short plan's request as it ended, interrupted, rather than as approved", async () => {
+      const id = await held("Runner gone");
+      await requests.decide(id, { approve: true, by: "ada", via: "browser" });
+      // A runner took the request up and stopped, and its lease has run out since.
+      expect(await requests.claim(id)).toBe(true);
+      await t.adapter.updateCount(
+        APPROVAL_REQUESTS_TABLE,
+        { updated_at: Date.now() - INLINE_RUN_LEASE_MS - 1000 },
+        { and: [{ column: "id", op: "=", value: id }] }
+      );
+
+      const read = await run("approvals.get", { id }, tokens["ada-pass"]);
+
+      expect(read.status).toBe(200);
+      expect(read.body.result).toMatchObject({
+        id,
+        state: "failed",
+        errorCode: "APPROVAL_RUN_INTERRUPTED",
+      });
     });
 
     it("refuses an API key by name before anything is read, and lists the operations in the site's discovery document", async () => {
