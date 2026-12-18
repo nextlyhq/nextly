@@ -600,6 +600,25 @@ describe.each(getConfiguredTestDialects())(
       ]);
     }, 240_000);
 
+    it("a unique index added by hand under a name Nextly does not manage: exit 2 naming it", async () => {
+      // The diff leaves such an index alone, since no migration made it; it still refuses rows the
+      // declaration accepts.
+      await run(
+        `CREATE UNIQUE INDEX ${q("mss_lists_title_key")} ON ${q(LISTS)} (${q("title")})`
+      );
+
+      const checked = await status({ json: true });
+
+      expect(checked.code, checked.said).toBe(2);
+      expect(checked.differences).toEqual([
+        {
+          kind: "+",
+          table: LISTS,
+          detail: `index 'mss_lists_title_key' on '${LISTS}' present in DB`,
+        },
+      ]);
+    }, 240_000);
+
     it("an index dropped from the plugin's table: exit 2 naming it", async () => {
       await run(
         dialect === "mysql"

@@ -67,6 +67,7 @@ import { readKeptPluginElements } from "../../domains/schema/ownership/recorded-
 import { readingOthersElements } from "../../domains/schema/ownership/removed-elements";
 import { planPending } from "../../domains/schema/pending/plan-pending";
 import { diffSnapshots } from "../../domains/schema/pipeline/diff/diff";
+import { isManagedIndexName } from "../../domains/schema/pipeline/diff/index-util";
 import { introspectLiveSnapshot } from "../../domains/schema/pipeline/diff/introspect-live";
 import type {
   ContributedElements,
@@ -234,6 +235,37 @@ function tableOf(op: Operation): string {
   if (op.type === "add_table") return op.table.name;
   if (op.type === "rename_table") return op.toName;
   return op.tableName;
+}
+
+/**
+ * Each unique index the database holds on a declared table that its declaration does not, whatever
+ * its name, as the operation that names it (`add_index`, read declared to live: present in the
+ * database). The diff leaves out a live index whose name Nextly does not manage
+ * (`isManagedIndexName`), since a migration must never drop what it did not make; a unique one
+ * still changes which rows the table accepts, so the comparison names it. A non-unique one changes
+ * no answer the table gives and stays out, as it does for the diff.
+ */
+function undeclaredUniqueIndexes(
+  declared: NextlySchemaSnapshot,
+  live: ReadonlyMap<string, TableSpec>
+): Operation[] {
+  return declared.tables.flatMap(table => {
+    const liveTable = live.get(table.name);
+    if (liveTable === undefined) return [];
+    const named = new Set((table.indexes ?? []).map(index => index.name));
+    return (liveTable.indexes ?? [])
+      .filter(
+        index =>
+          index.unique &&
+          !isManagedIndexName(index.name) &&
+          !named.has(index.name)
+      )
+      .map(index => ({
+        type: "add_index" as const,
+        tableName: table.name,
+        index,
+      }));
+  });
 }
 
 /** Whether an operation is about one of a table's contributed elements (`names`). */
@@ -462,17 +494,15 @@ export async function compareWithDeclaredSchema(
   // is declared, as `toDriftItem` words drift.
   // On Nextly's own tables the diff judges only what the app and the plugins contributed, which
   // rides the app's migrations; the rest of each is the core reconcile's (`coreDifferences`).
-  const tableDifferences = buildInverseOperations(
-    diffSnapshots(live, compared),
-    live
-  )
-    .reverse()
-    .filter(op => {
-      const table = tableOf(op);
-      if (!coreNames.has(table)) return true;
-      const contributed = core.contributed.get(table);
-      return contributed !== undefined && isContributed(op, contributed);
-    });
+  const tableDifferences = [
+    ...buildInverseOperations(diffSnapshots(live, compared), live).reverse(),
+    ...undeclaredUniqueIndexes(compared, liveByName),
+  ].filter(op => {
+    const table = tableOf(op);
+    if (!coreNames.has(table)) return true;
+    const contributed = core.contributed.get(table);
+    return contributed !== undefined && isContributed(op, contributed);
+  });
   return {
     tables: declaredTables.length,
     differences: [
