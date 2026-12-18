@@ -10,6 +10,7 @@
  * @experimental
  */
 import { isFieldGroupFieldType } from "../field-groups/storage/field-group-field-type";
+import { fieldsStoredOnRow } from "../schema/services/field-column-descriptor";
 
 import {
   isFieldLocalized,
@@ -135,7 +136,10 @@ export function contentDiffersByLanguage(
 ): boolean {
   if (entity?.localized === true) return true;
   if (!storesPerLanguage(entity)) return false;
-  return (entity?.fields ?? []).some(
+  // The fields a row holds: a group with no name is layout only, and a translated field inside
+  // one differs by language exactly as a top-level field does. Read at the top level alone, an
+  // entity whose only translatable field sits in such a group answered "no".
+  return fieldsStoredOnRow(entity?.fields ?? []).some(
     field =>
       isFieldLocalized(field as Parameters<typeof isFieldLocalized>[0], true) ||
       isFieldGroupFieldType(field.type)
