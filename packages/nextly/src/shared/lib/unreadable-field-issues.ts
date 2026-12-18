@@ -198,7 +198,30 @@ export async function issuesTheReaderMaySee(
   }
   if (dropped.size === 0) return judgedIssues(issues, args);
   const told = plain.length === 0 ? [] : await judgedIssues(plain, args);
-  for (const [{ stored, language }, found] of dropped) {
+  for (const [{ stored, language, mixed }, found] of dropped) {
+    // A judged document that mixes the write's values with the stored
+    // containers lets a rule reading a sibling decide on a value the writer
+    // sent. Where a NEVER-SHOWN STORED VALUE could decide the outcome — the
+    // same issues judged against the stored containers alone come back
+    // withheld — nothing of what they name is told: the one
+    // unreadable-field issue, with no details. Where the stored containers
+    // alone name the issues, the writer was shown what they held, and the
+    // mixed judgment stands.
+    if (mixed === true) {
+      const fromStored = await judgedIssues(found, {
+        ...args,
+        document: stored,
+        ...(language === undefined
+          ? {}
+          : { readLanguage: writeLanguagesFor(appLocalization(), language) }),
+      });
+      if (
+        fromStored.some(issue => issue.code === UNREADABLE_FIELD_ISSUE.code)
+      ) {
+        told.push(UNREADABLE_FIELD_ISSUE);
+        continue;
+      }
+    }
     told.push(
       ...(await judgedIssues(found, {
         ...args,

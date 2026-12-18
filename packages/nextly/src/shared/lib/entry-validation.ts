@@ -1751,7 +1751,12 @@ async function languageDropIssues(
     options,
     entryWriteOf(options)?.payload ?? data,
     stored === "unreadable" ? undefined : storedDocument(stored),
-    other?.language
+    other?.language,
+    // The entry's stored read names only the containers the walk judges, so
+    // the document these issues would be judged against mixes the write's
+    // other values with them: where a never-shown stored value could decide
+    // what they name, nothing of it is told.
+    stored !== "unreadable"
   );
 }
 
@@ -1836,7 +1841,16 @@ export async function validateDroppedFields(
    * The language `stored` was read in, where it is not the write's own: an
    * issue found there is judged by that language's read rules.
    */
-  language?: string
+  language?: string,
+  /**
+   * Whether the document these issues would be judged against mixes the
+   * write's values with `stored`: the stored containers are then the only
+   * stored values in it, and a rule reading a sibling would decide on a
+   * value the writer sent. Mixed, the redaction asks the same judgment of
+   * the stored containers alone, and where that withholds — a never-shown
+   * stored value deciding the outcome — the issues name nothing.
+   */
+  storedMixed?: boolean
 ): Promise<ValidationIssue[]> {
   const issues: ValidationIssue[] = [];
   // Handed the write's own payload where it has one, as every other
@@ -1880,6 +1894,7 @@ export async function validateDroppedFields(
     const context = {
       stored,
       ...(language === undefined ? {} : { language }),
+      ...(storedMixed === true ? { mixed: true } : {}),
     };
     for (const issue of issues) {
       rememberDroppedContext(issue, context);

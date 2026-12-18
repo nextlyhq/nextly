@@ -20,6 +20,15 @@ export interface DroppedContext {
    * issue is judged by that language's read rules.
    */
   readonly language?: string;
+  /**
+   * Whether the document these issues would be judged against mixes the
+   * write's values with `stored`: the stored containers are the only stored
+   * values in it, and a rule reading a sibling would decide on a value the
+   * writer sent. Mixed, the redaction asks the same judgment of the stored
+   * containers alone, and where that withholds — a never-shown stored value
+   * deciding the outcome — the issues name nothing.
+   */
+  readonly mixed?: boolean;
 }
 
 const CONTEXTS = new WeakMap<object, DroppedContext>();
