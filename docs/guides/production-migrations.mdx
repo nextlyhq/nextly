@@ -2022,8 +2022,9 @@ the plugin is not recorded as uninstalled (`tables-left-by-down`); drop the
 table and run the uninstall again. A column or index the plugin added to a
 collection's, Single's, field group's or core table is the exception: the app's
 migrations carry it, so no DOWN drops it, and the uninstall leaves it in place
-with the record that it is the plugin's, so no later migration of the app's
-removes it.
+with the record that it is the plugin's. A development push and the core
+upgrade keep it after that; `nextly migrate:create` does not yet, and given the
+data-loss consent writes a column's removal.
 
 `plugins install` holds the migrate lock from its first migration until
 `onInstall` returns, and `plugins uninstall` from its final decision until the
