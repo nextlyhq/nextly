@@ -252,15 +252,12 @@ describe("a scalar under an unrecognised key comes back as stored", () => {
     "at the top level, however date-like it looks (timezone: %s)",
     async timezone => {
       const json = (await formatted(
-        { version: iso, token: mysql, uploadedAt: mysql },
+        { version: iso, token: mysql },
         timezone
-      )) as { version: string; token: string; uploadedAt: string };
+      )) as { version: string; token: string };
 
       expect(json.version).toBe(iso);
       expect(json.token).toBe(mysql);
-      // `uploadedAt` misses the pattern (the `at` suffix must follow an
-      // underscore), so the value is kept although the name sounds like one.
-      expect(json.uploadedAt).toBe(mysql);
     }
   );
 
@@ -300,6 +297,45 @@ describe("a scalar under an unrecognised key comes back as stored", () => {
     "as a bare string in a top-level array (timezone: %s)",
     async timezone => {
       expect(await formatted([iso, mysql], timezone)).toEqual([iso, mysql]);
+    }
+  );
+});
+
+// The camelCase arm of the declaration: a key ending in "At" names an instant
+// wherever no separator does, so the system's own `uploadedAt`/`exportedAt`
+// fields re-render like the listed words do.
+describe("a camelCase key ending in At is recognised", () => {
+  beforeEach(() => {
+    container.clear();
+  });
+
+  const iso = "2026-04-03T12:34:56";
+
+  it.each(["America/New_York", null])(
+    "re-renders values under camelCase At keys (timezone: %s)",
+    async timezone => {
+      const json = (await formatted(
+        { uploadedAt: iso, exportedAt: iso },
+        timezone
+      )) as { uploadedAt: string; exportedAt: string };
+
+      expect(instantOf(json.uploadedAt)).toBe(Date.parse(`${iso}Z`));
+      expect(instantOf(json.exportedAt)).toBe(Date.parse(`${iso}Z`));
+      expect(json.uploadedAt).toContain(timezone === null ? "Z" : "-04:00");
+      expect(json.exportedAt).toContain(timezone === null ? "Z" : "-04:00");
+    }
+  );
+
+  it.each(["America/New_York", null])(
+    "keeps a word that merely ends in at (timezone: %s)",
+    async timezone => {
+      const json = (await formatted({ format: iso, cat: iso }, timezone)) as {
+        format: string;
+        cat: string;
+      };
+
+      expect(json.format).toBe(iso);
+      expect(json.cat).toBe(iso);
     }
   );
 });
