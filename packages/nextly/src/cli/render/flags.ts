@@ -98,7 +98,8 @@ export function addOperationFlags(
     command.option("--no-wait", FLAG_HELP.noWait);
   }
   // Only where a run can be asked about: on a command that can't write on a live site there is no
-  // question to answer, so `--yes` there is refused as unknown rather than taken and ignored.
+  // question to answer, so `--yes` there is refused as unknown rather than taken and ignored. On a
+  // command that can, run on this machine with no site, the run path refuses it (`yesWithoutSite`).
   if (writesOnSite(operation)) command.option("--yes", FLAG_HELP.yes);
   if (verb === "list" || verb === "get") {
     command.option("--fields <a,b>", FLAG_HELP.fields);

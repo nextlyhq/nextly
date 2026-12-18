@@ -81,6 +81,7 @@ import {
   productionDatabaseOnSite,
   operationLiveDatabaseRefused,
   operationOutsideProject,
+  yesWithoutSite,
 } from "../../cli/errors/areas/operations";
 import { reportCliError } from "../../cli/errors/report";
 import {
@@ -503,6 +504,14 @@ async function commandOutcome(
   const found = doorOf(operation);
   if ("outcome" in found) return found.outcome;
   const { door } = found;
+  if (command.opts<{ yes?: boolean }>().yes === true) {
+    // `--yes` answers only a live site's question; on this machine it would be taken and ignored.
+    return endedEarly(
+      door,
+      RUN_EXIT_CODES.refused,
+      yesWithoutSite(operation.command)
+    );
+  }
   try {
     return await siteOutcome(list, operation, command, door, keepPlan);
   } catch (error) {

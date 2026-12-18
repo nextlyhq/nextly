@@ -277,8 +277,8 @@ export function siteRunDeclined(
   return new CliError("SITE_RUN_DECLINED", {
     what: `\`nextly ${command.join(" ")}\` was not run on ${siteHost(url)}: ${typedName ? `the name typed is not "${name}"` : "the question was not answered yes"}. Nothing was sent to run.`,
     why: typedName
-      ? "A run that removes content or media on a live site goes ahead from a person's terminal only once they type the site's saved name exactly. Anything else, Enter, Ctrl-C and the end of input included, is no."
-      : "A change on a live site goes ahead from a person's terminal only once they answer y. Enter, Ctrl-C and the end of input are all no.",
+      ? "A run that removes content or media on a live site goes ahead from a person's terminal only once they type the site's saved name exactly. Anything else, Enter and the end of input included, is no."
+      : "A change on a live site goes ahead from a person's terminal only once they answer y. Enter and the end of input are no.",
     next: typedName
       ? `Run the command again and type ${name} when asked.`
       : "Run the command again and answer y, or give --yes to answer it without being asked.",

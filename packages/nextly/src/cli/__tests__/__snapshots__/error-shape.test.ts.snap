@@ -2828,7 +2828,7 @@ exports[`each code, as a command ends with it > SITE_RUN_CONFIRMATION_REQUIRED 1
 
 exports[`each code, as a command ends with it > SITE_RUN_DECLINED 1`] = `
 "✗ \`nextly media delete\` was not run on example.com: the name typed is not "live". Nothing was sent to run.
-  Why:  A run that removes content or media on a live site goes ahead from a person's terminal only once they type the site's saved name exactly. Anything else, Enter, Ctrl-C and the end of input included, is no.
+  Why:  A run that removes content or media on a live site goes ahead from a person's terminal only once they type the site's saved name exactly. Anything else, Enter and the end of input included, is no.
   Next: Run the command again and type live when asked.
   Docs: https://nextlyhq.com/docs/cli/errors/site-run-declined  (SITE_RUN_DECLINED)"
 `;

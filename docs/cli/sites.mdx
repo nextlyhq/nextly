@@ -148,11 +148,11 @@ Anything but the name exactly is no.
 
 Only a change asks. A read or a draft asks nothing, and a critical run waits for approval on the site, as above. Nothing is asked of an agent, with an agent pass or as a coding agent, whose runs the site's own rules decide. A run with no terminal on standard input is an agent's: it goes out on an agent pass, never on your own sign-in.
 
-Where your own run can't be asked (output that isn't a terminal, CI, or `--non-interactive`), it is never sent unasked: give `--yes` to answer the y/N question, or the command ends with 2 (`SITE_RUN_CONFIRMATION_REQUIRED`). A run that removes content or media needs you at the terminal, since `--yes` never answers the typed name.
+Where your own run can't be asked (output that isn't a terminal, CI, or `--non-interactive`), it is never sent unasked: give `--yes` to answer the y/N question, or the command ends with 2 (`SITE_RUN_CONFIRMATION_REQUIRED`). A run that removes content or media needs you at the terminal, since `--yes` never answers the typed name. This includes `--json` with its output piped (`nextly … --site live --json | jq`): standard output isn't a terminal, so give `--yes`.
 
 Under `--json` the question goes to standard error, and the document's `declined` is `true` when you answered no, so a script can tell a declined run from one that failed. After Ctrl-C it is `false`, with exit code 130.
 
-`--yes` answers the y/N question without asking. It never types the name for a run that removes content or media (exit 1), and an agent's `--yes` answers nothing on a live site (exit 2): both end with `YES_NOT_ACCEPTED` and send nothing to run. Commands that can't change anything on a site don't take `--yes`.
+`--yes` answers the y/N question without asking. It never types the name for a run that removes content or media (exit 1), and an agent's `--yes` answers nothing on a live site (exit 2): both end with `YES_NOT_ACCEPTED` and send nothing to run. Commands that can't change anything on a site don't take `--yes`, and a run with no site refuses it (exit 2, `INPUT_REFUSED`): only a live site's run asks.
 
 A command that runs only on this machine is refused with `--site`, or with `NEXTLY_SITE` set. Commands that change only files in the project, such as `nextly sites add`, ignore `NEXTLY_SITE`.
 

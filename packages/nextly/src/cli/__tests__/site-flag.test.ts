@@ -1221,6 +1221,18 @@ describe("a person's own change on a live site", () => {
     ).toBe(true);
   });
 
+  it("refuses --yes on a run with no site, exit 2, rather than taking it and ignoring it", async () => {
+    // `--yes` answers only a live site's question: a run on this machine asks none.
+    const given = await run("posts", "publish", "--id", "128", "--yes");
+    expect(given.code).toBe(2);
+    expect(given.stderr).toContain("INPUT_REFUSED");
+    expect(given.stderr).toContain("was given --yes with no site to run on");
+    expect(site.requests).toEqual([]);
+    // The control: the same run without the flag is not refused for it.
+    const without = await run("posts", "publish", "--id", "128");
+    expect(without.stderr).not.toContain("--yes with no site");
+  });
+
   it("sends the run once the person answers y", async () => {
     terminal.answers = ["y"];
     const ran = await run("posts", "publish", "--id", "128", "--site", "live");
