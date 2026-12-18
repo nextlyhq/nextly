@@ -311,11 +311,19 @@ interface PrunePlan {
 }
 
 /**
- * Detect the orphaned pipeline collections and the companion tables whose main
- * table is gone, and list every table dropping them would take.
+ * `found` split into the orphans to drop and the collections kept for a plugin no longer in the
+ * config, each with that plugin and whether its full uninstall has finished.
  */
-async function planPrune(args: RunPruneArgs): Promise<PrunePlan> {
-  const found = await args.registry.findOrphanedCollections(args.currentSlugs);
+async function keptForPluginsOf(
+  args: Pick<
+    RunPruneArgs,
+    "departedPlugins" | "carriedForPlugins" | "uninstalledPlugins"
+  >,
+  found: readonly DynamicCollectionRecord[]
+): Promise<{
+  orphans: DynamicCollectionRecord[];
+  keptForPlugins: KeptPluginCollection[];
+}> {
   // A collection a plugin taken out of the config left is that plugin's data, kept on every road
   // until its own uninstall removes it: never an orphan to drop. Records that cannot be read keep
   // every plugin's collection.
@@ -337,13 +345,13 @@ async function planPrune(args: RunPruneArgs): Promise<PrunePlan> {
       ? plugin
       : undefined;
   };
-  const keptForPlugins: KeptPluginCollection[] = [];
-  const orphans: DynamicCollectionRecord[] = [];
   const kept = found.map(orphan => ({ orphan, plugin: keptFor(orphan) }));
   // Read only where a collection is kept, to say how each is named.
   const uninstalled = kept.some(({ plugin }) => plugin !== undefined)
     ? ((await args.uninstalledPlugins?.()) ?? new Set<string>())
     : new Set<string>();
+  const orphans: DynamicCollectionRecord[] = [];
+  const keptForPlugins: KeptPluginCollection[] = [];
   for (const { orphan, plugin } of kept) {
     if (plugin === undefined) orphans.push(orphan);
     else
@@ -353,6 +361,18 @@ async function planPrune(args: RunPruneArgs): Promise<PrunePlan> {
         uninstalled: uninstalled.has(plugin),
       });
   }
+  return { orphans, keptForPlugins };
+}
+
+/**
+ * Detect the orphaned pipeline collections and the companion tables whose main
+ * table is gone, and list every table dropping them would take.
+ */
+async function planPrune(args: RunPruneArgs): Promise<PrunePlan> {
+  const { orphans, keptForPlugins } = await keptForPluginsOf(
+    args,
+    await args.registry.findOrphanedCollections(args.currentSlugs)
+  );
 
   // Catalog sweep for companions whose main table is already gone. With no registry row
   // pointing at them they are invisible to `findOrphanedCollections`; only a table listing
