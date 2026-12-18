@@ -22,6 +22,42 @@ export function registerPluginsCommand(program: Command): void {
   // The one command that adds a plugin to a site; `nextly add` is the same.
   defineAddCommand(plugins.command("add <package>"));
 
+  // Moves an added plugin to a newer version through the add's plan and apply.
+  declareFirstLine(
+    withDryRun(
+      plugins
+        .command("update [name]")
+        .description(
+          "Check that a newer version fits and show what changes; once approved, apply it as one step, and put every file back if any step fails"
+        )
+    )
+      .option("--all", "Update every plugin the project has added", false)
+      .option("--plan", "Show the plan; change nothing", false)
+      .option(
+        "--json",
+        "Give the plan, and what was applied, as one JSON document; applying needs --yes",
+        false
+      )
+      .option(
+        "--yes",
+        "Apply the plan without asking; needed with no terminal or with --json",
+        false
+      )
+      // Declared so a run aimed at a site is refused in the command's own
+      // words: plugins change in code, then are committed and deployed.
+      .option(
+        "--site <name>",
+        "Refused: plugins are updated on your machine, then deployed"
+      )
+      .action(
+        lazyAction(async () => (await import("./plugins-update")).updateAction)
+      ),
+    startLine("Reading the plugin to update...", {
+      untimed:
+        "reads the package registry and installs a package before it connects, and a plan or a dry run does neither",
+    })
+  );
+
   declareFirstLine(
     plugins
       .command("list")

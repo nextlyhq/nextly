@@ -174,6 +174,7 @@ const WRITES = [
   "plugins add",
   "plugins install",
   "plugins uninstall",
+  "plugins update",
   "prune",
   "setup-token",
   "sites add",

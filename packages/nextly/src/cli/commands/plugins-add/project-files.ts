@@ -141,7 +141,7 @@ async function whyNotWritten(
 }
 
 /** The `next.config` file names Next.js reads, in the order it looks for them. */
-const NEXT_CONFIG_NAMES = [
+export const NEXT_CONFIG_NAMES = [
   "next.config.ts",
   "next.config.mjs",
   "next.config.js",

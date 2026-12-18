@@ -22,11 +22,13 @@ import type {
 } from "../../domains/agent-access/approvals/run-approved";
 import type { ApprovalRequestRow } from "../../domains/agent-access/approvals/types";
 import type { PolicyEnvironment } from "../../domains/agent-access/policy/policy";
+import { isApprovalPlace } from "../../domains/audit/attribution";
 import { effectiveAIAccessLevel } from "../../domains/command-door/ai-access-setting";
 import type { MetaService } from "../../domains/meta/services/meta-service";
 import { NextlyError } from "../../errors/nextly-error";
 import type { OperationList } from "../../operations/list";
 import type { OperationRunRecord } from "../../operations/long/runs";
+import type { OperationRunCredential } from "../../operations/run/activity";
 import type { CommandDoorCaller } from "../command-door/authenticate";
 import {
   approvedRunApprovals,
@@ -68,7 +70,10 @@ export interface ApprovedRunSite {
   adapter: DrizzleAdapter;
   meta: Pick<MetaService, "getEntry">;
   operations: () => Promise<OperationList>;
-  actorFor: (caller: CommandDoorCaller) => Promise<CommandDoorActor>;
+  actorFor: (
+    caller: CommandDoorCaller,
+    approval?: OperationRunCredential["approval"]
+  ) => Promise<CommandDoorActor>;
   siteState: Pick<CommandDoorSiteReads, "environment">;
   runs: () => OperationRunRecord;
 }
@@ -99,6 +104,24 @@ async function credentialOf(
 }
 
 /**
+ * The approval a request's run is made under, as its Activity rows name it:
+ * the request, the person who approved it and where. None for a request with
+ * no recorded approval, or one decided at a place no row records.
+ */
+function approvalOf(
+  request: ApprovalRequestRow
+): OperationRunCredential["approval"] {
+  const { decidedBy, decidedVia } = request;
+  if (decidedBy === null || !isApprovalPlace(decidedVia)) return undefined;
+  return {
+    requestId: request.id,
+    approvedBy: decidedBy,
+    via: decidedVia,
+    decision: "approved",
+  };
+}
+
+/**
  * The runner's dependencies on `site`, the door's own: its caller as the
  * door makes it, and the door's rules asked at the AI access level, lock and
  * environment read now.
@@ -114,8 +137,13 @@ export function approvedRunDepsOn(site: ApprovedRunSite): ApprovedRunDeps {
     runs: site.runs,
     longRuns: () => approvalLongRuns(site.runs),
     async callerFor(request): Promise<ApprovedRunCaller> {
+      // The credential recorded on the request, whose standing its approval
+      // recorded: the run acts as it, and its rows name the approval.
       const credential = await credentialOf(site.adapter, request);
-      const actor = await site.actorFor({ kind: "cli", credential });
+      const actor = await site.actorFor(
+        { kind: "cli", credential },
+        approvalOf(request)
+      );
       const { level, lockedBy } = await effectiveAIAccessLevel(site.meta);
       let environment: PolicyEnvironment;
       try {

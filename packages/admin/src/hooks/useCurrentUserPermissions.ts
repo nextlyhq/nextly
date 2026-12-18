@@ -356,6 +356,12 @@ function entityPermission(
 /** Where an answer the hook asks for stands. */
 type AnswerState = {
   isLoading: boolean;
+  /**
+   * Whether a request for the answer is on its way, a retry after a failure
+   * included, which `isLoading` does not count: a failure kept while it is
+   * asked again is not yet the answer.
+   */
+  isFetching: boolean;
   error: Error | null;
   /**
    * Whether a current answer is in hand. A failed first request leaves it
@@ -638,6 +644,7 @@ function answerState(
     isLoading:
       query.isPending ||
       (unusable && (query.isFetching || query.error === null)),
+    isFetching: query.isFetching,
     error: query.error,
     hasAnswer:
       query.data !== undefined && !unusable && !query.isPlaceholderData,

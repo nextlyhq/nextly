@@ -27,6 +27,7 @@ import {
 import { useCurrentUserPermissions } from "@admin/hooks/useCurrentUserPermissions";
 import { useRouter } from "@admin/hooks/useRouter";
 import { useSidebarNavigation } from "@admin/hooks/useSidebarNavigation";
+import { contentAddressFrom } from "@admin/lib/content-address";
 import {
   isMultilingual,
   type LocalizationConfig,
@@ -481,9 +482,6 @@ export function DualSidebar({
   // content kind once the lists settle.
   const shownMain = sectionShown(selectedMain, contentAvailable);
 
-  // One search for both content kinds: it carries over when the Content panel
-  // switches between Collections and Singles.
-  const [contentSearch, setContentSearch] = useState("");
   const [pluginSearch, setPluginSearch] = useState("");
 
   /**
@@ -536,6 +534,10 @@ export function DualSidebar({
           canAccessApiKeys: apiKeysReachable,
           canAccessWebhooks: webhooksReachable,
         });
+
+  // The panel's title, on a Single's page, names that Single as the one being
+  // left: Content may otherwise open that same Single, its reader's last list.
+  const contentTitleHref = contentAddressFrom(pathname);
 
   const resolveItemHref = (item: MainMenuItem): string =>
     resolveItemHrefHelper(
@@ -631,6 +633,8 @@ export function DualSidebar({
       <SubSidebarPanel
         isMobile={Boolean(isMobile)}
         selectedMain={shownMain}
+        contentAnswered={content.hasAnswer}
+        contentTitleHref={contentTitleHref}
         visibleMenuItemIds={panelSectionIds(
           visibleMenuItems.map(item => item.id),
           contentAvailable
@@ -640,8 +644,6 @@ export function DualSidebar({
         content={{
           selectedMain: shownMain,
           standaloneLabel,
-          contentSearch,
-          onContentSearchChange: setContentSearch,
           hasCollectionsSection,
           hasSinglesSection,
           pluginSearch,
