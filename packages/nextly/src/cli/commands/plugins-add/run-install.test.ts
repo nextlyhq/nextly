@@ -276,6 +276,41 @@ describe("installRuns", () => {
     ]);
   });
 
+  // A package the plan shows at an exact version read from the registry is
+  // recorded at that version, so a later install without the lockfile can't
+  // move to one the fit and access checks never saw.
+  it.each([
+    ["npm", ["install", "--save-exact", "@acme/p@1.2.3"]],
+    ["pnpm", ["add", "--save-exact", "@acme/p@1.2.3"]],
+    ["yarn", ["add", "--exact", "@acme/p@1.2.3"]],
+    ["bun", ["add", "--exact", "@acme/p@1.2.3"]],
+  ] as const)(
+    "records a package the plan shows exactly at that version with %s",
+    (pm, args) => {
+      expect(
+        installRuns(pm, [
+          { name: "@acme/p", spec: "@acme/p@1.2.3", exact: true },
+        ])
+      ).toEqual([{ specs: ["@acme/p@1.2.3"], args: [...args] }]);
+    }
+  );
+
+  it("records exact and Nextly's own packages in one run, and a range read without the registry as the default records it", () => {
+    expect(
+      installRuns("pnpm", [
+        { name: "@acme/p", spec: "@acme/p@1.2.3", exact: true },
+        helper,
+        plugin,
+      ])
+    ).toEqual([
+      { specs: [helper.spec], args: ["add", helper.spec] },
+      {
+        specs: ["@acme/p@1.2.3", plugin.spec],
+        args: ["add", "--save-exact", "@acme/p@1.2.3", plugin.spec],
+      },
+    ]);
+  });
+
   it("splits a mix into two runs, the others first, with the dev flag on both", () => {
     expect(installRuns("yarn", [plugin, helper], true)).toEqual([
       { specs: [helper.spec], args: ["add", "-D", helper.spec] },
