@@ -1,5 +1,26 @@
 # playground
 
+## 0.1.2-alpha.41
+
+### Patch Changes
+
+- Updated dependencies [[`5713a06`](https://github.com/nextlyhq/nextly/commit/5713a0654fa0d0784861ba3202bcdbbab8af909b), [`e75f5d3`](https://github.com/nextlyhq/nextly/commit/e75f5d307e8434c528bff96ef22be57916f3296c), [`9d63e42`](https://github.com/nextlyhq/nextly/commit/9d63e4273559957356b6ff36c13bc3c3f5d7872e), [`40dc9ba`](https://github.com/nextlyhq/nextly/commit/40dc9ba7ba927942eef7880476184167624a8941), [`ed741b7`](https://github.com/nextlyhq/nextly/commit/ed741b7018bb5f936ee173d2fe293cf013e17237), [`bead5fc`](https://github.com/nextlyhq/nextly/commit/bead5fc227197d7935f12d5455e5a33547ade258), [`16029bf`](https://github.com/nextlyhq/nextly/commit/16029bfa85d1956df726f054bfbb79b3512908b0), [`77a5f70`](https://github.com/nextlyhq/nextly/commit/77a5f7023cc29039cddd124eea42aa13f6bc1bca), [`d9c66a1`](https://github.com/nextlyhq/nextly/commit/d9c66a181a3c372e8433f8ad60cef40f88d2852a), [`8e04e06`](https://github.com/nextlyhq/nextly/commit/8e04e06792c9c0ef024bc68e4530d39c62a26a6e), [`0af361d`](https://github.com/nextlyhq/nextly/commit/0af361dcb2382f9a6cbda555bae1ada06f892847), [`56f00f6`](https://github.com/nextlyhq/nextly/commit/56f00f6b680b289d565b916e7e6036bf22c5580d), [`2594a60`](https://github.com/nextlyhq/nextly/commit/2594a6054b43a93bd0a7e66299d45d7a0ca925bf)]:
+  - nextly@0.0.2-alpha.97
+  - @nextlyhq/admin@0.0.2-alpha.97
+  - @nextlyhq/blocks-engine@0.0.2-alpha.97
+  - @nextlyhq/blocks-react@0.0.2-alpha.97
+  - @nextlyhq/ui@0.0.2-alpha.97
+  - @nextlyhq/adapter-drizzle@0.0.2-alpha.97
+  - @nextlyhq/adapter-postgres@0.0.2-alpha.97
+  - @nextlyhq/adapter-mysql@0.0.2-alpha.97
+  - @nextlyhq/adapter-sqlite@0.0.2-alpha.97
+  - @nextlyhq/plugin-form-builder@0.0.2-alpha.97
+  - @nextlyhq/plugin-mcp@0.0.2-alpha.97
+  - @nextlyhq/plugin-page-builder@0.0.2-alpha.97
+  - @nextlyhq/plugin-seo@0.0.2-alpha.97
+  - @nextlyhq/plugin-sdk@0.0.2-alpha.97
+  - @nextlyhq/builder@0.0.2-alpha.97
+
 ## 0.1.2-alpha.40
 
 ### Patch Changes
