@@ -341,7 +341,15 @@ describe.each(getConfiguredTestDialects())(
 
     it("CONTROL: the same write by someone who may change Design lands", async () => {
       const t = await boot();
-      const designer = await holding(t, "read-site-style", "update-site-style");
+      // The Single's read and update, and the design-system switch the role
+      // editor has turned on beside them since it arrived: what a role that
+      // may change Design holds.
+      const designer = await holding(
+        t,
+        "read-site-style",
+        "update-site-style",
+        "edit-page-builder-design-system"
+      );
       const response = await write(designer);
       expect(response.status, await response.clone().text()).toBe(200);
     });
