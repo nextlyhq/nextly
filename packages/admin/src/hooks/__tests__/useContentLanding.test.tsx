@@ -1,0 +1,455 @@
+/**
+ * `useContentLanding`: the answers it gathers for `contentLanding`, and the
+ * one it refuses to trust, a last list the server has not answered for this
+ * session (the device's copy of the person last confirmed in this browser).
+ */
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { renderHook } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { ContentMenuGroup } from "@admin/services/collectionApi";
+import type { ApiCollection, ApiSingle } from "@admin/types/entities";
+
+const state = vi.hoisted(() => ({
+  answered: true,
+  changeAwaitingAnswer: false,
+  preferences: {
+    isPending: false,
+    isError: false,
+    isSuccess: true,
+    data: {
+      contentFolds: [] as string[],
+      contentLastList: null as string | null,
+      editorPanel: "open",
+    },
+  },
+  access: { hasAnswer: true, isLoading: false, error: null as Error | null },
+  collectionsError: null as Error | null,
+  // Whether the read of every collection has an answer in hand, and which of
+  // them the reader may read.
+  collectionsArrived: true,
+  readableCollections: [
+    { id: "1", name: "pages", label: "Pages" },
+    { id: "2", name: "posts", label: "Posts" },
+  ] as unknown as ApiCollection[],
+  metadataPending: false,
+  readableSingles: [
+    { id: "3", slug: "homepage", label: "Homepage" },
+  ] as unknown as ApiSingle[],
+  /** The plugin menu items placed under Collections, as the admin resolves them. */
+  pluginCollectionItems: [] as Array<{
+    label: string;
+    to: string;
+    children?: Array<{ label: string; to: string }>;
+  }>,
+  /** The permission list, a read of its own beside the content answer. */
+  /** Whether each kind's stored pins have been read, and which rows are pinned. */
+  pinsLoaded: true,
+  pinned: [] as string[],
+  permissionList: {
+    hasAnswer: true,
+    isFetching: false,
+    error: null as Error | null,
+  },
+}));
+
+const GROUPS: ContentMenuGroup[] = [
+  {
+    kind: "group",
+    key: "blog",
+    name: "Blog",
+    items: [
+      { kind: "collection", slug: "pages" },
+      { kind: "collection", slug: "posts" },
+    ],
+  },
+  {
+    kind: "group",
+    key: "site",
+    name: "Site",
+    items: [{ kind: "single", slug: "homepage" }],
+  },
+];
+
+vi.mock("@admin/hooks/queries/useContentMenu", () => ({
+  useContentMenuGroups: () => ({
+    data: GROUPS,
+    isPending: false,
+    isError: false,
+  }),
+}));
+vi.mock("@admin/hooks/useSidebarContentLists", () => ({
+  useEveryListedCollection: () => ({
+    items: state.readableCollections,
+    isLoading: false,
+    hasArrived: state.collectionsArrived,
+    error: state.collectionsError,
+    retry: () => {},
+  }),
+  useSidebarCollectionPins: () => ({
+    isPinned: (slug: string) => state.pinned.includes(slug),
+    isLoaded: state.pinsLoaded,
+  }),
+  useSidebarSingleList: () => ({
+    isPinned: () => false,
+    pinsLoaded: state.pinsLoaded,
+    items: state.readableSingles,
+    isComplete: true,
+    error: null,
+    retry: () => {},
+  }),
+}));
+vi.mock("@admin/hooks/useCurrentUserPermissions", () => ({
+  useCurrentUserPermissions: () => ({
+    content: state.access,
+    retry: () => {},
+    hasPermission: () => true,
+    hasAnswer: state.permissionList.hasAnswer,
+    isFetching: state.permissionList.isFetching,
+    error: state.permissionList.error,
+  }),
+}));
+vi.mock("@admin/hooks/queries/useMyPreferences", () => ({
+  useMyPreferences: () => state.preferences,
+  useHasDrawnAnAnswer: () => state.answered,
+  useChangeAwaitingAnswer: () => state.changeAwaitingAnswer,
+}));
+vi.mock("@admin/lib/navigation/useDocumentAddress", () => ({
+  // The panel's rule, as it reads for these Singles: a Homepage opens in the
+  // Page Builder.
+  useDocumentAddress:
+    () =>
+    ({ slug }: { slug: string }) =>
+      slug === "homepage"
+        ? "/admin/singles/homepage/builder?field=layout"
+        : `/admin/singles/${slug}`,
+}));
+vi.mock("@admin/context/providers/BrandingProvider", () => ({
+  useBranding: () => ({ plugins: [] }),
+  useBrandingStatus: () => ({ isPending: state.metadataPending }),
+}));
+vi.mock("@admin/hooks/queries/useWaitingForMe", () => ({
+  useWaitingScope: () => ({
+    isPending: false,
+    isError: false,
+    data: { reviews: false, stages: 0 },
+  }),
+}));
+
+// The plugin menu items a reader may see, by panel: those under Collections
+// as the case gives them, none under Singles.
+vi.mock("@admin/lib/plugins/menu", async importOriginal => ({
+  ...(await importOriginal<typeof import("@admin/lib/plugins/menu")>()),
+  resolveVisibleMenuItems: (
+    _plugins: unknown,
+    _can: unknown,
+    panel?: string
+  ) => (panel === "collections" ? state.pluginCollectionItems : []),
+}));
+
+import { useContentLanding } from "../useContentLanding";
+
+function landing(options?: Parameters<typeof useContentLanding>[0]) {
+  const client = new QueryClient();
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  );
+  return renderHook(() => useContentLanding(options), { wrapper }).result
+    .current;
+}
+
+beforeEach(() => {
+  state.answered = true;
+  state.changeAwaitingAnswer = false;
+  state.preferences = {
+    isPending: false,
+    isError: false,
+    isSuccess: true,
+    data: { contentFolds: [], contentLastList: null, editorPanel: "open" },
+  };
+  state.access = { hasAnswer: true, isLoading: false, error: null };
+  state.collectionsError = null;
+  state.collectionsArrived = true;
+  state.readableCollections = [
+    { id: "1", name: "pages", label: "Pages" },
+    { id: "2", name: "posts", label: "Posts" },
+  ] as unknown as ApiCollection[];
+  state.metadataPending = false;
+  state.readableSingles = [
+    { id: "3", slug: "homepage", label: "Homepage" },
+  ] as unknown as ApiSingle[];
+  state.pluginCollectionItems = [];
+  state.permissionList = { hasAnswer: true, isFetching: false, error: null };
+  state.pinsLoaded = true;
+  state.pinned = [];
+});
+
+describe("where a click on Content lands, as the page has it", () => {
+  it("opens the kept list the server answered for this session", () => {
+    state.preferences.data.contentLastList = "collection:posts";
+    expect(landing()).toEqual({
+      status: "settled",
+      landing: { kind: "open", href: "/admin/collections/posts" },
+    });
+  });
+
+  it("does not open a kept list the server has not answered for this session", () => {
+    // The device's copy of the person last confirmed here, drawn before the
+    // server answered: after another person signed in, it is theirs.
+    state.preferences.data.contentLastList = "collection:posts";
+    state.answered = false;
+    expect(landing()).toEqual({
+      status: "settled",
+      landing: { kind: "open", href: "/admin/collections/pages" },
+    });
+  });
+
+  it("finds the first item whatever the person folded, every group included", () => {
+    state.preferences.data.contentFolds = ["group:blog", "group:site"];
+    expect(landing()).toEqual({
+      status: "settled",
+      landing: { kind: "open", href: "/admin/collections/pages" },
+    });
+  });
+
+  it("waits for the admin's metadata, where a Single opens and plugins' items come from", () => {
+    // Settled without it, a Homepage that opens in the Page Builder would land
+    // on its form, and the address replaced would keep it there.
+    state.preferences.data.contentLastList = "single:homepage";
+    state.metadataPending = true;
+    expect(landing()).toEqual({ status: "pending" });
+    state.metadataPending = false;
+    expect(landing()).toEqual({
+      status: "settled",
+      landing: {
+        kind: "open",
+        href: "/admin/singles/homepage/builder?field=layout",
+      },
+    });
+  });
+
+  it("waits for the person's preferences, and does not wait on one that failed", () => {
+    state.preferences = {
+      ...state.preferences,
+      isPending: true,
+      isSuccess: false,
+    };
+    expect(landing()).toEqual({ status: "pending" });
+    state.preferences = {
+      ...state.preferences,
+      isPending: false,
+      isError: true,
+    };
+    expect(landing()).toEqual({
+      status: "settled",
+      landing: { kind: "open", href: "/admin/collections/pages" },
+    });
+  });
+
+  it("waits while a change made before the server's first answer is on its way", () => {
+    // A change made before the first read answered lets that read go, so the
+    // read reports a failure while the change, drawn on the device's copy, is
+    // sent. Its answer brings the person's preferences: settled now, Content
+    // would open the first item rather than their kept list.
+    state.answered = false;
+    state.changeAwaitingAnswer = true;
+    state.preferences = {
+      isPending: false,
+      isError: true,
+      isSuccess: false,
+      data: {
+        contentFolds: ["blog"],
+        contentLastList: "collection:posts",
+        editorPanel: "open",
+      },
+    };
+    expect(landing()).toEqual({ status: "pending" });
+    // The control: once nothing is on its way and no answer came (the change
+    // and the read after it both failed), it opens the first item.
+    state.changeAwaitingAnswer = false;
+    expect(landing()).toEqual({
+      status: "settled",
+      landing: { kind: "open", href: "/admin/collections/pages" },
+    });
+  });
+
+  it("says it cannot tell when the answer about access failed, rather than that there is nothing", () => {
+    state.access = {
+      hasAnswer: false,
+      isLoading: false,
+      error: new Error("down"),
+    };
+    expect(landing()).toMatchObject({
+      status: "failed",
+      failure: { title: "Couldn't check your access" },
+    });
+  });
+
+  it("never lands on the Single being left, kept or not", () => {
+    state.preferences.data.contentLastList = "single:homepage";
+    expect(landing({ leaving: "homepage" })).toEqual({
+      status: "settled",
+      landing: { kind: "open", href: "/admin/collections/pages" },
+    });
+    // The control: from the rail, with no Single being left, the kept one
+    // opens, where the panel's own link opens it.
+    expect(landing()).toEqual({
+      status: "settled",
+      landing: {
+        kind: "open",
+        href: "/admin/singles/homepage/builder?field=layout",
+      },
+    });
+  });
+
+  it("waits while the answer about access is one kept for another language", () => {
+    state.access = { hasAnswer: false, isLoading: false, error: null };
+    expect(landing()).toEqual({ status: "pending" });
+  });
+
+  it("still lands when a refresh of the lists failed over lists already in hand", () => {
+    state.collectionsError = new Error("network blip");
+    expect(landing()).toEqual({
+      status: "settled",
+      landing: { kind: "open", href: "/admin/collections/pages" },
+    });
+  });
+
+  it("never lands outside the admin: an external plugin item is passed over for the next one", () => {
+    // Nothing of the reader's own to open: a plugin's item under Collections is.
+    state.readableCollections = [];
+    state.readableSingles = [];
+    state.pluginCollectionItems = [
+      { label: "Docs", to: "https://example.com/docs" },
+      { label: "Status", to: "//status.example.com" },
+      { label: "Orders", to: "/admin/plugins/shop/orders" },
+    ];
+    // Fails against landing on the first item: an address outside the
+    // admin, which Content's own forward would turn into an admin path.
+    expect(landing()).toEqual({
+      status: "settled",
+      landing: { kind: "open", href: "/admin/plugins/shop/orders" },
+    });
+    // A branch whose first child links out, and whose next opens in the
+    // admin: the next. Fails against reading a branch by its first child.
+    state.pluginCollectionItems = [
+      {
+        label: "Shop",
+        to: "/admin/plugins/shop",
+        children: [
+          { label: "Docs", to: "https://docs.example.com" },
+          { label: "Orders", to: "/admin/plugins/shop/orders" },
+        ],
+      },
+    ];
+    expect(landing()).toEqual({
+      status: "settled",
+      landing: { kind: "open", href: "/admin/plugins/shop/orders" },
+    });
+    // A branch is a button that opens its children, not a link to its own
+    // address: with only an external child, nothing of it opens here. Fails
+    // against offering the branch's own address after its children.
+    state.pluginCollectionItems = [
+      {
+        label: "Shop",
+        to: "/admin/plugins/shop",
+        children: [{ label: "Docs", to: "https://docs.example.com" }],
+      },
+    ];
+    expect(landing()).toEqual({
+      status: "settled",
+      landing: { kind: "nothing-to-open" },
+    });
+    // Only external items: there is nothing in the admin to open.
+    state.pluginCollectionItems = [
+      { label: "Docs", to: "https://example.com/docs" },
+    ];
+    expect(landing()).toEqual({
+      status: "settled",
+      landing: { kind: "nothing-to-open" },
+    });
+  });
+
+  it("waits for the permission list where it would open a plugin's item, and says it cannot tell where that read failed", () => {
+    state.readableCollections = [];
+    state.readableSingles = [];
+    state.pluginCollectionItems = [
+      { label: "Orders", to: "/admin/plugins/shop/orders" },
+    ];
+    // Fails against judging the plugin items on a list not yet read: none
+    // would be granted, and the page would say there is nothing to open.
+    state.permissionList = { hasAnswer: false, isFetching: true, error: null };
+    expect(landing()).toEqual({ status: "pending" });
+    const offline = new Error("offline");
+    state.permissionList = {
+      hasAnswer: false,
+      isFetching: false,
+      error: offline,
+    };
+    expect(landing()).toMatchObject({
+      status: "failed",
+      failure: { title: "Couldn't check your access" },
+    });
+    // Asked again: the failure kept meanwhile is not yet the answer.
+    state.permissionList = {
+      hasAnswer: false,
+      isFetching: true,
+      error: offline,
+    };
+    expect(landing()).toEqual({ status: "pending" });
+    state.permissionList = { hasAnswer: true, isFetching: false, error: null };
+    expect(landing()).toEqual({
+      status: "settled",
+      landing: { kind: "open", href: "/admin/plugins/shop/orders" },
+    });
+  });
+
+  it("waits for the stored pins before the first item, and then opens the pinned row", () => {
+    state.pinned = ["posts"];
+    // Fails against settling before the pins are read: Pages, the first row
+    // without them, where the panel draws the pinned Posts first.
+    state.pinsLoaded = false;
+    expect(landing()).toEqual({ status: "pending" });
+    state.pinsLoaded = true;
+    expect(landing()).toEqual({
+      status: "settled",
+      landing: { kind: "open", href: "/admin/collections/posts" },
+    });
+  });
+
+  it("opens a valid kept list without waiting for the pins", () => {
+    state.pinsLoaded = false;
+    state.preferences.data.contentLastList = "collection:pages";
+    expect(landing()).toEqual({
+      status: "settled",
+      landing: { kind: "open", href: "/admin/collections/pages" },
+    });
+  });
+
+  it("never waits on the permission list for a reader with a collection or Single to open", () => {
+    state.permissionList = { hasAnswer: false, isFetching: true, error: null };
+    expect(landing()).toEqual({
+      status: "settled",
+      landing: { kind: "open", href: "/admin/collections/pages" },
+    });
+  });
+
+  it("still lands for a reader of Singles alone when a refresh failed over the lists in hand", () => {
+    // They may read no collection, so the list in hand is empty however it
+    // was read. Fails against taking an empty list for one never read.
+    state.readableCollections = [];
+    state.collectionsError = new Error("network blip");
+    expect(landing()).toEqual({
+      status: "settled",
+      // Homepage, the one Single, opens in the Page Builder (see the mock).
+      landing: {
+        kind: "open",
+        href: "/admin/singles/homepage/builder?field=layout",
+      },
+    });
+    // The control: with no answer in hand at all, the failure is said.
+    state.collectionsArrived = false;
+    expect(landing()).toMatchObject({ status: "failed" });
+  });
+});

@@ -1052,7 +1052,7 @@ export function installTargetUnclear(name: string | undefined): CliError {
  * (`siteUrl`, `nextly.config.ts`) that a capital would misspell, so the
  * callers write the capital themselves where one belongs.
  */
-const closed = (text: string): string => {
+export const closed = (text: string): string => {
   const trimmed = text.trim();
   return /[.!?]$/.test(trimmed) ? trimmed : `${trimmed}.`;
 };
@@ -1194,11 +1194,14 @@ export function pluginRegistryUnreachable(
  * `nextly plugins add` aimed at a saved site: plugins are added in code, on
  * the person's machine, and reach a site through a deploy.
  */
-export function pluginAddOnSite(site: string): CliError {
+export function pluginAddOnSite(
+  site: string,
+  command: "add" | "update" = "add"
+): CliError {
   return new CliError("PLUGIN_ADD_ON_SITE", {
-    what: `A plugin can't be added on the site "${site}".`,
+    what: `A plugin can't be ${command === "add" ? "added" : "updated"} on the site "${site}".`,
     why: "Plugins are added in code: the package, the configuration and the build change together, and a site gets them when it is deployed. Nothing was changed.",
-    next: "Run `nextly plugins add` without `--site` on your machine, commit the change, and deploy it.",
+    next: `Run \`nextly plugins ${command}\` without \`--site\` on your machine, commit the change, and deploy it.`,
   });
 }
 
