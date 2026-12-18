@@ -9,6 +9,7 @@
  *
  * @module cli/approval-wait/follow-on-site
  */
+import { NextlyError } from "../../errors/nextly-error";
 import type { SiteFetch } from "../commands/login-site";
 import { approvalOnSite } from "../door-client/approval-on-site";
 import type { ReachedSite } from "../door-client/site-run";
@@ -115,6 +116,59 @@ function endingOf(
   };
 }
 
+/** What a wait the person stopped rejects with: the follower reads it as their stop. */
+function stoppedWaiting(): NextlyError {
+  return NextlyError.internal({
+    logContext: { reason: "approval-follow-stopped" },
+  });
+}
+
+/**
+ * `work`, or a rejection as soon as `signal` aborts, whichever comes first. `work` itself goes on:
+ * only waiting for it stops.
+ */
+function untilStopped<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(stoppedWaiting());
+  return new Promise<T>((resolve, reject) => {
+    const stop = () => reject(stoppedWaiting());
+    signal.addEventListener("abort", stop, { once: true });
+    work.then(
+      value => {
+        signal.removeEventListener("abort", stop);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener("abort", stop);
+        reject(
+          error instanceof Error
+            ? error
+            : NextlyError.internal({
+                logContext: { reason: "approval-follow-token-failed" },
+              })
+        );
+      }
+    );
+  });
+}
+
+/**
+ * The caller's token for each read, as `deps.token` gives it, each renewal kept so the follower
+ * can let it finish: a stop does not wait for a renewal, but a renewal is never cut short, since
+ * it rotates the person's sign-in and keeps the new one.
+ */
+function tokens(deps: FollowOnSiteDeps, site: ReachedSite) {
+  let renewing: Promise<unknown> = Promise.resolve();
+  return {
+    next(stop: AbortSignal): Promise<string> {
+      const asked = (deps.token ?? (() => Promise.resolve(site.token)))();
+      renewing = asked.catch(() => undefined);
+      return untilStopped(asked, stop);
+    },
+    /** Settles once the last renewal has finished, kept or failed. */
+    settled: () => renewing,
+  };
+}
+
 /**
  * Prints the held run's request (`before` first, such as its plan), opens
  * its page for a person, and follows it on `site` until it ends.
@@ -135,12 +189,13 @@ export async function followHeldRun(
   const interrupt = deps.signal === undefined ? interruptibleWait() : null;
   const signal =
     deps.signal ?? interrupt?.signal ?? new AbortController().signal;
+  const token = tokens(deps, site);
   try {
     const followed = await followApproval({
       read: async stop =>
         approvalOnSite(
           site,
-          await (deps.token ?? (() => Promise.resolve(site.token)))(),
+          await token.next(stop),
           approval.id,
           deps.fetch,
           stop
@@ -151,7 +206,10 @@ export async function followHeldRun(
         if (now.state === "approved") deps.write("Approved. Running it now.");
       },
     });
-    return endingOf(followed, approval, deps.write);
+    const ending = endingOf(followed, approval, deps.write);
+    // Said at once; the command ends once a renewal under way has kept the new sign-in.
+    await token.settled();
+    return ending;
   } finally {
     interrupt?.release();
   }

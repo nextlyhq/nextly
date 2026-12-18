@@ -426,6 +426,38 @@ describe("following a held run in a terminal", () => {
     ]);
   });
 
+  it("stops at once while a token renewal is under way, and ends once the renewal has kept the new sign-in", async () => {
+    const stop = new AbortController();
+    let finishRenewal: ((token: string) => void) | undefined;
+    const token = () =>
+      new Promise<string>(resolve => {
+        finishRenewal = resolve;
+      });
+    const { run, lines } = follow([view("waiting")], {
+      signal: stop.signal,
+      token,
+    });
+    let ended = false;
+    void run.then(() => {
+      ended = true;
+    });
+    await vi.waitFor(() => expect(finishRenewal).toBeDefined());
+
+    stop.abort();
+    // Said at once, without waiting for the renewal.
+    await vi.waitFor(() =>
+      expect(lines.at(-1)).toBe(
+        `Stopped waiting. The request is still open: ${LINK}`
+      )
+    );
+    await new Promise(resolve => setTimeout(resolve, 20));
+    // Not ended while the renewal could still be keeping the new sign-in.
+    expect(ended).toBe(false);
+
+    finishRenewal?.("token-2");
+    expect(await run).toEqual({ exitCode: 5, state: "waiting", errors: [] });
+  });
+
   it("asks for the caller's token again for each read, so a long wait outlives one token", async () => {
     let issued = 0;
     const token = vi.fn(() => Promise.resolve(`token-${++issued}`));
