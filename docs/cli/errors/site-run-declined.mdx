@@ -1,0 +1,24 @@
+---
+title: SITE_RUN_DECLINED
+description: "A change on a live site was not confirmed at the terminal: its question was answered no or left unanswered, or the site's name was typed wrong, so nothing was sent to run."
+---
+
+## Cause
+
+A change on a live site was not confirmed at the terminal: its question was answered no or left unanswered, or the site's name was typed wrong, so nothing was sent to run.
+
+When you run a command on a saved site from your own terminal (`--site <name>`), a run that changes what others see asks first: `Run this on <host>? [y/N]`, after the plan the site answered for a dry run, or a summary of the command and its input. Only `y` or `yes` runs it. A run that removes content or media asks you to type the site's saved name instead. Enter, the end of input and any other answer are no, and the run ends with exit 2 before anything is sent to run. Under `--json` the document says `"declined": true`. Ctrl-C is not a no: it stops the command with exit 130, as at any other prompt, and sends nothing.
+
+## Fix
+
+- Run the command again and answer `y`, or type the site's saved name exactly when it asks for it.
+- To answer the y/N question without being asked, give `--yes`. It never answers the typed name: a run that removes content or media on a live site needs you at the terminal.
+
+## Example
+
+```text
+✗ `nextly media delete` was not run on example.com: the name typed is not "live". Nothing was sent to run.
+  Why:  A run that removes content or media on a live site goes ahead from a person's terminal only once they type the site's saved name exactly. Anything else, Enter and the end of input included, is no.
+  Next: Run the command again and type live when asked.
+  Docs: https://nextlyhq.com/docs/cli/errors/site-run-declined  (SITE_RUN_DECLINED)
+```

@@ -34,6 +34,7 @@ import {
   type BusyTableBounds,
 } from "../../domains/schema/busy-table/bounds";
 import { runStatementsInTries } from "../../domains/schema/busy-table/run-on-session";
+import { configuredPluginNames } from "../../domains/schema/extension/active-schema";
 import { canPrompt } from "../../domains/schema/migrate/can-prompt";
 import {
   countDeletions,
@@ -811,9 +812,7 @@ export async function runPruneCommand(
         readDepartedPlugins({
           adapter: drizzleAdapter,
           dialect,
-          configured: new Set(
-            (configResult.config.plugins ?? []).map(plugin => plugin.name)
-          ),
+          configured: configuredPluginNames(configResult.config.plugins ?? []),
         }),
       countArchived: slug =>
         countArchivedTranslations(drizzleAdapter, dialect, slug),

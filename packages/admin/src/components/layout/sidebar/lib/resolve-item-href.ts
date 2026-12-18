@@ -12,8 +12,10 @@ import {
 
 // Where a primary sidebar icon points.
 //
-// Content lands on the Content overview, and collections and singles on its
-// one-table pages. Plugins follows the same convention and lands on the installed list, which renders an empty table
+// Content lands on its own address, which leads where a click on Content
+// opens (`useContentLanding`), as the collections and singles addresses do: the
+// rail is on every page, so it asks none of the reads that landing rests on,
+// and the page decides once it is opened. Plugins follows the same convention and lands on the installed list, which renders an empty table
 // when nothing is installed. Standalone plugins have no section page, so they
 // go where `standalonePluginLanding` decides: the landing the plugin names, or
 // the first collection or menu item its panel lists for the reader.
@@ -40,8 +42,9 @@ export function resolveItemHref(
   // route to it, so for them the icon stays a sub-sidebar opener.
   canOpenPluginsPage = false
 ): string {
-  // The Content overview. On a phone the item still opens its panel rather
-  // than navigating (`railEntryNavigates`), and the panel's title leads here.
+  // Content's own address, which forwards where a click on Content lands. On a
+  // phone the item still opens its panel rather than navigating
+  // (`railEntryNavigates`).
   if (item.id === CONTENT_RAIL_ID) return ROUTES.CONTENT;
   if (item.id === "collections") return ROUTES.COLLECTIONS;
   if (item.id === "singles") return ROUTES.SINGLES;

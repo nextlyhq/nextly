@@ -18,7 +18,7 @@
  * @module domains/schema/migrate/core-retired-columns
  */
 import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
-import { getTableColumns, getTableName, isTable, sql } from "drizzle-orm";
+import { getColumns, getTableName, isTable, sql } from "drizzle-orm";
 import {
   customType as mysqlCustomType,
   mysqlTable,
@@ -183,7 +183,7 @@ export function bundleCarryingRetiredColumns(
     // A column the table already has, as one rebuilt with what the database holds may, is
     // carried there already and is not added again.
     const present = new Set(
-      Object.values(getTableColumns(table)).map(column => column.name)
+      Object.values(getColumns(table)).map(column => column.name)
     );
     const own = retired.filter(
       entry => entry.table === name && !present.has(entry.column.name)
