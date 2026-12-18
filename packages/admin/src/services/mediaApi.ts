@@ -100,18 +100,6 @@ async function mediaFetchVoid(
 // ============================================================
 
 /**
- * Upload a single media file with progress tracking
- *
- * Uses XMLHttpRequest instead of fetch to support upload progress events.
- * FormData is automatically handled by the browser with proper Content-Type header.
- *
- * @param file - File to upload
- * @param onProgress - Progress callback (0-100)
- * @returns Promise resolving to uploaded Media object
- *
- * @throws Error if upload fails or file is invalid
- */
-/**
  * A refused file's error, saying why in its `message`.
  *
  * The server refuses a file with its validation shape: the top-level message
@@ -166,6 +154,19 @@ function uploadMediaOnce(
   });
 }
 
+/**
+ * Upload a single media file with progress tracking
+ *
+ * Uses XMLHttpRequest instead of fetch to support upload progress events.
+ * FormData is automatically handled by the browser with proper Content-Type header.
+ *
+ * @param file - File to upload
+ * @param onProgress - Progress callback (0-100)
+ * @returns Promise resolving to uploaded Media object
+ *
+ * @throws Error if upload fails or file is invalid; a refused file's error
+ *   says the server's reason in its message (`withFileReason`)
+ */
 export async function uploadMedia(
   file: File,
   onProgress?: (progress: number) => void,
