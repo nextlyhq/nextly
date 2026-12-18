@@ -1209,6 +1209,85 @@ describe.each(getConfiguredTestDialects())(
       }
     });
 
+    it("nextly migrate applies the Builder's files taking a removed plugin's index with its field on a second database that holds the same index", async () => {
+      const { table, index, save, fields, coded, declaring } =
+        await handedWithRemovedPluginsIndex("fco_second_gone");
+      // The history begins with a collection the Builder makes, as in the case above.
+      await dispatchCollections(
+        {} as ServiceContainer,
+        "createCollection",
+        {},
+        {
+          name: "fco_first_gone",
+          label: "fco_first_gone",
+          fields: [{ name: "name", type: "text" }],
+        }
+      );
+      clearRegistryRowCache();
+      // The Builder adopts the table and removes `code`, taking the plugin's index with it.
+      expect(
+        await save(
+          fields.filter(field => field.name !== "code"),
+          dropping("code")
+        )
+      ).toBeUndefined();
+      await stopInstance();
+
+      let second: string;
+      let dropSecond: (() => Promise<void>) | undefined;
+      if (dialect === "sqlite") {
+        second = `file:${join(basePath, "second.db")}`;
+      } else {
+        const scratch = await createScratchDatabase(dialect, "fco3");
+        second = scratch.url;
+        dropSecond = scratch.drop;
+      }
+      const migrateOn = (adapter: DrizzleAdapter, step?: number) =>
+        runFileMigrations({
+          adapter: adapter as never,
+          db: adapter.getDrizzle(),
+          dialect,
+          migrationsDir: join(basePath, "migrations"),
+          logger: createLogger({ quiet: true }),
+          // The site's configuration, the plugin taken out of it.
+          configuredPlugins: new Set<string>(),
+          ...(step === undefined ? {} : { step }),
+        });
+      try {
+        const bare = await startWith(dialect, second, {});
+        await migrateOn(bare.adapter as unknown as DrizzleAdapter, 1);
+        await stopInstance();
+        // A development start pushed the same collection with the same plugin's index there,
+        // recorded as the plugin's, and handed it to the Builder the same way.
+        const pushed = await startWith(dialect, second, {
+          collections: [coded],
+          plugins: [declaring],
+        });
+        expect(await indexesOf(pushed, table)).toContain(index);
+        expect(
+          await demoteCollection({
+            collection: coded as never,
+            logger: createLogger({ quiet: true }),
+            registry: new CollectionRegistryService(
+              pushed.adapter as unknown as DrizzleAdapter,
+              createLogger({ quiet: true }) as never
+            ),
+            adapter: pushed.adapter as unknown as DrizzleAdapter,
+            confirm: async () => true,
+          })
+        ).toBe("demoted");
+
+        await migrateOn(pushed.adapter as unknown as DrizzleAdapter);
+
+        // The file that drops the index by name is not refused as drift: the field and the index go.
+        expect(await columnsOf(pushed, table)).not.toContain("code");
+        expect(await indexesOf(pushed, table)).not.toContain(index);
+      } finally {
+        await stopInstance();
+        await dropSecond?.();
+      }
+    });
+
     it("keeps a removed plugin's index on a field the save renames, once its collection is handed to the Builder", async () => {
       const { t, table, index, save, fields } =
         await handedWithRemovedPluginsIndex("fco_renamed");

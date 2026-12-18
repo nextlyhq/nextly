@@ -37,6 +37,8 @@ function sources(live: {
   recorded?: ElementOnTable[];
   indexColumns?: Record<string, string[]>;
   indexNames?: string[];
+  /** The indexes the database holds unique. */
+  uniqueIndexes?: string[];
   keysInto?: KeyInto[];
   /** The table `keysInto` points at; the change's table unless given. */
   keysIntoTable?: string;
@@ -77,6 +79,7 @@ function sources(live: {
           ...(live.indexNames ?? []),
         ])
       ),
+    uniqueIndexNames: () => Promise.resolve(new Set(live.uniqueIndexes ?? [])),
     foreignKeyColumns: () => Promise.resolve(new Map()),
     keysInto: table =>
       Promise.resolve(
@@ -528,22 +531,31 @@ describe("an index of a plugin no longer in the configuration, on a column the a
     }
   }
 
-  it("goes with the column where it stands on it alone, and is returned to be named", async () => {
-    const result = await goingOrRefused(
-      columns("code"),
-      sources({
-        configured: [],
-        recorded: [recordedIndex],
-        indexColumns: { idx_code: ["code"] },
-      })
-    );
+  it("goes with the column where it stands on it alone, and is returned to be named, unique or not", async () => {
+    for (const unique of [false, true]) {
+      const result = await goingOrRefused(
+        columns("code"),
+        sources({
+          configured: [],
+          recorded: [recordedIndex],
+          indexColumns: { idx_code: ["code"] },
+          uniqueIndexes: unique ? ["idx_code"] : [],
+        })
+      );
 
-    expect(result).toEqual([
-      { table: TABLE, name: "idx_code", plugin: PLUGIN.id, columns: ["code"] },
-    ]);
+      expect(result).toEqual([
+        {
+          table: TABLE,
+          name: "idx_code",
+          plugin: PLUGIN.id,
+          columns: ["code"],
+          unique,
+        },
+      ]);
+    }
   });
 
-  it("goes where it stands on several columns the change removes, all of them", async () => {
+  it("is refused where it stands on several columns, even where the change removes all of them", async () => {
     const result = await goingOrRefused(
       columns("code", "note"),
       sources({
@@ -553,14 +565,8 @@ describe("an index of a plugin no longer in the configuration, on a column the a
       })
     );
 
-    expect(result).toEqual([
-      {
-        table: TABLE,
-        name: "idx_code",
-        plugin: PLUGIN.id,
-        columns: ["code", "note"],
-      },
-    ]);
+    expect(result).toBeInstanceOf(NextlyError);
+    expect((result as NextlyError).publicMessage).toContain('index "idx_code"');
   });
 
   it("is refused where it also stands on a column the change keeps", async () => {
@@ -648,11 +654,15 @@ describe("an index of a plugin no longer in the configuration, on a column the a
         table: TABLE,
         name: "idx_code",
         plugin: PLUGIN.id,
-        columns: ["code", "note"],
+        columns: ["code"],
+        unique: false,
       },
     ];
 
-    const named = withIndexesGoingWith(columns("code", "note"), going);
+    const named = withIndexesGoingWith(
+      [...columns("code"), ...columns("code"), ...columns("note")],
+      going
+    );
 
     expect(
       named.map(deletion =>
@@ -660,6 +670,7 @@ describe("an index of a plugin no longer in the configuration, on a column the a
       )
     ).toEqual([
       `also removes the index "idx_code" that the plugin "${PLUGIN.id}" added to ${TABLE}, whose plugin is no longer in the configuration`,
+      undefined,
       undefined,
     ]);
   });

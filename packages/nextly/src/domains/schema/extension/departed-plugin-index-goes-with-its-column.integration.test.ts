@@ -19,6 +19,7 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { createScratchDatabase } from "../../../__tests__/helpers/fresh-database";
@@ -30,6 +31,10 @@ import { createLogger } from "../../../cli/utils/logger";
 import { defineCollection, defineConfig, number, text } from "../../../config";
 import { createAdapter } from "../../../database/factory";
 import { clearServices } from "../../../di/register";
+import {
+  clearCachedSnapshot,
+  clearLiveSnapshots,
+} from "../../../init/schema-snapshot-cache";
 import { describeEachDialect } from "../../../plugins/__tests__/helpers/dialect-matrix";
 import { definePlugin } from "../../../plugins/plugin-context";
 import {
@@ -40,8 +45,19 @@ import {
 import { _resetEnvCache } from "../../../shared/lib/env";
 import { setNonInteractive } from "../migrate/can-prompt";
 import { SchemaOwnersRepository } from "../ownership/schema-owners-repository";
+import { RealClassifier } from "../pipeline/classifier/classifier";
+import { currentMysqlDatabaseName } from "../pipeline/database-url";
 import { introspectLiveSnapshot } from "../pipeline/diff/introspect-live";
 import { applyDesiredSchema } from "../pipeline/index";
+import { RealPreCleanupExecutor } from "../pipeline/pre-cleanup/executor";
+import { PushSchemaPipeline } from "../pipeline/pushschema-pipeline";
+import {
+  noopMigrationJournal,
+  noopNotifier,
+  noopPreRenameExecutor,
+} from "../pipeline/pushschema-pipeline-stubs";
+import { RegexRenameDetector } from "../pipeline/rename-detector";
+import { DrizzleStatementExecutor } from "../services/drizzle-statement-executor";
 
 /**
  * What the commands read: the configuration and the folder they run in. They open the database by
@@ -292,6 +308,95 @@ describeEachDialect(
       expect(await shapeOf(url)).toEqual(before);
     }, 120_000);
 
+    /** The collection with `code` renamed to `renamed`, a rename the push asks about. */
+    const renamedSchema = {
+      collections: {
+        [SLUG]: {
+          slug: SLUG,
+          tableName: TABLE,
+          fields: [
+            text({ name: "title" }),
+            number({ name: "renamed" }),
+            number({ name: "rank" }),
+          ],
+        },
+      },
+      singles: {},
+      components: {},
+    };
+
+    it("a push that renames the field keeps the index on it, where the answer is a rename", async () => {
+      const url = await databaseFor(dialect);
+      await boot(url, [single]);
+      expect((await shapeOf(url)).indexes).toContain(INDEX);
+      await boot(url, []);
+      const adapter = handle?.adapter as unknown as DrizzleAdapter;
+      clearCachedSnapshot();
+      clearLiveSnapshots();
+      // The person answers each rename the push asks about with "rename".
+      const pipeline = new PushSchemaPipeline({
+        executor: new DrizzleStatementExecutor(dialect, adapter.getDrizzle()),
+        renameDetector: new RegexRenameDetector(),
+        classifier: new RealClassifier(),
+        promptDispatcher: {
+          dispatch: ({ candidates }) =>
+            Promise.resolve({
+              confirmedRenames: candidates,
+              resolutions: [],
+              proceed: true,
+            }),
+        },
+        preRenameExecutor: noopPreRenameExecutor,
+        preCleanupExecutor: new RealPreCleanupExecutor(),
+        migrationJournal: noopMigrationJournal,
+        notifier: noopNotifier,
+        adapter,
+      });
+
+      const pushed = await pipeline.apply({
+        desired: renamedSchema as never,
+        db: adapter.getDrizzle(),
+        dialect,
+        source: "code",
+        promptChannel: "terminal",
+        ...(dialect === "mysql"
+          ? {
+              databaseName: await currentMysqlDatabaseName(
+                adapter.getDrizzle()
+              ),
+            }
+          : {}),
+      });
+
+      expect(pushed.success, JSON.stringify(pushed)).toBe(true);
+      const after = await shapeOf(url);
+      expect(after.columns).toContain("renamed");
+      expect(after.columns).not.toContain("code");
+      // The column kept its values under its new name, and the plugin's index stays on it.
+      expect(after.indexes).toContain(INDEX);
+    }, 120_000);
+
+    it("a push names the index where it asks whether the field was renamed, as dropping it takes the index", async () => {
+      const url = await databaseFor(dialect);
+      await boot(url, [single]);
+      const before = await shapeOf(url);
+      expect(before.indexes).toContain(INDEX);
+
+      // No one to ask: the push says what it would have asked, the rename among it.
+      await boot(url, []);
+      const pushed = await applyDesiredSchema(renamedSchema as never, "code", {
+        promptChannel: "terminal",
+      });
+
+      expect(pushed.success).toBe(false);
+      const said = pushed.success ? "" : pushed.error.message;
+      expect(said).toContain("code -> renamed");
+      expect(said).toContain(
+        `also removes the index "${INDEX}" that the plugin "${PLUGIN}" added to ${TABLE}`
+      );
+      expect(await shapeOf(url)).toEqual(before);
+    }, 120_000);
+
     it("a push refuses removing the field where the index also stands on a field it keeps, changing nothing", async () => {
       const url = await databaseFor(dialect);
       vi.stubEnv("NEXTLY_ACCEPT_DATA_LOSS", `${TABLE}.code`);
@@ -414,6 +519,35 @@ describeEachDialect(
       wentThrough(await migrate(configured(plugin, true)));
       return url;
     }
+
+    it.each([
+      { kind: "index", plugin: single, index: INDEX },
+      { kind: "unique index", plugin: keyed, index: UNIQUE },
+    ])(
+      "migrate:create and nextly migrate take a removed plugin's $kind with the field it alone stands on, naming it in the consent",
+      async ({ plugin, index }) => {
+        const url = await migratedWith(plugin);
+        // The control: the app's migration made the index, recorded as the plugin's.
+        expect((await shapeOf(url)).indexes).toContain(index);
+        const named = `also removes the index "${index}" that the plugin "${PLUGIN}" added to ${TABLE}, whose plugin is no longer in the configuration`;
+
+        const created = await migrateCreate(
+          "remove_code",
+          configured(undefined, false)
+        );
+        wentThrough(created);
+        expect(created.said).toContain(named);
+        const migrated = await migrate(configured(undefined, false));
+        wentThrough(migrated);
+        expect(migrated.said).toContain(named);
+
+        const after = await shapeOf(url);
+        expect(after.columns).not.toContain("code");
+        expect(after.columns).toContain("rank");
+        expect(after.indexes).not.toContain(index);
+      },
+      120_000
+    );
 
     it("migrate:create refuses removing the field where the index also stands on a field it keeps, writing nothing", async () => {
       const url = await migratedWith(composite);
