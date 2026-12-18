@@ -45,19 +45,19 @@ export const ADMIN_SEARCH_LIMIT = 8;
  * Many more than the answer holds, so the best title in a collection is among
  * them unless more than this many of its titles contain the text.
  */
-export const ADMIN_SEARCH_PER_COLLECTION = 50;
+const ADMIN_SEARCH_PER_COLLECTION = 50;
 
 /**
  * The most collections one answer reads, a bound on its work on a site with
  * very many; the menu's order decides which come first.
  */
-export const ADMIN_SEARCH_MAX_COLLECTIONS = 50;
+const ADMIN_SEARCH_MAX_COLLECTIONS = 50;
 
 /**
  * The most Singles one answer reads, counted apart from the collections, so a
  * site with many collections still has its Singles searched.
  */
-export const ADMIN_SEARCH_MAX_SINGLES = 25;
+const ADMIN_SEARCH_MAX_SINGLES = 25;
 
 /** One entry or Single found by its title. */
 export interface AdminSearchRow {
@@ -130,47 +130,48 @@ function singleLabel(row: MenuRow, slug: string): string {
     : (textOf(label?.singular) ?? slug);
 }
 
+/** The Content menu's headings, each listing the types under it. */
+type MenuHeadings = readonly {
+  items: readonly { kind: string; slug: string }[];
+}[];
+
 /**
- * The types the reader's menu lists that can be searched by title: not hidden
- * from the menu, and with a field their documents are titled by.
+ * A menu row as a type to search, or nothing where it cannot be searched by
+ * title: hidden from the menu, or with no field its documents are titled by.
  */
-function searchableTypes(menu: {
-  collections: MenuRow[];
-  singles: MenuRow[];
-  groups: readonly { items: readonly { kind: string; slug: string }[] }[];
-}): SearchableType[] {
-  const types: SearchableType[] = [];
-  for (const [kind, rows] of [
-    ["entry", menu.collections],
-    ["single", menu.singles],
-  ] as const) {
-    for (const row of rows) {
-      const slug = slugOf(row);
-      const admin = adminOf(row);
-      if (slug === undefined || admin.hidden === true) continue;
-      const titleField = entryTitleField(admin.useAsTitle, fieldNamesOf(row));
-      if (titleField === undefined) continue;
-      types.push({
-        kind,
-        slug,
-        label:
-          kind === "entry"
-            ? collectionLabel(row, slug)
-            : singleLabel(row, slug),
-        titleField,
-        keepsDrafts: row.status === true,
-      });
-    }
-  }
-  // In the menu's own order, headings and all, so each cap leaves out the
-  // types furthest down the menu.
+function searchableType(
+  kind: SearchableType["kind"],
+  row: MenuRow
+): SearchableType | undefined {
+  const slug = slugOf(row);
+  const admin = adminOf(row);
+  if (slug === undefined || admin.hidden === true) return undefined;
+  const titleField = entryTitleField(admin.useAsTitle, fieldNamesOf(row));
+  if (titleField === undefined) return undefined;
+  return {
+    kind,
+    slug,
+    label:
+      kind === "entry" ? collectionLabel(row, slug) : singleLabel(row, slug),
+    titleField,
+    keepsDrafts: row.status === true,
+  };
+}
+
+/**
+ * `types` in the menu's own order, headings and all, so each cap leaves out
+ * the types furthest down the menu; a type the headings do not list keeps its
+ * place after them.
+ */
+function inMenuOrder(
+  types: readonly SearchableType[],
+  headings: MenuHeadings
+): SearchableType[] {
   const place = new Map<string, number>();
-  for (const item of menu.groups.flatMap(group => group.items)) {
+  for (const item of headings.flatMap(heading => heading.items)) {
     const key = `${item.kind}:${item.slug}`;
     if (!place.has(key)) place.set(key, place.size);
   }
-  let collections = 0;
-  let singles = 0;
   const placeOf = (type: SearchableType) =>
     place.get(
       `${type.kind === "entry" ? "collection" : "single"}:${type.slug}`
@@ -178,12 +179,37 @@ function searchableTypes(menu: {
   return types
     .map((type, index) => ({ type, index }))
     .sort((a, b) => placeOf(a.type) - placeOf(b.type) || a.index - b.index)
-    .map(({ type }) => type)
-    .filter(type =>
-      type.kind === "entry"
-        ? (collections += 1) <= ADMIN_SEARCH_MAX_COLLECTIONS
-        : (singles += 1) <= ADMIN_SEARCH_MAX_SINGLES
-    );
+    .map(({ type }) => type);
+}
+
+/**
+ * The first types of each kind up to its cap, counted apart, so a site with
+ * many collections still has its Singles searched.
+ */
+function withinCaps(types: readonly SearchableType[]): SearchableType[] {
+  const collections = types.filter(type => type.kind === "entry");
+  const singles = types.filter(type => type.kind === "single");
+  const kept = new Set([
+    ...collections.slice(0, ADMIN_SEARCH_MAX_COLLECTIONS),
+    ...singles.slice(0, ADMIN_SEARCH_MAX_SINGLES),
+  ]);
+  return types.filter(type => kept.has(type));
+}
+
+/**
+ * The types the reader's menu lists that can be searched by title, in the
+ * menu's order, within each kind's cap.
+ */
+function searchableTypes(menu: {
+  collections: MenuRow[];
+  singles: MenuRow[];
+  groups: MenuHeadings;
+}): SearchableType[] {
+  const types = [
+    ...menu.collections.map(row => searchableType("entry", row)),
+    ...menu.singles.map(row => searchableType("single", row)),
+  ].filter((type): type is SearchableType => type !== undefined);
+  return withinCaps(inMenuOrder(types, menu.groups));
 }
 
 /** A found row, or nothing where the document's title does not contain `q`. */

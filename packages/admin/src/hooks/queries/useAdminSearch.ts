@@ -19,7 +19,7 @@ import { useDebouncedValue } from "@admin/hooks/useDebouncedValue";
 import { protectedApi } from "@admin/lib/api/protectedApi";
 
 /** The fewest characters the server searches. */
-export const ADMIN_SEARCH_MIN_LENGTH = 2;
+const ADMIN_SEARCH_MIN_LENGTH = 2;
 
 /** How long typing pauses before the text is searched. */
 const ADMIN_SEARCH_DEBOUNCE_MS = 300;
@@ -41,7 +41,7 @@ export interface AdminSearchRow {
 }
 
 /** The cache key of one text's answer. */
-export const adminSearchKey = (q: string) => ["admin-search", q] as const;
+const adminSearchKey = (q: string) => ["admin-search", q] as const;
 
 /**
  * The rows found for `text`, and whether the text now typed is still being
