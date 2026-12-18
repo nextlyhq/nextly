@@ -355,6 +355,6 @@
   "UNKNOWN_CALLER": "The approval rules were asked about a caller of a kind they don't know, so the run was refused before anything was changed.",
   "PRODUCTION_DATABASE_REFUSED": "This machine's command line was asked for a critical or data-losing run on a database stamped production, or whose stamp couldn't be read, without that run's leave, so nothing was changed.",
   "AI_IMAGE_INPUT_UNAVAILABLE": "An AI task needs a model to see an image, which this version of the AI package can't send yet, so nothing was sent to a model and nothing was written.",
-  "AI_BUDGET_USED_UP": "An AI task's estimated cost would have taken a monthly AI budget (the site's, the person's own or the task's) past its limit, so it was refused before anything was read or sent to a model.",
+  "AI_BUDGET_USED_UP": "An AI task's estimated cost would have taken a monthly AI budget (the site's, the person's own or the task's) past its limit, so it was refused before anything was sent to a model.",
   "AI_MODEL_NOT_PRICED": "A monthly AI budget applies to an AI task, and a model its role may call has no price, so its cost couldn't be estimated and it was refused before anything was read or sent to a model."
 }
