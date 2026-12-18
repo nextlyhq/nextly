@@ -264,6 +264,7 @@
   "PLUGIN_UPDATE_TARGET_UNCLEAR": "`nextly plugins update` was given both a plugin name and `--all`, or neither.",
   "PLUGIN_UPDATE_NEEDS_APPROVAL": "`nextly plugins update` was run with no one at a terminal to approve the plan, or with `--json`, and without `--yes`, so it changed nothing.",
   "PLUGIN_UPDATE_NEW_ACCESS": "`nextly plugins update` found that the newer version asks for access the approved record does not hold, and no one at a terminal approved it, so it changed nothing.",
+  "PLUGIN_UPDATE_NEXT_CONFIG_IMPORTS_LABS": "`nextly plugins update` found that a `next.config` file imports the Labs package a graduation takes out, so it changed nothing.",
   "PLUGIN_UPDATE_OPTION_NOT_SET": "`nextly plugins update` found that the newer version needs an option the plugin's entry in the configuration does not set, so it changed nothing.",
   "PLUGIN_UPDATE_FAILED": "A step of `nextly plugins update` failed after the plan was approved, so every project file it changed was put back and the packages were installed again from the restored lockfile, or the error says why not.",
   "PLUGIN_TABLES_NOT_MIGRATED": "A plugin's tables were created by a development push, so no applied migration can undo them.",

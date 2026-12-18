@@ -155,7 +155,7 @@ async function localFile(
 }
 
 /** The sources a program imports or re-exports a value from. */
-function sourcesIn(
+export function sourcesIn(
   program: Exclude<ReturnType<typeof readProgram>, { unread: string }>
 ): string[] {
   return program.body.flatMap(node => {
@@ -208,7 +208,7 @@ export async function importedPackages(
 }
 
 /** The package an import names: `@acme/notes` for `@acme/notes/server`, `seo` for `seo/admin`. */
-function packageOf(source: string): string {
+export function packageOf(source: string): string {
   const parts = source.split("/");
   return (source.startsWith("@") ? parts.slice(0, 2) : parts.slice(0, 1)).join(
     "/"
@@ -250,9 +250,18 @@ async function follow(walk: Walk, from: string, source: string): Promise<void> {
     walk.queue.push({ file: local, sources: read.sources });
 }
 
-/** Whether `node` is a call that imports a module only when the code runs: `import(...)` or `require(...)`. */
+/**
+ * Whether `node` imports a module only when the code runs: an `import(...)`
+ * or `require(...)` call, or TypeScript's `import x = require(...)`.
+ */
 function importsAtRunTime(node: { type?: unknown }): boolean {
   if (node.type === "ImportExpression") return true;
+  // TypeScript's `import x = require("...")`, a require under another name.
+  if (node.type === "TSImportEqualsDeclaration") {
+    const reference = (node as { moduleReference?: { type?: unknown } })
+      .moduleReference;
+    return reference?.type === "TSExternalModuleReference";
+  }
   if (node.type !== "CallExpression") return false;
   const callee = (node as { callee?: { type?: unknown; name?: unknown } })
     .callee;

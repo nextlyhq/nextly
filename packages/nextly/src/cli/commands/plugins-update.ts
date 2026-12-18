@@ -157,6 +157,7 @@ import {
   exportNameOf,
   graduationConfig,
   moveImport,
+  refuseLabsInNextConfig,
   takeOut,
   type Graduation,
 } from "./plugins-update/graduation";
@@ -243,6 +244,8 @@ const UPDATE_REFUSALS: ReadonlySet<string> = new Set([
   "PLUGIN_UPDATE_TARGET_UNCLEAR",
   "PLUGIN_UPDATE_NEEDS_APPROVAL",
   "PLUGIN_UPDATE_NEW_ACCESS",
+  "PLUGIN_UPDATE_NEXT_CONFIG_IMPORTS_LABS",
+  "PLUGIN_UPDATE_OPTION_NOT_SET",
 ]);
 
 /** The exit code a run that ended with `error` ends with: 2 for a refusal, else 1. */
@@ -593,6 +596,12 @@ async function planUpdate(
     sources.catalogue ?? PLUGIN_CATALOGUE
   );
   if (to.kind === "done") return to;
+  // A graduation takes the Labs package out, so a Next.js config that still
+  // loads it is changed by the person first, before anything is read or
+  // installed.
+  if (to.graduation !== undefined) {
+    await refuseLabsInNextConfig(cwd, to.graduation);
+  }
   // The newer version is checked with the options the plugin's entry in the
   // config gives, which the update keeps as it is.
   const file = configFileOf(cwd, options);

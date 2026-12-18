@@ -54,6 +54,7 @@ import {
 import {
   pluginNotAdded,
   pluginUpdateFailed,
+  pluginUpdateNextConfigImportsLabs,
   pluginUpdateOptionNotSet,
   pluginUpdateNeedsApproval,
   pluginUpdateNewAccess,
@@ -265,6 +266,12 @@ export const PLUGIN_CASES = {
       reason: 'relation "missing" does not exist',
       restored: ["nextly.config.ts", "package.json", "pnpm-lock.yaml"],
       packages: "reinstalled",
+    }),
+  PLUGIN_UPDATE_NEXT_CONFIG_IMPORTS_LABS: () =>
+    pluginUpdateNextConfigImportsLabs({
+      file: "next.config.mjs",
+      from: "@nextly-labs/notes",
+      to: "@nextlyhq/plugin-notes",
     }),
   PLUGIN_UPDATE_OPTION_NOT_SET: () =>
     pluginUpdateOptionNotSet({

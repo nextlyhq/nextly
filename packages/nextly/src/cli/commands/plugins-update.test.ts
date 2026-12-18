@@ -823,6 +823,33 @@ describe("a Labs plugin that graduated", () => {
     );
     expect(await files()).toEqual(before);
   });
+
+  for (const name of ["next.config.mjs", "next.config.ts"]) {
+    it(`is refused before anything changes where ${name} imports the Labs package`, async () => {
+      await project(LABS);
+      await writeFile(
+        join(cwd, name),
+        `import { withNotes } from "@nextly-labs/notes/next";\n\nexport default withNotes({});\n`
+      );
+      const before = await files();
+      const nextConfig = await readFile(join(cwd, name), "utf8");
+      const { registry, run } = update(
+        "@nextly-labs/notes",
+        { yes: true },
+        { "@nextly-labs/notes": "0.3.0" },
+        { catalogue: GRADUATED }
+      );
+      await expect(run).rejects.toMatchObject({
+        code: "PLUGIN_UPDATE_NEXT_CONFIG_IMPORTS_LABS",
+        what: `@nextly-labs/notes can't move to @nextlyhq/plugin-notes yet: ${name} imports from @nextly-labs/notes.`,
+        next: `Change ${name} to import from @nextlyhq/plugin-notes instead of @nextly-labs/notes, then run \`nextly plugins update @nextly-labs/notes\` again.`,
+      });
+      expect(registry.asked).toEqual([]);
+      expect(asked.ownRuns).toEqual([]);
+      expect(await files()).toEqual(before);
+      expect(await readFile(join(cwd, name), "utf8")).toBe(nextConfig);
+    });
+  }
 });
 
 describe("moving a config's import to another package", () => {
@@ -1225,6 +1252,24 @@ describe("--all", () => {
     await writeFile(
       join(cwd, "nextly.config.ts"),
       `import { defineConfig } from "nextly/config";\n\nconst { notesPlugin } = await import("@acme/notes");\n\nexport default defineConfig({ plugins: [notesPlugin] });\n`
+    );
+    const asked: string[] = [];
+    await runUpdateAll(
+      { cwd },
+      createContext({ noColor: true, quiet: true }),
+      async name => {
+        asked.push(name);
+        return { result: { plugins: [] }, exitCode: 0 };
+      }
+    );
+    expect(asked).toEqual(["@acme/notes"]);
+  });
+
+  it("keeps a declared plugin where the config imports a file with TypeScript's import-equals", async () => {
+    await project(V1);
+    await writeFile(
+      join(cwd, "nextly.config.ts"),
+      `import { defineConfig } from "nextly/config";\nimport plugins = require("./plugins");\n\nexport default defineConfig({ plugins: plugins.list });\n`
     );
     const asked: string[] = [];
     await runUpdateAll(

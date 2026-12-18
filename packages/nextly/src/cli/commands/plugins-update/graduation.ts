@@ -7,11 +7,12 @@
  * @module cli/commands/plugins-update/graduation
  */
 import { readFile, writeFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 
 import { NextlyError } from "../../../errors/nextly-error";
 import { projectPath } from "../../dry-run";
 import { pluginConfigNotEditable } from "../../errors/areas/plugins";
+import { pluginUpdateNextConfigImportsLabs } from "../../errors/areas/plugins-update";
 import { findNextlyConfig } from "../../utils/config-loader";
 import type { ResolvedAddOptions } from "../add";
 import { nameOf } from "../generate-widget/bindings";
@@ -19,12 +20,15 @@ import { readProgram } from "../generate-widget/config-edit";
 import { ApplyStopped, type StepDone } from "../plugins-add/apply";
 import type { PackageManifest } from "../plugins-add/installed-package";
 import { lineDiff, type PluginUpdatePlan } from "../plugins-add/plan";
+import { NEXT_CONFIG_NAMES } from "../plugins-add/project-files";
 import { readDeclaration } from "../plugins-add/registration";
 import { runInstall } from "../plugins-add/run-install";
 import {
   detectPackageManager,
   type PackageManager,
 } from "../upgrade-packages/package-manager";
+
+import { packageOf, sourcesIn } from "./listed-options";
 
 /** The export a manifest's registration names, or nothing where it declares none. */
 export function exportNameOf(manifest: PackageManifest): string | undefined {
@@ -296,4 +300,73 @@ export async function moveImport(
     outcome: "done",
     detail: `${projectPath(cwd, file)} imports the plugin from ${graduation.to}`,
   };
+}
+
+/** The module names a call loads by a plain string: `require("x")`, `import("x")`. */
+function calledSources(node: unknown): string[] {
+  if (Array.isArray(node)) return node.flatMap(calledSources);
+  if (typeof node !== "object" || node === null) return [];
+  const each = node as {
+    type?: unknown;
+    callee?: { type?: unknown; name?: unknown };
+    arguments?: { type?: unknown; value?: unknown }[];
+  };
+  const loads =
+    each.type === "CallExpression" &&
+    (each.callee?.type === "Import" ||
+      (each.callee?.type === "Identifier" && each.callee.name === "require"));
+  const [first] = each.arguments ?? [];
+  const own =
+    loads && first?.type === "StringLiteral" && typeof first.value === "string"
+      ? [first.value]
+      : [];
+  return [
+    ...own,
+    ...Object.entries(node).flatMap(([key, value]) =>
+      key.endsWith("Comments") ? [] : calledSources(value)
+    ),
+  ];
+}
+
+/**
+ * Whether a `next.config` file's text loads anything from `from`: an
+ * import, a re-export or a require of the package or one of its subpaths.
+ * A file that can't be parsed is read by its text, naming the package in
+ * quotes, so a doubt refuses rather than breaks the build.
+ */
+function loadsPackage(
+  text: string,
+  from: string,
+  parser: Parameters<typeof readProgram>[1]
+): boolean {
+  const program = readProgram(text, parser);
+  if ("unread" in program) {
+    return [`"${from}`, `'${from}`, `\`${from}`].some(quoted =>
+      text.includes(quoted)
+    );
+  }
+  return [...sourcesIn(program), ...calledSources(program.body)].some(
+    source => packageOf(source) === from
+  );
+}
+
+/**
+ * Refuses a graduation before anything changes where a `next.config` file
+ * of the project loads the Labs package, such as a wrapper it declared: the
+ * update moves only the config's import, takes the Labs package out, and
+ * the Next.js build would then fail to find it.
+ *
+ * @throws CliError PLUGIN_UPDATE_NEXT_CONFIG_IMPORTS_LABS
+ */
+export async function refuseLabsInNextConfig(
+  cwd: string,
+  graduation: Pick<Graduation, "from" | "to">
+): Promise<void> {
+  const { parse } = await import("@babel/parser");
+  for (const name of NEXT_CONFIG_NAMES) {
+    const text = await readFile(join(cwd, name), "utf8").catch(() => undefined);
+    if (text !== undefined && loadsPackage(text, graduation.from, parse)) {
+      throw pluginUpdateNextConfigImportsLabs({ file: name, ...graduation });
+    }
+  }
 }

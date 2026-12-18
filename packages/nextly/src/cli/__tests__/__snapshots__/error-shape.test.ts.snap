@@ -2440,6 +2440,13 @@ exports[`each code, as a command ends with it > PLUGIN_UPDATE_NEW_ACCESS 1`] = `
   Docs: https://nextlyhq.com/docs/cli/errors/plugin-update-new-access  (PLUGIN_UPDATE_NEW_ACCESS)"
 `;
 
+exports[`each code, as a command ends with it > PLUGIN_UPDATE_NEXT_CONFIG_IMPORTS_LABS 1`] = `
+"✗ @nextly-labs/notes can't move to @nextlyhq/plugin-notes yet: next.config.mjs imports from @nextly-labs/notes.
+  Why:  The update takes @nextly-labs/notes out and moves only the plugin's import in nextly.config.ts, so the Next.js build would no longer find what next.config.mjs imports. Nothing was changed.
+  Next: Change next.config.mjs to import from @nextlyhq/plugin-notes instead of @nextly-labs/notes, then run \`nextly plugins update @nextly-labs/notes\` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-update-next-config-imports-labs  (PLUGIN_UPDATE_NEXT_CONFIG_IMPORTS_LABS)"
+`;
+
 exports[`each code, as a command ends with it > PLUGIN_UPDATE_OPTION_NOT_SET 1`] = `
 "✗ @acme/notes 2.0.0 needs color, which the notesPlugin(...) entry in nextly.config.ts does not set.
   Why:  An update keeps the plugin's entry in your configuration as you wrote it and never adds to it, and the newer version can't run without it. Nothing was changed.

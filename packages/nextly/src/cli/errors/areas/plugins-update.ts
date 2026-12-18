@@ -28,6 +28,10 @@ export const PLUGIN_UPDATE_CODES = defineCodes({
     cause:
       "`nextly plugins update` found that the newer version asks for access the approved record does not hold, and no one at a terminal approved it, so it changed nothing.",
   },
+  PLUGIN_UPDATE_NEXT_CONFIG_IMPORTS_LABS: {
+    cause:
+      "`nextly plugins update` found that a `next.config` file imports the Labs package a graduation takes out, so it changed nothing.",
+  },
   PLUGIN_UPDATE_OPTION_NOT_SET: {
     cause:
       "`nextly plugins update` found that the newer version needs an option the plugin's entry in the configuration does not set, so it changed nothing.",
@@ -118,6 +122,23 @@ export function pluginUpdateOptionNotSet(args: {
     what: `${args.name} ${args.version} needs ${list}, which the ${args.local}(...) entry in ${args.file} does not set.`,
     why: "An update keeps the plugin's entry in your configuration as you wrote it and never adds to it, and the newer version can't run without it. Nothing was changed.",
     next: `Add ${args.options.map(option => `\`${option}\``).join(", ")} to the ${args.local}(...) entry in ${args.file}, then run \`nextly plugins update ${args.name}\` again.`,
+  });
+}
+
+/**
+ * A graduation would take out a Labs package a `next.config` file still
+ * loads: the update moves only the import in `nextly.config.ts`, so the
+ * person changes the Next.js config first.
+ */
+export function pluginUpdateNextConfigImportsLabs(args: {
+  file: string;
+  from: string;
+  to: string;
+}): CliError {
+  return new CliError("PLUGIN_UPDATE_NEXT_CONFIG_IMPORTS_LABS", {
+    what: `${args.from} can't move to ${args.to} yet: ${args.file} imports from ${args.from}.`,
+    why: `The update takes ${args.from} out and moves only the plugin's import in nextly.config.ts, so the Next.js build would no longer find what ${args.file} imports. Nothing was changed.`,
+    next: `Change ${args.file} to import from ${args.to} instead of ${args.from}, then run \`nextly plugins update ${args.from}\` again.`,
   });
 }
 
