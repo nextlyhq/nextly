@@ -8,6 +8,24 @@
  * (`field-rows.css`). Every colour is an editor token, light and dark.
  */
 
+/*
+ * A row's address gives way beside its name: cut short with "…", at most
+ * half the row, rather than drawn whole. A form field's type is one short
+ * word, but a link's address can be longer than the panel is wide, and drawn
+ * whole it ran the row past the Links section, which clips rather than
+ * scrolls: a ⋯ brought into view (by a keyboard or an assistive tool) then
+ * scrolled the section sideways, and nothing scrolled it back. The whole
+ * address is the row's tooltip.
+ */
+.nx-menu-links__head .nx-form-fields__type {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  max-inline-size: 50%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* Sub-links under their top link, set in by the width of a handle. */
 .nx-menu-links__sub {
   margin-block: 0 0.25rem;
