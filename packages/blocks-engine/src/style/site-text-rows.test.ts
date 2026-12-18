@@ -14,7 +14,11 @@ import { describe, expect, it } from "vitest";
 import { FIXTURE_BREAKPOINTS } from "../validation.fixtures";
 
 import { compilePageCss } from "./compile-page";
-import { siteTextElementTiers, type SiteTextMap } from "./site-text";
+import {
+  siteTextElementBases,
+  siteTextElementTiers,
+  type SiteTextMap,
+} from "./site-text";
 import { styleOrigin } from "./style-origin";
 
 /** "Card title": the look the Heading 3 row follows, in capitals. */
@@ -110,6 +114,32 @@ describe("the element tier, split into defaults and rows", () => {
     expect(rows.root).toBeUndefined();
     expect(rows.a).toBeUndefined();
     expect(rows.figcaption).toBeUndefined();
+  });
+});
+
+describe("the combined tier", () => {
+  it("is the split tiers laid together, for a caller compiling without the split", () => {
+    const stated: SiteTextMap = {
+      ...STATED,
+      body: { fontSize: "18px" },
+      link: { color: "#00f" },
+      caption: { fontSize: "13px" },
+    };
+    const combined = siteTextElementBases(stated, CLASSES);
+    const { bases, rows } = siteTextElementTiers(stated, CLASSES);
+    // Every heading carries its own defaults and its row on one element.
+    expect(combined.h3?.base?.base).toEqual({
+      ...bases.h3?.base?.base,
+      ...rows.h3?.base?.base,
+    });
+    expect(combined.h2?.base?.base).toMatchObject({
+      fontWeight: 700,
+      fontFamily: "Georgia, serif",
+    });
+    // The rest is the baseline as the split gives it.
+    expect(combined.root).toEqual(bases.root);
+    expect(combined.a).toEqual(bases.a);
+    expect(combined.figcaption).toEqual(bases.figcaption);
   });
 });
 

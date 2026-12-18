@@ -487,16 +487,13 @@ export function siteTextElementBases(
   stated?: SiteTextMap,
   classes?: readonly NamedClass[]
 ): Readonly<Partial<Record<ElementBaseKey, NodeStyles>>> {
-  const rows = resolveSiteText(stated);
-  const out = elementDefaults();
-  for (const role of SITE_TEXT_ROLES) {
-    const key = ROW_ELEMENT[role];
-    if (key === undefined) continue;
-    const styles = laidOver(
-      out[key],
-      siteTextStyles(role, rows[role], classes)
-    );
-    if (styles !== undefined) out[key] = styles;
+  // Derived from the split tiers rather than read again, so the two exports
+  // cannot drift: the rows laid over the baseline, element by element.
+  const { bases, rows } = siteTextElementTiers(stated, classes);
+  const out: Partial<Record<ElementBaseKey, NodeStyles>> = { ...bases };
+  for (const key of Object.keys(rows) as ElementBaseKey[]) {
+    const laid = laidOver(out[key], rows[key]);
+    if (laid !== undefined) out[key] = laid;
   }
   return out;
 }
