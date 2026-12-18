@@ -254,12 +254,15 @@ async function bringAlertsInLine(
   runtime: AIRuntime,
   month: string,
   applied: readonly AppliedBudget[],
-  changed: ReadonlySet<string>
-): Promise<void> {
+  changed: ReadonlySet<string>,
+  late: () => boolean
+): Promise<"done" | "more"> {
   const notices = ledger.notices;
-  if (notices === undefined || applied.length === 0) return;
+  if (notices === undefined || applied.length === 0) return "done";
   const kind = budgetNoticeKind(runtime);
   for (const status of await budgetStatuses(ledger.db, month, applied)) {
+    // Read between budgets, so a pass out of time stops with the rest left.
+    if (late()) return "more";
     for (const mark of BUDGET_MARKS) {
       const reached =
         status.marksReached.includes(mark) ||
@@ -280,6 +283,7 @@ async function bringAlertsInLine(
       }
     }
   }
+  return "done";
 }
 
 /**
@@ -343,20 +347,22 @@ async function monthInLine(
   runtime: AIRuntime,
   month: string,
   budgets: Budgets,
-  before: Budgets | null
-): Promise<readonly string[]> {
+  before: Budgets | null,
+  late: () => boolean = () => false
+): Promise<{ personIds: readonly string[]; left: "done" | "more" }> {
   const personIds = await personIdsOf(ledger.db, month);
   const applied = budgetsInMonth(budgets, personIds);
-  await bringAlertsInLine(
+  const left = await bringAlertsInLine(
     ledger,
     runtime,
     month,
     applied,
     before === null
       ? new Set()
-      : changedScopes(budgetsInMonth(before, personIds), applied)
+      : changedScopes(budgetsInMonth(before, personIds), applied),
+    late
   );
-  return personIds;
+  return { personIds, left };
 }
 
 /**
@@ -399,7 +405,13 @@ export async function alertBudgetsSaved(
   after: Budgets
 ): Promise<void> {
   try {
-    const personIds = await monthInLine(ledger, runtime, month, after, before);
+    const { personIds } = await monthInLine(
+      ledger,
+      runtime,
+      month,
+      after,
+      before
+    );
     const kept = new Set(
       budgetsInMonth(after, personIds).map(budget => scopeKey(budget.scope))
     );
@@ -440,21 +452,28 @@ export async function alertBudgetsSaved(
 export async function catchUpAlerts(
   ledger: LedgerSite,
   runtime: AIRuntime,
-  month: string
-): Promise<void> {
+  month: string,
+  late: () => boolean
+): Promise<"done" | "more"> {
+  // Out of time before it starts: the next pass catches up.
+  if (late()) return "more";
   try {
     // No budget changed: marks reached get their alert, and none is fixed.
-    await monthInLine(
+    const { left } = await monthInLine(
       ledger,
       runtime,
       month,
       await readBudgets(ledger.db),
-      null
+      null,
+      late
     );
+    return left;
   } catch (error) {
     ledger.logger.warn("The AI budget alerts could not be caught up", {
       kind: "ai-budget-alerts-not-caught-up",
       error: error instanceof Error ? error.message : String(error),
     });
+    // Tried again the next night, not at once: a failure isn't time.
+    return "done";
   }
 }

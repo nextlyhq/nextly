@@ -574,5 +574,45 @@ describe.each(getConfiguredTestDialects())(
       },
       SLOW
     );
+
+    it(
+      "skips the alerts catch-up when the nightly pass has no time left, and catches up in the next pass",
+      async () => {
+        const notices = t.ledger().notices;
+        if (notices === undefined) throw new Error("the Inbox isn't reachable");
+        try {
+          await setBudgets({ ...NONE, site: 100 });
+          await t.seed({ costMicroUsd: 79_995_000 });
+          const record = vi
+            .spyOn(notices, "record")
+            .mockRejectedValueOnce(new Error("the Inbox is away"));
+          expect((await t.run("describe")).code).toBeNull();
+          record.mockRestore();
+          expect(await openAlerts()).toEqual([]);
+
+          // A pass whose time is up: no catch-up, and more left to do.
+          expect(
+            await nightlyPass(t.ledger(), t.runtime(), new Date(), new Date(0))
+          ).toBe("more");
+          expect(await openAlerts()).toEqual([]);
+
+          // The next pass, queued for it, catches up.
+          expect(
+            await nightlyPass(
+              t.ledger(),
+              t.runtime(),
+              new Date(),
+              new Date(Date.now() + 60_000)
+            )
+          ).toBe("done");
+          expect(await openAlerts()).toEqual([
+            "The site's monthly AI budget is 80% used",
+          ]);
+        } finally {
+          await setBudgets(NONE);
+        }
+      },
+      SLOW
+    );
   }
 );

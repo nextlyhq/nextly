@@ -13,9 +13,12 @@ import { ledgerOf, type LedgerSite } from "./started";
 
 /**
  * One nightly pass: the ledger's rows older than the months kept rolled into
- * monthly totals, as far as `deadline` allows, then this month's budget
- * alerts caught up, a mark whose run couldn't record its alert recorded now.
- * The catch-up never fails the pass. Answers whether rows are left to roll.
+ * monthly totals, then this month's budget alerts caught up, a mark whose run
+ * couldn't record its alert recorded now, both within `deadline`: the
+ * catch-up is skipped when the roll-up used the time, and stops between
+ * budgets when the time runs out. The catch-up never fails the pass.
+ * Answers "more" when either has work left, so the job queues the next
+ * pass, which carries on.
  */
 export async function nightlyPass(
   ledger: LedgerSite,
@@ -23,9 +26,10 @@ export async function nightlyPass(
   now: Date,
   deadline: Date
 ): Promise<"done" | "more"> {
-  const left = await rollUpOldUsage(ledger.db, now, deadline);
-  await catchUpAlerts(ledger, runtime, monthOf(now));
-  return left;
+  const late = () => Date.now() >= deadline.getTime();
+  const rolled = await rollUpOldUsage(ledger.db, now, deadline);
+  const caught = await catchUpAlerts(ledger, runtime, monthOf(now), late);
+  return rolled === "more" || caught === "more" ? "more" : "done";
 }
 
 /**
