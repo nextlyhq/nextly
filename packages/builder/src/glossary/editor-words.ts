@@ -306,6 +306,7 @@ export const DESIGN_ADD_WORDS = {
     },
     spacing: { title: "New spacing", add: "Add spacing", example: "Gutter" },
     radius: { title: "New radius", add: "Add radius", example: "Pill" },
+    width: { title: "New width", add: "Add width", example: "Wide" },
     shadow: { title: "New shadow", add: "Add shadow", example: "Soft" },
     dimension: { title: "New size", add: "Add size", example: "Sidebar" },
     number: { title: "New number", add: "Add number", example: "Columns" },
