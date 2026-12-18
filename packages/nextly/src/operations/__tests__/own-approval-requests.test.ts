@@ -217,10 +217,12 @@ describe("the requests an approvals operation reads", () => {
       { operation: "approvals.list", input: {}, door: "site", caller: ADA },
       deps
     );
-    expect(requests.listForFamily).toHaveBeenCalledWith(FAMILY, {
-      limit: 20,
-      offset: 0,
-    });
+    // Read without settling: a read writes nothing, a plan's included.
+    expect(requests.listForFamily).toHaveBeenCalledWith(
+      FAMILY,
+      { limit: 20, offset: 0 },
+      { settle: false }
+    );
   });
 
   it("answers a request the store finds not the caller's as not found", async () => {
