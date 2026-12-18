@@ -53,16 +53,20 @@ import { EntryFramed } from "./entry-frame";
 import { CanvasLoading, SiteLayoutNote } from "./site-canvas";
 import { findSitePagesIn } from "./site-pages-client";
 import { EditorPageInserters } from "./starter-pages-client";
+import { styleUnread } from "./use-render-inputs";
 
 /**
  * What stands where the canvas will be, while a read it cannot draw without is
  * still coming or has failed.
  *
- * The site's style gates the canvas in both states: without the sheet the page
- * draws a plausible design the site does not have, and a failed read is fixed
- * by reloading. The component read gates it only while PENDING — long enough
- * to keep every instance from flashing as could-not-be-loaded and re-laying
- * out when the read lands. A FAILED component read must not gate it: the
+ * The site's style gates the canvas until it has been read once: without the
+ * sheet the page draws a plausible design the site does not have, and a read
+ * that never answered is fixed by reloading. One that answered and then could
+ * not be read again leaves a real style to draw with, so it gates nothing and
+ * is said beside the canvas ({@link StyleStaleNote}). The component read gates
+ * it only while PENDING — long enough to keep every instance from flashing as
+ * could-not-be-loaded and re-laying out when the read lands. A FAILED
+ * component read must not gate it: the
  * route refuses a role that may edit pages but not read components, and a
  * least-privilege page editor would otherwise lose the canvas for every page,
  * block-only pages included. That state, and a read that failed to refresh
@@ -72,12 +76,8 @@ import { EditorPageInserters } from "./starter-pages-client";
  * Only the canvas waits: the shell, the rail and the inspector are about the
  * DOCUMENT, which is already in hand.
  */
-function CanvasGate({
-  styleError,
-}: {
-  styleError: Error | null;
-}): React.JSX.Element {
-  if (styleError !== null) {
+function CanvasGate({ style }: { style: LibraryReadState }): React.JSX.Element {
+  if (style === "unavailable") {
     return (
       <p className="nx-inspector__note" data-canvas-state="failed">
         This site’s styles could not be loaded, so the canvas would not match
@@ -86,6 +86,35 @@ function CanvasGate({
     );
   }
   return <CanvasLoading />;
+}
+
+/**
+ * That the site's style could not be read AGAIN, said above a canvas that
+ * goes on drawing from the style already read. Asked again after a save or a
+ * publish, the read can fail on a slow site; the canvas then may be behind,
+ * which is no reason to take it away.
+ */
+function StyleStaleNote({
+  state,
+  retry,
+}: {
+  state: LibraryReadState;
+  retry: () => void;
+}): React.JSX.Element | null {
+  if (state !== "stale") return null;
+  return (
+    <p
+      className="nx-inspector__note"
+      role="status"
+      data-canvas-state="style-stale"
+    >
+      This site’s styles could not be reloaded, so the canvas may draw out of
+      date.{" "}
+      <Button type="button" variant="ghost" size="sm" onClick={retry}>
+        Try again
+      </Button>
+    </p>
+  );
 }
 
 /**
@@ -278,11 +307,10 @@ function canvasMarks(view: EditorView): React.JSX.Element {
   );
 }
 
-/** Whether the canvas waits: on the site's style, or the first component read. */
+/** Whether the canvas waits: on the first read of the site's style, or of its components. */
 function canvasWaits(view: EditorView): boolean {
   return (
-    view.siteStylePending ||
-    view.siteStyleError !== null ||
+    styleUnread(view.siteStyleState) ||
     view.componentLibrary.state === "pending"
   );
 }
@@ -313,12 +341,16 @@ function viewOnlyCanvasRegion(view: EditorView): React.JSX.Element {
           retry={componentLibrary.retry}
         />
       ) : null}
+      <StyleStaleNote
+        state={view.siteStyleState}
+        retry={view.refreshSiteStyle}
+      />
       <SiteLayoutNote
         fallback={view.canvasFallback}
         onRetry={view.retryCanvas}
       />
       {canvasWaits(view) ? (
-        <CanvasGate styleError={view.siteStyleError} />
+        <CanvasGate style={view.siteStyleState} />
       ) : (
         <CanvasFrame
           {...canvasFrameProps(view)}
@@ -353,7 +385,6 @@ export function editorCanvasRegion(view: EditorView): React.JSX.Element {
   if (view.readOnly !== undefined) return viewOnlyCanvasRegion(view);
   const {
     componentLibrary,
-    siteStyleError,
     editor,
     canvasSiteStyle,
     canvasRender,
@@ -383,8 +414,8 @@ export function editorCanvasRegion(view: EditorView): React.JSX.Element {
             see the page re-lay-out under them, and could start dragging against
             a design the site does not have.
 
-            A FAILED read is held back for the same reason, and it is not the
-            same state. When the request exhausts its retry — a network fault,
+            A FAILED first read is held back for the same reason, and it is not
+            the same state. When the request exhausts its retry — a network fault,
             or a 403 for an editor without `read-site-style` — `pending` goes
             false while the merged value falls back to the config defaults. So
             "not pending" alone would mount a finished-looking canvas over a
@@ -398,6 +429,10 @@ export function editorCanvasRegion(view: EditorView): React.JSX.Element {
             the read is cached, so this is one brief state per session rather
             than one per opening.
           */}
+      <StyleStaleNote
+        state={view.siteStyleState}
+        retry={view.refreshSiteStyle}
+      />
       <ComponentsUnavailableNote
         state={componentLibrary.state}
         retry={componentLibrary.retry}
@@ -424,7 +459,7 @@ export function editorCanvasRegion(view: EditorView): React.JSX.Element {
         siteHeaderFooter={siteHeaderFooter}
       />
       {canvasWaits(view) ? (
-        <CanvasGate styleError={siteStyleError} />
+        <CanvasGate style={view.siteStyleState} />
       ) : (
         /*
               Wrapped rather than passed in, because the menu opens over the

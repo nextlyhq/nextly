@@ -274,7 +274,7 @@ vi.mock("@nextlyhq/plugin-sdk/client", () => ({
 }));
 
 /** Asking the stored style again, as the editor does after a save. */
-const refetchStoredStyle = async () => ({ isError: false });
+const refetchStoredStyle = vi.fn(async () => ({ isError: false }));
 // The stored site style arrives through the editor's one read, the plugin's
 // route; that read's request is asserted in `site-style-read.test`.
 vi.mock("./site-style-read", () => ({
@@ -581,6 +581,32 @@ describe("when the stored style cannot be read at all", () => {
       document.querySelector('[data-canvas-state="loading"]')
     ).not.toBeNull();
     expect(document.querySelector('[data-canvas-state="failed"]')).toBeNull();
+  });
+});
+
+describe("when the stored style was read, and a later read of it fails", () => {
+  it("keeps the canvas on the style already read when a later read fails, and says so with a retry", () => {
+    // A read that answered and then could not answer again (asked after a
+    // save or a publish, on a slow site) keeps its answer, so there is a real
+    // style to draw with. Taking the canvas away left the author a blank
+    // editor that only a reload brought back.
+    siteStyleRead = {
+      data: { tokens: { tokens: [] } },
+      isPending: false,
+      error: new Error("timed out"),
+    };
+
+    openEditor();
+
+    expect(seen.canvas).toBeDefined();
+    expect(document.querySelector('[data-canvas-state="failed"]')).toBeNull();
+    // What the inspector says of the page on screen goes on with it.
+    expect(seen.inspector?.cascade).toBeDefined();
+    const note = document.querySelector('[data-canvas-state="style-stale"]');
+    expect(note?.textContent).toContain("could not be reloaded");
+    refetchStoredStyle.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(refetchStoredStyle).toHaveBeenCalledTimes(1);
   });
 });
 
