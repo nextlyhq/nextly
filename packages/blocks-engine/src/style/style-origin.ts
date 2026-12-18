@@ -206,8 +206,9 @@ function classReaches(
 
 /**
  * Whether an element-tier rule lands on the node: the page root's text on
- * every node, any other on a node rendering that element, and a Site text
- * row a text style replaces on one wearing none of the site's text styles.
+ * every node, any other on a node rendering that element, a Site text row a
+ * text style replaces on one wearing none of the site's text styles, and the
+ * rule written in that row's place on one wearing any of them.
  */
 function elementReaches(
   origin: Extract<StyleTraceEntry["origin"], { kind: "element" }>,
@@ -216,6 +217,9 @@ function elementReaches(
   if (origin.tag === SITE_TEXT_ROOT) return true;
   if (subject.tag === undefined || origin.tag !== subject.tag) return false;
   const applied = subject.classIds ?? [];
+  if (origin.ifWearing !== undefined) {
+    return origin.ifWearing.some(id => applied.includes(id));
+  }
   return !(origin.unlessWearing ?? []).some(id => applied.includes(id));
 }
 

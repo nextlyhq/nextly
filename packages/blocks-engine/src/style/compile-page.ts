@@ -349,14 +349,39 @@ export function compilePageCss(
   // The text styles are the ones the class tier writes, read the same way.
   const rows = ctx.elementRows ?? {};
   const textStyles = textStylesOf(ctx.namedClasses);
-  const plain =
-    textStyles.length === 0
-      ? ""
-      : `:where(:not(${textStyles
-          .map(cls => `.${escapeIdentifier(classNameOf(cls))}`)
-          .join(", ")}))`;
+  const textStyleIds = textStyles.map(cls => cls.id);
+  const worn = textStyles
+    .map(cls => `.${escapeIdentifier(classNameOf(cls))}`)
+    .join(", ");
+  const plain = textStyles.length === 0 ? "" : `:where(:not(${worn}))`;
   for (const tag of TYPOGRAPHIC_ELEMENTS) {
     if (!Object.hasOwn(rows, tag)) continue;
+    // In the row's place on an element wearing a text style, its size from
+    // the text around it: a text style that sets none draws at that size on
+    // any other block, where without the row a heading would fall to the
+    // browser's own heading size.
+    if (textStyles.length > 0) {
+      rules.push(
+        ...envelopeRules(
+          { base: { base: { fontSize: "inherit" } } },
+          `${tag}:where(${worn})`,
+          pointer("/elementRows", tag),
+          contexts,
+          tokenPrefix,
+          warnings,
+          budget,
+          warningAllowance,
+          {
+            origin: { kind: "element", tag, ifWearing: textStyleIds },
+            previewStates,
+            trace,
+            mayFetchUrl,
+            weightlessAnchor: defaultsAnchor,
+            elementWeight: true,
+          }
+        )
+      );
+    }
     rules.push(
       ...envelopeRules(
         rows[tag],
@@ -371,9 +396,7 @@ export function compilePageCss(
           origin: {
             kind: "element",
             tag,
-            ...(textStyles.length === 0
-              ? {}
-              : { unlessWearing: textStyles.map(cls => cls.id) }),
+            ...(textStyles.length === 0 ? {} : { unlessWearing: textStyleIds }),
           },
           previewStates,
           trace,

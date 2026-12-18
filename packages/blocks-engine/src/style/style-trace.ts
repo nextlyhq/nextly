@@ -69,6 +69,13 @@ export type StyleOrigin =
        * @experimental
        */
       unlessWearing?: readonly string[];
+      /**
+       * Set on the rule written for the elements that DO wear one of the
+       * site's text styles, in a row's place: the ids of those text styles.
+       *
+       * @experimental
+       */
+      ifWearing?: readonly string[];
     }
   /**
    * A named class the node applies.

@@ -502,30 +502,23 @@ export function siteTextElementBases(
 }
 
 /**
- * The elements whose row a text style replaces: the heading levels and
- * captions, whose rows are typography a text style also holds. A block
- * wearing a text style takes that text style's look whole, never laid over
- * its level's row, so two text styles are never mixed on one element.
+ * The elements whose row a text style replaces: the heading levels, whose
+ * rows are typography a text style also holds. A block wearing a text style
+ * takes that text style's look whole, never laid over its level's row, so
+ * two text styles are never mixed on one element.
  *
  * Body is written on the page root and inherited, so any rule on the element
  * beats it already; Links write a colour and an underline, which no text
- * style holds.
+ * style holds; and no caption element wears a text style (a block's style is
+ * on its figure or its root), so the Captions row stays with the baseline.
  */
-const TEXT_STYLE_REPLACES: ReadonlySet<ElementBaseKey> = new Set([
-  "h1",
-  "h2",
-  "h3",
-  "h4",
-  "h5",
-  "h6",
-  "figcaption",
-]);
+const TEXT_STYLE_REPLACES: ReadonlySet<ElementBaseKey> = new Set(HEADINGS);
 
 /**
  * The element tier in two parts: `bases`, for every element (its own
- * defaults, Body on the page root, the Links row on links), and `rows`, the
- * heading and caption rows, which the compiler writes only on an element
- * that wears no text style (`StyleCompileContext.elementRows`).
+ * defaults, Body on the page root, the Links and Captions rows), and `rows`,
+ * the heading rows, which the compiler writes only on an element that wears
+ * no text style (`StyleCompileContext.elementRows`).
  *
  * {@link siteTextElementBases} is the two laid together, for a caller that
  * compiles without that split.
