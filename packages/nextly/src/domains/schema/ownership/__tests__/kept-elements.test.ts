@@ -619,8 +619,7 @@ describe("keptThroughRenames", () => {
         } as Operation,
       ],
       desired: renamedTo,
-      rows,
-      declaring: new Set(["app"]),
+      owners: { rows, declaring: new Set(["app"]) },
       live: liveWithCode,
     });
 
@@ -643,8 +642,7 @@ describe("keptThroughRenames", () => {
     const kept = keptThroughRenames({
       operations,
       desired: renamedTo,
-      rows,
-      declaring: new Set(["app"]),
+      owners: { rows, declaring: new Set(["app"]) },
       live: liveWithCode,
     });
 
@@ -658,8 +656,7 @@ describe("keptThroughRenames", () => {
     const kept = keptThroughRenames({
       operations,
       desired: renamedTo,
-      rows,
-      declaring: new Set(["app", "@t/gone"]),
+      owners: { rows, declaring: new Set(["app", "@t/gone"]) },
       live: liveWithCode,
     });
 

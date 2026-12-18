@@ -77,6 +77,7 @@ import {
   describeKept,
   indexesGoingWithDrops,
   keptElements,
+  keptThroughRenames,
   pushElementOwners,
   refuseChangesToKeptElements,
   refuseRebuildsLosingKeptElements,
@@ -1331,19 +1332,23 @@ export class PushSchemaPipeline {
 
         // The questions this change asks: its rename candidates, and the classifier's events less
         // each drop a candidate covers (`pushQuestionSet`).
-        // Each column drop names the removed plugin's index that goes with it (`namedGoingWith`).
-        const dispatchEvents = namedGoingWith(
-          pushQuestionSet({ candidates, events: classificationResult.events })
-            .events,
-          judged,
-          elementOwners,
-          liveSnapshot
-        );
+        // Each column drop, and each rename candidate whose "drop and add" drops a column, names
+        // the removed plugin's index that goes with it (`namedGoingWith`).
+        const { events: dispatchEvents, candidates: dispatchCandidates } =
+          namedGoingWith(
+            pushQuestionSet({
+              candidates,
+              events: classificationResult.events,
+            }),
+            judged,
+            elementOwners,
+            liveSnapshot
+          );
 
         const needsPrompt = candidates.length > 0 || dispatchEvents.length > 0;
         const dispatchResult = needsPrompt
           ? await promptDispatcher.dispatch({
-              candidates,
+              candidates: dispatchCandidates,
               events: dispatchEvents,
               classification: classificationResult.level,
               channel: promptChannel,
@@ -1411,17 +1416,24 @@ export class PushSchemaPipeline {
         // A Schema Builder relationship this save renames keeps what its old column had: the keys
         // were planned before the renames were answered, so one its old column never had is taken
         // back from both the operations and the snapshot the rest of the apply builds from.
+        const withoutKeylessKeys = withoutKeysOnKeylessRenames(
+          allResolvedOps,
+          snapshotBeforeRenames,
+          liveSnapshot,
+          new Set(
+            Object.values(desired.collections)
+              .filter(c => c.builderOwned === true)
+              .map(c => c.tableName.toLowerCase())
+          )
+        );
+        // A removed plugin's index planned to go with a column the answers renamed instead is
+        // kept, on the column's new name (`keptThroughRenames`).
         const { operations: resolvedOps, desired: desiredSnapshot } =
-          withoutKeysOnKeylessRenames(
-            allResolvedOps,
-            snapshotBeforeRenames,
-            liveSnapshot,
-            new Set(
-              Object.values(desired.collections)
-                .filter(c => c.builderOwned === true)
-                .map(c => c.tableName.toLowerCase())
-            )
-          );
+          keptThroughRenames({
+            ...withoutKeylessKeys,
+            owners: elementOwners,
+            live: liveSnapshot,
+          });
         plannedThisTry = { resolvedOps, moved: moves.moved };
 
         // A column or table the push drops takes with it no element another owner built there (an
@@ -3542,35 +3554,42 @@ function nameIndexesGoingWith(going: readonly GoingWithColumn[]): void {
 }
 
 /**
- * `events` with each column drop naming the indexes of plugins no longer in the configuration that
- * go with it (`indexesGoingWithDrops`), so the push's data-loss question names them before anyone
- * consents.
+ * The push's questions with each column drop naming the indexes of plugins no longer in the
+ * configuration that go with it (`indexesGoingWithDrops`), so its data-loss question names them
+ * before anyone consents. A rename candidate names them too: answered "drop and add", it drops the
+ * column, and the index with it.
  */
 function namedGoingWith(
-  events: ClassifierEvent[],
+  questions: { candidates: RenameCandidate[]; events: ClassifierEvent[] },
   operations: readonly Operation[],
   owners: PushElementOwners | undefined,
   live: NextlySchemaSnapshot
-): ClassifierEvent[] {
-  if (owners === undefined) return events;
+): { candidates: RenameCandidate[]; events: ClassifierEvent[] } {
+  if (owners === undefined) return questions;
   const going = indexesGoingWithDrops({
     operations,
     rows: owners.rows,
     declaring: owners.declaring,
     live,
   });
-  if (going.length === 0) return events;
-  return events.map(event => {
-    if (event.kind !== "destructive_drop") return event;
+  if (going.length === 0) return questions;
+  const on = (table: string, column: string): string | undefined => {
     const here = going.filter(
       index =>
-        index.table.toLowerCase() === event.tableName.toLowerCase() &&
-        index.columns.some(
-          column => column.toLowerCase() === event.columnName.toLowerCase()
-        )
+        index.table.toLowerCase() === table.toLowerCase() &&
+        index.columns.some(each => each.toLowerCase() === column.toLowerCase())
     );
-    return here.length === 0
-      ? event
-      : { ...event, goesWith: describeGoingWith(here) };
-  });
+    return here.length === 0 ? undefined : describeGoingWith(here);
+  };
+  return {
+    candidates: questions.candidates.map(candidate => {
+      const goesWith = on(candidate.tableName, candidate.fromColumn);
+      return goesWith === undefined ? candidate : { ...candidate, goesWith };
+    }),
+    events: questions.events.map(event => {
+      if (event.kind !== "destructive_drop") return event;
+      const goesWith = on(event.tableName, event.columnName);
+      return goesWith === undefined ? event : { ...event, goesWith };
+    }),
+  };
 }

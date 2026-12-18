@@ -41,6 +41,12 @@ export interface RenameCandidate {
    * Only `migrate:create` asks about such a pair.
    */
   fieldGroupTables?: readonly string[];
+  /**
+   * What else answering "drop and add" takes with the dropped column, said where the question is
+   * asked: an index of a plugin no longer in the configuration that stands on that column alone
+   * (`describeGoingWith`). Absent where it takes nothing else.
+   */
+  goesWith?: string;
 }
 
 // F4 Option E: reads Operation[] (from our diff engine), identifies

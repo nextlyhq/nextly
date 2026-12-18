@@ -23,10 +23,10 @@
  * What an owner removes of its own takes its own elements with it: a still-configured plugin that
  * stops declaring a column has what it built on that column removed too.
  *
- * An index of a plugin no longer in the configuration that stands only on columns another owner's
- * change removes goes with them (`GoingWithColumn`): an index holds no data of its own, and its
- * owner is not there to remove it first. The caller names each one where it asks for the data-loss
- * consent. One that also stands on a column the change keeps is still refused, and so is a key from
+ * An index of a plugin no longer in the configuration that stands on one column another owner's
+ * change removes, alone, goes with it (`GoingWithColumn`): an index holds no data of its own, and
+ * its owner is not there to remove it first. The caller names each one where it asks for the
+ * data-loss consent. One that also stands on another column is still refused, and so is a key from
  * the plugin's own table into a removed column, which is on a table the change does not touch.
  *
  * An element another owner keeps elsewhere on a table the change keeps does not stop it.
@@ -54,6 +54,7 @@ import {
   readForeignKeyColumns,
   readIndexColumns,
   readIndexNames,
+  readIndexUniqueness,
   readReferencingKeys,
   readReferencingTables,
   type ReferencingKey,
@@ -108,6 +109,8 @@ export interface RemovedElementsSources {
   indexColumns(table: string): Promise<ReadonlyMap<string, readonly string[]>>;
   /** The names of every index the table has, expression and prefix indexes included. */
   indexNames(table: string): Promise<ReadonlySet<string>>;
+  /** The names of the table's unique indexes. */
+  uniqueIndexNames(table: string): Promise<ReadonlySet<string>>;
   /** The table's foreign keys by the column each is on: their names, none where the database keeps none. */
   foreignKeyColumns(
     table: string
@@ -245,10 +248,23 @@ export function removedElementsSourcesOn(input: {
     tableOwners: async tables => pluginTableOwners(await ownerRows(tables)),
     indexColumns: table => readIndexColumns(db, dialect, table),
     indexNames: table => readIndexNames(db, dialect, table),
+    uniqueIndexNames: table => uniqueIndexesOf(db, dialect, table),
     foreignKeyColumns: table => readForeignKeyColumns(db, dialect, table),
     keysInto: table => liveKeysInto(db, dialect, table),
     liveNames: table => liveNamesOf(db, dialect, table),
   };
+}
+
+/** The names of `table`'s unique indexes, as the database holds them (`readIndexUniqueness`). */
+async function uniqueIndexesOf(
+  db: unknown,
+  dialect: SupportedDialect,
+  table: string
+): Promise<ReadonlySet<string>> {
+  const indexes = await readIndexUniqueness(db, dialect, table);
+  return new Set(
+    [...indexes].filter(([, index]) => index.unique).map(([name]) => name)
+  );
 }
 
 /** The owner rows `nextly_schema_owners` keeps for `tables`, read through `db`. */
@@ -316,6 +332,8 @@ export function databaseRemovedElementsSources(
     indexColumns: table =>
       readIndexColumns(adapter.getDrizzle(), dialect, table),
     indexNames: table => readIndexNames(adapter.getDrizzle(), dialect, table),
+    uniqueIndexNames: table =>
+      uniqueIndexesOf(adapter.getDrizzle(), dialect, table),
     foreignKeyColumns: table =>
       readForeignKeyColumns(adapter.getDrizzle(), dialect, table),
     keysInto: table => liveKeysInto(adapter.getDrizzle(), dialect, table),
@@ -437,8 +455,10 @@ export interface GoingWithColumn {
   name: string;
   /** The plugin that added it. */
   plugin: string;
-  /** The removed columns it stands on. */
+  /** The removed column it stands on, alone. */
   columns: readonly string[];
+  /** Whether it holds its column unique, as the database has it: a way back makes it so again. */
+  unique: boolean;
 }
 
 /**
@@ -796,31 +816,71 @@ async function elementTaken(
   if (removed.size === 0 || element.kind === "column") return undefined;
   const found = await standsOnRemoved(args, element, schema, removed);
   if (found === undefined) return undefined;
-  const goes = goingWithRemoved(element, found.stands, removed, removedBy);
-  if (goes !== undefined) {
-    going.push(goes);
-    return undefined;
-  }
-  return { ...found.taken, ...goneMark(removedBy, element.owner) };
+  return takenOrGoing(args.sources, element, found, removed, removedBy, going);
 }
 
-/** The element as one that goes with the removed columns it stands on, or none (`goesWithRemovedColumns`). */
-function goingWithRemoved(
+/**
+ * An element standing on a removed column: added to `going` where it goes with the column
+ * (`goingWithRemoved`), otherwise taken, marked where its plugin is gone.
+ */
+async function takenOrGoing(
+  sources: RemovedElementsSources,
+  element: ElementOnTable,
+  found: { taken: Taken; stands?: readonly string[] },
+  removed: ReadonlySet<string>,
+  removedBy: RemovedOwners,
+  going: GoingWithColumn[]
+): Promise<Taken | undefined> {
+  const goes = await goingWithRemoved(
+    sources,
+    element,
+    found.stands,
+    removed,
+    removedBy
+  );
+  if (goes === undefined) {
+    return { ...found.taken, ...goneMark(removedBy, element.owner) };
+  }
+  going.push(goes);
+  return undefined;
+}
+
+/**
+ * The element as one that goes with the removed column it stands on, or none
+ * (`goesWithRemovedColumns`), with whether the database holds it unique.
+ */
+async function goingWithRemoved(
+  sources: RemovedElementsSources,
   element: ElementOnTable,
   stands: readonly string[] | undefined,
   removed: ReadonlySet<string>,
   removedBy: RemovedOwners
-): GoingWithColumn | undefined {
+): Promise<GoingWithColumn | undefined> {
   if (element.owner.kind !== "plugin") return undefined;
   if (!goesWithRemovedColumns(element, stands, removed, removedBy)) {
     return undefined;
   }
+  const unique = await sources.uniqueIndexNames(element.table);
   return {
     table: element.table,
     name: element.name,
     plugin: element.owner.id,
     columns: stands ?? [],
+    unique: [...unique].some(name => fold(name) === fold(element.name)),
   };
+}
+
+/**
+ * Whether an index standing on `columns` goes with a change that removes the columns `removed`
+ * says: it stands on one of them alone. An index also on another column, removed or kept, does
+ * not; nor does one whose columns cannot be told. The one rule the push's plan and every road's
+ * check of what a change removes read.
+ */
+export function standsOnRemovedColumnAlone(
+  columns: readonly string[] | undefined,
+  removed: (column: string) => boolean
+): boolean {
+  return columns?.length === 1 && removed(columns[0]);
 }
 
 /** `ownerGone` where the owner is a plugin the configuration no longer lists. */
@@ -832,11 +892,11 @@ function goneMark(
 }
 
 /**
- * Whether an element the change would take goes with the columns it removes instead: an index of a
- * plugin no longer in the configuration, whose columns are all known and all removed, none of them
- * the plugin's own. Such an index holds no data of its own, and no owner is there to remove it
- * first. A key or a check, one on a column the change keeps, or one on the plugin's own column, is
- * still taken.
+ * Whether an element the change would take goes with the column it removes instead: an index of a
+ * plugin no longer in the configuration, standing on one removed column alone, not the plugin's
+ * own (`standsOnRemovedColumnAlone`). Such an index holds no data of its own, and no owner is there
+ * to remove it first. A key or a check, an index also on another column, or one on the plugin's
+ * own column, is still taken.
  */
 function goesWithRemovedColumns(
   element: ElementOnTable,
@@ -845,8 +905,8 @@ function goesWithRemovedColumns(
   removedBy: RemovedOwners
 ): boolean {
   if (element.kind !== "index" || !removedBy.gone(element.owner)) return false;
-  if (stands === undefined || stands.length === 0) return false;
-  return stands.every(
+  return standsOnRemovedColumnAlone(
+    stands,
     column =>
       removed.has(fold(column)) &&
       !sameOwner(removedBy.column(element.table, column), element.owner)

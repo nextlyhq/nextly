@@ -1192,7 +1192,9 @@ export async function runMigrateCreate(
           const { withIndexesGoingWith } = await import(
             "../../domains/schema/ownership/removed-elements"
           );
-          return judgeMigrationDeletions(
+          // The file drops each of those indexes that its history does not record, before the
+          // column (`going-index-drops.ts`).
+          await judgeMigrationDeletions(
             withIndexesGoingWith(deletions, going),
             {
               consent,
@@ -1205,6 +1207,7 @@ export async function runMigrateCreate(
               },
             }
           );
+          return going;
         },
       });
     } catch (error) {
