@@ -8,7 +8,7 @@
  * mount first. These tests pin the ordering rules that replace mount order, and the blocking
  * rule that lets a drag hold the keyboard.
  */
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { resetDevWarnings } from "../dev-warn";
 import { createShortcutManager, type ShortcutBinding } from "./manager";
@@ -2743,5 +2743,114 @@ describe("an event the manager cannot read as a keystroke", () => {
 
     manager.handle(press("g"));
     expect(run).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a field taken away while the user types in it", () => {
+  /** What each case attached and added, taken down after it whatever its outcome. */
+  const cleanUps: Array<() => void> = [];
+  afterEach(() => {
+    for (const cleanUp of cleanUps.splice(0)) cleanUp();
+  });
+
+  /**
+   * A manager listening on `document`, its clock in the test's hands, with a bare `n`
+   * bound: the kind of single-key command a word typed into the page would run.
+   */
+  function setUp() {
+    let time = 1_000;
+    const manager = managerFor(false, () => time);
+    const run = vi.fn();
+    const save = vi.fn();
+    manager.register([binding("n", run), binding("mod+s", save)], {
+      name: "editor",
+      depth: 0,
+    });
+    const detach = manager.attach(document);
+    const field = document.createElement("input");
+    document.body.append(field);
+    cleanUps.push(() => {
+      field.remove();
+      detach();
+    });
+    return {
+      run,
+      save,
+      field,
+      advance: (ms: number) => {
+        time += ms;
+      },
+      /** A key typed into the field. */
+      typeInto: (key: string) => field.dispatchEvent(press(key)),
+      /** A key that lands on the page itself, where focus falls once the field is gone. */
+      typeOnPage: (key: string, init: KeyboardEventInit = {}) =>
+        document.body.dispatchEvent(press(key, init)),
+    };
+  }
+
+  it("does not run a single-key shortcut with the rest of the word", () => {
+    // A popover's field removed mid-word, by something other than the person: focus falls to
+    // the page, and the next letters are still the word, not commands.
+    const t = setUp();
+    t.typeInto("a");
+    t.field.remove();
+    t.advance(200);
+    t.typeOnPage("n");
+    expect(t.run).not.toHaveBeenCalled();
+  });
+
+  it("keeps counting as typing for as long as the keys keep coming", () => {
+    const t = setUp();
+    t.typeInto("a");
+    t.field.remove();
+    for (let i = 0; i < 4; i += 1) {
+      t.advance(800);
+      t.typeOnPage("n");
+    }
+    expect(t.run).not.toHaveBeenCalled();
+  });
+
+  it("hands the keys back to the shortcuts once the person pauses", () => {
+    const t = setUp();
+    t.typeInto("a");
+    t.field.remove();
+    t.advance(1_500);
+    t.typeOnPage("n");
+    expect(t.run).toHaveBeenCalledTimes(1);
+  });
+
+  it("still runs a modifier shortcut, as it does in a field", () => {
+    const t = setUp();
+    t.typeInto("a");
+    t.field.remove();
+    t.typeOnPage("s", { ctrlKey: true });
+    expect(t.save).toHaveBeenCalledTimes(1);
+  });
+
+  it("forgets the field once the person leaves it on purpose", () => {
+    // Escape closes the popover the field was in: the next key is a command.
+    const t = setUp();
+    t.typeInto("a");
+    t.typeInto("Escape");
+    t.field.remove();
+    t.typeOnPage("n");
+    expect(t.run).toHaveBeenCalledTimes(1);
+  });
+
+  it("forgets the field once the person presses the pointer elsewhere", () => {
+    const t = setUp();
+    t.typeInto("a");
+    t.field.remove();
+    document.body.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    t.typeOnPage("n");
+    expect(t.run).toHaveBeenCalledTimes(1);
+  });
+
+  it("runs the shortcut where the field is still on the page, merely not focused", () => {
+    // The person's own move out of a field that stays: nothing was taken away.
+    const t = setUp();
+    t.typeInto("a");
+    t.typeOnPage("n");
+    expect(t.run).toHaveBeenCalledTimes(1);
   });
 });
