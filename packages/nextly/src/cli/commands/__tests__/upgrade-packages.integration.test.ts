@@ -530,8 +530,10 @@ describe.skipIf(OTHER_LEG)(
       "moves next alone where the Nextly packages are already at the release",
       async () => {
         // As an upgrade by an earlier release left a project: the packages moved, next did not.
+        // With pnpm, as such a project is installed: npm refuses to install one whose next is
+        // outside nextly's peer range at all (ERESOLVE), so it can't be made with npm.
         const app = await frameworkProject({
-          manager: "npm",
+          manager: "pnpm",
           versions: MIDDLE,
           others: { next: NEXT_BELOW },
         });
