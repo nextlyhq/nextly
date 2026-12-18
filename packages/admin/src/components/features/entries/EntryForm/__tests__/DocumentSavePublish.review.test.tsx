@@ -102,6 +102,13 @@ function review(
 }
 
 function drawn(over: Partial<DocumentActionBindingsInput> = {}) {
+  return render(drawnTree(over));
+}
+
+/** The pair over a draft page of a workflow collection, with `over`. */
+function drawnTree(
+  over: Partial<DocumentActionBindingsInput> = {}
+): ReactElement {
   const input: DocumentActionBindingsInput = {
     mode: "edit",
     hasStatus: true,
@@ -116,7 +123,12 @@ function drawn(over: Partial<DocumentActionBindingsInput> = {}) {
     workflowAttached: true,
     ...over,
   };
-  return render(
+  return tree(input);
+}
+
+/** What `drawn` renders, for drawing it again with other input. */
+function tree(input: DocumentActionBindingsInput): ReactElement {
+  return (
     <Providers>
       <DocumentActionsHost input={input}>
         <DocumentSaveAndPublish />
@@ -239,5 +251,39 @@ describe("a leading step that just appeared", () => {
     await settled();
     await userEvent.click(step());
     expect(takeStep).toHaveBeenCalledWith("submit");
+  });
+
+  it("takes a keyboard press at once, and keeps the step in the focus order", async () => {
+    can.mockImplementation(permission => !permission.startsWith("publish-"));
+    const takeStep = vi.fn(async (_step: string) => ({ ok: true as const }));
+    drawn({ review: review([SUBMIT], takeStep) });
+    const step = within(pair()).getByRole("button", {
+      name: "Submit for review",
+    });
+
+    // Nothing makes it unreachable while it settles.
+    expect(pair().querySelector("[inert]")).toBeNull();
+    step.focus();
+    expect(document.activeElement).toBe(step);
+    await userEvent.keyboard("{Enter}");
+    expect(takeStep).toHaveBeenCalledWith("submit");
+  });
+
+  it("leaves Save settled when only the hidden Publish's words change behind the step", async () => {
+    can.mockImplementation(permission => !permission.startsWith("publish-"));
+    const live = { ...draftPage, status: "published" };
+    const view = drawn({ entry: live, review: review([SUBMIT]) });
+    await settled();
+
+    // An edit: Publish, not drawn, would now read "Publish changes".
+    view.rerender(
+      drawnTree({ entry: live, review: review([SUBMIT]), isDirty: true })
+    );
+
+    expect(
+      pair()
+        .querySelector('[data-action="save"]')
+        ?.hasAttribute("data-settling")
+    ).toBe(false);
   });
 });

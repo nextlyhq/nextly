@@ -421,9 +421,11 @@ function savePlaceOf(
   reviewLead: Bound | undefined,
   hasRows: boolean
 ): string {
-  return [publish?.label ?? "", reviewLead?.action.label ?? "", hasRows].join(
-    "|"
-  );
+  // Publish's words only where Publish is drawn: a review step leading takes
+  // its place, and Publish's words changing beside it then move nothing.
+  const after =
+    reviewLead === undefined ? (publish?.label ?? "") : reviewLead.action.label;
+  return [after, reviewLead === undefined, hasRows].join("|");
 }
 
 /**
@@ -439,15 +441,17 @@ function saveActs(view: SaveButtonView, held: string | undefined): boolean {
 /**
  * A review step leading in Publish's place, refusing a pointer press as it
  * first appears, as Publish does: it can come where Save stood a moment
- * before. Inert meanwhile, so nothing in it takes the press or the focus;
- * nothing in it can hold the focus yet, as it has only just appeared.
+ * before. Pointer presses only: the step and its arrow keep the focus order
+ * and take a keyboard press at once. Meanwhile the browser passes the
+ * pointer through it, which a script that waits for a control to take the
+ * pointer before it clicks waits out; the capture below refuses what still
+ * arrives.
  */
 function SettlingLead({ children }: { children: ReactNode }): JSX.Element {
   const settling = useSettling("lead", { fromArrival: true });
   return (
     <div
-      className="contents"
-      inert={settling}
+      className={cn("contents", settling && "pointer-events-none")}
       {...settlingMark(settling)}
       onClickCapture={event => {
         if (pressRefused(true, settling, event)) {
