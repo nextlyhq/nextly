@@ -157,6 +157,36 @@ async function recordWhileBuilt(
   });
 }
 
+/**
+ * Whether this build process has said why a page could not be recorded: once
+ * explains every page the build's record then misses, where a warning per
+ * page would fill the build's log with one cause.
+ */
+let recordFailureWarned = false;
+
+/**
+ * Say, once for this build process, that the page at `address` could not be
+ * recorded as one this build has, for a reason other than Nextly being
+ * unavailable (which fails the build instead). The page is still built with
+ * its SEO; only the build's record misses it, so the running site lists it
+ * where its build files confirm it.
+ */
+function warnRecordFailed(address: string, error: unknown): void {
+  if (recordFailureWarned) return;
+  recordFailureWarned = true;
+  const message =
+    "A page built in code could not be recorded as one this build has, so the running site lists the pages this build misses only where its build files confirm them";
+  const logger = keptSeoContext()?.logger;
+  if (logger !== undefined) {
+    logger.warn(message, { path: address, error });
+    return;
+  }
+  // Nextly did not start, so the plugin has no logger of its own yet.
+  console.warn(
+    `[nextly-seo] ${message} (${address}): ${error instanceof Error ? error.message : String(error)}`
+  );
+}
+
 /** The arguments `contentPageMetadata` and `contentPageStructuredData` take. */
 type CodePageAsk = Parameters<typeof contentPageMetadata>;
 
@@ -185,9 +215,11 @@ async function codePageAsk(
   try {
     await recordWhileBuilt(runtime, address);
   } catch (error) {
-    // Nextly unavailable fails the build, as below; anything else is said
-    // by the start below, or costs the record alone.
+    // Nextly unavailable fails the build, as below; anything else costs the
+    // record alone, and is said once for the build so a page its record
+    // misses can be explained.
     failRenderWhenUnavailable(error);
+    warnRecordFailed(address, error);
   }
   // A worker whose cache already holds the row reads nothing that would
   // start Nextly, and the page's head is asked of the SEO plugin only once
