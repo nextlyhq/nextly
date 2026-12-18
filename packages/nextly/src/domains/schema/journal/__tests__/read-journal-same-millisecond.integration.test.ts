@@ -133,9 +133,16 @@ const HARNESSES: Array<{
       const pool = new Pool({
         connectionString: makeTestContext("postgresql").url ?? undefined,
       });
-      await pool.query("DROP TABLE IF EXISTS nextly_schema_events");
-      for (const stmt of getSchemaEventsDdl("postgresql"))
-        await pool.query(stmt);
+      // A setup that fails returns no harness for afterAll to close, so the
+      // pool is closed here before the failure is passed on.
+      try {
+        await pool.query("DROP TABLE IF EXISTS nextly_schema_events");
+        for (const stmt of getSchemaEventsDdl("postgresql"))
+          await pool.query(stmt);
+      } catch (cause) {
+        await pool.end();
+        throw cause;
+      }
       const db = drizzlePg({ client: pool });
       return {
         db,
@@ -161,8 +168,11 @@ const HARNESSES: Array<{
           await pool.query("TRUNCATE TABLE nextly_schema_events");
         },
         close: async () => {
-          await pool.query("DROP TABLE IF EXISTS nextly_schema_events");
-          await pool.end();
+          try {
+            await pool.query("DROP TABLE IF EXISTS nextly_schema_events");
+          } finally {
+            await pool.end();
+          }
         },
       };
     },
@@ -173,8 +183,14 @@ const HARNESSES: Array<{
     open: async () => {
       const pool = createPool({ uri: makeTestContext("mysql").url ?? "" });
       const raw = pool.promise();
-      await raw.query("DROP TABLE IF EXISTS nextly_schema_events");
-      for (const stmt of getSchemaEventsDdl("mysql")) await raw.query(stmt);
+      // As for PostgreSQL: a failed setup closes its own pool.
+      try {
+        await raw.query("DROP TABLE IF EXISTS nextly_schema_events");
+        for (const stmt of getSchemaEventsDdl("mysql")) await raw.query(stmt);
+      } catch (cause) {
+        await raw.end();
+        throw cause;
+      }
       const db = drizzleMysql({ client: pool });
       return {
         db,
@@ -187,8 +203,11 @@ const HARNESSES: Array<{
           await raw.query("DELETE FROM nextly_schema_events");
         },
         close: async () => {
-          await raw.query("DROP TABLE IF EXISTS nextly_schema_events");
-          await raw.end();
+          try {
+            await raw.query("DROP TABLE IF EXISTS nextly_schema_events");
+          } finally {
+            await raw.end();
+          }
         },
       };
     },
