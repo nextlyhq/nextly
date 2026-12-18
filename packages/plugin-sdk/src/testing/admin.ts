@@ -76,11 +76,25 @@ export function renderWidgetCard<W extends AnyWidget>(
   });
 }
 
+/** A menu item as a plugin definition declares it. */
+type DeclaredMenuItem = NonNullable<
+  NonNullable<NonNullable<PluginDefinition["contributes"]>["admin"]>["menu"]
+>[number];
+
+/**
+ * Each menu item's icon, then its children's, depth first: the sidebar draws a
+ * child's icon too, so a child is checked like its parent.
+ */
+function menuIcons(items: readonly DeclaredMenuItem[]): (string | undefined)[] {
+  return items.flatMap(item => [item.icon, ...menuIcons(item.children ?? [])]);
+}
+
 /**
  * The icon names `plugin` declares for the admin's sidebar and menus that the
  * admin does not carry, in the order declared: its own icon
- * (`admin.appearance.icon`), its menu items' (`contributes.admin.menu`), and
- * its person's-menu item's (`contributes.admin.header.item`). The admin draws
+ * (`admin.appearance.icon`), its menu items' and their children's, at any
+ * depth (`contributes.admin.menu`), and its person's-menu item's
+ * (`contributes.admin.header.item`). The admin draws
  * each such name as a generic fallback, so an empty list is the passing
  * answer.
  *
@@ -93,7 +107,7 @@ export function iconsTheAdminCannotDraw(plugin: PluginDefinition): string[] {
   const admin = plugin.contributes?.admin;
   const declared = [
     plugin.admin?.appearance?.icon,
-    ...(admin?.menu ?? []).map(item => item.icon),
+    ...menuIcons(admin?.menu ?? []),
     admin?.header?.item?.icon,
   ];
   return declared.filter(

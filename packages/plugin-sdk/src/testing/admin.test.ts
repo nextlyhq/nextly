@@ -67,7 +67,7 @@ describe("the icons a plugin names that the admin cannot draw", () => {
       typeof iconsTheAdminCannotDraw
     >[0];
 
-  it("reads the plugin's own icon, its menu items' and its person's-menu item's", () => {
+  it("reads the plugin's own icon, its menu items' and their children's, and its person's-menu item's", () => {
     expect(
       iconsTheAdminCannotDraw(
         plugin({
@@ -79,6 +79,13 @@ describe("the icons a plugin names that the admin cannot draw", () => {
                   label: "Reports",
                   to: "/admin/plugins/reports",
                   icon: "Globe",
+                  children: [
+                    {
+                      label: "Monthly",
+                      to: "/admin/plugins/reports/monthly",
+                      icon: "AlsoMissing",
+                    },
+                  ],
                 },
                 {
                   label: "Export",
@@ -98,7 +105,7 @@ describe("the icons a plugin names that the admin cannot draw", () => {
           },
         })
       )
-    ).toEqual(["Missing", "AlsoMissing", "Missing"]);
+    ).toEqual(["Missing", "AlsoMissing", "AlsoMissing", "Missing"]);
   });
 
   it("answers nothing when every name is drawn, or none is named", () => {
