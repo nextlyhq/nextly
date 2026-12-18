@@ -11,8 +11,8 @@
  */
 
 import { Button, Input } from "@nextlyhq/ui";
-import { useState, useCallback } from "react";
-import type { JSX } from "react";
+import { useState, useCallback, useRef } from "react";
+import type { JSX, KeyboardEvent } from "react";
 
 import { Loader2, Search, X } from "@admin/components/icons";
 import { cn } from "@admin/lib/utils";
@@ -217,11 +217,36 @@ export function RelationshipSearch({
   const results = shownHere.filter(item => !excludeIds.includes(item.id));
   const alreadyAdded = shownHere.filter(item => excludeIds.includes(item.id));
 
+  const searchRef = useRef<HTMLInputElement>(null);
+
   const handleSelect = useCallback(
     (item: SearchResultItem) => {
       onSelect(item, selectedCollection);
+      // The result picked is no longer offered, so the button just pressed
+      // goes, and the focus with it. Where the picker stays open (a field
+      // holding many), the search box takes it rather than the page, so the
+      // next key, an Escape among them, is still the picker's.
+      searchRef.current?.focus();
     },
     [onSelect, selectedCollection]
+  );
+
+  /*
+   * Escape anywhere in the picker closes the picker, and goes no further.
+   * Drawn inside the field rather than as a popover, it has no layer of its
+   * own to take the key, so the entry form's Escape, which leaves the form,
+   * answered it instead and asked whether to discard every change. Prevented
+   * as well as stopped, so the shortcut layer reading it at the document
+   * sees it was handled.
+   */
+  const handleKeyDown = useCallback(
+    (event: KeyboardEvent<HTMLDivElement>) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+    },
+    [onClose]
   );
 
   // The page and the results follow the collection by `searchKey`.
@@ -236,6 +261,7 @@ export function RelationshipSearch({
 
   return (
     <div
+      onKeyDown={handleKeyDown}
       className={cn(
         "rounded-lg  border border-border bg-card p-4   space-y-4",
         className
@@ -278,6 +304,7 @@ export function RelationshipSearch({
       <div className="relative">
         <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
         <Input
+          ref={searchRef}
           type="text"
           placeholder={placeholder}
           value={search}

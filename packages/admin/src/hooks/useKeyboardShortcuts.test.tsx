@@ -121,6 +121,35 @@ describe("saving from inside the field being edited", () => {
     expect(onCancel).toHaveBeenCalledTimes(1);
   });
 
+  it("leaves Escape to a field's own controls, not only to its text boxes", () => {
+    // A field draws buttons as well as text boxes: a picker's results, a
+    // card's remove, a toolbar's menus. Escape pressed on one of them, to
+    // close what it opened or after closing it, is meant for the field; it
+    // used to leave the form and ask whether to discard every change.
+    const onCancel = vi.fn();
+    function Form(): null {
+      useEntryFormShortcuts({ onSave: vi.fn(), onCancel, isDirty: true });
+      return null;
+    }
+    render(<Form />, { wrapper: Wrapper });
+
+    const field = document.createElement("div");
+    field.setAttribute("data-field", "tags");
+    const result = document.createElement("button");
+    field.append(result);
+    document.body.append(field);
+    result.focus();
+    pressFrom(result, "Escape");
+    expect(onCancel).not.toHaveBeenCalled();
+
+    // The control: a button outside every field still leaves the form.
+    const outside = document.createElement("button");
+    document.body.append(outside);
+    outside.focus();
+    pressFrom(outside, "Escape");
+    expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
   it("respects the condition on save", () => {
     const onSave = vi.fn();
     function Form(): null {

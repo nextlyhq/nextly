@@ -223,6 +223,14 @@ export function useEntryListShortcuts({
 }
 
 /**
+ * Whether the focus is in one of the form's fields: inside the wrapper the field renderer draws
+ * around each field, which names the field it holds.
+ */
+function isInsideField(element: Element | null): boolean {
+  return element !== null && element.closest("[data-field]") !== null;
+}
+
+/**
  * Keyboard shortcuts for the entry form page.
  *
  * Shortcuts:
@@ -263,6 +271,11 @@ export function useEntryFormShortcuts({
       key: "Escape",
       action: onCancel,
       description: "Cancel and go back",
+      // Out of a field's own controls too, not only its text boxes. A field draws buttons (a
+      // picker's results, a card's remove, a toolbar's menus), and Escape pressed on one, to
+      // close what it opened or just after closing it, is meant for the field. Leaving the form
+      // from there asked whether to discard every change.
+      when: () => !isInsideField(document.activeElement),
     });
   }
 
