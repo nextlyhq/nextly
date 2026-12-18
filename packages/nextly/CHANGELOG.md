@@ -1,5 +1,18 @@
 # nextly
 
+## 0.0.2-alpha.95
+
+### Patch Changes
+
+- [#6193](https://github.com/nextlyhq/nextly/pull/6193) [`f200396`](https://github.com/nextlyhq/nextly/commit/f200396153a78824644a2cd4cdfa584f13d244f9) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - Stricter validation of the inline styles stored on rich text: a declaration whose value a browser would read differently is left out when the text is drawn, and the rest of its style stays.
+
+- Updated dependencies [[`f200396`](https://github.com/nextlyhq/nextly/commit/f200396153a78824644a2cd4cdfa584f13d244f9)]:
+  - @nextlyhq/blocks-engine@0.0.2-alpha.95
+  - @nextlyhq/adapter-drizzle@0.0.2-alpha.95
+  - @nextlyhq/adapter-postgres@0.0.2-alpha.95
+  - @nextlyhq/adapter-mysql@0.0.2-alpha.95
+  - @nextlyhq/adapter-sqlite@0.0.2-alpha.95
+
 ## 0.0.2-alpha.94
 
 ### Patch Changes
