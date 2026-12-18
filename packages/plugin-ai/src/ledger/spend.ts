@@ -299,7 +299,7 @@ async function rebuildMonthSpend(
   now: Date
 ): Promise<void> {
   const snapshot = new Map<string, CounterValue>();
-  await readMonth(db, month, { kind: "site" }, sumsInto(snapshot));
+  await readMonth(db, month, sumsInto(snapshot));
   await ensureCounters(db, month, [...snapshot.keys()]);
   if (month < oldestKeptMonth(now)) {
     await setCounters(db, month, () => Promise.resolve(snapshot));
@@ -307,7 +307,7 @@ async function rebuildMonthSpend(
   }
   await setCounters(db, month, async tx => {
     const sums = new Map<string, CounterValue>();
-    await readMonthIn(tx, month, { kind: "site" }, sumsInto(sums));
+    await readMonthIn(tx, month, sumsInto(sums));
     return sums;
   });
 }

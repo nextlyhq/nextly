@@ -177,9 +177,8 @@ export function usageCsv(
   db: PluginContext["db"],
   month: string
 ): ReadableStream<Uint8Array> {
-  const site = { kind: "site" } as const;
   return pagedStream(`${COLUMNS.join(",")}\r\n`, [
-    part(after => rowsPage(db, month, site, after), rowLine),
-    part(after => totalsPage(db, month, site, after), totalLine),
+    part(after => rowsPage(db, month, after), rowLine),
+    part(after => totalsPage(db, month, after), totalLine),
   ]);
 }

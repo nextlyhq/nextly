@@ -37,32 +37,9 @@ export function wholeNumber(value: unknown): number {
 /** A condition, as the plugin's database takes one in `where`. */
 export type Condition = ReturnType<typeof eq>;
 
-/** A column, as the plugin's database hands one from `table`. */
-type Column = ReturnType<PluginTransaction["table"]>[string];
-
 /** Every one of `conditions`: the first alone when it is the only one. */
 export function allOf(first: Condition, ...rest: Condition[]): Condition {
   return and(first, ...rest) ?? first;
-}
-
-/** The conditions a scope narrows one of the two tables' rows to, in `month`. */
-function scopeWhere(
-  table: Record<"month" | "personId" | "taskOwner" | "taskName", Column>,
-  month: string,
-  scope: SpendScope
-): Condition {
-  switch (scope.kind) {
-    case "site":
-      return eq(table.month, month);
-    case "person":
-      return allOf(eq(table.month, month), eq(table.personId, scope.personId));
-    case "task":
-      return allOf(
-        eq(table.month, month),
-        eq(table.taskOwner, scope.owner),
-        eq(table.taskName, scope.name)
-      );
-  }
 }
 
 /** What one month's read hands each row to: a ledger row, or a monthly total. */
@@ -72,8 +49,8 @@ export interface MonthVisitor {
 }
 
 /**
- * Every ledger row and every monthly total of `month` in `scope`, in pages by
- * id, handed to `visit`. Both tables are read, inside one read-only snapshot,
+ * Every ledger row and every monthly total of `month`, in pages by id,
+ * handed to `visit`. Both tables are read, inside one read-only snapshot,
  * so a month the clean-up is rolling into its totals reads the same whole
  * whichever of its rows have moved: a row is in the ledger or in a total,
  * never both and never neither.
@@ -82,16 +59,20 @@ export interface MonthVisitor {
  * the spend counters' rebuild are each made from what it hands over. Sums
  * are made here, a page at a time, as the plugin's database offers counts
  * but no sums; a budget's spend is read from the counters instead.
+ *
+ * Always the whole month: a person's or a task's share is picked out of it
+ * in code, never by comparing text in the database, which may ignore case
+ * and accents (MySQL's default collation) and so take `Summarize`'s rows for
+ * `summarize`'s.
  */
 export async function readMonth(
   db: PluginContext["db"],
   month: string,
-  scope: SpendScope,
   visit: MonthVisitor
 ): Promise<void> {
   await db.transaction(
     async tx => {
-      await readMonthIn(tx, month, scope, visit);
+      await readMonthIn(tx, month, visit);
     },
     { isolation: "snapshot" }
   );
@@ -117,15 +98,14 @@ async function eachPage<TRow extends { readonly id: string }>(
 /** What a page is read through: the plugin's database, or a transaction on it. */
 type Reader = Pick<PluginTransaction, "select" | "table">;
 
-/** One page of `month`'s ledger rows in `scope`, by id, after the row `after`. */
+/** One page of `month`'s ledger rows, by id, after the row `after`. */
 export function rowsPage(
   reader: Reader,
   month: string,
-  scope: SpendScope,
   after: string | null
 ): Promise<LedgerRowRead[]> {
   const rows = reader.table(usageTable);
-  const where = scopeWhere(rows, month, scope);
+  const where = eq(rows.month, month);
   return reader
     .select(usageTable)
     .where(after === null ? where : allOf(where, gt(rows.id, after)))
@@ -134,15 +114,14 @@ export function rowsPage(
     .all();
 }
 
-/** One page of `month`'s monthly totals in `scope`, by id, after the total `after`. */
+/** One page of `month`'s monthly totals, by id, after the total `after`. */
 export function totalsPage(
   reader: Reader,
   month: string,
-  scope: SpendScope,
   after: string | null
 ): Promise<MonthlyRowRead[]> {
   const totals = reader.table(usageMonthlyTable);
-  const where = scopeWhere(totals, month, scope);
+  const where = eq(totals.month, month);
   return reader
     .select(usageMonthlyTable)
     .where(after === null ? where : allOf(where, gt(totals.id, after)))
@@ -164,11 +143,10 @@ export function pageIsFull(page: readonly unknown[]): boolean {
 export async function readMonthIn(
   tx: PluginTransaction,
   month: string,
-  scope: SpendScope,
   visit: MonthVisitor
 ): Promise<void> {
-  await eachPage(after => rowsPage(tx, month, scope, after), visit.row);
-  await eachPage(after => totalsPage(tx, month, scope, after), visit.total);
+  await eachPage(after => rowsPage(tx, month, after), visit.row);
+  await eachPage(after => totalsPage(tx, month, after), visit.total);
 }
 
 /** What a set of runs used and cost. Every cost is an estimate. */
@@ -273,33 +251,28 @@ export async function monthTotals(
     byModel.add({ provider: group.provider, model: group.model }, group.used);
     byProvider.add({ provider: group.provider }, group.used);
   };
-  await readMonth(
-    db,
-    month,
-    { kind: "site" },
-    {
-      row: row =>
-        add({
-          ...row,
-          used: {
-            runs: 1,
-            tokensIn: wholeNumber(row.tokensIn),
-            tokensOut: wholeNumber(row.tokensOut),
-            estimatedCostMicroUsd: wholeNumber(row.costMicroUsd),
-          },
-        }),
-      total: row =>
-        add({
-          ...row,
-          used: {
-            runs: wholeNumber(row.runs),
-            tokensIn: wholeNumber(row.tokensIn),
-            tokensOut: wholeNumber(row.tokensOut),
-            estimatedCostMicroUsd: wholeNumber(row.costMicroUsd),
-          },
-        }),
-    }
-  );
+  await readMonth(db, month, {
+    row: row =>
+      add({
+        ...row,
+        used: {
+          runs: 1,
+          tokensIn: wholeNumber(row.tokensIn),
+          tokensOut: wholeNumber(row.tokensOut),
+          estimatedCostMicroUsd: wholeNumber(row.costMicroUsd),
+        },
+      }),
+    total: row =>
+      add({
+        ...row,
+        used: {
+          runs: wholeNumber(row.runs),
+          tokensIn: wholeNumber(row.tokensIn),
+          tokensOut: wholeNumber(row.tokensOut),
+          estimatedCostMicroUsd: wholeNumber(row.costMicroUsd),
+        },
+      }),
+  });
   return {
     total,
     byTask: byTask.list(),
