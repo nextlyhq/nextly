@@ -107,7 +107,7 @@ describe("the element tier a site's text becomes", () => {
     const css = sheetOf(undefined);
     for (const level of [1, 2, 3, 4, 5, 6]) {
       expect(css).toContain(
-        `.nx-pb-page :where(h${level}) { font-size: var(--site-font-size-h${level}); font-weight: 700; line-height: var(--site-line-height-h${level}); margin-block-end: 0; margin-block-start: 0 }`
+        `:where(.nx-pb-page) h${level} { font-size: var(--site-font-size-h${level}); font-weight: 700; line-height: var(--site-line-height-h${level}); margin-block-end: 0; margin-block-start: 0 }`
       );
     }
     expect(css).not.toMatch(/:where\(a\)/);
@@ -126,10 +126,10 @@ describe("the element tier a site's text becomes", () => {
       /^\.nx-pb-page \{ font-size: 18px; line-height: 1\.6 \}$/m
     );
     expect(css).toContain(
-      ".nx-pb-page :where(a) { color: #0000ff; text-decoration: underline }"
+      ":where(.nx-pb-page) a { color: #0000ff; text-decoration: underline }"
     );
     expect(css).toContain(
-      ".nx-pb-page :where(figcaption) { font-size: 0.8rem }"
+      ":where(.nx-pb-page) figcaption { font-size: 0.8rem }"
     );
   });
 
@@ -178,7 +178,7 @@ describe("lists and quotes on every page", () => {
     const css = sheetOf();
     const found = [
       ...css.matchAll(
-        new RegExp(`\\.nx-pb-page :where\\(${tag}\\) \\{([^}]*)\\}`, "g")
+        new RegExp(`:where\\(\\.nx-pb-page\\) ${tag} \\{([^}]*)\\}`, "g")
       ),
     ];
     return found.map(match => match[1] ?? "").join(";");
@@ -309,7 +309,7 @@ describe("the Body and Headings fonts", () => {
     );
     for (const level of [1, 2, 3, 4, 5, 6]) {
       expect(css).toContain(
-        `.nx-pb-page :where(h${level}) { font-family: var(--site-font-heading); font-size: var(--site-font-size-h${level});`
+        `:where(.nx-pb-page) h${level} { font-family: var(--site-font-heading); font-size: var(--site-font-size-h${level});`
       );
     }
     // Nothing on paragraphs: they take the root's font by inheritance, so a
@@ -439,11 +439,11 @@ describe("a row that follows a text style", () => {
     ).css;
     // An H1 following "Display" takes its size, not the row's own 40px.
     expect(css).toMatch(
-      /:where\(h1\) \{[^}]*font-size: var\(--site-font-size-h1\)[^}]*font-weight: 800/
+      /:where\(\.nx-pb-page\) h1 \{[^}]*font-size: var\(--site-font-size-h1\)[^}]*font-weight: 800/
     );
     expect(css).not.toContain("font-size: 40px");
     expect(css).toMatch(
-      /@media[^{]*max-width: 640px[^{]*\{[^@]*:where\(h1\) \{ font-size: 32px \}/
+      /@media[^{]*max-width: 640px[^{]*\{[^@]*:where\(\.nx-pb-page\) h1 \{ font-size: 32px \}/
     );
   });
 

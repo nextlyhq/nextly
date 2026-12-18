@@ -30,7 +30,7 @@ describe("the stamp of a stored sheet, for custom CSS", () => {
     // recompile every stored sheet on sites that draw no custom CSS. Pinned
     // at the current encoding (v16, a container's own gap spacing its blocks
     // in block flow), which moves every stamp on purpose.
-    expect(stamp()).toBe("v16:jgbrjf72ld");
+    expect(stamp()).toBe("v17:jgbrjf72ld");
   });
 
   it("moves when a checker judges the compile", () => {

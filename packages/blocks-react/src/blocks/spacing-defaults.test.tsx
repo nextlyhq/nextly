@@ -166,7 +166,7 @@ describe("a whole page's sheet", () => {
 
   it("gives a heading no outer margin", () => {
     expect(compiled()).toContain(
-      `.${PAGE_ROOT_CLASS} :where(h2) { font-size: var(--site-font-size-h2); font-weight: 700; line-height: var(--site-line-height-h2); margin-block-end: 0; margin-block-start: 0 }`
+      `:where(.${PAGE_ROOT_CLASS}) h2 { font-size: var(--site-font-size-h2); font-weight: 700; line-height: var(--site-line-height-h2); margin-block-end: 0; margin-block-start: 0 }`
     );
   });
 
@@ -239,9 +239,9 @@ describe("a sheet stored by the compiler before this spacing", () => {
     // heading's new flush margins.
     expect(served.css).not.toContain("margin-block-start: 1.5em");
     expect(served.css).toContain(
-      `.${PAGE_ROOT_CLASS} :where(h2) { font-size: var(--site-font-size-h2); font-weight: 700; line-height: var(--site-line-height-h2); margin-block-end: 0; margin-block-start: 0 }`
+      `:where(.${PAGE_ROOT_CLASS}) h2 { font-size: var(--site-font-size-h2); font-weight: 700; line-height: var(--site-line-height-h2); margin-block-end: 0; margin-block-start: 0 }`
     );
-    expect(served.sharedInputsId?.startsWith("v16:")).toBe(true);
+    expect(served.sharedInputsId?.startsWith("v17:")).toBe(true);
     expect(Object.keys(served.classes)).toContain("t");
   });
 
@@ -289,7 +289,7 @@ describe("a sheet stored by the compiler before this spacing", () => {
         false,
         { fetchPolicyId: POLICY, mayFetchUrl }
       );
-      expect(served.sharedInputsId?.startsWith("v16:")).toBe(true);
+      expect(served.sharedInputsId?.startsWith("v17:")).toBe(true);
       expect(served.css).not.toContain("cdn.other.test");
     });
 
@@ -315,7 +315,7 @@ describe("a sheet stored by the compiler before this spacing", () => {
       resolver
     );
     expect(served.css).not.toContain("margin-block-start: 1.5em");
-    expect(served.sharedInputsId?.startsWith("v16:")).toBe(true);
+    expect(served.sharedInputsId?.startsWith("v17:")).toBe(true);
   });
 });
 
@@ -469,7 +469,7 @@ describe("a site whose stored style still names a spacing model", () => {
     async element => {
       expect(await served(LEFTOVER)).toMatch(
         new RegExp(
-          `:where\\(${element}\\) \\{[^}]*margin-block-end: 0; margin-block-start: 0 \\}`
+          `:where\\(\\.nx-pb-page\\) ${element} \\{[^}]*margin-block-end: 0; margin-block-start: 0 \\}`
         )
       );
     }
@@ -632,7 +632,7 @@ describe("a sheet stored for a classic site before one spacing model", () => {
     expect(served.sharedInputsId).not.toBe(STORED_UNDER_CLASSIC.sharedInputsId);
     expect(served.css).not.toContain("margin-block-start: 1.5em");
     expect(served.css).toContain(
-      `:where(h2) { font-size: var(--site-font-size-h2); font-weight: 700; line-height: var(--site-line-height-h2); margin-block-end: 0; margin-block-start: 0 }`
+      `:where(.nx-pb-page) h2 { font-size: var(--site-font-size-h2); font-weight: 700; line-height: var(--site-line-height-h2); margin-block-end: 0; margin-block-start: 0 }`
     );
     expect(served.css).toContain(
       `:where(.nx-bt-core--section.${CHILD_GAP_CLASS} > * + *) { margin-block-start: var(--site-space-stack) }`
@@ -651,7 +651,7 @@ describe("a sheet stored for a classic site before one spacing model", () => {
     );
     expect(served.css).not.toContain("margin-block-start: 1.5em");
     expect(served.css).toContain(
-      `:where(h2) { font-size: var(--site-font-size-h2); font-weight: 700; line-height: var(--site-line-height-h2); margin-block-end: 0; margin-block-start: 0 }`
+      `:where(.nx-pb-page) h2 { font-size: var(--site-font-size-h2); font-weight: 700; line-height: var(--site-line-height-h2); margin-block-end: 0; margin-block-start: 0 }`
     );
     expect(Object.keys(served.classes)).toContain("title");
   });

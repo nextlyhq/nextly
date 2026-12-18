@@ -81,6 +81,25 @@ interface EnvelopeContext {
    * same elements are styled either way.
    */
   weightlessAnchor?: string;
+  /**
+   * Set for the typographic baseline keyed by element, beside
+   * {@link weightlessAnchor}: the anchor goes inside `:where()` too, and the
+   * element stays outside it, so a rule weighs `0-0-1`, what a browser's own
+   * `h1` weighs, with any state or descendant still weighing nothing.
+   *
+   * A block's own class is `0-1-0`, as is a block that ships its own
+   * stylesheet (`.quote { border: 0 }`). React hoists that sheet into the
+   * head, before the page's sheet in the body, so at the anchored `0-1-0`
+   * the baseline won on order and restyled quotes and headings the block
+   * drew its own way. At `0-0-1` every class beats it wherever it is
+   * written: a block's, a text style's, a site's. A bare host reset
+   * (`blockquote { margin: 0 }`) still loses: it ties, and it is written in
+   * the head, before the page's sheet.
+   *
+   * Not a cascade layer: every unlayered rule beats every layered one, so a
+   * host's `a { color: inherit }` would then beat the site's Links row.
+   */
+  elementWeight?: boolean;
   /** Emit the forceable form of each interaction state. See the context field. */
   previewStates?: boolean;
   /**
@@ -118,11 +137,18 @@ export function envelopeRules(
     origin,
     trace,
     mayFetchUrl,
-    weightlessAnchor,
+    weightlessAnchor: anchoredAt,
+    elementWeight,
     previewStates,
     routing,
     linksNarrowing,
   } = about;
+  // The baseline's anchor weighs nothing either: wrapped, it leaves the
+  // element outside as the rule's only weight.
+  const weightlessAnchor =
+    anchoredAt !== undefined && elementWeight === true
+      ? `:where(${anchoredAt})`
+      : anchoredAt;
   // Chosen ONCE per envelope rather than per rule: it is a property of the
   // compile, and re-deciding it inside the loop invites the two forms to
   // disagree between a node's base rule and its hover one.
@@ -229,7 +255,13 @@ export function envelopeRules(
                 : `${weightlessAnchor} :where(${rule.selector})`
               : weightlessAnchor === undefined
                 ? `${selector}${stateSelectors[state]}${rule.descendant}`
-                : `${weightlessAnchor} :where(${selector}${stateSelectors[state]}${rule.descendant})`,
+                : elementWeight === true
+                  ? `${weightlessAnchor} ${selector}${stateSelectors[state]}${
+                      rule.descendant === ""
+                        ? ""
+                        : ` :where(${rule.descendant.trim()})`
+                    }`
+                  : `${weightlessAnchor} :where(${selector}${stateSelectors[state]}${rule.descendant})`,
           declarations: withContainInset(
             rule.declarations,
             rule.descendant === ""

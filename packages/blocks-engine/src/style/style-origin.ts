@@ -106,9 +106,10 @@ function weightOf(entry: StyleTraceEntry): readonly [number, number, number] {
     // adds nothing, which is the whole point of the wrapper.
     // The page root's own text (Site text's Body) lands on the root, so a
     // block reads it by inheritance, on the single root class: below the
-    // page's values, which are written on the doubled one.
+    // page's values, which are written on the doubled one. Every other
+    // element's rule wraps the root too and weighs the bare element alone.
     case "element":
-      return origin.tag === SITE_TEXT_ROOT ? [INHERITED, 1, 0] : [DIRECT, 1, 0];
+      return origin.tag === SITE_TEXT_ROOT ? [INHERITED, 1, 0] : [DIRECT, 0, 1];
     case "blockType":
       return [DIRECT, 1, 0];
     case "page":
