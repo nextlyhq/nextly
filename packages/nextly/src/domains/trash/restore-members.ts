@@ -536,7 +536,8 @@ export async function putBackMembers(
       tx,
       step.stored,
       step.jsonColumns,
-      context.targetTables
+      context.targetTables,
+      context.fold
     );
   }
   return { cleared, leftOut };

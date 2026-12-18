@@ -23,6 +23,7 @@ process.env.NEXTLY_SECRET =
 import { randomUUID } from "node:crypto";
 
 import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
+import { sql } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -55,6 +56,10 @@ import {
   type TestNextly,
 } from "../../../plugins/test-nextly";
 import { DynamicCollectionRegistryService } from "../../dynamic-collections/services/dynamic-collection-registry-service";
+import {
+  junctionLinkColumnsOf,
+  junctionTableNameFor,
+} from "../../schema/services/field-column-descriptor";
 import {
   createReviewState,
   readReviewState,
@@ -642,6 +647,68 @@ describe.each(getConfiguredTestDialects())(
       }
     );
 
+    it.runIf(dialect === "mysql")(
+      "puts back a surviving entry's link kept under another spelling of its own id",
+      async () => {
+        const t = await boot(dialect);
+        const { author, book } = await authorWithBook(t);
+        const note = await make(t, NOTES, { body: "Links", books: [book] });
+        // The junction keeps another spelling of the note's own id, as a
+        // write naming it so leaves it: MySQL takes it for the same row.
+        const junction = junctionTableNameFor(`dc_${NOTES}`, {
+          name: "books",
+          options: { target: BOOKS },
+        });
+        const { sourceColumn } = junctionLinkColumnsOf(`dc_${NOTES}`, BOOKS);
+        // Written as the restore writes a junction: the table is the
+        // relation's, not one the adapter's registry holds.
+        await t.adapter.transaction(tx =>
+          tx.runStatement(
+            sql`UPDATE ${sql.identifier(junction)} SET ${sql.identifier(sourceColumn)} = ${note.toUpperCase()} WHERE ${sql.identifier(sourceColumn)} = ${note}`
+          )
+        );
+        await t.nextly.delete({ collection: AUTHORS, id: author });
+
+        const restored = (await t.nextly.trash.restore({ id: author })).item;
+        expect(restored).not.toHaveProperty("notPutBack");
+        // The junction holds the note's link to the book again.
+        const { targetColumn } = junctionLinkColumnsOf(`dc_${NOTES}`, BOOKS);
+        const [linked] = await t.adapter.transaction(tx =>
+          tx.queryStatement<{ n: unknown }>(
+            sql`SELECT COUNT(*) AS n FROM ${sql.identifier(junction)} WHERE ${sql.identifier(targetColumn)} = ${book}`
+          )
+        );
+        expect(Number(linked?.n)).toBe(1);
+      }
+    );
+
+    it.runIf(dialect === "mysql")(
+      "counts no JSON reference of an entry it took as gone where it spells a target otherwise",
+      async () => {
+        const t = await boot(dialect);
+        const { author, book } = await authorWithBook(t);
+        const chapter = await make(t, CHAPTERS, {
+          heading: "One",
+          ofBook: book,
+        });
+        const other = await make(t, BOOKS, { title: "Other" });
+        const elsewhere = await make(t, CHAPTERS, {
+          heading: "Elsewhere",
+          ofBook: other,
+        });
+        await make(t, REVIEWS, {
+          body: "Fine",
+          of: author,
+          aboutChapter: chapter,
+          mentions: [elsewhere.toUpperCase()],
+        });
+        await t.nextly.delete({ collection: AUTHORS, id: author });
+
+        const restored = (await t.nextly.trash.restore({ id: author })).item;
+        expect(restored).not.toHaveProperty("notPutBack");
+      }
+    );
+
     it("is refused, deleting nothing, where entries it would take each require another of them", async () => {
       const t = await boot(dialect);
       const { owner, pet } = await ownerWithFavouritePet(t);
@@ -1092,6 +1159,46 @@ describe.each(getConfiguredTestDialects())(
         }
       );
       expect(points.map(point => point.draftKey ?? null)).toEqual([null, null]);
+    });
+
+    it("sweeps the unpublished versions of an entry it takes, and puts them back with it", async () => {
+      const t = await boot(dialect);
+      const { author, book } = await authorWithBook(t);
+      const writer = await superAdminUser(t, "trashgrp-book-writer");
+      await t.adapter.insert(VERSIONS_TABLE, {
+        id: randomUUID(),
+        scopeKind: "collection",
+        scopeSlug: BOOKS,
+        entryId: book,
+        versionNo: null,
+        status: "draft",
+        isAutosave: true,
+        snapshot: JSON.stringify({ title: "Unsaved" }),
+        label: null,
+        locale: "en",
+        sourceVersionNo: null,
+        createdBy: writer,
+        createdAt: new Date("2026-01-01T00:00:00Z"),
+        updatedAt: new Date("2026-01-01T00:00:00Z"),
+      });
+      const points = async () =>
+        (
+          await t.adapter.select(VERSIONS_TABLE, {
+            where: {
+              and: [
+                { column: "entryId", op: "=", value: book },
+                { column: "isAutosave", op: "=", value: true },
+              ],
+            },
+          })
+        ).length;
+      expect(await points()).toBe(1);
+
+      await t.nextly.delete({ collection: AUTHORS, id: author });
+      expect(await points()).toBe(0);
+
+      await t.nextly.trash.restore({ id: author });
+      expect(await points()).toBe(1);
     });
 
     it("restores an entry of a collection renamed since the delete", async () => {

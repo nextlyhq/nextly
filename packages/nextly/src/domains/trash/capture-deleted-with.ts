@@ -32,6 +32,7 @@ import { REVIEW_STATES_TABLE } from "../../schemas/review-states";
 import { STORAGE_FORMAT } from "../../schemas/storage-format";
 import type { DeletedWithMember } from "../../schemas/trash";
 import { VERSION_VIEWS_TABLE } from "../../schemas/version-views";
+import { VERSIONS_TABLE } from "../../schemas/versions/types";
 import { cascadingKeys } from "../collections/services/entry-still-referenced";
 import { mergeIntents } from "../data/held-effects/held-writes";
 import { COMPANION_LOCALE_COLUMN } from "../i18n/companion-columns";
@@ -181,6 +182,9 @@ async function captureMember(
       table,
       `${table}${STORAGE_FORMAT.companionSuffix}`,
     ]),
+    // Its unpublished versions (working drafts and recovery points), which
+    // the capture reads and the delete removes as it does the entry's.
+    VERSIONS_TABLE,
     VERSION_PINS_TABLE,
     VERSION_VIEWS_TABLE,
     DASHBOARD_PINS_TABLE,

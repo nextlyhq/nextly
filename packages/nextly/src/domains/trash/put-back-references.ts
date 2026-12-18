@@ -164,8 +164,14 @@ async function putBackOneIncoming(
     entryId,
     removed
   );
+  // Each source as the database compares ids: on MySQL a kept link may
+  // spell a source otherwise than its row does.
+  let missing = 0;
   for (const sourceId of incoming.sourceIds) {
-    if (!unchanged.has(sourceId)) continue;
+    if (!unchanged.has(removed.fold(sourceId))) {
+      missing += 1;
+      continue;
+    }
     await insertLink(tx, db, {
       table: incoming.table,
       sourceColumn: incoming.sourceColumn,
@@ -174,7 +180,7 @@ async function putBackOneIncoming(
       targetId: entryId,
     });
   }
-  return incoming.sourceIds.length - unchanged.size;
+  return missing;
 }
 
 /** The ids the same delete removed, keyed by `fold`, and how the database compares ids. */
@@ -201,8 +207,13 @@ async function linksUnchangedSince(
   { removedWith, fold }: RemovedWith
 ): Promise<Set<string>> {
   const kept = incoming.othersBySource;
-  if (kept === undefined) return new Set(present);
+  // Answered by `fold`'s key, as the database compares ids.
+  if (kept === undefined) return new Set([...present].map(fold));
   const now = await otherLinksOf(tx, incoming, [...present], entryId);
+  const keptBy = new Map(
+    Object.entries(kept).map(([id, others]) => [fold(id), others])
+  );
+  const nowBy = new Map([...now].map(([id, others]) => [fold(id), others]));
   // Compared as the database compares ids: on MySQL a junction may hold
   // another spelling of an id the same delete removed.
   const outside = (ids: readonly string[]) =>
@@ -213,9 +224,11 @@ async function linksUnchangedSince(
   const same = (a: readonly string[], b: readonly string[]) =>
     a.length === b.length && a.every((id, at) => id === b[at]);
   return new Set(
-    [...present].filter(id =>
-      same(outside(now.get(id) ?? []), outside(kept[id] ?? []))
-    )
+    [...present]
+      .map(fold)
+      .filter(id =>
+        same(outside(nowBy.get(id) ?? []), outside(keptBy.get(id) ?? []))
+      )
   );
 }
 

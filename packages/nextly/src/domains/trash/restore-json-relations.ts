@@ -25,6 +25,7 @@ import {
 import type { CapturedField } from "./capture-entry";
 import { keptColumn } from "./kept-values";
 import { idsPresent } from "./put-back-references";
+import type { IdFold } from "./restore-relations";
 
 /** For each table a restore writes, its JSON relation columns and their targets. */
 export type JsonRelationColumns = Map<string, Map<string, string[]>>;
@@ -174,7 +175,8 @@ export async function danglingJsonReferences(
   tx: TransactionContext,
   stored: Pick<TrashedEntry, "tables">,
   columns: JsonRelationColumns,
-  targetTables: ReadonlyMap<string, string | undefined>
+  targetTables: ReadonlyMap<string, string | undefined>,
+  fold: IdFold
 ): Promise<number> {
   const held: HeldReference[] = [];
   for (const kept of stored.tables) {
@@ -198,8 +200,15 @@ export async function danglingJsonReferences(
     const table = targetTables.get(slug);
     present.set(
       slug,
-      table === undefined ? new Set() : await idsPresent(tx, table, [...ids])
+      // As the database compares ids: on MySQL a list may hold another
+      // spelling of an id the database answers.
+      new Set(
+        table === undefined
+          ? []
+          : [...(await idsPresent(tx, table, [...ids]))].map(fold)
+      )
     );
   }
-  return held.filter(({ slug, id }) => !present.get(slug)?.has(id)).length;
+  return held.filter(({ slug, id }) => !present.get(slug)?.has(fold(id)))
+    .length;
 }

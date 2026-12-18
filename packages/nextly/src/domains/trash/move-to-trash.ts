@@ -25,6 +25,7 @@ import {
   sweepDeletedDocument,
   type DashboardTables,
 } from "../versions/entity-teardown";
+import { VersionsRepository } from "../versions/versions-repository";
 import { sanitizedChange } from "../webhooks/envelope";
 import {
   sensitiveFieldPaths,
@@ -116,7 +117,9 @@ export interface TakenEntry {
 /**
  * Sweeps each entry a delete took with it as the delete sweeps the entry: its
  * field-group rows (nothing deletes them through a key, and a unique value in
- * one would stay taken), its version pins and markers, readers' dashboard pins
+ * one would stay taken), its unpublished versions (working drafts and
+ * recovery points, which no prune of durable versions reaches), its version
+ * pins and markers, readers' dashboard pins
  * of it, its record of the media it used (`sweepDeletedDocument`), and its
  * review state, so no list, count, stage or unique value holds an entry that
  * is gone. Each is kept in the record and put back by a restore. Called once
@@ -142,6 +145,10 @@ export async function sweepTaken(
       scopeSlug: each.collection,
       entryId: each.entryId,
     };
+    // Its unpublished versions, as the delete removes the entry's own.
+    const versions = new VersionsRepository(tx);
+    await versions.deleteAllWorkingDrafts(ref);
+    await versions.deleteAutosaves(ref);
     await sweepDeletedDocument(tx, ref, tables);
     await removeDeletedDocumentReviewStates(tx, ref);
   }
