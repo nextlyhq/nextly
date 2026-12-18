@@ -31,6 +31,7 @@
       "call": true
     },
     "admin": {
+      "icon": "Bot",
       "tint": "teal"
     }
   },

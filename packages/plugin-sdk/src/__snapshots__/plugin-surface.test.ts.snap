@@ -624,6 +624,7 @@ exports[`plugin-sdk public export surface > \`./testing/admin\` surface is uncha
 [
   "RenderWidgetCardOptions (type)",
   "WidgetCardState (type)",
+  "iconsTheAdminCannotDraw (value)",
   "renderWidgetCard (value)",
 ]
 `;

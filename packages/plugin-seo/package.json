@@ -26,7 +26,8 @@
   },
   "files": [
     "dist",
-    "README.md"
+    "README.md",
+    "project-files"
   ],
   "nextly": {
     "format": 1,
@@ -85,6 +86,30 @@
         ]
       }
     ],
+    "files": [
+      {
+        "from": "project-files/proxy.ts",
+        "to": "src/proxy.ts"
+      },
+      {
+        "edit": "wrap",
+        "to": "next.config.ts",
+        "wrapper": {
+          "import": "nextly/next",
+          "export": "withNextly"
+        }
+      }
+    ],
+    "conflictingFiles": [
+      {
+        "path": "src/middleware.ts",
+        "reason": "Next.js refuses to build with both a middleware file and the proxy.ts the SEO plugin adds; move what it does into src/proxy.ts, as composeProxy shows"
+      },
+      {
+        "path": "middleware.ts",
+        "reason": "Next.js refuses to build with both a middleware file and the proxy.ts the SEO plugin adds; move what it does into src/proxy.ts, as composeProxy shows"
+      }
+    ],
     "steps": {
       "install": true,
       "uninstall": true
@@ -131,7 +156,7 @@
       "main": "overview",
       "settings": "settings",
       "setup": "overview",
-      "icon": "Search",
+      "icon": "Globe",
       "tint": "blue"
     }
   },

@@ -16,6 +16,7 @@ import { isRemovedFromCode } from "@admin/components/features/entries/removed-fr
 import { buildRoute, ROUTES } from "@admin/constants/routes";
 import { singleOnPath } from "@admin/lib/content-address";
 import { collectionSidebarGroup } from "@admin/lib/content-groups";
+import { toAdminPath } from "@admin/lib/navigation";
 import {
   filterCollectionItems,
   filterSingleItems,
@@ -481,11 +482,12 @@ export function contentLanding({
     };
   }
   if (!pluginItemsKnown) return { kind: "unknown", on: "plugin-items" };
-  // A plugin's link to the Single being left is that Single again.
+  // A plugin's link to the Single being left is that Single again, written
+  // with the admin prefix or without it: read as the forward will open it.
   const pluginItem = pluginItemHrefs.find(
     href =>
       leaving === null ||
-      singleOnPath(href.split(/[?#]/, 1)[0] ?? "") !== leaving
+      singleOnPath(toAdminPath(href.split(/[?#]/, 1)[0] ?? "")) !== leaving
   );
   if (pluginItem !== undefined) return { kind: "open", href: pluginItem };
   // The Single being left was all there was: the way out is the dashboard.
