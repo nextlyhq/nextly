@@ -968,7 +968,8 @@ export interface RegisterHost {
 /** What `register()` does: record the host's settings, then begin the start. */
 function beginStart(config: SanitizedNextlyConfig, host: RegisterHost): void {
   // Kept for the cached reads: under Cache Components they go through the
-  // app's `"use cache"` function, and one that was never registered is said.
+  // app's `"use cache"` function, one that was never registered is said, and
+  // their lifetime takes no release bound (`release-cache-window`).
   // Nextly cannot read this itself: Next.js inlines the setting only into
   // code it bundles, and Nextly is a server-external package.
   // `__NEXT_CACHE_COMPONENTS` is an undocumented Next.js internal;

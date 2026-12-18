@@ -2804,6 +2804,11 @@ jobs:
   # the seeded build and requests each kind of content route, failing on a 5xx
   # or on Next.js reporting uncached data or the clock read too early.
   #
+  # The playground maps `nextly` to its source, so Next.js bundles it there. A
+  # user's app installs it as a server-external package, which Next.js never
+  # compiles, so the last steps build and serve a small app that installs the
+  # packed `nextly` instead (`scripts/installed-cache-components-app.mjs`).
+  #
   # Advisory, and reported on main by `main-red`, as `dev-reload` is.
   cache-components:
     name: Playground builds and serves under Cache Components
@@ -2855,7 +2860,7 @@ jobs:
         env:
           SCOPE_TITLE: Cache Components scope
           # An inclusion list: what renders the playground's content routes.
-          INERT_PATHS: '^(?!(packages/nextly/src/runtime/.*|packages/nextly/src/domains/(collections/services/collection-query-service|singles/services/single-query-service)\.ts|packages/nextly/src/domains/releases/.*|packages/blocks-react/src/.*|apps/playground/.*|pnpm-lock\.yaml|\.github/workflows/ci\.yml)$)'
+          INERT_PATHS: '^(?!(packages/nextly/src/runtime/.*|packages/nextly/src/cache-components\.ts|packages/nextly/src/domains/(collections/services/collection-query-service|singles/services/single-query-service)\.ts|packages/nextly/src/domains/releases/.*|packages/blocks-react/src/.*|apps/playground/.*|scripts/installed-cache-components-app\.mjs|pnpm-lock\.yaml|\.github/workflows/ci\.yml)$)'
         run: node scripts/change-scope.mjs
 
       - name: Setup pnpm
@@ -2963,6 +2968,31 @@ jobs:
             cat "$LOG"
             exit 1
           fi
+
+      # Packed rather than linked, so the app installs what npm would publish,
+      # and Next.js loads `nextly` from node_modules as an external.
+      - name: Pack nextly for an app that installs it
+        if: steps.decide.outputs.inert != 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/nextly-pack"
+          for dir in $(node scripts/installed-cache-components-app.mjs --packages); do
+            (cd "$dir" && pnpm pack --pack-destination "$RUNNER_TEMP/nextly-pack")
+          done
+          node scripts/installed-cache-components-app.mjs "$RUNNER_TEMP/installed-app" "$RUNNER_TEMP/nextly-pack"
+          cd "$RUNNER_TEMP/installed-app"
+          pnpm install --no-frozen-lockfile
+
+      # `next build` prerenders `/`, which asks Nextly for its lifetime: a
+      # Nextly that read the clock there fails the build.
+      - name: Build the app that installs nextly
+        if: steps.decide.outputs.inert != 'true'
+        run: |
+          cd "$RUNNER_TEMP/installed-app"
+          ./node_modules/.bin/next build
+
+      - name: Serve the app that installs nextly
+        if: steps.decide.outputs.inert != 'true'
+        run: node scripts/installed-cache-components-app.mjs --verify "$RUNNER_TEMP/installed-app"
 
   # Cross-platform smoke test for the scaffolder. Catches Windows path
   # separator bugs and macOS-specific issues that only surface in fresh
