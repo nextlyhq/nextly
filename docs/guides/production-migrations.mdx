@@ -1057,12 +1057,25 @@ cannot be compiled. Under `--json` the differences are under `schema.differences
 each with its `kind` (`+`, `-` or `?`), `table` and `detail`, beside `schema.tables`, the number of
 declared tables compared.
 
+The per-document columns `nextly migrate` adds to every collection and Single table itself
+(`_revision` and the `_changed_*` columns) are compared too: each one a content table lacks is
+listed, and so is one on a plugin's or the app's own table that its declaration doesn't name.
+
+A collection a removed plugin contributed is still compared: the migrations keep its table, so a
+missing one is listed.
+
+A unique index someone added by hand under a name Nextly doesn't use (not `idx_` or `uq_`) is
+listed, since it refuses rows the declaration accepts, unless it enforces a declared unique index:
+the same columns in the same order, unique, and with the same condition where the index has one.
+Such an index meets the declaration, as an earlier release's inline `UNIQUE` does.
+
 Some things are not compared, on purpose:
 
-- a table the project does not declare, such as one a removed plugin left behind;
+- a table nothing in the project declares or the migrations keep, such as a removed plugin's own
+  `schema.tables`;
 - a translations (`_locales`) table, which no snapshot records;
-- an index someone added by hand under a name Nextly doesn't use (not `idx_` or `uq_`), unless
-  it's unique: a unique one is listed, since it refuses rows the declaration accepts;
+- an index someone added by hand that isn't unique, under a name Nextly doesn't use: it changes no
+  answer the table gives;
 - what Nextly keeps on purpose: the columns, indexes and keys a plugin taken out of the
   configuration added to another table, and the retired media `sizes` column until
   `nextly media remove-sizes --apply --drop` drops it.
