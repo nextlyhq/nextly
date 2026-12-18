@@ -19,6 +19,7 @@ import { InvalidArgumentError, type Command } from "commander";
 
 import { mayRefuseForProductionStamp } from "../../domains/agent-access/policy/policy";
 import type { OperationDefinition } from "../../operations/definition";
+import { mayWrite } from "../../operations/start-up-checks";
 import { withDryRun } from "../dry-run";
 
 import { addInputFlags } from "./input-flags";
@@ -55,14 +56,19 @@ export const FLAG_HELP = Object.freeze({
 
 /**
  * Whether a run of `operation` can be held for a person's approval, which the command line then
- * waits on: one that writes, on a live site's door. Its level, or the level its input raises it
- * to, is what the site's approval policy weighs.
+ * waits on: one that may write (`mayWrite`: a level above `read`, a rule that raises it, or a long
+ * run), on a live site's door. The level its input reaches is what the site's approval policy
+ * weighs, so a read a rule can raise is held too.
  */
 function canBeHeld(operation: FlaggedOperation): boolean {
   return (
     (operation.doors ?? []).includes("site") &&
     operation.level !== undefined &&
-    operation.level !== "read"
+    mayWrite({
+      level: operation.level,
+      raise: operation.raise,
+      long: operation.long,
+    })
   );
 }
 

@@ -117,6 +117,9 @@ export function decidedExitCode(state: ApprovalState): 0 | 1 | 2 {
   return 2;
 }
 
+/** The code of a run that stopped at a changed target, its earlier writes kept. */
+const STOPPED_AT_CHANGED_TARGET = "OPERATION_STOPPED_AT_CHANGED_TARGET";
+
 /** How each operation of a request's run ended, one line each. */
 function itemLines(approval: SiteApproval): string[] {
   return (approval.result ?? []).map(
@@ -130,7 +133,12 @@ function itemLines(approval: SiteApproval): string[] {
  * where it stopped before its first operation; where it stopped part-way, what ran before stays.
  */
 function outOfDateLines(approval: SiteApproval): string[] {
-  const ran = (approval.result ?? []).some(item => item.status === "done");
+  // Changes stay where an operation ran, or wrote before it stopped at a changed target (which
+  // ends it refused with that code, its earlier writes kept).
+  const ran = (approval.result ?? []).some(
+    item =>
+      item.status === "done" || item.error?.code === STOPPED_AT_CHANGED_TARGET
+  );
   if (!ran) {
     return [
       "Approved, but what it would change changed since it was asked, so nothing ran. Run the command again to ask again.",

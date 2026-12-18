@@ -396,6 +396,31 @@ describe("following a held run in a terminal", () => {
     ]);
   });
 
+  it("says what it wrote stays when its one operation stopped part-way at a changed target", async () => {
+    const { run, lines } = follow([
+      view("out of date", {
+        errorCode: "OPERATION_STOPPED_AT_CHANGED_TARGET",
+        result: [
+          {
+            operation: "posts.publish",
+            status: "refused",
+            exitCode: 2,
+            error: {
+              code: "OPERATION_STOPPED_AT_CHANGED_TARGET",
+              message: "The post changed after 2 of 3 were saved.",
+            },
+          },
+        ],
+      }),
+    ]);
+
+    expect(await run).toMatchObject({ exitCode: 2, state: "out of date" });
+    expect(lines.slice(-2)).toEqual([
+      "Approved, but it stopped where what it would change had changed since it was asked. What ran before that stays:",
+      "  posts.publish: refused: The post changed after 2 of 3 were saved.",
+    ]);
+  });
+
   it("says nothing ran when a run was out of date before its first operation", async () => {
     const { run, lines } = follow([view("out of date")]);
 

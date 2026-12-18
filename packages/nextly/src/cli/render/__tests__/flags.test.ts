@@ -170,9 +170,22 @@ describe("a built command's flags", () => {
       level: "change",
       doors: ["local", "site"],
     });
-    const { program } = built([SITE_PURGE, SITE_CHANGE, SITE_READ, PURGE]);
+    // A read a rule can raise: the level its input reaches is what the site weighs.
+    const SITE_RAISED = op(["widgets", "export"], {
+      level: "read",
+      doors: ["site"],
+      raise: [{ when: "always", level: "critical", applies: () => true }],
+    });
+    const { program } = built([
+      SITE_PURGE,
+      SITE_CHANGE,
+      SITE_RAISED,
+      SITE_READ,
+      PURGE,
+    ]);
     expect(flagsOf(at(program, ["widgets", "erase"]))).toContain("--no-wait");
     expect(flagsOf(at(program, ["widgets", "tidy"]))).toContain("--no-wait");
+    expect(flagsOf(at(program, ["widgets", "export"]))).toContain("--no-wait");
     // A read is never held, and a run only on this machine never reaches the approval page.
     expect(flagsOf(at(program, ["widgets", "peek"]))).not.toContain(
       "--no-wait"
