@@ -26,7 +26,8 @@
   },
   "files": [
     "dist",
-    "README.md"
+    "README.md",
+    "project-files"
   ],
   "nextly": {
     "format": 1,
@@ -83,6 +84,20 @@
           "collection",
           "single"
         ]
+      }
+    ],
+    "files": [
+      {
+        "from": "project-files/proxy.ts",
+        "to": "src/proxy.ts"
+      },
+      {
+        "edit": "wrap",
+        "to": "next.config.ts",
+        "wrapper": {
+          "import": "nextly/next",
+          "export": "withNextly"
+        }
       }
     ],
     "steps": {

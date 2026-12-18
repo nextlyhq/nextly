@@ -5,7 +5,7 @@
  * (`--yes`) the person gave by ticking the feature, or every add is refused
  * and the new project is left half made.
  */
-import { mkdtemp, rm } from "node:fs/promises";
+import { access, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -36,8 +36,11 @@ describe("adding the features ticked at install", () => {
       ["page-builder", "seo"],
       "npm",
       entry => added.push(entry),
-      async (file, args) => {
-        calls.push({ file, args });
+      {
+        newProject: true,
+        run: async (file, args) => {
+          calls.push({ file, args });
+        },
       }
     );
 
@@ -53,6 +56,66 @@ describe("adding the features ticked at install", () => {
       ["npx", "nextly", "plugins", "add", "@nextlyhq/plugin-seo", "--yes"],
     ]);
     expect(added.map(entry => entry.feature)).toEqual(["page-builder", "seo"]);
+  });
+
+  describe("the Blank start's welcome page, which serves / as the Page Builder's pages route does", () => {
+    const welcome = () =>
+      path.join(cwd, "src", "app", "(frontend)", "page.tsx");
+    const there = async () =>
+      access(welcome()).then(
+        () => true,
+        () => false
+      );
+
+    beforeEach(async () => {
+      await mkdir(path.dirname(welcome()), { recursive: true });
+      await writeFile(welcome(), "export default function Page() {}\n");
+    });
+
+    /** The adds, each succeeding unless it adds `failing`. */
+    const run =
+      (failing?: string) =>
+      async (_file: string, args: readonly string[]): Promise<void> => {
+        if (failing !== undefined && args.includes(failing)) {
+          throw new Error("the add failed");
+        }
+      };
+
+    it("is removed from a new project once the Page Builder is added, so the build has one route for /", async () => {
+      // The control: it is there until the add.
+      expect(await there()).toBe(true);
+      await addFeatures(cwd, ["page-builder"], "npm", () => {}, {
+        newProject: true,
+        run: run(),
+      });
+      expect(await there()).toBe(false);
+    });
+
+    it("stays where another feature is added", async () => {
+      await addFeatures(cwd, ["seo", "forms"], "npm", () => {}, {
+        newProject: true,
+        run: run(),
+      });
+      expect(await there()).toBe(true);
+    });
+
+    it("stays when the Page Builder's add fails, so the project keeps a page at /", async () => {
+      await expect(
+        addFeatures(cwd, ["page-builder"], "npm", () => {}, {
+          newProject: true,
+          run: run("@nextlyhq/plugin-page-builder"),
+        })
+      ).rejects.toThrow("Adding Page Builder failed");
+      expect(await there()).toBe(true);
+    });
+
+    it("stays in an app that was there already, whose page it is", async () => {
+      await addFeatures(cwd, ["page-builder"], "npm", () => {}, {
+        newProject: false,
+        run: run(),
+      });
+      expect(await there()).toBe(true);
+    });
   });
 
   it("shows the command to re-run by hand without the approval, so the plan is read first", () => {

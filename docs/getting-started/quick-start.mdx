@@ -34,7 +34,7 @@ bun create nextly-app@alpha my-app -y && cd my-app && bun run dev
 
 ## Create the project
 
-The CLI writes the project from the Blank template and installs its packages. Then it adds Page Builder, SEO and Forms, each through the project's own `nextly plugins add`, so each is added the way you would add it later: the plugin's package and its line in `nextly.config.ts` (`plugins: [pageBuilder(), seoPlugin(), formBuilderPlugin]`). The new database is not migrated yet, so the installer makes no tables: the plugins' tables come later, with the rest of the schema. It writes the types and the first migration and, when the folder is not already inside a git repository, makes a git repository with a first commit.
+The CLI writes the project from the Blank template and installs its packages. Then it adds Page Builder, SEO and Forms, each through the project's own `nextly plugins add`, so each is added the way you would add it later: the plugin's package, its line in `nextly.config.ts` (`plugins: [pageBuilder(), seoPlugin(), formBuilderPlugin]`) and the files it adds to the project. Page Builder adds the route that serves your pages, `src/app/(frontend)/[[...slug]]/page.tsx`, with `@nextlyhq/blocks-react` beside it, and takes `/` from the Blank template's welcome page. SEO adds `src/proxy.ts`, which serves redirects, and wraps `next.config.ts` in `withNextly()`, which sends `/robots.txt`, `/sitemap.xml` and `/llms.txt` to the plugin. The new database is not migrated yet, so the installer makes no tables: the plugins' tables come later, with the rest of the schema. It writes the types and the first migration and, when the folder is not already inside a git repository, makes a git repository with a first commit.
 
 It also writes the skills for coding agents in `.agents/skills/` and `.claude/skills/`, and a `.env`, which it adds to `.gitignore`. Every new Nextly project also ships with an AGENTS.md and CLAUDE.md written for coding agents.
 
@@ -68,7 +68,7 @@ While anonymous usage data is on, a last line says how to turn it off for the pr
 
 <YouShouldSee>
 
-Next.js reports `Local: http://localhost:3000`. [http://localhost:3000](http://localhost:3000) shows "Welcome to your new Nextly project.", the Blank template's front page. A plugin cannot add routes to your app, so pages you design with the page builder are served once you add its route: see [Render the pages](/docs/page-builder#render-the-pages).
+Next.js reports `Local: http://localhost:3000`. [http://localhost:3000](http://localhost:3000) shows "Welcome to your new site", what the page builder's route shows at `/` until you set a page as the homepage (see [Homepage](/docs/page-builder/home-page)). Each page you publish is served at its own address, and [http://localhost:3000/sitemap.xml](http://localhost:3000/sitemap.xml) lists them. A Blank start without the page builder shows "Welcome to your new Nextly project." instead.
 
 </YouShouldSee>
 

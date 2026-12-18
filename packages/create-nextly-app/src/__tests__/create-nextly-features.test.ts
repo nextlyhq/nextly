@@ -3,7 +3,7 @@
  * plugin is added by the project's own `nextly plugins add`, after the
  * install. They used to be read, shown and reported, then dropped.
  */
-import { mkdtemp, rm } from "node:fs/promises";
+import { access, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -51,9 +51,10 @@ vi.mock("../installers/dependencies", async importOriginal => ({
   ...(await importOriginal<typeof import("../installers/dependencies")>()),
   installDependencies: vi.fn(async (project: string) => {
     const { mkdir: made, writeFile: wrote } = await import("node:fs/promises");
-    const { join } = await import("node:path");
+    const { dirname, join } = await import("node:path");
     await made(project, { recursive: true });
     for (const file of installLeaves.files) {
+      await made(dirname(join(project, file)), { recursive: true });
       await wrote(join(project, file), "");
     }
     return [];
@@ -130,6 +131,44 @@ describe("the features ticked at install", () => {
       .map(([, , options]) => (options as { cwd: string }).cwd);
     expect(where).toEqual(Array(3).fill(path.join(cwd, site)));
     expect(nextSteps()).not.toContain("Add the features you chose");
+  });
+
+  it("leave a new project one route for /: the Page Builder's, not the Blank start's welcome page", async () => {
+    // The welcome page the start copies, which serves / as the Page Builder's
+    // pages route does.
+    installLeaves.files = ["src/app/(frontend)/page.tsx"];
+    const welcome = path.join(
+      cwd,
+      site,
+      "src",
+      "app",
+      "(frontend)",
+      "page.tsx"
+    );
+    let thereAtTheAdd = false;
+    execa.mockImplementation(async (_file, args) => {
+      if (args.includes("@nextlyhq/plugin-page-builder")) {
+        thereAtTheAdd = await access(welcome).then(
+          () => true,
+          () => false
+        );
+      }
+      return { stdout: "" };
+    });
+
+    await createNextly({
+      cwd,
+      projectType: "blank",
+      projectNameFromArg: site,
+      database: "sqlite",
+      defaults: true,
+      skills: false,
+      features: ["page-builder"],
+    });
+
+    // Kept until the add succeeded, then removed.
+    expect(thereAtTheAdd).toBe(true);
+    await expect(access(welcome)).rejects.toThrow();
   });
 
   it("run with the project's own database settings, not a DATABASE_URL left in the shell", async () => {

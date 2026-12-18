@@ -9,6 +9,10 @@
  *
  * @module installers/features
  */
+import path from "node:path";
+
+import fs from "fs-extra";
+
 import type { Feature } from "../plan/values";
 import type { PackageManager } from "../types";
 
@@ -34,6 +38,18 @@ export const FEATURE_PLUGINS: Readonly<
   seo: { pkg: "@nextlyhq/plugin-seo", label: "SEO" },
   forms: { pkg: "@nextlyhq/plugin-form-builder", label: "Forms" },
 };
+
+/**
+ * The files of a new project's Blank start that a feature takes the place of,
+ * as paths from the project. The Page Builder adds a pages route that serves
+ * `/`, so the Blank start's welcome page, which serves `/` too, would stop the
+ * build with two routes for one address; while no page is the homepage, the
+ * route shows a welcome of its own there.
+ */
+const START_FILES_REPLACED: Partial<Record<PluginFeature, readonly string[]>> =
+  {
+    "page-builder": ["src/app/(frontend)/page.tsx"],
+  };
 
 /** The features in `features` that are plugins, in the order given. */
 export function pluginFeatures(
@@ -79,18 +95,35 @@ export class FeatureAddError extends Error {
   }
 }
 
+/** How {@link addFeatures} runs. */
+export interface AddFeaturesOptions {
+  /**
+   * Whether the project was made from a start by this run, so the start's
+   * files a feature takes the place of are this run's own, and are removed
+   * once the feature is added. An app that was there already keeps its own:
+   * `nextly plugins add` names any that conflict, and never deletes one.
+   */
+  newProject: boolean;
+  /** How a command runs in the project; the tests stand one in. */
+  run?: RunCommand;
+}
+
 /**
  * Adds each of `features`, in order, through the project's own CLI. Stops at
  * the first that fails, with a {@link FeatureAddError} naming it, its cause
  * and the command that adds it again; those before it stay added. Calls
  * `onAdded` as each finishes, so the caller can show a line per feature.
+ *
+ * In a new project, the start's files a feature takes the place of are
+ * removed once it is added, never before: a failed add leaves the project
+ * whole, with its welcome page.
  */
 export async function addFeatures(
   cwd: string,
   features: readonly PluginFeature[],
   packageManager: PackageManager,
   onAdded: (added: FeatureAdded) => void,
-  run: RunCommand = runInProject
+  { newProject, run = runInProject }: AddFeaturesOptions
 ): Promise<void> {
   const env = await projectEnvironment(cwd);
   for (const feature of features) {
@@ -103,6 +136,11 @@ export async function addFeatures(
       await run(command.file, [...command.args, "--yes"], cwd, env);
     } catch (error) {
       throw new FeatureAddError(feature, command.shown, failureReason(error));
+    }
+    if (newProject) {
+      for (const file of START_FILES_REPLACED[feature] ?? []) {
+        await fs.remove(path.join(cwd, ...file.split("/")));
+      }
     }
     onAdded({ feature, label: FEATURE_PLUGINS[feature].label });
   }

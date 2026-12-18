@@ -45,7 +45,8 @@
   },
   "files": [
     "dist",
-    "README.md"
+    "README.md",
+    "project-files"
   ],
   "nextly": {
     "format": 1,
@@ -58,6 +59,9 @@
     "plugin": {
       "export": "pageBuilder",
       "call": true
+    },
+    "companions": {
+      "@nextlyhq/blocks-react": "0.0.2-alpha.95"
     },
     "access": {
       "outbound": [
@@ -99,6 +103,22 @@
       "site-style",
       "page-builder-settings",
       "page-builder-site-code"
+    ],
+    "files": [
+      {
+        "from": "project-files/pages-route.tsx",
+        "to": "src/app/(frontend)/[[...slug]]/page.tsx"
+      }
+    ],
+    "conflictingFiles": [
+      {
+        "path": "src/app/page.tsx",
+        "reason": "it serves / too, as the page builder's pages route does, and two routes for one address stop the build; move what it shows into a page, or remove it"
+      },
+      {
+        "path": "src/app/(frontend)/page.tsx",
+        "reason": "it serves / too, as the page builder's pages route does, and two routes for one address stop the build; move what it shows into a page, or remove it"
+      }
     ],
     "steps": {
       "install": true,

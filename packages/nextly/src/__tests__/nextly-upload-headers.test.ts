@@ -144,6 +144,15 @@ describe("withNextly", () => {
     );
   });
 
+  it("adds no second copy of the upload rules to a config that sends them already", async () => {
+    // A new project's config returns nextlyUploadHeaders() from its own
+    // headers(), and adding the SEO plugin wraps that config in withNextly.
+    const config = withNextly({
+      headers: async () => nextlyUploadHeaders(),
+    }) as { headers: () => Promise<HeaderRule[]> };
+    expect(await config.headers()).toEqual(nextlyUploadHeaders());
+  });
+
   it("keeps the app's own header rules, with the upload policy after them", async () => {
     const theirs: HeaderRule = {
       source: "/:path*",
