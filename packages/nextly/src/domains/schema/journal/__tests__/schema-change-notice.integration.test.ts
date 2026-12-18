@@ -185,7 +185,9 @@ describe.each(getConfiguredTestDialects())(
 
     beforeEach(() => {
       vi.useFakeTimers({ toFake: ["Date"] });
-      vi.setSystemTime(at(5, 0));
+      // The site starts hours before the changes: its own first push is
+      // journaled at its start, outside every hour a case reads.
+      vi.setSystemTime(at(2, 0));
     });
 
     afterEach(async () => {
@@ -495,20 +497,30 @@ describe.each(getConfiguredTestDialects())(
       }
     }
 
-    /** The schema-change items stored, by person. */
+    /** Quotes a name for this dialect, as the fixture's raw reads spell them. */
+    const q = (name: string): string =>
+      dialect === "mysql" ? `\`${name}\`` : `"${name}"`;
+
+    /**
+     * The schema-change items stored, by person. Read raw: a connection of
+     * the test's own has not registered the system tables `nextly migrate`
+     * made, so the adapter builds no statement for them.
+     */
     async function stored(): Promise<
       { userId: string; data: Record<string, unknown> }[]
     > {
       const adapter = await open();
       try {
-        const rows = await adapter.select<{
-          userId: string;
-          kind: string;
+        const rows = await adapter.executeQuery<{
+          userId: unknown;
           data: unknown;
-        }>("nextly_notices", { columns: ["userId", "kind", "data"] });
-        return rows
-          .filter(row => row.kind === "schema.changed")
-          .map(row => ({ userId: row.userId, data: parsed(row.data) }));
+        }>(
+          `SELECT ${q("user_id")} AS ${q("userId")}, ${q("data")} AS ${q("data")} FROM ${q("nextly_notices")} WHERE ${q("kind")} = 'schema.changed'`
+        );
+        return rows.map(row => ({
+          userId: String(row.userId),
+          data: parsed(row.data),
+        }));
       } finally {
         await adapter.disconnect().catch(() => undefined);
       }
@@ -518,24 +530,10 @@ describe.each(getConfiguredTestDialects())(
     async function lastApplied(): Promise<string> {
       const adapter = await open();
       try {
-        const rows = await adapter.select<{
-          filename: string | null;
-          eventType: string;
-          status: string;
-          startedAt: unknown;
-        }>("nextly_schema_events", {
-          columns: ["filename", "eventType", "status", "startedAt"],
-        });
-        const applied = rows
-          .filter(
-            row => row.eventType === "file_apply" && row.status === "applied"
-          )
-          .sort(
-            (a, b) =>
-              new Date(String(b.startedAt)).getTime() -
-              new Date(String(a.startedAt)).getTime()
-          );
-        return String(applied[0]?.filename);
+        const rows = await adapter.executeQuery<{ filename: unknown }>(
+          `SELECT ${q("filename")} AS ${q("filename")} FROM ${q("nextly_schema_events")} WHERE ${q("event_type")} = 'file_apply' AND ${q("status")} = 'applied' ORDER BY ${q("started_at")} DESC`
+        );
+        return String(rows[0]?.filename);
       } finally {
         await adapter.disconnect().catch(() => undefined);
       }

@@ -2,6 +2,22 @@
  * "Schema changed by …": the Inbox item every super admin gets when a schema
  * change is applied to a production database, one per hour.
  *
+ * - **Which database.** Only one whose own environment stamp says production
+ *   (`readThisDatabaseEnvironment`), the stamp a site's first start or a
+ *   deploy's first `nextly migrate` writes. It is the database's environment,
+ *   not the process's, so a deploy step's `nextly migrate`, run where
+ *   `NODE_ENV` says nothing, still counts, and a development site's pushes
+ *   never do. A stamp that cannot be read is never taken for production.
+ * - **One item per hour.** Its occurrence is the hour the change was applied
+ *   in, so a later change of the same hour is a changed repeat of that item
+ *   (rewritten, back on top, unread again) and the next hour is a new one.
+ * - **What it says comes from the journal.** Each record reads the hour's
+ *   applied changes back from `nextly_schema_events`, so the item counts
+ *   what the journal holds, never a tally kept beside it.
+ * - **Who hears.** Every active super admin, each told only of the changes
+ *   others made: their item for the hour leaves out their own, and a person
+ *   whose changes are all the hour holds gets none.
+ *
  * Recorded after a change is committed, never inside it, by
  * {@link recordSchemaChangeNotices}. The recorder never throws into the apply
  * it reports.
@@ -11,9 +27,15 @@
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { z } from "zod";
 
-import type { Logger } from "../../../shared/types";
+import { container } from "../../../di/container";
+import { isSuperAdmin } from "../../../services/lib/permissions";
+import { consoleLogger, type Logger } from "../../../shared/types";
+import { superAdmins } from "../../auth/api-key-expiry-alerts";
+import { readThisDatabaseEnvironment } from "../../environments/this-database";
 import { defineNoticeKind } from "../../notices/notice-kinds";
-import type { NoticesService } from "../../notices/notices-service";
+import { NoticesService } from "../../notices/notices-service";
+
+import { readAppliedBy } from "./applied-by";
 
 /** What one person's item for an hour says, as recorded for them. */
 const schemaChangedData = z.object({
@@ -30,14 +52,47 @@ const schemaChangedData = z.object({
 /** The snapshot of one person's schema-change item. */
 export type SchemaChangedData = z.infer<typeof schemaChangedData>;
 
-/** The kind: a For-you item for super admins. */
+/** "Sara", "Sara and 1 other", "a deploy and 2 others": who changed it. */
+function whoChanged(data: SchemaChangedData): string {
+  const first = data.people[0] ?? "a deploy";
+  // A deploy counts among the others whenever a person is named first.
+  const others =
+    Math.max(data.people.length - 1, 0) +
+    (data.byDeploy && data.people.length > 0 ? 1 : 0);
+  if (others === 0) return first;
+  return `${first} and ${others} ${others === 1 ? "other" : "others"}`;
+}
+
+/** "Posts", or "Posts, and 2 more": what the hour's changes touched. */
+function whatChanged(changed: readonly string[]): string | undefined {
+  const [first, ...rest] = changed;
+  if (first === undefined) return undefined;
+  return rest.length === 0 ? first : `${first}, and ${rest.length} more`;
+}
+
+/**
+ * The kind: a For-you item for super admins. Its email is off by default,
+ * and a person may turn it on: a change to the live schema is worth a look,
+ * not an interruption.
+ */
 export const SCHEMA_CHANGED_NOTICE = defineNoticeKind<SchemaChangedData>({
   key: "schema.changed",
   intent: "activity",
   label: "Schema changed",
   subjectType: "schema",
   data: schemaChangedData,
-  render: () => ({ title: "" }),
+  render: data => {
+    const count = data.changes > 1 ? ` · ${data.changes} changes` : "";
+    const body = whatChanged(data.changed);
+    return {
+      title: `Schema changed by ${whoChanged(data)}${count}`,
+      ...(body === undefined ? {} : { body }),
+    };
+  },
+  // Only a super admin may see these, so one who stops being one stops
+  // seeing them; the same decision every access check asks.
+  visible: userId => isSuperAdmin(userId),
+  channels: { email: false },
 });
 
 /** What the recorder needs to read the journal and write the items. */
@@ -50,14 +105,301 @@ export interface SchemaChangeNoticeDeps {
   at?: Date;
 }
 
+/** The journal's table. */
+const SCHEMA_EVENTS_TABLE = "nextly_schema_events";
+
+/**
+ * The kinds of journal row that are a change to the site's schema: a
+ * migration file applied, a schema save, a push from code (a database sync
+ * among them), and a sync recorded as one.
+ */
+const SCHEMA_CHANGE_EVENTS = ["file_apply", "ui_save", "dev_push", "db_sync"];
+
+/** One hour, in ms: the window an item stands for. */
+const HOUR_MS = 60 * 60 * 1000;
+
+/** The one subject every schema-change item is about: the site's schema. */
+const SCHEMA_SUBJECT = "site";
+
+/** One applied change of the journal, as the item needs it. */
+interface AppliedChange {
+  endedAt: Date;
+  /** The person who applied it (or whose key did), or null for a deploy. */
+  by: string | null;
+  /** Where it was scoped, or null for a migration file or the whole schema. */
+  scope: { kind: string; slug: string } | null;
+  filename: string | null;
+}
+
+/** A journal row as the adapter reads it back. */
+interface EventRow {
+  endedAt: unknown;
+  appliedBy: unknown;
+  scopeKind: unknown;
+  scopeSlug: unknown;
+  filename: unknown;
+}
+
+/** An instant from a column, whichever form the dialect hands back. */
+function instantOf(value: unknown): Date | null {
+  if (value instanceof Date)
+    return Number.isNaN(value.getTime()) ? null : value;
+  if (typeof value === "number" || typeof value === "string") {
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? null : date;
+  }
+  return null;
+}
+
+/** The start of the hour `at` falls in, UTC. */
+function hourOf(at: Date): Date {
+  return new Date(Math.floor(at.getTime() / HOUR_MS) * HOUR_MS);
+}
+
+/** The occurrence an hour's item is written under: "2026-12-18T05". */
+function occurrenceOf(hour: Date): string {
+  return hour.toISOString().slice(0, 13);
+}
+
+/**
+ * The changes applied in the hour `at` falls in and the hour before it, by
+ * hour. The hour before is read too, so a change that ended just before the
+ * hour turned, recorded just after, still reaches its own hour's item.
+ */
+async function changesByHour(
+  adapter: DrizzleAdapter,
+  at: Date
+): Promise<Map<string, AppliedChange[]>> {
+  const from = new Date(hourOf(at).getTime() - HOUR_MS);
+  const until = new Date(hourOf(at).getTime() + HOUR_MS);
+  // Read on the started-at index: a change ending in the window started at
+  // most an hour before it, for any apply that takes under an hour.
+  const rows = await adapter.select<EventRow>(SCHEMA_EVENTS_TABLE, {
+    columns: ["endedAt", "appliedBy", "scopeKind", "scopeSlug", "filename"],
+    where: {
+      and: [
+        {
+          column: "startedAt",
+          op: ">=",
+          value: new Date(from.getTime() - HOUR_MS),
+        },
+        { column: "status", op: "=", value: "applied" },
+        { column: "eventType", op: "IN", value: SCHEMA_CHANGE_EVENTS },
+      ],
+    },
+  });
+  const changes = rows
+    .map(row => ({ row, endedAt: instantOf(row.endedAt) }))
+    .filter(
+      (each): each is { row: EventRow; endedAt: Date } =>
+        each.endedAt !== null && each.endedAt >= from && each.endedAt < until
+    )
+    .sort((a, b) => a.endedAt.getTime() - b.endedAt.getTime());
+  const byHour = new Map<string, AppliedChange[]>();
+  for (const { row, endedAt } of changes) {
+    const occurrence = occurrenceOf(hourOf(endedAt));
+    const scoped =
+      typeof row.scopeKind === "string" && typeof row.scopeSlug === "string";
+    const change: AppliedChange = {
+      endedAt,
+      by: readAppliedBy(row.appliedBy)?.userId ?? null,
+      scope: scoped
+        ? { kind: String(row.scopeKind), slug: String(row.scopeSlug) }
+        : null,
+      filename: typeof row.filename === "string" ? row.filename : null,
+    };
+    byHour.set(occurrence, [...(byHour.get(occurrence) ?? []), change]);
+  }
+  return byHour;
+}
+
+/** Each person's name as people see it: their name, else their email. */
+async function namesOf(
+  adapter: DrizzleAdapter,
+  ids: readonly string[]
+): Promise<Map<string, string>> {
+  if (ids.length === 0) return new Map();
+  const rows = await adapter.select<{
+    id: unknown;
+    name: unknown;
+    email: unknown;
+  }>("users", {
+    columns: ["id", "name", "email"],
+    where: { and: [{ column: "id", op: "IN", value: [...ids] }] },
+  });
+  return new Map(
+    rows.map(row => [
+      String(row.id),
+      typeof row.name === "string" && row.name.length > 0
+        ? row.name
+        : String(row.email),
+    ])
+  );
+}
+
+/** A collection's plural label from its stored labels, text or parsed. */
+function pluralOf(labels: unknown): string | null {
+  let value: unknown = labels;
+  if (typeof labels === "string") {
+    // Text that does not parse names no label: the slug stands in for it.
+    try {
+      value = JSON.parse(labels);
+    } catch {
+      return null;
+    }
+  }
+  if (typeof value !== "object" || value === null) return null;
+  const plural = (value as { plural?: unknown }).plural;
+  return typeof plural === "string" && plural.length > 0 ? plural : null;
+}
+
+/**
+ * The names people see for the collections and Singles changes were scoped
+ * to, by `kind:slug`. One read per registry, and none where no change names
+ * one of its kind.
+ */
+async function labelsOf(
+  adapter: DrizzleAdapter,
+  changes: readonly AppliedChange[]
+): Promise<Map<string, string>> {
+  const slugsOf = (kind: string) => [
+    ...new Set(
+      changes.flatMap(change =>
+        change.scope?.kind === kind ? [change.scope.slug] : []
+      )
+    ),
+  ];
+  const labels = new Map<string, string>();
+  const collections = slugsOf("collection");
+  if (collections.length > 0) {
+    const rows = await adapter.select<{ slug: unknown; labels: unknown }>(
+      "dynamic_collections",
+      {
+        columns: ["slug", "labels"],
+        where: { and: [{ column: "slug", op: "IN", value: collections }] },
+      }
+    );
+    for (const row of rows) {
+      const plural = pluralOf(row.labels);
+      if (plural !== null) labels.set(`collection:${String(row.slug)}`, plural);
+    }
+  }
+  const singles = slugsOf("single");
+  if (singles.length > 0) {
+    const rows = await adapter.select<{ slug: unknown; label: unknown }>(
+      "dynamic_singles",
+      {
+        columns: ["slug", "label"],
+        where: { and: [{ column: "slug", op: "IN", value: singles }] },
+      }
+    );
+    for (const row of rows) {
+      if (typeof row.label === "string" && row.label.length > 0) {
+        labels.set(`single:${String(row.slug)}`, row.label);
+      }
+    }
+  }
+  return labels;
+}
+
+/**
+ * What one change touched, by the name people see: a collection's or
+ * Single's label (its slug where it has none stored), a migration's file
+ * name, or the schema as a whole.
+ */
+function nameOfChange(
+  change: AppliedChange,
+  labels: ReadonlyMap<string, string>
+): string {
+  if (change.scope !== null) {
+    return (
+      labels.get(`${change.scope.kind}:${change.scope.slug}`) ??
+      change.scope.slug
+    );
+  }
+  return change.filename ?? "The schema";
+}
+
+/** Each value once, in the order first seen. */
+function once(values: readonly string[]): string[] {
+  return [...new Set(values)];
+}
+
+/**
+ * `reader`'s item for an hour of changes: only the changes others made, or
+ * null where every change is the reader's own.
+ */
+function snapshotFor(
+  reader: string,
+  changes: readonly AppliedChange[],
+  names: ReadonlyMap<string, string>,
+  labels: ReadonlyMap<string, string>
+): SchemaChangedData | null {
+  const others = changes.filter(change => change.by !== reader);
+  if (others.length === 0) return null;
+  return {
+    people: once(
+      others.flatMap(change =>
+        change.by === null ? [] : [names.get(change.by) ?? "Someone"]
+      )
+    ),
+    byDeploy: others.some(change => change.by === null),
+    changed: once(others.map(change => nameOfChange(change, labels))),
+    changes: others.length,
+  };
+}
+
+/** Whether the database is production's, by its own stamp. */
+async function onProductionDatabase(deps: SchemaChangeNoticeDeps) {
+  const here = await readThisDatabaseEnvironment(deps.adapter, deps.logger);
+  // An unreadable stamp may be anything, so it is never taken for production.
+  return !here.stampUnreadable && here.environment === "production";
+}
+
 /**
  * Record, or update, each super admin's item for the hour of a change just
- * applied, when the database is production's. Never throws.
+ * applied, when the database is production's. Never throws: a failure is
+ * logged once, and the apply it reports stands.
  */
 export async function recordSchemaChangeNotices(
-  _deps: SchemaChangeNoticeDeps
+  deps: SchemaChangeNoticeDeps
 ): Promise<void> {
-  // Not yet recorded.
+  try {
+    if (!(await onProductionDatabase(deps))) return;
+    const byHour = await changesByHour(deps.adapter, deps.at ?? new Date());
+    if (byHour.size === 0) return;
+    const admins = await superAdmins(deps.adapter);
+    if (admins.length === 0) return;
+    const every = [...byHour.values()].flat();
+    const names = await namesOf(
+      deps.adapter,
+      once(every.flatMap(change => (change.by === null ? [] : [change.by])))
+    );
+    const labels = await labelsOf(deps.adapter, every);
+    const notices =
+      deps.notices ??
+      new NoticesService({ db: deps.adapter, logger: deps.logger });
+    for (const [occurrence, changes] of byHour) {
+      // Whose act the newest change of the hour is: they are not told of it.
+      const actor = changes[changes.length - 1]?.by ?? null;
+      for (const admin of admins) {
+        const data = snapshotFor(admin, changes, names, labels);
+        if (data === null) continue;
+        await notices.record({
+          kind: SCHEMA_CHANGED_NOTICE,
+          userId: admin,
+          subjectId: SCHEMA_SUBJECT,
+          occurrence,
+          data,
+          actor,
+        });
+      }
+    }
+  } catch (error) {
+    deps.logger.warn(
+      `The super admins' schema-change item was not recorded: ${error instanceof Error ? error.message : String(error)}. The schema change itself is applied.`
+    );
+  }
 }
 
 /**
@@ -65,6 +407,17 @@ export async function recordSchemaChangeNotices(
  * pipeline's journal): on the running site's adapter, where it has one.
  * Never throws.
  */
-export async function afterSchemaChangeApplied(_at?: Date): Promise<void> {
-  // Not yet recorded.
+export async function afterSchemaChangeApplied(at?: Date): Promise<void> {
+  if (!container.has("adapter")) return;
+  const logger = container.has("logger")
+    ? container.get<Logger>("logger")
+    : consoleLogger;
+  await recordSchemaChangeNotices({
+    adapter: container.get<DrizzleAdapter>("adapter"),
+    logger,
+    ...(container.has("noticesService")
+      ? { notices: container.get<NoticesService>("noticesService") }
+      : {}),
+    ...(at === undefined ? {} : { at }),
+  });
 }
