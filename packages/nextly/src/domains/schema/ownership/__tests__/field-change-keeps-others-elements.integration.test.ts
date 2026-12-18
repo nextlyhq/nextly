@@ -29,6 +29,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createScratchDatabase } from "../../../../__tests__/helpers/fresh-database";
 import { demoteCollection } from "../../../../cli/commands/db-sync-demote";
+import { runFileMigrations } from "../../../../cli/commands/migrate";
 import { createLogger } from "../../../../cli/utils/logger";
 import { defineCollection, number, text } from "../../../../config";
 import { createAdapter } from "../../../../database/factory";
@@ -1069,7 +1070,7 @@ describe.each(getConfiguredTestDialects())(
       const fields = (registered?.fields ?? []).map(
         field => ({ ...field }) as Field
       );
-      return { t, table, index, save, fields };
+      return { t, table, index, save, fields, coded, declaring };
     }
 
     it("takes a removed plugin's index with the field it alone stands on, once its collection is handed to the Builder", async () => {
@@ -1124,6 +1125,85 @@ describe.each(getConfiguredTestDialects())(
       expect(saved, String(saved)).toBeUndefined();
       expect(await columnsOf(t, table)).not.toContain("code");
       expect(await indexesOf(t, table)).not.toContain(index);
+    });
+
+    it("nextly migrate applies the Builder's adopting files on a second database that holds the same plugin index", async () => {
+      const { table, index, save, fields, coded, declaring } =
+        await handedWithRemovedPluginsIndex("fco_second");
+      // The history begins with a collection the Builder makes, so a second database applies it
+      // first and then meets the adopted table as one it already has.
+      await dispatchCollections(
+        {} as ServiceContainer,
+        "createCollection",
+        {},
+        {
+          name: "fco_first",
+          label: "fco_first",
+          fields: [{ name: "name", type: "text" }],
+        }
+      );
+      clearRegistryRowCache();
+      // The Builder adopts the table, without the plugin's index, and adds a field.
+      expect(
+        await save([...fields, { name: "extra", type: "text" } as Field], {})
+      ).toBeUndefined();
+      await instance?.destroy();
+      instance = undefined;
+
+      // A second copy of the site: it applied the history's first file, then a development start
+      // pushed the same collection with the same plugin's index, handed to the Builder the same way.
+      let second: string;
+      let dropSecond: (() => Promise<void>) | undefined;
+      if (dialect === "sqlite") {
+        second = `file:${join(basePath, "second.db")}`;
+      } else {
+        const scratch = await createScratchDatabase(dialect, "fco2");
+        second = scratch.url;
+        dropSecond = scratch.drop;
+      }
+      const migrateOn = (adapter: DrizzleAdapter, step?: number) =>
+        runFileMigrations({
+          adapter: adapter as never,
+          db: adapter.getDrizzle(),
+          dialect,
+          migrationsDir: join(basePath, "migrations"),
+          logger: createLogger({ quiet: true }),
+          ...(step === undefined ? {} : { step }),
+        });
+      try {
+        const bare = await startWith(dialect, second, {});
+        await migrateOn(bare.adapter as unknown as DrizzleAdapter, 1);
+        await bare.destroy();
+        instance = undefined;
+        const pushed = await startWith(dialect, second, {
+          collections: [coded],
+          plugins: [declaring],
+        });
+        expect(await indexesOf(pushed, table)).toContain(index);
+        expect(
+          await demoteCollection({
+            collection: coded as never,
+            logger: createLogger({ quiet: true }),
+            registry: new CollectionRegistryService(
+              pushed.adapter as unknown as DrizzleAdapter,
+              createLogger({ quiet: true }) as never
+            ),
+            adapter: pushed.adapter as unknown as DrizzleAdapter,
+            confirm: async () => true,
+          })
+        ).toBe("demoted");
+
+        await migrateOn(pushed.adapter as unknown as DrizzleAdapter);
+
+        // The adopting file is taken as applied though the plugin's index is there, and the change
+        // runs: the field is added, and the plugin's index stays.
+        expect(await columnsOf(pushed, table)).toContain("extra");
+        expect(await indexesOf(pushed, table)).toContain(index);
+      } finally {
+        await instance?.destroy();
+        instance = undefined;
+        await dropSecond?.();
+      }
     });
 
     it("keeps a removed plugin's index on a field the save renames, once its collection is handed to the Builder", async () => {
