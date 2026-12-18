@@ -1,7 +1,8 @@
 /**
  * The one JSON document a run writes under `--json`: every field the envelope names, always
- * present, an absent fact null; the result's shape named from the operation's ID and version; and
- * each error and warning in the CLI's error shape, a failure included.
+ * present, an absent fact null; the result's shape named from the operation's ID and version;
+ * whether the person declined the run at the terminal; and each error and warning in the CLI's
+ * error shape, a failure included.
  */
 import { resolve } from "node:path";
 
@@ -88,9 +89,39 @@ describe("documentOf", () => {
       approval: null,
       job: null,
       page: null,
+      declined: false,
       errors: [],
       warnings: [],
     });
+  });
+
+  it("says a run the person declined at the terminal was declined, and a failed one was not", () => {
+    const declined = documentOf({
+      operation: LIST,
+      command: COMMAND,
+      outcome: {
+        exitCode: 2,
+        result: null,
+        errors: [notFound],
+        declined: true,
+      },
+    });
+    const failed = documentOf({
+      operation: LIST,
+      command: COMMAND,
+      outcome: { exitCode: 2, result: null, errors: [notFound] },
+    });
+    // Both end 2 and not ok: only `declined` tells them apart.
+    expect([declined.ok, declined.exitCode, declined.declined]).toEqual([
+      false,
+      2,
+      true,
+    ]);
+    expect([failed.ok, failed.exitCode, failed.declined]).toEqual([
+      false,
+      2,
+      false,
+    ]);
   });
 
   it("is ok only when the run ended 0: a check's findings and a wait for approval are not", () => {

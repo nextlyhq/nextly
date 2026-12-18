@@ -1,5 +1,7 @@
 [
   "add",
+  "approval",
+  "approvals",
   "build",
   "codemods",
   "commands",

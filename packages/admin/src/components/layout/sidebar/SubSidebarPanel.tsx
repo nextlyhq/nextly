@@ -50,15 +50,17 @@ const TITLE_CLASS =
   "font-bold text-base tracking-tight capitalize text-foreground motion-safe:animate-in motion-safe:fade-in-0 motion-safe:duration-150";
 
 /**
- * The panel's title. The Content panel's goes to the Content overview, the
- * page of every collection and Single the panel lists; the others name it.
+ * The panel's title. The Content panel's goes where a click on Content opens,
+ * at `contentHref`, Content's own address unless given; the others name it.
  */
 function PanelTitle({
   selectedMain,
   standaloneLabel,
+  contentHref = ROUTES.CONTENT,
 }: {
   selectedMain: string;
   standaloneLabel: string;
+  contentHref?: string;
 }): JSX.Element {
   const title = panelTitle(selectedMain, standaloneLabel);
   if (!isContentSection(selectedMain)) {
@@ -66,7 +68,7 @@ function PanelTitle({
   }
   return (
     <Link
-      href={ROUTES.CONTENT}
+      href={contentHref}
       className={cn(
         TITLE_CLASS,
         "rounded-sm outline-none hover:underline underline-offset-4 focus-visible:ring-2 focus-visible:ring-ring"
@@ -74,6 +76,47 @@ function PanelTitle({
     >
       {title}
     </Link>
+  );
+}
+
+/**
+ * Whether the selected section owns a panel, from the selection, which
+ * follows the route: the track is held from the first paint on a page whose
+ * section has a panel, and absent on one whose section has none. A content
+ * section the reader can open nothing in has none either, once the answers
+ * say so: the page saying there is no content they can open then starts at
+ * the rail's edge, with no empty column.
+ */
+function sectionOwnsPanel(
+  selectedMain: string,
+  isFolderTreeVisible: boolean,
+  content: React.ComponentProps<typeof SubSidebarContent> | undefined,
+  // Unsaid means answered: only the panel told otherwise holds its track.
+  contentAnswered: boolean | undefined
+): boolean {
+  if (!isSubSidebarCategory(selectedMain, isFolderTreeVisible)) return false;
+  if (content === undefined || contentAnswered === false) return true;
+  if (!isContentSection(selectedMain)) return true;
+  return content.hasCollectionsSection || content.hasSinglesSection;
+}
+
+/** The panel track's classes, from its layout. */
+function trackClass(
+  layout: Parameters<typeof subSidebarHoldsWidth>[0]
+): string {
+  return cn(
+    "flex flex-col bg-background overflow-hidden shrink-0",
+    // The width is one decision (`subSidebarHoldsWidth`): on the wide
+    // layout the track has it on a page whose section owns a panel, from
+    // the first paint, and none on a page without one; on the narrow
+    // layout the panel overlays inside the drawer and has width only while
+    // open.
+    subSidebarHoldsWidth(layout) ? "w-64" : "w-0",
+    subSidebarBorderClass(layout),
+    layout.isMobile && "relative",
+    layout.isMobile &&
+      !layout.hasSubSidebar &&
+      "opacity-0 -translate-x-full pointer-events-none"
   );
 }
 
@@ -85,6 +128,8 @@ export function SubSidebarPanel({
   standaloneLabel,
   content,
   outlineBody,
+  contentAnswered,
+  contentTitleHref,
 }: {
   isMobile: boolean;
   selectedMain: string;
@@ -103,6 +148,18 @@ export function SubSidebarPanel({
    * drawn from what this device remembered, where it remembered one.
    */
   outlineBody?: ReactNode;
+  /**
+   * Whether the server's answer about the reader's content is in hand. An
+   * answer kept on screen for another language grants nothing, which would
+   * read as a reader with no content: the track holds until it is.
+   */
+  contentAnswered?: boolean;
+  /**
+   * Where the Content panel's title leads: Content, or, on a Single's page,
+   * Content naming that Single as the one being left (`contentLeaving`), since
+   * Content may otherwise open that same Single and the title would go nowhere.
+   */
+  contentTitleHref?: string;
 }): JSX.Element {
   const suppressed = useSuppressedChrome();
   const hasSubSidebar = isSubSidebarOpen(
@@ -116,10 +173,12 @@ export function SubSidebarPanel({
   const layout = {
     isMobile,
     hasSubSidebar,
-    // From the selection alone, which follows the route: the track is held
-    // from the first paint on a page whose section has a panel, and absent on
-    // one whose section has none.
-    sectionHasPanel: isSubSidebarCategory(selectedMain, isFolderTreeVisible),
+    sectionHasPanel: sectionOwnsPanel(
+      selectedMain,
+      isFolderTreeVisible,
+      content,
+      contentAnswered
+    ),
     released: suppressed.has("subSidebar"),
   };
 
@@ -129,20 +188,7 @@ export function SubSidebarPanel({
       // The held track on the wide layout is empty while the selection owns no
       // panel, and an empty landmark is noise to assistive technology.
       aria-hidden={hasSubSidebar ? undefined : true}
-      className={cn(
-        "flex flex-col bg-background overflow-hidden shrink-0",
-        // The width is one decision (`subSidebarHoldsWidth`): on the wide
-        // layout the track has it on a page whose section owns a panel, from
-        // the first paint, and none on a page without one; on the narrow
-        // layout the panel overlays inside the drawer and has width only while
-        // open.
-        subSidebarHoldsWidth(layout) ? "w-64" : "w-0",
-        subSidebarBorderClass(layout),
-        isMobile && "relative",
-        isMobile &&
-          !hasSubSidebar &&
-          "opacity-0 -translate-x-full pointer-events-none"
-      )}
+      className={trackClass(layout)}
     >
       {/*
         The title band stays while the track is empty, so the rule under it
@@ -155,6 +201,7 @@ export function SubSidebarPanel({
           <PanelTitle
             selectedMain={selectedMain}
             standaloneLabel={standaloneLabel}
+            contentHref={contentTitleHref}
           />
         ) : null}
       </div>

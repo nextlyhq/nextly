@@ -113,12 +113,7 @@ const PluginBrowsePage = lazyRoute(() => import("./dashboard/plugins/browse"));
 const PluginsOverviewPage = lazyRoute(
   () => import("./dashboard/plugins/index")
 );
-const CollectionsOverviewPage = lazyRoute(
-  () => import("./dashboard/content/collections")
-);
-const ContentOverviewPage = lazyRoute(
-  () => import("./dashboard/content/index")
-);
+const ContentLandingPage = lazyRoute(() => import("./dashboard/content/index"));
 const ContentWaitingPage = lazyRoute(
   () => import("./dashboard/content/waiting")
 );
@@ -130,9 +125,6 @@ const FieldGroupsLandingRedirect = lazyRoute(
 );
 const UserFieldsRedirect = lazyRoute(
   () => import("./dashboard/redirects/UserFieldsRedirect")
-);
-const SinglesOverviewPage = lazyRoute(
-  () => import("./dashboard/content/singles")
 );
 const ReleaseDetailPage = lazyRoute(() => import("./dashboard/releases/[id]"));
 const ReleasesPage = lazyRoute(() => import("./dashboard/releases/index"));
@@ -506,17 +498,18 @@ export const routeConfig: Record<string, RouteConfig> = {
   // ============================================================
   // Section landings.
   //
-  // /admin/content, /admin/collections and /admin/singles are the Content
-  // overview: every collection and Single the reader may open, or one kind's
-  // table alone. Field groups have no content surface, so theirs is a static
-  // redirect into the Builder.
+  // /admin/content, /admin/collections and /admin/singles lead where a click
+  // on Content opens (below). Field groups have no content surface, so theirs
+  // is a static redirect into the Builder.
   // IMPORTANT: these section-landing routes must be registered BEFORE
   // the matching content routes (/admin/collections/[slug] etc.) so
   // the literal /admin/collections takes priority over the wildcard.
   // ============================================================
-  // Opening Content in the rail lands here with the Content panel beside it.
+  // Content's own address and the two it replaced lead where a click on Content
+  // opens: the person's last list, or the panel's first item, or the page
+  // saying there is no content they can open.
   [ROUTES.CONTENT]: {
-    component: ContentOverviewPage,
+    component: ContentLandingPage,
     screenName: "Content",
     type: "private",
     section: "collections",
@@ -530,19 +523,16 @@ export const routeConfig: Record<string, RouteConfig> = {
     section: "collections",
   },
   [ROUTES.COLLECTIONS]: {
-    component: CollectionsOverviewPage,
-    // Named here, not by the rail: the rail holds one Content item for both, so it has no
-    // Collections item to read a label from.
-    screenName: "Collections",
+    component: ContentLandingPage,
+    screenName: "Content",
     type: "private",
-    section: collectionContentSection,
+    section: "collections",
   },
   [ROUTES.SINGLES]: {
-    component: SinglesOverviewPage,
-    // As Collections above: the rail's one Content item holds Singles too.
-    screenName: "Singles",
+    component: ContentLandingPage,
+    screenName: "Content",
     type: "private",
-    section: overridableBy("singles"),
+    section: "collections",
   },
   [ROUTES.FIELD_GROUPS]: {
     component: FieldGroupsLandingRedirect,

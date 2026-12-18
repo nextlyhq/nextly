@@ -2663,6 +2663,29 @@
         "count": 1
       }
     },
+    "packages/nextly/src/domains/schema/migrate/file-deletions/column-types.ts": {
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "packages/nextly/src/domains/schema/migrate/file-deletions/fact-reading.ts": {
+      "crap_moderate": {
+        "count": 3
+      }
+    },
+    "packages/nextly/src/domains/schema/migrate/file-deletions/file-walk.ts": {
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "packages/nextly/src/domains/schema/migrate/file-deletions/walk.ts": {
+      "complexity_moderate": {
+        "count": 1
+      },
+      "crap_moderate": {
+        "count": 1
+      }
+    },
     "packages/nextly/src/domains/schema/pipeline/__tests__/pushschema-pipeline.test.ts": {
       "crap_moderate": {
         "count": 1
@@ -3427,14 +3450,33 @@
         "count": 1
       }
     },
-    "packages/nextly/src/routeHandler.ts": {
+    "packages/nextly/src/route-handler/request/admin-meta.ts": {
       "complexity_critical": {
-        "count": 3
+        "count": 1
       },
       "crap_critical": {
-        "count": 4
+        "count": 1
+      }
+    },
+    "packages/nextly/src/route-handler/request/authorization.ts": {
+      "complexity_critical": {
+        "count": 1
+      },
+      "crap_critical": {
+        "count": 1
       },
       "crap_moderate": {
+        "count": 1
+      }
+    },
+    "packages/nextly/src/routeHandler.ts": {
+      "complexity_critical": {
+        "count": 1
+      },
+      "crap_critical": {
+        "count": 1
+      },
+      "crap_high": {
         "count": 1
       }
     },
