@@ -245,6 +245,24 @@ describe("a send answered on its own page", () => {
     expect(heard).toHaveLength(1);
   });
 
+  it("sends no second event when a move within the app draws the page again after it", async () => {
+    // The document itself was reached through a redirect of the site's own.
+    const path = freshPage();
+    window.history.replaceState(null, "", path);
+    arrivedBy("navigate", 1);
+    await send(
+      await drawn(
+        pageForms({ kind: "go", location: "#form-f1-sent", sent: true })
+      )
+    );
+    expect(window.location.hash).toBe("#form-f1-sent");
+    // The app moves away and back to the form's message.
+    cleanup();
+    await drawn(pageForms());
+
+    expect(heard).toHaveLength(1);
+  });
+
   it("leaves no mark behind once the page load it marked arrives with no redirect", async () => {
     const path = freshPage();
     window.history.replaceState(null, "", `${path}?from=ad`);

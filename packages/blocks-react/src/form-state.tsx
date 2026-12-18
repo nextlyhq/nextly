@@ -147,7 +147,7 @@ export function SendingForm({
       detail !== undefined
     ) {
       dispatchFormSent(sentForm.current, detail);
-      markLoadAfterSend(stem, state.location);
+      announceSent(stem, state.location);
     }
     // Where the receiver's own answer goes, as a page load or a move to the
     // form's own message: exactly as a post with no script ends.
@@ -337,27 +337,50 @@ export function FieldRefusal({
  */
 const announced = new Set<string>();
 
+/** The key a form's arrival at its message on `pathname` is announced under. */
+function announcedKey(pathname: string, stem: string): string {
+  return `${pathname}#${stem}`;
+}
+
+/**
+ * Record a send answered in place, whose event was just sent, so going on
+ * to its form's message sends no second one. A move within this document
+ * is announced here, so a move within the app that draws the page there
+ * again sends nothing; a move that loads the page again is marked for that
+ * load (`markLoadAfterSend`).
+ */
+function announceSent(stem: string, location: string): void {
+  if (staysInDocument(location)) {
+    announced.add(announcedKey(window.location.pathname, stem));
+    return;
+  }
+  markLoadAfterSend(stem, location);
+}
+
+/** Whether going to `location` moves within this document: its fragment alone differs. */
+function staysInDocument(location: string): boolean {
+  const next = new URL(location, window.location.href);
+  const here = window.location;
+  return (
+    next.origin === here.origin &&
+    next.pathname === here.pathname &&
+    next.search === here.search
+  );
+}
+
 /** The key of the mark a send answered in place leaves for the page load it makes. */
 function sentMarkKey(stem: string): string {
   return `nextly-form-sent:${stem}`;
 }
 
 /**
- * Mark the page load a send answered in place makes, where going on to its
- * form's message loads the page again (its path or query differs from this
- * address's), so the load sends no second event: its event was sent here.
- * A move within the page loads nothing, and needs no mark; nor does a move
- * to another page, which draws no message of this form.
+ * Mark the page load a send answered in place makes, going on to its form's
+ * message on a page load (its path or query differs from this address's),
+ * so the load sends no second event: its event was sent here. A move to
+ * another page, which draws no message of this form, needs no mark.
  */
 function markLoadAfterSend(stem: string, location: string): void {
-  const next = new URL(location, window.location.href);
-  const here = window.location;
-  if (next.hash !== `#form-${stem}-sent`) return;
-  if (
-    next.origin === here.origin &&
-    next.pathname === here.pathname &&
-    next.search === here.search
-  ) {
+  if (new URL(location, window.location.href).hash !== `#form-${stem}-sent`) {
     return;
   }
   try {
@@ -408,7 +431,7 @@ function useSentOnArrival(
   detail.current = sent;
   useEffect(() => {
     if (window.location.hash !== `#form-${stem}-sent`) return;
-    const key = `${window.location.pathname}#${stem}`;
+    const key = announcedKey(window.location.pathname, stem);
     if (announced.has(key)) return;
     announced.add(key);
     if (markedBySend(stem) || !reachedThroughRedirect()) return;
