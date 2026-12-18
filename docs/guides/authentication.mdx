@@ -372,6 +372,12 @@ Keys can be time-bound (set an expiry date) and revoked at any time. The full ke
 
 A key acts with its creator's authority, so it is refused while its creator is deactivated and works again once they are reactivated. The instance that deactivates the account refuses its keys at once, and every other instance within ten seconds, the same bound as the account's sessions. A key is a credential of its own: an administrator setting the creator's password ends their sessions but not their keys.
 
+### A key for an agent
+
+Mark a key made for an AI agent as an **Agent's key**, on the create or edit form (or `"forAgent": true` in the key routes' body). The keys list shows the mark, and the Activity log records when a key is marked or the mark is taken off.
+
+A marked key's calls count as an agent's. The Activity log records each as an agent acting for the key, and through the command line's site door the key follows the AI access setting as an agent does. It is still an API key: it never approves or requests changes in a workflow, publishes without review, makes preview links, accepts a suggested translation or marks history. A key left unmarked behaves as before, so a key an agent uses should be marked.
+
 ### How verification works
 
 When a request includes a `Bearer` token, the auth middleware:
