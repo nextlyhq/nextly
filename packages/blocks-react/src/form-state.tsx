@@ -13,7 +13,8 @@
  * leaving the page, and the form is drawn again in place. Every other
  * outcome goes where the receiver's own answer goes: the page's own message
  * for a form sent, closed or failing, through the address's fragment, or
- * another page.
+ * another page. An accepted send, either way, dispatches the form's event
+ * (`nextly:form-sent`) on it.
  *
  * Its own entry, and a client one: React's form state lives in client
  * components, and the block's server render hands each control here as
@@ -34,6 +35,7 @@ import {
   type ReactNode,
 } from "react";
 
+import { dispatchFormSent, type FormSentDetail } from "./form-sent";
 import {
   FORM_SCRIPT_FIELD,
   type FormRefusedAnswer,
@@ -74,6 +76,11 @@ export interface SendingFormProps {
     readonly refused: string;
     readonly fields: readonly SummaryField[];
   };
+  /**
+   * What the form's event says once a send is accepted (`nextly:form-sent`);
+   * absent, the form sends no event.
+   */
+  readonly sent?: FormSentDetail;
   readonly children?: ReactNode;
 }
 
@@ -106,6 +113,7 @@ export function SendingForm({
   stem,
   attributes,
   summary,
+  sent,
   children,
 }: SendingFormProps): ReactElement {
   // The permalink is the address a post with no script is sent to, the
@@ -121,14 +129,32 @@ export function SendingForm({
   const [scripted, setScripted] = useState(false);
   useEffect(() => setScripted(true), []);
   const box = useRef<HTMLDivElement>(null);
+  const sentForm = useRef<HTMLFormElement>(null);
+  // Read when a send is answered, not a reason to answer it again: the
+  // detail is drawn from the stored block, a new object on each render.
+  const sentDetail = useRef(sent);
+  sentDetail.current = sent;
+  // A send made before the script ran comes back as a plain post's does.
+  useSentOnArrival(stem, sent);
   useEffect(() => {
     if (state?.kind === "refused") box.current?.focus();
+    if (state?.kind !== "go") return;
+    // Heard before the page moves on, which may be to another page.
+    const detail = sentDetail.current;
+    if (
+      state.sent === true &&
+      sentForm.current !== null &&
+      detail !== undefined
+    ) {
+      dispatchFormSent(sentForm.current, detail);
+      announceSent(stem, state.location);
+    }
     // Where the receiver's own answer goes, as a page load or a move to the
     // form's own message: exactly as a post with no script ends.
-    if (state?.kind === "go") window.location.assign(state.location);
-  }, [state]);
+    window.location.assign(state.location);
+  }, [state, stem]);
   return (
-    <form {...attributes} action={action}>
+    <form ref={sentForm} {...attributes} action={action}>
       <SentState value={state}>
         {state?.kind === "refused" ? (
           <div
@@ -301,4 +327,137 @@ export function FieldRefusal({
       {refusalWords(refusal, found, refused)}
     </p>
   );
+}
+
+/**
+ * The forms whose arrival this document already announced, by page and
+ * stem: an effect run twice (React's strict mode), or the page drawn again
+ * by a move back to it within the app, sends no second event. A page load
+ * starts it afresh.
+ */
+const announced = new Set<string>();
+
+/** The key a form's arrival at its message on `pathname` is announced under. */
+function announcedKey(pathname: string, stem: string): string {
+  return `${pathname}#${stem}`;
+}
+
+/**
+ * Record a send answered in place, whose event was just sent, so going on
+ * to its form's message sends no second one. A move within this document
+ * is announced here, so a move within the app that draws the page there
+ * again sends nothing; a move that loads the page again is marked for that
+ * load (`markLoadAfterSend`).
+ */
+function announceSent(stem: string, location: string): void {
+  if (staysInDocument(location)) {
+    announced.add(announcedKey(window.location.pathname, stem));
+    return;
+  }
+  markLoadAfterSend(stem, location);
+}
+
+/** Whether going to `location` moves within this document: its fragment alone differs. */
+function staysInDocument(location: string): boolean {
+  const next = new URL(location, window.location.href);
+  const here = window.location;
+  return (
+    next.origin === here.origin &&
+    next.pathname === here.pathname &&
+    next.search === here.search
+  );
+}
+
+/** The key of the mark a send answered in place leaves for the page load it makes. */
+function sentMarkKey(stem: string): string {
+  return `nextly-form-sent:${stem}`;
+}
+
+/**
+ * Mark the page load a send answered in place makes, going on to its form's
+ * message on a page load (its path or query differs from this address's),
+ * so the load sends no second event: its event was sent here. A move to
+ * another page, which draws no message of this form, needs no mark.
+ */
+function markLoadAfterSend(stem: string, location: string): void {
+  if (new URL(location, window.location.href).hash !== `#form-${stem}-sent`) {
+    return;
+  }
+  try {
+    window.sessionStorage.setItem(sentMarkKey(stem), "1");
+  } catch {
+    // Storage refused (a private window's quota): the load may send the
+    // event again, which is all that is lost.
+  }
+}
+
+/** Whether a send answered in place marked this load, clearing the mark. */
+function markedBySend(stem: string): boolean {
+  try {
+    const marked = window.sessionStorage.getItem(sentMarkKey(stem)) !== null;
+    window.sessionStorage.removeItem(sentMarkKey(stem));
+    return marked;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether this page load was reached through a redirect, which is how the
+ * receiver and the page answer an accepted plain post. A reload, a move back
+ * or forward, or an address opened or linked as it is, has none.
+ */
+function reachedThroughRedirect(): boolean {
+  const [entry] = performance.getEntriesByType("navigation");
+  if (entry === undefined) return false;
+  const { type, redirectCount } = entry as PerformanceNavigationTiming;
+  return type === "navigate" && redirectCount > 0;
+}
+
+/**
+ * Send the form's event once, where this page load is the browser coming
+ * back from its accepted send: at the form's sent message
+ * (`#form-<stem>-sent`), through a redirect (`reachedThroughRedirect`), and
+ * not the load a send answered in place marked. The mark is cleared on the
+ * first arrival at the message, redirected or not, so it never outlives the
+ * load it was left for. The form is found by its
+ * sent message, which every form draws, so this needs no element of its own.
+ */
+function useSentOnArrival(
+  stem: string,
+  sent: FormSentDetail | undefined
+): void {
+  const detail = useRef(sent);
+  detail.current = sent;
+  useEffect(() => {
+    if (window.location.hash !== `#form-${stem}-sent`) return;
+    const key = announcedKey(window.location.pathname, stem);
+    if (announced.has(key)) return;
+    announced.add(key);
+    if (markedBySend(stem) || !reachedThroughRedirect()) return;
+    const form = document.getElementById(`form-${stem}-sent`)?.closest("form");
+    const sentDetail = detail.current;
+    if (form === null || form === undefined || sentDetail === undefined) {
+      return;
+    }
+    dispatchFormSent(form, sentDetail);
+  }, [stem]);
+}
+
+/** What {@link FormSentSignal} takes. */
+export interface FormSentSignalProps {
+  /** The form's fragment stem, `<node>` or `<node>-<item>`. */
+  readonly stem: string;
+  /** What the form's event says. */
+  readonly sent: FormSentDetail;
+}
+
+/**
+ * The event of a form posting to the receiver's own address
+ * (`nextly:form-sent`), sent once the browser comes back from its accepted
+ * send. Draws nothing.
+ */
+export function FormSentSignal({ stem, sent }: FormSentSignalProps): null {
+  useSentOnArrival(stem, sent);
+  return null;
 }

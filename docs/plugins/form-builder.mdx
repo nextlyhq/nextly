@@ -1065,6 +1065,9 @@ same validation, storage, emails, honeypot, rate limit, bot check and one-respon
   Files are stored as private files, as the upload route stores them (see
   [Where visitors' files are kept](#where-visitors-files-are-kept)). On Vercel a
   request's body is capped at 4.5 MB, on this path and the upload route alike.
+- Once a send is accepted, the form sends a `nextly:form-sent` DOM event your analytics can
+  hook, with the picked form's `ref` in its detail (see
+  [Tracking a sent form](/docs/page-builder/forms#tracking-a-sent-form)).
 - A form taking **one response per browser** gets its browser token from the same script.
 - The script's address, like the page builder's form route, assumes Nextly's handler is
   mounted at `/admin/api`, as a scaffolded project mounts it.
