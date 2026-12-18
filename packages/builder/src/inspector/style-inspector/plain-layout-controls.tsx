@@ -878,13 +878,19 @@ const SPREAD_LABELS = {
  * of the rows it draws, so a search for any of them keeps Layout, where
  * Arrange is drawn, in view. One spelling for the rows and the search.
  */
-export const ARRANGE_WORDS = {
+export const ARRANGE_WORDS: {
+  readonly name: string;
+  readonly modes: Readonly<Record<(typeof MODES)[number], string>>;
+  readonly align: string;
+  readonly spread: string;
+  readonly spreads: Readonly<Record<Spread, string>>;
+} = {
   name: "Arrange",
   modes: MODE_LABELS,
   align: "Align",
   spread: "Spread",
   spreads: SPREAD_LABELS,
-} as const;
+};
 
 /**
  * Where Packed puts a Row's blocks on screen along `axis`: at Align's place

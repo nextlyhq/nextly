@@ -568,8 +568,7 @@ function optionsOf(property: StyleSection["properties"][number]): string[] {
 /**
  * Arrange, at the top of a container's Layout, by the words it is drawn
  * with: its name, its ways, and its Align and Spread rows with Spread's
- * choices, found by the CSS it writes too, and set where the block stores
- * any of it. Drawn above the section's rows rather than as one, so without
+ * choices, and set where the block stores any of what it writes. Drawn above the section's rows rather than as one, so without
  * this entry a search for "Arrange" or "Align" hid the Layout it is in. None
  * where Layout isn't Arrange's (a Columns row lays out by its tiles).
  */
@@ -588,7 +587,10 @@ function arrangeRows(
         ARRANGE_WORDS.spread,
         ...Object.values(ARRANGE_WORDS.spreads),
       ],
-      css: cssNamesOf([...ARRANGED_PROPERTIES]),
+      // No CSS of its own: the section's raw rows (or CSS properties) are
+      // what the index lists as writing those values, so the one-writer
+      // rule still reads one row per value; a CSS name finds those.
+      css: [],
       set: section.properties.some(
         property => property.set && ARRANGED_PROPERTIES.has(property.property)
       ),
