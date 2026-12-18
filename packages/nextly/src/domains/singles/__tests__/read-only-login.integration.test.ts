@@ -41,6 +41,7 @@ import { resetDispatcherForTests } from "../../../route-handler/auth-handler";
 import { createDynamicHandlers } from "../../../routeHandler";
 import { _resetEnvCache } from "../../../shared/lib/env";
 import { sanitizeConfig } from "../../../shared/types/config";
+import { SingleQueryService } from "../services/single-query-service";
 
 /** The Single nobody has saved: readable by anyone, with a default. */
 const SLUG = "rol_about";
@@ -234,6 +235,17 @@ describe.each(DIALECTS)(
     it("answers the REST read and a creating Direct API read with the defaults on a read-only login, saying so once", async () => {
       const login = await readOnlyLogin();
       const warn = vi.spyOn(console, "warn");
+      // Each attempt to store the default document: on a login that may only
+      // read, only the first read may try, since each try opens a transaction
+      // and takes a lock the database refuses. A warning said once proves
+      // nothing about this; a later read that tried again would say nothing
+      // either.
+      const attempts = vi.spyOn(
+        SingleQueryService.prototype as unknown as {
+          createDefaultDocumentOnce: (...args: unknown[]) => Promise<unknown>;
+        },
+        "createDefaultDocumentOnce"
+      );
       const { nextly, handlers } = await productionStart(login);
 
       const response = await restRead(handlers);
@@ -259,6 +271,7 @@ describe.each(DIALECTS)(
         .map(call => call.map(String).join(" "))
         .filter(line => COULD_NOT_STORE.test(line) && line.includes(SLUG));
       expect(said).toHaveLength(1);
+      expect(attempts).toHaveBeenCalledTimes(1);
       expect(await storedDocuments()).toBe(0);
     }, 180_000);
   }
