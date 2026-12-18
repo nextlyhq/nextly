@@ -160,7 +160,10 @@ describe.each(getConfiguredTestDialects())(
       const author = await permittedAuthor(t);
       const created = await handlerOf(t).createEntry(
         { collectionName: "glossary", overrideAccess: true, locale: "en" },
-        { term: "Live", status: "published" }
+        // A title too: the collection declares none, so publishing is refused
+        // by the title's required rule since an untitled draft stays
+        // untitled (#6010).
+        { title: "Live", term: "Live", status: "published" }
       );
       const id = (created.data as { id?: string } | undefined)?.id;
       if (typeof id !== "string") throw new Error("no id from create");

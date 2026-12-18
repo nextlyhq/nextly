@@ -8,15 +8,15 @@ go as you grow.
 ## When to use
 
 Choose `blank` when you want to build everything from scratch but
-appreciate having the right folder structure waiting for you. Pick
-[`blog`](../blog/README.md) instead if you want a populated example
-with collections, singles, frontend pages, RSS, search, and demo
-content already wired up.
+appreciate having the right folder structure waiting for you. For a
+blog's pages written in code (lists, details, images, drafts and a
+feed), follow
+[Build your front end in code](https://nextlyhq.com/docs/guides/build-your-front-end-in-code).
 
 ## Scaffold
 
 ```bash
-pnpm create nextly-app@alpha my-app --template blank
+pnpm create nextly-app@alpha my-app --start blank
 ```
 
 ## What you get
@@ -59,5 +59,5 @@ belongs there. Replace them with real code as you build.
 - **Configure storage / email** — see
   [`nextlyhq.com/docs`](https://nextlyhq.com/docs) for adapter setup.
 
-See [`templates/blog/README.md`](../blog/README.md) for a fully
-populated example showing all of the above wired up.
+See [Build your front end in code](https://nextlyhq.com/docs/guides/build-your-front-end-in-code)
+for a blog's pages written this way: lists, details, images, drafts and a feed.

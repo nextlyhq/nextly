@@ -243,6 +243,43 @@ describe("assertBootPluginsInstalled", () => {
     ).resolves.toBeUndefined();
   });
 
+  // A plugin `nextly migrate` recorded removed from the config with its data kept, listed again:
+  // refused in production and in development alike, as a `--keep-data` uninstall is, naming the
+  // install that reinstates it. Read as no record, it would only be warned about in development.
+  it.each([true, false])(
+    "refuses a plugin recorded removed from code and listed again (production %s)",
+    async production => {
+      await expect(
+        boot({
+          production,
+          readLifecycleEvents: async () => [
+            lifecycleRow("auth", "installed", 1),
+            lifecycleRow("seo", "installed", 1),
+            lifecycleRow("seo", "removed-from-code", 2),
+          ],
+        })
+      ).rejects.toMatchObject({
+        code: "PLUGIN_SCHEMA_UNINSTALLED",
+        publicMessage: expect.stringContaining(
+          'Run "nextly plugins install seo" to reinstate it with its data'
+        ),
+        logContext: { plugin: "seo", state: "removed-from-code" },
+      });
+    }
+  );
+
+  it("boots once the install that reinstates a plugin removed from code has recorded it", async () => {
+    await expect(
+      boot({
+        readLifecycleEvents: async () => [
+          lifecycleRow("auth", "installed", 1),
+          lifecycleRow("seo", "removed-from-code", 1),
+          lifecycleRow("seo", "installed", 2),
+        ],
+      })
+    ).resolves.toBeUndefined();
+  });
+
   it("refuses a plugin whose owner rows an uninstall marked before these events existed", async () => {
     await expect(
       boot({

@@ -6,7 +6,14 @@
  * run, and name the step and why.
  */
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -16,6 +23,7 @@ import {
   ApplyStopped,
   HealthCheckFailed,
   applyPlan,
+  runAccessStep,
   type ApplyStep,
 } from "./apply";
 import { PLUGIN_ADD_APPLY_STEPS, type PluginAddApplyStep } from "./plan";
@@ -259,5 +267,65 @@ describe("applyPlan", () => {
     expect(applied.reason).toContain(
       "node_modules could not be installed again from the restored lockfile"
     );
+  });
+});
+
+describe("runAccessStep", () => {
+  let root: string;
+  let project: string;
+
+  beforeEach(async () => {
+    root = await mkdtemp(join(tmpdir(), "nextly-access-step-"));
+    project = join(root, "project");
+    await mkdir(join(project, "node_modules"), { recursive: true });
+  });
+
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+
+  /** Runs the step for a plugin with no project files, a person approving it. */
+  const record = () =>
+    runAccessStep({
+      cwd: project,
+      packageName: "@acme/p",
+      declaration: { access: { outbound: ["api.example.com"] } },
+      how: "--yes",
+      recordFile: join(project, "nextly.plugins.json"),
+      sources: {
+        localOwner: async () => ({ name: "Ada", email: "ada@example.com" }),
+        gitUser: async () => undefined,
+        agent: async () => null,
+      },
+    });
+
+  it("records the access in the record file beside the config", async () => {
+    const done = await record();
+    expect(done.detail).toBe(
+      "recorded in nextly.plugins.json, approved by Ada <ada@example.com> (--yes)"
+    );
+    expect(
+      JSON.parse(await readFile(join(project, "nextly.plugins.json"), "utf8"))
+    ).toMatchObject({ plugins: { "@acme/p": { files: [] } } });
+  });
+
+  it("refuses a record file that is a link out of the project, and leaves its target as it was", async () => {
+    const outside = join(root, "outside.json");
+    await writeFile(outside, "theirs\n");
+    await symlink(outside, join(project, "nextly.plugins.json"));
+    await expect(record()).rejects.toThrow(
+      /nextly\.plugins\.json can't be written/
+    );
+    expect(await readFile(outside, "utf8")).toBe("theirs\n");
+  });
+
+  it("refuses a record file that is a link into node_modules", async () => {
+    const inside = join(project, "node_modules", "record.json");
+    await writeFile(inside, "theirs\n");
+    await symlink(inside, join(project, "nextly.plugins.json"));
+    await expect(record()).rejects.toThrow(
+      /nextly\.plugins\.json can't be written/
+    );
+    expect(await readFile(inside, "utf8")).toBe("theirs\n");
   });
 });

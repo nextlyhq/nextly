@@ -21,6 +21,12 @@ import { expect, type Locator, type Page } from "@playwright/test";
 
 import { block } from "./canvas/editor-driver";
 import { contrastRatio, gotoAdmin, toRgb, type Theme } from "./support/admin";
+import {
+  createPage,
+  openWithMeter,
+  readingLists,
+  stamp,
+} from "./support/builder-chrome";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 
@@ -190,7 +196,13 @@ for (const theme of ["light", "dark"] as const) {
     test("opens its page menu and page data popover on the panel surface, legibly", async ({
       page,
     }) => {
-      await openBuilder(page, theme);
+      // The page data meter shows only near the limit, so this test reads a
+      // page of its own carrying lists that read, with the site's limit
+      // lowered to the page's count, as the chrome support module does.
+      const { id } = await createPage(page.request, {
+        nodes: readingLists(stamp()),
+      });
+      await openWithMeter(page, id, { width: 1440, height: 900, theme });
       const panel = await toRgb(page, await groundBehind(rail(page)));
 
       await page.getByRole("button", { name: /: switch page$/ }).click();
@@ -201,8 +213,7 @@ for (const theme of ["light", "dark"] as const) {
       await page.keyboard.press("Escape");
       await expect(menu).toBeHidden();
 
-      // Page settings' line, there at every level, as the top bar's meter
-      // is only near the limit.
+      // Page settings' line, shown near the limit as the top bar's meter is.
       await page.locator('.nx-read-meter[data-place="settings"]').click();
       const reads = page.locator(".nx-read-panel");
       await expect(reads).toBeVisible();
