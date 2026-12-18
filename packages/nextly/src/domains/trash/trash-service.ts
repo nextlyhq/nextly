@@ -940,9 +940,18 @@ async function requireGroupRestorable(
 ): Promise<void> {
   if (caller.overrideAccess === true) return;
   const kept = await readTrashRecord(adapter(), record.id);
-  const slugs = new Set<string>();
+  // Each collection once, however many of its entries the group holds: a
+  // group can hold hundreds, and each lookup reads the registry.
+  const collections = new Map<string, { slug: string; id?: string }>();
   for (const member of kept?.stored.deletedWith ?? []) {
-    const now = await collectionOf(member.collection, member.collectionId);
+    collections.set(`${member.collectionId ?? ""}\u0000${member.collection}`, {
+      slug: member.collection,
+      ...(member.collectionId === undefined ? {} : { id: member.collectionId }),
+    });
+  }
+  const slugs = new Set<string>();
+  for (const { slug, id } of collections.values()) {
+    const now = await collectionOf(slug, id);
     if (now !== undefined && now.slug !== record.scopeSlug) slugs.add(now.slug);
   }
   const lacking: string[] = [];
