@@ -150,7 +150,7 @@ describe("⌘K's Recently visited", () => {
     openPalette();
 
     await waitFor(() => expect(headings()[0]).toBe("Recently visited"));
-    expect(api.get).toHaveBeenCalledWith("/me/recent?limit=5");
+    expect(api.get).toHaveBeenCalledWith("/me/recent");
     expect(rowsUnder("Recently visited")).toEqual([
       "FifthPosts",
       "HomepageSingle",

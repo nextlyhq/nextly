@@ -24,7 +24,12 @@ import type { DocumentAddressOf } from "@admin/lib/navigation/useDocumentAddress
 /** Every read of the person's recent items starts with this key. */
 export const RECENT_ITEMS_KEY = ["me", "recent"] as const;
 
-const RECENT_PATH = "/me/recent";
+/**
+ * The one read of the person's recent items, as the startup request names it:
+ * the server's newest five, which ⌘K lists and the panel lists the first of.
+ * One path, so the startup request's answer is taken by whichever asks first.
+ */
+export const RECENT_PATH = "/me/recent";
 
 /** What an open names: an entry of a collection, or a Single. */
 export type RecentTarget =
@@ -93,20 +98,18 @@ function useSession(): number {
 }
 
 /**
- * The person's newest `limit` items they may read now, newest first. Keyed by
- * the session as well, so a person confirmed in the page after another (a
- * sign-out, or a switch with none between) is never drawn the last one's.
+ * The person's newest items they may read now, newest first (the server's
+ * five). Keyed by the session as well, so a person confirmed in the page
+ * after another (a sign-out, or a switch with none between) is never drawn
+ * the last one's.
  */
-export function useRecentItems(
-  limit: number,
-  { enabled = true }: { enabled?: boolean } = {}
-) {
+export function useRecentItems({ enabled = true }: { enabled?: boolean } = {}) {
   const session = useSession();
   return useQuery({
-    queryKey: [...RECENT_ITEMS_KEY, session, limit],
+    queryKey: [...RECENT_ITEMS_KEY, session],
     queryFn: async (): Promise<RecentItem[]> => {
       const answer = await protectedApi.get<{ items: RecentItem[] }>(
-        `${RECENT_PATH}?limit=${limit}`
+        RECENT_PATH
       );
       return answer.items;
     },

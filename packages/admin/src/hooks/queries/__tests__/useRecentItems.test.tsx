@@ -60,15 +60,15 @@ beforeEach(() => {
 });
 
 describe("the person's recent items", () => {
-  it("reads the newest it asks for, as the server answers them", async () => {
-    const { result } = renderHook(() => useRecentItems(3), { wrapper });
+  it("reads the person's newest, as the server answers them", async () => {
+    const { result } = renderHook(() => useRecentItems(), { wrapper });
 
     await waitFor(() => expect(result.current.data).toEqual([ITEM]));
-    expect(api.get).toHaveBeenCalledWith("/me/recent?limit=3");
+    expect(api.get).toHaveBeenCalledWith("/me/recent");
   });
 
   it("never draws the last person's for the next one confirmed in the page", async () => {
-    const { result } = renderHook(() => useRecentItems(3), { wrapper });
+    const { result } = renderHook(() => useRecentItems(), { wrapper });
     await waitFor(() => expect(result.current.data).toEqual([ITEM]));
 
     // The next person's own read is still on its way.
@@ -127,7 +127,7 @@ describe("recording an open", () => {
   });
 
   it("reads the person's recent items again once an open is recorded", async () => {
-    renderHook(() => useRecentItems(3), { wrapper });
+    renderHook(() => useRecentItems(), { wrapper });
     await waitFor(() => expect(api.get).toHaveBeenCalledTimes(1));
 
     renderHook(() => useRecordOpen(entry("p1")), { wrapper });

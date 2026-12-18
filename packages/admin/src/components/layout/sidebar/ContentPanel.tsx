@@ -125,7 +125,7 @@ export function ContentPanel({
   const keepLastList = useKeepLastList();
   // The person's recent items, waited for with the headings so the list
   // does not move down when they arrive; a read that failed hides Recent.
-  const recent = useRecentItems(RECENT_IN_PANEL);
+  const recent = useRecentItems();
   const waiting = arranging || (recent.isPending && !recent.isError);
 
   // How many plugin menu items each heading lists, beside its types.
@@ -140,7 +140,10 @@ export function ContentPanel({
       {/* Outside the Content nav: opening a recent item is not choosing the
           list Content opens next. */}
       {waiting ? null : (
-        <RecentItems items={recent.data ?? []} isActive={isActive} />
+        <RecentItems
+          items={(recent.data ?? []).slice(0, RECENT_IN_PANEL)}
+          isActive={isActive}
+        />
       )}
 
       <nav

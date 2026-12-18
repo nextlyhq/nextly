@@ -302,10 +302,13 @@ function PaletteResultsList({
   const { hasPermission } = useCurrentUserPermissions();
   // The person's recently visited items, for the empty box: read while the
   // palette is open, and drawn only while nothing is typed.
-  const recent = useRecentItems(RECENTLY_VISITED_IN_PALETTE);
+  const recent = useRecentItems();
   const addressOf = useDocumentAddress();
   const recordPick = useRecordPick();
-  const recentItems = search === "" ? (recent.data ?? []) : [];
+  const recentItems =
+    search === ""
+      ? (recent.data ?? []).slice(0, RECENTLY_VISITED_IN_PALETTE)
+      : [];
   const recentRows = recentlyVisitedRows(
     recentItems,
     addressOf,

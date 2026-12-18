@@ -331,7 +331,6 @@ import {
 import { useRecentItems } from "@admin/hooks/queries/useRecentItems";
 
 import { ContentPanel } from "../ContentPanel";
-import { RECENT_IN_PANEL } from "../RecentItems";
 
 /** The panel as the sidebar draws it. */
 function Panel(
@@ -390,14 +389,11 @@ async function recentKnown(): Promise<void> {
       ? Promise.resolve({ items: [] })
       : (others?.(path) ?? Promise.reject(new Error(`unexpected ${path}`)))
   );
-  const { result, unmount } = renderHook(
-    () => useRecentItems(RECENT_IN_PANEL),
-    {
-      wrapper: ({ children }: { children: React.ReactNode }) => (
-        <QueryClientProvider client={client}>{children}</QueryClientProvider>
-      ),
-    }
-  );
+  const { result, unmount } = renderHook(() => useRecentItems(), {
+    wrapper: ({ children }: { children: React.ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    ),
+  });
   await waitFor(() => expect(result.current.isPending).toBe(false));
   unmount();
 }
