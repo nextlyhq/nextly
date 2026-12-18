@@ -5,7 +5,14 @@
  * (`--yes`) the person gave by ticking the feature, or every add is refused
  * and the new project is left half made.
  */
-import { access, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import {
+  access,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -61,60 +68,93 @@ describe("adding the features ticked at install", () => {
   describe("the Blank start's welcome page, which serves / as the Page Builder's pages route does", () => {
     const welcome = () =>
       path.join(cwd, "src", "app", "(frontend)", "page.tsx");
-    const there = async () =>
-      access(welcome()).then(
+    const route = () =>
+      path.join(cwd, "src", "app", "(frontend)", "[[...slug]]", "page.tsx");
+    const WELCOME = "export default function Page() {}\n";
+    const there = async (file: string) =>
+      access(file).then(
         () => true,
         () => false
       );
 
     beforeEach(async () => {
       await mkdir(path.dirname(welcome()), { recursive: true });
-      await writeFile(welcome(), "export default function Page() {}\n");
+      await writeFile(welcome(), WELCOME);
     });
 
-    /** The adds, each succeeding unless it adds `failing`. */
-    const run =
-      (failing?: string) =>
-      async (_file: string, args: readonly string[]): Promise<void> => {
-        if (failing !== undefined && args.includes(failing)) {
+    /**
+     * The adds, as `nextly plugins add` makes them: the Page Builder's writes
+     * its route unless `writes` is false, and the add of `failing` fails.
+     * Records whether the welcome page was there when each add ran, which is
+     * what decides whether the add names it as a conflict and copies nothing.
+     */
+    const adds = (options: { failing?: string; writes?: boolean } = {}) => {
+      const welcomeAtTheAdd: boolean[] = [];
+      const run = async (_file: string, args: readonly string[]) => {
+        welcomeAtTheAdd.push(await there(welcome()));
+        if (options.failing !== undefined && args.includes(options.failing)) {
           throw new Error("the add failed");
         }
+        if (
+          args.includes("@nextlyhq/plugin-page-builder") &&
+          options.writes !== false
+        ) {
+          await mkdir(path.dirname(route()), { recursive: true });
+          await writeFile(route(), "export default function Pages() {}\n");
+        }
       };
+      return { run, welcomeAtTheAdd };
+    };
 
-    it("is removed from a new project once the Page Builder is added, so the build has one route for /", async () => {
-      // The control: it is there until the add.
-      expect(await there()).toBe(true);
+    it("is out of the way of a new project's Page Builder add, so the add writes the route, and gone after it", async () => {
+      const { run, welcomeAtTheAdd } = adds();
       await addFeatures(cwd, ["page-builder"], "npm", () => {}, {
         newProject: true,
-        run: run(),
+        run,
       });
-      expect(await there()).toBe(false);
+      expect(welcomeAtTheAdd).toEqual([false]);
+      expect(await there(welcome())).toBe(false);
+      expect(await there(route())).toBe(true);
     });
 
-    it("stays where another feature is added", async () => {
-      await addFeatures(cwd, ["seo", "forms"], "npm", () => {}, {
-        newProject: true,
-        run: run(),
-      });
-      expect(await there()).toBe(true);
-    });
-
-    it("stays when the Page Builder's add fails, so the project keeps a page at /", async () => {
+    it("is put back, as it was, when the Page Builder's add fails", async () => {
+      const { run } = adds({ failing: "@nextlyhq/plugin-page-builder" });
       await expect(
         addFeatures(cwd, ["page-builder"], "npm", () => {}, {
           newProject: true,
-          run: run("@nextlyhq/plugin-page-builder"),
+          run,
         })
       ).rejects.toThrow("Adding Page Builder failed");
-      expect(await there()).toBe(true);
+      expect(await readFile(welcome(), "utf8")).toBe(WELCOME);
+    });
+
+    it("is put back when the add wrote no route in its place, so / still has a page", async () => {
+      const { run } = adds({ writes: false });
+      await addFeatures(cwd, ["page-builder"], "npm", () => {}, {
+        newProject: true,
+        run,
+      });
+      expect(await readFile(welcome(), "utf8")).toBe(WELCOME);
+    });
+
+    it("stays where another feature is added", async () => {
+      const { run, welcomeAtTheAdd } = adds();
+      await addFeatures(cwd, ["seo", "forms"], "npm", () => {}, {
+        newProject: true,
+        run,
+      });
+      expect(welcomeAtTheAdd).toEqual([true, true]);
+      expect(await there(welcome())).toBe(true);
     });
 
     it("stays in an app that was there already, whose page it is", async () => {
+      const { run, welcomeAtTheAdd } = adds();
       await addFeatures(cwd, ["page-builder"], "npm", () => {}, {
         newProject: false,
-        run: run(),
+        run,
       });
-      expect(await there()).toBe(true);
+      expect(welcomeAtTheAdd).toEqual([true]);
+      expect(await there(welcome())).toBe(true);
     });
   });
 

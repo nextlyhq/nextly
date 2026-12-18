@@ -29,6 +29,7 @@ import {
   newestMigrationIn,
   type RunnersFolderReading,
 } from "./domains/schema/build-schema-version";
+import { NextlyError } from "./errors/nextly-error";
 import { nextlyTracingIncludes } from "./next-runtime-includes";
 import { statedDialect } from "./shared/lib/stated-dialect";
 import { DEFAULT_MIGRATIONS_DIR } from "./shared/types/migrations-dir-default";
@@ -245,14 +246,16 @@ function withUploadHeaders(
     | (() => Promise<NextlyHeaderRule[]>)
     | undefined;
   return async () => {
-    const own = (await theirs?.()) ?? [];
-    // A rule the config sends already, as a new project's config does from
-    // its own `headers()`, is not added a second time.
-    const sent = new Set(own.map(rule => JSON.stringify(rule)));
-    return [
-      ...own,
-      ...nextlyUploadHeaders().filter(rule => !sent.has(JSON.stringify(rule))),
-    ];
+    const ours = nextlyUploadHeaders();
+    // A config that sends the upload rules itself, as a new project's does
+    // from its own `headers()`, gets them once: its copies are dropped and
+    // Nextly's kept last, since Next.js applies the last matching rule for a
+    // header and the SVG policy must win over a site-wide one.
+    const sent = new Set(ours.map(rule => JSON.stringify(rule)));
+    const own = ((await theirs?.()) ?? []).filter(
+      rule => !sent.has(JSON.stringify(rule))
+    );
+    return [...own, ...ours];
   };
 }
 
@@ -640,9 +643,19 @@ function loadRunnersReading(): RunnersFolderReading {
 }
 
 export function withNextly<T extends object>(
-  nextConfig: T,
+  // A function is an object too, but not a config this can wrap.
+  nextConfig: T extends (...args: never[]) => unknown ? never : T,
   options: WithNextlyOptions = {}
 ): T {
+  // Next.js also takes a config written as a function of the build phase.
+  // Spread as an object it would keep none of the app's settings, so it is
+  // refused here, at the one place that would lose them, rather than lost.
+  if (typeof nextConfig === "function") {
+    throw NextlyError.configuration({
+      logMessage:
+        "withNextly() takes a Next.js config object, not a function of the build phase: call withNextly() on the object it returns.",
+    });
+  }
   // Any object: Next.js types a config as `NextConfig`, an interface with no
   // index signature, so asking for `Record<string, unknown>` refused
   // `withNextly(nextConfig)` in a typed next.config.ts. Read through one view

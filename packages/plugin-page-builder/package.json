@@ -118,6 +118,18 @@
       {
         "path": "src/app/(frontend)/page.tsx",
         "reason": "it serves / too, as the page builder's pages route does, and two routes for one address stop the build; move what it shows into a page, or remove it"
+      },
+      {
+        "path": "src/app/[...slug]/page.tsx",
+        "reason": "it is a pages route of your own, and the page builder's beside it stops the build; keep yours, or remove it for the page builder's"
+      },
+      {
+        "path": "src/app/[[...slug]]/page.tsx",
+        "reason": "it is a pages route of your own, and the page builder's beside it stops the build; keep yours, or remove it for the page builder's"
+      },
+      {
+        "path": "src/app/(frontend)/[...slug]/page.tsx",
+        "reason": "it is a pages route of your own, and the page builder's beside it stops the build; keep yours, or remove it for the page builder's"
       }
     ],
     "steps": {

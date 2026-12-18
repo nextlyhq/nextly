@@ -45,6 +45,12 @@ describe("the project files the SEO plugin adds", () => {
     ]);
   });
 
+  it("name a middleware file as a conflict, since Next.js refuses to build with it beside proxy.ts", () => {
+    expect(
+      manifest.nextly.conflictingFiles?.map(conflict => conflict.path)
+    ).toEqual(["src/middleware.ts", "middleware.ts"]);
+  });
+
   it("copy the Proxy from a file the package publishes", () => {
     expect(existsSync(new URL("project-files/proxy.ts", packageRoot))).toBe(
       true

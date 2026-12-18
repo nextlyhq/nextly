@@ -100,6 +100,16 @@
         }
       }
     ],
+    "conflictingFiles": [
+      {
+        "path": "src/middleware.ts",
+        "reason": "Next.js refuses to build with both a middleware file and the proxy.ts the SEO plugin adds; move what it does into src/proxy.ts, as composeProxy shows"
+      },
+      {
+        "path": "middleware.ts",
+        "reason": "Next.js refuses to build with both a middleware file and the proxy.ts the SEO plugin adds; move what it does into src/proxy.ts, as composeProxy shows"
+      }
+    ],
     "steps": {
       "install": true,
       "uninstall": true

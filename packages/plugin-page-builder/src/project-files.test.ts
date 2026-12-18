@@ -100,9 +100,15 @@ describe("the project files the page builder adds", () => {
     });
   });
 
-  it("name a site's own route for / as a conflict, since two routes for one address stop the build", () => {
+  it("name a site's own route for / and its own pages catch-all as conflicts, since either beside the route stops the build", () => {
     expect(
       manifest.nextly.conflictingFiles?.map(conflict => conflict.path)
-    ).toEqual(["src/app/page.tsx", "src/app/(frontend)/page.tsx"]);
+    ).toEqual([
+      "src/app/page.tsx",
+      "src/app/(frontend)/page.tsx",
+      "src/app/[...slug]/page.tsx",
+      "src/app/[[...slug]]/page.tsx",
+      "src/app/(frontend)/[...slug]/page.tsx",
+    ]);
   });
 });

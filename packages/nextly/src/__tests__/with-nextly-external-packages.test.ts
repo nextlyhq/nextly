@@ -44,6 +44,18 @@ describe("withNextly's server external packages", () => {
     );
   });
 
+  it("refuses a config written as a function, whose settings would otherwise be lost without a word", () => {
+    // Next.js also takes a function of the build phase. Spread as an object
+    // it would leave none of the app's settings; the function's own result is
+    // what to wrap.
+    const phased: object = async () => ({ reactStrictMode: true });
+    expect(() => withNextly(phased)).toThrow(
+      expect.objectContaining({
+        logMessage: expect.stringContaining("the object it returns"),
+      })
+    );
+  });
+
   it("adds to the app's own list rather than replacing it", () => {
     const wrapped = withNextly({ serverExternalPackages: ["my-native-thing"] });
     expect(wrapped.serverExternalPackages).toEqual(

@@ -3,7 +3,7 @@
  * plugin is added by the project's own `nextly plugins add`, after the
  * install. They used to be read, shown and reported, then dropped.
  */
-import { access, mkdtemp, rm } from "node:fs/promises";
+import { access, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -137,21 +137,18 @@ describe("the features ticked at install", () => {
     // The welcome page the start copies, which serves / as the Page Builder's
     // pages route does.
     installLeaves.files = ["src/app/(frontend)/page.tsx"];
-    const welcome = path.join(
-      cwd,
-      site,
-      "src",
-      "app",
-      "(frontend)",
-      "page.tsx"
-    );
-    let thereAtTheAdd = false;
+    const app = path.join(cwd, site, "src", "app", "(frontend)");
+    const welcome = path.join(app, "page.tsx");
+    let thereAtTheAdd: boolean | undefined;
     execa.mockImplementation(async (_file, args) => {
       if (args.includes("@nextlyhq/plugin-page-builder")) {
         thereAtTheAdd = await access(welcome).then(
           () => true,
           () => false
         );
+        // What the add writes in its place.
+        await mkdir(path.join(app, "[[...slug]]"), { recursive: true });
+        await writeFile(path.join(app, "[[...slug]]", "page.tsx"), "");
       }
       return { stdout: "" };
     });
@@ -166,8 +163,8 @@ describe("the features ticked at install", () => {
       features: ["page-builder"],
     });
 
-    // Kept until the add succeeded, then removed.
-    expect(thereAtTheAdd).toBe(true);
+    // Out of the add's way, so it copies its route, and not put back.
+    expect(thereAtTheAdd).toBe(false);
     await expect(access(welcome)).rejects.toThrow();
   });
 
