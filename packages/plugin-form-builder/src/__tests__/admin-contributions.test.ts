@@ -8,7 +8,6 @@ import {
   submissionsCollection,
 } from "../collections/submissions";
 import { formBuilder } from "../plugin";
-import type { CollectionOverrides } from "../types";
 
 /**
  * The editor as the admin registers it, spelled out rather than imported, so
@@ -110,9 +109,6 @@ describe("form-builder contributes.admin (P5 dogfood)", () => {
 describe("the fields a host adds to submissions", () => {
   it("are the collection's fields that are not the plugin's own", () => {
     const { config } = formBuilder({
-      // Widened to the option's own type: the published type intersects
-      // `fields` with the collection config's, which a list of field
-      // helpers' results does not meet, though the plugin takes it.
       formSubmissionOverrides: {
         fields: [
           select({
@@ -137,7 +133,7 @@ describe("the fields a host adds to submissions", () => {
             fields: [text({ name: "secret", admin: { hidden: true } })],
           }),
         ],
-      } as CollectionOverrides,
+      },
     });
     expect(submissionExtensionFields(config)).toEqual([
       { name: "priority", label: "Priority", type: "select" },
