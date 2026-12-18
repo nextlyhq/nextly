@@ -82,7 +82,9 @@ function notConfigured(reason: AIStatus["reason"]): NextlyError {
         : "AI isn't set up on this site, so there are no keys to test.",
     // The same reasons core's AI service refuses a run with, so every door
     // reads the two causes alike.
-    logContext: { reason: `ai-${reason ?? "no-ai-package"}` },
+    logContext: {
+      reason: reason === "turned-off" ? "ai-turned-off" : "ai-no-ai-package",
+    },
   });
 }
 
@@ -95,7 +97,12 @@ function mayNotManage(provider: AIProvider | undefined): NextlyError {
   return NextlyError.forbidden({
     ...(manage === undefined
       ? {}
-      : { publicData: { permission: `${manage.action}-${manage.resource}` } }),
+      : {
+          publicData: {
+            reason: "no-permission" as const,
+            permission: `${manage.action}-${manage.resource}`,
+          },
+        }),
     logContext: { reason: "ai-key-test-forbidden" },
   });
 }

@@ -116,7 +116,10 @@ describe("a key test, as core admits it", () => {
       )
     );
     expect(error.code).toBe("FORBIDDEN");
-    expect(error.publicData).toEqual({ permission: "manage-ai-settings" });
+    expect(error.publicData).toEqual({
+      reason: "no-permission",
+      permission: "manage-ai-settings",
+    });
     expect(provider.test).not.toHaveBeenCalled();
   });
 
