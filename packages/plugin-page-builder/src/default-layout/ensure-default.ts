@@ -162,27 +162,30 @@ async function seed(
     await undo();
     return "kept";
   }
-  // The site's defaults were read before this starter was made. While the
-  // starter was being made and claimed, an administrator may have chosen
-  // their own header or footer — the start seed is deliberately not
-  // awaited, and their save has no revision this run read. Their choice is
-  // theirs: read what the settings hold now, and where a choice stands,
-  // keep it — this run releases its claim, removes the starter it made,
-  // and answers as if the site had been seeded already.
-  const current = await readLayoutSettings(deps.nextly, deps.slugs);
-  if (partsChosen(current)) {
-    await starter.record.release(made).catch((release: unknown) => {
-      deps.warn(
-        "[page-builder] the starter's record from a seed overtaken by a choice could not be removed",
-        {
-          error: release instanceof Error ? release.message : String(release),
-        }
-      );
-    });
-    await undo();
-    return "kept";
-  }
   try {
+    // The site's defaults were read before this starter was made. While the
+    // starter was being made and claimed, an administrator may have chosen
+    // their own header or footer — the start seed is deliberately not
+    // awaited, and their save has no revision this run read. Their choice is
+    // theirs: read what the settings hold now, and where a choice stands,
+    // keep it — this run releases its claim, removes the starter it made,
+    // and answers as if the site had been seeded already. The read runs
+    // inside this cleanup, so a failed read leaves the site the way the
+    // seed's other failures do: claim released, starter removed, the next
+    // start trying again.
+    const current = await readLayoutSettings(deps.nextly, deps.slugs);
+    if (partsChosen(current)) {
+      await starter.record.release(made).catch((release: unknown) => {
+        deps.warn(
+          "[page-builder] the starter's record from a seed overtaken by a choice could not be removed",
+          {
+            error: release instanceof Error ? release.message : String(release),
+          }
+        );
+      });
+      await undo();
+      return "kept";
+    }
     await chooseStarter(deps, current, made);
   } catch (error) {
     await starter.record.release(made).catch((release: unknown) => {
