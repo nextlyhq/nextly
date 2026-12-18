@@ -30,10 +30,8 @@ import { NextlyError } from "../../errors";
 import { getEventBus } from "../../events/event-bus";
 import {
   buildEntryRevalidationIntent,
-  buildSingleRevalidationIntent,
   readRevalidateConfig,
 } from "../../revalidation/intent-builders";
-import type { RevalidationIntent } from "../../revalidation/types";
 import { permissionSlug } from "../../schemas/_zod/rbac";
 import { STORAGE_FORMAT } from "../../schemas/storage-format";
 import {
@@ -46,7 +44,11 @@ import { readableSlugAllowlist } from "../../services/lib/readable-slug-allowlis
 import type { UserContext } from "../collections/services/collection-types";
 import { collectionTableName } from "../collections/services/collection-utils";
 import { mayReadDeletedDocument } from "../content-events/deleted-document-access";
-import { COMPANION_PARENT_COLUMN } from "../i18n/companion-columns";
+import {
+  COMPANION_LOCALE_COLUMN,
+  COMPANION_PARENT_COLUMN,
+} from "../i18n/companion-columns";
+import { callerMayReadReleases } from "../releases/caller-may-read-releases";
 import {
   type ReleaseEventActor,
   SYSTEM_RELEASE_EVENT_ACTOR,
@@ -57,6 +59,7 @@ import { sensitiveFieldPaths } from "../webhooks/sensitive-fields";
 
 import { keptValueAnswerable } from "./field-read-rule";
 import { TRASH_LABEL_FIELDS } from "./move-to-trash";
+import { referrerIntents } from "./referrers";
 import {
   restorePreflight,
   restoreTrashedEntry,
@@ -69,6 +72,7 @@ import {
   TRASH_RESTORE_ACTION,
 } from "./trash-actions";
 import {
+  deletedWithCounts,
   collectionsHoldingItem,
   labelFieldsOf,
   listItemOfRecord,
@@ -372,16 +376,25 @@ export async function listTrashFor(
   };
 }
 
-/** The collection `slug` as a restore reads it now; undefined where gone. */
+/**
+ * The collection as a restore reads it now, with its slug now: by its
+ * registry `id` where one is given, so a rename since the delete still finds
+ * it, and by `slug` otherwise; undefined where gone.
+ */
 async function collectionOf(
-  slug: string
-): Promise<RestoreCollection | undefined> {
-  const record = await getService(
-    "collectionRegistryService"
-  ).getCollectionBySlug(slug);
+  slug: string,
+  id?: string
+): Promise<(RestoreCollection & { slug: string }) | undefined> {
+  const registry = getService("collectionRegistryService");
+  const record =
+    id === undefined
+      ? await registry.getCollectionBySlug(slug)
+      : ((await registry.getAllCollections()).find(found => found.id === id) ??
+        null);
   if (record === null) return undefined;
   return {
-    tableName: collectionTableName(record, slug),
+    slug: record.slug,
+    tableName: collectionTableName(record, record.slug),
     fields: record.fields ?? [],
     lifecycle: record.status === true,
     id: record.id,
@@ -415,140 +428,53 @@ function announceRestored(
   }
 }
 
-/** The `slug` column of `table`'s rows matching `where`, where it has one. */
-async function slugsIn(table: string, where: WhereClause): Promise<string[]> {
+/** The text `column` holds in `table`'s rows matching `where`, where it has one. */
+async function textsIn(
+  table: string,
+  where: WhereClause,
+  column = "slug"
+): Promise<string[]> {
   try {
-    const rows = await adapter().select<{ slug?: unknown }>(table, { where });
+    const rows = await adapter().select<Record<string, unknown>>(table, {
+      where,
+    });
     return rows
-      .map(row => row.slug)
+      .map(row => row[column])
       .filter(
-        (slug): slug is string => typeof slug === "string" && slug !== ""
+        (text): text is string => typeof text === "string" && text !== ""
       );
   } catch {
-    // A table this process does not hold has no slug to invalidate.
+    // A table this process does not hold has nothing to invalidate.
     return [];
   }
 }
 
 /**
- * The slugs a restored entry is addressed by: its own row's, or, where the
- * slug is translated, each language's. A page cached under one of them while
- * the entry was gone (a "not found") is invalidated with them.
+ * What a restored entry is addressed by: its own row's slug, or, where the
+ * slug is translated, each language's, and each language it has rows in (a
+ * read cached for one language is tagged with it). A page cached under one of
+ * them while the entry was gone (a "not found") is invalidated with them.
  */
-async function slugsOfRestored(
+async function addressOfRestored(
   tableName: string,
   id: string
-): Promise<{ slug?: string; localizedSlugs?: string[] }> {
-  const [slug] = await slugsIn(tableName, {
+): Promise<{ slug?: string; localizedSlugs?: string[]; locales: string[] }> {
+  const [slug] = await textsIn(tableName, {
     and: [{ column: "id", op: "=", value: id }],
   });
-  const localizedSlugs = await slugsIn(
-    `${tableName}${STORAGE_FORMAT.companionSuffix}`,
-    { and: [{ column: COMPANION_PARENT_COLUMN, op: "=", value: id }] }
-  );
+  const languageRows = `${tableName}${STORAGE_FORMAT.companionSuffix}`;
+  const ofEntry: WhereClause = {
+    and: [{ column: COMPANION_PARENT_COLUMN, op: "=", value: id }],
+  };
+  const localizedSlugs = await textsIn(languageRows, ofEntry);
+  const locales = [
+    ...new Set(await textsIn(languageRows, ofEntry, COMPANION_LOCALE_COLUMN)),
+  ];
   return {
     ...(slug === undefined ? {} : { slug }),
     ...(localizedSlugs.length === 0 ? {} : { localizedSlugs }),
+    locales,
   };
-}
-
-/** An entity a restore may have written a reference back into. */
-interface TouchedSource {
-  kind: "collection" | "single";
-  slug: string;
-  ids: string[];
-}
-
-/**
- * The entry a field-group row of `table` belongs to: its parent row, walked
- * up through any enclosing group to the collection's or Single's own table.
- */
-async function entriesHoldingGroupRows(
-  table: string,
-  ids: readonly string[],
-  owners: ReadonlyMap<string, { kind: "collection" | "single"; slug: string }>
-): Promise<TouchedSource[]> {
-  const found: TouchedSource[] = [];
-  // Up to the entity's own row, however deep the groups go; a row seen
-  // twice ends the walk, so a malformed chain cannot loop.
-  const seen = new Set<string>();
-  let level = [{ table, ids: [...ids] }];
-  while (level.length > 0) {
-    const next: { table: string; ids: string[] }[] = [];
-    for (const parent of await parentsOf(level)) {
-      const key = `${parent.table}\u0000${parent.id}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      const owner = owners.get(parent.table);
-      if (owner !== undefined) found.push({ ...owner, ids: [parent.id] });
-      else if (parent.table !== "") {
-        next.push({ table: parent.table, ids: [parent.id] });
-      }
-    }
-    level = next;
-  }
-  return found;
-}
-
-/** The parent row of each field-group row named, by its table and id. */
-async function parentsOf(
-  rows: readonly { table: string; ids: string[] }[]
-): Promise<{ table: string; id: string }[]> {
-  const parents: { table: string; id: string }[] = [];
-  for (const { table, ids } of rows) {
-    if (ids.length === 0) continue;
-    const found = await adapter().select<{
-      _parent_table?: unknown;
-      _parent_id?: unknown;
-    }>(table, {
-      columns: ["_parent_table", "_parent_id"],
-      where: { and: [{ column: "id", op: "IN", value: ids }] },
-    });
-    for (const row of found) {
-      parents.push({
-        table: typeof row._parent_table === "string" ? row._parent_table : "",
-        id: typeof row._parent_id === "string" ? row._parent_id : "",
-      });
-    }
-  }
-  return parents;
-}
-
-/**
- * The other entries whose relation to the restored entry a restore may have
- * written back, from what its trash record kept: each collection entry and
- * Single that held it, and for a field group's row, the entry that holds the
- * row. A reference kept before its source was recorded is passed over.
- */
-async function touchedSources(
-  incoming: readonly KeptIncoming[],
-  sources: SourceLookup
-): Promise<TouchedSource[]> {
-  const touched: TouchedSource[] = [];
-  let owners:
-    | Map<string, { kind: "collection" | "single"; slug: string }>
-    | undefined;
-  for (const kept of incoming) {
-    const source = kept.source;
-    if (source === undefined) continue;
-    const ids =
-      kept.kind === "links"
-        ? [...kept.sourceIds]
-        : [...kept.ids, ...(kept.languageRows ?? []).map(row => row.parent)];
-    if (source.kind !== "fieldGroup") {
-      // Under the slug it has now: a rename since the delete moved its
-      // cached reads to the new name, which the restore found it by.
-      touched.push({
-        kind: source.kind,
-        slug: await sources.slugOf(source),
-        ids,
-      });
-      continue;
-    }
-    owners ??= await entityTables();
-    touched.push(...(await entriesHoldingGroupRows(kept.table, ids, owners)));
-  }
-  return touched;
 }
 
 /** Every collection's and Single's own table, with what it belongs to. */
@@ -588,10 +514,31 @@ async function invalidateTouchedSources(
   sources: SourceLookup
 ): Promise<void> {
   try {
-    const intents: RevalidationIntent[] = [];
-    for (const source of await touchedSources(incoming, sources)) {
-      intents.push(...(await intentsOf(source)));
-    }
+    const intents = await referrerIntents(adapter(), incoming, {
+      owners: entityTables,
+      slugOf: source => sources.slugOf(source),
+      revalidateOf: async entity =>
+        entity.kind === "single"
+          ? (
+              await getService("singleRegistryService").getSingleBySlug(
+                entity.slug
+              )
+            )?.revalidate
+          : (
+              await getService("collectionRegistryService").getCollectionBySlug(
+                entity.slug
+              )
+            )?.revalidate,
+      languageTableOf: async entity => {
+        if (entity.kind !== "collection") return undefined;
+        const record = await getService(
+          "collectionRegistryService"
+        ).getCollectionBySlug(entity.slug);
+        const table = `${collectionTableName(record ?? {}, entity.slug)}${STORAGE_FORMAT.companionSuffix}`;
+        return (await adapter().tableExists(table)) ? table : undefined;
+      },
+      tableExists: table => adapter().tableExists(table),
+    });
     if (intents.length === 0) return;
     await getService("collectionsHandler")
       .getEntryService()
@@ -599,32 +546,6 @@ async function invalidateTouchedSources(
   } catch {
     // Best-effort, as the restored entry's own invalidation is.
   }
-}
-
-/**
- * The invalidations of one entity a restore wrote a reference back into, as
- * its own write would make them: a Single as a whole, a collection's entries
- * each by id. None where it opted out of revalidation.
- */
-async function intentsOf(source: TouchedSource): Promise<RevalidationIntent[]> {
-  if (source.kind === "single") {
-    const record = await getService("singleRegistryService").getSingleBySlug(
-      source.slug
-    );
-    const intent = buildSingleRevalidationIntent(
-      source.slug,
-      readRevalidateConfig(record ?? {})
-    );
-    return intent === undefined ? [] : [intent];
-  }
-  const record = await getService(
-    "collectionRegistryService"
-  ).getCollectionBySlug(source.slug);
-  const config = readRevalidateConfig(record ?? {});
-  return [...new Set(source.ids)].flatMap(id => {
-    const intent = buildEntryRevalidationIntent(source.slug, config, { id });
-    return intent === undefined ? [] : [intent];
-  });
 }
 
 /**
@@ -645,19 +566,20 @@ async function afterRestore(collection: string, id: string): Promise<void> {
       "collectionRegistryService"
     ).getCollectionBySlug(collection);
     // None where the collection opted out of revalidation.
-    const intent = buildEntryRevalidationIntent(
-      collection,
-      readRevalidateConfig(record ?? {}),
-      {
-        id,
-        ...(await slugsOfRestored(
-          collectionTableName(record ?? {}, collection),
-          id
-        )),
-      }
+    const config = readRevalidateConfig(record ?? {});
+    const { locales, ...address } = await addressOfRestored(
+      collectionTableName(record ?? {}, collection),
+      id
     );
-    if (intent !== undefined)
-      await entries().flushRevalidationIntents([intent]);
+    const fields = { id, ...address };
+    // Its id and slugs, and each language's own tag.
+    const intents = [
+      buildEntryRevalidationIntent(collection, config, fields),
+      ...locales.map(locale =>
+        buildEntryRevalidationIntent(collection, config, { ...fields, locale })
+      ),
+    ].filter(intent => intent !== undefined);
+    if (intents.length > 0) await entries().flushRevalidationIntents(intents);
   });
   await bestEffort(() =>
     entries().offerPostCommitTxMaintenance({
@@ -999,7 +921,51 @@ async function restorableRecordFor(
       },
     });
   }
+  await requireGroupRestorable(caller, record);
   return record;
+}
+
+/**
+ * Refuses, before anything is written, a restore by a caller who may not
+ * restore every collection of what the entry's delete took with it: one
+ * restore brings the whole group back, so it needs `restore-<collection>` on
+ * each, asked as the entry's own is (`holds`). Each collection is judged
+ * under its slug now, found by its registry id as the restore finds it, so
+ * a rename since the delete is judged by the name it has; one gone since is
+ * left to the restore, which refuses it. Trusted code is not asked.
+ */
+async function requireGroupRestorable(
+  caller: TrashCaller,
+  record: TrashListItem
+): Promise<void> {
+  if (caller.overrideAccess === true) return;
+  const kept = await readTrashRecord(adapter(), record.id);
+  // Each collection once, however many of its entries the group holds: a
+  // group can hold hundreds, and each lookup reads the registry.
+  const collections = new Map<string, { slug: string; id?: string }>();
+  for (const member of kept?.stored.deletedWith ?? []) {
+    collections.set(`${member.collectionId ?? ""}\u0000${member.collection}`, {
+      slug: member.collection,
+      ...(member.collectionId === undefined ? {} : { id: member.collectionId }),
+    });
+  }
+  const slugs = new Set<string>();
+  for (const { slug, id } of collections.values()) {
+    const now = await collectionOf(slug, id);
+    if (now !== undefined && now.slug !== record.scopeSlug) slugs.add(now.slug);
+  }
+  const lacking: string[] = [];
+  for (const slug of slugs) {
+    if (!(await holds(caller, RESTORE_ACTION, slug))) lacking.push(slug);
+  }
+  if (lacking.length === 0) return;
+  throw NextlyError.trashGroupRestoreNotGranted({
+    logContext: {
+      reason: "restore-group-not-granted",
+      collection: record.scopeSlug,
+      lacking,
+    },
+  });
 }
 
 /**
@@ -1050,12 +1016,23 @@ export async function restoreFor(
   const readDocument = await entryService().eventDocumentReader(
     record.scopeSlug
   );
-  const { result, document } = await restoreTrashedEntry(
+  const { result, document, members } = await restoreTrashedEntry(
     {
       adapter: adapter(),
       collectionOf,
       fieldGroups,
       entityFieldsOf: source => sources.fieldsOf(source),
+      // Asked as a listing asks it, of each collection of what the deletion
+      // took: a value of one the caller may not read is never answered.
+      ...(caller.overrideAccess === true
+        ? {}
+        : {
+            mayReadDeleted: (slug: string) =>
+              mayReadDeletedDocument(
+                { kind: "collection", slug },
+                readerOf(caller)
+              ),
+          }),
       // Each release changed records it as the person, or key, who restored.
       withdrawFromReleases: (tx, entry) =>
         releases.withdrawFromOpenReleasesOn(
@@ -1090,9 +1067,40 @@ export async function restoreFor(
     if (document !== undefined) {
       announceRestored(result.collection, result.id, document, caller.user);
     }
-    await invalidateTouchedSources(kept?.stored.incoming ?? [], sources);
+    // And each entry the deletion took with it, back with it: its own pages,
+    // and the entries whose references to it were put back.
+    for (const member of members ?? []) {
+      await afterRestore(member.collection, member.id);
+    }
+    await invalidateTouchedSources(
+      [
+        ...(kept?.stored.incoming ?? []),
+        ...(members ?? []).flatMap(member => member.incoming),
+      ],
+      sources
+    );
   }
-  return result;
+  return answeredTo(caller, result);
+}
+
+/**
+ * A restore's answer as `caller` may see it: the releases it took the entry
+ * and what was deleted with it out of are named only to a caller who may read
+ * releases, by the releases service's own decision. Their ids are read in
+ * full before this, to revalidate them.
+ */
+async function answeredTo(
+  caller: TrashCaller,
+  result: RestoreEntryResult
+): Promise<RestoreEntryResult> {
+  if (!result.restored || result.notPutBack === undefined) return result;
+  if (result.notPutBack.releases.length === 0) return result;
+  if (await callerMayReadReleases(caller)) return result;
+  const notPutBack = { ...result.notPutBack, releases: [] };
+  const { notPutBack: _all, ...rest } = result;
+  return notPutBack.links > 0 || notPutBack.relationsCleared.length > 0
+    ? { ...rest, notPutBack }
+    : rest;
 }
 
 /** What an emptying takes. */
@@ -1172,7 +1180,21 @@ export async function describeEmptyFor(
     records.push(...items);
     const last = items.at(-1);
     if (items.length < DESCRIBE_PAGE || last === undefined) {
-      return labelsAnswered(caller, records);
+      // What each would take for good with it: the entries its deletion
+      // took, which go with it, so a person is told before they empty.
+      const counts = await deletedWithCounts(
+        adapter(),
+        records.map(record => record.id)
+      );
+      return labelsAnswered(
+        caller,
+        records.map(record => {
+          const count = counts.get(record.id);
+          return count === undefined
+            ? record
+            : { ...record, deletedWith: count };
+        })
+      );
     }
     after = { trashedAt: last.trashedAt, id: last.id };
   }

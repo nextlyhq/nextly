@@ -470,6 +470,25 @@ export class NextlyError extends Error {
   }
 
   /**
+   * A restore of a trashed entry whose delete took entries of other
+   * collections with it, by a caller who may not restore one of those
+   * collections. One restore brings the whole group back, so it needs the
+   * restore permission on each. Forbidden, and the message says why without
+   * naming the collections, one of which the caller may not be allowed to
+   * read; they go to the log.
+   */
+  static trashGroupRestoreNotGranted(opts: {
+    logContext?: Record<string, unknown>;
+  }): NextlyError {
+    return new NextlyError({
+      code: "FORBIDDEN",
+      publicMessage:
+        "This entry was deleted together with entries in other collections, which a restore brings back with it, and restoring them needs permission to restore those collections too.",
+      logContext: opts.logContext,
+    });
+  }
+
+  /**
    * A restore or an emptying of a collection whose trash permission's name
    * (`restore-<collection>` or `empty-<collection>`) another permission holds:
    * one the trash's own seeding did not make, such as one made by hand

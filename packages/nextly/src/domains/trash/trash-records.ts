@@ -40,8 +40,51 @@ export interface TrashRecord {
   purgeAt: Date;
 }
 
-/** A record as a list shows it: everything but its stored rows. */
-export type TrashListItem = Omit<TrashRecord, "stored">;
+/**
+ * A record as a list shows it: everything but its stored rows. `deletedWith` is how many other
+ * entries its deletion took with it, which go for good with it: set where an answer is asked for
+ * before an emptying (`deletedWithCounts`), absent elsewhere.
+ */
+export type TrashListItem = Omit<TrashRecord, "stored"> & {
+  deletedWith?: number;
+};
+
+/** How many records one read of their stored rows takes. */
+const COUNT_CHUNK = 100;
+
+/**
+ * How many entries each record of `ids` keeps beside its own, taken with it by its deletion
+ * (`TrashedEntry.deletedWith`): read from the stored rows, in chunks, only for the records named.
+ * A record keeping none is left out.
+ */
+export async function deletedWithCounts(
+  db: Pick<DrizzleAdapter, "select">,
+  ids: readonly string[]
+): Promise<Map<string, number>> {
+  const counts = new Map<string, number>();
+  for (let start = 0; start < ids.length; start += COUNT_CHUNK) {
+    const rows = await db.select<{ id: string; stored: unknown }>(TRASH_TABLE, {
+      columns: ["id", "stored"],
+      where: {
+        and: [
+          {
+            column: "id",
+            op: "IN",
+            value: ids.slice(start, start + COUNT_CHUNK),
+          },
+        ],
+      },
+    });
+    for (const row of rows) {
+      const stored = (
+        typeof row.stored === "string" ? JSON.parse(row.stored) : row.stored
+      ) as Partial<TrashedEntry> | null;
+      const count = stored?.deletedWith?.length ?? 0;
+      if (count > 0) counts.set(String(row.id), count);
+    }
+  }
+  return counts;
+}
 
 /** The columns a list reads: never the stored rows, which can be large. */
 const LIST_COLUMNS = [
