@@ -179,7 +179,8 @@ function sourcesIn(
  * The packages `file` imports a value from, read without loading it, and
  * through each file of the project's own it imports (`./plugins`), in turn:
  * the plugins a site registers come from these. `complete` is false where a
- * file of its own could not be found or read. Nothing where the config
+ * file of its own could not be found or read, or one imports something only
+ * when it runs. Nothing where the config
  * itself is missing or can't be read.
  */
 export async function importedPackages(
@@ -192,8 +193,8 @@ export async function importedPackages(
   const walk: Walk = {
     packages: new Set(),
     seen: new Set([file]),
-    queue: [{ file, sources: first }],
-    complete: true,
+    queue: [{ file, sources: first.sources }],
+    complete: !first.atRunTime,
     parse,
   };
   for (
@@ -243,18 +244,27 @@ async function follow(walk: Walk, from: string, source: string): Promise<void> {
   }
   if (walk.seen.has(local)) return;
   walk.seen.add(local);
-  const sources = await sourcesOf(local, walk.parse);
-  if (sources === undefined) walk.complete = false;
-  else walk.queue.push({ file: local, sources });
+  const read = await sourcesOf(local, walk.parse);
+  if (read === undefined || read.atRunTime) walk.complete = false;
+  if (read !== undefined)
+    walk.queue.push({ file: local, sources: read.sources });
 }
 
-/** The sources `file` imports or re-exports a value from; nothing where it can't be read. */
+/** A call that imports a module only when the code runs: `import(...)` or `require(...)`. */
+const AT_RUN_TIME = /\bimport\s*\(|\brequire\s*\(/;
+
+/**
+ * The sources `file` imports or re-exports a value from, and whether it
+ * also imports something only when it runs, which the walk can't follow;
+ * nothing where it can't be read.
+ */
 async function sourcesOf(
   file: string,
   parser: Parameters<typeof readProgram>[1]
-): Promise<string[] | undefined> {
+): Promise<{ sources: string[]; atRunTime: boolean } | undefined> {
   const text = await readFile(file, "utf8").catch(() => undefined);
   if (text === undefined) return undefined;
   const program = readProgram(text, parser);
-  return "unread" in program ? undefined : sourcesIn(program);
+  if ("unread" in program) return undefined;
+  return { sources: sourcesIn(program), atRunTime: AT_RUN_TIME.test(text) };
 }

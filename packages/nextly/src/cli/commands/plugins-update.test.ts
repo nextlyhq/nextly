@@ -1211,6 +1211,24 @@ describe("--all", () => {
     expect(asked).toEqual(["@acme/notes"]);
   });
 
+  it("keeps a declared plugin where the config imports something at run time", async () => {
+    await project(V1);
+    await writeFile(
+      join(cwd, "nextly.config.ts"),
+      `import { defineConfig } from "nextly/config";\n\nconst { notesPlugin } = await import("@acme/notes");\n\nexport default defineConfig({ plugins: [notesPlugin] });\n`
+    );
+    const asked: string[] = [];
+    await runUpdateAll(
+      { cwd },
+      createContext({ noColor: true, quiet: true }),
+      async name => {
+        asked.push(name);
+        return { result: { plugins: [] }, exitCode: 0 };
+      }
+    );
+    expect(asked).toEqual(["@acme/notes"]);
+  });
+
   it("counts a plugin the config imports through one of its package's subpaths", async () => {
     await project(V1);
     await writeFile(
