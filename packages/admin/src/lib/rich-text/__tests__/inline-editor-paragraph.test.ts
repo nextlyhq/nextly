@@ -48,6 +48,7 @@ describe("a passage held to one paragraph", () => {
       italic: false,
       wordStyles: [null],
       link: null,
+      styles: { color: null, "background-color": null },
       block: "paragraph",
     });
     session.detach();

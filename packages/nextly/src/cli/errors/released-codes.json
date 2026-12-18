@@ -22,6 +22,7 @@
   "AI_TARGET_NOT_AN_ENTRY": "An AI task that reads the fields of one entry was run on a whole collection, or with no target at all, naming no entry or Single, so there was nothing to read and nothing was sent to a model.",
   "AI_TARGET_NOT_FOUND": "The entry or Single an AI task's run names isn't one the site has, or one the run's caller may read, so nothing was read or sent to a model.",
   "AI_TASK_NOT_DESCRIBED": "The AI package was handed a run without its task's description (instructions, shapes and fields), which a Nextly older than the package doesn't give, so nothing was sent to a model.",
+  "APPROVAL_REQUESTS_NEED_SIGN_IN": "The command reads or withdraws the approval requests of a command-line sign-in and its agent passes, and was asked for with neither, such as with an API key, so it was refused before anything was read or changed.",
   "APPROVALS_NOT_AVAILABLE": "Whether the run may go ahead is for approval rules this version of Nextly does not have yet, so it was refused before anything was changed.",
   "BACKGROUND_RUN_CANCELLED": "A background run the command was waiting for was cancelled before it ended; what it had done is kept.",
   "BACKGROUND_RUN_FAILED": "A background run the command was waiting for failed at a step; what its earlier steps did is kept, and it can be resumed from where it stopped.",
@@ -126,6 +127,7 @@
   "MIGRATE_LANGUAGE_CODES_COLLIDE": "Two language codes, configured or stored, become one code once written in standard form, so `nextly migrate` changed nothing.",
   "MIGRATE_LEDGER_UNREADABLE": "`nextly migrate` found a `nextly_migrations` table of an earlier Nextly release holding records it cannot read, so it moved none of them.",
   "MIGRATE_LOCALIZATION_UNRESOLVED": "`nextly migrate` found stored translations it cannot move into the layout this release keeps without choosing between two values, so it changed nothing.",
+  "MIGRATIONS_FOLDER_UNREADABLE": "`migrate:check` could not read the migrations folder: it may not list it, or a file stands where the folder should be.",
   "MIGRATIONS_WRITER_BUSY": "Another run is writing this project's migration files, so the command wrote nothing.",
   "MIGRATIONS_WRITER_OVERTAKEN": "Another run wrote a migration for this project while the command was part-way, so the command wrote no migration and no snapshot.",
   "MIGRATION_APPLY_FAILED": "The database refused a statement of a migration or of a schema change.",
@@ -253,6 +255,9 @@
   "PLUGIN_ADD_ON_SITE": "`nextly plugins add` was aimed at a saved site with `--site`. Plugins are added in code, on your machine, and reach a site when it is deployed.",
   "PLUGIN_ADD_JSON_NEEDS_PLAN": "`nextly plugins add` was run with `--json` without `--plan` or `--dry-run`. With `--json` it gives the plan as one document and changes nothing.",
   "PLUGIN_ADD_NEEDS_APPROVAL": "`nextly plugins add` was run with no one at a terminal to approve the plan, or with `--json`, and without `--yes`, so it changed nothing.",
+  "PLUGIN_ADD_NEEDS_CONSENT": "`nextly plugins add` refused a plugin that may reach the database directly or decide who is signed in: `nextly.config.ts` does not list it, and only you add that line. Nothing was changed.",
+  "PLUGIN_ADD_ACCESS_DIFFERS": "Once installed, a plugin's package.json declares other access than the one the plan was read from, so `nextly plugins add` put every project file back and refused it.",
+  "PLUGIN_ADD_CONSENT_NAME_DIFFERS": "A plugin asking for direct database access or sign-ins names itself otherwise than its package, so a line listing the package grants nothing. `nextly plugins add` put every file back.",
   "PLUGIN_HAS_INSTALL_SCRIPT": "A plugin's own package declares an install script (`preinstall`, `install` or `postinstall`). `nextly plugins add` never runs a plugin's own scripts, so it refuses the plugin before installing anything.",
   "PLUGIN_DECLARATION_DISAGREES": "Once installed, a plugin's own definition says something its declaration in package.json does not, so `nextly plugins add` put every project file back and refused it.",
   "PLUGIN_ADD_FAILED": "A step of `nextly plugins add` failed after the plan was approved, so every project file it changed was put back and the packages were installed again from the restored lockfile.",
@@ -350,5 +355,8 @@
   "NOT_A_LOCAL_DATABASE": "The command line was asked to run without asking against a database that is not on this machine, so the run was refused before anything was changed.",
   "UNKNOWN_CALLER": "The approval rules were asked about a caller of a kind they don't know, so the run was refused before anything was changed.",
   "PRODUCTION_DATABASE_REFUSED": "This machine's command line was asked for a critical or data-losing run on a database stamped production, or whose stamp couldn't be read, without that run's leave, so nothing was changed.",
-  "AI_IMAGE_INPUT_UNAVAILABLE": "An AI task needs a model to see an image, which this version of the AI package can't send yet, so nothing was sent to a model and nothing was written."
+  "AI_IMAGE_INPUT_UNAVAILABLE": "An AI task needs a model to see an image, which this version of the AI package can't send yet, so nothing was sent to a model and nothing was written.",
+  "SITE_RUN_DECLINED": "A change on a live site was not confirmed at the terminal: its question was answered no or left unanswered, or the site's name was typed wrong, so nothing was sent to run.",
+  "YES_NOT_ACCEPTED": "--yes was given for a question it never answers: consent to remove content or media on a live site, or a live site's question about an agent's run, so nothing was sent to run.",
+  "SITE_RUN_CONFIRMATION_REQUIRED": "A change on a live site, run on your own sign-in, asks before it is sent, and no terminal could ask it (output that isn't a terminal, CI, or --non-interactive) and --yes was not given, so nothing was sent to run."
 }

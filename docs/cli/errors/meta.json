@@ -26,6 +26,7 @@
     "ai-target-not-an-entry",
     "ai-target-not-found",
     "ai-task-not-described",
+    "approval-requests-need-sign-in",
     "approvals-not-available",
     "background-run-cancelled",
     "background-run-failed",
@@ -144,6 +145,7 @@
     "migration-sql-uncheckable",
     "migration-tampered",
     "migration-history-forked",
+    "migrations-folder-unreadable",
     "migrations-writer-busy",
     "migrations-writer-overtaken",
     "missing-migration",
@@ -257,6 +259,9 @@
     "plugin-add-on-site",
     "plugin-add-json-needs-plan",
     "plugin-add-needs-approval",
+    "plugin-add-access-differs",
+    "plugin-add-consent-name-differs",
+    "plugin-add-needs-consent",
     "plugin-has-install-script",
     "plugin-declaration-disagrees",
     "plugin-add-failed",
@@ -324,6 +329,8 @@
     "site-not-signed-in",
     "site-operation-not-offered",
     "site-production-taken",
+    "site-run-confirmation-required",
+    "site-run-declined",
     "site-sign-in-elsewhere",
     "site-unreachable",
     "sites-file-damaged",
@@ -353,6 +360,7 @@
     "data-steps-backup-declined",
     "data-steps-backup-not-confirmed",
     "widget-generate-cancelled",
-    "workflow-cannot-attach"
+    "workflow-cannot-attach",
+    "yes-not-accepted"
   ]
 }

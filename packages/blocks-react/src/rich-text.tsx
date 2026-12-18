@@ -608,7 +608,13 @@ function RichTextNodeView({
   if (typeof node.text === "string")
     // The word style by the engine's one reading of the mark, so only an id
     // the format can draw ever reaches a class name.
-    return formatted(node.text, node.format, node.style, wordStyleOf(node));
+    return formatted(
+      node.text,
+      node.format,
+      node.style,
+      draw.host?.tokenPrefix,
+      wordStyleOf(node)
+    );
 
   // Unknown node: keep the words, lose the wrapper. See the module docblock.
   return <>{children(draw.parts(node).inside, draw)}</>;
@@ -618,7 +624,8 @@ export interface RichTextProps {
   /** The stored value. Anything that is not rich text renders nothing. */
   value: unknown;
   /**
-   * Site-operator decisions the media inside this value enforces.
+   * Site-operator decisions the media inside this value enforces, and the
+   * prefix its words' site colours are written under.
    *
    * Passed as a PROP rather than read from a React context, because this entry
    * renders on the server: a context would make every page drawing rich text a
@@ -714,13 +721,19 @@ function anchorsByNode(
  */
 export function RichTextParagraphContent({
   value,
+  hostPolicy,
 }: {
   /** A one-paragraph value, as `toOneParagraph` answers it. */
   value: unknown;
+  /**
+   * The policy the block was handed, for the prefix its words' site colours
+   * are written under. A paragraph draws no media, so nothing else is read.
+   */
+  hostPolicy?: BlockHostPolicy | undefined;
 }): ReactNode {
   if (!isRichTextValue(value)) return null;
   const first = value.root.children[0];
   if (!isRichTextNode(first) || first.type !== "paragraph") return null;
-  const draw: DrawSettings = { host: undefined, parts: partsReader() };
+  const draw: DrawSettings = { host: hostPolicy, parts: partsReader() };
   return <>{children(draw.parts(first).inside, draw)}</>;
 }

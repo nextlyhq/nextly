@@ -40,6 +40,7 @@ import type { EditorState } from "../store/editor-state";
 
 import { BlockToolbar } from "./block-toolbar";
 import { Canvas } from "./canvas";
+import { CanvasInputsHost } from "./canvas-inputs";
 import { FORMAT_BAR_WORDS } from "./format-bar";
 import { HoveredBlockProvider, useHoveredBlockSetter } from "./hovered-block";
 import {
@@ -51,6 +52,9 @@ import {
 } from "./format-bar-state";
 import { toolbarActions } from "./toolbar-actions";
 import { EDITING_ATTRIBUTE } from "./use-inline-text";
+
+// jsdom lays nothing out, so it has no scrolling into view.
+Element.prototype.scrollIntoView ??= () => undefined;
 
 afterEach(() => {
   const open = formatBar.get().target;
@@ -549,6 +553,83 @@ describe("the address field, while text is edited", () => {
       screen.queryByRole("textbox", { name: FORMAT_BAR_WORDS.address })
     ).toBeNull();
     expect(screen.getByRole("button", { name: "Bold" })).toBeTruthy();
+  });
+});
+
+describe("a color's choices in the bar", () => {
+  it("say how the passages the canvas opens hold the site's colors, while the bar is mounted", () => {
+    register();
+    const page = render(
+      <CanvasInputsHost>
+        <HostPage editor={editorSpy(pair(), "a")} />
+      </CanvasInputsHost>
+    );
+    expect(
+      formatBar.wordForms()?.draw("color: site-color(color.brand)")
+    ).toContain("var(--site-color-brand,");
+    page.unmount();
+    expect(formatBar.wordForms()).toBeUndefined();
+  });
+
+  it("say the site allows other colors only while the host says so", () => {
+    const editor = editorSpy(pair(), "a");
+    const bar = (allowed?: boolean) => (
+      <ShortcutProvider>
+        <BlockKeyboardActions onSaveAsPattern={() => undefined} editor={editor}>
+          <BlockToolbar
+            editor={editor}
+            {...(allowed === undefined ? {} : { customWordColours: allowed })}
+          />
+        </BlockKeyboardActions>
+      </ShortcutProvider>
+    );
+    const page = render(bar());
+    expect(formatBar.get().customColours).toBe(false);
+    page.rerender(bar(true));
+    expect(formatBar.get().customColours).toBe(true);
+    page.rerender(bar(false));
+    expect(formatBar.get().customColours).toBe(false);
+    page.rerender(bar(true));
+    page.unmount();
+    expect(formatBar.get().customColours).toBe(false);
+  });
+
+  it("take the whole bar, so its keys are theirs, and give the buttons back on Escape", () => {
+    register();
+    render(
+      <CanvasInputsHost>
+        <HostPage editor={editorSpy(pair(), "a")} />
+      </CanvasInputsHost>
+    );
+    const { session, finish } = editWords();
+    const target = formatBar.get().target;
+    if (target === null) throw new Error("no passage served");
+    const setStyle = vi.fn();
+    act(() => formatBar.open({ ...target, session: { ...session, setStyle } }));
+    const bar = screen.getByRole("toolbar", { name: "Text formatting" });
+    expect(namesIn(bar)).toEqual([
+      "Bold",
+      "Italic",
+      "Link",
+      "Text color",
+      "Highlight",
+      "Clear formatting",
+      "Block actions",
+    ]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Text color" }));
+    expect(namesIn(bar)).toEqual([]);
+    const choices = screen.getByRole("group", { name: "Text color" });
+    expect(bar.contains(choices)).toBe(true);
+    expect(choices.contains(document.activeElement)).toBe(true);
+
+    fireEvent.keyDown(document.activeElement as HTMLElement, {
+      key: "Escape",
+    });
+    expect(setStyle).not.toHaveBeenCalled();
+    expect(finish).not.toHaveBeenCalled();
+    expect(session.focus).toHaveBeenCalled();
+    expect(namesIn(bar)).toContain("Text color");
   });
 });
 

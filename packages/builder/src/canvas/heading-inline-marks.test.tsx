@@ -2,8 +2,8 @@
 /**
  * A heading edited on the canvas: its words are handed to the shared
  * rich-text editor held to one paragraph, as a Text's are, and the format bar
- * offers them the same buttons as a Text's (B, I, Link, Clear formatting and
- * Turn into). A heading stored as plain text opens as its words and line
+ * offers them the same buttons as a Text's (B, I, Link, Word style, the
+ * site's colours, Clear formatting and Turn into). A heading stored as plain text opens as its words and line
  * breaks. Enter still finishes the edit, as it did when a heading was typed
  * as plain text; Shift+Enter is the line break, which the editor types.
  *
@@ -205,7 +205,7 @@ function press(
 }
 
 describe("a heading opened on the canvas", () => {
-  it("is offered the same buttons as a Text: B, I, Link, Word style, Clear formatting and Turn into", async () => {
+  it("is offered the same buttons as a Text: B, I, Link, Word style, the site's colours, Clear formatting and Turn into", async () => {
     const { attach, element } = await openHeading();
     expect(attach).toHaveBeenCalledTimes(1);
     expect(attach.mock.calls[0]?.[1]).toEqual(
@@ -217,6 +217,8 @@ describe("a heading opened on the canvas", () => {
       "italic",
       "link",
       "wordStyle",
+      "colour",
+      "highlight",
       "clear",
       "turnInto",
     ]);

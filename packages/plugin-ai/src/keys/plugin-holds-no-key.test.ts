@@ -89,6 +89,8 @@ const REQUEST: AIProviderRunRequest = {
   target: null,
   personId: null,
   agent: null,
+  startedBy: "api",
+  jobId: null,
 };
 
 describe("the package's service and contributions", () => {

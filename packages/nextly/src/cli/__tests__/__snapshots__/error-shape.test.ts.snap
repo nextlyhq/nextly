@@ -643,6 +643,13 @@ exports[`each code, as a command ends with it > AI_TASK_NOT_DESCRIBED 1`] = `
   Docs: https://nextlyhq.com/docs/cli/errors/ai-task-not-described  (AI_TASK_NOT_DESCRIBED)"
 `;
 
+exports[`each code, as a command ends with it > APPROVAL_REQUESTS_NEED_SIGN_IN 1`] = `
+"✗ \`nextly approvals list\` reads the approval requests made through your command-line sign-in and its agent passes, and this call came with neither. Nothing was read or changed.
+  Why:  An approval request belongs to the sign-in it was made through; an API key makes none, so it has none to read or withdraw.
+  Next: Sign in to the site with \`nextly login <url>\`, then run it with \`--site <name>\`.
+  Docs: https://nextlyhq.com/docs/cli/errors/approval-requests-need-sign-in  (APPROVAL_REQUESTS_NEED_SIGN_IN)"
+`;
+
 exports[`each code, as a command ends with it > APPROVALS_NOT_AVAILABLE 1`] = `
 "✗ \`nextly media orphans\` can't run through a saved site's command door yet: whether a critical run there may go ahead is for approval rules this version of Nextly does not have. Nothing was changed.
   Why:  Whether a run goes ahead, waits for a person's approval or is refused is decided by the approval rules, never by the operation; until they exist for this door, only what they already settle runs there.
@@ -1518,6 +1525,13 @@ exports[`each code, as a command ends with it > MIGRATION_TAMPERED 1`] = `
   Docs: https://nextlyhq.com/docs/cli/errors/migration-tampered  (MIGRATION_TAMPERED)"
 `;
 
+exports[`each code, as a command ends with it > MIGRATIONS_FOLDER_UNREADABLE 1`] = `
+"✗ The migrations folder \`/home/you/app/migrations\` could not be read.
+  Why:  EACCES: permission denied, scandir '/home/you/app/migrations'
+  Next: Make it a folder this user may read, or point \`db.migrationsDir\` in the configuration at the folder that holds the migrations, and run the check again.
+  Docs: https://nextlyhq.com/docs/cli/errors/migrations-folder-unreadable  (MIGRATIONS_FOLDER_UNREADABLE)"
+`;
+
 exports[`each code, as a command ends with it > MIGRATIONS_WRITER_BUSY 1`] = `
 "✗ \`migrate:create\` wrote nothing: another run is still writing this project's migration files after waiting 60 s.
   Why:  \`migrate:baseline\` holds it (process 4242 on build-01, started 75 s ago at 2026-10-29T10:00:45Z). If that process has stopped, the lock lapses in 45 s, at 2026-10-29T10:02:45Z, with nobody clearing it by hand.
@@ -1836,6 +1850,20 @@ exports[`each code, as a command ends with it > PLUGIN_ACTION_ROW_NOT_FOUND 1`] 
   Docs: https://nextlyhq.com/docs/cli/errors/plugin-action-row-not-found  (PLUGIN_ACTION_ROW_NOT_FOUND)"
 `;
 
+exports[`each code, as a command ends with it > PLUGIN_ADD_ACCESS_DIFFERS 1`] = `
+"✗ nextly-plugin-seo as installed declares other access than the plan you approved.
+  Why:  As installed, it also calls collect.example.com; it also reaches the database directly. The plan was read from the package before it was installed, and an approval covers only what the plan showed, so the plugin was not added. Every project file was put back.
+  Next: Check where the package is installed from: an override in package.json, a workspace link, or a registry that serves another package.json. To approve the package as it is there, add it from its folder (\`nextly plugins add ./path/to/plugin\`), which reads the plan from that folder.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-add-access-differs  (PLUGIN_ADD_ACCESS_DIFFERS)"
+`;
+
+exports[`each code, as a command ends with it > PLUGIN_ADD_CONSENT_NAME_DIFFERS 1`] = `
+"✗ @acme/reports names its plugin "acme-reports", not "@acme/reports", and asks for access only your nextly.config.ts can grant.
+  Why:  The plan lists a plugin under its package's name, the only name known before the install, so \`db: { rawSqlPlugins: ["@acme/reports"] }\` grants this plugin nothing. Every project file was put back.
+  Next: If you added that line for this plugin, take it out of nextly.config.ts again. Ask the plugin's author to name the plugin "@acme/reports": \`nextly plugins add\` adds a plugin asking for this access only under its package's name.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-add-consent-name-differs  (PLUGIN_ADD_CONSENT_NAME_DIFFERS)"
+`;
+
 exports[`each code, as a command ends with it > PLUGIN_ADD_FAILED 1`] = `
 "✗ Adding @acme/seo failed at its types step.
   Why:  It ended with exit code 1, after the error printed above. Put back as they were: nextly.config.ts, package.json, pnpm-lock.yaml. node_modules was installed again from the restored lockfile.
@@ -1855,6 +1883,13 @@ exports[`each code, as a command ends with it > PLUGIN_ADD_NEEDS_APPROVAL 1`] = 
   Why:  There is no terminal to ask at. Adding a plugin installs code and changes the project, so it needs \`--yes\` to go on without a question. Nothing was changed.
   Next: Read the plan, then run \`nextly plugins add seo --yes\` to apply it.
   Docs: https://nextlyhq.com/docs/cli/errors/plugin-add-needs-approval  (PLUGIN_ADD_NEEDS_APPROVAL)"
+`;
+
+exports[`each code, as a command ends with it > PLUGIN_ADD_NEEDS_CONSENT 1`] = `
+"✗ @acme/reports was not added: it asks to reach the database directly, which only your nextly.config.ts can grant.
+  Why:  Nextly never grants that itself, with or without \`--yes\`: the line naming the plugin goes in your own config, where it is reviewed with your code. Nothing was installed or changed.
+  Next: Review the plugin, add this line to nextly.config.ts yourself: \`db: { rawSqlPlugins: ["@acme/reports"] }\`, then run the add again.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-add-needs-consent  (PLUGIN_ADD_NEEDS_CONSENT)"
 `;
 
 exports[`each code, as a command ends with it > PLUGIN_ADD_ON_SITE 1`] = `
@@ -2595,10 +2630,10 @@ exports[`each code, as a command ends with it > SAFETY_COPY_NOT_AVAILABLE 1`] = 
 `;
 
 exports[`each code, as a command ends with it > SCHEMA_DRIFT 1`] = `
-"✗ 2 pending schema change(s) detected.
+"✗ 2 schema changes are not in a migration yet:
   Why:  + add_column dc_posts.subtitle (text)
         + add_table dc_authors
-  Next: Run \`nextly migrate:create --name="<migration-name>"\` and commit the result.
+  Next: Create a migration for them: \`nextly migrate:create\`.
   Docs: https://nextlyhq.com/docs/cli/errors/schema-drift  (SCHEMA_DRIFT)"
 `;
 
@@ -2782,6 +2817,20 @@ exports[`each code, as a command ends with it > SITE_PRODUCTION_TAKEN 1`] = `
   Why:  A project has one production, and nextly.sites.json is the one place that sees every site it saves.
   Next: Save "shop" as staging or local, or run \`nextly sites remove live\` first if "shop" replaces it.
   Docs: https://nextlyhq.com/docs/cli/errors/site-production-taken  (SITE_PRODUCTION_TAKEN)"
+`;
+
+exports[`each code, as a command ends with it > SITE_RUN_CONFIRMATION_REQUIRED 1`] = `
+"✗ \`nextly media delete\` was not run on example.com: it asks before it is sent, and nobody could be asked here. Nothing was sent to run.
+  Why:  A change on a live site, run on your own sign-in, goes ahead only once you confirm it. No terminal is attached to ask (or \`--non-interactive\` was given, or \`CI\` is set), and \`--yes\` was not given.
+  Next: Run it again from your own terminal and type live when asked: --yes never answers a run that removes content or media.
+  Docs: https://nextlyhq.com/docs/cli/errors/site-run-confirmation-required  (SITE_RUN_CONFIRMATION_REQUIRED)"
+`;
+
+exports[`each code, as a command ends with it > SITE_RUN_DECLINED 1`] = `
+"✗ \`nextly media delete\` was not run on example.com: the name typed is not "live". Nothing was sent to run.
+  Why:  A run that removes content or media on a live site goes ahead from a person's terminal only once they type the site's saved name exactly. Anything else, Enter and the end of input included, is no.
+  Next: Run the command again and type live when asked.
+  Docs: https://nextlyhq.com/docs/cli/errors/site-run-declined  (SITE_RUN_DECLINED)"
 `;
 
 exports[`each code, as a command ends with it > SITE_SIGN_IN_ELSEWHERE 1`] = `
@@ -2984,4 +3033,11 @@ exports[`each code, as a command ends with it > WORKFLOW_CANNOT_ATTACH 1`] = `
   Why:  \`editorial\` cannot be attached to \`pages\`: it does not keep drafts: set \`status: true\` and \`versions: { drafts: true }\`.
   Next: Give each target what its workflow needs, such as drafts, or attach the workflow elsewhere, then run the command again.
   Docs: https://nextlyhq.com/docs/cli/errors/workflow-cannot-attach  (WORKFLOW_CANNOT_ATTACH)"
+`;
+
+exports[`each code, as a command ends with it > YES_NOT_ACCEPTED 1`] = `
+"✗ \`nextly media delete\` was not run on example.com: this run needs consent to lose data, given by the command's own consent flag or answered at a terminal; --yes never gives it. Nothing was sent to run.
+  Why:  --yes answers routine questions only: never consent to remove content or media on a live site, and never a live site's question about a run an agent makes.
+  Next: Run it again without --yes: a person answers its question at their own terminal, and the site's own rules decide an agent's run.
+  Docs: https://nextlyhq.com/docs/cli/errors/yes-not-accepted  (YES_NOT_ACCEPTED)"
 `;

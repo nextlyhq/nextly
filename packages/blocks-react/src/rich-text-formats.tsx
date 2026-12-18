@@ -96,10 +96,12 @@ const REACT_STYLE_PROPERTY = {
  */
 function inlineStyle(
   value: unknown,
-  format: number | undefined
+  format: number | undefined,
+  tokenPrefix: string | undefined
 ): CSSProperties {
   const style: Record<string, string> = {};
-  for (const [property, declared] of readInlineStyle(value, format)) {
+  const kept = readInlineStyle(value, format, { tokenPrefix });
+  for (const [property, declared] of kept) {
     if (!Object.hasOwn(REACT_STYLE_PROPERTY, property)) continue;
     style[REACT_STYLE_PROPERTY[property as keyof typeof REACT_STYLE_PROPERTY]] =
       declared;
@@ -116,7 +118,9 @@ function inlineStyle(
 /**
  * A text node's words as drawn: wrapped in the elements its format bits ask
  * for, its inline style on the words themselves, and its word style, by id,
- * as one class around all of it.
+ * as one class around all of it. `tokenPrefix` is the prefix the site's
+ * variables are written under, for a run in one of its colours; absent, the
+ * engine's own.
  *
  * The word style goes OUTSIDE the format elements. Its weight is the style's
  * look for these words, and a `<strong>` the author pressed inside it still
@@ -127,6 +131,7 @@ export function formatted(
   text: string,
   format: number | undefined,
   style: unknown,
+  tokenPrefix?: string,
   wordStyle?: string
 ): ReactNode {
   // Only one case format can apply: `text-transform` is a single CSS property,
@@ -137,7 +142,7 @@ export function formatted(
     // The FORMAT goes with it: a stored `font-weight: normal` beside a BOLD bit
     // is a contradiction, and the engine resolves it by property rather than
     // letting this file's nesting decide. See `FORMAT_OWNED` there.
-    ...inlineStyle(style, format),
+    ...inlineStyle(style, format, tokenPrefix),
     // LAST, so the format bit wins a disagreement. The bit is a button an
     // author pressed on this selection; a `text-transform` in the style string
     // is whatever a document happened to arrive carrying, and where they

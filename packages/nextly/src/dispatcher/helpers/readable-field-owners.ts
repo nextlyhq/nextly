@@ -13,6 +13,7 @@ import {
   type FieldMoveRequest,
   type MoveEntity,
 } from "../../domains/schema/field-moves/check-move";
+import type { FieldGroupMoves } from "../../domains/schema/field-moves/held-field-groups";
 import type { RefusedMove } from "../../domains/schema/field-moves/moves-road";
 import { NextlyError } from "../../errors";
 import type { FieldDefinition } from "../../schemas/dynamic-collections";
@@ -31,6 +32,8 @@ import { readAuthenticatedUser } from "./authenticated-user";
  */
 export async function readableFieldOwners(adapter: DrizzleAdapter): Promise<{
   owners: FieldOwner[];
+  /** Every stored field list, the hidden ones among them: to decide by, never to name from. */
+  every: FieldOwner[];
   /**
    * Whether the reader may read every collection and Single there is. Decided by the reader alone,
    * as the field-group list's counts are, and never by the field group asked about: a flag that
@@ -52,7 +55,11 @@ export async function readableFieldOwners(adapter: DrizzleAdapter): Promise<{
   const readable = ownersReadableBy(owners, { collection, single });
   // Every collection and Single is an owner, so dropping any means the
   // reader may not read all of them.
-  return { owners: readable, complete: readable.length === owners.length };
+  return {
+    owners: readable,
+    every: owners,
+    complete: readable.length === owners.length,
+  };
 }
 
 /**
@@ -137,4 +144,33 @@ export async function movesRefusedFirst(
     if (message !== undefined) return { path: move.to.join("."), message };
   }
   return undefined;
+}
+
+/**
+ * Refuses a field group's save, or its review, that moves a field whose values a group or repeater
+ * holds (`refuseMovesWhereHeld`): decided by every stored field list, and naming only those this
+ * reader may read. The lists are read only for a save whose moves take values somewhere else, and
+ * one that cannot be read refuses it, as whether values would be left behind is then not known.
+ */
+export async function refuseHeldFieldGroupMoves(
+  adapter: DrizzleAdapter,
+  change: FieldGroupMoves & { slug: string },
+  /** The refusal where the field lists cannot be read, from the failure that stopped it. */
+  unreadable: (cause: unknown) => NextlyError
+): Promise<void> {
+  if (change.moves.length === 0) return;
+  const { carriedMoves, refuseMovesWhereHeld } = await import(
+    "../../domains/schema/field-moves/held-field-groups"
+  );
+  if (carriedMoves(change).length === 0) return;
+  const { every, owners, complete } = await readableFieldOwners(adapter).catch(
+    (cause: unknown) => {
+      throw unreadable(cause);
+    }
+  );
+  refuseMovesWhereHeld({
+    ...change,
+    owners: every,
+    readable: { owners, complete },
+  });
 }

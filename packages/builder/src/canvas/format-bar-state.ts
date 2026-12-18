@@ -37,12 +37,16 @@ export type FormatBlock =
 /** The bar's block buttons, each making its block. */
 export type FormatBlockAction = Exclude<FormatBlock, "paragraph">;
 
+/** The bar's two colour buttons: the words' own colour, and what is behind them. */
+export type WordColourAction = "colour" | "highlight";
+
 /** One thing the bar offers. */
 export type FormatAction =
   | "bold"
   | "italic"
   | "link"
   | "wordStyle"
+  | WordColourAction
   | "clear"
   | FormatBlockAction
   | "turnInto";
@@ -60,16 +64,24 @@ export function isBlockAction(
   );
 }
 
+/** Whether an action is one of the bar's colour buttons. */
+export function isWordColourAction(
+  action: FormatAction
+): action is WordColourAction {
+  return action === "colour" || action === "highlight";
+}
+
 /**
- * What the bar offers a Text: bold, italic, a link, "Word style", Clear
- * formatting, and "Turn into".
+ * What the bar offers a Text: bold, italic, a link, a word style, a text
+ * color, a highlight, Clear formatting, and "Turn into".
  *
  * Configured per block rather than drawn as one fixed row, so a passage that
  * holds more (headings, lists) is offered more by the same bar. "Turn into"
  * keeps its place in the list and is drawn only once a host can turn a block
- * into another. Clear formatting ends the word formats, so it comes after
- * them and before the blocks: it takes off the first group and leaves the
- * second.
+ * into another. The two colours are drawn only where the editor can set one and
+ * the site has its own to offer. Clear formatting ends the word formats, so it
+ * comes after them and before the blocks: it takes off the first group and
+ * leaves the second.
  */
 export const TEXT_FORMAT_ACTIONS: readonly FormatAction[] = [
   "bold",
@@ -78,20 +90,24 @@ export const TEXT_FORMAT_ACTIONS: readonly FormatAction[] = [
   // The site's named looks for a few words, after the marks and the link
   // and before Clear formatting, which ends the word formats.
   "wordStyle",
+  "colour",
+  "highlight",
   "clear",
   "turnInto",
 ];
 
 /**
  * What the bar offers a whole passage, as a Rich text holds: a Text's marks,
- * link and Clear formatting, then H2, H3, bullets, numbers and quote, then
- * "Turn into".
+ * link, word style, colours and Clear formatting, then H2, H3, bullets,
+ * numbers and quote, then "Turn into".
  */
 export const RICH_TEXT_FORMAT_ACTIONS: readonly FormatAction[] = [
   "bold",
   "italic",
   "link",
   "wordStyle",
+  "colour",
+  "highlight",
   "clear",
   "h2",
   "h3",
@@ -100,6 +116,15 @@ export const RICH_TEXT_FORMAT_ACTIONS: readonly FormatAction[] = [
   "quote",
   "turnInto",
 ];
+
+/** The property of the words' own style each colour button sets. */
+export type FormatStyleProperty = "color" | "background-color";
+
+/**
+ * What the selected words hold of one such property: its value as stored,
+ * `null` where none of them sets it, or `"mixed"` where they differ.
+ */
+export type FormatStyleValue = string | null;
 
 /** What the selection in the passage holds. */
 export interface FormatSelection {
@@ -117,6 +142,8 @@ export interface FormatSelection {
    * has no button for. Absent for a one-paragraph passage, which has one.
    */
   readonly block?: FormatBlock | "other";
+  /** The words' own colours; absent where the editor does not say them. */
+  readonly styles?: Readonly<Record<FormatStyleProperty, FormatStyleValue>>;
 }
 
 /** The editor's hold on the passage, as the bar uses it. */
@@ -138,9 +165,25 @@ export interface FormatSession {
    * `null`; offered where the editor has it.
    */
   wordStyle?(id: string | null): void;
+  /**
+   * Give the selected words a colour or a highlight, as the passage stores
+   * it, or take it off with `null`; offered where the editor has it.
+   */
+  setStyle?(property: FormatStyleProperty, value: string | null): void;
   selection(): FormatSelection | undefined;
   /** Put the caret back in the passage, where it was. */
   focus(): void;
+}
+
+/**
+ * How the editor holds the words' own colours, for a passage opened on the
+ * canvas: what a stored style is drawn as, the stored form of what is drawn,
+ * and what a paste keeps of one.
+ */
+export interface FormatInlineStyles {
+  readonly draw: (stored: string) => string;
+  readonly store: (drawn: string) => string;
+  readonly keepPasted: (stored: string) => string;
 }
 
 /** The passage the bar serves. */
@@ -187,20 +230,55 @@ export interface FormatBarSnapshot {
    * the passage's text controls are drawn.
    */
   readonly styling: boolean;
+  /**
+   * Which colour button's choices are open, if either's. Only while the
+   * passage's text controls are drawn.
+   */
+  readonly colouring: WordColourAction | null;
   /** A change (a paste) lost what the passage cannot hold. */
   readonly dropped: boolean;
   /** Raised to ask the bar to take the focus, as Alt+F10 does. */
   readonly focusRequest: number;
+  /**
+   * Whether the site lets words take a colour that is not one of its own. The
+   * site's setting rather than the passage's, so it stays as passages open and
+   * close.
+   */
+  readonly customColours: boolean;
+}
+
+/**
+ * Nothing open in place of the buttons. Opening one thing there starts from
+ * this, so it is the only one: another left open under it, as when Link is
+ * pressed on the keyboard over a colour's choices, would come back and take the
+ * focus once that closed.
+ */
+const NONE_OPEN = {
+  linking: false,
+  turning: false,
+  styling: false,
+  colouring: null,
+} as const;
+
+/**
+ * Whether anything is open in place of the buttons, whose keys are then its
+ * own: the one answer for the bar that draws it and for this store.
+ */
+export function takesTheBar(
+  open: Pick<FormatBarSnapshot, keyof typeof NONE_OPEN>
+): boolean {
+  return (
+    open.linking || open.turning || open.styling || open.colouring !== null
+  );
 }
 
 const EMPTY: FormatBarSnapshot = {
   target: null,
   selection: null,
-  linking: false,
-  turning: false,
-  styling: false,
+  ...NONE_OPEN,
   dropped: false,
   focusRequest: 0,
+  customColours: false,
 };
 
 /** The store's surface. */
@@ -218,6 +296,8 @@ export interface FormatBarStore {
   readonly setTurning: (open: boolean) => void;
   /** Open the "Word style" choices; refused as the address field is. */
   readonly setStyling: (open: boolean) => void;
+  /** Open one colour's choices, or close them; refused as the others are. */
+  readonly setColouring: (open: WordColourAction | null) => void;
   /**
    * Say the text controls for the passage `element` are drawn, answering the
    * way to say they no longer are. The address field and the choices open
@@ -234,12 +314,24 @@ export interface FormatBarStore {
    */
   readonly holdsFocus: () => boolean;
   readonly setHoldsFocus: (held: boolean) => void;
+  /**
+   * How a passage opened on the canvas holds its words' colours, or
+   * `undefined` where nothing has said. Said by the bar, which is drawn where
+   * the site's styles are known, and read by the surface that opens a
+   * passage, which is not.
+   */
+  readonly wordForms: () => FormatInlineStyles | undefined;
+  /** Say them, answering the way to take them back. */
+  readonly serveWordForms: (forms: FormatInlineStyles) => () => void;
+  /** Say whether the site lets words take a colour that is not its own. */
+  readonly setCustomColours: (allowed: boolean) => void;
 }
 
 /** A fresh store; the admin's one is {@link formatBar}. */
 export function createFormatBarStore(): FormatBarStore {
   let snapshot = EMPTY;
   let focusHeld = false;
+  let wordForms: FormatInlineStyles | undefined;
   const listeners = new Set<() => void>();
   // How many surfaces draw the text controls, by the passage they draw for.
   const drawing = new Map<HTMLElement, number>();
@@ -249,6 +341,11 @@ export function createFormatBarStore(): FormatBarStore {
     snapshot = { ...snapshot, ...next };
     for (const listener of [...listeners]) listener();
   };
+  // What a passage opening or closing leaves as it was.
+  const kept = () => ({
+    focusRequest: snapshot.focusRequest,
+    customColours: snapshot.customColours,
+  });
   return {
     get: () => snapshot,
     subscribe: listener => {
@@ -259,12 +356,12 @@ export function createFormatBarStore(): FormatBarStore {
     },
     open: target => {
       focusHeld = false;
-      set({ ...EMPTY, target, focusRequest: snapshot.focusRequest });
+      set({ ...EMPTY, ...kept(), target });
     },
     close: element => {
       if (snapshot.target?.element !== element) return;
       focusHeld = false;
-      set({ ...EMPTY, focusRequest: snapshot.focusRequest });
+      set({ ...EMPTY, ...kept() });
     },
     selected: selection => {
       if (snapshot.target === null) return;
@@ -273,17 +370,22 @@ export function createFormatBarStore(): FormatBarStore {
     setLinking: linking => {
       if (snapshot.target === null || snapshot.linking === linking) return;
       if (linking && !shown()) return;
-      set({ linking });
+      set(linking ? { ...NONE_OPEN, linking } : { linking });
     },
     setTurning: turning => {
       if (snapshot.target === null || snapshot.turning === turning) return;
       if (turning && !shown()) return;
-      set({ turning });
+      set(turning ? { ...NONE_OPEN, turning } : { turning });
+    },
+    setColouring: colouring => {
+      if (snapshot.target === null || snapshot.colouring === colouring) return;
+      if (colouring !== null && !shown()) return;
+      set(colouring === null ? { colouring } : { ...NONE_OPEN, colouring });
     },
     setStyling: styling => {
       if (snapshot.target === null || snapshot.styling === styling) return;
       if (styling && !shown()) return;
-      set({ styling });
+      set(styling ? { ...NONE_OPEN, styling } : { styling });
     },
     drawn: element => {
       drawing.set(element, (drawing.get(element) ?? 0) + 1);
@@ -297,9 +399,8 @@ export function createFormatBarStore(): FormatBarStore {
           return;
         }
         drawing.delete(element);
-        const open = snapshot.linking || snapshot.turning || snapshot.styling;
-        if (snapshot.target?.element === element && open) {
-          set({ linking: false, turning: false, styling: false });
+        if (snapshot.target?.element === element && takesTheBar(snapshot)) {
+          set(NONE_OPEN);
         }
       };
     },
@@ -314,6 +415,17 @@ export function createFormatBarStore(): FormatBarStore {
     holdsFocus: () => focusHeld,
     setHoldsFocus: held => {
       focusHeld = held;
+    },
+    wordForms: () => wordForms,
+    serveWordForms: forms => {
+      wordForms = forms;
+      return () => {
+        // Another bar may have said its own since; those stay.
+        if (wordForms === forms) wordForms = undefined;
+      };
+    },
+    setCustomColours: customColours => {
+      if (snapshot.customColours !== customColours) set({ customColours });
     },
   };
 }

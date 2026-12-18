@@ -54,7 +54,6 @@ describe("the base of the default", () => {
       ["core/needs-attention", "6x4"],
       ["core/upcoming-releases", "6x4"],
       ["core/continue", "6x4"],
-      ["core/content-table", "6x4"],
       ["core/team-activity", "6x4"],
     ]);
     // Each at its entry's size, not the widget's starting size (6x3 in this case).
@@ -77,7 +76,6 @@ describe("the base of the default", () => {
       ["core/needs-attention", "6x4"],
       ["core/upcoming-releases", "6x4"],
       ["core/continue", "6x4"],
-      ["core/content-table", "6x4"],
       [FORM_SUBMISSIONS, "6x4"],
       ["core/team-activity", "6x4"],
     ]);

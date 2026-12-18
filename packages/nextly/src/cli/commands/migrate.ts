@@ -320,6 +320,7 @@ import {
   ownerRecordKey,
 } from "../../domains/schema/ownership/owner-registry";
 import { withoutRecordedPluginElements } from "../../domains/schema/ownership/recorded-drift";
+import type { KeptPluginElement } from "../../domains/schema/ownership/recorded-plugins";
 import {
   readingOthersElements,
   refuseRunRemovingOthersElements,
@@ -1115,6 +1116,9 @@ export async function runMigrate(
           // refused, never run as written.
           refuseUnrecognisedBuilderFiles: true,
           refuseUnwrittenChanges: refuseUnwritten,
+          // A plugin the database records and the config no longer lists is recorded "removed
+          // from code, data kept" by this command, and by no start's migrations.
+          recordRemovedPlugins: true,
           // A database that lacks what its applied migrations made is never reported up to date.
           refuseDatabaseBehind: true,
           knownJunctions: resolvedSchema.knownJunctions,
@@ -1474,6 +1478,12 @@ export interface MigrateCoreDeps {
    * the ledger records applied for a plugin whose list has since emptied.
    */
   declaredPlugins?: ReadonlySet<string>;
+  /**
+   * Record "removed from code, data kept" for each plugin the database records and
+   * `declaredPlugins` no longer lists (`recorded-plugins.ts`), once the run has applied. Set by the
+   * `nextly migrate` command; a start's migrations leave the record to it.
+   */
+  recordRemovedPlugins?: boolean;
   /**
    * The applied plugin modules the ledger records, by ledger key. Injected
    * for tests; the default reads the ledger (`appliedPluginModules`).
@@ -1981,6 +1991,12 @@ async function previewCoreDeletions(
       getDrizzle: <T>() => db as T,
     }),
     ...(contributions !== undefined ? { contributions } : {}),
+    // What a plugin taken out of the config added to core tables, which a real run keeps.
+    keptElements: await keptPluginElementsOf(
+      db,
+      dialect,
+      new Set(args.plugins.map(plugin => plugin.name))
+    ),
   });
   if (plan.unsupported !== undefined) {
     logger.info(`  • ${CORE_UPGRADE_LABEL}`);
@@ -2941,6 +2957,29 @@ async function finishRetirements(deps: MigrateCoreDeps): Promise<void> {
 }
 
 /**
+ * Records "removed from code, data kept" for each plugin the database records that the
+ * configuration no longer lists (`recordPluginsRemovedFromCode`), and names each. Only where the
+ * run was asked to (`recordRemovedPlugins`) and knows every plugin the configuration lists.
+ */
+async function recordRemovedPlugins(deps: MigrateCoreDeps): Promise<void> {
+  if (deps.recordRemovedPlugins !== true || deps.declaredPlugins === undefined)
+    return;
+  const { recordPluginsRemovedFromCode } = await import(
+    "../../domains/schema/ownership/recorded-plugins"
+  );
+  const removed = await recordPluginsRemovedFromCode({
+    adapter: deps.adapter as unknown as DrizzleAdapter,
+    dialect: deps.dialect,
+    configured: deps.declaredPlugins,
+  });
+  for (const name of removed) {
+    deps.logger.info(
+      `The plugin "${name}" is no longer in your config. Its tables and data are kept, and it is recorded as removed from code. To use them again, add it back and run \`nextly plugins install ${name}\`.`
+    );
+  }
+}
+
+/**
  * Marks orphaned the permissions a removal applied in an earlier run left unmarked
  * (`leftoverPermissionsOf`): its file was recorded applied by hand, or its run stopped first.
  */
@@ -3678,6 +3717,12 @@ export async function migrateCore(
         ...(deps.extensionSchema !== undefined
           ? { contributions: deps.extensionSchema }
           : {}),
+        // And what a plugin taken out of the config added to them, kept the same way.
+        keptElements: await keptPluginElementsOf(
+          deps.db,
+          deps.dialect,
+          deps.declaredPlugins
+        ),
         logger: {
           info: m => deps.logger.debug(m),
           warn: m => deps.logger.warn(m),
@@ -3812,6 +3857,10 @@ export async function migrateCore(
       // computed from them. Under the lock so no other run sets them from another state between.
       // A first run's commit above has done it already (`firstRunSteps`).
       await firstRun.seedAccess();
+
+      // Last, once everything the run applies has applied: each plugin taken out of the config
+      // is recorded "removed from code, data kept", and nothing of its data is touched.
+      await recordRemovedPlugins(deps);
     },
     lockOptionsOf(deps)
   );
@@ -4588,7 +4637,33 @@ async function coreRunDeletions(deps: MigrateCoreDeps): Promise<Deletion[]> {
     ...(deps.extensionSchema !== undefined
       ? { contributions: deps.extensionSchema }
       : {}),
+    keptElements: await keptPluginElementsOf(
+      deps.db,
+      deps.dialect,
+      deps.declaredPlugins
+    ),
   });
+}
+
+/**
+ * What a plugin the configuration no longer lists added to other owners' tables, as the owner
+ * rows record it (`readKeptPluginElements`): what the core upgrade sets aside and keeps. None where
+ * the caller does not know which plugins the configuration lists, as before. A record that cannot
+ * be read refuses the run as the other readers of that record do (`readingOthersElements`): what
+ * the upgrade would then drop is unknown.
+ */
+async function keptPluginElementsOf(
+  db: unknown,
+  dialect: SupportedDialect,
+  configured: ReadonlySet<string> | undefined
+): Promise<KeptPluginElement[]> {
+  if (configured === undefined) return [];
+  const { readKeptPluginElements } = await import(
+    "../../domains/schema/ownership/recorded-plugins"
+  );
+  return readingOthersElements("The database", () =>
+    readKeptPluginElements(db, dialect, configured)
+  );
 }
 
 /**

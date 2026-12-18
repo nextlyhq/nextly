@@ -244,6 +244,8 @@ describe("opening a Text on the canvas", () => {
       "italic",
       "link",
       "wordStyle",
+      "colour",
+      "highlight",
       "clear",
       "turnInto",
     ]);

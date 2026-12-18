@@ -3,12 +3,10 @@
  *
  * ## Why this exists
  *
- * A field group can be created through three transports, and only one of them made the table. The
- * dispatcher generated the DDL, ran it and wrote the registry row; `api/field-groups.ts` POST and
- * the Direct API wrote the row and returned success. The registry then described a `comp_<slug>`
- * table that did not exist, and every read and write to that field group failed against the
- * database. The reason was structural rather than careless: the code that provisions the table was
- * private to the dispatcher, so nothing else could reach it.
+ * A field group is created and changed through the dispatcher and through the routes in
+ * `api/field-groups.ts` and `api/field-groups-detail.ts`. A transport that wrote the registry row
+ * without making the table would leave the registry describing a `comp_<slug>` table that does not
+ * exist, and every read and write to that field group would fail against the database.
  *
  * One service owns both halves, and every transport goes through it.
  *
@@ -152,7 +150,7 @@ export interface CreateFieldGroupResult {
  * A field group's metadata edit, with the physical change it implies.
  *
  * Every property is optional and `undefined` means UNTOUCHED rather than cleared, which is the
- * shape all three transports already spoke — a PATCH that omits `label` must not erase it. The
+ * shape every transport speaks — a PATCH that omits `label` must not erase it. The
  * distinction matters most for `localized`: absent leaves the persisted value alone, while `false`
  * is a request to disable and moves data back out of the companion table.
  */
@@ -419,14 +417,8 @@ export class FieldGroupMetadataService {
   /**
    * Change a field group's schema and its registry row, as one operation.
    *
-   * 🔴 The founding defect of this service, still live on the UPDATE path until now. Three
-   * transports edit a field group and only the dispatcher moved the physical schema: the mounted
-   * route and the Direct API wrote new `fields` and a new `schema_hash` to the registry and ran no
-   * DDL at all, because the provisioning was private to the dispatcher. The row then described
-   * columns the table did not have. Bounded rather than silent — the registry marks
-   * `migration_status: "pending"` and a preview introspects the live database — but two transports
-   * performing different halves of one operation is not a difference any caller can be expected to
-   * know about.
+   * 🔴 Both halves for every transport. One that wrote new `fields` and a new `schema_hash` to the
+   * registry and ran no DDL would leave the row describing columns the table does not have.
    *
    * Inside the exclusion for the same reasons the create is, and one more. Rendering the companion
    * transition consults the process-global field-type registry, which an HMR reload replaces
@@ -859,8 +851,8 @@ export class FieldGroupMetadataService {
    * the flag constant asks the question this guard is for — does the FIELD SET edit need DDL — and
    * leaves the transition to the code that applies it.
    *
-   * A fourth opinion about where a column lives, or about what shape it takes, is exactly how the
-   * three transports came to disagree in the first place.
+   * A fourth opinion about where a column lives, or about what shape it takes, is exactly how
+   * transports come to disagree.
    */
   private async assertNoUnappliableSchemaChange(args: {
     existing: DynamicFieldGroupRecord;
@@ -1313,9 +1305,8 @@ export class FieldGroupMetadataService {
    * migration is recorded failed. Nothing is corrupted, but a field group exists that nothing can
    * query, and the request that made it reported a success shape.
    *
-   * Here rather than in a transport for the same reason the ownership check is: the mounted route
-   * bounded its slug and the other two transports did not, which is this service's founding defect
-   * reappearing one level up.
+   * Here rather than in a transport for the same reason the ownership check is: a bound kept by one
+   * transport is one the others can miss.
    */
   private async assertIdentifiersFit(
     input: CreateFieldGroupInput,

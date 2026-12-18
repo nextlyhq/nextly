@@ -27,7 +27,7 @@ const WORDS = '[data-nx-prop="text"]';
 
 /** The notice a paste that lost formatting leaves, in the agreed words. */
 const DROPPED =
-  "Text keeps words, bold, italic and links. Use Rich text for headings and lists";
+  "Text keeps words, bold, italic, links and site colors; use Rich text for headings and lists";
 
 /** A homepage layout holding one Text, saved as a version-1 string. */
 function layoutWith(text: string) {
@@ -108,19 +108,21 @@ test.describe("a Text edited on the canvas", () => {
     await enterWords(page);
 
     // While words are selected, the block's toolbar holds B, I, Link, Word
-    // style, Clear formatting and Turn into, then its ⋯ of block actions
-    // last: seven buttons, nothing more.
+    // style, the two colors, Clear formatting and Turn into, then its ⋯ of
+    // block actions last: nine buttons, nothing more.
     await selectLast(page, 5);
     const bar = page.getByRole("toolbar", { name: "Text formatting" });
     await expect(bar).toBeVisible();
     const buttons = bar.getByRole("button");
-    await expect(buttons).toHaveCount(7);
+    await expect(buttons).toHaveCount(9);
     const shown: readonly [string, string | null][] = [
       ["Bold", "B"],
       ["Italic", "I"],
       ["Link", "Link"],
       ["Word style", "Word style"],
-      // An icon, named in words.
+      // Icons, named in words.
+      ["Text color", ""],
+      ["Highlight", ""],
       ["Clear formatting", ""],
       ["Turn into", "Turn into"],
       // The ⋯ is an icon: named, with no words of its own.
