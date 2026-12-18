@@ -127,6 +127,7 @@ import {
 import { templateStartFor } from "../../domains/schema/migrate-create/template-start";
 import {
   SETTINGS_NOT_RECORDED_NOTICE,
+  collationsNotRecordedNotice,
   translationsNotRecordedNotice,
 } from "../../domains/schema/pending/pending-changes";
 import type { NextlySchemaSnapshot } from "../../domains/schema/pipeline/diff/types";
@@ -875,6 +876,9 @@ async function pendingFindings(
   }
   if (changes.besideNotRecorded !== undefined) {
     logger.warn(translationsNotRecordedNotice(changes.besideNotRecorded));
+  }
+  if (changes.collationsNotRecorded !== undefined) {
+    logger.warn(collationsNotRecordedNotice(changes.collationsNotRecorded));
   }
   return [];
 }
