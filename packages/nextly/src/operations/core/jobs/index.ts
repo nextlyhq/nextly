@@ -38,6 +38,7 @@ import {
 import { jobOf, type OperationJob } from "../../long/job";
 import { resumeRun } from "../../long/resume";
 import type { OperationRunsContext } from "../../long/runs";
+import { LIST_PAGE_META } from "../list-page";
 
 /** Why these operations are judged on the run they read or steer. */
 const BACKGROUND_RUN = {
@@ -171,12 +172,7 @@ const LIST_INPUT = z
 
 const LIST_OUTPUT = z.object({
   items: z.array(JOB.omit({ result: true }).partial()),
-  meta: z.object({
-    limit: z.number(),
-    next: z.string().nullable(),
-    total: z.number().nullable(),
-    truncated: z.boolean(),
-  }),
+  meta: LIST_PAGE_META,
 });
 
 const ONE_INPUT = z.object({ id: RUN_ID, fields: FIELDS }).strict();

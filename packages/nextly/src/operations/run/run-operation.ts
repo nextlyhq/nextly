@@ -36,18 +36,21 @@
  * @experimental
  */
 import {
+  approvalRequestsNeedSignIn,
   approvalsNotAvailable,
   operationDoorRefused,
   operationPlanChanged,
   operationStoppedAtChangedTarget,
 } from "../../cli/errors/areas/operations";
 import { CliError } from "../../cli/errors/cli-error";
+import { approvalRequestView } from "../../domains/agent-access/approvals/request-view";
 import { failureCode } from "../../domains/audit/system-run";
 import { NextlyError } from "../../errors/nextly-error";
 import { getNextlyLogger } from "../../observability/logger";
 import type {
   Door,
   OperationAccess,
+  OperationApprovalsContext,
   OperationContext,
   OperationDefinition,
   OperationPlan,
@@ -75,6 +78,7 @@ import { makePlan } from "./plan";
 import { boundedSite } from "./site-boundary";
 import {
   RUN_EXIT_CODES,
+  type OperationApprovalsDependency,
   type OperationRunDependencies,
   type OperationRunOutcome,
   type OperationRunPage,
@@ -215,22 +219,27 @@ async function planFor(
  * Project work reaches no site data, so no handle is asked for it.
  */
 function contextFor(
+  op: RunnableOperation,
   request: OperationRunRequest,
   ready: Checked,
   dependencies: OperationRunDependencies
 ): OperationContext | { outcome: OperationRunOutcome } {
   const { access } = ready;
   const runs = runsContextOf(ready.follows, dependencies.runs);
-  const withRuns = runs === undefined ? {} : { runs };
+  const approvals = approvalsContextOf(op, dependencies.approvals);
+  const handed = {
+    ...(runs === undefined ? {} : { runs }),
+    ...(approvals === undefined ? {} : { approvals }),
+  };
   if (access.kind === "project" || dependencies.site === undefined) {
-    return { door: request.door, access, site: null, ...withRuns };
+    return { door: request.door, access, site: null, ...handed };
   }
   try {
     return {
       door: request.door,
       access,
       site: dependencies.site.forAccess(access),
-      ...withRuns,
+      ...handed,
     };
   } catch (error) {
     return { outcome: ended("failed", { error }) };
@@ -258,6 +267,60 @@ function runsContextOf(
     longOperation: (kind: string) => longOperationOf(operations, kind),
     follows,
   });
+}
+
+/** Each approvals context's reads for a plan, which settle nothing, kept beside it. */
+const PLAN_READS = new WeakMap<
+  OperationApprovalsContext,
+  OperationApprovalsContext
+>();
+
+/**
+ * The caller's own approval requests, as an operation that declares `own-approval-requests` is
+ * given them: the one place they are held to the caller's sign-in family, which the door took
+ * from the credential it resolved and never from the input. Each request is read as its caller
+ * reads it everywhere (`approvalRequestView`). None for any other operation, and none where the
+ * door knows no such sign-in, where such an operation is refused before it is planned.
+ */
+function approvalsContextOf(
+  op: RunnableOperation,
+  approvals: OperationApprovalsDependency | undefined
+): OperationApprovalsContext | undefined {
+  if (op.permission.kind !== "own-approval-requests") return undefined;
+  if (approvals === undefined) return undefined;
+  const { requests, familyId, origin } = approvals;
+  const caller = { familyId };
+  const view = (row: Parameters<typeof approvalRequestView>[0]) =>
+    approvalRequestView(row, origin, Date.now());
+  // A run reads each request settled, as the caller's route does: an expiry, an abandoned run
+  // or a cancelled background run is recorded, so the state it answers is the request's own.
+  const live: OperationApprovalsContext = Object.freeze({
+    list: async (page: { readonly limit: number; readonly offset: number }) => {
+      const { rows, total } = await requests.listForFamily(familyId, page);
+      return { items: rows.map(view), total };
+    },
+    get: async (id: string) => view(await requests.getForFamily(id, caller)),
+    withdraw: async (id: string) => view(await requests.withdraw(id, caller)),
+  });
+  // A plan writes nothing, so it reads each request as stored, its expiry derived from the clock
+  // (`stateWordAt`), and may not withdraw one (`readOnlyForPlan`).
+  PLAN_READS.set(
+    live,
+    Object.freeze({
+      list: async (page: {
+        readonly limit: number;
+        readonly offset: number;
+      }) => {
+        const { rows, total } = await requests.listForFamily(familyId, page, {
+          settle: false,
+        });
+        return { items: rows.map(view), total };
+      },
+      get: async (id: string) => view(await requests.peekForFamily(id, caller)),
+      withdraw: refusedInPlan("plan-withdrew-an-approval-request"),
+    })
+  );
+  return live;
 }
 
 /**
@@ -291,8 +354,9 @@ function inPhase<C extends OperationContext>(
   given: C,
   phase: "plan" | "run"
 ): Phase<C> {
-  // A plan reads only: the runs it is given can be read, never cancelled or resumed.
-  const context = phase === "plan" ? withRunsReadOnly(given) : given;
+  // A plan reads only: the runs and approval requests it is given can be read, never steered or
+  // withdrawn.
+  const context = phase === "plan" ? readOnlyForPlan(given) : given;
   if (context.site === null || context.access.kind === "project") {
     return { context, close: NOTHING_HELD };
   }
@@ -306,26 +370,44 @@ function inPhase<C extends OperationContext>(
   return { context: { ...context, site: handle.site }, close: handle.close };
 }
 
-/** `context` with its runs, where it has them, read-only: a cancel or a resume there is refused. */
-function withRunsReadOnly<C extends OperationContext>(context: C): C {
-  const runs = context.runs;
-  if (runs === undefined) return context;
-  const refuse = (): never => {
-    throw NextlyError.internal({
-      logContext: { reason: "plan-steered-a-run" },
-    });
+/** A write a plan asked for, which a plan never makes. */
+function refusedInPlan(reason: string): () => never {
+  return () => {
+    throw NextlyError.internal({ logContext: { reason } });
   };
+}
+
+/**
+ * `context` with its runs and approval requests, where it has them, read-only: a cancel, a resume
+ * or a withdrawal there is refused.
+ */
+function readOnlyForPlan<C extends OperationContext>(context: C): C {
+  const { runs, approvals } = context;
   return {
     ...context,
-    runs: Object.freeze({
-      ...runs,
-      record: {
-        get: runs.record.get,
-        list: runs.record.list,
-        cancel: refuse,
-        resume: refuse,
-      },
-    }),
+    ...(runs === undefined
+      ? {}
+      : {
+          runs: Object.freeze({
+            ...runs,
+            record: {
+              get: runs.record.get,
+              list: runs.record.list,
+              cancel: refusedInPlan("plan-steered-a-run"),
+              resume: refusedInPlan("plan-steered-a-run"),
+            },
+          }),
+        }),
+    ...(approvals === undefined
+      ? {}
+      : {
+          approvals:
+            PLAN_READS.get(approvals) ??
+            Object.freeze({
+              ...approvals,
+              withdraw: refusedInPlan("plan-withdrew-an-approval-request"),
+            }),
+        }),
   };
 }
 
@@ -585,13 +667,10 @@ async function outcomeOf(
   const ready = await checked(op, request, dependencies.runs);
   if ("outcome" in ready) return ready.outcome;
 
-  // A door that keeps no runs can neither start a long operation's run nor read or steer one:
-  // said before a plan is made or approval asked, so an approved request never fails for it later.
-  if (dependencies.runs === undefined && needsRuns(op)) {
-    return ended("failed", { error: noRunsKept(op, request.door) });
-  }
+  const unprovided = withoutWhatItNeeds(op, request, dependencies);
+  if (unprovided !== undefined) return unprovided;
 
-  const context = contextFor(request, ready, dependencies);
+  const context = contextFor(op, request, ready, dependencies);
   if ("outcome" in context) return context.outcome;
 
   const planned = await planFor(op, context, ready.input, made);
@@ -738,6 +817,32 @@ async function ranToEnd(
     ...withPlan(context.plan),
     ...outcomeExtras(op, ran.result),
   });
+}
+
+/**
+ * How a run ends whose door does not hand what its operation needs, or undefined where it does.
+ * Said before a plan is made or approval asked, so an approved request never fails for it later.
+ *
+ * - A door that keeps no runs can neither start a long operation's run nor read or steer one: a
+ *   failure of the site, never a refusal of the person.
+ * - An operation on the caller's own approval requests never runs unscoped: where the door knows
+ *   no command-line sign-in to hold them to (an API key, this machine), it is refused.
+ */
+function withoutWhatItNeeds(
+  op: RunnableOperation,
+  request: OperationRunRequest,
+  dependencies: OperationRunDependencies
+): OperationRunOutcome | undefined {
+  if (dependencies.runs === undefined && needsRuns(op)) {
+    return ended("failed", { error: noRunsKept(op, request.door) });
+  }
+  if (
+    op.permission.kind === "own-approval-requests" &&
+    dependencies.approvals === undefined
+  ) {
+    return ended("refused", { error: approvalRequestsNeedSignIn(op.command) });
+  }
+  return undefined;
 }
 
 /** Whether `op` needs the door's run record: a long operation, or one judged on a run. */
