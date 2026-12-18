@@ -19,6 +19,7 @@ import type { AIProviderKind, ResolvedOptions } from "../options";
 import { MODEL_LIST } from "./model-list";
 import { proposedModels } from "./models";
 import { resolveRoles, type ResolvedRole } from "./resolve";
+import { readTestedModels } from "./tested";
 import { createRoleStore, type RoleStore } from "./store";
 
 /** One provider as the AI settings show it: its key and the models proposed for it. */
@@ -88,7 +89,8 @@ async function statusOf(
   const keys = await store.views();
   const resolved = resolveRoles(
     options,
-    await requestRoleStore(options, ctx).stored()
+    await requestRoleStore(options, ctx).stored(),
+    await readTestedModels(ctx.db)
   );
   const view = (role: AIModelRole): RoleView => {
     const one = resolved[role];

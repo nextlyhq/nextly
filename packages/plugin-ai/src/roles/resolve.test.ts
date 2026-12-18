@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest";
 import { resolveOptions } from "../options";
 
 import { resolveRoles } from "./resolve";
+import { testedName } from "./tested";
 
 const providers = [{ kind: "openai" as const }, { kind: "anthropic" as const }];
 
@@ -68,6 +69,31 @@ describe("a role set in the config and in the AI settings", () => {
         fast: { provider: "openai", model: "gpt-7-preview" },
       }).fast
     ).toMatchObject({ tested: "untested" });
+  });
+
+  it("drops the untested mark of a model Test my key passed, and of no other", () => {
+    const options = resolveOptions({ providers });
+    const passed = new Set([
+      testedName({ provider: "openai", model: "gpt-7-preview" }),
+    ]);
+    const resolved = resolveRoles(
+      options,
+      {
+        fast: {
+          provider: "openai",
+          model: "gpt-7-preview",
+          fallback: { provider: "anthropic", model: "claude-next" },
+        },
+        writer: { provider: "openai", model: "gpt-6.2-sol" },
+      },
+      passed
+    );
+    expect(resolved.fast).toMatchObject({
+      tested: "tested",
+      fallback: { tested: "untested" },
+    });
+    // A model the list knows stays known.
+    expect(resolved.writer).toMatchObject({ tested: "known" });
   });
 });
 

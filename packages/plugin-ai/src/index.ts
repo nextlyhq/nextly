@@ -12,6 +12,7 @@ export {
   type AIRoleModel,
 } from "./options";
 export type { AIProviderWarning } from "./providers/warnings";
+export type { AITestCode } from "./test-my-key/codes";
 export { AI_PLUGIN_NAME } from "./name";
 
 /**

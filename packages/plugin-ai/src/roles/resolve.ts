@@ -8,14 +8,19 @@ import type {
 } from "../options";
 
 import { checkRoleModel } from "./models";
+import { testedName, type TestedModels } from "./tested";
 
 /** Where a role's model was set: the config, or the AI settings. */
 export type RoleSetIn = "config" | "settings";
 
 /** One model a role calls, with whether the dated list knows it can serve the role. */
 export interface RoleModelTarget extends AIModelTarget {
-  /** `untested` for a model the dated list doesn't know: nothing has tested it yet. */
-  readonly tested: "known" | "untested";
+  /**
+   * `known` for a model the dated list knows can serve the role; `tested`
+   * for one the list doesn't know that Test my key has passed; `untested`
+   * for one the list doesn't know that nothing has tested yet.
+   */
+  readonly tested: "known" | "tested" | "untested";
 }
 
 /** The model serving one role, as runs and the AI settings see it. */
@@ -43,17 +48,20 @@ export type ResolvedRoles = Partial<Record<AIModelRole, ResolvedRole>>;
 function targetOf(
   role: AIModelRole,
   target: AIModelTarget,
-  kindOf: ReadonlyMap<string, AIProviderKind>
+  kindOf: ReadonlyMap<string, AIProviderKind>,
+  passed: TestedModels
 ): RoleModelTarget | undefined {
   const kind = kindOf.get(target.provider);
   if (kind === undefined) return undefined;
   const check = checkRoleModel(kind, role, target.model);
   if (check.verdict === "refused") return undefined;
-  return {
-    provider: target.provider,
-    model: target.model,
-    tested: check.verdict,
-  };
+  // A model the list doesn't know loses its untested mark once Test my key
+  // has passed it.
+  const tested =
+    check.verdict === "untested" && passed.has(testedName(target))
+      ? "tested"
+      : check.verdict;
+  return { provider: target.provider, model: target.model, tested };
 }
 
 /**
@@ -64,7 +72,10 @@ function targetOf(
  */
 export function resolveRoles(
   options: ResolvedOptions,
-  stored: Partial<Record<AIModelRole, AIRoleModel>>
+  stored: Partial<Record<AIModelRole, AIRoleModel>>,
+  // The models Test my key passed, which the AI settings read; a run, which
+  // reads no mark, gives none.
+  passed: TestedModels = new Set()
 ): ResolvedRoles {
   const kindOf = new Map(
     options.providers.map(provider => [provider.id, provider.kind])
@@ -74,13 +85,13 @@ export function resolveRoles(
     const fromConfig = options.roles[role];
     const mapping = fromConfig ?? stored[role];
     if (mapping === undefined) continue;
-    const first = targetOf(role, mapping, kindOf);
+    const first = targetOf(role, mapping, kindOf, passed);
     if (first === undefined) continue;
     const fallback =
       mapping.fallback === undefined ||
       mapping.fallback.provider === mapping.provider
         ? undefined
-        : targetOf(role, mapping.fallback, kindOf);
+        : targetOf(role, mapping.fallback, kindOf, passed);
     resolved[role] = {
       role,
       ...first,
