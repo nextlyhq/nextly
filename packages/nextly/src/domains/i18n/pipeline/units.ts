@@ -18,6 +18,7 @@ import { NextlyError } from "../../../errors";
 import { DOCUMENT_PROVENANCE_KEY } from "../../../lib/system-columns";
 import { TRANSLATION_PROVENANCE_TABLE } from "../../../schemas/translation-provenance";
 import type { Logger } from "../../../shared/types";
+import { fieldsStoredOnRow } from "../../schema/services/field-column-descriptor";
 import type { SanitizedLocalizationConfig } from "../config/types";
 import { appLocalization } from "../configured-locales";
 import {
@@ -121,7 +122,10 @@ async function translatableFields(
   // A component placed at the top level keeps its text in its own tables, which no ref here
   // names; its shape is read beside the refs', each field where the entity declares it. The
   // shapes leave out a component whose text no language keeps its own of, as no unit lists it.
-  const fields = (record.fields ?? []) as unknown[];
+  // The fields a row holds: a group with no name's translated child keeps units of its own,
+  // exactly as a top-level translated field does. Walked at the top level alone, the
+  // translation work omitted the child's translations entirely.
+  const fields = fieldsStoredOnRow(record.fields ?? []);
   const componentShapes = await componentFieldShapesOf(fields);
   const byRef = new Map(refs.map(ref => [ref.name, ref]));
   const names: string[] = [];

@@ -71,7 +71,7 @@ describe("a translated field inside a group with no name retyped", () => {
 
     const retypes = (result?.companionFiles ?? [])
       .map(f => f.path)
-      .filter(path => /_retypes_localization_docs\.sql$/.test(path));
+      .filter(path => path.endsWith("_retypes_localization_docs.sql"));
     expect(retypes).toHaveLength(1);
     // The file names the child's column, and the child's alone: `headline` took no change.
     expect(readFileSync(retypes[0], "utf-8")).toMatch(/"subtitle"/);
