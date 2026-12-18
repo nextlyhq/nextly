@@ -46,7 +46,7 @@ import { tinyImage, TINY_IMAGE_TYPE } from "./image";
  * `test`. Not a task anyone can run: only a person who may manage AI's
  * settings starts a key test, and a task budget for it still applies.
  */
-export const KEY_TEST_TASK: Readonly<{ owner: string; name: string }> = {
+const KEY_TEST_TASK: Readonly<{ owner: string; name: string }> = {
   owner: AI_PLUGIN_NAME,
   name: "test",
 };
@@ -55,7 +55,7 @@ export const KEY_TEST_TASK: Readonly<{ owner: string; name: string }> = {
 const KEY_TEST_VERSION = 1;
 
 /** How long one check may take: one try, never retried. */
-export const CHECK_LIMIT_MS = 20_000;
+const CHECK_LIMIT_MS = 20_000;
 
 /** The most tokens a check's answer may use: room for a short answer from a model that reasons first. */
 const ANSWER_TOKENS = 200;

@@ -124,7 +124,7 @@ function exitStatusOf(error: unknown): 1 | 2 {
  * 2 with the report when any did, and the run's own error otherwise, ended
  * 2 for a refusal and 1 for a run that couldn't run.
  */
-export async function aiTestOutcome(
+async function aiTestOutcome(
   run: () => Promise<AIKeyTestReport>
 ): Promise<RunOutcome<AIKeyTestReport>> {
   try {
@@ -143,10 +143,8 @@ const MAX_SHOWN = 400;
  * and a control character in it would act on the operator's terminal.
  */
 function printable(text: string): string {
-  const line = Array.from(text, char => {
-    const code = char.codePointAt(0) ?? 0;
-    return code <= 0x1f || (code >= 0x7f && code <= 0x9f) ? " " : char;
-  }).join("");
+  // Every C0 and C1 control character, DEL included, as a space.
+  const line = text.replace(/\p{Cc}/gu, " ");
   return line.length > MAX_SHOWN ? `${line.slice(0, MAX_SHOWN - 1)}…` : line;
 }
 
@@ -169,13 +167,13 @@ function measuresOf(check: AIKeyTestCheck): string {
 }
 
 /** One line a person reads, at the logger's level that marks it. */
-export interface ReportLine {
+interface ReportLine {
   readonly level: "success" | "error" | "warn";
   readonly text: string;
 }
 
 /** The lines a person reads for a report, made from the report alone. */
-export function reportLines(report: AIKeyTestReport): ReportLine[] {
+function reportLines(report: AIKeyTestReport): ReportLine[] {
   const lines = report.checks.flatMap((check): ReportLine[] => {
     const head = printable(
       `${subjectOf(check)}${measuresOf(check)}: ${check.message}`
