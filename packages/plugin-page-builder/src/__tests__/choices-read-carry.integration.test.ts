@@ -579,7 +579,7 @@ describe.each(getConfiguredTestDialects())(
 
       // The retired read is carried whatever the collection was called, and
       // the store's read reaches the role beside it.
-      const after = await held(t, alone.id);
+      const after = await held(t, alone.item.id);
       expect(after).toContain("read-site_layouts");
       expect(after).toContain("read-components");
       expect(await marker()).not.toBeNull();
@@ -612,7 +612,7 @@ describe.each(getConfiguredTestDialects())(
 
       // Nothing carried to it: the read it holds was never the layouts
       // read, and the components' read is not granted beside it.
-      expect(await held(t, alone.id)).toEqual(["read-other_thing"]);
+      expect(await held(t, alone.item.id)).toEqual(["read-other_thing"]);
       expect(await marker()).not.toBeNull();
     });
 
