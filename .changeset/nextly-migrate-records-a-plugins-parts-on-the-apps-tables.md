@@ -1,0 +1,38 @@
+---
+"nextly": patch
+"create-nextly-app": patch
+"@nextlyhq/admin": patch
+"@nextlyhq/admin-css": patch
+"@nextlyhq/blocks-engine": patch
+"@nextlyhq/blocks-react": patch
+"@nextlyhq/ui": patch
+"@nextlyhq/adapter-drizzle": patch
+"@nextlyhq/adapter-postgres": patch
+"@nextlyhq/adapter-mysql": patch
+"@nextlyhq/adapter-sqlite": patch
+"@nextlyhq/storage-s3": patch
+"@nextlyhq/storage-vercel-blob": patch
+"@nextlyhq/plugin-accounts": patch
+"@nextlyhq/plugin-commerce": patch
+"@nextlyhq/plugin-form-builder": patch
+"@nextlyhq/plugin-mcp": patch
+"@nextlyhq/plugin-page-builder": patch
+"@nextlyhq/plugin-seo": patch
+"@nextlyhq/plugin-sdk": patch
+"@nextlyhq/eslint-config": patch
+"@nextlyhq/eslint-plugin": patch
+"@nextlyhq/prettier-config": patch
+"@nextlyhq/telemetry": patch
+"@nextlyhq/tsconfig": patch
+"@nextlyhq/builder": patch
+"@nextlyhq/module-specifiers": patch
+"@nextlyhq/plugin-ai": patch
+---
+
+`nextly migrate`, and a production start that runs migrations, now record who added each hidden column, index and check on a collection's, Single's, field group's or core table, as a development push records it. A database set up by migrations alone therefore knows which parts a plugin built there, so the readers that keep a plugin's data once it leaves the configuration (the push, the core upgrade, the checks a change runs) find them. A database migrated before this release gets the record at its next `nextly migrate`, with no pending migration needed. `nextly plugins install`, which runs a plugin's own migrations alone, records none of them: the app's migrations make them. A row naming one plugin is never handed to another without a refusal.
+
+A plugin no longer in the configuration never counts as removing its own parts with the app's change, on every road: a Schema Builder save, a development push, `nextly migrate:create` and `nextly migrate`. One exception: an index such a plugin added that stands only on columns the app's change removes goes with them, since it holds no data of its own and its owner is not there to remove it first. `nextly migrate:create` and `nextly migrate` name it in the data-loss consent beside the column, and the push names it in its output. An index that also stands on a column the change keeps is still refused, and so is a key on the plugin's own table pointing at the removed column. A plugin listed in the configuration that declares no schema is read as configured, and the push no longer skips a change that only puts such a plugin back.
+
+`nextly plugins uninstall` now finishes where the plugin added a column or index to a collection's, Single's, field group's or core table, names what it leaves in place, after it finishes and in its dry run, and keeps the record that those parts are the plugin's, so every road keeps them after that. Before, it was refused as having nothing to undo them. Removing them is left to the command that will remove a plugin's data.
+
+No plugin version is stamped on what the app's migrations carry. `nextly prune` removes a plugin's collection that its still-configured plugin no longer declares, with the column or index the same plugin added to its table; another owner's part still refuses it, and a plugin taken out of the configuration keeps its collection, as before. A file that drops a collection's table whole takes with it what a still-configured plugin no longer declares there. A Schema Builder save bringing a table no migration records up to date no longer offers to remove another owner's recorded column or index as something an earlier version left, and keeps them.
