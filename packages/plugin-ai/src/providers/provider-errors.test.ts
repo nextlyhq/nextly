@@ -67,6 +67,8 @@ const REQUEST: AIProviderRunRequest = {
   target: null,
   personId: null,
   agent: null,
+  startedBy: "api",
+  jobId: null,
 };
 
 /** Everything an error would put in a log: its messages, context and cause. */

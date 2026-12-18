@@ -40,11 +40,14 @@ import type { TemplateActionResult } from "../templates/template-actions-contrac
 
 import { grant, holding, person, post, sessionOf } from "./transfer-harness";
 
+import { PAGE_EDITOR_PERMISSIONS } from "./page-editor-permissions";
+
 /** Someone who looks after templates and own designs. */
 const DESIGNER = [
   "read-templates",
   "create-templates",
   "update-templates",
+  ...PAGE_EDITOR_PERMISSIONS,
   "delete-templates",
   "publish-templates",
   "read-posts",

@@ -2,7 +2,7 @@
  * The block panel (the inspector) holds still, works by keyboard and fits.
  *
  * - **Keyboard order:** from the block card, Tab reaches the tab list once,
- *   then "Find a setting", "Only changed" and "Panel options", then the tab's
+ *   then "Find a setting", "Set here" and "Panel options", then the tab's
  *   own controls. The tab panel is no stop of its own: its first control is.
  *   Shift+Tab walks the same stops back.
  * - **Nothing above moves:** setting a value marks it changed (its dot), and
@@ -326,7 +326,7 @@ test.describe("the block panel", () => {
           "button Actions for Heading",
           `tab ${tab}`,
           "searchbox Find a setting",
-          "button Only changed",
+          "button Set here",
           "button Panel options",
         ]);
         // The sixth stop is a control inside the tab shown: never the tab
@@ -757,7 +757,8 @@ test.describe("the block panel", () => {
     }) => {
       const inspector = await openDivider(page);
       const group = width(inspector);
-      await expect(group.getByRole("radio")).toHaveText(["Fill", "Fixed"]);
+      // Icons, each named in words: those two choices and no other.
+      await expect(group.getByRole("radio")).toHaveCount(2);
       const fill = group.getByRole("radio", { name: "Fill" });
       await expect(fill).toHaveAttribute("aria-checked", "true");
       // One tab stop: the chosen radio's.

@@ -147,7 +147,6 @@ import {
   type AppMigrationInputsArgs,
   type HeldEntity,
 } from "../migrate-create/app-migration-inputs";
-import { declaredPermissionsOf } from "../migrate-create/declared-permissions";
 import {
   buildDesiredSnapshotFromConfig,
   generateMigration,
@@ -1936,9 +1935,13 @@ async function adoptionFor(
     return null;
   }
   const dialect = deps.adapter.getCapabilities().dialect;
-  const live = (
-    await introspectLiveSnapshot(deps.adapter.getDrizzle(), dialect, [table])
-  ).tables.find(t => t.name === table);
+  // Without what other owners built there (`liveTable`): a plugin's recorded column or index is
+  // not the app's to bring up to date, and read as part of the table it would be offered for
+  // removal as something an earlier version left. No snapshot describes this table, so none of
+  // those elements is one its history has.
+  const live = (await liveTable(deps, table)).tables.find(
+    t => t.name === table
+  );
   if (live === undefined) return null;
   const kind = kindOf(save);
   const inputs = await appMigrationInputs({
@@ -2156,13 +2159,15 @@ async function refuseRowFillsOutsideSingle(
     }
     // Judged by the entry validator every write of the Single answers to, as a Single's PATCH
     // judges the default it fills: a value its own rules refuse would be refused by every write.
-    const { validateEntryData } = await import(
+    const { validateEntryData, NOT_AN_ENTRY_WRITE } = await import(
       "../../../shared/lib/entry-validation"
     );
     const issues = await validateEntryData(
       { [fill.column]: fill.value },
       [field],
-      { mode: "create" }
+      // The schema's own default, judged as the schema is saved: no one writes
+      // a document, so no caller is judged.
+      { mode: "create", write: NOT_AN_ENTRY_WRITE }
     );
     if (issues.length > 0) {
       throw refusal(
@@ -3511,13 +3516,11 @@ async function generateFor(
     // on the other names is refused, naming the step between them, rather than planned across.
     fieldGroupNaming: inputs.fieldGroupNaming,
     // Every permission the config declares, by owner, from the same entities and by the same
-    // function `migrate:create` records them with. Left out, the snapshot carried the previous
-    // one's record forward, without the permissions of an entity this save made or removed, and
-    // the next `migrate:create` wrote a migration of that difference alone.
-    permissions: declaredPermissionsOf(deps.config, {
-      collections: inputs.collections,
-      singles: inputs.singles,
-    }),
+    // record `migrate:create` writes (`appMigrationInputs`), a departed plugin's kept. Left out,
+    // the snapshot carried the previous one's record forward, without the permissions of an
+    // entity this save made or removed, and the next `migrate:create` wrote a migration of that
+    // difference alone.
+    permissions: inputs.permissions,
     metadataUpserts: inputs.metadataUpserts,
     previousMetadataUpserts: inputs.previousMetadataUpserts,
     appStream: inputs.appStream,

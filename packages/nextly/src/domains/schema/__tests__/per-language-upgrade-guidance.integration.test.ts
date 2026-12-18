@@ -234,7 +234,7 @@ for (const dialect of getConfiguredTestDialects()) {
       expectMoveExplained(drift.text);
 
       const checked = await check();
-      expect(checked.exit, checked.text).toBe(1);
+      expect(checked.exit, checked.text).toBe(2);
       expect(checked.text).toContain("SCHEMA_DRIFT");
       expect(checked.text).toContain("~ translations table dc_posts");
       expect(checked.text).not.toContain("drop_column dc_posts.headline");

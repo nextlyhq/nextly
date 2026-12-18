@@ -70,8 +70,8 @@ a site made before keeps the sizes it has, and a site whose code supplies type s
 its own gets none.
 
 Choose a row to change its **Size** and **Line height**. Everything that uses it
-follows: a Default text row, a text style or a block. **+ Add type size** adds a size of
-your own.
+follows: a Default text row, a text style or a block. **+ Add type size** asks for
+the size and line height of one of your own, and adds it.
 
 A type size something still uses can't be removed until those uses change, and the
 editor says where they are.
@@ -105,8 +105,9 @@ A text style is a named look of text: its font, its size on each device, line he
 weight, letter spacing and case. Any block can wear one, whatever it is, so a heading
 can look like "Display" and a paragraph like "Eyebrow". A new site has none.
 
-**+ Add text style**, at the end of the Text tab, makes one: type its name and press
-Enter. Choose a text style's row to set its parts in a popup beside the panel:
+**+ Add text style**, at the end of the Text tab, opens a form beside the panel: type a
+name, set the parts you want, and choose **Add text style**. Choose a text style's row to
+change them later. Its parts are:
 
 - **Font**: **Body font**, **Headings font**, or one of the fonts on this site;
 - **Size**, one for each device;
@@ -130,9 +131,9 @@ do it.
 Fonts are stored on your site. Visitors' browsers never contact Google.
 
 **Manage fonts…** in the Text tab opens the **Fonts** screen, the site's fonts with
-where each is used. The same screen is in the admin, as **Fonts** under **Design** in
-the Page Builder's panel, for those allowed to change the site's design. Add a font from
-**+**:
+where each is used. The same screen is in the admin, on the **Fonts** tab of **Settings**
+in the Page Builder's panel, for those allowed to change the site's design. Add a font
+from **+**:
 
 - **From Google Fonts**: your server downloads the font's files into your media
   library, and published pages load them from your site only. While you browse the
@@ -157,15 +158,41 @@ The catalogue's hosts, and what one add may download, are set in your site's cod
 A **Text**, a **Rich text** and a **Heading** are typed where they are shown: double-click
 one, or select it and press <kbd>Enter</kbd>.
 
+### Giving words a color
+
+Select words in a **Text**, a **Heading** or a **Rich text** on the canvas, then press
+**Text color** or **Highlight** in the bar. A Rich text's full editor (**Open the full
+editor** in the Content tab) has the same two buttons. Each lists your site's colors by name, in the
+order the [Design panel](/docs/page-builder/design-panel) has them, so there is nothing
+to type and no color that isn't your site's. Choosing one colors the selected words; the
+words around them stay as they were.
+
+The words keep a link to the color, not a copy of it. Change the color in
+**Design → Colors** and every word using it changes with it, on every page. In dark
+mode they take the color's dark value.
+
+To go back, select the words and choose **The text's own color** in **Text color**, or
+**No highlight** in **Highlight**. **Clear formatting** takes both off, with bold and
+italic.
+
+Someone who manages the site can also allow colors that aren't the site's: turn on
+**Custom colors for words** in **Page Builder → Settings → General**. **Text color** and
+**Highlight** then have **Custom color…** under the site's colors, in a Text, a Heading and
+a Rich text, for roles that may [use custom values](/docs/page-builder/roles): open it,
+pick a color and press **Apply**. A custom color stays as it is when
+you change your site's colors. The setting is off to begin with. Words that already have a
+custom color keep it and show in it, whether the setting is on or off.
+
 ### Pasting from a document or a web page
 
 Words you paste from Google Docs, Microsoft Word or a web page keep their headings,
 their bulleted and numbered lists (nested ones too), their quotes, their links, and their
 bold and italic words. The rest of their styling stays behind: fonts, sizes, colours,
 highlights, underlines, alignment, indents and spacing. The pasted words take your
-site's own look, from [Default text](#default-text) and the block's own styles. Images
-in a paste are left out (add them with an Image block), and a table keeps its words, one
-paragraph to each cell.
+site's own look, from [Default text](#default-text) and the block's own styles. Words
+you copy from one block of text here and paste into another keep your site's colors, and
+their custom colors while those are allowed. Images in a paste are left out (add them with
+an Image block), and a table keeps its words, one paragraph to each cell.
 
 A Text holds one paragraph. Paste headings, lists or a quote into a Text and it becomes a
 **Rich text** holding them, with the words you had already typed around them, and you go
@@ -184,12 +211,12 @@ right to left.
 ### Moving between blocks with the keyboard
 
 While you type in a block, the arrow keys move through its words. At the end of the
-words, <kbd>↓</kbd> moves into the next block's words, at their start; at the start,
-<kbd>↑</kbd> moves back to the end of the block before. <kbd>→</kbd> and <kbd>←</kbd>
-do the same at the ends of a line, following its direction: in right-to-left words,
-<kbd>←</kbd> moves on to the next block. The block you move into is selected, and what
-you typed in the one you left is kept. With <kbd>Shift</kbd>, an arrow selects words
-as usual, and <kbd>Esc</kbd> finishes typing and selects the block.
+words, <kbd>↓</kbd> moves into the next block's words, at their start; at the start, <kbd>↑</kbd>
+moves back to the end of the block before. <kbd>→</kbd> and <kbd>←</kbd> do the same at
+the ends of a line, following its direction: in right-to-left words, <kbd>←</kbd> moves
+on to the next block. The block you move into is selected, and what you typed in the one
+you left is kept. With <kbd>Shift</kbd>, an arrow selects words as usual, and <kbd>Esc</kbd>
+finishes typing and selects the block.
 
 ## Related
 

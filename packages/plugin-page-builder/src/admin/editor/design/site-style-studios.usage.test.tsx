@@ -23,13 +23,17 @@ import {
 import * as React from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
+/** What the person may do, and whether the pages are still being counted. */
+const site = vi.hoisted(() => ({ mayUpdate: true, counting: false }));
+
 // "Publish design changes" reads the site style on its own, through a query
 // these studios are drawn without; its own tests draw it.
 vi.mock("./publish-design-changes", () => ({
   PublishDesignChangesInHeader: () => null,
 }));
 vi.mock("@nextlyhq/plugin-sdk/client", () => ({
-  useCan: (permission: string) => permission === "update-site-style",
+  useCan: (permission: string) =>
+    permission === "update-site-style" && site.mayUpdate,
 }));
 
 vi.mock("../../site-style-client", async () => ({
@@ -114,11 +118,15 @@ vi.mock("../../variables-client", async () => {
 // The shared-style routes, as fakes that find no use.
 vi.mock("../../shared-styles-client", () => {
   const access = {
-    usage: async () => ({
-      whole: true,
-      counting: false,
+    usage: async (ids: readonly string[]) => ({
+      whole: !site.counting,
+      counting: site.counting,
       mayLock: false,
-      styles: new Map(),
+      styles: new Map(
+        site.counting
+          ? ids.map(id => [id, { documents: 0, byKind: NONE, complete: false }])
+          : []
+      ),
     }),
     uses: async () => ({
       items: [],
@@ -141,7 +149,11 @@ import {
   type ClassSurface,
 } from "./site-style-studios";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  site.mayUpdate = true;
+  site.counting = false;
+});
 
 beforeAll(() => {
   const element = window.Element.prototype as unknown as Record<
@@ -373,5 +385,24 @@ describe("the Variables studio's usage", () => {
     });
     // The Colours tab stays: a look does not open in Styles.
     expect(tab("Colors").getAttribute("aria-selected")).toBe("true");
+  });
+});
+
+describe("removing a shared style while pages are still being counted", () => {
+  it.each([
+    ["offered to a role that may update the site style", true],
+    ["not offered to a role that may not", false],
+  ])("is %s", async (_said, mayUpdate) => {
+    site.mayUpdate = mayUpdate;
+    site.counting = true;
+    render(<Studio />);
+    openTab("Styles");
+    fireEvent.click(await screen.findByRole("button", { name: /^Card/ }));
+    const card = await screen.findByRole("dialog", { name: "Card" });
+    // The counts have answered, so Remove is settled either way.
+    await within(card).findAllByText(/Still checking/);
+    expect(
+      within(card).queryAllByRole("button", { name: "Remove" })
+    ).toHaveLength(mayUpdate ? 1 : 0);
   });
 });

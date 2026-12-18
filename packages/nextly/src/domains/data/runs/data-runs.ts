@@ -78,6 +78,11 @@ export interface StartDataRun {
   siteRole?: string | null;
   planDigest?: string | null;
   backupId?: string | null;
+  /**
+   * Record it waiting for a person's approval of what it will do: no pass
+   * is queued until `resume` lets it go on, and a cancel ends it at once.
+   */
+  waitForApproval?: boolean;
 }
 
 export class DataRuns {
@@ -90,7 +95,8 @@ export class DataRuns {
   }
 
   /**
-   * Record a new run, queued, at the position its kind starts from. A run
+   * Record a new run, queued (or waiting for approval, when asked), at the
+   * position its kind starts from. A queued run
    * for the jobs runner has its first pass queued in the same transaction,
    * and is handed to it, so there is never a queued run with no pass coming,
    * or a pass with no run, and a first pass that never comes (its job
@@ -107,9 +113,12 @@ export class DataRuns {
     const now = this.now();
     const begin = await kind.start(request.input, { runId: id, now });
     const runsIn = request.runsIn ?? "jobs";
+    const waits = request.waitForApproval === true;
 
     await this.deps.adapter.transaction(async tx => {
-      const pass = runsIn === "jobs" ? await queuePass(tx, id, now) : null;
+      // A run that waits for approval gets its first pass when it is let go.
+      const pass =
+        runsIn === "jobs" && !waits ? await queuePass(tx, id, now) : null;
       await this.repo.create(tx, {
         id,
         kind: kind.kind,
@@ -124,6 +133,7 @@ export class DataRuns {
         siteRole: request.siteRole ?? null,
         backupId: request.backupId ?? null,
         handedTo: pass?.id ?? null,
+        ...(waits ? { state: "waiting_for_approval" as const } : {}),
         now,
       });
     });

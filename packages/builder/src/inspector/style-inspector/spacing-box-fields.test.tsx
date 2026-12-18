@@ -19,6 +19,7 @@ import {
   type BlockNode,
   type NamedClass,
   type NodeStyles,
+  type SiteTokenSet,
   type StyleState,
 } from "@nextlyhq/blocks-engine";
 import { createBlockResolver, pageStyleTrace } from "@nextlyhq/blocks-react";
@@ -61,6 +62,7 @@ afterEach(() => {
   cssNamesShown = false;
   editedState = "base";
   library = [];
+  siteTokens = TOKENS;
 });
 
 /** Whether "Show CSS names" is on for the next mount; off, as by default. */
@@ -96,15 +98,18 @@ let editorRef: EditorState | null = null;
 const editor = (): EditorState => editorRef!;
 
 const BLOCKS = createBlockResolver(coreBlocks as never);
-const TOKENS = { tokens: defaultSiteTokens() };
+const TOKENS: SiteTokenSet = { tokens: defaultSiteTokens() };
 
-/** The panel, over the cascade the canvas compiles for the page as it stands. */
+/** The variables the next mount's site has: the defaults, as by default. */
+let siteTokens: SiteTokenSet = TOKENS;
+
 /** The state the next mount edits: Normal, as by default. */
 let editedState: StyleState = "base";
 
 /** The shared styles the next mount's site has: none, as by default. */
 let library: NamedClass[] = [];
 
+/** The panel, over the cascade the canvas compiles for the page as it stands. */
 function Host({ page }: { page: BlockDocument }): React.JSX.Element {
   const state = useEditorState({ initialDocument: page });
   editorRef = state;
@@ -134,7 +139,7 @@ function Host({ page }: { page: BlockDocument }): React.JSX.Element {
         editor={state}
         breakpoint={BASE_BREAKPOINT}
         cascade={cascade}
-        tokens={TOKENS}
+        tokens={siteTokens}
         classLibrary={library}
         styleState={{ state: editedState, onChange: () => {} }}
       />
@@ -208,15 +213,20 @@ function dotted(groupName: string, row: string): boolean {
   );
 }
 
-/** The options a row's list offers, by name. */
-function options(groupName: string, row: string): string[] {
-  fireEvent.click(picker(groupName, row));
-  const names = screen.getAllByRole("option").map(option => {
+/** The options of the open list, by name. */
+function listed(): string[] {
+  return screen.getAllByRole("option").map(option => {
     // The name, without the size said beside it.
     const copy = option.cloneNode(true) as HTMLElement;
     copy.querySelector(".nx-spacing-row__size")?.remove();
     return copy.textContent?.trim() ?? "";
   });
+}
+
+/** The options a row's list offers, by name. */
+function options(groupName: string, row: string): string[] {
+  fireEvent.click(picker(groupName, row));
+  const names = listed();
   fireEvent.keyDown(document.activeElement ?? document.body, {
     key: "Escape",
   });
@@ -313,6 +323,41 @@ describe("Padding and Margin as rows", () => {
   });
 });
 
+describe("two blocks edited in a row", () => {
+  it("holds a choice for the block it was made on: the next block's edit reaches only it", () => {
+    mount(pageOf(nodeOf("s", "core/section"), nodeOf("t", "core/section")));
+    // The first block: its sides split, and its Top alone changed.
+    fireEvent.click(
+      within(group("Padding")).getByRole("button", { name: /Set each side/ })
+    );
+    choose("Padding", "Top", /^Roomy/);
+    expect(stored("padding", "s")).toEqual({
+      blockStart: { $token: "space.section-y-roomy" },
+    });
+
+    // The next block opens on its own sides, linked as they are equal, and
+    // nothing of the first block's choice is in force on it.
+    act(() => editor().select("t"));
+    expect(rowNames("Padding")).toEqual(["Top & bottom", "Sides"]);
+    expect(
+      within(group("Padding")).getByRole("button", { name: /Set each side/ })
+    ).toBeDefined();
+    expect(shown("Padding", "Top & bottom")).toBe("Normal · site default");
+
+    // Its edit goes to the row picked, on this block alone: both of its top
+    // and bottom, not one side and not four.
+    choose("Padding", "Top & bottom", /^Compact/);
+    expect(stored("padding", "t")).toEqual({
+      blockStart: { $token: "space.section-y-compact" },
+      blockEnd: { $token: "space.section-y-compact" },
+    });
+    // The first block keeps what it had.
+    expect(stored("padding", "s")).toEqual({
+      blockStart: { $token: "space.section-y-roomy" },
+    });
+  });
+});
+
 describe("a row's steps", () => {
   it("offers a Section's None, Compact, Normal and Roomy, the site's other values after them, and Custom…", () => {
     mount(SECTION());
@@ -389,6 +434,141 @@ describe("a row's steps", () => {
     for (const row of ["Top & bottom", "Sides"]) {
       expect(shown("Padding", row)).not.toMatch(/px|rem/);
     }
+  });
+});
+
+describe("a row's values, by what each is for", () => {
+  const BOX = () => pageOf(nodeOf("s", "core/box"));
+  const SHOW_ALL = "Show all spacing values…";
+
+  /** The defaults, each spacing value saying the use given for it. */
+  const saying = (
+    useOf: (name: string) => "padding" | "margin" | "gap" | "any" | undefined
+  ): SiteTokenSet => ({
+    tokens: defaultSiteTokens().map(token => {
+      const purpose = token.name.startsWith("space.")
+        ? useOf(token.name)
+        : undefined;
+      return purpose === undefined ? token : { ...token, purpose };
+    }),
+  });
+
+  it("offers a padding the paddings and the values for any, then the way to the rest", () => {
+    mount(BOX());
+    const offered = options("Padding", "Top & bottom");
+    expect(offered).toContain("Card padding");
+    expect(offered).toContain("Space between paragraphs");
+    expect(offered).not.toContain("Default gap");
+    expect(offered).not.toContain("Gap between columns");
+    expect(offered.slice(-2)).toEqual([SHOW_ALL, "Custom…"]);
+    // A padding's own come before those for any.
+    expect(offered.indexOf("Card padding")).toBeLessThan(
+      offered.indexOf("Space between paragraphs")
+    );
+  });
+
+  it("offers a margin the values for any alone, none being made for it", () => {
+    mount(BOX());
+    const offered = options("Margin", "Top & bottom");
+    expect(offered[0]).toBe("None");
+    expect(offered).toContain("Space between paragraphs");
+    expect(offered).not.toContain("Card padding");
+    expect(offered).not.toContain("Default gap");
+    expect(offered.slice(-2)).toEqual([SHOW_ALL, "Custom…"]);
+  });
+
+  it("follows what a value says over what its name does", () => {
+    siteTokens = saying(name => (name === "space.card" ? "margin" : undefined));
+    mount(BOX());
+    expect(options("Margin", "Top & bottom")).toContain("Card padding");
+    expect(options("Padding", "Top & bottom")).not.toContain("Card padding");
+  });
+
+  it("adds the rest to the open list, the keyboard going on from the first of them", () => {
+    mount(BOX());
+    fireEvent.click(picker("Padding", "Top & bottom"));
+    const before = listed();
+    fireEvent.click(screen.getByRole("option", { name: SHOW_ALL }));
+    const after = listed();
+    expect(after).not.toContain(SHOW_ALL);
+    expect(after).toEqual(
+      expect.arrayContaining(["Default gap", "Gap between columns"])
+    );
+    // What was listed stays where it was, the rest after it.
+    const kept = before.slice(0, -2);
+    expect(after.slice(0, kept.length)).toEqual(kept);
+    expect(after.at(-1)).toBe("Custom…");
+    expect(document.activeElement).toBe(
+      screen.getAllByRole("option")[kept.length]
+    );
+    // Asking for more sets nothing.
+    expect(stored("padding")).toBeUndefined();
+    fireEvent.click(screen.getByRole("option", { name: /^Default gap/ }));
+    expect(stored("padding")).toEqual({
+      blockStart: { $token: "space.stack" },
+      blockEnd: { $token: "space.stack" },
+    });
+    expect(screen.queryByRole("option")).toBeNull();
+  });
+
+  it("starts short each time it opens", () => {
+    mount(BOX());
+    fireEvent.click(picker("Margin", "Sides"));
+    fireEvent.click(screen.getByRole("option", { name: SHOW_ALL }));
+    expect(listed()).toContain("Card padding");
+    fireEvent.keyDown(document.activeElement ?? document.body, {
+      key: "Escape",
+    });
+    expect(screen.queryByRole("option")).toBeNull();
+    const again = options("Margin", "Sides");
+    expect(again).not.toContain("Card padding");
+    expect(again).toContain(SHOW_ALL);
+  });
+
+  it("keeps the value a row holds in its list, marked, whatever it is for", () => {
+    const gap = { $token: "space.stack" };
+    mount(
+      pageOf(
+        nodeOf("s", "core/box", {
+          styles: at({ padding: { blockStart: gap, blockEnd: gap } }),
+        })
+      )
+    );
+    expect(shown("Padding", "Top & bottom")).toBe("Default gap");
+    fireEvent.click(picker("Padding", "Top & bottom"));
+    expect(
+      screen
+        .getByRole("option", { name: /^Default gap/ })
+        .getAttribute("data-state")
+    ).toBe("checked");
+    // Only the one held: another gap still waits to be asked for.
+    expect(listed()).not.toContain("Gap between columns");
+    expect(listed()).toContain(SHOW_ALL);
+  });
+
+  it("has no way to the rest where nothing is left out", () => {
+    siteTokens = saying(() => "any");
+    mount(BOX());
+    for (const name of ["Padding", "Margin"]) {
+      const offered = options(name, "Top & bottom");
+      expect(offered, name).not.toContain(SHOW_ALL);
+      expect(offered, name).toContain("Default gap");
+      expect(offered, name).toContain("Card padding");
+    }
+  });
+
+  it("keeps a Section's steps first, each listed whatever its value is for", () => {
+    siteTokens = saying(() => "gap");
+    mount(SECTION());
+    const offered = options("Padding", "Top & bottom");
+    expect(offered).toEqual([
+      "None",
+      "Compact",
+      "Normal",
+      "Roomy",
+      SHOW_ALL,
+      "Custom…",
+    ]);
   });
 });
 
@@ -542,7 +722,7 @@ describe("the gap's value in force", () => {
     const row = gapRow();
     expect(hint(row)).toBe("16 → 20 px");
     const tag = row.querySelector("[data-source-tag]");
-    expect(tag?.textContent).toBe("Default gap · site");
+    expect(tag?.textContent).toBe("from site");
     expect(tag?.getAttribute("aria-label")).toBe(
       "Comes from this block's defaults, as the Default gap variable"
     );
@@ -553,7 +733,7 @@ describe("the gap's value in force", () => {
     const row = gapRow(at({ display: "flex", flexDirection: "column" }));
     expect(hint(row)).toBe("16 → 20 px");
     expect(row.querySelector("[data-source-tag]")?.textContent).toBe(
-      "Default gap · site"
+      "from site"
     );
   });
 

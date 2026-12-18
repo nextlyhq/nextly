@@ -73,7 +73,7 @@ export function BindingsToFixCard({
         role="alert"
         className="flex h-full flex-col items-center justify-center gap-3 px-4 text-center text-sm text-muted-foreground"
       >
-        The connected fields to fix couldn’t be read.
+        The missing fields couldn’t be read.
         <Button variant="outline" size="sm" onClick={report.refetch}>
           Try again
         </Button>

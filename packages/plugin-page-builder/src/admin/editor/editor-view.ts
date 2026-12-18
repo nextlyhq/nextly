@@ -23,7 +23,6 @@ import type {
 import type { useComponentSettingHold } from "./components/component-setting-hold";
 import type { ComponentView } from "./components/use-component-view";
 import type { RegionEditingHost } from "./header-footer/region-editing";
-import type { SetMode } from "./header-footer/set-regions";
 import type {
   ReadMediaSummary,
   SearchMediaSummaries,
@@ -100,11 +99,6 @@ export type EditorView = EditorMount &
      * settings read says this person may change the site's code.
      */
     blockCustomCss: BlockCustomCssAccess | undefined;
-    /**
-     * The header & footer set whose own screen this is: the canvas draws a
-     * placeholder for the page, and the inspector the set's settings.
-     */
-    set: SetMode | undefined;
   };
 
 /** The block verbs the inspector's card offers, as the verbs provider shares them. */

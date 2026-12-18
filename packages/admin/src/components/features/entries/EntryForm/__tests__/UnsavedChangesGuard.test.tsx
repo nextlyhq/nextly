@@ -408,6 +408,23 @@ describe("moving between a document and its own views", () => {
       "/admin/collections/pages/1/builder?field=body&section=hero-1",
       "/admin/collections/pages/1",
     ],
+    // A view showing the document's own form body beside its surface, and
+    // back: the same view stays mounted, so nothing is left behind.
+    [
+      "a view into the form body it shows",
+      "/admin/collections/pages/1/builder?field=body",
+      "/admin/collections/pages/1/builder?field=body&view=details",
+    ],
+    [
+      "the form body back to the view's own surface",
+      "/admin/collections/pages/1/builder?field=body&view=details",
+      "/admin/collections/pages/1/builder?field=body",
+    ],
+    [
+      "a Single's view into its form body",
+      "/admin/singles/home/builder",
+      "/admin/singles/home/builder?view=details",
+    ],
     // History opens beside the document, with the form still mounted.
     [
       "an entry into its history beside it",

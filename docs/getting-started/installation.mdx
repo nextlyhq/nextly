@@ -7,7 +7,7 @@ There are two ways to install Nextly: scaffold a new project with the CLI, or ad
 
 ## Option A: Create a New Project (Recommended)
 
-The `create-nextly-app` CLI scaffolds a complete Nextly project with your choice of database and template. Storage defaults to local disk, so you don't need to configure cloud storage to get started.
+The `create-nextly-app` CLI scaffolds a complete Nextly project with your choice of start (Website, Blank or Plugin), database and features. Storage defaults to local disk, so you don't need to configure cloud storage to get started. `--yes` (`-y`) takes every default: a Website start on SQLite, which this release makes as a Blank project with the page builder, SEO and forms plugins added.
 
 <Tabs items={["pnpm", "npm", "yarn", "bun"]}>
 <Tab value="pnpm">
@@ -146,7 +146,7 @@ npx create-nextly-app@alpha
 </Tab>
 </Tabs>
 
-**What it checks first.** A folder whose `package.json` lists `next` in `dependencies` or `devDependencies` is an existing app, and the CLI asks "Install Nextly in this project?" before it changes anything. It then needs the App Router: an `app/` folder, or `src/app/` when the app has a `src/` folder. Without one it stops with "App Router not detected". It also stops, before installing or writing anything, when the app already has a Nextly package at another version or declared as a range (see [Which release you get](#which-release-you-get)). It asks which database to use and, for PostgreSQL or MySQL, the connection string. `--yes` answers yes and, unless `--database` names another, picks SQLite. An existing app always gets the blank setup: no template pages are added to it.
+**What it checks first.** A folder whose `package.json` lists `next` in `dependencies` or `devDependencies` is an existing app, and the CLI asks "Install Nextly in this project?" before it changes anything. It then needs the App Router: an `app/` folder, or `src/app/` when the app has a `src/` folder. Without one it stops with "App Router not detected". It also stops, before installing or writing anything, when the app already has a Nextly package at another version or declared as a range (see [Which release you get](#which-release-you-get)). It asks which database to use and, for PostgreSQL or MySQL, the connection string. `--yes` answers yes and, unless `--db` names another, picks SQLite. An existing app always gets the blank setup: no template pages are added to it.
 
 **What it installs.** `nextly`, `@nextlyhq/admin`, `@nextlyhq/ui`, `@nextlyhq/adapter-drizzle` and the adapter for your database, at the CLI's own release, plus `@tanstack/react-query` and `lucide-react`, and `esbuild` as a dev dependency unless the app already declares it. It installs with the package manager the app's lockfile names. On pnpm 10 or later it also approves the native packages' build scripts (the settings in [Install Packages](#1-install-packages) below), and on bun it adds them to a `trustedDependencies` list the app already has, saying what it changed.
 
@@ -173,7 +173,7 @@ With a `src/` folder, all of these except `nextly.config.ts` and the env files g
 - **A Next config with a cache handler of its own** keeps it: Cache Components is turned on, and the report prints Nextly's handler lines for you to weigh against yours.
 - **An app that sets `pageExtensions`** gets no routes or hook written, since Next.js would not serve them under the default names; the report names the file to create and its content.
 - **A `.env` that git already tracks** gets no generated secret, since it would be committed; the report says how to stop tracking it.
-- **`--yes` with `--database postgresql` or `--database mysql`** puts a placeholder `DATABASE_URL` in `.env`: set your own before you start the app.
+- **`--yes` with `--db postgres` or `--db mysql`** puts a placeholder `DATABASE_URL` in `.env`: set your own before you start the app.
 
 Then start the dev server and open `/admin/setup` to create the first administrator, as in [Verify](#7-verify) below. Running the CLI a second time writes nothing that is already there.
 
@@ -554,7 +554,7 @@ These are the versions Nextly supports.
 | Next.js | `^16.5.1`: 16.5.1 or any later 16.x release, with the App Router |
 | React and React DOM | `^19.3.0`: 19.3.0 or any later 19.x release |
 | TypeScript | 5+ |
-| Database | PostgreSQL (recommended for production), MySQL, or SQLite (great on your own machine and on a single server; on Vercel, choose PostgreSQL) |
+| Database | PostgreSQL (recommended for production), MySQL, or SQLite (works on your own computer and on a single server; on Vercel and similar hosts, use PostgreSQL or MySQL) |
 
 Earlier Next.js and React releases are not supported. Next.js publishes the security fixes for Next.js 16 on its newest minor release, so each Nextly release raises the Next.js floor to the minor it was checked against. A new major version of Next.js or React is supported only once a Nextly release says so: until then, stay on the majors listed here.
 

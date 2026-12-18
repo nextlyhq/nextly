@@ -68,7 +68,6 @@ import {
 } from "../../../library-contract";
 import { PAGE_BUILDER_SETTINGS_PLACE } from "../../../settings-place-contract";
 import { lazyPart } from "../../lazy-part";
-import { ManageSetsContext } from "../header-footer/manage-sets";
 import {
   keepEnterFromThePage,
   type SiteSettingsQuery,
@@ -271,86 +270,65 @@ export function SettingsDialog({
     onOpenChange,
   });
   useNoteClosed(open);
-  const leaveToSets = useLeaveToSets(onOpenChange);
   const body = useRef<HTMLDivElement | null>(null);
   useFocusShownField(open, tabs.shown, tabs.focusPath, body, tabs.focused);
   return (
-    // The header & footer menu's "Manage headers & footers" leaves through
-    // here for the Pages panel's sets.
-    <ManageSetsContext.Provider value={leaveToSets}>
-      <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent
-          // One height for every tab, so moving between them never resizes
-          // the dialog under the pointer.
-          // The builder's tokens: the code tab draws site code's parts with them.
-          className="nx-builder-tokens nx-pb-page-settings"
-          data-page-settings=""
-          onKeyDown={keepEnterFromThePage}
-          onEscapeKeyDown={leaveEscapeToItsControl}
-          // "Show me" focuses its field once the tab is drawn.
-          onOpenAutoFocus={event => keepFocusFor(event, tabs.focusPath)}
-          onCloseAutoFocus={event => returnFocusTo(event, returnFocus())}
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent
+        // One height for every tab, so moving between them never resizes
+        // the dialog under the pointer.
+        // The builder's tokens: the code tab draws site code's parts with them.
+        className="nx-builder-tokens nx-pb-page-settings"
+        data-page-settings=""
+        onKeyDown={keepEnterFromThePage}
+        onEscapeKeyDown={leaveEscapeToItsControl}
+        // "Show me" focuses its field once the tab is drawn.
+        onOpenAutoFocus={event => keepFocusFor(event, tabs.focusPath)}
+        onCloseAutoFocus={event => returnFocusTo(event, returnFocus())}
+      >
+        <DialogHeader className="nx-pb-page-settings__header">
+          <DialogTitle className="nx-pb-page-settings__title">
+            {headingOf(kind, pageTitle)}
+          </DialogTitle>
+          <DialogDescription className="nx-sr-only">
+            {"This page's settings, in tabs."}
+          </DialogDescription>
+        </DialogHeader>
+        <Tabs
+          value={tabs.shown}
+          onValueChange={tabs.choose}
+          className="nx-pb-page-settings__tabs"
         >
-          <DialogHeader className="nx-pb-page-settings__header">
-            <DialogTitle className="nx-pb-page-settings__title">
-              {headingOf(kind, pageTitle)}
-            </DialogTitle>
-            <DialogDescription className="nx-sr-only">
-              {"This page's settings, in tabs."}
-            </DialogDescription>
-          </DialogHeader>
-          <Tabs
-            value={tabs.shown}
-            onValueChange={tabs.choose}
-            className="nx-pb-page-settings__tabs"
-          >
-            <TabRow
-              showsFields={tabs.fields !== null}
-              // A tab that left the row keeps its panel below, hidden.
-              placeTabs={tabs.offered}
-              showsCode={tabs.code.showsCode}
-            />
-            <ReadOnlyNote />
-            <SettingsBody
-              bodyRef={body}
-              tabs={tabs}
-              general={
-                <GeneralTab
-                  page={page}
-                  fieldName={fieldName}
-                  headerFooter={headerFooter}
-                  share={share}
-                  place={place}
-                  address={address}
-                  open={open}
-                  // Said, never shown, to someone who may not see it.
-                  holdsHiddenCode={tabs.code.holdsHiddenCode}
-                />
-              }
-              code={tabs.code.codeBody}
-            />
-          </Tabs>
-          <SavedWithThePage openAsForm={openAsForm} />
-        </DialogContent>
-      </Dialog>
-    </ManageSetsContext.Provider>
+          <TabRow
+            showsFields={tabs.fields !== null}
+            // A tab that left the row keeps its panel below, hidden.
+            placeTabs={tabs.offered}
+            showsCode={tabs.code.showsCode}
+          />
+          <ReadOnlyNote />
+          <SettingsBody
+            bodyRef={body}
+            tabs={tabs}
+            general={
+              <GeneralTab
+                page={page}
+                fieldName={fieldName}
+                headerFooter={headerFooter}
+                share={share}
+                place={place}
+                address={address}
+                open={open}
+                // Said, never shown, to someone who may not see it.
+                holdsHiddenCode={tabs.code.holdsHiddenCode}
+              />
+            }
+            code={tabs.code.codeBody}
+          />
+        </Tabs>
+        <SavedWithThePage openAsForm={openAsForm} />
+      </DialogContent>
+    </Dialog>
   );
-}
-
-/**
- * The editor's way to its list of sets, closing Page settings first: it
- * holds no draft of its own (its changes are the page's, kept unsaved).
- * Null where the editor offers none.
- */
-function useLeaveToSets(
-  onOpenChange: (open: boolean) => void
-): (() => void) | null {
-  const openSets = useContext(ManageSetsContext);
-  if (openSets === null) return null;
-  return () => {
-    onOpenChange(false);
-    openSets();
-  };
 }
 
 /**
@@ -409,10 +387,10 @@ function contentTabOf(page: boolean, showsFields: boolean): string | null {
 
 /**
  * What the place's tabs are read with: the document's context, and the
- * page's props with a way back to General; none for a document that offers
- * no place.
+ * page's props with a way back to General (the dialog's, or Details' own
+ * fields); none for a document that offers no place.
  */
-function placeTabsOf(
+export function placeTabsOf(
   place: SettingsPlace | null,
   openGeneral: () => void
 ): Parameters<typeof usePlaceTabs>[0] {
@@ -423,6 +401,30 @@ function placeTabsOf(
     place: PAGE_BUILDER_SETTINGS_PLACE,
     context: place.context,
     tabProps: { ...place.tabProps, openGeneral },
+  };
+}
+
+/** The Code tab's label, in Page settings and in Details. */
+const CODE_TAB_LABEL = "Code";
+
+/**
+ * The page's Code tab as a tab of the page's Details, for someone who may
+ * change the site's settings; null for anyone else, and while that is not
+ * known yet. The same tab Page settings drew last in its row.
+ */
+export function usePageCodeTab(
+  fieldName: string,
+  place: SettingsPlace | null
+): PlaceTabEntry | null {
+  const site = useSiteSettingsRead(true);
+  const code = usePageCode(true, fieldName, place, site);
+  if (!code.showsCode) return null;
+  return {
+    id: CODE_TAB,
+    label: CODE_TAB_LABEL,
+    trigger: CODE_TAB_LABEL,
+    leftOut: false,
+    panel: code.codeBody,
   };
 }
 
@@ -560,7 +562,9 @@ function TabRow({
               {tab.trigger}
             </TabsTrigger>
           ))}
-          {showsCode ? <TabsTrigger value={CODE_TAB}>Code</TabsTrigger> : null}
+          {showsCode ? (
+            <TabsTrigger value={CODE_TAB}>{CODE_TAB_LABEL}</TabsTrigger>
+          ) : null}
         </TabsList>
       </div>
     </div>

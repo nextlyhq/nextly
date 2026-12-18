@@ -17,12 +17,15 @@
  * ```
  */
 
+import { resolve } from "node:path";
+
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 import type { Command } from "commander";
 import { and, count, eq } from "drizzle-orm";
 
 import { CollectionRegistryService } from "../../domains/collections/services/collection-registry-service";
+import { pluginOfSource } from "../../domains/dynamic-collections/services/removed-from-code";
 import { registerComponentSchemas } from "../../domains/field-groups/services/register-field-group-schemas";
 import {
   teardownEntityI18n,
@@ -33,6 +36,7 @@ import {
   type BusyTableBounds,
 } from "../../domains/schema/busy-table/bounds";
 import { runStatementsInTries } from "../../domains/schema/busy-table/run-on-session";
+import { configuredPluginNames } from "../../domains/schema/extension/active-schema";
 import { canPrompt } from "../../domains/schema/migrate/can-prompt";
 import {
   countDeletions,
@@ -41,7 +45,15 @@ import {
   type Deletion,
 } from "../../domains/schema/migrate/data-loss-consent";
 import { planChangedAfterConsent } from "../../domains/schema/migrate/plan-changed-after-consent";
+import {
+  collectionsCarriedForPlugins,
+  readEntityProvenance,
+} from "../../domains/schema/migrate-create/departed-plugin-entities";
 import type { ExtensionSchemaRecord } from "../../domains/schema/ownership/dependent-elements";
+import {
+  readDepartedPlugins,
+  readUninstalledPlugins,
+} from "../../domains/schema/ownership/recorded-plugins";
 import { withMigrateLock } from "../../domains/schema/pipeline/locks";
 import { isCompanionTable } from "../../domains/schema/pipeline/managed-tables";
 import { SingleRegistryService } from "../../domains/singles/services/single-registry-service";
@@ -67,6 +79,7 @@ import {
 } from "../utils/data-loss-consent";
 import { installRegistryResolver } from "../utils/registry-resolver";
 
+import { reportPruneKeptCollections } from "./kept-plugin-entities";
 import {
   configuredTypes,
   currentTypes,
@@ -74,9 +87,27 @@ import {
   type KeptColumn,
 } from "./prune-kept-columns";
 
+/** A collection a plugin taken out of the config left, which the prune keeps, with that plugin. */
+export interface KeptPluginCollection {
+  slug: string;
+  plugin: string;
+  /**
+   * Whether that plugin's full uninstall has finished (`readUninstalledPlugins`): the collection
+   * is then kept only because the migration history carries it, and the uninstall that names the
+   * way to remove a departed plugin's data has already run.
+   */
+  uninstalled: boolean;
+}
+
 export interface PruneResult {
   /** Slugs detected as orphaned (in the registry, not in the config). */
   orphans: string[];
+  /**
+   * The collections a plugin taken out of the config left (`departedPlugins`), and those the
+   * site's migration history carries for one (`carriedForPlugins`), which the prune keeps: a
+   * departed plugin's data is removed by its own uninstall, never as an orphan.
+   */
+  keptForPlugins: KeptPluginCollection[];
   /** Slugs actually dropped (empty unless the drop was approved). */
   dropped: string[];
   /**
@@ -110,6 +141,25 @@ interface RunPruneArgs {
     listTables(): Promise<string[]>;
   };
   currentSlugs: string[];
+  /**
+   * The plugins taken out of the config whose data the database keeps (`readDepartedPlugins`);
+   * undefined where the records cannot be read, and then every plugin's collection is kept.
+   * Absent, none is taken for departed.
+   */
+  departedPlugins?: () => Promise<ReadonlySet<string> | undefined>;
+  /**
+   * The collections the site's migration history carries for plugins the config no longer lists
+   * (`collectionsCarriedForPlugins`), by slug, with each one's plugin. Each is kept whatever its
+   * plugin's lifecycle state: every later migration describes it, so dropping its table here would
+   * leave this one database apart from its history. Absent or undefined, as on a site that keeps
+   * no migration files, none.
+   */
+  carriedForPlugins?: () => Promise<ReadonlyMap<string, string> | undefined>;
+  /**
+   * The plugins whose full uninstall has finished (`readUninstalledPlugins`), which tells how a
+   * kept collection is named. Absent or undefined, none.
+   */
+  uninstalledPlugins?: () => Promise<ReadonlySet<string> | undefined>;
   /**
    * Whether the tables listed may be dropped: the data-loss consent's
    * judgement (`pruneApproval`). False drops nothing; a throw stops the run
@@ -252,6 +302,8 @@ function columnName({ table, column }: KeptColumn): string {
 /** What a prune would drop, read from the database as it stands. */
 interface PrunePlan {
   orphans: DynamicCollectionRecord[];
+  /** The orphans a departed plugin left or the history carries for one, kept and never dropped here. */
+  keptForPlugins: KeptPluginCollection[];
   orphanedCompanions: string[];
   keptColumns: KeptColumn[];
   /** Every table the drop would take, as the consent is asked about them. */
@@ -259,12 +311,67 @@ interface PrunePlan {
 }
 
 /**
+ * `found` split into the orphans to drop and the collections kept for a plugin no longer in the
+ * config, each with that plugin and whether its full uninstall has finished.
+ */
+async function keptForPluginsOf(
+  args: Pick<
+    RunPruneArgs,
+    "departedPlugins" | "carriedForPlugins" | "uninstalledPlugins"
+  >,
+  found: readonly DynamicCollectionRecord[]
+): Promise<{
+  orphans: DynamicCollectionRecord[];
+  keptForPlugins: KeptPluginCollection[];
+}> {
+  // A collection a plugin taken out of the config left is that plugin's data, kept on every road
+  // until its own uninstall removes it: never an orphan to drop. Records that cannot be read keep
+  // every plugin's collection.
+  const departed =
+    args.departedPlugins === undefined
+      ? new Set<string>()
+      : await args.departedPlugins();
+  // A collection the migration history carries for a plugin no longer listed is kept whatever
+  // that plugin's lifecycle state, as `migrate:create` keeps carrying it.
+  const carried =
+    (await args.carriedForPlugins?.()) ?? new Map<string, string>();
+  /** The plugin an orphan is kept for, or undefined where it is an orphan to drop. */
+  const keptFor = (orphan: DynamicCollectionRecord): string | undefined => {
+    const recorded = carried.get(orphan.slug);
+    if (recorded !== undefined) return recorded;
+    const plugin = pluginOfSource(orphan.source);
+    return plugin !== undefined &&
+      (departed === undefined || departed.has(plugin))
+      ? plugin
+      : undefined;
+  };
+  const kept = found.map(orphan => ({ orphan, plugin: keptFor(orphan) }));
+  // Read only where a collection is kept, to say how each is named.
+  const uninstalled = kept.some(({ plugin }) => plugin !== undefined)
+    ? ((await args.uninstalledPlugins?.()) ?? new Set<string>())
+    : new Set<string>();
+  const orphans: DynamicCollectionRecord[] = [];
+  const keptForPlugins: KeptPluginCollection[] = [];
+  for (const { orphan, plugin } of kept) {
+    if (plugin === undefined) orphans.push(orphan);
+    else
+      keptForPlugins.push({
+        slug: orphan.slug,
+        plugin,
+        uninstalled: uninstalled.has(plugin),
+      });
+  }
+  return { orphans, keptForPlugins };
+}
+
+/**
  * Detect the orphaned pipeline collections and the companion tables whose main
  * table is gone, and list every table dropping them would take.
  */
 async function planPrune(args: RunPruneArgs): Promise<PrunePlan> {
-  const orphans = await args.registry.findOrphanedCollections(
-    args.currentSlugs
+  const { orphans, keptForPlugins } = await keptForPluginsOf(
+    args,
+    await args.registry.findOrphanedCollections(args.currentSlugs)
   );
 
   // Catalog sweep for companions whose main table is already gone. With no registry row
@@ -299,7 +406,13 @@ async function planPrune(args: RunPruneArgs): Promise<PrunePlan> {
       ({ table, column }) => ({ kind: "column" as const, table, column })
     )
   );
-  return { orphans, orphanedCompanions, keptColumns, deletions };
+  return {
+    orphans,
+    keptForPlugins,
+    orphanedCompanions,
+    keptColumns,
+    deletions,
+  };
 }
 
 /**
@@ -356,6 +469,7 @@ export async function runPrune(args: RunPruneArgs): Promise<PruneResult> {
   const slugs = consented.orphans.map(o => o.slug);
   const nothingDropped: PruneResult = {
     orphans: slugs,
+    keptForPlugins: consented.keptForPlugins,
     dropped: [],
     orphanedCompanions: consented.orphanedCompanions,
     droppedCompanions: [],
@@ -513,6 +627,7 @@ async function dropPlanned(
 
   return {
     orphans: slugs,
+    keptForPlugins: plan.keptForPlugins,
     dropped,
     orphanedCompanions,
     droppedCompanions,
@@ -770,6 +885,32 @@ export async function runPruneCommand(
       registry,
       adapter: adapter as unknown as Parameters<typeof runPrune>[0]["adapter"],
       currentSlugs,
+      departedPlugins: () =>
+        readDepartedPlugins({
+          adapter: drizzleAdapter,
+          dialect,
+          configured: configuredPluginNames(configResult.config.plugins ?? []),
+        }),
+      uninstalledPlugins: () =>
+        readUninstalledPlugins({ adapter: drizzleAdapter, dialect }),
+      // Read as `migrate:create` reads it: the newest snapshot, and for one written before
+      // snapshots named each entity's plugin, this database's registry rows.
+      carriedForPlugins: () =>
+        collectionsCarriedForPlugins({
+          metaDir: resolve(
+            options.cwd ?? process.cwd(),
+            configResult.config.db.migrationsDir,
+            "meta"
+          ),
+          declared: {
+            collections: configResult.config.collections ?? [],
+            singles: configResult.config.singles ?? [],
+            components: configResult.config.fieldGroups ?? [],
+          },
+          configured: configuredPluginNames(configResult.config.plugins ?? []),
+          fromDatabase: () =>
+            readEntityProvenance(drizzleAdapter.getDrizzle(), dialect),
+        }),
       countArchived: slug =>
         countArchivedTranslations(drizzleAdapter, dialect, slug),
       approve: pruneApproval({
@@ -805,6 +946,14 @@ export async function runPruneCommand(
         });
       },
     });
+
+    // The collections a departed plugin left, kept, each with its plugin and, where it works, the
+    // way to remove its data, as `db:sync` names them.
+    reportPruneKeptCollections(
+      result.keptForPlugins,
+      configResult.config.collections ?? [],
+      logger
+    );
 
     // A dry run names what the real prune drops, in the consent's words.
     if (options.dryRun === true) {

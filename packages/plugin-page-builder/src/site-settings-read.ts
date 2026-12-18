@@ -12,15 +12,9 @@
  */
 import { getCachedNextly } from "@nextlyhq/plugin-sdk";
 
-import { LAYOUTS_SLUG } from "./collections/layouts";
-import { PAGE_BUILDER_SETTINGS_SLUG } from "./default-layout/settings-single";
-import {
-  readLayoutSettings,
-  type DefaultLayoutDirectApi,
-} from "./default-layout/store";
+import type { DefaultLayoutDirectApi } from "./default-layout/store";
 import {
   SITE_SETTINGS_ROUTE_PATH,
-  type SiteLayoutOption,
   type SiteSettingsRead,
 } from "./library-contract";
 import {
@@ -45,19 +39,12 @@ import {
 /** What a caller who may not manage the site is told: nothing about it. */
 const NOTHING: SiteSettingsRead = {
   mayManageSite: false,
-  mayChooseDefaultLayout: false,
-  defaultLayout: null,
   breakpoints: null,
-  layouts: [],
 };
 
 /**
  * What the Site tab shows, and what this caller may change there: the site
- * permission offers the tab, and with it the rights to update and publish
- * Layouts let the default Layout be chosen from the Header & footer list, as
- * make-default asks. The default is read past the Layouts' own read rule, as
- * make-default's checks are, and only for a caller the site permission
- * admits.
+ * permission offers the tab.
  */
 export async function readSiteSettings(
   ctx: SiteSettingsRouteContext,
@@ -72,17 +59,6 @@ export async function readSiteSettings(
   if (!(await caller.can(MANAGE_SITE.action, MANAGE_SITE.resource))) {
     return NOTHING;
   }
-  const slugs = {
-    layouts: ctx.self.collections[LAYOUTS_SLUG] ?? LAYOUTS_SLUG,
-    settings:
-      ctx.self.singles[PAGE_BUILDER_SETTINGS_SLUG] ??
-      PAGE_BUILDER_SETTINGS_SLUG,
-  };
-  const mayChooseDefaultLayout =
-    (await caller.can("update", slugs.layouts)) &&
-    (await caller.can("publish", slugs.layouts));
-  const { defaultLayout } = await readLayoutSettings(nextly, slugs);
-  const layouts = await defaultNamed(nextly, slugs.layouts, defaultLayout);
   // The breakpoints as the canvas resolves them, read as the server past
   // Design's read: the site permission admits their write, so it admits seeing
   // them. The stored record is kept apart, so the prefix says which tier set it.
@@ -106,44 +82,10 @@ export async function readSiteSettings(
       locked: fromCode.locked,
     },
     prefix: siteCssPrefix(defaults, record),
-    mayChooseDefaultLayout,
-    defaultLayout,
-    layouts,
     ...(read === undefined
       ? {}
       : { removals: read.removals, undoable: read.undoable }),
   };
-}
-
-/**
- * The current default, when it is published, so the Site tab can name it;
- * none otherwise. Only that one: another set is made the default from the
- * Header & footer list, not here. Read past the sets' own read rule, as
- * make-default's checks are.
- */
-async function defaultNamed(
-  nextly: Pick<DefaultLayoutDirectApi, "find">,
-  layouts: string,
-  defaultLayout: string | null
-): Promise<SiteLayoutOption[]> {
-  if (defaultLayout === null) return [];
-  const found = await nextly.find({
-    collection: layouts,
-    where: { id: { in: [defaultLayout] } },
-    status: "published",
-    limit: 1,
-    depth: 0,
-    select: { id: true, title: true },
-    overrideAccess: true,
-  });
-  const named: SiteLayoutOption[] = [];
-  for (const row of found.items ?? []) {
-    const { id, title } = row;
-    if (typeof id === "string" && typeof title === "string") {
-      named.push({ id, title });
-    }
-  }
-  return named;
 }
 
 /**

@@ -1111,7 +1111,18 @@ const COMPACT_DANGER_IDS: ReadonlySet<string> = new Set(["unpublish"]);
 export function compactRows(
   actions: readonly EditorDocumentAction[],
   bindings: DocumentActionBarProps["bindings"],
-  { withToolbar = true }: { withToolbar?: boolean } = {}
+  {
+    withToolbar = true,
+    withSave = withToolbar,
+  }: {
+    withToolbar?: boolean;
+    /**
+     * Whether Save is among the rows. False for a surface that draws its own
+     * Save beside the leading action but keeps the toolbar's steps (Request
+     * changes…) on the arrow, the one place its single row has for them.
+     */
+    withSave?: boolean;
+  } = {}
 ): { primary: Bound | undefined; options: Bound[]; danger: Bound[] } {
   const { available, primary } = wiredActions(actions, bindings);
   return {
@@ -1119,7 +1130,7 @@ export function compactRows(
     options: [
       ...(withToolbar ? bound(actionsAt(available, "toolbar"), bindings) : []),
       ...bound(actionsAt(available, "publish-menu"), bindings).filter(
-        entry => withToolbar || entry.action.id !== SAVE_ACTION_ID
+        entry => withSave || entry.action.id !== SAVE_ACTION_ID
       ),
     ],
     danger: bound(
@@ -1175,6 +1186,42 @@ export function CompactDocumentActionBar({
           : DOCUMENT_OPTIONS_LABEL
       }
       pending={pending}
+      menuClassName={COMPACT_MENU_CLASS}
+    />
+  );
+}
+
+/**
+ * The leading action of a compact surface where the review decides it: the
+ * workflow's step that leads (Submit for review, Approve), run as the header
+ * runs it, or a Publish the workflow holds, drawn held and opening "Ready to
+ * publish?" hanging from it, with "Publish without review…" there where the
+ * person may. Its arrow holds the other ways to publish and the steps beside
+ * it (Request changes…), publishing past the review set apart below a rule,
+ * then Unpublish. The header's own press, so a step or a hold has one
+ * drawing wherever it leads.
+ */
+export function CompactLeadingAction({
+  primary,
+  options,
+  danger,
+}: {
+  primary: Bound;
+  options: readonly Bound[];
+  danger: readonly Bound[];
+}): JSX.Element {
+  return (
+    <PrimaryAction
+      primary={primary}
+      options={options.filter(entry => !skipsReview(entry))}
+      apartOptions={options.filter(skipsReview)}
+      dangerOptions={[...danger]}
+      optionsLabel={PUBLISH_OPTIONS_LABEL}
+      pending={false}
+      explainsHold
+      // A compact bar draws no status line to open under: the panel hangs
+      // from the press.
+      panelMode="floating"
       menuClassName={COMPACT_MENU_CLASS}
     />
   );

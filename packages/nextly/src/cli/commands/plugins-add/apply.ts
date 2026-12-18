@@ -4,7 +4,8 @@
  *
  * The order: a copy of every project file the plan may touch, then the
  * install, the declaration checked against the plugin's own definition, the
- * config, the env vars, the project files, the build step, the types, the
+ * config, the env vars, the project files, the record of the access
+ * approved, the build step, the types, the
  * config loaded with the plugin in it, and only then the database, and the
  * health check last. Every file step
  * comes before the first database change, so most failures need no database
@@ -18,14 +19,35 @@
  *
  * @module cli/commands/plugins-add/apply
  */
-import { resolve } from "node:path";
+import { relative } from "node:path";
 
 import { NextlyError } from "../../../errors/nextly-error";
 import type { PluginPackageDeclaration } from "../../../plugins/declaration/format";
+import { readPluginPackageDeclaration } from "../../../plugins/declaration/read";
+import { NO_PLUGIN_CONSENT } from "../../../plugins/plugin-consent";
 import type { CommandContext } from "../../context";
-import { environmentFolder } from "../../environment";
+import {
+  pluginAddAccessDiffers,
+  pluginAddConsentNameDiffers,
+} from "../../errors/areas/plugins";
 
+import {
+  accessDifferences,
+  CONSENT_KINDS,
+  consentLines,
+  declarationIn,
+  type DeclaredAccess,
+} from "./access";
+import {
+  accessRecordOf,
+  approvedByText,
+  whoApproves,
+  writeAccessRecord,
+  type ApprovalWay,
+  type ApproverSources,
+} from "./access-record";
 import { addEnvVars } from "./env-vars";
+import { environmentReadElsewhere } from "./environment-elsewhere";
 import {
   takeFileSnapshot,
   type FileSnapshot,
@@ -174,6 +196,11 @@ function holdRun(): ApplyGuard {
       putBack();
     },
   };
+}
+
+/** A failure's reason, with what the person does when `node_modules` could not be installed again. */
+export function reinstallFailedReason(reason: string): string {
+  return `${reason} node_modules could not be installed again from the restored lockfile: run your package manager's install.`;
 }
 
 /** A failure's reason, in words. */
@@ -357,7 +384,7 @@ async function finish(
       failedStep: failure.step,
       reason:
         reinstall === "failed"
-          ? `${failure.reason} node_modules could not be installed again from the restored lockfile: run your package manager's install.`
+          ? reinstallFailedReason(failure.reason)
           : failure.reason,
       packages: [],
       health,
@@ -386,8 +413,8 @@ export async function runDatabaseStep(
   context: CommandContext
 ): Promise<StepDone> {
   const project = options.cwd ?? process.cwd();
-  const environment = environmentFolder();
-  if (environment !== undefined && resolve(environment) !== resolve(project)) {
+  const environment = environmentReadElsewhere(project);
+  if (environment !== undefined) {
     return {
       outcome: "left-to-build",
       detail: `the environment files were read from ${environment}, not this project, so its build applies it`,
@@ -499,4 +526,120 @@ export async function runFilesStep(input: {
     outcome: added.length + wrapped.length > 0 ? "done" : "skipped",
     detail: parts.length === 0 ? "nothing to add" : parts.join("; "),
   };
+}
+
+/**
+ * Refuses a record file that leads out of the project, or into `.git` or
+ * `node_modules`, before anything is written to it: the files writer's own
+ * check of the record, run with no files to add, so the access step holds
+ * the record to the same rule whether or not the plugin adds any.
+ */
+async function checkRecordDestination(
+  cwd: string,
+  recordFile: string
+): Promise<void> {
+  const { parse } = await import("@babel/parser");
+  await addProjectFiles({
+    cwd,
+    packageName: "",
+    packageDir: cwd,
+    declaration: {},
+    parser: parse,
+    recordFile,
+  });
+}
+
+/**
+ * The access step: what the plugin was approved to access, for the version
+ * installed, and who approved it, recorded beside the config in the record
+ * file the files step keeps. The file is in the copy the apply took, so a
+ * later failure puts it back as it was.
+ */
+export async function runAccessStep(input: {
+  cwd: string;
+  /** The config `--config` names, read for the database the person is looked up in. */
+  config?: string;
+  packageName: string;
+  /**
+   * The declaration as the installed package has it, checked against the
+   * plan's by the declaration step; undefined for a package without one.
+   */
+  declaration: DeclaredAccess | undefined;
+  /** How the plan was approved. */
+  how: ApprovalWay;
+  /** The record file, from `pluginRecordFile`. */
+  recordFile: string;
+  /** Where who approved is read from: this machine's, unless a test stands in. */
+  sources?: ApproverSources;
+}): Promise<StepDone> {
+  await checkRecordDestination(input.cwd, input.recordFile);
+  const installed = await findInstalledPackage(input.cwd, input.packageName);
+  const version = installed?.manifest.version;
+  const by = await whoApproves(
+    { cwd: input.cwd, config: input.config },
+    input.sources
+  );
+  await writeAccessRecord(
+    input.recordFile,
+    input.packageName,
+    accessRecordOf(
+      typeof version === "string" ? version : null,
+      input.declaration,
+      { ...by, how: input.how }
+    )
+  );
+  return {
+    outcome: "done",
+    detail: `recorded in ${relative(input.cwd, input.recordFile)}, approved by ${approvedByText(by)} (${input.how})`,
+  };
+}
+
+/**
+ * Refuses the installed package where its declaration names other access
+ * than the one the plan was read from and the person approved: an override,
+ * a workspace link or another registry can install another package.json.
+ * Read from that package.json on disk, before anything imports the plugin,
+ * so none of its code runs, at import or in its factory, for access nobody
+ * approved. A package that is not installed, or whose declaration cannot be
+ * read, is refused by the registration's own reader, which also runs before
+ * any import, in its own words.
+ */
+export async function checkInstalledAccess(input: {
+  cwd: string;
+  packageName: string;
+  planned: DeclaredAccess | undefined;
+}): Promise<void> {
+  const found = await findInstalledPackage(input.cwd, input.packageName);
+  if (found === undefined) return;
+  const reading = readPluginPackageDeclaration(found.manifest);
+  if (reading.kind === "invalid" || reading.kind === "newer-format") return;
+  const differences = accessDifferences(input.planned, declarationIn(reading));
+  if (differences.length > 0) {
+    throw pluginAddAccessDiffers(input.packageName, differences);
+  }
+}
+
+/**
+ * Refuses the installed package where it asks for access only the app's
+ * config grants under a plugin name other than its package's, the name the
+ * plan's consent line lists. The name is the one the plugin's own definition
+ * gives it, so this runs once the plugin is read, after `checkInstalledAccess`.
+ */
+export function checkConsentName(input: {
+  packageName: string;
+  /** The name the plugin's own definition gives it, as the config's loader lists it. */
+  pluginName: string;
+  installed: DeclaredAccess | undefined;
+}): void {
+  const asked = CONSENT_KINDS.filter(
+    kind => input.installed?.access?.[kind] === true
+  );
+  if (asked.length > 0 && input.pluginName !== input.packageName) {
+    // The lines the plan named, or would have, for the package's name alone.
+    throw pluginAddConsentNameDiffers(
+      input.packageName,
+      input.pluginName,
+      consentLines(asked, input.packageName, NO_PLUGIN_CONSENT)
+    );
+  }
 }

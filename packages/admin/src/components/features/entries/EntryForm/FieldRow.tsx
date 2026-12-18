@@ -1,5 +1,5 @@
 import type { FieldConfig } from "nextly/config";
-import { Children } from "react";
+import { Children, useRef } from "react";
 import type React from "react";
 
 // fallow-ignore-next-line circular-dependency
@@ -9,7 +9,7 @@ import {
   computeGridColumns,
 } from "@admin/lib/forms/pack-fields-into-rows";
 
-export { fieldWeight };
+import { useRestoredFieldMark } from "./DocumentRestoreContext";
 
 export interface FieldRowProps {
   /** Fields packed onto this row by `packFieldsIntoRows()`. */
@@ -60,16 +60,66 @@ export function FieldRow({
   return (
     <FieldRowGrid weights={fields.map(fieldWeight)}>
       {fields.map((field, i) => (
-        <FieldRenderer
+        <RestoredField
           key={getFieldKey(field, i)}
-          field={field}
-          basePath={basePath}
-          disabled={disabled}
-          readOnly={readOnly}
-          mode={mode}
-        />
+          // A restore puts back the document's own fields, so only a field at
+          // its top level is marked; a nested one is part of its parent's.
+          name={
+            basePath === undefined && "name" in field && field.name
+              ? field.name
+              : undefined
+          }
+        >
+          <FieldRenderer
+            field={field}
+            basePath={basePath}
+            disabled={disabled}
+            readOnly={readOnly}
+            mode={mode}
+          />
+        </RestoredField>
       ))}
     </FieldRowGrid>
+  );
+}
+
+/**
+ * A field holding a value restored from a version, unsaved: a bar beside it.
+ * Its label carries the mark, "Restored from <version> · not saved", the
+ * version named by its name or else its time.
+ *
+ * The wrapper stays mounted once the field has been marked, mark or not: the
+ * author's first keystroke clears the mark, and swapping the wrapper for the
+ * bare field right there would unmount the field mid-word — focus falls out
+ * of it and a stateful editor loses what it held. Only the mark's attribute
+ * and its bar are toggled, and without them the wrapper lays the field out
+ * exactly as its bare self did (full width of its column, no bar, no inset).
+ * A field that has never been marked draws bare, so a column whose field
+ * draws nothing is still empty, and `empty:hidden` takes it out of the
+ * stacked layout.
+ */
+function RestoredField({
+  name,
+  children,
+}: {
+  name: string | undefined;
+  children: React.ReactElement;
+}): React.ReactElement {
+  const source = useRestoredFieldMark(name);
+  const markedOnce = useRef(source !== null);
+  if (source !== null) markedOnce.current = true;
+  if (!markedOnce.current) return children;
+  return (
+    <div
+      data-restored-field={source === null ? undefined : name}
+      className={
+        source === null
+          ? "[&>*]:!w-full"
+          : "border-l-2 border-foreground pl-3 [&>*]:!w-full"
+      }
+    >
+      {children}
+    </div>
   );
 }
 

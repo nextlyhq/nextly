@@ -147,6 +147,7 @@ describe("the flag vocabulary", () => {
  */
 const WRITES = [
   "add",
+  "approvals reject",
   "build",
   "db:sync",
   "events abandon",
@@ -173,6 +174,7 @@ const WRITES = [
   "plugins add",
   "plugins install",
   "plugins uninstall",
+  "plugins update",
   "prune",
   "setup-token",
   "sites add",
@@ -197,6 +199,9 @@ const PREVIEWS = [
   "users:clear-plaintext-passwords",
 ];
 const READS = [
+  "approvals",
+  "approvals get",
+  "approvals list",
   "codemods",
   "codemods run",
   "commands",

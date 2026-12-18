@@ -44,18 +44,24 @@ import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { detectIsCi } from "@nextlyhq/telemetry/ci";
 import type { Command } from "commander";
 
-import { withoutControls } from "../../cli/commands/login-site";
+import { followsHeldRun, heldLines } from "../../cli/approval-wait";
+import { followHeldRun } from "../../cli/approval-wait/follow-on-site";
+import { withoutControls, type SiteFetch } from "../../cli/commands/login-site";
 import { withBootedPlugins } from "../../cli/commands/plugin-hook-boot";
 import { createContext, type GlobalOptions } from "../../cli/context";
 import { databaseText } from "../../cli/database-target";
 import {
   liveLine,
+  personTokenFor,
   reachSite,
   realSiteDoorDeps,
   runOnSite,
   savedEnvironmentNotice,
   siteRefusalExitCode,
+  type ReachedSite,
+  type SiteDoorDeps,
   type SiteReport,
+  type SiteRunAnswer,
 } from "../../cli/door-client/site-run";
 import { runTargetOf } from "../../cli/door-client/target";
 import { DRY_RUN_DONE } from "../../cli/dry-run";
@@ -75,6 +81,7 @@ import {
   productionDatabaseOnSite,
   operationLiveDatabaseRefused,
   operationOutsideProject,
+  yesWithoutSite,
 } from "../../cli/errors/areas/operations";
 import { reportCliError } from "../../cli/errors/report";
 import {
@@ -87,23 +94,32 @@ import { targetLine } from "../../cli/render/environment-mark";
 import { commandInput } from "../../cli/render/input-flags";
 import type {
   DocumentActor,
+  DocumentApproval,
   DocumentJob,
   DocumentPlan,
   DocumentTarget,
   RunOutcome,
 } from "../../cli/render/json-document";
 import { documentTargetOf } from "../../cli/render/json-document";
+import { outputModeOf } from "../../cli/render/output-mode";
 import {
   runOperationCommand,
   type TextRun,
   type TextStyle,
 } from "../../cli/render/run-operation";
+import { agentIn } from "../../cli/render/terminal";
 import {
   detachedLines,
   DETACHED_EXIT_CODE,
   interruptibleWait,
   progressLine,
 } from "../../cli/render/wait";
+import {
+  askBeforeRun,
+  type AskDeps,
+  type AskedBeforeRun,
+} from "../../cli/site-questions/ask-before-run";
+import { answerAtTerminal } from "../../cli/site-questions/terminal-answer";
 import { exitRun } from "../../cli/usage-data/exit";
 import { createCliAdapter, openDryRunAdapter } from "../../cli/utils/adapter";
 import { databaseEnvOrThrow } from "../../cli/utils/command-prerequisites";
@@ -117,6 +133,7 @@ import {
   type ThisDatabaseEnvironment,
 } from "../../domains/environments/this-database";
 import type { JobRegistry } from "../../domains/jobs/job-registry";
+import { canPrompt } from "../../domains/schema/migrate/can-prompt";
 import { getEventBus } from "../../events/event-bus";
 import { JOBS_OPERATION_IDS } from "../core/jobs";
 import type { Door, OperationDefinition, OperationPlan } from "../definition";
@@ -487,6 +504,14 @@ async function commandOutcome(
   const found = doorOf(operation);
   if ("outcome" in found) return found.outcome;
   const { door } = found;
+  if (command.opts<{ yes?: boolean }>().yes === true) {
+    // `--yes` answers only a live site's question; on this machine it would be taken and ignored.
+    return endedEarly(
+      door,
+      RUN_EXIT_CODES.refused,
+      yesWithoutSite(operation.command)
+    );
+  }
   try {
     return await siteOutcome(list, operation, command, door, keepPlan);
   } catch (error) {
@@ -725,11 +750,139 @@ async function projectOutcome(
 }
 
 /**
+ * Whether a run held on `site` is followed here (`followsHeldRun`), from this process's terminal,
+ * output mode, CI and agent, and the agent the site names the run's credential for.
+ */
+async function followsHere(
+  command: Command,
+  site: ReachedSite
+): Promise<boolean> {
+  const opts = command.opts<{ json?: boolean; wait?: boolean }>();
+  return followsHeldRun({
+    stdinIsTerminal: process.stdin.isTTY === true,
+    stdoutIsTerminal: process.stdout.isTTY === true,
+    outputMode: outputModeOf(opts, process.env),
+    wait: opts.wait !== false,
+    ci: detectIsCi(process.env),
+    siteAgent: site.caller.agent,
+    localAgent: await agentIn(process.env),
+  });
+}
+
+/**
+ * How a run on a saved site ends with its approval request: as the door answered, or, for a run
+ * held for a person's approval in their own terminal (`followsHere`), as the request ended once it was
+ * followed here (`cli/approval-wait`).
+ */
+async function heldEnding(
+  command: Command,
+  site: ReachedSite,
+  answer: SiteRunAnswer,
+  deps: SiteDoorDeps
+): Promise<{
+  exitCode: number;
+  errors: unknown[];
+  approval?: DocumentApproval;
+}> {
+  if (answer.approval === undefined || !(await followsHere(command, site))) {
+    return {
+      exitCode: answer.exitCode,
+      errors: [],
+      ...(answer.approval === undefined
+        ? {}
+        : { approval: { ...answer.approval } }),
+    };
+  }
+  const followed = await followHeldRun(
+    site,
+    answer.approval,
+    answer.plan === undefined ? [] : planLines(answer.plan),
+    {
+      fetch: deps.fetch,
+      // The person's own sign-in for each read, renewed when due, since a request can wait
+      // longer than an access token lasts.
+      token: () => personTokenFor(site.saved, deps),
+      // On standard error, so `--json` stays one document, and whatever `--quiet` says: the
+      // person waiting needs the page. In no color and with no control character, as everything
+      // a site sends is written.
+      write: line => {
+        process.stderr.write(`${withoutControls(line)}\n`);
+      },
+    }
+  );
+  return {
+    exitCode: followed.exitCode,
+    errors: [...followed.errors],
+    approval: { ...answer.approval, state: followed.state },
+  };
+}
+
+/**
+ * What asking about a run of `operation` with `input` on `site` needs (`cli/site-questions`):
+ * whether this terminal can be asked and who runs the command, the site's plan from a dry run
+ * through its door, and the person's terminal, every line written made safe to print.
+ */
+async function questionDeps(
+  site: ReachedSite,
+  operation: Pick<OperationDefinition, "id">,
+  input: unknown,
+  fetch: SiteFetch
+): Promise<AskDeps> {
+  return {
+    facts: {
+      canPrompt: canPrompt(),
+      siteAgent: site.caller.agent,
+      localAgent: await agentIn(process.env),
+    },
+    plan: async () =>
+      (
+        await runOnSite(
+          site,
+          { operation: operation.id, input, dryRun: true },
+          fetch
+        )
+      ).plan,
+    planLines,
+    answer: answerAtTerminal,
+    // On standard error, so `--json` stays one document; with no control character, since a
+    // plan's lines are the site's text.
+    write: line => {
+      process.stderr.write(`${withoutControls(line)}\n`);
+    },
+  };
+}
+
+/**
+ * The outcome of a run on a saved site that ended at its question (`cli/site-questions`), with
+ * nothing sent to run: the document says whether the person declined it, and carries the plan
+ * they were shown, beside what `reached` says of the site and who the run acted as.
+ */
+function notSentOutcome(
+  asked: Extract<AskedBeforeRun, { go: false }>,
+  reached: Pick<
+    RunOutcome<unknown>,
+    "target" | "actor" | "environment" | "held"
+  >
+): RunOutcome<unknown> {
+  return {
+    exitCode: asked.exitCode,
+    result: null,
+    // Ctrl-C at the question ends it with no error: an interrupt is no failure.
+    errors: asked.error === undefined ? [] : [asked.error],
+    ...reached,
+    declined: asked.declined,
+    ...(asked.plan === undefined ? {} : { plan: documentPlanOf(asked.plan) }),
+  };
+}
+
+/**
  * Runs `operation` for the parsed `command` on the saved site `name`, through its command door
  * (`cli/door-client/site-run`), the project in `projectFolder` naming it. Nothing of this machine's
  * database is named, read or opened, whatever `DATABASE_URL` says. Before the operation is sent,
- * the run's target line names the site and who the run acts as there. Never throws: a refusal ends
- * the run with 2 where something named must be fixed or allowed first, and anything else with 1.
+ * the run's target line names the site and who the run acts as there, and a person's own change is
+ * asked about at their terminal (`cli/site-questions`): a no, or a `--yes` that can't answer, ends
+ * the run with nothing sent to run. Never throws: a refusal ends the run with 2 where something
+ * named must be fixed or allowed first, and anything else with 1.
  */
 async function savedSiteOutcome(
   operation: OperationDefinition,
@@ -782,20 +935,36 @@ async function savedSiteOutcome(
     announceStart(liveLine(site, runLineInColor()));
     // The site's own environment wins over the one the project saved it with: both are named.
     for (const line of savedEnvironmentNotice(site)) announceStart(line);
+    const dryRun = command.opts<{ dryRun?: boolean }>().dryRun === true;
+    const asked = await askBeforeRun(
+      {
+        operation,
+        site: site.saved,
+        input,
+        yes: command.opts<{ yes?: boolean }>().yes === true,
+        dryRun,
+      },
+      await questionDeps(site, operation, input, deps.fetch)
+    );
+    if (!asked.go) {
+      return notSentOutcome(asked, {
+        target,
+        actor,
+        environment: report.environment,
+        held: report.held,
+      });
+    }
     const answer = await runOnSite(
       site,
-      {
-        operation: operation.id,
-        input,
-        dryRun: command.opts<{ dryRun?: boolean }>().dryRun === true,
-      },
+      { operation: operation.id, input, dryRun },
       deps.fetch
     );
     if (answer.plan !== undefined) keepPlan(answer.plan);
+    const ending = await heldEnding(command, site, answer, deps);
     return {
-      exitCode: answer.exitCode,
+      exitCode: ending.exitCode,
       result: answer.status === "done" ? (answer.result ?? null) : null,
-      errors: [],
+      errors: ending.errors,
       target,
       actor,
       environment: report.environment,
@@ -803,9 +972,7 @@ async function savedSiteOutcome(
       ...(answer.plan === undefined
         ? {}
         : { plan: documentPlanOf(answer.plan) }),
-      ...(answer.approval === undefined
-        ? {}
-        : { approval: { ...answer.approval } }),
+      ...(ending.approval === undefined ? {} : { approval: ending.approval }),
       // A long operation's run started on the site: its ID, to follow it there.
       ...(answer.job === undefined ? {} : { job: documentJobOf(answer.job) }),
       // A list's page, as the same command on this machine hands it on.
@@ -930,8 +1097,10 @@ function outcomeText(
     }
     const plan = planOf();
     if (outcome.approval !== undefined) {
+      // Followed until it was decided: what it ended as was written as it happened.
+      if (outcome.approval.state !== "waiting") return [];
       return [
-        `Waiting for approval: ${outcome.approval.link} (request ${outcome.approval.id}, until ${outcome.approval.expiresAt}).`,
+        ...heldLines(outcome.approval),
         ...(plan === undefined ? [] : planLines(plan)),
       ];
     }

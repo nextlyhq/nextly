@@ -1,12 +1,15 @@
 /**
  * Putting a version's chosen fields into the editor: only the fields that may
- * be restored go in, and the toast names how many, when the version was
- * saved, and on a translated document the language they went into.
+ * be restored go in, each marked with the version it came from, and the
+ * notice names how many, the version by its name or else its time, and on a
+ * translated document the language they went into. It is a toast unless the
+ * caller draws it.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { EditorRestoreSurface } from "../document-history-context";
 import type { EditorRestore } from "../editor-restore";
+import { versionTime } from "../history-story-text";
 import { restoreIntoEditor } from "../restore-into-editor";
 import type { RestoreRow } from "../restore-plan";
 
@@ -61,9 +64,14 @@ describe("restoreIntoEditor", () => {
 
     restoreIntoEditor({ editor, rows, names: ["bio", "secret"], versionNo: 2 });
 
-    expect(apply).toHaveBeenCalledWith({ bio: "old" }, 2, expect.any(Function));
+    expect(apply).toHaveBeenCalledWith(
+      { bio: "old" },
+      2,
+      expect.any(Function),
+      "version 2"
+    );
     expect(toastSuccess).toHaveBeenCalledWith(
-      "1 field restored from version 2",
+      "1 field restored from version 2. Not saved yet.",
       expect.anything()
     );
   });
@@ -87,8 +95,72 @@ describe("restoreIntoEditor", () => {
     restoreIntoEditor({ editor, rows, names: ["bio"], versionNo: 2 });
 
     expect(toastSuccess).toHaveBeenCalledWith(
-      "1 field restored into English from version 2",
+      "1 field restored into English from version 2. Not saved yet.",
       expect.anything()
     );
+  });
+
+  it("names a named version by its name, for the notice and each field's mark", () => {
+    const { editor, apply } = editorWith();
+
+    restoreIntoEditor({
+      editor,
+      rows,
+      names: ["bio"],
+      versionNo: 3,
+      label: "Launch copy",
+      savedAt: "2026-10-02T14:02:00",
+    });
+
+    expect(apply.mock.calls[0]?.[3]).toBe("“Launch copy”");
+    expect(toastSuccess).toHaveBeenCalledWith(
+      "1 field restored from “Launch copy”. Not saved yet.",
+      expect.anything()
+    );
+  });
+
+  it("names an unnamed version by its time, not its number", () => {
+    const { editor, apply } = editorWith();
+    const at = "2026-10-02T14:02:00";
+
+    restoreIntoEditor({
+      editor,
+      rows,
+      names: ["bio"],
+      versionNo: 3,
+      savedAt: at,
+    });
+
+    expect(apply.mock.calls[0]?.[3]).toBe(versionTime(at));
+    const message = toastSuccess.mock.calls[0]?.[0] as string;
+    expect(message).toBe(
+      `1 field restored from ${versionTime(at)}. Not saved yet.`
+    );
+    expect(message).not.toMatch(/version/);
+  });
+
+  it("hands the notice back, with no toast, when the caller draws it", () => {
+    const undo = vi.fn();
+    const { editor, apply } = editorWith();
+    apply.mockReturnValue({ undo });
+
+    const notice = restoreIntoEditor({
+      editor,
+      rows,
+      names: ["bio"],
+      versionNo: 3,
+      label: "Launch copy",
+      notice: "caller",
+    });
+
+    expect(toastSuccess).not.toHaveBeenCalled();
+    expect(notice).toMatchObject({
+      names: ["bio"],
+      message: "1 field restored from “Launch copy”. Not saved yet.",
+      lead: "1 field restored",
+      rest: " from “Launch copy”. Not saved yet.",
+    });
+    notice?.undo();
+    expect(undo).toHaveBeenCalledTimes(1);
   });
 });

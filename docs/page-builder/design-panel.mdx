@@ -15,7 +15,8 @@ At the top of the panel are the title, **Design**, and its **⋯** menu (see
 [More design actions](#more-design-actions)). Under them are four tabs:
 **Colors**, **Text**, **Spacing** and **Styles**. The search box under the tabs
 searches all four. While you search, each tab's name shows how many of its rows
-match.
+match. All of it stays at the top while a tab scrolls, with the heading of the
+group you are reading held under it.
 
 Each tab lists its rows in groups. Choose a group's heading to fold it or open
 it. The editor remembers which groups you folded, and the tab you left on, the
@@ -24,7 +25,9 @@ next time you open Design.
 Changes in Design are saved as you make them, as changes waiting to be
 published. Each is a step of the editor's history, so **Undo** and **Redo** take
 it back and bring it back. If you can't change the site's design, the panel is
-read-only.
+read-only. Changing it takes **Site style: Can edit** and your role's
+[**Edit the design system**](/docs/page-builder/roles) permission, which the server
+checks on every Design change.
 
 **Preview in dark mode**, the ☀/☾ switch in the top bar beside the devices,
 shows the canvas and the panel's swatches with the site's dark values. It is
@@ -50,15 +53,17 @@ A row's **⋯** menu holds **Rename**, **Duplicate**, **Move to group…**, **Ad
 dark value** (or **Remove dark value**) and **Remove**. A built-in colour has no
 **Remove**: its **Reset to built-in** puts back a value you changed.
 
-**+ Add color**, at the end of each open group, adds a colour to that group and
-opens it. **+ Add color** and **+ New group** also stay pinned at the foot of
-the tab. That **+ Add color** opens an editor beside the panel: the name, the
-group (any group, folded or not), the light value, a dark one under **Different
-color in dark mode**, and the contrast. Nothing is added until its **Add
-color**. **+ New group** adds a group at the end of the tab. A group's **⋯**
-menu holds **Rename group** and **Remove group**. Groups and their order are
-only how the colours are shown: moving a colour never changes its code name or
-the CSS it writes.
+**+ Add color**, at the end of each open group, adds a colour to that group.
+**+ Add color** and **+ New group** also stay pinned at the foot of the tab.
+Each opens a form beside the panel first: a colour's name and its colour, with
+its contrast, or a group's name. The contrast names the pair it checked, such as
+**Text on Page background**, with its result in light (☀) and in dark (☾). Point
+at it or choose it for the full table, which stays open until you close it.
+Nothing is added until the form's own **Add color** or **Add group** (see
+[Adding a variable](#adding-a-variable)). A new group joins the end of the tab.
+A group's **⋯** menu holds **Rename group** and **Remove group**. Groups and
+their order are only how the colours are shown: moving a colour never changes
+its code name or the CSS it writes.
 
 Every colour picker in the editor lists the site's colours in the same groups
 and order, with **Recent colours**.
@@ -69,7 +74,7 @@ Above the colours, three filters choose which are listed:
 
 - **All**, every colour;
 - **Unused**, the colours nothing on the site uses. While some pages haven't
-  been counted yet, it says "Counting usage…" rather than guess. Where some
+  been counted yet, it says "Still checking" rather than guess. Where some
   pages can never be counted (see [Removing a variable](#removing-a-variable)),
   it says "Some pages can't be counted, so unused colors can't be listed
   safely." instead;
@@ -78,7 +83,8 @@ Above the colours, three filters choose which are listed:
 
 **Clean up unused…**, under the filters, opens **Clean up unused colors**:
 every colour you added that nothing uses, each ticked. **Remove**, which names
-how many, takes the ticked ones away in one step. A colour that became used
+how many, takes the ticked ones away in one step. It waits while any colour is
+still being checked. A colour that became used
 meanwhile is kept, and the dialog says so. Built-in colours are never listed:
 they can't be removed. On a site with pages that can never be counted, the
 dialog reads those pages for your colours before it lists any, for a few
@@ -108,14 +114,42 @@ them. On a new site, H1 to H3 grow with the screen and H4 to H6 stay fixed.
 The Spacing tab lists the rest of the site's variables, in groups: **Spacing**,
 **Radius**, **Shadows** and **Content width**. Each group but Content width ends
 with its add row: **+ Add spacing**, **+ Add radius** or **+ Add shadow**. The
-site has one content width, so there is nothing to add beside it.
+site has one content width, so there is nothing to add beside it. A spacing
+value's **What it's for** says whether it is for padding, margin, gaps or any of
+them. In **Style**, the Padding, Margin and Gap lists offer the values for their
+kind first, and **Show all spacing values…** adds the rest.
 
 **Other values** ends the tab, for a variable that fits no other group. **+ Add
 value** offers a **Size**, a **Number**, a **Duration** or a **Custom value**.
 The group is listed once it holds something.
 
+While **Radius** is empty, it also offers **Add the starter spacing and
+radius**, the spacing steps and corner sizes a new site starts with. It lists
+the values it would add, and any it would leave out because your site has one of
+that name. Choose **Add 12 values** (with your count) to add them, or **Cancel**.
+
 How the spacing variables space out a page is in
 [Spacing](/docs/page-builder/editor#spacing).
+
+## Adding a variable
+
+Every **+ Add** in the Design panel opens a form beside the panel, with the
+fields for what it makes: a type size's **Size** and **Line height**, a shadow's
+layers, the font to pick. Nothing is made until you press the form's **Add**
+button, or **Enter** in one of its fields. **Cancel**, **Escape** or a click
+outside the form leave the list as it was.
+
+- A size keeps the unit you type or paste, such as `45rem`. A bare number takes
+  the unit shown beside it.
+- Leave **Name** empty and the variable is named by its value, such as "Radius
+  12 px" or "Color #1D2B6B". A font goes by its own name, so its form has no
+  **Name**.
+- A spacing value's form also asks **What it's for**: padding, margin, gaps or
+  any of them.
+- **Add another** adds it and keeps the form open, empty, for the next one.
+
+The CSS name is made once, as you add it. Renaming a variable later changes
+only its label, so the pages that use it keep working.
 
 ## Styles
 
@@ -124,18 +158,19 @@ with a line that says which is which.
 
 ### Block styles
 
-"Saved styles for one kind of block. ★ Default is the style a block has until
-you pick another."
+"Saved styles for each kind of block." The ⓘ beside the heading says the rest: ★
+marks the default, the style a block has until you pick another.
 
 The styles are listed by kind of block, under the block's name, which folds like
 any group. A folded kind shows its default style, such as "★ Primary". The
 block's own style comes first, then its other styles: the built-in ones a block
 or a plugin brings, and the ones you made. Each style is a card drawn as a small
-block of its kind, with its name in full. **★ Default** marks the style a block
-has until you pick another, which at first is its own style.
+block of its kind, with its name in full. The style a block has until you pick
+another is marked with the block's name, such as **★ Default for Button**. At
+first it is the block's own style.
 
 Point at a card, or move to it with the keyboard, to see how widely it is used:
-"Used on 6 blocks on 2 pages", "Not used" or "Not counted yet". The block's own
+"Used on 6 blocks on 2 pages", "Not used" or "Still checking". The block's own
 style says "Every button starts from this style", since every other style of
 the kind is laid over it.
 
@@ -175,8 +210,18 @@ section at that kind of block.
 
 A shared style is made from a block: select it and choose **Save as shared
 style…**. Search the list by name, property or value. Each row says how widely
-the style is used; choose a row for its details. **Remove unused…** removes the
-shared styles nothing uses.
+the style is used; choose a row for its details.
+
+Filters above the list choose which are shown: **All**, **Unused** or **Used on
+this page**, and beside them **Locked**, which works together with any of the
+three. **Unused** and **Locked**, for example, shows the locked styles nothing
+uses.
+
+**Remove unused…** lists the shared styles nothing uses, then removes them once
+you confirm. While pages are still being counted, the panel says "Still
+checking" and offers no removal of every unused style at once. You can still
+remove one style from its details: the site counts the pages first, and keeps
+the style if a page uses it.
 
 ## More design actions
 
@@ -187,8 +232,9 @@ variables in and out:
   (`.json` or `.tokens`). Before anything changes, **Import variables** shows what the files
   hold: **New**, **Updated**, **Different from this site**, with **Keep mine**
   or **Use imported** for each, **Names used twice** and **Skipped**. **Import**
-  brings them in and **Cancel** leaves the site as it was. Only someone who can
-  change the site's design sees it.
+  brings them in and **Cancel** leaves the site as it was. What it brings waits
+  to be published like any design change, and one **Undo** takes all of it back.
+  Only someone who can change the site's design sees it.
 - **Export variables (.json)** saves the variables as one file in the DTCG
   format (DTCG 2025.10). When some variable has a dark value, a second file carries the
   dark mode.
@@ -210,7 +256,7 @@ pages for it. If one of them uses the variable, or can't be read in time, the
 removal is refused and that page is named, or counted instead when you can't
 open it or its title can't be looked up in time. On such a site a variable's
 count says so: "Used in at least 9 places. Some pages can't be counted.", or
-"No use found in the pages that can be counted"; "Not counted yet" only while
+"No use found in the pages that can be counted"; "Still checking" only while
 the pages are still being counted.
 
 ## Publishing design changes

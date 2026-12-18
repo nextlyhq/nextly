@@ -253,6 +253,8 @@ import {
 import {
   discardDraftProvenance,
   ownRevisionOf,
+  settleLanguagesPutLive,
+  settleTranslationsTogether,
 } from "../../i18n/provenance/record-provenance";
 import {
   assertSourcesEligible,
@@ -744,6 +746,46 @@ export class SingleMutationService extends BaseService {
    * inside the update transaction when the single opts into versioning.
    */
   private readonly versionCapture = new VersionCaptureService();
+
+  /**
+   * Settle the translation items of each language a save puts live, once it
+   * commits: a language put live may leave others made from it behind. Where
+   * each language keeps its own status, a save to every language puts live
+   * those it moves to published; where the Single keeps its values per language
+   * but publishes as one document, a save that publishes it puts every
+   * language live. A takedown, a save held as a draft, or one re-publishing
+   * what was live already puts nothing live.
+   */
+  private async settleEveryLanguagePublished(args: {
+    meta: DynamicSingleRecord;
+    held: boolean;
+    everyLanguage: boolean;
+    languageStatus: string | undefined;
+    mainStatus: unknown;
+    priorMainStatus: unknown;
+    priorStatuses: ReadonlyMap<string, string | null>;
+    slug: string;
+    documentId: string;
+    savedBy: RequestActor;
+  }): Promise<void> {
+    const perLanguage = publishesPerLanguage(args.meta);
+    await settleLanguagesPutLive({
+      document: {
+        scopeKind: "single",
+        scopeSlug: args.slug,
+        entryId: args.documentId,
+      },
+      changedBy: args.savedBy,
+      publishes:
+        !args.held &&
+        (perLanguage
+          ? args.everyLanguage && args.languageStatus === "published"
+          : storesPerLanguage(args.meta) && args.mainStatus === "published"),
+      ownsStatus: perLanguage ? "language" : "document",
+      priorMainStatus: args.priorMainStatus,
+      priorStatuses: args.priorStatuses,
+    });
+  }
 
   /** The site's languages as they are now: the source may be the language registry. */
   private get localization(): SanitizedLocalizationConfig | undefined {
@@ -2599,6 +2641,7 @@ export class SingleMutationService extends BaseService {
           setup.componentSchemas?.get(componentSlug)?.fields,
         options: { ...caller, overrideAccess: false },
         grants,
+        visitor: this.fieldRuleVisitor,
         readsEntry,
         localization: this.localization,
         tableName: meta.tableName,
@@ -2699,8 +2742,12 @@ export class SingleMutationService extends BaseService {
             },
           }),
           // Who the write is made as, from the reader its access is judged
-          // by, as a collection entry's write is told it.
-          caller: fieldWriteCaller(args.reader),
+          // by, as a collection entry's write is told it; a visitor by the
+          // Public role this service's gate reads.
+          caller: fieldWriteCaller({
+            ...args.reader,
+            visitor: this.fieldRuleVisitor,
+          }),
         },
       }
     );
@@ -2774,9 +2821,13 @@ export class SingleMutationService extends BaseService {
       slug,
       this.logger
     );
-    return withWriteParts(
-      { shared: this.movesSharedPart(meta, data, rawOptions.locale) },
-      () => this.updateInParts(slug, data, rawOptions)
+    // A save to every language settles every language it puts live in one pass for the
+    // translators once it commits, rather than one pass per language.
+    return settleTranslationsTogether(() =>
+      withWriteParts(
+        { shared: this.movesSharedPart(meta, data, rawOptions.locale) },
+        () => this.updateInParts(slug, data, rawOptions)
+      )
     );
   }
 
@@ -4678,6 +4729,7 @@ export class SingleMutationService extends BaseService {
                 singleComponentSchemas?.get(componentSlug)?.fields,
               options,
               grants: promoteGrants,
+              visitor: this.fieldRuleVisitor,
               readsEntry: promoteReads,
               localization: this.localization,
               tableName: singleMeta.tableName,
@@ -5828,6 +5880,21 @@ export class SingleMutationService extends BaseService {
               }
             );
           }
+          // Each language this save puts live may leave others behind, even
+          // where no text moved with it: its translators hear of it once this
+          // commits.
+          await this.settleEveryLanguagePublished({
+            meta: singleMeta,
+            held: holdEdit,
+            everyLanguage: sweepAllLocales,
+            languageStatus: companionStatus,
+            mainStatus: mainStatusWritten,
+            priorMainStatus: preRowMainStatus,
+            priorStatuses,
+            slug,
+            documentId: String(existingDoc.id),
+            savedBy,
+          });
 
           // Capture a version snapshot atomically with the write when the single
           // opts into versioning. Singles have no many-to-many fields; the
@@ -8082,7 +8149,15 @@ export class SingleMutationService extends BaseService {
         ),
         enforceLocalizedRequired:
           locale === null || locale === this.localization?.defaultLocale,
-        write: { ...write, caller: fieldWriteCaller({ user: person }) },
+        // The person the run is for, the run's only caller (a restore run
+        // carries no key scope), asked on the restore's transaction.
+        write: {
+          ...write,
+          caller: fieldWriteCaller(
+            { user: person, visitor: this.fieldRuleVisitor },
+            executor
+          ),
+        },
       }
     );
     const issues: RestoreIssue[] = found.map(issue => ({
@@ -9499,14 +9574,31 @@ export class SingleMutationService extends BaseService {
         // a save in that language may.
         enforceLocalizedRequired:
           copy.locale === null || copy.locale === defaultLocale,
-        write: storedFieldRead.entryWriteContext({
-          kind: "single",
-          slug,
-          ...(copy.locale === null ? {} : { locale: copy.locale }),
-          // Every stored read a validator makes runs on the rewrite's own
-          // transaction, which already holds the Single's row.
-          connection: { db: tx, executor: tx.getDrizzle(), defaultLocale },
-        }),
+        write: {
+          ...storedFieldRead.entryWriteContext({
+            kind: "single",
+            slug,
+            ...(copy.locale === null ? {} : { locale: copy.locale }),
+            // Every stored read a validator makes runs on the rewrite's own
+            // transaction, which already holds the Single's row.
+            connection: { db: tx, executor: tx.getDrizzle(), defaultLocale },
+          }),
+          // Who the rewrite is made as, as its field rules judge it.
+          caller: fieldWriteCaller(
+            {
+              ...(call.user === undefined ? {} : { user: call.user }),
+              ...(call.overrideAccess === undefined
+                ? {}
+                : { overrideAccess: call.overrideAccess }),
+              ...(call.authenticatedScope === undefined
+                ? {}
+                : { authenticatedScope: call.authenticatedScope }),
+              ...(args.grants === undefined ? {} : { grants: args.grants }),
+              visitor: this.fieldRuleVisitor,
+            },
+            tx.getDrizzle()
+          ),
+        },
       }
     );
     refuseRewrittenValue(issues, copy);

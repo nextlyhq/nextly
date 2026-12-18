@@ -19,6 +19,7 @@
  */
 import {
   useContributionApplies,
+  useDocumentDetails,
   type DocumentTabProps,
   type PlaceTabProps,
 } from "@nextlyhq/plugin-sdk/admin";
@@ -98,6 +99,10 @@ function elsewhereOf(props: PageBuilderSeoTabProps): SeoTabElsewhere {
  * Whether the page's edit page draws its SEO tab for the page's type now:
  * the admin's own answer, so the builder's tab and the edit page's are in
  * their rows together. A design's tab is always in the row.
+ *
+ * Where the builder shows the page's own form as its second view (Details),
+ * the edit page's own SEO tab is drawn there, editing the same fields, and
+ * this copy leaves the row, so a page has one SEO tab.
  */
 function usePageSeoApplies(
   context: PageBuilderSeoTabProps["context"]
@@ -106,7 +111,8 @@ function usePageSeoApplies(
     kind: "collection",
     slug: context.collection,
   });
-  return context.document !== "page" || applies;
+  const formBeside = useDocumentDetails() !== null;
+  return context.document !== "page" || (applies && !formBeside);
 }
 
 export function PageBuilderSeoTab(props: PageBuilderSeoTabProps): ReactNode {

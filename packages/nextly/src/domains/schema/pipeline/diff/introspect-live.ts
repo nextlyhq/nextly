@@ -21,6 +21,7 @@ import { foreignKeyNameForColumns } from "../../services/index-name";
 import {
   PG_CLASS_IS_THE_RELATION_THE_WRITES_HIT,
   PG_RELATION_THE_WRITES_HIT,
+  pgRelationOfStored,
 } from "../pg-visible-relation";
 
 import { sizeFromDeclaration } from "./declared-size";
@@ -900,12 +901,13 @@ export async function introspectIndexTables(
   );
   let rows: Array<{ index: string; table: string }>;
   if (dialect === "postgresql") {
+    // The index a bare name reaches, its stored name quoted before it is resolved.
     const result = (await (db as PgMysqlExecute).execute(
       sql`SELECT i.relname AS index, t.relname AS table
           FROM pg_class i
           JOIN pg_index ix ON ix.indexrelid = i.oid
           JOIN pg_class t ON t.oid = ix.indrelid
-          WHERE i.oid = to_regclass(quote_ident(i.relname))
+          WHERE i.oid = ${pgRelationOfStored(sql`i.relname`)}
             AND lower(i.relname) IN (${namesIn})`
     )) as { rows: Array<{ index: string; table: string }> };
     rows = result.rows;

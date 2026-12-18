@@ -41,6 +41,7 @@ import type { PageFacts } from "./page-facts";
 
 /** The groups a finding is listed under. */
 export type PageCheckGroup =
+  | "holds"
   | "accessibility"
   | "content"
   | "publishing"
@@ -48,6 +49,8 @@ export type PageCheckGroup =
 
 /** Each group's name, in the list's order. */
 const GROUP_LABELS: Readonly<Record<PageCheckGroup, string>> = {
+  // First, as what stands between the page and publishing it.
+  holds: "Holds back publishing",
   accessibility: "Accessibility",
   content: "Content and data",
   publishing: "Publishing",
@@ -206,6 +209,11 @@ export interface PageCheckResult {
    * for a block it cannot select (a header's, changed in its own editor).
    */
   readonly opens?: PageCheckLink;
+  /**
+   * The form path of the document's field that fixes it, for a finding on
+   * the page's own fields rather than its blocks: its fix shows the field.
+   */
+  readonly field?: string;
 }
 
 /** One check: an id, the group it reports in, and what it finds. */
@@ -220,6 +228,12 @@ export interface PageCheck {
    * how much data the page reads; never counted as an item. Pure, as `run`.
    */
   readonly note?: (page: ResolvedPage) => string | undefined;
+  /**
+   * Whether what it finds holds the page's publishing back, as Publish
+   * itself refuses it; every other finding is a suggestion, which Save and
+   * Publish read nothing of.
+   */
+  readonly holdsPublishing?: boolean;
 }
 
 /** A check's line under its group's name. */
@@ -238,6 +252,11 @@ export interface PageFinding extends PageCheckResult {
   readonly key: string;
   /** The block's name as Layers shows it, where the finding is on one. */
   readonly block?: string;
+  /**
+   * Whether it holds publishing back, as its check says; else (and where
+   * absent) a suggestion.
+   */
+  readonly holds?: boolean;
 }
 
 /** What a run found, and which checks could not run. */
@@ -390,6 +409,7 @@ export function runPageChecks(
         ...result,
         check: check.id,
         group: check.group,
+        holds: check.holdsPublishing === true,
         key: keyOf(check.id, result, taken),
         ...(node === undefined
           ? {}
@@ -424,12 +444,33 @@ export function pageCheckGroups(
   notes: readonly PageCheckNote[] = []
 ): PageCheckGroupView[] {
   const offered = new Set(checks.map(check => check.group));
-  return GROUP_ORDER.filter(
-    group => CORE_GROUPS.includes(group) || offered.has(group)
+  return GROUP_ORDER.filter(group =>
+    // What holds publishing is listed only where something does: its
+    // "nothing found" would be a claim about rules the checks may not know.
+    group === "holds"
+      ? findings.some(finding => finding.group === "holds")
+      : CORE_GROUPS.includes(group) || offered.has(group)
   ).map(group => ({
     group,
     label: GROUP_LABELS[group],
     findings: findings.filter(finding => finding.group === group),
     notes: notes.filter(note => note.group === group).map(note => note.text),
   }));
+}
+
+/** How many findings hold publishing back, and how many are suggestions. */
+export interface PageCheckCounts {
+  readonly holds: number;
+  readonly suggestions: number;
+}
+
+/**
+ * The findings counted by what they are: those that hold publishing back
+ * and the suggestions. Derived from the findings, never counted apart.
+ */
+export function pageCheckCounts(
+  findings: readonly PageFinding[]
+): PageCheckCounts {
+  const holds = findings.filter(finding => finding.holds === true).length;
+  return { holds, suggestions: findings.length - holds };
 }

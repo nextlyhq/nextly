@@ -416,7 +416,7 @@ describe("nextly plugins add applies the plan as one step", () => {
         "nextly migrate && nextly plugins install @acme/apply-notes && next build"
       );
       expect(manifest.dependencies["@acme/apply-notes"]).toBe("1.0.0");
-      expect(site.runs()).toEqual(["add @acme/apply-notes@1.0.0"]);
+      expect(site.runs()).toEqual(["add --save-exact @acme/apply-notes@1.0.0"]);
 
       // The site starts with the config as the run left it: a fresh process
       // loads it and finds the plugin registered...
@@ -485,7 +485,7 @@ describe("a failure at each file step leaves every project file as it was", () =
         env: { ACME_INSTALL_FAILS: "1" },
       });
       expect(site.runs()).toEqual([
-        "add @acme/apply-notes@1.0.0",
+        "add --save-exact @acme/apply-notes@1.0.0",
         "install --no-frozen-lockfile",
       ]);
     },
@@ -599,7 +599,7 @@ describe("a stop while the package manager runs", () => {
       expect(stdout).toContain("Stopped at install.");
       expect(everyFile(site.cwd)).toEqual(before);
       expect(site.runs()).toEqual([
-        "add @acme/apply-slow@1.0.0",
+        "add --save-exact @acme/apply-slow@1.0.0",
         "install --no-frozen-lockfile",
       ]);
     },

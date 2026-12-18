@@ -68,6 +68,7 @@ import {
 import { z } from "nextly/zod";
 
 import { documentVersionOf, withVersionFrom } from "./document-version";
+import { withDesignSystemRight } from "./fields/role-rights";
 import {
   VARIABLE_CLEAN_UP_ROUTE_PATH,
   VARIABLE_ID_PARAM,
@@ -1081,19 +1082,20 @@ export function variableRoutes(setup: VariableRouteSetup): {
       method: "POST",
       path: VARIABLE_REMOVE_ROUTE_PATH,
       requiredPermission: siteStylePermission("update"),
-      handler: async (req, ctx) =>
+      handler: withDesignSystemRight(async (req, ctx) =>
         removeVariables(
           req,
           siteStyleVariableStore(ctx, await getCachedNextly(), setup.defaults),
           suppliedVariableIds(setup.defaults),
           setup.inUse(ctx, namedDocumentsReader(ctx))
-        ),
+        )
+      ),
     },
     {
       method: "POST",
       path: VARIABLE_CLEAN_UP_ROUTE_PATH,
       requiredPermission: siteStylePermission("update"),
-      handler: async (req, ctx) =>
+      handler: withDesignSystemRight(async (req, ctx) =>
         cleanUpVariables(
           req,
           cleanUpEach(
@@ -1110,7 +1112,8 @@ export function variableRoutes(setup: VariableRouteSetup): {
                 { variableId: id, error }
               )
           )
-        ),
+        )
+      ),
     },
     {
       method: "GET",

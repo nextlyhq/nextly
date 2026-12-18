@@ -29,6 +29,10 @@ import {
 } from "../../plugins/test-nextly";
 import { runWhoami } from "../commands/whoami";
 import {
+  setRefusalStatus,
+  startRunWithoutRefusal,
+} from "../errors/run-refusal";
+import {
   databaseIn,
   ownerKey,
   writeOwnerChoice,
@@ -285,6 +289,27 @@ describe.each(getConfiguredTestDialects())(
         expect(refused.code, words.join(" ")).toBe(2);
         expect(refused.printed).toContain("LOCAL_OWNER_GONE");
       }
+    });
+
+    it("ends a check whose 2 is a verdict with 1, as it compared nothing", async () => {
+      const n = await boot(dialect);
+      await account(n, "ada", "Ada", minute(1));
+      await makeSuperAdmin(n, "ada");
+      await account(n, "ed", "Ed", minute(2));
+      await choose("ed");
+      await deactivate(n, "ed");
+
+      // As `migrate:status --check` sets it, before it connects.
+      setRefusalStatus(1);
+      try {
+        const refused = await gate(n, ["migrate:status"]);
+        expect(refused.code).toBe(1);
+        expect(refused.printed).toContain("LOCAL_OWNER_GONE");
+      } finally {
+        startRunWithoutRefusal();
+      }
+      // The listing, with no verdict to give, is refused with 2 as every command is.
+      expect((await gate(n, ["migrate:status"])).code).toBe(2);
     });
 
     it("runs a command that drops or rewrites data only as a super-admin", async () => {

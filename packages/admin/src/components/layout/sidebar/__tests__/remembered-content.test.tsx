@@ -128,6 +128,7 @@ describe("RememberedContentBody", () => {
       contentFolds: ["group:shop"],
       contentLastList: null,
       editorPanel: "open",
+      mediaView: "grid",
     };
     api.patch.mockResolvedValue({ item: answer });
     const user = userEvent.setup();
@@ -138,9 +139,13 @@ describe("RememberedContentBody", () => {
         { name: "Online shop" }
       )
     );
-    expect(api.patch.mock.calls).toStrictEqual([
-      ["/me/preferences", { contentFolds: { "group:shop": true } }],
-    ]);
+    // Waited for: the fold is sent once what sends changes has loaded, which
+    // it does with the first change, however long its imports take.
+    await waitFor(() =>
+      expect(api.patch.mock.calls).toStrictEqual([
+        ["/me/preferences", { contentFolds: { "group:shop": true } }],
+      ])
+    );
     await waitFor(() =>
       expect(JSON.parse(localStorage.getItem(ANSWERED_KEY) ?? "null")).toEqual(
         answer

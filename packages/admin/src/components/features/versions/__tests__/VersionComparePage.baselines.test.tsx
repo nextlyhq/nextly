@@ -7,7 +7,7 @@
 import userEvent from "@testing-library/user-event";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-import { render, screen, waitFor, within } from "@admin/__tests__/utils";
+import { render, screen, waitFor } from "@admin/__tests__/utils";
 import { toast } from "@admin/components/ui";
 
 const {
@@ -120,6 +120,13 @@ vi.mock("@admin/lib/navigation", () => ({
 
 import { VersionComparePage } from "../VersionComparePage";
 import { versionsHref } from "../versions-href";
+
+import {
+  choose,
+  offersVersion,
+  pickedValue,
+  pickerOptions,
+} from "./version-picker";
 
 const scope = { kind: "collection" as const, slug: "posts", entryId: "e1" };
 
@@ -252,7 +259,7 @@ describe("VersionComparePage, its choices", () => {
     ).toBeNull();
   });
 
-  it("still offers the baselines the server has for the version named, when the one chosen has nothing", () => {
+  it("still offers the baselines the server has for the version named, when the one chosen has nothing", async () => {
     // No current draft to compare version 5 with; what is published, it has.
     const noDraft = Object.assign(new Error("Validation failed."), {
       status: 400,
@@ -290,10 +297,7 @@ describe("VersionComparePage, its choices", () => {
     expect(
       screen.getByText("This part of the document has no current draft.")
     ).toBeInTheDocument();
-    const compare = screen.getByRole("combobox", { name: "Compare" });
-    expect(
-      within(compare).getByRole("option", { name: "Currently published" })
-    ).toBeInTheDocument();
+    expect(await pickerOptions("Compare")).toContain("Currently published");
   });
 
   it("calls any other failure a comparison that could not be loaded", () => {
@@ -314,10 +318,7 @@ describe("VersionComparePage, its choices", () => {
   it("rewrites the address when the reader compares with another baseline", async () => {
     renderPage({ from: 4, to: 5 });
 
-    await userEvent.selectOptions(
-      screen.getByRole("combobox", { name: "Compare" }),
-      "published"
-    );
+    await choose("Compare", "Currently published");
 
     expect(navigateMock).toHaveBeenCalledWith(
       versionsHref(scope, { from: "published", to: 5 })
@@ -368,10 +369,7 @@ describe("VersionComparePage, its choices", () => {
     });
     renderPage({ from: "last-viewed" });
 
-    await userEvent.selectOptions(
-      screen.getByRole("combobox", { name: "Compare" }),
-      "published"
-    );
+    await choose("Compare", "Currently published");
 
     expect(navigateMock).toHaveBeenLastCalledWith(
       versionsHref(scope, { from: "published" })
@@ -388,10 +386,7 @@ describe("VersionComparePage, its choices", () => {
     });
     renderPage({ from: "last-viewed" });
 
-    await userEvent.selectOptions(
-      screen.getByRole("combobox", { name: "Compare" }),
-      "previous"
-    );
+    await choose("Compare", "The version before");
 
     expect(navigateMock).toHaveBeenLastCalledWith(
       versionsHref(scope, { from: "previous", to: 5 })
@@ -635,7 +630,7 @@ describe("VersionComparePage, its choices", () => {
     }
   });
 
-  it("offers older versions in the drawn comparison's language when the newer one is not loaded", () => {
+  it("offers older versions in the drawn comparison's language when the newer one is not loaded", async () => {
     // A shared link can name a version beyond the loaded page: the list has
     // no record of it, but the comparison drawn says its language.
     useVersionsMock.mockReturnValue({
@@ -660,10 +655,9 @@ describe("VersionComparePage, its choices", () => {
 
     renderPage({ from: 19, to: 20 });
 
-    const older = screen.getByRole("combobox", { name: "Compare" });
-    const names = [...older.querySelectorAll("option")].map(o => o.textContent);
-    expect(names.some(n => n?.startsWith("Version 9"))).toBe(true);
-    expect(names.some(n => n?.startsWith("Version 8"))).toBe(false);
+    const names = await pickerOptions("Compare");
+    expect(offersVersion(names, 9)).toBe(true);
+    expect(offersVersion(names, 8)).toBe(false);
   });
 
   it("names the version it restores", () => {
@@ -839,7 +833,7 @@ describe("VersionComparePage, its choices", () => {
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   });
 
-  it("names a baseline another feature registered in Compare", () => {
+  it("names a baseline another feature registered in Compare", async () => {
     baselineMock.mockReturnValue({
       data: {
         from: 3,
@@ -852,11 +846,8 @@ describe("VersionComparePage, its choices", () => {
 
     renderPage({ from: "since-approved", to: 5 });
 
-    const select = screen.getByRole("combobox", { name: "Compare" });
-    expect(select).toHaveValue("since-approved");
-    expect(
-      screen.getByRole("option", { name: "Since approved" })
-    ).toBeInTheDocument();
+    expect(pickedValue("Compare")).toBe("since-approved");
+    expect(await pickerOptions("Compare")).toContain("Since approved");
   });
 
   it("offers to restore the version named while there is nothing to compare it with", async () => {

@@ -43,7 +43,6 @@ type AddPanelGroup = (typeof ADD_PANEL_GROUPS)[number];
  */
 const CORE_GROUPS = {
   [CORE_WIDGET_ID.setup]: "overview",
-  [CORE_WIDGET_ID.contentTable]: "overview",
   [CORE_WIDGET_ID.team]: "team",
   [CORE_WIDGET_ID.needsAttention]: "overview",
   [CORE_WIDGET_ID.continue]: "overview",
@@ -199,11 +198,10 @@ const CORE_GALLERY_PLACE = {
   [CORE_WIDGET_ID.needsAttention]: 5,
   [CORE_WIDGET_ID.continue]: 6,
   [CORE_WIDGET_ID.upcomingReleases]: 7,
-  [CORE_WIDGET_ID.contentTable]: 8,
-  [CORE_WIDGET_ID.team]: 9,
-  [CORE_WIDGET_ID.teamActivity]: 10,
-  [CORE_WIDGET_ID.systemHealth]: 11,
-  [CORE_WIDGET_ID.setup]: 12,
+  [CORE_WIDGET_ID.team]: 8,
+  [CORE_WIDGET_ID.teamActivity]: 9,
+  [CORE_WIDGET_ID.systemHealth]: 10,
+  [CORE_WIDGET_ID.setup]: 11,
 } as const satisfies Record<CoreWidgetId, number>;
 
 const CORE_GALLERY_ORDER: ReadonlyMap<string, number> = new Map(

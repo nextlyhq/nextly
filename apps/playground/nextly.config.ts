@@ -253,6 +253,46 @@ const ReviewedPages = defineCollection({
 });
 
 /**
+ * Pages a workflow holds, each opening in the page editor: its Page Builder
+ * field first, so the editor's own Publish, review steps and "Ready to
+ * publish?" can be shown and tested in both of its views. Its own workflow,
+ * so the settings each workflow is given never meet another spec's.
+ * Registered for the e2e run and the visual check only, by the fixture switch.
+ */
+const ReviewedLayouts = defineCollection({
+  slug: "reviewed-layouts",
+  labels: { singular: "Reviewed layout", plural: "Reviewed layouts" },
+  status: true,
+  versions: { drafts: true },
+  fields: [
+    blocks({ name: "content", label: "Content" }),
+    text({ name: "title", label: "Title", required: true }),
+    textarea({ name: "summary", label: "Summary", required: true }),
+  ],
+  workflow: reviewWorkflow({
+    slug: "layout-review",
+    label: "Layout review",
+  }),
+});
+
+/**
+ * A Single that opens in the page editor and keeps drafts, so its History can
+ * restore a version as the draft: the playground's Landing Page keeps a
+ * Draft / Published lifecycle without drafts, where a restore is refused.
+ * Registered for the e2e run and the visual check only, by the fixture switch.
+ */
+const DraftedLanding = defineSingle({
+  slug: "drafted-landing",
+  label: { singular: "Drafted landing" },
+  status: true,
+  versions: { drafts: true },
+  fields: [
+    text({ name: "title", label: "Title" }),
+    blocks({ name: "layout", label: "Layout" }),
+  ],
+});
+
+/**
  * A kind of listing page hidden from search as a whole, as tag pages often are.
  * Labelled apart from the blog's own Tags, so the menu and tables never list
  * two collections of one name.
@@ -474,6 +514,9 @@ export default definePlaygroundConfig({
     // The same under its own workflow, translated, for the Languages panel's stages; by the
     // same switch.
     ...(process.env.NEXTLY_E2E_STYLE_FIXTURE === "1" ? [ReviewedPages] : []),
+    // The same in the page editor, for its review steps and checks; by the
+    // same switch.
+    ...(process.env.NEXTLY_E2E_STYLE_FIXTURE === "1" ? [ReviewedLayouts] : []),
     // The browser test of a document editable in one language and read-only
     // in another needs a rule that answers by language; registered for the
     // e2e run only, by the same switch.
@@ -525,6 +568,9 @@ export default definePlaygroundConfig({
     // A Single with a field the public may not read, for the browser test of
     // the editor marking a bound value a visitor will not see.
     ...(process.env.NEXTLY_E2E_STYLE_FIXTURE === "1" ? [ContactDetails] : []),
+    // A Single with drafts that opens in the page editor, for the browser
+    // test of its History's Restore as draft.
+    ...(process.env.NEXTLY_E2E_STYLE_FIXTURE === "1" ? [DraftedLanding] : []),
     // The Single the SEO plugin extends, by the plugin's own switch.
     ...(seoPluginEnabled ? [SeoHome] : []),
   ],

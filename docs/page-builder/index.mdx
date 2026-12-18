@@ -14,9 +14,10 @@ It ships as a plugin, `@nextlyhq/plugin-page-builder`.
 
 ## What you get
 
-- **23 blocks out of the box.** Layout (section, box, columns, column, card, accordion,
+- **24 blocks out of the box.** Layout (section, box, columns, column, card, accordion,
   question, spacer, divider), content (heading, paragraph, rich text, table of
-  contents, list, quote, image, gallery, icon, button, embed, form), one that reads
+  contents, list, quote, image, gallery, icon, button, embed, form), Menu (links to your
+  site's pages, for a header or a footer), one that reads
   from your content ([Collection list](#reading-content-into-a-page)), and Entry content,
   offered only in a collection's template, where it draws the entry's own blocks.
 - **Icons.** The Icon block draws one icon from the built-in [Lucide](https://lucide.dev)
@@ -137,14 +138,14 @@ The Page Builder has its own item in the admin's rail, right after **Forms** (af
 **Media** on a site without the form builder). Its panel lists the libraries pages are
 built from, each with how many you can see: **Sections**, **Components** and **Collection
 templates**. Headers and footers are components, so they are listed in **Components**. Under
-**Checks**, **Connected fields to fix** shows a badge while any
+**Checks**, **Missing fields** is listed, with how many there are, only while any
 connected field needs fixing.
 
 Clicking the item opens the **Page Builder** overview
 (`/admin/plugins/nextlyhq-plugin-page-builder/overview`):
 
-- **Connected fields to fix**, first, only while there are any, with **Review** to open the
-  site-wide list.
+- **Missing fields**, first, only while there are any, with **Review** to open the
+  site-wide list. Once a check finds none, it says **All fields connected**.
 - The four libraries, each with its count and, if you may create there, a **New** action
   that opens its create page.
 - **Where it is used**: the collections and Singles that have a Page Builder field, each
@@ -251,10 +252,10 @@ export default route.ContentPage;
 ```
 
 <Callout>
-  The breakpoints are optional. A site that states none, in
-  `pageBuilder({ siteStyle })` or in the editor, is drawn at the built-in Tablet
-  (1024px) and Mobile (640px) sizes, on the canvas and on published pages alike.
-  A set you state replaces them whole. Every option the route reads for you:
+  The breakpoints are optional. A site that states none, in `pageBuilder(
+  {siteStyle})` or in the editor, is drawn at the built-in Tablet (1024px) and
+  Mobile (640px) sizes, on the canvas and on published pages alike. A set you
+  state replaces them whole. Every option the route reads for you:
   [pageBuilder() options](/docs/page-builder/options).
 </Callout>
 
@@ -456,11 +457,17 @@ style through `loadSiteStyle()` publishes them.
 
 In the editor, the device buttons choose which breakpoint you are styling. The base
 breakpoint is named **Desktop**. The width the canvas lays the page out at is shown beside
-the buttons: Desktop at 1280px (or one pixel past your widest breakpoint, if that is
-wider), and every other breakpoint at its own `maxWidth`, so "1024px" for a Tablet at
-1024px. Each button's tooltip names its device with that width and the widths it styles. The Style
-tab edits the values for that breakpoint. The screen size editor beside the buttons adds,
-changes and removes the site's breakpoints.
+the buttons. Desktop is previewed at 1280px (or one pixel past your widest breakpoint, if
+that is wider), and every other breakpoint at a typical screen of its kind: a phone at 390px,
+a tablet at 820px and a wider screen at 1280px, so with the built-in sizes Tablet shows
+"820px" and Mobile "390px". A preview width is a sample, not a limit: your breakpoints still
+decide where the layout switches, and the preview always stays inside the breakpoint's own
+widths, so a Tablet up to 768px is previewed at 768px. Each button's tooltip names its device,
+the widths it styles and the width it is previewed at ("Tablet · up to 1024px · previewed at
+820px"). Click the width to type another, or drag the frame's edges; **Reset** goes back to
+the device's preview width. The preview widths the admin's page preview offers for your
+breakpoints follow the same rule. The Style tab edits the values for that breakpoint. The
+screen size editor beside the buttons adds, changes and removes the site's breakpoints.
 
 The device is your choice alone. Opening or closing a panel, or a narrower window, changes
 only how far the canvas is zoomed to fit; the zoom menu reads "Fit · 72%" while it fits.
@@ -562,7 +569,7 @@ loads:
 - **The editor stays in the admin.** `@nextlyhq/builder` and the plugin's editor code run
   only on the admin's builder screen. Your page route imports `@nextlyhq/blocks-react`, a
   server renderer with no client components, so none of the editor is sent to visitors.
-- **The core blocks add no JavaScript of their own.** None of the 20 core blocks is a
+- **The core blocks add no JavaScript of their own.** None of the 24 core blocks is a
   client component. The accordion is a native `<details>`, and the form block is a plain
   HTML form that posts where you point it.
 - **The page still loads Next.js.** Every App Router page carries the Next.js and React

@@ -52,6 +52,8 @@ import {
 } from "../host-rewrite/service";
 import { pageBuilder } from "../plugin";
 
+import { PAGE_EDITOR_PERMISSIONS } from "./page-editor-permissions";
+
 /**
  * Run after each stored read the plugin makes, with what was asked and what
  * was read, while a test sets it: the one place between the rewrite's live
@@ -313,6 +315,7 @@ describe.each(getConfiguredTestDialects())(
       "update-notes",
       "read-pages",
       "update-pages",
+      ...PAGE_EDITOR_PERMISSIONS,
       "publish-pages",
       "read-components",
     ];

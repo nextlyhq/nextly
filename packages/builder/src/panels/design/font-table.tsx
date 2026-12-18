@@ -258,12 +258,12 @@ function FontDetails({ family }: { family: SiteFamily }): React.JSX.Element {
  * "Not used" only where that is known, because no variable names the font or
  * every page has been counted. While its variables' count is missing (not
  * read yet, or its read failed) or partial, a page not counted may use it, so
- * it says what the variables' own rows say ("Not counted yet"): a font that
+ * it says what the variables' own rows say ("Still checking"): a font that
  * reads as unused is one an author takes as safe to remove.
  */
 function noUseWords(here: FamilyUsesHere): string {
   if (here.uses.counted.length === 0) return NOT_USED;
-  if (here.reach === undefined) return USAGE_COUNT_WORDS.notCountedYet;
+  if (here.reach === undefined) return USAGE_COUNT_WORDS.stillChecking;
   return here.reach.complete ? NOT_USED : variableStatus(here.reach);
 }
 

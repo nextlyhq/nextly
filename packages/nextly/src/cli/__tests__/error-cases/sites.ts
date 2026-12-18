@@ -17,8 +17,12 @@ import {
   siteProductionTaken,
   siteSignInElsewhere,
   sitesFileDamaged,
+  siteRunConfirmationRequired,
+  siteRunDeclined,
   siteUnreachable,
+  yesNotAccepted,
 } from "../../errors/areas/sites";
+import { yesAnswer } from "../../render/yes-answers";
 
 import { PROJECT, type ErrorCases } from "./types";
 
@@ -42,6 +46,22 @@ export const SITE_CASES = {
       code: "INTERNAL_ERROR",
       message: "An unexpected error occurred.",
     }),
+  // A person at their terminal typed another name than the saved site's, for a run removing media.
+  SITE_RUN_DECLINED: () =>
+    siteRunDeclined(["media", "delete"], "live", SITE, true),
+  // A person's own run removing media, with --non-interactive at their terminal.
+  SITE_RUN_CONFIRMATION_REQUIRED: () =>
+    siteRunConfirmationRequired(["media", "delete"], "live", SITE, true),
+  // --yes given for a run removing media on the site, which it never consents to.
+  YES_NOT_ACCEPTED: () => {
+    const verdict = yesAnswer({
+      question: "data-loss",
+      forAgent: false,
+      onThisMachine: false,
+    });
+    if (verdict.answered) throw new Error("--yes gave consent to lose data");
+    return yesNotAccepted(["media", "delete"], SITE, verdict.needs);
+  },
   // A command line that speaks protocol 2, reaching a site that serves only 1.
   PROTOCOL_VERSION_UNSUPPORTED: () => protocolVersionRefusal("2", [1]),
 } satisfies ErrorCases;

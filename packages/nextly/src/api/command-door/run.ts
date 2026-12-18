@@ -20,7 +20,14 @@
  *   the caller its credential names, with the site's AI access level and
  *   lock and the site's environment read for this call. They are asked with
  *   the run's own level, raised by its input and target, and what its plan
- *   says it would change, before anything is changed;
+ *   says it would change, before anything is changed. A run the policy
+ *   sends to the approval page is held as an approval request on the site
+ *   (`domains/agent-access/approvals`), holding the operation, the input as
+ *   sent and the plan, and nothing else changes;
+ * - an operation on the caller's own approval requests is handed only the
+ *   requests of the CLI credential's sign-in family, which the door read
+ *   from the credential it resolved; an API key's call is handed none, and
+ *   is refused;
  * - its Activity log row names the caller's credential, and every call that
  *   reaches an operation gets one, reads and refusals included, but a dry
  *   run, which changes nothing.
@@ -35,9 +42,16 @@
  */
 import { z } from "zod";
 
+import { acceptedOwnOrigin } from "../../auth/csrf/validate";
+import type { JsonValue } from "../../direct-api/types/jobs";
+import {
+  approvalRequestRef,
+  type ApprovalRequests,
+} from "../../domains/agent-access/approvals/approval-requests";
 import { approvalAnswerOf } from "../../domains/agent-access/policy/approval-answer";
 import {
   decide,
+  type PolicyAnswer,
   type PolicyEnvironment,
 } from "../../domains/agent-access/policy/policy";
 import type { AIAccessLevel } from "../../domains/ai/ai-contract";
@@ -56,6 +70,7 @@ import type {
   ApprovalQuestion,
 } from "../../operations/run/approval";
 import type {
+  OperationApprovalsDependency,
   OperationRunOutcome,
   RunCaller,
   SiteHandles,
@@ -109,6 +124,11 @@ export interface CommandDoorRunDeps {
    * recorded on it, and the jobs operations read and steer it.
    */
   runs: () => OperationRunRecord;
+  /**
+   * The site's approval requests, where a run that needs the approval page
+   * is held. Absent, such a run is refused naming the page.
+   */
+  approvals?: () => ApprovalRequests;
 }
 
 /**
@@ -134,17 +154,32 @@ export interface CommandDoorAccess {
   readonly locked: boolean;
 }
 
+/** The policy's answer that a run waits for the approval page. */
+type PageAnswer = Extract<PolicyAnswer, { kind: "approval-page" }>;
+
+/**
+ * What the door does with a run the policy sends to the approval page:
+ * hold it as a request, or (for an approved request's own run) let it go;
+ * null where it can do neither, and the run is refused naming the page.
+ */
+type OnPage = (
+  question: ApprovalQuestion,
+  answer: PageAnswer
+) => Promise<ApprovalAnswer | null>;
+
 /**
  * The door's approval rules for one call by a `credential` of this kind,
  * at the AI access level and lock read for it, on a site in `environment`:
  * an act kept for a person is refused to an agent or a key first, at every
  * level; the one approval policy answers the rest, with the credential's
- * kind as its caller.
+ * kind as its caller, and a run it sends to the approval page is answered by
+ * `onPage`, or refused naming the page where there is none.
  */
-function commandDoorApprovals(
+function siteApprovals(
   credential: CommandDoorCredentialKind,
   access: CommandDoorAccess,
-  environment: PolicyEnvironment
+  environment: PolicyEnvironment,
+  onPage: OnPage | null
 ): ApprovalDecider {
   return Object.freeze({
     decide(question: ApprovalQuestion): Promise<ApprovalAnswer> {
@@ -152,31 +187,136 @@ function commandDoorApprovals(
       if (keptForPerson !== null) {
         return Promise.resolve({ kind: "refuse", error: keptForPerson });
       }
-      return Promise.resolve(
-        approvalAnswerOf(
-          decide({
-            operation: {
-              id: question.operation.id,
-              level: question.level,
-              effects: question.effects,
-            },
-            plan: question.plan,
-            // The door's credential kinds are the policy's caller names.
-            caller: credential,
-            door: DOOR,
-            environment,
-            aiAccess: access.level,
-            locked: access.locked,
-          }),
-          {
-            command: question.operation.command,
-            level: question.level,
-            setting: access.level,
-          }
-        )
-      );
+      const answer = decide({
+        operation: {
+          id: question.operation.id,
+          level: question.level,
+          effects: question.effects,
+        },
+        plan: question.plan,
+        // The door's credential kinds are the policy's caller names.
+        caller: credential,
+        door: DOOR,
+        environment,
+        aiAccess: access.level,
+        locked: access.locked,
+      });
+      const otherwise = () =>
+        approvalAnswerOf(answer, {
+          command: question.operation.command,
+          level: question.level,
+          setting: access.level,
+        });
+      if (answer.kind === "approval-page" && onPage !== null) {
+        return onPage(question, answer).then(held => held ?? otherwise());
+      }
+      return Promise.resolve(otherwise());
     },
   });
+}
+
+/**
+ * The door's rules for the server's run of an approved request, as its
+ * caller (`domains/agent-access/approvals/run-approved`): the same rules,
+ * asked again at the site's level, lock and environment as they are now,
+ * but a run that needs the approval page goes ahead when its plan is one the
+ * page approved, by fingerprint (`approved`), and is refused naming the page
+ * otherwise. A dry run, which changes nothing, may be shown its plan. The run
+ * path binds each such run to its approved plan too, so the two agree.
+ *
+ * @experimental
+ */
+export function approvedRunApprovals(
+  credential: CommandDoorCredentialKind,
+  access: CommandDoorAccess,
+  environment: PolicyEnvironment,
+  approved: readonly string[]
+): ApprovalDecider {
+  const fingerprints = new Set(approved);
+  return siteApprovals(credential, access, environment, question =>
+    Promise.resolve(
+      question.dryRun ||
+        (question.heldPlan !== null &&
+          fingerprints.has(question.heldPlan.fingerprint))
+        ? { kind: "run" }
+        : null
+    )
+  );
+}
+
+/**
+ * The approval page's answer for a call of `caller`, whose body named
+ * `input`, at the site whose own origin is `origin`: a dry run, which holds
+ * nothing, may be shown its plan; a run is held as an approval request on
+ * the site, holding the operation, the input as sent and the plan, and
+ * answered with the request. Only a CLI credential's run is held: a key's
+ * never reaches the page, and is refused naming it should one.
+ */
+function holdAtPage(
+  caller: CommandDoorCaller,
+  input: unknown,
+  environment: PolicyEnvironment,
+  origin: string,
+  approvals: () => ApprovalRequests
+): OnPage {
+  return async (question, answer) => {
+    if (question.dryRun) return { kind: "run" };
+    if (caller.kind !== "cli" || question.heldPlan === null) return null;
+    const { credential } = caller;
+    const request = await approvals().hold({
+      caller: {
+        kind:
+          credential.purpose === "agent-pass" ? "agent-pass" : "cli-sign-in",
+        credentialId: credential.credentialId,
+        familyId: credential.familyId,
+        personId: credential.userId,
+        agentName: credential.agentName,
+        machine: credential.machine,
+      },
+      door: DOOR,
+      environment,
+      items: [
+        {
+          operation: question.operation.id,
+          command: question.operation.command,
+          // The body is JSON, so its input is too. Left out where the call
+          // sent none, so the approved run is asked without one, as this call
+          // was: a default in the operation's schema applies to a missing
+          // input, not to `null`.
+          ...(input === undefined ? {} : { input: input as JsonValue }),
+          planId: question.heldPlan.id,
+          fingerprint: question.heldPlan.fingerprint,
+          level: question.level,
+          cannotBeUndone: answer.cannotBeUndone,
+          group: answer.group,
+          steps: question.heldPlan.steps,
+          summary: question.heldPlan.summary,
+        },
+      ],
+    });
+    return { kind: "hold", approval: approvalRequestRef(request, origin) };
+  };
+}
+
+/**
+ * The caller's own approval requests, as the run path hands them to the operations that read
+ * and withdraw them: held to the sign-in family of the CLI credential the door resolved (a
+ * sign-in's own, shared by the agent passes made from it), never to anything the body names.
+ * None for an API key, which makes no request, nor where the site keeps none.
+ */
+function ownApprovalsOf(
+  caller: CommandDoorCaller,
+  origin: string,
+  approvals: (() => ApprovalRequests) | undefined
+): { approvals?: OperationApprovalsDependency } {
+  if (caller.kind !== "cli" || approvals === undefined) return {};
+  return {
+    approvals: {
+      requests: approvals(),
+      familyId: caller.credential.familyId,
+      origin,
+    },
+  };
 }
 
 /** The site's environment for this call, or `unknown` where it can't be read. */
@@ -318,6 +458,7 @@ export async function runAtCommandDoor(
   }
   const actor = await deps.actorFor(caller);
   const environment = await environmentOf(deps);
+  const origin = acceptedOwnOrigin(req);
   const outcome = await list.run(
     {
       operation: op.id,
@@ -327,10 +468,18 @@ export async function runAtCommandDoor(
       ...(call.dryRun === true ? { dryRun: true } : {}),
     },
     {
-      approval: commandDoorApprovals(actor.credential, access, environment),
+      approval: siteApprovals(
+        actor.credential,
+        access,
+        environment,
+        deps.approvals === undefined
+          ? null
+          : holdAtPage(caller, call.input, environment, origin, deps.approvals)
+      ),
       activity: actor.activity,
       site: actor.site,
       runs: { record: deps.runs(), operations: list.operations },
+      ...ownApprovalsOf(caller, origin, deps.approvals),
     }
   );
   return answerOf(op, outcome);

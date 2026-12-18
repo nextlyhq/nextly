@@ -66,26 +66,11 @@ export interface RegionCardFacts {
   readonly single?: true;
 }
 
-/**
- * An area of the site's default set that shows nothing, on a page that
- * follows the default: where the canvas draws its "No header yet" band.
- */
-export interface EmptyDefaultArea {
-  readonly area: RegionArea;
-  /** The default set, by id: where a header made or chosen here goes. */
-  readonly setId: string;
-  readonly setTitle: string;
-}
-
 /** The regions drawn around the page, their Layers rows and their cards. */
 export interface PageLayoutRegions {
   readonly canvas: readonly CanvasRegion[];
   readonly layers: readonly LayersRegionRow[];
   readonly cards: readonly RegionCardFacts[];
-  /** The default's empty areas, while the page follows the default. */
-  readonly empty: readonly EmptyDefaultArea[];
-  /** Whether the page follows the site default: names no set, not off. */
-  readonly followsDefault: boolean;
 }
 
 /** What a header or footer is called in the editor. */
@@ -98,59 +83,7 @@ export const NOTHING_DRAWN: PageLayoutRegions = {
   canvas: [],
   layers: [],
   cards: [],
-  empty: [],
-  followsDefault: false,
 };
-
-/**
- * Whether a page follows the site default for both parts: it chooses neither
- * on its own, names no set and is not switched off.
- */
-function followsDefaultOf(
-  stored: StoredPageParts,
-  choices: LayoutChoicesResponse
-): boolean {
-  const parts = drawnParts(stored, choices);
-  return (
-    parts.header.choice.kind === "default" &&
-    parts.footer.choice.kind === "default"
-  );
-}
-
-/**
- * The default set's areas that show nothing, for the parts a page leaves to
- * the site where the site's own default for that part is left to its default
- * set: where the canvas offers "No header yet". Asked of the PUBLISHED areas
- * the set fills, the ones a visitor gets, so a header still loading is never
- * taken for none. Nothing for a default that is not published or is being
- * removed: no page is drawn inside it.
- */
-function emptyDefaultAreasOf(
-  stored: StoredPageParts,
-  choices: LayoutChoicesResponse
-): readonly EmptyDefaultArea[] {
-  const { defaultLayout, siteParts, sitePartsUnreadable } = choices.meta;
-  const set = choices.items.find(item => item.id === defaultLayout);
-  if (set === undefined || !set.published || set.removal !== undefined) {
-    return [];
-  }
-  const parts = drawnParts(stored, choices);
-  // The parts the site chose itself, None or a component, read or not: the
-  // default set no longer draws those.
-  const own: Readonly<Record<RegionArea, unknown>> = {
-    header: siteParts?.noDefaultHeader === true || siteParts?.defaultHeader,
-    footer: siteParts?.noDefaultFooter === true || siteParts?.defaultFooter,
-  };
-  const ownDefault = (area: RegionArea): boolean =>
-    sitePartsUnreadable?.[area] === true ||
-    (own[area] !== undefined && own[area] !== null && own[area] !== false);
-  return PAGE_PARTS.filter(
-    area =>
-      parts[area].choice.kind === "default" &&
-      !ownDefault(area) &&
-      !set.areasFilled.includes(area)
-  ).map(area => ({ area, setId: set.id, setTitle: set.title }));
-}
 
 /** One part drawn on the canvas: its region, and where it comes from. */
 interface DrawnRegion {
@@ -217,8 +150,6 @@ export function regionsOf(
   const { choices } = state;
   // A set this author can't read: what the page draws from it can't be told.
   if (namesUnknownSet(stored, choices)) return NOTHING_DRAWN;
-  const empty = emptyDefaultAreasOf(stored, choices);
-  const followsDefault = followsDefaultOf(stored, choices);
   const drawn = drawnRegionsOf(stored, choices);
   const { meta } = choices;
   const definitions = new Map<string, BlockDocument>(
@@ -268,7 +199,7 @@ export function regionsOf(
       ...noteOf(set, region, meta),
     })
   );
-  return { canvas, layers, cards, empty, followsDefault };
+  return { canvas, layers, cards };
 }
 
 /** Where a region comes from, as its Layers row says it. */
@@ -286,7 +217,7 @@ function starterOf(
 }
 
 /** The header & footer a region comes from: its title, and whether it is the site default. */
-export interface RegionSource {
+interface RegionSource {
   readonly title: string;
   readonly isDefault: boolean;
   /** A component the page chose for itself, named by its own title. */
@@ -299,7 +230,7 @@ export interface RegionSource {
  * footer: Landing"), or, while it shows the site's starter as seeded, that
  * it is the starter, so an author knows it is theirs to edit or replace.
  */
-export function regionNaming(
+function regionNaming(
   source: RegionSource,
   area: RegionArea,
   starter: boolean
