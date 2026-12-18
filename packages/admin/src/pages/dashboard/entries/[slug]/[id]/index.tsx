@@ -90,6 +90,7 @@ import { apiErrorMessage, isApiError } from "@admin/lib/api/parseApiError";
 import { labelInSentence } from "@admin/lib/collection-label";
 import type { ShownCopy } from "@admin/lib/document-version";
 import { navigateTo } from "@admin/lib/navigation";
+import { useContentTrail } from "@admin/lib/navigation/content-trail";
 import {
   getComponent,
   type CustomEditViewProps,
@@ -134,15 +135,19 @@ function EditEntryBreadcrumbs({
   collectionLabel: string;
   entryTitle: string;
 }) {
+  // Where the entry sits, by the one trail model, as the default editor's.
+  const trail = useContentTrail({
+    kind: "entry",
+    collection: collectionSlug,
+    plural: collectionLabel,
+    listHref: buildRoute(ROUTES.COLLECTION_ENTRIES, { slug: collectionSlug }),
+    title: entryTitle,
+  });
   return (
     <Breadcrumbs
       items={[
-        { label: "Dashboard", href: ROUTES.DASHBOARD, isDashboard: true },
-        {
-          label: collectionLabel,
-          href: buildRoute(ROUTES.COLLECTION_ENTRIES, { slug: collectionSlug }),
-        },
-        { label: entryTitle },
+        ...trail.steps.map(step => ({ ...step })),
+        { label: trail.current },
       ]}
     />
   );

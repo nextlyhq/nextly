@@ -210,10 +210,20 @@ function useContentSections(inputs: {
 
 interface DualSidebarProps {
   isMobile?: boolean;
+  /**
+   * The panel the phone's drawer opens on: Content's, where a trail's
+   * "< Content" opened it; else the page's own section's, or the list of
+   * entries where that section has no panel.
+   */
+  opensOn?: "content";
 }
+
+/** What the phone's drawer shows in its one column. */
+type DrawerShows = "list" | "panel";
 
 export function DualSidebar({
   isMobile,
+  opensOn,
 }: DualSidebarProps = {}): React.JSX.Element {
   const { pathname, route, isHydrated } = useRouter();
   const { isFolderTreeVisible } = useMediaContext();
@@ -470,8 +480,20 @@ export function DualSidebar({
     ]
   );
 
-  const [selectedMain, setSelectedMain] =
-    useState<MainMenuCategory>(activeCategory);
+  // Content's own part where the drawer was opened on Content, decided as the
+  // rail's Content entry decides it; else the route's section.
+  const [selectedMain, setSelectedMain] = useState<MainMenuCategory>(() =>
+    isMobile && opensOn === "content"
+      ? contentSectionToOpen(activeCategory, {
+          collections: hasCollectionsSection,
+          singles: hasSinglesSection,
+        })
+      : activeCategory
+  );
+  // The drawer mounts each time it opens, so this starts afresh each time:
+  // on a panel (Content's, or the page's own section's), and on the list
+  // where the shown section has none (see `drawerPanelShown`).
+  const [drawerShows, setDrawerShows] = useState<DrawerShows>("panel");
   // Which content kinds the reader can see now, read by every content decision
   // below so none can answer from a different pair.
   const contentAvailable = {
@@ -512,6 +534,14 @@ export function DualSidebar({
 
   const hasSubSidebarCategory = (id: string) =>
     isSubSidebarCategory(id, isFolderTreeVisible);
+
+  // The phone's drawer is one column: one entry's panel, or the list of
+  // entries by name. A panel is shown where one was chosen and the shown
+  // section has one; otherwise the list, so the drawer is never empty.
+  const drawerPanelShown =
+    Boolean(isMobile) &&
+    drawerShows === "panel" &&
+    hasSubSidebarCategory(shownMain);
 
   // The Settings icon lands on the first subpage the user can actually OPEN.
   // Read off the panel's own table rather than listed here: this chain named
@@ -591,71 +621,84 @@ export function DualSidebar({
         standalonePlugins={visibleStandalonePlugins}
         parts={contentAvailable}
       />
-      {/* 1. Icon Sidebar (Main Menu) */}
-      <RailColumn
-        settled={rail.settled}
-        // The rail's foot: the reader's Inbox and account menu, the same on
-        // every page.
-        foot={<RailAccount className="mt-4 shrink-0" />}
-        search={<RailSearchButton />}
-      >
-        {rail.items.map(item => {
-          const href = resolveItemHref(item);
-          return (
-            <RailEntry
-              key={item.id}
-              label={item.label}
-              icon={item.icon}
-              href={href}
-              selected={railItemOf(shownMain) === item.id}
-              asLink={railEntryNavigates({
-                href,
-                isMobile: Boolean(isMobile),
-                opensPanel: hasSubSidebarCategory(item.id),
-                panelReleased: suppressedChrome.has("subSidebar"),
-              })}
-              onSelect={() => selectRailItem(item.id)}
-            />
-          );
-        })}
-        {/* While the answers that decide the rest are out, neutral shapes
+      {/* 1. Icon Sidebar (Main Menu); on a phone, the list of entries by name,
+          in the drawer's one column while no panel is shown. */}
+      {isMobile && drawerPanelShown ? null : (
+        <RailColumn
+          named={Boolean(isMobile)}
+          settled={rail.settled}
+          // The rail's foot: the reader's Inbox and account menu, the same on
+          // every page.
+          foot={<RailAccount className="mt-4 shrink-0" />}
+          search={<RailSearchButton />}
+        >
+          {rail.items.map(item => {
+            const href = resolveItemHref(item);
+            return (
+              <RailEntry
+                key={item.id}
+                named={Boolean(isMobile)}
+                label={item.label}
+                icon={item.icon}
+                href={href}
+                selected={railItemOf(shownMain) === item.id}
+                asLink={railEntryNavigates({
+                  href,
+                  isMobile: Boolean(isMobile),
+                  opensPanel: hasSubSidebarCategory(item.id),
+                  panelReleased: suppressedChrome.has("subSidebar"),
+                })}
+                onSelect={() => {
+                  selectRailItem(item.id);
+                  // On a phone, the chosen entry's panel takes the list's place.
+                  setDrawerShows("panel");
+                }}
+              />
+            );
+          })}
+          {/* While the answers that decide the rest are out, neutral shapes
             hold their places, so the rail never reads as empty; the entries
             replace them where they stand. */}
-        {rail.settled ? null : (
-          <RailGhostItems
-            from={rail.items.length}
-            count={filteredMenuItems.length - rail.items.length}
-          />
-        )}
-      </RailColumn>
+          {rail.settled ? null : (
+            <RailGhostItems
+              from={rail.items.length}
+              count={filteredMenuItems.length - rail.items.length}
+            />
+          )}
+        </RailColumn>
+      )}
 
-      {/* 2. Sub Sidebar (Detail Menu) */}
-      <SubSidebarPanel
-        isMobile={Boolean(isMobile)}
-        selectedMain={shownMain}
-        contentAnswered={content.hasAnswer}
-        contentTitleHref={contentTitleHref}
-        visibleMenuItemIds={panelSectionIds(
-          visibleMenuItems.map(item => item.id),
-          contentAvailable
-        )}
-        isFolderTreeVisible={isFolderTreeVisible}
-        standaloneLabel={standaloneLabel}
-        content={{
-          selectedMain: shownMain,
-          standaloneLabel,
-          hasCollectionsSection,
-          hasSinglesSection,
-          pluginSearch,
-          onPluginSearchChange: setPluginSearch,
-          isActive,
-          hasPermission,
-          canAccessApiKeys: apiKeysReachable,
-          canAccessWebhooks: webhooksReachable,
-          pluginCollectionsForSection,
-          showBuilder,
-        }}
-      />
+      {/* 2. Sub Sidebar (Detail Menu); on a phone, only while it is the
+          drawer's one column, with its way back to the list. */}
+      {isMobile && !drawerPanelShown ? null : (
+        <SubSidebarPanel
+          isMobile={Boolean(isMobile)}
+          {...(isMobile ? { onBack: () => setDrawerShows("list") } : {})}
+          selectedMain={shownMain}
+          contentAnswered={content.hasAnswer}
+          contentTitleHref={contentTitleHref}
+          visibleMenuItemIds={panelSectionIds(
+            visibleMenuItems.map(item => item.id),
+            contentAvailable
+          )}
+          isFolderTreeVisible={isFolderTreeVisible}
+          standaloneLabel={standaloneLabel}
+          content={{
+            selectedMain: shownMain,
+            standaloneLabel,
+            hasCollectionsSection,
+            hasSinglesSection,
+            pluginSearch,
+            onPluginSearchChange: setPluginSearch,
+            isActive,
+            hasPermission,
+            canAccessApiKeys: apiKeysReachable,
+            canAccessWebhooks: webhooksReachable,
+            pluginCollectionsForSection,
+            showBuilder,
+          }}
+        />
+      )}
     </div>
   );
 }

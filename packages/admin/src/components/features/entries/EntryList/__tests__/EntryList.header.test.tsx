@@ -9,7 +9,9 @@
  *   (`collection.list.actions`, built-in part `create`); every other list
  *   keeps the button.
  * - The trail starts at the plugin whose own menu entry lists the collection,
- *   linking where that entry opens; any other list starts at Dashboard.
+ *   linking where that entry opens; any other list starts at Content, then
+ *   the group the Content menu lists it under, if any, which has no page of
+ *   its own and so is not a link.
  *
  * The data hooks are replaced and the page itself is real.
  */
@@ -27,6 +29,8 @@ import { renderWithProviders } from "../../../../../__tests__/utils";
 
 const state = vi.hoisted(() => ({
   label: "Note",
+  /** The Content menu's headings, as the server arranges them. */
+  groups: [] as unknown[],
   plugins: [] as unknown[],
   contributions: undefined as AdminContributionsMeta | undefined,
 }));
@@ -64,6 +68,13 @@ vi.mock("@admin/hooks/queries/useCollections", () => ({
     },
     isLoading: false,
   }),
+}));
+vi.mock("@admin/hooks/queries/useContentMenu", async importOriginal => ({
+  ...(await importOriginal<
+    typeof import("@admin/hooks/queries/useContentMenu")
+  >()),
+  // The Content menu's arranged headings, which name the list's group.
+  useContentMenuGroups: () => ({ data: state.groups, isPending: false }),
 }));
 vi.mock("@admin/hooks/useCan", () => ({ useCan: () => true }));
 // Signed in: a place draws its contributions once it knows who is looking.
@@ -129,6 +140,7 @@ const BUILDER = {
 beforeEach(() => {
   state.label = "Note";
   state.plugins = [];
+  state.groups = [];
   state.contributions = undefined;
   clearRegistry();
   registerComponents({ [NEW_MENU]: NewMenu });
@@ -183,12 +195,40 @@ describe("EntryList header", () => {
     expect(screen.queryByRole("button", { name: "New ▾" })).toBeNull();
   });
 
-  it("starts the trail at Dashboard on a list no plugin's entry holds", async () => {
+  it("starts the trail at Content, then the group the menu lists it under, which is no link", async () => {
+    state.groups = [
+      {
+        kind: "group",
+        key: "blog",
+        name: "Blog",
+        items: [{ kind: "collection", slug: "notes" }],
+      },
+    ];
     renderWithProviders(<EntryList collectionSlug="notes" />);
     const trail = await screen.findByRole("navigation", { name: "Breadcrumb" });
+
     expect(
-      within(trail).getByRole("link", { name: /Dashboard/ })
-    ).toBeVisible();
+      within(trail)
+        .getAllByRole("listitem")
+        .map(item => item.textContent?.replace("/", "").trim())
+    ).toEqual(["Content", "Blog", "Notes"]);
+    // The group has no page of its own.
+    expect(within(trail).queryByRole("link", { name: "Blog" })).toBeNull();
+    expect(within(trail).queryByText(/Dashboard/)).toBeNull();
+  });
+
+  it("starts the trail at Content alone where the list is in no group", async () => {
+    state.groups = [
+      { kind: "collections", items: [{ kind: "collection", slug: "notes" }] },
+    ];
+    renderWithProviders(<EntryList collectionSlug="notes" />);
+    const trail = await screen.findByRole("navigation", { name: "Breadcrumb" });
+
+    expect(
+      within(trail)
+        .getAllByRole("listitem")
+        .map(item => item.textContent?.replace("/", "").trim())
+    ).toEqual(["Content", "Notes"]);
   });
 
   it("starts the trail at the plugin whose own entry lists the collection", async () => {

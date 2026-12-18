@@ -16,14 +16,18 @@
 import type { JSX, ReactNode } from "react";
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
+  useRef,
+  useState,
 } from "react";
 
 import { ChevronLeft } from "@admin/components/icons";
 import { Link } from "@admin/components/ui/link";
+import { useMediaQuery } from "@admin/hooks/useMediaQuery";
 import { cn } from "@admin/lib/utils";
 
 import { useMountRegistry } from "../lib/mount-registry";
@@ -35,6 +39,8 @@ import { useMountRegistry } from "../lib/mount-registry";
 export interface HeaderTrailStep {
   label: string;
   href?: string;
+  /** It opens the menu on its Content panel: a trail's Content step. */
+  opensMenu?: boolean;
 }
 
 /**
@@ -61,6 +67,10 @@ export interface HeaderTrailValue {
 interface HeaderTrailContextValue {
   trail: HeaderTrailValue | null;
   register: (trail: HeaderTrailValue) => () => void;
+  /** What opens the menu drawer, where the bar offers one. */
+  openMenu: (() => void) | undefined;
+  /** The bar says what opens the menu drawer, for as long as it is mounted. */
+  setOpenMenu: (open: (() => void) | undefined) => void;
 }
 
 /**
@@ -70,6 +80,8 @@ interface HeaderTrailContextValue {
 const HeaderTrailContext = createContext<HeaderTrailContextValue>({
   trail: null,
   register: () => () => {},
+  openMenu: undefined,
+  setOpenMenu: () => {},
 });
 
 /**
@@ -86,7 +98,19 @@ export function HeaderTrailProvider({
   // The most recent registration wins: a page that opens over another (an
   // editor routed from a list that also set one) is the one on screen.
   const trail = entries.at(-1) ?? null;
-  const value = useMemo(() => ({ trail, register }), [trail, register]);
+  // Held here, above both the bar that knows how to open the menu and the
+  // pages whose trail offers it as the way back.
+  const [openMenu, setOpener] = useState<(() => void) | undefined>();
+  // Stable, so a bar registering through it does not re-register each render.
+  // A function is stored as itself, not called as a state updater.
+  const setOpenMenu = useCallback(
+    (open: (() => void) | undefined) => setOpener(() => open),
+    []
+  );
+  const value = useMemo(
+    () => ({ trail, register, openMenu, setOpenMenu }),
+    [trail, register, openMenu, setOpenMenu]
+  );
   return (
     <HeaderTrailContext.Provider value={value}>
       {children}
@@ -113,6 +137,31 @@ export function useHeaderTrail(trail: HeaderTrailValue): void {
   useRegistrationEffect(() => {
     return register(JSON.parse(key) as HeaderTrailValue);
   }, [key, register]);
+}
+
+/**
+ * Opens the navigation drawer: on the panel of the page's own section, or on
+ * the Content panel where asked (`"content"`).
+ */
+export type MenuOpener = (on?: "content") => void;
+
+/**
+ * The bar says what opens the menu drawer: a trail with no step that has a
+ * page of its own offers it as its way back on a narrow bar, opening it on
+ * the Content panel, the place that way back leads to.
+ */
+export function useMenuOpener(open: MenuOpener | undefined): void {
+  const { setOpenMenu } = useContext(HeaderTrailContext);
+  // The latest of what the bar was given, read when the menu is opened: a
+  // caller passing a fresh function each render registers once, not each time.
+  const latest = useRef(open);
+  latest.current = open;
+  const offered = open !== undefined;
+  useRegistrationEffect(() => {
+    if (!offered) return undefined;
+    setOpenMenu(() => latest.current?.("content"));
+    return () => setOpenMenu(undefined);
+  }, [offered, setOpenMenu]);
 }
 
 /**
@@ -155,22 +204,60 @@ export function HeaderTrail(): JSX.Element | null {
 
 /**
  * One step of a trail drawn in the bar: a link to its page, a button that
- * goes there, or (rarely) a plain label.
+ * goes there, or a plain label where it has no page of its own.
  */
 export interface BarTrailStep {
   label: ReactNode;
   href?: string;
   onClick?: () => void;
+  /** It opens the menu on its Content panel: a trail's Content step. */
+  opensMenu?: boolean;
 }
+
+/** Whether a step goes somewhere when chosen: a page of its own. */
+function goesSomewhere(step: BarTrailStep): boolean {
+  return step.href !== undefined || step.onClick !== undefined;
+}
+
+/**
+ * Which step is the way back on a narrow bar: the nearest one with a page of
+ * its own, else the step that opens the menu, where the bar can open it;
+ * `-1` where there is none, and the page's name stays.
+ */
+function wayBackOf(
+  steps: readonly BarTrailStep[],
+  canOpenMenu: boolean
+): { index: number; opensMenu: boolean } {
+  for (let index = steps.length - 1; index >= 0; index -= 1) {
+    if (goesSomewhere(steps[index])) return { index, opensMenu: false };
+  }
+  const menu = canOpenMenu ? steps.findIndex(step => step.opensMenu) : -1;
+  return { index: menu, opensMenu: menu !== -1 };
+}
+
+/**
+ * Whether the window is wide enough for the rail and its panel to be on
+ * screen: Tailwind's `lg`, where the layout stops putting them in a drawer and
+ * hides the bar's menu button. There the Content panel is already in view, so
+ * Content stays plain text, however narrow the bar, rather than opening a
+ * second copy of that navigation over it.
+ */
+const SIDEBAR_ON_SCREEN_QUERY = "(min-width: 1024px)";
+
+/** Shown on a narrow bar only, laid out as a row. */
+const NARROW_SHOWN_ROW = "hidden @max-[37.5rem]/topbar:inline-flex";
 
 /**
  * The trail as the bar draws it, for every page: the editors' registered
  * trail and the breadcrumb a list or form page draws into the bar.
  *
- * On a narrow bar the outer steps, the separators and the current page step
- * aside and a chevron appears before the last step, the parent page, so the
- * same link reads as "< Blog posts". A trail with no parent step keeps its
- * current page at every width.
+ * On a narrow bar every step but the way back, the separators and the
+ * current page step aside, and a chevron appears before the way back: the
+ * nearest step with a page of its own, so the same link reads as "< Blog
+ * posts". Where no step has a page (a list, a Single), the way back is the
+ * Content step, a button there that opens the menu on its Content panel,
+ * while on a wide bar Content stays plain text. A trail with no way back keeps
+ * its current page at every width.
  */
 export function BarTrail({
   steps,
@@ -186,49 +273,83 @@ export function BarTrail({
    */
   compact?: boolean;
 }): JSX.Element {
-  const last = steps.length - 1;
+  const { openMenu } = useContext(HeaderTrailContext);
+  const sidebarOnScreen = useMediaQuery(SIDEBAR_ON_SCREEN_QUERY);
+  const back = wayBackOf(steps, openMenu !== undefined);
   const narrow = compactClasses(compact);
+  const shownRow = compact ? "inline-flex" : NARROW_SHOWN_ROW;
+  // At least 24px each way, WCAG 2.2's smallest target, also as the chevron
+  // alone on a phone.
+  const stepClass =
+    "inline-flex min-h-6 min-w-6 items-center gap-1 whitespace-nowrap underline-offset-2 transition-colors hover:text-foreground hover:underline";
   return (
     <nav aria-label="Breadcrumb" className="min-w-0">
       <ol className="flex min-w-0 items-center gap-1.5 text-[13px] text-muted-foreground">
         {steps.map((step, index) => {
-          const isParent = index === last;
-          const label = (
+          const isBack = index === back.index;
+          // The whole label for a pointer, where the way back's is cut short.
+          const title =
+            isBack && typeof step.label === "string" ? step.label : undefined;
+          const label = (withChevron: boolean, words?: string) => (
             <>
-              {isParent ? (
+              {withChevron ? (
                 <ChevronLeft
                   className={cn("h-3.5 w-3.5 shrink-0", narrow.shown)}
                   aria-hidden="true"
                 />
               ) : null}
-              <span className={cn("truncate", isParent && narrow.label)}>
-                {step.label}
-              </span>
+              <span className={cn("truncate", words)}>{step.label}</span>
             </>
           );
-          // At least 24px each way, WCAG 2.2's smallest target, also as the
-          // chevron alone on a phone.
-          const stepClass =
-            "inline-flex min-h-6 min-w-6 items-center gap-1 whitespace-nowrap underline-offset-2 transition-colors hover:text-foreground hover:underline";
-          // The whole label for a pointer, where the parent's is cut short.
-          const title =
-            isParent && typeof step.label === "string" ? step.label : undefined;
           return (
             <li
               key={index}
               className={cn(
                 "flex items-center gap-1.5",
-                // The parent's step may shrink and truncate: below 600px it is
-                // the trail's only item, and a collection's label has no
-                // length limit, so held whole it would run into the controls
-                // on the right. The outer steps are short and keep their size.
-                isParent ? "min-w-0" : "shrink-0",
-                !isParent && narrow.hidden
+                // The way back may shrink and truncate: below 600px it is the
+                // trail's only item, and a collection's label has no length
+                // limit, so held whole it would run into the controls on the
+                // right. The outer steps are short and keep their size.
+                isBack ? "min-w-0" : "shrink-0",
+                !isBack && narrow.hidden
               )}
             >
-              {step.href !== undefined ? (
+              {back.opensMenu && isBack && sidebarOnScreen ? (
+                // The panel is on screen: Content is plain text at every
+                // bar width, the one step a narrow bar keeps.
+                <span className="inline-flex min-w-0 items-center gap-1 whitespace-nowrap">
+                  {label(false)}
+                </span>
+              ) : back.opensMenu && isBack ? (
+                <>
+                  {/* Plain text on a wide bar: Content has no page. */}
+                  <span
+                    className={cn(
+                      "inline-flex min-w-0 items-center gap-1 whitespace-nowrap",
+                      narrow.hidden
+                    )}
+                  >
+                    {label(false)}
+                  </span>
+                  {/* On a narrow bar, the way back: the menu, on Content. */}
+                  <button
+                    type="button"
+                    onClick={openMenu}
+                    className={cn(stepClass, "cursor-pointer", shownRow)}
+                    title={title}
+                  >
+                    <ChevronLeft
+                      className="h-3.5 w-3.5 shrink-0"
+                      aria-hidden="true"
+                    />
+                    <span className={cn("truncate", narrow.label)}>
+                      {step.label}
+                    </span>
+                  </button>
+                </>
+              ) : step.href !== undefined ? (
                 <Link href={step.href} className={stepClass} title={title}>
-                  {label}
+                  {label(isBack, isBack ? narrow.label : undefined)}
                 </Link>
               ) : step.onClick !== undefined ? (
                 <button
@@ -237,28 +358,25 @@ export function BarTrail({
                   className={cn(stepClass, "cursor-pointer")}
                   title={title}
                 >
-                  {label}
+                  {label(isBack, isBack ? narrow.label : undefined)}
                 </button>
               ) : (
                 <span className="inline-flex min-w-0 items-center gap-1 whitespace-nowrap">
-                  {label}
+                  {label(false)}
                 </span>
               )}
               {/* The muted token at full strength: faded, it falls below the
                   contrast the admin holds every text colour to. */}
               <span
                 aria-hidden="true"
-                className={cn(
-                  "shrink-0 text-muted-foreground",
-                  isParent && narrow.hidden
-                )}
+                className={cn("shrink-0 text-muted-foreground", narrow.hidden)}
               >
                 /
               </span>
             </li>
           );
         })}
-        <li className={cn("min-w-0", steps.length > 0 && narrow.hidden)}>
+        <li className={cn("min-w-0", back.index !== -1 && narrow.hidden)}>
           <span
             aria-current="page"
             className="block truncate font-medium text-foreground"

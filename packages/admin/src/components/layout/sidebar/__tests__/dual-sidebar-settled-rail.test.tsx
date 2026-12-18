@@ -5,9 +5,9 @@
  * reach: whether the sidebar DRAWS by that rule. A sidebar that computed the settled entries and
  * went on drawing every entry it shows while loading would leave every rule test green.
  */
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import type React from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { LocalizationConfig } from "@admin/lib/localization";
 import type { AdminCapabilities } from "@admin/types/permissions";
@@ -80,9 +80,23 @@ vi.mock("@admin/components/ui/link", () => ({
 // What the panel is handed, kept for the cases that read it.
 const panel = vi.hoisted(() => ({ contentTitleHref: undefined as unknown }));
 vi.mock("../SubSidebarPanel", () => ({
-  SubSidebarPanel: (props: { contentTitleHref?: string }) => {
+  // Marks where it is drawn and which section it opens on, and offers its
+  // way back where it is handed one (the phone's drawer).
+  SubSidebarPanel: (props: {
+    contentTitleHref?: string;
+    selectedMain: string;
+    onBack?: () => void;
+  }) => {
     panel.contentTitleHref = props.contentTitleHref;
-    return null;
+    return (
+      <div data-testid="panel" data-section={props.selectedMain}>
+        {props.onBack ? (
+          <button type="button" onClick={props.onBack}>
+            Back to the menu
+          </button>
+        ) : null}
+      </div>
+    );
   },
 }));
 // Where a click on Content lands is its own question (`useContentLanding.test`),
@@ -506,10 +520,11 @@ describe("DualSidebar's rail under the keyboard", () => {
       contentLoading: false,
     };
     // On a phone an entry with a panel is a button that opens it, and one
-    // without (the Dashboard) a link, so both kinds are drawn.
+    // without (the Dashboard) a link, so both kinds are drawn, each named by
+    // its own words.
     render(<DualSidebar isMobile />);
     const entries = Array.from(
-      document.querySelectorAll<HTMLElement>("aside nav [aria-label]")
+      document.querySelectorAll<HTMLElement>("aside nav a, aside nav button")
     );
     const logo = document.querySelector<HTMLElement>("aside > a");
     // Both kinds of entry are present, so a ring added to the link branch alone fails here.
@@ -520,7 +535,7 @@ describe("DualSidebar's rail under the keyboard", () => {
       for (const name of FOCUS_RING) {
         expect(
           control.classList.contains(name),
-          `${name} on ${control.getAttribute("aria-label") ?? "the logo"}`
+          `${name} on ${control.getAttribute("aria-label") ?? (control.textContent || "the logo")}`
         ).toBe(true);
       }
       // `outline-none` removes the outline in every mode, forced colors
@@ -569,5 +584,68 @@ describe("the rail's Content entry and where Content lands", () => {
     routedPath = "/admin/collections/posts";
     render(<DualSidebar />);
     expect(panel.contentTitleHref).toBe("/admin/content");
+  });
+});
+
+describe("DualSidebar in the phone's drawer", () => {
+  beforeEach(() => {
+    answers = {
+      workspacePending: false,
+      permissionsLoading: false,
+      contentLoading: false,
+    };
+  });
+
+  it("lists every entry by name in one column, with no panel beside it, on a page whose section has none", () => {
+    render(<DualSidebar isMobile />);
+
+    const list = screen.getByRole("navigation");
+    for (const name of ["Dashboard", "Content", "Media Library"]) {
+      // Its name in words, not an icon named for assistive technology alone.
+      expect(within(list).getByText(name)).toBeVisible();
+    }
+    expect(list.querySelectorAll("[aria-label]")).toHaveLength(0);
+    expect(screen.queryByTestId("panel")).toBeNull();
+  });
+
+  it("shows a chosen entry's panel in the list's place, with a way back to the list", () => {
+    render(<DualSidebar isMobile />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Content" }));
+    expect(screen.getByTestId("panel")).toBeVisible();
+    // One column: the list steps aside for the panel.
+    expect(screen.queryByRole("navigation")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Back to the menu" }));
+    expect(screen.queryByTestId("panel")).toBeNull();
+    expect(screen.getByRole("button", { name: "Content" })).toBeVisible();
+  });
+
+  it("opens on the panel of the page's own section", () => {
+    routedPath = "/admin/collections/posts";
+    render(<DualSidebar isMobile />);
+
+    expect(screen.getByTestId("panel")).toBeVisible();
+    expect(screen.queryByRole("navigation")).toBeNull();
+  });
+
+  it("opens on the Content panel where a trail's Content opened it, on a page of another section", () => {
+    render(<DualSidebar isMobile opensOn="content" />);
+
+    const shown = screen.getByTestId("panel");
+    // Content's own part, the one its rail entry opens.
+    expect(["collections", "singles"]).toContain(shown.dataset.section);
+    expect(screen.queryByRole("navigation")).toBeNull();
+  });
+
+  it("keeps the wide layout's rail and panel side by side, with no way back", () => {
+    routedPath = "/admin/collections/posts";
+    render(<DualSidebar />);
+
+    expect(screen.getByRole("navigation")).toBeVisible();
+    expect(screen.getByTestId("panel")).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "Back to the menu" })
+    ).toBeNull();
   });
 });

@@ -21,6 +21,7 @@
 
 import type { JSX, ReactNode } from "react";
 
+import { ChevronLeft } from "@admin/components/icons";
 import { Link } from "@admin/components/ui/link";
 import { ROUTES } from "@admin/constants/routes";
 import { cn } from "@admin/lib/utils";
@@ -130,6 +131,7 @@ export function SubSidebarPanel({
   outlineBody,
   contentAnswered,
   contentTitleHref,
+  onBack,
 }: {
   isMobile: boolean;
   selectedMain: string;
@@ -160,6 +162,11 @@ export function SubSidebarPanel({
    * Content may otherwise open that same Single and the title would go nowhere.
    */
   contentTitleHref?: string;
+  /**
+   * Back to the list of entries: the phone's drawer is one column, and shows
+   * a panel in the list's place.
+   */
+  onBack?: () => void;
 }): JSX.Element {
   const suppressed = useSuppressedChrome();
   const hasSubSidebar = isSubSidebarOpen(
@@ -197,6 +204,16 @@ export function SubSidebarPanel({
         it reads as the panel opening in place rather than appearing.
       */}
       <div className="h-(--admin-bar-height) shrink-0 px-6 flex items-center border-b border-border">
+        {hasSubSidebar && onBack !== undefined ? (
+          <button
+            type="button"
+            onClick={onBack}
+            aria-label="Back to the menu"
+            className="-ml-2 mr-2 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover-unified cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring"
+          >
+            <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+          </button>
+        ) : null}
         {hasSubSidebar ? (
           <PanelTitle
             selectedMain={selectedMain}

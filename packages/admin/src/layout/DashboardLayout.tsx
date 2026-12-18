@@ -8,7 +8,7 @@ import {
   SheetDescription,
 } from "@nextlyhq/ui";
 import type React from "react";
-import { useState, useEffect, useLayoutEffect } from "react";
+import { useCallback, useState, useEffect, useLayoutEffect } from "react";
 
 import { EnvironmentMark } from "@admin/components/features/environments/EnvironmentMark";
 import { Menu } from "@admin/components/icons";
@@ -228,6 +228,13 @@ function DashboardChrome({
   sessionConfirmed = true,
 }: DashboardLayoutProps) {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  // Which panel the drawer opens on: the page's own section's, or Content's
+  // where a trail's "< Content" opened it.
+  const [menuOpensOn, setMenuOpensOn] = useState<"content" | undefined>();
+  const openMenu = useCallback((on?: "content") => {
+    setMenuOpensOn(on);
+    setIsMobileMenuOpen(true);
+  }, []);
   const hidden = useSuppressedChrome();
   /*
    * The rail and the panel live in one component, so "hide the rail" is asked of
@@ -282,7 +289,7 @@ function DashboardChrome({
                     variant="ghost"
                     size="icon"
                     className="-ml-2 h-9 w-9 text-foreground"
-                    onClick={() => setIsMobileMenuOpen(true)}
+                    onClick={() => openMenu()}
                   >
                     <Menu className="h-5 w-5" />
                     <span className="sr-only">Open the navigation menu</span>
@@ -319,7 +326,7 @@ function DashboardChrome({
                 onOpenChange={setIsMobileMenuOpen}
               >
                 {sessionConfirmed ? (
-                  <DualSidebar isMobile />
+                  <DualSidebar isMobile opensOn={menuOpensOn} />
                 ) : (
                   <DualSidebarOutline isMobile />
                 )}
@@ -331,9 +338,7 @@ function DashboardChrome({
                 style={{ paddingInlineEnd: reservedInlineEnd }}
               >
                 {!hidden.has("header") && (
-                  <DashboardHeader
-                    onOpenMenu={() => setIsMobileMenuOpen(true)}
-                  />
+                  <DashboardHeader onOpenMenu={openMenu} />
                 )}
                 {/* The line under the bar and the slow-start message, while
                   the screen waits; laid over the column, so they move
