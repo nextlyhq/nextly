@@ -30,7 +30,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, sep } from "node:path";
+import { dirname, join, relative, sep } from "node:path";
 
 import { parseSource } from "@nextlyhq/module-specifiers/parse-source";
 import { Visitor } from "oxc-parser";
@@ -260,7 +260,10 @@ describe("the transactions the entry write services open", () => {
       const code = entryWriteCode([service], area);
 
       // Reached only through `outside.ts`, which is not read past, so it is not the writes' code.
-      expect(code.files.map(file => file.slice(root.length + 1))).toEqual([
+      // Each file under the fixture's root, with `/` on every platform.
+      const under = (file: string): string =>
+        relative(root, file).split(sep).join("/");
+      expect(code.files.map(under).sort()).toEqual([
         "collections/mutation/lazy.ts",
         "collections/mutation/shared.ts",
         "collections/mutation/write.ts",
