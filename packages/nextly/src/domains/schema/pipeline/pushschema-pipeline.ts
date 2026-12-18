@@ -941,10 +941,14 @@ export class PushSchemaPipeline {
     // And on what plugins' scopes hold back from switched-off types: a type
     // switched on again, or its plugin removed, leaves `desired` as it was
     // while its kept column is no longer kept (`kept-scope-fields.ts`).
+    // And on the plugins the configuration lists: a plugin put back in a version that declares no
+    // schema leaves both of the above as they were, while what it added is no longer kept for it
+    // (`kept-elements.ts`).
     const cacheKey = {
       desired: args.desired,
       extensions: extensions?.fingerprint ?? null,
       withheld: currentWithheldScopeFields(),
+      configuredPlugins: [...configuredPlugins].sort(),
     };
     const cachedSnapshot = getCachedSnapshot();
     if (cachedSnapshot !== undefined && dequal(cacheKey, cachedSnapshot)) {

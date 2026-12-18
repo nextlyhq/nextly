@@ -33,6 +33,10 @@ import { _resetEnvCache } from "../../../shared/lib/env";
 import { SchemaOwnersRepository } from "../ownership/schema-owners-repository";
 import { applyDesiredSchema } from "../pipeline/index";
 
+import {
+  configuredPluginNames,
+  setActiveConfiguredPlugins,
+} from "./active-schema";
 import { col } from "./dsl";
 
 const POSTS = "dc_ke_posts";
@@ -186,6 +190,11 @@ async function restartAndPush(
     plugins,
     collections: [posts(true), notes(true)],
   });
+  return pushAgain(postsRequired, notesRequired);
+}
+
+/** The app's collections pushed again in the running process, as a reload pushes them. */
+function pushAgain(postsRequired: boolean, notesRequired: boolean) {
   return applyDesiredSchema(
     {
       collections: {
@@ -400,6 +409,28 @@ describeEachDialect("a plugin still configured", dialect => {
       }
     }
   );
+
+  it("has the column and index it added removed when it comes back declaring no schema, though nothing else changed since the last push", async () => {
+    const adapter = await firstBoot(dialect);
+    // Taken out: what it added is kept, and the push's result is remembered for the next one.
+    const out = await restartAndPush(adapter, [removed], true, true);
+    expect(out.success, JSON.stringify(out)).toBe(true);
+    expect(await columnsOf(adapter, dialect, POSTS)).toContain("mark");
+    // Back in the configuration, as a reload publishes it, in a version that declares no schema:
+    // the compiled schema and the collections are as the last push had them.
+    setActiveConfiguredPlugins(
+      configuredPluginNames([removed, stayingWithoutSchema])
+    );
+    vi.stubEnv("NEXTLY_ACCEPT_DATA_LOSS", `${POSTS}.mark`);
+    try {
+      const pushed = await pushAgain(true, true);
+      expect(pushed.success, JSON.stringify(pushed)).toBe(true);
+      expect(await columnsOf(adapter, dialect, POSTS)).not.toContain("mark");
+      expect(await columnsOf(adapter, dialect, POSTS)).toContain("stamp");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 
   it("has the index it stops declaring removed, and nothing else", async () => {
     const adapter = await firstBoot(dialect);
