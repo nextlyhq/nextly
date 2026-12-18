@@ -113,15 +113,17 @@ beforeEach(() => {
 describe("RootLayout and what the user may do with content", () => {
   it("asks the server's answer again when the schema changes elsewhere", async () => {
     const client = renderAt({ routeType: "public" });
-    const invalidate = vi.spyOn(client, "invalidateQueries");
+    const refetch = vi.spyOn(client, "refetchQueries");
 
     window.dispatchEvent(new Event("nextly:schema-updated"));
 
-    // Once any request under way has been cancelled.
+    // The answer on screen, asked afresh in place of any request under way;
+    // schema-change-invalidation.test.tsx covers that the screen stays open.
     await waitFor(() =>
-      expect(invalidate).toHaveBeenCalledWith({
-        queryKey: CURRENT_USER_CAPABILITIES_KEY,
-      })
+      expect(refetch).toHaveBeenCalledWith(
+        { queryKey: CURRENT_USER_CAPABILITIES_KEY, type: "active" },
+        { cancelRefetch: true }
+      )
     );
   });
 
