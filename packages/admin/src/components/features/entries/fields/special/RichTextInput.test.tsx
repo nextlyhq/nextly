@@ -618,6 +618,32 @@ describe("RichTextInput — while another field is edited", () => {
     expect(selectionIsIn(editable)).toBe(false);
     expect(when).toHaveFocus();
   });
+
+  it("makes no update of its own after a paste, once another field is filled", async () => {
+    render(<BesideAnotherField />);
+    const editor = editorOn(await screen.findByLabelText("body"));
+    fireEvent.change(screen.getByLabelText("when"), {
+      target: { value: "2026-01-01" },
+    });
+
+    const updates: string[][] = [];
+    const stop = editor.registerUpdateListener(({ tags }) => {
+      updates.push([...tags]);
+    });
+    const article = Array.from(
+      { length: 40 },
+      (_, i) => `Paragraph ${i}, see https://example.com/${i} for more.`
+    ).join("\n");
+    pasteOverAll(editor, "Body copy", article);
+    // Long enough for the form to take the paste in and draw the field again.
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 100));
+    });
+    stop();
+    // The paste is the last thing the editor did. An update the redraw asked
+    // for would follow it, be reported as an edit, and redraw the form again.
+    expect(updates.at(-1)).toContain("paste");
+  });
 });
 
 describe("RichTextInput — read-only", () => {
