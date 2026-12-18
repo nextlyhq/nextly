@@ -392,6 +392,19 @@ export function productionDatabaseOnSite(
 }
 
 /**
+ * `command` was given `--yes` with no saved site to run on: `--yes` answers only the question a
+ * live site's run asks before it is sent, and a run on this machine asks none, so the flag would
+ * be taken and change nothing. Nothing was run.
+ */
+export function yesWithoutSite(command: readonly string[]): CliError {
+  return new CliError("INPUT_REFUSED", {
+    what: `\`${commandLine(command)}\` was given --yes with no site to run on, and --yes answers only a live site's question. Nothing was run.`,
+    why: "--yes answers the question a change on a live site asks before it is sent, named with --site or NEXTLY_SITE. A run on this machine asks no such question, so the flag would change nothing.",
+    next: `Run it on this machine without --yes, or on a saved site with --site <name> --yes.`,
+  });
+}
+
+/**
  * `command` was asked to work on `database`, which is not on this machine, outside a deploy
  * pipeline and with no `--site`: a command from the operation list reaches a live site only
  * through its command door. `onSiteDoor` says whether `--site` would reach it.
