@@ -68,9 +68,19 @@ export function resolveStoreSetting(setting: unknown): ResolvedStoreSetting {
  */
 const LONGEST_STORE_TIMEOUT_MS = 60_000;
 
+/** Whether `value` is a store time: a whole number of milliseconds from 1 through a minute. */
+export function isStoreTimeout(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isSafeInteger(value) &&
+    value > 0 &&
+    value <= LONGEST_STORE_TIMEOUT_MS
+  );
+}
+
 /**
- * `rateLimit.storeTimeoutMs`, checked: a whole number of milliseconds from 1
- * through a minute, or absent for the default.
+ * `rateLimit.storeTimeoutMs`, checked ({@link isStoreTimeout}), or absent for
+ * the default.
  *
  * @throws {NextlyError} `VALIDATION_ERROR` naming the setting otherwise
  */
@@ -78,13 +88,7 @@ export function resolveStoreTimeoutSetting(
   value: number | undefined
 ): number | undefined {
   if (value === undefined) return undefined;
-  if (
-    Number.isSafeInteger(value) &&
-    value > 0 &&
-    value <= LONGEST_STORE_TIMEOUT_MS
-  ) {
-    return value;
-  }
+  if (isStoreTimeout(value)) return value;
   throw NextlyError.validation({
     errors: [
       {

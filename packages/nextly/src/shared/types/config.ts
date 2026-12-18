@@ -323,9 +323,10 @@ export interface RateLimitingConfig {
 
   /**
    * How long one call to the limit store may take, in milliseconds, before
-   * it is answered as unavailable: sign-in is then refused and the API let
-   * through uncounted. Sized for a store in another region by default; at
-   * most a minute.
+   * it is answered as unavailable, and each limit decides as it does while
+   * its store is away: core's sign-in is refused, the API let through
+   * uncounted. Sized for a database in another region by default; at most a
+   * minute.
    *
    * @default 5000
    */

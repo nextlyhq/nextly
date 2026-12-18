@@ -215,6 +215,22 @@ describe("rateLimit.storeTimeoutMs", () => {
     expect(await outcomes).toEqual(["timeout", "timeout", "answered"]);
   });
 
+  it("keeps the default for a time no timer keeps, from a config defineConfig never checked", async () => {
+    vi.useFakeTimers();
+    // A timer given NaN, or more than 2^31 - 1 ms, fires at once: held to
+    // such a time, every call would be refused.
+    const attempts = [Number.NaN, 2 ** 31, 0].map(timeoutMs =>
+      signInOn(slowStore(300), timeoutMs)
+    );
+    await vi.advanceTimersByTimeAsync(300);
+
+    for (const attempt of attempts) {
+      expect(await attempt).toEqual({
+        record: expect.objectContaining({ allowed: true }),
+      });
+    }
+  });
+
   it("reaches the sanitized config, and refuses what is not a whole number of milliseconds up to a minute", () => {
     expect(
       sanitizeConfig({ rateLimit: { enabled: true, storeTimeoutMs: 8000 } })

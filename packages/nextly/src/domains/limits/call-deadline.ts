@@ -18,6 +18,7 @@ import {
   limitStoreUnavailableReason,
   type LimitStore,
 } from "./limit-store";
+import { isStoreTimeout } from "./limit-store-setting";
 
 /**
  * How long a limit store call may take, by default, before it is answered as
@@ -81,7 +82,7 @@ export function withCallDeadline(
   timeoutMs: number = LIMIT_STORE_CALL_TIMEOUT_MS,
   maxInFlight: number = LIMIT_STORE_MAX_IN_FLIGHT
 ): LimitStore {
-  const answer = deadlineAnswer(timeoutMs, maxInFlight);
+  const answer = deadlineAnswer(usableTimeout(timeoutMs), maxInFlight);
 
   return {
     get shared() {
@@ -122,7 +123,7 @@ export function withRateLimitStoreDeadline(
   timeoutMs: number = LIMIT_STORE_CALL_TIMEOUT_MS,
   maxInFlight: number = LIMIT_STORE_MAX_IN_FLIGHT
 ): RateLimitStore {
-  const answer = deadlineAnswer(timeoutMs, maxInFlight);
+  const answer = deadlineAnswer(usableTimeout(timeoutMs), maxInFlight);
   // Bound, so it is called on its own store as the store wrote it.
   const consume = store.consume?.bind(store);
   return {
@@ -135,6 +136,16 @@ export function withRateLimitStoreDeadline(
             answer(() => consume(key, limit, windowMs)),
         }),
   };
+}
+
+/**
+ * `timeoutMs` when it is a store time a timer keeps, the default otherwise.
+ * `defineConfig` refuses any other `rateLimit.storeTimeoutMs`, but a config
+ * built without it is not checked, and a timer given `NaN`, or more than
+ * 2^31 - 1 milliseconds, fires at once and would refuse every call.
+ */
+function usableTimeout(timeoutMs: number): number {
+  return isStoreTimeout(timeoutMs) ? timeoutMs : LIMIT_STORE_CALL_TIMEOUT_MS;
 }
 
 /**

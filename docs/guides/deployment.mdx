@@ -192,7 +192,7 @@ A transaction-mode pooler hands each transaction whichever server connection is 
 
 #### Keep functions in the database's region
 
-Run your functions in the region your database is in (on Vercel, the project's **Functions Region** setting, or `regions` in `vercel.json`). Every query is a round trip, and a request makes many: a function in the US reading a database in Europe waits about 90 ms or more for each one. Pages slow down, and so does each counted sign-in, which is a short transaction of several statements. Sign-in is refused while the [limit store](/docs/configuration/limit-store#when-a-store-does-not-answer) does not answer within `rateLimit.storeTimeoutMs` (5 seconds by default, enough for a database in another region).
+Run your functions in the region your database is in (on Vercel, the project's **Functions Region** setting, or `regions` in `vercel.json`). Every query is a round trip, and a request makes many: a function in the US reading a database in Europe waits about 90 ms or more for each one. Pages slow down, and so does each counted sign-in, which is a short transaction of several statements. Sign-in is refused while the [limit store](/docs/configuration/limit-store#when-a-store-does-not-answer) does not answer within `rateLimit.storeTimeoutMs`: 5 seconds by default, enough for a database in another region with round trips up to about 150 ms.
 
 ### 6. Client addresses
 
