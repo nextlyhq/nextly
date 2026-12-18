@@ -10,8 +10,9 @@
  * migrate`, whose engine is `migrateCore`, and a development boot, which
  * hands `migrateCore` its own deps.
  *
- * Each must add the column, keep the earlier key with every value it had and
- * the mark off, plan nothing that drops or rewrites `api_keys`, and a second
+ * Each must add the column, keep the earlier key with every value it had
+ * (its row read whole before the upgrade, compared column by column after)
+ * and the mark off, plan nothing that drops or rewrites `api_keys`, and a second
  * run must plan nothing at all.
  */
 import { mkdtempSync, rmSync } from "node:fs";
@@ -122,6 +123,28 @@ describe.each(LOCK_DIALECTS)(
       return row;
     }
 
+    /**
+     * The earlier key after the upgrade: every column it held before, its
+     * hash, prefix, access, maker, state and times among them, holding the
+     * same value, and the new mark off.
+     */
+    async function expectKeptAndUnmarked(
+      before: Record<string, unknown>
+    ): Promise<void> {
+      // The control: the row was read, with the values inserted.
+      expect(before).toMatchObject({
+        name: "Earlier key",
+        key_hash: "a".repeat(64),
+        key_prefix: "nx_live_earlier0",
+        token_type: "full-access",
+        user_id: "maker-earlier",
+      });
+      expect(Object.keys(before)).not.toContain(COLUMN);
+      const { [COLUMN]: mark, ...kept } = await earlierKey();
+      expect(kept).toEqual(before);
+      expect(Boolean(mark)).toBe(false);
+    }
+
     beforeEach(async () => {
       world = await lockWorld(dialect, { fresh: true });
       adapter = await world.connect();
@@ -167,28 +190,22 @@ describe.each(LOCK_DIALECTS)(
     }, 60_000);
 
     it("gains it through nextly migrate, keeping the earlier key as it was and unmarked", async () => {
+      const before = await earlierKey();
       const result = await migrate();
 
       expect(result.coreChanged).toBe(true);
       expect(await liveColumns(adapter)).toContain(COLUMN);
-      const key = await earlierKey();
-      expect(key).toMatchObject({
-        name: "Earlier key",
-        token_type: "full-access",
-        user_id: "maker-earlier",
-      });
-      expect(Boolean(key?.[COLUMN])).toBe(false);
+      await expectKeptAndUnmarked(before);
       expect(await plannedStatements(adapter)).toEqual([]);
       expect((await migrate()).coreChanged).toBe(false);
     }, 120_000);
 
     it("gains it through a development boot, and a second boot plans nothing", async () => {
+      const before = await earlierKey();
       await devBoot();
 
       expect(await liveColumns(adapter)).toContain(COLUMN);
-      const key = await earlierKey();
-      expect(key?.name).toBe("Earlier key");
-      expect(Boolean(key?.[COLUMN])).toBe(false);
+      await expectKeptAndUnmarked(before);
       expect(await plannedStatements(adapter)).toEqual([]);
       expect((await devBoot()).coreChanged).toBe(false);
     }, 120_000);

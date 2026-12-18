@@ -43,7 +43,17 @@
 import { createHash, randomBytes, randomUUID } from "crypto";
 
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
-import { and, desc, eq, inArray, isNull, lt, or, type SQL } from "drizzle-orm";
+import {
+  and,
+  desc,
+  eq,
+  inArray,
+  isNull,
+  lt,
+  or,
+  sql,
+  type SQL,
+} from "drizzle-orm";
 
 import {
   keyCallerHoldsSuperAdmin,
@@ -117,6 +127,12 @@ import {
 import { wholeSecondExpiry } from "./token-account-binding";
 
 /** The three token types that determine how permissions are resolved at request time. */
+/** The API keys table, as the running dialect's tables define it. */
+type ApiKeysTable =
+  | typeof apiKeysPg
+  | typeof apiKeysMysql
+  | typeof apiKeysSqlite;
+
 export type ApiKeyTokenType = "read-only" | "full-access" | "role-based";
 
 /** Token duration options for key expiry. "unlimited" means the key never expires. */
@@ -706,10 +722,7 @@ export async function resolveKeyCaller(
 }
 
 export class ApiKeyService extends BaseService {
-  private apiKeysTable:
-    | typeof apiKeysPg
-    | typeof apiKeysMysql
-    | typeof apiKeysSqlite;
+  private apiKeysTable: ApiKeysTable;
   private rolesTable: typeof rolesPg | typeof rolesMysql | typeof rolesSqlite;
   private userRolesTable:
     | typeof userRolesPg
@@ -945,14 +958,16 @@ export class ApiKeyService extends BaseService {
     userId: string,
     opts?: { allUsers?: boolean }
   ): Promise<ApiKeyMeta[]> {
-    let query = this.selectMeta();
-
-    if (!opts?.allUsers) {
-      query = query.where(eq(this.apiKeysTable.userId, userId));
-    }
-
-    const rows = await query.orderBy(desc(this.apiKeysTable.createdAt));
-    return (rows as ApiKeyRow[]).map(row => this.toMeta(row));
+    const rows = await this.readWithAgentMark(async mark => {
+      let query = this.selectMeta(mark);
+      if (!opts?.allUsers) {
+        query = query.where(eq(this.apiKeysTable.userId, userId));
+      }
+      return (await query.orderBy(
+        desc(this.apiKeysTable.createdAt)
+      )) as ApiKeyRow[];
+    });
+    return rows.map(row => this.toMeta(row));
   }
 
   /** Lock the account of who is making a key change (see {@link lockSecurityActor}). */
@@ -993,12 +1008,15 @@ export class ApiKeyService extends BaseService {
     userId: string,
     opts?: { allUsers?: boolean }
   ): Promise<ApiKeyMeta | null> {
-    const rows = await this.selectMeta()
-      .where(this.keyOwnedBy(id, userId, opts))
-      .limit(1);
+    const rows = await this.readWithAgentMark(
+      async mark =>
+        (await this.selectMeta(mark)
+          .where(this.keyOwnedBy(id, userId, opts))
+          .limit(1)) as ApiKeyRow[]
+    );
 
-    if ((rows as ApiKeyRow[]).length === 0) return null;
-    return this.toMeta((rows as ApiKeyRow[])[0]);
+    if (rows.length === 0) return null;
+    return this.toMeta(rows[0]);
   }
 
   /**
@@ -1709,20 +1727,32 @@ export class ApiKeyService extends BaseService {
       // that was never issued.
       isActive: this.apiKeysTable.isActive,
     };
+    return this.readWithAgentMark(
+      async mark =>
+        (await this.db
+          .select({ ...columns, forAgent: mark })
+          .from(this.apiKeysTable)
+          .where(where)
+          .limit(1)) as KeyStandingRow[]
+    );
+  }
+
+  /**
+   * The rows `read` returns, read with each key's agent mark: the stored
+   * mark, or, on a database `nextly migrate` has not yet given the column,
+   * a constant 0, since such a database holds no marked key. There every
+   * key keeps authenticating, listing and being checked as an ordinary key,
+   * rather than every read failing on the missing column. The one fallback
+   * every read of a key's mark goes through; any other failure throws.
+   */
+  private async readWithAgentMark<R>(
+    read: (mark: SQL | ApiKeysTable["forAgent"]) => Promise<R[]>
+  ): Promise<R[]> {
     try {
-      return (await this.db
-        .select({ ...columns, forAgent: this.apiKeysTable.forAgent })
-        .from(this.apiKeysTable)
-        .where(where)
-        .limit(1)) as KeyStandingRow[];
+      return await read(this.apiKeysTable.forAgent);
     } catch (error) {
       if (!isMissingColumnError(error)) throw error;
-      const rows = (await this.db
-        .select(columns)
-        .from(this.apiKeysTable)
-        .where(where)
-        .limit(1)) as Omit<KeyStandingRow, "forAgent">[];
-      return rows.map(row => ({ ...row, forAgent: false }));
+      return read(sql`0`);
     }
   }
 
@@ -1785,9 +1815,10 @@ export class ApiKeyService extends BaseService {
   /**
    * The columns every key's metadata is read with, and the joins that name its
    * role and its owner. One selection for the list and for a single key, so
-   * the two can never describe the same key differently.
+   * the two can never describe the same key differently. `mark` is the
+   * agent mark as {@link readWithAgentMark} hands it.
    */
-  private selectMeta() {
+  private selectMeta(mark: SQL | ApiKeysTable["forAgent"]) {
     return this.db
       .select({
         id: this.apiKeysTable.id,
@@ -1804,7 +1835,7 @@ export class ApiKeyService extends BaseService {
         expiresAt: this.apiKeysTable.expiresAt,
         lastUsedAt: this.apiKeysTable.lastUsedAt,
         isActive: this.apiKeysTable.isActive,
-        forAgent: this.apiKeysTable.forAgent,
+        forAgent: mark,
         createdAt: this.apiKeysTable.createdAt,
         updatedAt: this.apiKeysTable.updatedAt,
       })

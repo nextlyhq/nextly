@@ -515,19 +515,37 @@ for (const dialect of getConfiguredTestDialects()) {
           row.entryId === renameNotes.id &&
           row.action === "run"
       );
-      const credentialOf = (row: { metadata: unknown }) =>
+      // Each row as its outcome, attribution and credential kind: the
+      // refusal at Drafts and the run at Full carry the same attribution,
+      // and only the outcome tells them apart.
+      const factsOf = (row: { metadata: unknown }) =>
         (typeof row.metadata === "string"
-          ? (JSON.parse(row.metadata) as { credential?: string })
-          : (row.metadata as { credential?: string } | null)
-        )?.credential;
-      const byAgent = runs.filter(row => row.credentialId === marked.doc.id);
+          ? (JSON.parse(row.metadata) as {
+              credential?: string;
+              outcome?: string;
+            })
+          : (row.metadata as {
+              credential?: string;
+              outcome?: string;
+            } | null)) ?? {};
+      const described = (list: typeof runs) =>
+        list
+          .map(row => [
+            factsOf(row).outcome,
+            row.agentName,
+            row.door,
+            factsOf(row).credential,
+          ])
+          .sort((x, y) => JSON.stringify(x).localeCompare(JSON.stringify(y)));
       expect(
-        byAgent.map(row => [row.agentName, row.door, credentialOf(row)])
-      ).toContainEqual(["an agent", "command", "agent-key"]);
-      const byKey = runs.filter(row => row.credentialId === plain.doc.id);
+        described(runs.filter(row => row.credentialId === marked.doc.id))
+      ).toEqual([
+        ["done", "an agent", "command", "agent-key"],
+        ["refused", "an agent", "command", "agent-key"],
+      ]);
       expect(
-        byKey.map(row => [row.agentName, row.door, credentialOf(row)])
-      ).toEqual([[null, "command", "api-key"]]);
+        described(runs.filter(row => row.credentialId === plain.doc.id))
+      ).toEqual([["done", null, "command", "api-key"]]);
     });
 
     it("refuses an act kept for a person to a marked key at the door, at Full, as to an unmarked key, and runs it for the person's own sign-in", async () => {
@@ -616,10 +634,11 @@ for (const dialect of getConfiguredTestDialects()) {
 
     // Last: it takes the mark's column away, as a database `nextly migrate`
     // has not yet reached holds the table.
-    it("keeps every key authenticating, as an ordinary key, on a database migrate has not given the mark", async () => {
+    it("keeps every key authenticating, checked and listed, as an ordinary key, on a database migrate has not given the mark", async () => {
       const marked = await makeKey("before-migrate agent key", {
         forAgent: true,
       });
+      const plain = await makeKey("before-migrate app key");
       await t.adapter.executeQuery(
         dialect === "mysql"
           ? "ALTER TABLE api_keys DROP COLUMN for_agent"
@@ -633,6 +652,13 @@ for (const dialect of getConfiguredTestDialects()) {
         agentName: null,
         door: null,
       });
+      // The Direct API's check reads the key's metadata too: an ordinary
+      // key is still valid there.
+      const checked = await t.nextly.access.checkApiKey({ rawKey: plain.key });
+      expect(checked).toMatchObject({ valid: true, apiKeyId: plain.doc.id });
+      // And the keys list still answers, each key unmarked.
+      expect((await listed(plain.doc.id)).forAgent).toBe(false);
+      expect((await listed(marked.doc.id)).forAgent).toBe(false);
     });
   });
 }
