@@ -97,14 +97,21 @@ function gapSizeWords(size: string): string {
 }
 
 /**
- * The number "Custom…" starts from on a Margin row writing the block's top:
- * the gap's size, where the gap is the block's top margin, so a margin of
- * the block's own starts from the space it has now.
+ * The number "Custom…" starts from on a Margin row: on a row writing the
+ * block's top where the gap is the block's top margin, the gap's size, as the
+ * block sits apart by it; else `inForce`, the value in force the row reads.
+ *
+ * The gap first: the cascade the panel reads gives a heading's top margin a
+ * value in force of its own ("None · H3 defaults"), which the gap outranks on
+ * the page, so a top margin started from it would start from a space the
+ * block does not have.
  */
-export function gapStartingNumber(
-  gap: MarginGap | undefined
+export function marginStartingNumber(
+  gap: MarginGap | undefined,
+  writesTop: boolean,
+  inForce: string | undefined
 ): string | undefined {
-  if (gap?.kind !== "gap") return undefined;
+  if (!writesTop || gap?.kind !== "gap") return inForce;
   // Said without the space the panel's words put before a unit, as typed.
   return gapSizeWords(gap.size).replace(" ", "");
 }

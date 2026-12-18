@@ -21,7 +21,11 @@ import {
   type BlockDocument,
   type BlockNode,
 } from "@nextlyhq/blocks-engine";
-import { NODE_ID_ATTRIBUTE } from "@nextlyhq/blocks-react";
+import {
+  createBlockResolver,
+  NODE_ID_ATTRIBUTE,
+  pageStyleTrace,
+} from "@nextlyhq/blocks-react";
 import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
 import {
   act,
@@ -43,6 +47,8 @@ import {
 
 import { useEditorState, type EditorState } from "../../store/editor-state";
 import { InspectorPanel } from "../inspector-panel";
+
+import { marginStartingNumber } from "./margin-gap";
 
 beforeAll(() => {
   const element = window.Element.prototype as unknown as Record<
@@ -152,13 +158,37 @@ function drawCanvas(boxDisplay: string): void {
 let editorRef: EditorState | null = null;
 const editor = (): EditorState => editorRef!;
 
+const BLOCKS = createBlockResolver(coreBlocks as never);
+
+/**
+ * The panel over the cascade the canvas compiles for the page, as the editor
+ * mounts it: the cascade gives a heading's top margin a value in force of its
+ * own (the type's reset), which the gap, not that value, decides on screen.
+ */
 function Host(): React.JSX.Element {
   const state = useEditorState({ initialDocument: PAGE });
   editorRef = state;
+  const cascade = React.useMemo(
+    () =>
+      pageStyleTrace({
+        document: state.document,
+        styleContext: {
+          breakpoints: {
+            viewport: [{ id: BASE_BREAKPOINT, label: "Desktop" }],
+            container: [],
+          },
+          namedClasses: [],
+        },
+        site: undefined,
+        blocks: BLOCKS,
+      }),
+    [state.document]
+  );
   return (
     <InspectorPanel
       editor={state}
       breakpoint={BASE_BREAKPOINT}
+      cascade={cascade}
       styleState={{ state: "base", onChange: () => {} }}
     />
   );
@@ -227,5 +257,29 @@ describe("a block's Margin, in a container spacing its blocks in flow", () => {
     drawCanvas("flex");
     mount("c");
     expect(marginLine()).toBeNull();
+  });
+});
+
+describe("the number a top margin starts from", () => {
+  const gap = { kind: "gap", size: "20px", container: "Tile" } as const;
+
+  it("is the gap where it is the block's top margin, over a value the cascade says is in force", () => {
+    // Measured on a production build: a heading's top row read "None · H3
+    // defaults" while the gap spaced it 20px, and "Custom…" started from 0.
+    expect(marginStartingNumber(gap, true, "0")).toBe("20px");
+  });
+
+  it("is the value in force on a row not writing the top, or where the gap does not reach", () => {
+    expect(marginStartingNumber(gap, false, "0")).toBe("0");
+    expect(marginStartingNumber({ ...gap, kind: "own" }, true, "4px")).toBe(
+      "4px"
+    );
+    expect(marginStartingNumber(undefined, true, undefined)).toBeUndefined();
+  });
+
+  it("rounds a fluid gap to a tenth", () => {
+    expect(
+      marginStartingNumber({ ...gap, size: "23.9937px" }, true, undefined)
+    ).toBe("24px");
   });
 });

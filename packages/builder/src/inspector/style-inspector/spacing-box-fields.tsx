@@ -47,8 +47,8 @@ import { withSectionFold } from "../panel-folds";
 import { usePanelFolds } from "../panel-folds-context";
 
 import {
-  gapStartingNumber,
   MarginGapLine,
+  marginStartingNumber,
   useMarginGap,
   type MarginGap,
 } from "./margin-gap";
@@ -817,14 +817,13 @@ function GroupRow({
       )}
       control={control}
       custom={custom}
-      // Where nothing else is in force on a row writing the block's top, the
-      // container's gap is: "Custom…" starts from it.
-      inForce={
-        inForceHint(shown, named, width) ??
-        (row.controls.some(each => sideOfControl(each) === "blockStart")
-          ? gapStartingNumber(gap)
-          : undefined)
-      }
+      // On a row writing the block's top, the container's gap where it is the
+      // block's top margin: "Custom…" starts from the space the block has.
+      inForce={marginStartingNumber(
+        gap,
+        row.controls.some(each => sideOfControl(each) === "blockStart"),
+        inForceHint(shown, named, width)
+      )}
       tokens={tokens}
       readOnly={group.readOnly}
       resetWords={SPACING_ROW_WORDS.backToDefault}
