@@ -284,8 +284,10 @@ function HostedSaveAndPublish({
               label={save.label}
               offer={offer}
               // In front of the author as the page opens: the Save button
-              // alone was too quiet a place for work from a last visit.
+              // alone was too quiet a place for work from a last visit. So
+              // too when drawn again after a Save that stored nothing.
               openOnArrival
+              reoffered={hosted.keepReoffered}
               save={{
                 run: () => {
                   void hosted.run("save");

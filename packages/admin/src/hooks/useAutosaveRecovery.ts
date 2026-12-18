@@ -351,7 +351,7 @@ export interface AutosaveRecoveryOffer {
 }
 
 /** What came of a checked restore; see `restoreChecked`. */
-export type RestoreOutcome = "restored" | "changed" | "unchecked";
+export type RestoreOutcome = "restored" | "changed" | "gone" | "unchecked";
 
 export interface UseAutosaveRecoveryResult {
   /** The offer to present, or `null` when there is nothing worth offering. */
@@ -407,8 +407,10 @@ export interface UseAutosaveRecoveryResult {
    * `restore`, answering what came of it, for a caller that acts once the
    * restore is settled (a Save that keeps the offered changes): `restored`
    * when the point was written (by `apply` where given), `changed` when it was
-   * not because the point is no longer what was offered (written since, or
-   * gone; the offer is drawn again from the answer, as `restore` does), and
+   * not because the point is no longer what was offered (written since; the
+   * offer is drawn again from the answer, as `restore` does, and still
+   * stands), `gone` when the answer offers nothing any more (saved, emptied
+   * or deleted since), and
    * `unchecked` when it could not be asked about again or the editor moved to
    * another language meanwhile (nothing written, the offer kept). `restore` is this with the answer
    * ignored, so the two cannot come to differ.
@@ -491,6 +493,7 @@ function useRestoreOffer({
   locale,
   defaultLocale,
   onRestored,
+  offers,
 }: {
   offer: AutosaveRecoveryOffer | null;
   /** The stored point the offer was drawn from. */
@@ -503,6 +506,8 @@ function useRestoreOffer({
   locale: string | null;
   defaultLocale: string | null;
   onRestored?: (startedFrom: string | undefined) => void;
+  /** Whether a point read again makes an offer: see `offerOf`. */
+  offers: (point: AutosaveDetail | null) => boolean;
 }): Pick<UseAutosaveRecoveryResult, "restore" | "restoreChecked" | "take"> {
   const queryClient = useQueryClient();
   // The language the editor shows when the re-read below answers, which may
@@ -540,7 +545,7 @@ function useRestoreOffer({
   const restoreChecked = useCallback(
     async (apply?: () => void): Promise<RestoreOutcome> => {
       // Nothing on offer: the offer no longer stands, so nothing is written.
-      if (!offer || !point) return "changed";
+      if (!offer || !point) return "gone";
       const answer = await askedAgain(offer, point, scope);
       // Switched language meanwhile: the point is another language's work
       // now, and written it would fill this language's fields with it. The
@@ -554,9 +559,12 @@ function useRestoreOffer({
         return "restored";
       }
       redraw(answer.fresh);
-      return answer.unchecked === true ? "unchecked" : "changed";
+      if (answer.unchecked === true) return "unchecked";
+      // Drawn again, the offer still stands (newer work, or the same work
+      // from an older version), or there is nothing left to offer.
+      return offers(answer.fresh) ? "changed" : "gone";
     },
-    [offer, point, scope, take, redraw, defaultLocale]
+    [offer, point, scope, take, redraw, defaultLocale, offers]
   );
   // The same restore with its answer ignored, for a control that only asks.
   const restore = useCallback(
@@ -651,12 +659,73 @@ export function useStartRecoveryPointRead(scope: VersionScope | null): void {
   );
   // In render, as `usePrefetchQuery` starts its read; an answer kept, or a
   // read on its way, is left alone, as the offer keeps its answer for good.
-  if (queryClient.getQueryState(queryKey) !== undefined) return;
+  // Not one an editor that closed marked old (see `useForgetAnswerOnClose`):
+  // the next editor asks again, so it is read again here too.
+  const state = queryClient.getQueryState(queryKey);
+  if (state !== undefined && !state.isInvalidated) return;
   void queryClient.prefetchQuery({
     queryKey,
     queryFn: () => versionApi.getAutosave(scope),
     staleTime: Infinity,
   });
+}
+
+/**
+ * Marks the editor's answer old when it closes, or moves to another document,
+ * so the next editor to open on that document asks the server again.
+ *
+ * The answer is read once per open and kept with no expiry, which is right
+ * while the editor stays open (see the read in `useAutosaveRecovery`); but the
+ * admin's query cache outlives the editor. An editor opened again a few
+ * minutes later (a remount, or leaving the page and coming back) would offer
+ * the point as it was then: a save since emptied it, or this author recorded
+ * newer work into it. Offering that old copy shows minutes-old work as the
+ * last visit's, and a Save that keeps it finds the point changed and stores
+ * nothing; and an old "nothing" lets the next recordings replace newer work
+ * without asking.
+ *
+ * Marked rather than removed: an editor of the same document opening in the
+ * same commit has already found this answer in the cache, and a removed one
+ * would leave it reading a copy the cache no longer holds.
+ */
+function useForgetAnswerOnClose(queryKey: readonly unknown[]): void {
+  const queryClient = useQueryClient();
+  useEffect(
+    () => () => {
+      void queryClient.invalidateQueries({
+        queryKey,
+        exact: true,
+        refetchType: "none",
+      });
+    },
+    [queryClient, queryKey]
+  );
+}
+
+/**
+ * The read as this open of the editor may act on it: an answer marked old by
+ * an editor that closed is no answer while the new read is on its way, so
+ * nothing is offered from it and recordings wait (as for the first read); and
+ * none at all where that read failed, since offering it would be guessing.
+ */
+function currentAnswer(read: {
+  data: AutosaveDetail | null | undefined;
+  isPending: boolean;
+  isError: boolean;
+  isFetching: boolean;
+  isStale: boolean;
+}): {
+  data: AutosaveDetail | null | undefined;
+  isPending: boolean;
+  isError: boolean;
+} {
+  // With no expiry, an answer is stale only once marked old (or never read).
+  if (!read.isStale) return read;
+  return {
+    data: undefined,
+    isPending: read.isPending || read.isFetching,
+    isError: read.isError,
+  };
 }
 
 /**
@@ -700,7 +769,7 @@ export function useAutosaveRecovery({
     setAnswered(true);
   }
 
-  const { data, isPending, isError } = useQuery({
+  const read = useQuery({
     queryKey,
     queryFn: () => (scope ? versionApi.getAutosave(scope) : null),
     enabled: scope !== null,
@@ -710,6 +779,9 @@ export function useAutosaveRecovery({
     refetchOnWindowFocus: false,
     staleTime: Infinity,
   });
+  useForgetAnswerOnClose(queryKey);
+  // An answer marked old is not this open's: see `currentAnswer`.
+  const { data, isPending, isError } = currentAnswer(read);
 
   const { putOff, isPutOff } = usePutOff(author, documentKey);
   const dismiss = useCallback(() => {
@@ -770,6 +842,14 @@ export function useAutosaveRecovery({
     setDismissed(taking);
     if (taking) setAnswered(true);
   }, []);
+  // Whether a point read again still makes an offer, by the rule the offer
+  // above is drawn by.
+  const offers = useCallback(
+    (point: AutosaveDetail | null) =>
+      offerOf(point, false, isPutOff, stored, locale, defaultLocale ?? null) !==
+      null,
+    [isPutOff, stored, locale, defaultLocale]
+  );
   const { restore, restoreChecked, take } = useRestoreOffer({
     offer,
     point: data,
@@ -780,6 +860,7 @@ export function useAutosaveRecovery({
     locale,
     defaultLocale: defaultLocale ?? null,
     onRestored,
+    offers,
   });
 
   // Read again, offered again: once edits were just kept as a point, the
