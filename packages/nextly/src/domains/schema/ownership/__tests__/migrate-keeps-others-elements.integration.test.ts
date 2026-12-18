@@ -1585,6 +1585,43 @@ describe.each(getConfiguredTestDialects())(
       expect((await shapeOf(second, TABLE)).columns).not.toContain("code");
     });
 
+    it("nextly migrate, on SQLite, refuses before its first file a file written where no database was read that leaves standing the index its history does not record; elsewhere the column takes it", async () => {
+      _resetPerLanguageStorage();
+      const url = await emptyDatabase();
+      use(url);
+      wentThrough(await migrateCreate("add_posts", shaped({})));
+      wentThrough(await migrate(shaped({})));
+      await buildIndex(url);
+      // Two pending files written where no database could be read: an earlier one removing
+      // `extra`, then the one removing `code`, which knows nothing of the index.
+      use(absentDatabase());
+      const withoutExtra = shaped({ without: ["extra"], departed: true });
+      const withoutBoth = shaped({
+        without: ["extra", "code"],
+        departed: true,
+      });
+      wentThrough(await migrateCreate("remove_extra", withoutExtra));
+      wentThrough(await migrateCreate("remove_code", withoutBoth));
+      use(url);
+
+      const ran = await migrate(withoutBoth);
+
+      const after = await shapeOf(url, TABLE);
+      if (dialect === "sqlite") {
+        expect(ran.code, ran.said).toBe(1);
+        expect(ran.said).toContain(INDEX);
+        expect(ran.said).toContain("does not drop the index first");
+        // Nothing ran, the earlier file included.
+        expect(after.columns).toContain("extra");
+        expect(after.columns).toContain("code");
+        expect(after.indexes).toContain(INDEX);
+      } else {
+        wentThrough(ran);
+        expect(after.columns).not.toContain("code");
+        expect(after.indexes).not.toContain(INDEX);
+      }
+    });
+
     it("migrate:create turns translation on where it moves a field's column a removed plugin's index stands on, dropping the index first", async () => {
       setPerLanguageStorage(false);
       const url = await emptyDatabase();
