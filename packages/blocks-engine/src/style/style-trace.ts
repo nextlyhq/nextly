@@ -58,7 +58,18 @@ export type StyleOrigin =
    * provenance panel then filters it as not landing on the block, and reports a
    * visibly applied size as unset.
    */
-  | { kind: "element"; tag: string }
+  | {
+      kind: "element";
+      tag: string;
+      /**
+       * Set on a Site text row written for the elements that wear no text
+       * style: the ids of the site's text styles. Such a rule reaches an
+       * element that applies none of them.
+       *
+       * @experimental
+       */
+      unlessWearing?: readonly string[];
+    }
   /**
    * A named class the node applies.
    *

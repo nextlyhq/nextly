@@ -104,6 +104,7 @@ import {
   orderedNamedClassPositions,
   ownLooksRead,
   starredLooksOf,
+  textStylesOf,
   usableNamedClassPositions,
 } from "./named-class";
 import {
@@ -332,6 +333,48 @@ export function compilePageCss(
         warningAllowance,
         {
           origin: { kind: "element", tag },
+          previewStates,
+          trace,
+          mayFetchUrl,
+          weightlessAnchor: defaultsAnchor,
+          elementWeight: true,
+        }
+      )
+    );
+  }
+
+  // The Site text rows a text style replaces, after the defaults at the same
+  // weight, on the elements that wear none of the site's text styles: a
+  // block wearing one takes its look whole, never laid over its level's row.
+  // The text styles are the ones the class tier writes, read the same way.
+  const rows = ctx.elementRows ?? {};
+  const textStyles = textStylesOf(ctx.namedClasses);
+  const plain =
+    textStyles.length === 0
+      ? ""
+      : `:where(:not(${textStyles
+          .map(cls => `.${escapeIdentifier(classNameOf(cls))}`)
+          .join(", ")}))`;
+  for (const tag of TYPOGRAPHIC_ELEMENTS) {
+    if (!Object.hasOwn(rows, tag)) continue;
+    rules.push(
+      ...envelopeRules(
+        rows[tag],
+        `${tag}${plain}`,
+        pointer("/elementRows", tag),
+        contexts,
+        tokenPrefix,
+        warnings,
+        budget,
+        warningAllowance,
+        {
+          origin: {
+            kind: "element",
+            tag,
+            ...(textStyles.length === 0
+              ? {}
+              : { unlessWearing: textStyles.map(cls => cls.id) }),
+          },
           previewStates,
           trace,
           mayFetchUrl,

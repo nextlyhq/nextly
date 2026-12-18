@@ -205,6 +205,21 @@ function classReaches(
 }
 
 /**
+ * Whether an element-tier rule lands on the node: the page root's text on
+ * every node, any other on a node rendering that element, and a Site text
+ * row a text style replaces on one wearing none of the site's text styles.
+ */
+function elementReaches(
+  origin: Extract<StyleTraceEntry["origin"], { kind: "element" }>,
+  subject: Pick<StyleSubject, "tag" | "classIds">
+): boolean {
+  if (origin.tag === SITE_TEXT_ROOT) return true;
+  if (subject.tag === undefined || origin.tag !== subject.tag) return false;
+  const applied = subject.classIds ?? [];
+  return !(origin.unlessWearing ?? []).some(id => applied.includes(id));
+}
+
+/**
  * Whether an entry's origin reaches this node directly.
  *
  * Directly means the selector lands on the node's own element: its own rules, a class it applies,
@@ -242,10 +257,7 @@ function reachesNode(entry: StyleTraceEntry, subject: StyleSubject): boolean {
     //
     // The page root's own text is the exception: every node sits under it.
     case "element":
-      return (
-        origin.tag === SITE_TEXT_ROOT ||
-        (subject.tag !== undefined && origin.tag === subject.tag)
-      );
+      return elementReaches(origin, subject);
   }
 }
 
