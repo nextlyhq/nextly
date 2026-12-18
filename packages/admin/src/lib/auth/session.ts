@@ -140,6 +140,24 @@ function isExpiredToken(body: unknown): boolean {
   return code === "TOKEN_EXPIRED";
 }
 
+/**
+ * The session an `/auth/session` answer's body holds, in either shape the
+ * route gives it: `{ data: { user: { ... } } }`, or the session itself.
+ */
+export function sessionOfBody(json: object): Session {
+  const body = json as { data?: Session } & Session;
+  return body.data || body;
+}
+
+/**
+ * The email of the user a session is signed in as, or null where it names no
+ * signed-in user (one without an id is no session).
+ */
+export function signedInEmail(session: Session | null): string | null {
+  const user = session?.user;
+  return user?.id ? (user.email ?? null) : null;
+}
+
 let cachedSession: Session | null = null;
 let cacheTimestamp = 0;
 const SESSION_CACHE_TTL = 5 * 60 * 1000; // 5 minutes (matches React Query staleTime)
@@ -214,8 +232,7 @@ export async function getSession(): Promise<Session | null> {
     // front of the server, not the server's answer.
     throw new SessionUnavailableError(response.status);
   }
-  // New custom auth returns { data: { user: { ... } } }
-  const session: Session = json.data || json;
+  const session = sessionOfBody(json);
   cachedSession = session;
   cacheTimestamp = Date.now();
   return session;
@@ -248,7 +265,8 @@ export interface SessionStanding {
 
 /** The session's standing, from one read of it. */
 export async function sessionStanding(): Promise<SessionStanding> {
-  const user = (await getSession())?.user;
+  const session = await getSession();
+  const user = session?.user;
   const isAuthenticated = Boolean(user?.id);
   return {
     isAuthenticated,
@@ -256,7 +274,7 @@ export async function sessionStanding(): Promise<SessionStanding> {
     // that names none at all (the app's own `determineUser`) is not known to
     // lack one, and the server still refuses whatever it may not do.
     hasRole: isAuthenticated && (user?.roleIds?.length ?? 1) > 0,
-    email: isAuthenticated ? (user?.email ?? null) : null,
+    email: signedInEmail(session),
   };
 }
 

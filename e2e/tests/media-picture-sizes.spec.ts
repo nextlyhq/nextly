@@ -65,8 +65,13 @@ for (const density of [1, 2] as const) {
       await gotoAdmin(page, "/media", "light");
       await uploadPicture(page, name);
 
-      // A fresh page, as someone opening Media finds it.
+      // A fresh page, in the grid. The view follows the person on the server,
+      // and another test of the same person may have left it on the list, so
+      // the grid is chosen here rather than assumed.
       await page.reload();
+      await page
+        .getByRole("button", { name: "Grid view", exact: true })
+        .click();
       const tile = page.locator(
         `div[role="button"][data-row-id] img[alt="${name}"]`
       );

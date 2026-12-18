@@ -23,6 +23,7 @@ import { createLogger } from "../../../../cli/utils/logger";
 import { defineConfig } from "../../../../config";
 import { createAdapter } from "../../../../database/factory";
 import { dispatchCollections } from "../../../../dispatcher/handlers/collection-dispatcher";
+import { definePlugin } from "../../../../plugins/plugin-context";
 import {
   createTestNextly,
   type TestNextly,
@@ -286,5 +287,71 @@ describe("a collection made in the Schema Builder (sqlite)", () => {
     // The save's snapshot records the app's permission as `migrate:create` does, so the command
     // finds no permission removed and none to add back.
     await nothingLeftToCreate();
+  }, 60_000);
+
+  // A plugin taken out of the config keeps its permissions on every road that records them: the
+  // save's snapshot carries them as `migrate:create`'s does, so no later migration reads them as
+  // removed.
+  it("keeps a departed plugin's permissions in the snapshot its save records", async () => {
+    await boot();
+    const PLUGIN = "@test/dpk-reports";
+    project = defineConfig({
+      ...PROJECT,
+      plugins: [
+        definePlugin({
+          name: PLUGIN,
+          version: "1.0.0",
+          nextly: "*",
+          contributes: {
+            permissions: [{ action: "export", resource: "dpk-reports" }],
+          },
+        }),
+      ],
+    });
+    const created = await command(context => {
+      setNonInteractive(true);
+      return runMigrateCreate(
+        "with_plugin",
+        { cwd: basePath },
+        context
+      ).finally(() => setNonInteractive(false));
+    });
+    expect([undefined, 0], created.said.join("\n")).toContain(created.code);
+    const migrated = await command(context =>
+      runMigrate(
+        { cwd: basePath, throwOnFailure: true } as Parameters<
+          typeof runMigrate
+        >[0],
+        context
+      )
+    );
+    expect(migrated.code, migrated.said.join("\n")).toBeUndefined();
+    project = PROJECT;
+
+    await dispatchCollections(
+      {} as ServiceContainer,
+      "createCollection",
+      {},
+      {
+        name: "authors",
+        label: "Author",
+        fields: [{ name: "name", type: "text" }],
+      }
+    );
+
+    const meta = join(basePath, "database", "history", "meta");
+    const newest = readdirSync(meta)
+      .filter(f => f.endsWith(".snapshot.json"))
+      .sort()
+      .at(-1);
+    expect(newest).toBeDefined();
+    const file = JSON.parse(
+      readFileSync(join(meta, newest ?? ""), "utf-8")
+    ) as {
+      permissions?: { plugins?: Record<string, Record<string, unknown>> };
+    };
+    expect(Object.keys(file.permissions?.plugins?.[PLUGIN] ?? {})).toEqual([
+      "export-dpk-reports",
+    ]);
   }, 60_000);
 });

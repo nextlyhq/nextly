@@ -579,7 +579,7 @@ function inTableOrder<T extends DatedSubject>(
 /**
  * The overall draft/published breakdown, DERIVED from the per-collection rows
  * rather than read beside them, so the summary always equals the sum of what the
- * Content card shows.
+ * per-collection rows show.
  */
 function contentStatusOf(content: readonly CollectionContent[]): ContentStatus {
   return content.reduce(

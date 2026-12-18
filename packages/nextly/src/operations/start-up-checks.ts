@@ -239,6 +239,28 @@ export function mayFollowBackgroundRuns(
   );
 }
 
+/**
+ * The start of the ID every operation that may declare the `own-approval-requests` permission
+ * has: core's own operations on the caller's approval requests, and no other.
+ */
+const OWN_APPROVAL_REQUESTS_OPERATIONS_PREFIX = "approvals.";
+
+/**
+ * Whether `op` may be handed the caller's own approval requests (`own-approval-requests`): core's
+ * own `approvals.` operations alone. The one answer both the list's check and the run path ask.
+ *
+ * @experimental
+ */
+export function mayReadOwnApprovalRequests(
+  op: Pick<OperationDefinition, "id" | "source">
+): boolean {
+  return (
+    op.source?.kind === "core" &&
+    typeof op.id === "string" &&
+    op.id.startsWith(OWN_APPROVAL_REQUESTS_OPERATIONS_PREFIX)
+  );
+}
+
 /** Core, or a plugin with a name: nothing else may register an operation. */
 function isSource(value: unknown): value is OperationSource {
   if (!isObject(value) || !("kind" in value)) return false;
@@ -492,6 +514,17 @@ function backgroundRunProblems(op: OperationDefinition): string[] {
   ];
 }
 
+/**
+ * An operation handed the caller's own approval requests: only core's own `approvals.`
+ * operations, which read and withdraw them, are handed them.
+ */
+function ownApprovalRequestsProblems(op: OperationDefinition): string[] {
+  if (mayReadOwnApprovalRequests(op)) return [];
+  return [
+    `it is handed the caller's own approval requests (own-approval-requests), which only core's own ${OWN_APPROVAL_REQUESTS_OPERATIONS_PREFIX}* operations may be`,
+  ];
+}
+
 /** A project or maintenance operation stays on the doors it is safe on. */
 function unpermittedDoorProblems(
   op: OperationDefinition,
@@ -518,6 +551,29 @@ function permissionNameProblems(name: unknown): string[] {
   ];
 }
 
+/**
+ * The kinds that need no stored permission and are judged otherwise, each with the check of who
+ * may declare it. The two that run without access checks (`project`, `maintenance`) are judged
+ * below, on the fixed set and the doors.
+ */
+const JUDGED_OTHERWISE: Readonly<
+  Record<
+    "own-data" | "background-run" | "own-approval-requests",
+    (op: OperationDefinition) => string[]
+  >
+> = {
+  "own-data": ownDataProblems,
+  "background-run": backgroundRunProblems,
+  "own-approval-requests": ownApprovalRequestsProblems,
+};
+
+/** Whether `kind` is one of the kinds judged otherwise. */
+function isJudgedOtherwise(
+  kind: unknown
+): kind is keyof typeof JUDGED_OTHERWISE {
+  return typeof kind === "string" && Object.hasOwn(JUDGED_OTHERWISE, kind);
+}
+
 /** The permission it needs, or why it needs none and where that is safe. */
 const permissionProblems: DefinitionCheck = op => {
   const permission: Partial<{ kind: unknown; name: unknown; reason: unknown }> =
@@ -527,19 +583,15 @@ const permissionProblems: DefinitionCheck = op => {
   if (
     permission.kind !== "project" &&
     permission.kind !== "maintenance" &&
-    permission.kind !== "own-data" &&
-    permission.kind !== "background-run"
+    !isJudgedOtherwise(permission.kind)
   ) {
     return ["it does not say which permission it needs, or why it needs none"];
   }
   const problems = isNonEmptyText(permission.reason)
     ? []
     : [`it needs no permission (${permission.kind}) but gives no reason`];
-  if (permission.kind === "own-data") {
-    return problems.concat(ownDataProblems(op));
-  }
-  if (permission.kind === "background-run") {
-    return problems.concat(backgroundRunProblems(op));
+  if (isJudgedOtherwise(permission.kind)) {
+    return problems.concat(JUDGED_OTHERWISE[permission.kind](op));
   }
   if (!mayRunWithoutPermission(op, permission.kind)) {
     problems.push(

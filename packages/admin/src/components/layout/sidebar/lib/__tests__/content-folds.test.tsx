@@ -67,7 +67,12 @@ function deferred<T>() {
 }
 
 function preferences(contentFolds: string[]): MyPreferences {
-  return { contentFolds, contentLastList: null, editorPanel: "open" };
+  return {
+    contentFolds,
+    contentLastList: null,
+    editorPanel: "open",
+    mediaView: "grid",
+  };
 }
 
 /**

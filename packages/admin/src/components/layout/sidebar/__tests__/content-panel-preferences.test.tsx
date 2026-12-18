@@ -167,6 +167,7 @@ function preferences(change: Partial<MyPreferences> = {}): MyPreferences {
     contentFolds: [],
     contentLastList: null,
     editorPanel: "open",
+    mediaView: "grid",
     ...change,
   };
 }
@@ -202,13 +203,7 @@ function renderPanel() {
   return render(
     <QueryClientProvider client={client}>
       <TooltipProvider>
-        <ContentPanel
-          hasCollections
-          hasSingles
-          isActive={() => false}
-          search=""
-          onSearchChange={() => {}}
-        />
+        <ContentPanel hasCollections hasSingles isActive={() => false} />
       </TooltipProvider>
     </QueryClientProvider>
   );

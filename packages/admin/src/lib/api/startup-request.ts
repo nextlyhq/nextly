@@ -29,6 +29,8 @@
  * @module lib/api/startup-request
  */
 
+import { sessionsEnded } from "@admin/lib/device-memory/device-memory";
+
 /** One part of the answer, as the server sends it. */
 interface StartupPart {
   path: string;
@@ -44,6 +46,17 @@ interface StartupAnswer {
 
 /** The startup request in flight, or answered: each part by its path. */
 let answer: Promise<Map<string, StartupPart>> | null = null;
+/**
+ * The startup request's parts once it has answered, for
+ * {@link peekStartupAnswer}; null until then, and when it was not sent.
+ */
+let answered: Map<string, StartupPart> | null = null;
+/**
+ * How many sessions the tab had seen end when the startup request began: its
+ * answer is about the session the page began in, so once that one ends
+ * (a sign-out, even one signed straight back in) it is not peeked at.
+ */
+let endedBefore = 0;
 /**
  * The startup answer's own headers, or null when it was not answered: they
  * carry what the server says of the whole admin (the versions its device
@@ -229,6 +242,7 @@ export function beginStartupRequest(
   if (named.length === 0) return;
   asked = new Set(named);
   abandoned = false;
+  endedBefore = sessionsEnded();
   const read: Promise<StartupAnswer | null> =
     early === null
       ? readAnswer(sendStartupRequest(baseUrl, named))
@@ -246,7 +260,11 @@ export function beginStartupRequest(
   });
   // An unanswered startup request answers nothing: each request then goes to
   // the server itself, as it did before there was one.
-  answer = read.then(settled => settled?.parts ?? new Map());
+  answer = read.then(settled => {
+    const parts = settled?.parts ?? new Map<string, StartupPart>();
+    answered = parts;
+    return parts;
+  });
 }
 
 /**
@@ -292,6 +310,22 @@ export function takeStartupResponse(
 }
 
 /**
+ * What the startup request answered for `path`, read where it already has,
+ * without waiting and without taking it: the request for that path still
+ * takes it as before, and nothing is sent. `undefined` when the request has
+ * not answered yet, did not name the path, was abandoned, answered it with
+ * anything but a success, or the session it answered for has since ended.
+ * For a first render that must draw what a request made at the same moment
+ * is about to answer, rather than wait a turn for it.
+ */
+export function peekStartupAnswer(path: string): unknown {
+  if (answered === null || !asked.has(path)) return undefined;
+  if (sessionsEnded() !== endedBefore) return undefined;
+  const part = answered.get(path);
+  return part !== undefined && succeeded(part) ? part.body : undefined;
+}
+
+/**
  * Stop handing out the startup request's answers: every part not yet taken is
  * asked of the server by its own request from now on. For a retry, which must
  * reach the server rather than wait on a startup request that may never
@@ -314,6 +348,8 @@ export function abandonStartupRequest(): void {
  */
 export function resetStartupRequestForTests(): void {
   answer = null;
+  answered = null;
+  endedBefore = 0;
   answerHeaders = null;
   releaseHeaders = null;
   asked = new Set();
