@@ -33,6 +33,7 @@ import {
   removalSentences,
   renameField,
   reservedIds,
+  setShownByDefault,
   slotSource,
   visibilityExposure,
   type FieldEditContext,
@@ -161,6 +162,18 @@ describe("an edit planned from a copy of the component older than the editor's",
     expect(ids(state.document)).toEqual(["Number", "Label"]);
     const [number, label] = exposedFields(state.document);
     expect(number?.id).not.toBe(label?.id);
+  });
+
+  it("keeps a property exposed since, when a visibility default is set from the copy before it", () => {
+    const { state, at } = context(component());
+    expect(exposeVisibility(at, "c1", "Show card").applied).toBe(true);
+    const afterShow: FieldEditContext = { ...at, component: state.document };
+    expect(exposeProp(afterShow, "c2", "title", "Number").applied).toBe(true);
+    const show = exposedFields(state.document)[0]?.id ?? "";
+
+    expect(setShownByDefault(afterShow, show, false).applied).toBe(true);
+
+    expect(ids(state.document)).toEqual(["Show card", "Number"]);
   });
 });
 
