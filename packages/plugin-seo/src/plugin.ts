@@ -202,6 +202,7 @@ import {
   checkedSiteNodes,
   type SeoStructuredDataOptions,
 } from "./structured-data/site-nodes";
+import { warnOfUnknownBusinessTypes } from "./structured-data/unknown-business-types";
 import { seoTabParts } from "./tab/install";
 import { SEO_GROUP } from "./tab/typed";
 import {
@@ -1538,6 +1539,8 @@ export function seoPlugin(options: SeoPluginOptions = {}): PluginDefinition {
           "seoPlugin: urlFor and basePath no longer shape the sitemap, which lists each page at the address its content type declares. Declare publicAddress on each public collection instead."
         );
       }
+      // A fixed kind of business schema.org does not name, named once.
+      warnOfUnknownBusinessTypes(ctx, options.structuredData?.types);
       // The site-wide record that keeps each public address to one page:
       // asked on every save, and told what each document holds after it.
       prepareRecordMove(ctx);

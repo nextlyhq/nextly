@@ -399,6 +399,8 @@ export interface CreateTestNextlyOptions {
   permissions?: PluginPermission[];
   /** An app's password hasher, as `getNextly()` takes it. */
   passwordHasher?: NextlyServiceConfig["passwordHasher"];
+  /** The app's `rateLimit` block, sanitized as `defineConfig` leaves it. */
+  rateLimit?: NextlyServiceConfig["rateLimit"];
   /**
    * Run the seeding a real boot runs once its services are registered, as
    * `getNextly()` runs it: every permission the config's collections, Singles
@@ -1136,6 +1138,7 @@ async function bootServices(
         ? {}
         : { permissions: opts.permissions }),
       passwordHasher: opts.passwordHasher,
+      ...(opts.rateLimit === undefined ? {} : { rateLimit: opts.rateLimit }),
       // Record every event by default so machinery tests are independent of
       // webhook endpoint setup; suites that exercise the endpoint gate turn this
       // off. Passed through the config (not set after) so it is published before
