@@ -357,8 +357,8 @@
       "compiled": 5
     },
     "docs/plugins/testing.mdx": {
-      "samples": 3,
-      "compiled": 3
+      "samples": 4,
+      "compiled": 4
     },
     "docs/preview/index.mdx": {
       "samples": 5,
@@ -408,9 +408,13 @@
       "samples": 2,
       "compiled": 2
     },
+    "packages/blocks-engine/README.md": {
+      "samples": 1,
+      "compiled": 1
+    },
     "packages/blocks-react/README.md": {
-      "samples": 4,
-      "compiled": 4
+      "samples": 2,
+      "compiled": 2
     },
     "packages/builder/README.md": {
       "samples": 2,
@@ -429,8 +433,8 @@
       "compiled": 2
     },
     "packages/plugin-accounts/README.md": {
-      "samples": 6,
-      "compiled": 4
+      "samples": 2,
+      "compiled": 2
     },
     "packages/plugin-ai/README.md": {
       "samples": 1,
@@ -446,19 +450,19 @@
     },
     "packages/plugin-mcp/README.md": {
       "samples": 2,
-      "compiled": 2
+      "compiled": 1
     },
     "packages/plugin-page-builder/README.md": {
-      "samples": 5,
-      "compiled": 4
+      "samples": 2,
+      "compiled": 2
     },
     "packages/plugin-sdk/README.md": {
       "samples": 2,
       "compiled": 2
     },
     "packages/plugin-seo/README.md": {
-      "samples": 8,
-      "compiled": 7
+      "samples": 2,
+      "compiled": 1
     },
     "packages/storage-s3/README.md": {
       "samples": 4,
@@ -486,7 +490,6 @@
     "docs/plugins/auth.mdx": 2,
     "docs/plugins/distribution.mdx": 1,
     "docs/plugins/lifecycle.mdx": 2,
-    "packages/blocks-react/README.md": 1,
     "packages/builder/README.md": 1,
     "docs/api-reference/direct-api.mdx": 3,
     "docs/database/mysql.mdx": 3,
@@ -515,9 +518,6 @@
     "docs/plugins/lifecycle.mdx": {
       "#1 error TS2304: Cannot find name 'a'.": 1,
       "#1 error TS2304: Cannot find name 'b'.": 1
-    },
-    "packages/blocks-react/README.md": {
-      "#3 error TS2304: Cannot find name 'myPosts'.": 1
     },
     "packages/builder/README.md": {
       "#0 error TS2304: Cannot find name 'router'.": 1,
@@ -608,9 +608,7 @@
       "uninstalled #2 error TS2307: Cannot find module '@nextlyhq/plugin-commerce/testing' or its corresponding type declarations.": 1
     },
     "packages/plugin-sdk/README.md": {
-      "uninstalled #1 error TS2307: Cannot find module '@acme/nextly-plugin-hello' or its corresponding type declarations.": 1,
-      "reader-name #0 error TS2552: Cannot find name 'MyPluginOptions'. Did you mean 'GainOptions'?": 1,
-      "reader-name #0 error TS2304: Cannot find name 'Greetings'.": 1
+      "uninstalled #1 error TS2307: Cannot find module '@acme/nextly-plugin-hello' or its corresponding type declarations.": 1
     },
     "templates/blog/README.md": {
       "uninstalled #1 error TS2307: Cannot find module '@nextly-config' or its corresponding type declarations.": 1
@@ -728,7 +726,8 @@
     },
     "docs/plugins/testing.mdx": {
       "reader-file #0 error TS2307: Cannot find module '../src' or its corresponding type declarations.": 1,
-      "reader-file #2 error TS2307: Cannot find module '../src' or its corresponding type declarations.": 1
+      "reader-file #2 error TS2307: Cannot find module '../src' or its corresponding type declarations.": 1,
+      "reader-file #3 error TS2307: Cannot find module '../src' or its corresponding type declarations.": 1
     },
     "docs/preview/index.mdx": {
       "reader-file #2 error TS2307: Cannot find module '../../../nextly.config' or its corresponding type declarations.": 1
@@ -744,9 +743,6 @@
     },
     "packages/admin/README.md": {
       "reader-file #1 error TS2307: Cannot find module '../../../../nextly.config' or its corresponding type declarations.": 1
-    },
-    "packages/plugin-page-builder/README.md": {
-      "reader-file #1 error TS2307: Cannot find module '../../../nextly.config' or its corresponding type declarations.": 1
     },
     "docs/plugins/form-builder.mdx": {
       "reader-name #0 error TS2304: Cannot find name 'Posts'.": 1,

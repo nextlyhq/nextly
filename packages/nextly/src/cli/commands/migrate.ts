@@ -86,6 +86,7 @@ import {
   SchemaEventsRepository,
   type SchemaEventRow,
 } from "../../domains/schema/events/schema-events-repository";
+import { configuredPluginNames } from "../../domains/schema/extension/active-schema";
 import type {
   ExtensionSchema,
   ServerConstructCapabilities,
@@ -315,16 +316,21 @@ import {
   readLiveTables,
   tablesDroppedIn,
 } from "../../domains/schema/ownership/drop-guard";
+import type { ContributedElement } from "../../domains/schema/ownership/kept-elements";
 import {
+  carriedByPlugin,
   createOwnerRegistry,
   ownerRecordKey,
+  type OwnerRecord,
 } from "../../domains/schema/ownership/owner-registry";
 import { withoutRecordedPluginElements } from "../../domains/schema/ownership/recorded-drift";
+import type { KeptPluginElement } from "../../domains/schema/ownership/recorded-plugins";
 import {
   readingOthersElements,
   refuseRunRemovingOthersElements,
   removedElementsSourcesOn,
 } from "../../domains/schema/ownership/removed-elements";
+import { SchemaOwnersRepository } from "../../domains/schema/ownership/schema-owners-repository";
 import {
   introspectLiveSnapshot,
   liveColumnNames,
@@ -350,6 +356,7 @@ import {
   newestAppliedAppMigration,
   writeRegistryRows,
 } from "../../domains/schema/schema-version";
+import { elementNameKey } from "../../domains/schema/utils/resolve-catalog-name";
 import {
   fileTypeChangeRefusals,
   fileTypeChangesOf,
@@ -1115,6 +1122,9 @@ export async function runMigrate(
           // refused, never run as written.
           refuseUnrecognisedBuilderFiles: true,
           refuseUnwrittenChanges: refuseUnwritten,
+          // A plugin the database records and the config no longer lists is recorded "removed
+          // from code, data kept" by this command, and by no start's migrations.
+          recordRemovedPlugins: true,
           // A database that lacks what its applied migrations made is never reported up to date.
           refuseDatabaseBehind: true,
           knownJunctions: resolvedSchema.knownJunctions,
@@ -1474,6 +1484,12 @@ export interface MigrateCoreDeps {
    * the ledger records applied for a plugin whose list has since emptied.
    */
   declaredPlugins?: ReadonlySet<string>;
+  /**
+   * Record "removed from code, data kept" for each plugin the database records and
+   * `declaredPlugins` no longer lists (`recorded-plugins.ts`), once the run has applied. Set by the
+   * `nextly migrate` command; a start's migrations leave the record to it.
+   */
+  recordRemovedPlugins?: boolean;
   /**
    * The applied plugin modules the ledger records, by ledger key. Injected
    * for tests; the default reads the ledger (`appliedPluginModules`).
@@ -1981,6 +1997,12 @@ async function previewCoreDeletions(
       getDrizzle: <T>() => db as T,
     }),
     ...(contributions !== undefined ? { contributions } : {}),
+    // What a plugin taken out of the config added to core tables, which a real run keeps.
+    keptElements: await keptPluginElementsOf(
+      db,
+      dialect,
+      configuredPluginNames(args.plugins)
+    ),
   });
   if (plan.unsupported !== undefined) {
     logger.info(`  • ${CORE_UPGRADE_LABEL}`);
@@ -2343,12 +2365,20 @@ async function recordElementOwners(
   deps: MigrateCoreDeps,
   contributors?: ReadonlySet<string>
 ): Promise<void> {
-  const elementOwners = deps.extensionSchema?.elementOwners;
-  if (elementOwners === undefined || elementOwners.size === 0) return;
+  const schema = deps.extensionSchema;
+  if (schema === undefined) return;
   const { SchemaOwnersRepository: OwnersRepo } = await import(
     "../../domains/schema/ownership/schema-owners-repository"
   );
   const owners = new OwnersRepo(deps.db, deps.dialect);
+  // What a plugin adds to an entity's or a core table is made by the app's migrations, so it is
+  // recorded only by a run that applied them: a run scoped to plugins' modules, as `nextly plugins
+  // install` runs, would claim an element the database does not hold yet.
+  if (contributors === undefined) {
+    await recordEntityElementOwners(schema, deps.db, deps.dialect, deps.logger);
+  }
+  const elementOwners = schema.elementOwners;
+  if (elementOwners.size === 0) return;
   // A plugin's applied schema version is the highest on any of its rows, and
   // a plugin that only contributes elements has no rows but these. Written as
   // `null`, its version never existed — the boot gate judged it behind after
@@ -2401,6 +2431,169 @@ async function recordElementOwners(
           : pluginVersion(element.owner.id)),
         state: "active" as const,
       }))
+    );
+  }
+}
+
+/**
+ * The rows of what the configuration adds to a collection's, Single's, field group's or core
+ * table, written as the development push writes them (`ownerRowsToRecord`): the contributor's,
+ * carried by the app's migrations, with no version, since no module of a plugin carries them. Only
+ * an element no row names yet is written, so a row an earlier run or a push wrote keeps its owner
+ * and its version. Without them, a database `nextly migrate` alone set up had no record that a
+ * plugin built there, and once the plugin left the configuration nothing kept a change from taking
+ * it. An element whose row names an owner that no longer adds it is refused before anything is
+ * written (`assertNoContributedOwnerChange`), as the push refuses it: another owner taking over what
+ * the first one added.
+ */
+export async function recordEntityElementOwners(
+  schema: ExtensionSchema,
+  db: unknown,
+  dialect: SupportedDialect,
+  logger: Pick<CommandContext["logger"], "warn">,
+  /**
+   * Where the rows the run judges by are read; the record itself where not given. A test reads
+   * them as a run that read before another run's write did.
+   */
+  readFirst?: Pick<SchemaOwnersRepository, "read">
+): Promise<void> {
+  const owners = new SchemaOwnersRepository(db, dialect);
+  const judged = await entityElementsJudged(
+    schema,
+    dialect,
+    readFirst ?? owners
+  );
+  if (judged === undefined) return;
+  const [{ ownerRowsToRecord }, { LIVE_DIMENSION }] = await Promise.all([
+    import("../../domains/schema/ownership/kept-elements"),
+    import("../../domains/schema/ownership/retired-elements"),
+  ]);
+  // Only what the database holds: a run that stopped short of the file making an element (a
+  // `--step`, or a failure part way) claims nothing for it; the run that reaches it records it.
+  const live = await introspectLiveSnapshot(db, dialect, [
+    ...new Set(judged.onEntities.map(element => element.table)),
+  ]);
+  // Names compared as each database compares them (`elementNameKey`): exactly on PostgreSQL,
+  // `A`-`Z` folded on SQLite, folded across the character set on MySQL. The tables named here are
+  // the app's and core's, whose names Nextly makes in lower case, so the rule serves them too.
+  const sameName = (a: string, b: string) =>
+    elementNameKey(dialect, a) === elementNameKey(dialect, b);
+  const holds = (element: ContributedElement): boolean => {
+    const table = live.tables.find(each => sameName(each.name, element.table));
+    const named = table?.[LIVE_DIMENSION[element.elementKind]] as
+      | readonly { name: string }[]
+      | undefined;
+    return (
+      named?.some(each => sameName(each.name, element.elementName)) ?? false
+    );
+  };
+  // Written only where no row names the element: a row another run recorded since the read above,
+  // as one whose lease ran out while this one waited would find, is never replaced, and is said.
+  // A run that lost the schema lock between its read and the write records none of them, says
+  // so, and still ends as a lost lock.
+  const kept = await owners
+    .recordAbsent(
+      ownerRowsToRecord(
+        judged.onEntities.filter(holds),
+        new Set(schema.owners.keys()),
+        judged.existing
+      )
+    )
+    .catch((error: unknown) => {
+      if (isSchemaLockLost(error)) {
+        logger.warn(
+          "nextly migrate lost the schema lock, so the owner rows of what plugins add to the app's tables were not recorded. Run `nextly migrate` again to record them."
+        );
+      }
+      throw error;
+    });
+  const { ownerChangeMessage } = await import(
+    "../../domains/schema/ownership/owner-registry"
+  );
+  for (const { row, recordedOwner } of kept) {
+    logger.warn(
+      `${ownerChangeMessage(row, recordedOwner)} Its row was left as it is.`
+    );
+  }
+}
+
+/**
+ * What the configuration adds to entity and core tables, with the rows already recorded for those
+ * tables, once judged to hand no element from one owner to another (`assertNoContributedOwnerChange`).
+ * Undefined where it adds nothing there.
+ */
+async function entityElementsJudged(
+  schema: ExtensionSchema,
+  dialect: SupportedDialect,
+  owners: { read(tables?: readonly string[]): Promise<OwnerRecord[]> }
+): Promise<
+  | {
+      onEntities: ContributedElement[];
+      existing: OwnerRecord[];
+    }
+  | undefined
+> {
+  const { assertNoContributedOwnerChange, contributedElements } = await import(
+    "../../domains/schema/ownership/kept-elements"
+  );
+  // The extension tables' elements are recorded with their contributor's stream and version.
+  const onEntities = contributedElements(
+    { ...schema, elementOwners: new Map() },
+    dialect
+  );
+  if (onEntities.length === 0) return undefined;
+  const tables = [...new Set(onEntities.map(element => element.table))];
+  const existing = await owners.read(tables);
+  assertNoContributedOwnerChange(onEntities, existing);
+  return { onEntities, existing };
+}
+
+/**
+ * Refuse the run, before any statement, where an element on an entity's or a core table recorded
+ * for one owner is now added by another (`entityElementsJudged`). The rows are recorded once the
+ * files have applied, and a takeover found only then would stop the run with its files applied.
+ */
+async function refuseEntityOwnerHandoffs(deps: MigrateCoreDeps): Promise<void> {
+  const schema = deps.extensionSchema;
+  if (schema === undefined) return;
+  const { SchemaOwnersRepository: OwnersRepo, schemaOwnersTableExists } =
+    await import("../../domains/schema/ownership/schema-owners-repository");
+  const recorded = await readingOthersElements("The database", () =>
+    schemaOwnersTableExists(
+      deps.adapter as unknown as { listTables: () => Promise<string[]> }
+    )
+  );
+  if (!recorded) return;
+  await entityElementsJudged(
+    schema,
+    deps.dialect,
+    new OwnersRepo(deps.db, deps.dialect)
+  );
+}
+
+/**
+ * The owner rows of what a run's committed files made to entity and core tables, written once a
+ * later file has failed (`recordEntityElementOwners`, which records only what the database holds).
+ * Without them, a plugin taken out of the configuration before the next run that goes through
+ * would have no record of those parts, and a push would plan their drop. The rows of elements on
+ * extension tables are left to a run that goes through: they are written from the configuration
+ * alone, and a failed module may not have made its own. A failure to write is said, never put in
+ * the place of the run's own failure; a run that lost its lock or was stopped at a point writes none.
+ */
+async function recordOwnersAfter(
+  deps: MigrateCoreDeps,
+  failure: unknown
+): Promise<void> {
+  const schema = deps.extensionSchema;
+  if (schema === undefined || endsTheRun(failure)) return;
+  try {
+    await recordEntityElementOwners(schema, deps.db, deps.dialect, deps.logger);
+  } catch (error) {
+    if (endsTheRun(error)) throw error;
+    deps.logger.warn(
+      `The owners of what the applied migrations made were not recorded: ${
+        error instanceof Error ? error.message : String(error)
+      }. Run \`nextly migrate\` again to record them.`
     );
   }
 }
@@ -2498,9 +2691,16 @@ async function retireElementOwners(
   if (elementRows.length === 0) return;
   const tables = [...new Set(elementRows.map(row => row.tableName))];
   const live = await introspectLiveSnapshot(deps.db, deps.dialect, tables);
+  const { contributedByTable, contributedElements } = await import(
+    "../../domains/schema/ownership/kept-elements"
+  );
+  // Everything the configuration declares, on extension and entity tables alike, as the push
+  // retires against it: a declared element whose column no file has made yet keeps its row.
   const retired = retiredElementRows({
     rows: elementRows,
-    declared: deps.extensionSchema?.elementOwners ?? new Map(),
+    declared: contributedByTable(
+      contributedElements(deps.extensionSchema, deps.dialect)
+    ),
     live,
   });
   for (const row of retired) {
@@ -2786,8 +2986,9 @@ export async function runPluginPhase(
       // here, and needs nothing: the boot gate reads the applied version
       // from the ledger.
       if (tables.length === 0) {
+        // The rows its own modules carry: what it added to an entity's table rides the app's.
         const existing = (await store.read()).filter(
-          row => row.ownerId === pluginName
+          row => row.ownerId === pluginName && carriedByPlugin(row, pluginName)
         );
         if (existing.length > 0) {
           await store.upsert(
@@ -2938,6 +3139,29 @@ async function finishRetirements(deps: MigrateCoreDeps): Promise<void> {
         lockOptionsOf(deps)
       )
   );
+}
+
+/**
+ * Records "removed from code, data kept" for each plugin the database records that the
+ * configuration no longer lists (`recordPluginsRemovedFromCode`), and names each. Only where the
+ * run was asked to (`recordRemovedPlugins`) and knows every plugin the configuration lists.
+ */
+async function recordRemovedPlugins(deps: MigrateCoreDeps): Promise<void> {
+  if (deps.recordRemovedPlugins !== true || deps.declaredPlugins === undefined)
+    return;
+  const { recordPluginsRemovedFromCode } = await import(
+    "../../domains/schema/ownership/recorded-plugins"
+  );
+  const removed = await recordPluginsRemovedFromCode({
+    adapter: deps.adapter as unknown as DrizzleAdapter,
+    dialect: deps.dialect,
+    configured: deps.declaredPlugins,
+  });
+  for (const name of removed) {
+    deps.logger.info(
+      `The plugin "${name}" is no longer in your config. Its tables and data are kept, and it is recorded as removed from code. To use them again, add it back and run \`nextly plugins install ${name}\`.`
+    );
+  }
 }
 
 /**
@@ -3257,6 +3481,9 @@ async function runMigrationStreams(
     ...(deps.extensionSchema === undefined
       ? {}
       : { extensionSchema: deps.extensionSchema }),
+    ...(deps.declaredPlugins === undefined
+      ? {}
+      : { configuredPlugins: deps.declaredPlugins }),
   });
   return { pluginModulesApplied, applied };
 }
@@ -3346,6 +3573,9 @@ export async function migrateCore(
   // asked again under the lock, below.
   await refuseFieldGroupHistoryBehindStorage(deps);
   await refuseDatabaseBehindLedger(deps);
+  // An element on an entity's or a core table recorded for one plugin that another now adds is
+  // refused here, before any statement, rather than once the files have applied.
+  await refuseEntityOwnerHandoffs(deps);
   // Before the lock as well, so a person is asked without other runs waiting
   // on them; judged again under the lock, below, against the database as it
   // stands then, accepting only what was agreed here.
@@ -3582,6 +3812,8 @@ export async function migrateCore(
     deps.adapter as unknown as DrizzleAdapter,
     deps.dialect,
     async () => {
+      // Where a test stops or changes the run as it takes the lock.
+      await reachStopPoint("schema lock held");
       // A Builder save left part-way first, on the records as they stand now that no other run
       // changes them: a save that started while this run waited for the lock refuses it.
       await deps.recheckSaveRecords?.();
@@ -3623,6 +3855,9 @@ export async function migrateCore(
           ...retirementSteps(metadataArgs),
         }
       );
+      // The takeover refusal once more, on the owner record no other run changes now: a run that
+      // recorded a conflicting owner while this one waited is seen before any file runs.
+      await refuseEntityOwnerHandoffs(deps);
       // A file that deletes data runs only with consent covering each
       // deletion, judged from the database this run holds the lock on. The
       // files run only as they were judged here (`assertRunsAsJudged`).
@@ -3678,6 +3913,12 @@ export async function migrateCore(
         ...(deps.extensionSchema !== undefined
           ? { contributions: deps.extensionSchema }
           : {}),
+        // And what a plugin taken out of the config added to them, kept the same way.
+        keptElements: await keptPluginElementsOf(
+          deps.db,
+          deps.dialect,
+          deps.declaredPlugins
+        ),
         logger: {
           info: m => deps.logger.debug(m),
           warn: m => deps.logger.warn(m),
@@ -3755,8 +3996,10 @@ export async function migrateCore(
       } catch (error) {
         // A file failed after earlier ones applied: their registry rows are
         // still written, from the newest snapshot that did apply, before the
-        // failure ends the run.
+        // failure ends the run. So are the owner rows of what the files that
+        // committed made: only what the database holds is recorded.
         await recordMetadataAfter(error);
+        await recordOwnersAfter(deps, error);
         throw error;
       }
 
@@ -3812,6 +4055,10 @@ export async function migrateCore(
       // computed from them. Under the lock so no other run sets them from another state between.
       // A first run's commit above has done it already (`firstRunSteps`).
       await firstRun.seedAccess();
+
+      // Last, once everything the run applies has applied: each plugin taken out of the config
+      // is recorded "removed from code, data kept", and nothing of its data is touched.
+      await recordRemovedPlugins(deps);
     },
     lockOptionsOf(deps)
   );
@@ -4592,7 +4839,33 @@ async function coreRunDeletions(deps: MigrateCoreDeps): Promise<Deletion[]> {
     ...(deps.extensionSchema !== undefined
       ? { contributions: deps.extensionSchema }
       : {}),
+    keptElements: await keptPluginElementsOf(
+      deps.db,
+      deps.dialect,
+      deps.declaredPlugins
+    ),
   });
+}
+
+/**
+ * What a plugin the configuration no longer lists added to other owners' tables, as the owner
+ * rows record it (`readKeptPluginElements`): what the core upgrade sets aside and keeps. None where
+ * the caller does not know which plugins the configuration lists, as before. A record that cannot
+ * be read refuses the run as the other readers of that record do (`readingOthersElements`): what
+ * the upgrade would then drop is unknown.
+ */
+async function keptPluginElementsOf(
+  db: unknown,
+  dialect: SupportedDialect,
+  configured: ReadonlySet<string> | undefined
+): Promise<KeptPluginElement[]> {
+  if (configured === undefined) return [];
+  const { readKeptPluginElements } = await import(
+    "../../domains/schema/ownership/recorded-plugins"
+  );
+  return readingOthersElements("The database", () =>
+    readKeptPluginElements(db, dialect, configured)
+  );
 }
 
 /**
@@ -6106,6 +6379,12 @@ export async function runFileMigrations(args: {
    * the app's tables, read by the check that a file removes none of it.
    */
   extensionSchema?: ExtensionSchema;
+  /**
+   * Every plugin the configuration lists, whatever it declares (`MigrateCoreDeps.declaredPlugins`):
+   * a plugin among them removes its own parts with a file, one not among them is gone and removes
+   * nothing. None given, no plugin is read as configured.
+   */
+  configuredPlugins?: ReadonlySet<string>;
   /** As `MigrateCoreDeps.defaultLanguage`. */
   defaultLanguage?: () => Promise<string>;
 }): Promise<number> {
@@ -6216,6 +6495,7 @@ export async function runFileMigrations(args: {
       db,
       dialect,
       extensions: args.extensionSchema ?? null,
+      configuredPlugins: args.configuredPlugins ?? new Set(),
       rows: fileOwnerRows,
     }),
   });

@@ -3,9 +3,9 @@ import {
   LayoutDashboard,
   Languages,
   Image as ImageIcon,
+  PencilRuler,
   Settings,
   Puzzle,
-  ShieldAlert,
 } from "@admin/components/icons";
 import type { ActiveNavSection } from "@admin/constants/nav-sections";
 import { SIDEBAR_NAVIGATION } from "@admin/constants/navigation";
@@ -119,10 +119,13 @@ export const MAIN_MENU_ITEMS: MainMenuItem[] = [
   // People (Users, Roles) and Email live in the Settings panel, with no
   // top-level icon of their own.
   { id: "settings", label: "Settings", icon: Settings, href: ROUTES.SETTINGS },
+  // A pencil and ruler: the Builders are where the content model is drawn
+  // up. Not `ShieldAlert`, which is Settings › Roles' icon and reads as a
+  // warning.
   {
     id: "builders",
     label: "Builders",
-    icon: ShieldAlert,
+    icon: PencilRuler,
     href: ROUTES.BUILDER_COLLECTIONS,
   },
 ];

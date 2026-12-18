@@ -24,6 +24,7 @@ import {
   defineSingle,
   number,
   repeater,
+  select,
   text,
 } from "../../../../config";
 import { container } from "../../../../di/container";
@@ -122,6 +123,8 @@ const EDITS: ReadonlyArray<[string, string]> = [
   ["update", "guides"],
   ["read", "notes"],
   ["update", "notes"],
+  ["read", "tickets"],
+  ["update", "tickets"],
 ];
 
 async function boot(dialect: TestDialect): Promise<TestNextly> {
@@ -179,6 +182,22 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
           text({ name: "body", localized: true }),
           // What a rule's filter is matched against, in the language it judges.
           text({ name: "team" }),
+        ],
+      }),
+      // No Draft/Published: each save is its publish. Its own field named status says nothing of that.
+      defineCollection({
+        slug: "tickets",
+        localized: true,
+        admin: { useAsTitle: "title" },
+        fields: [
+          text({ name: "title", localized: true }),
+          select({
+            name: "status",
+            options: [
+              { label: "Open", value: "open" },
+              { label: "Closed", value: "closed" },
+            ],
+          }),
         ],
       }),
       // Texts inside rows kept in one order in every language.
@@ -1128,6 +1147,85 @@ describe.each(getConfiguredTestDialects())(
       expect(withheld.title).not.toContain("About us");
       expect(withheld.subject?.link ?? null).toBeNull();
     });
+    it("tells nobody of a language saved while the document is taken down, and tells them once it is published again", async () => {
+      await boot(dialect);
+      await person(app(), "tara", EDITS);
+      await person(app(), "finn", EDITS);
+      await person(app(), "pat", EDITS);
+      const created = (await app().nextly.create({
+        collection: "articles",
+        locale: "en",
+        data: { title: "About us", body: "We make things.", status: "draft" },
+      })) as unknown as { item: { id: string } };
+      const id = created.item.id;
+      const publishAll = async () => {
+        const result = await handler().publishAllLocales({
+          collectionName: "articles",
+          entryId: id,
+          overrideAccess: true,
+          data: { _overwrite: true },
+        });
+        expect(result.success).toBe(true);
+      };
+      await save(id, "fr", { body: "Nous" }, "finn", "articles");
+      const french = await handler().getEntry({
+        collectionName: "articles",
+        entryId: id,
+        locale: "fr",
+        overrideAccess: true,
+      });
+      // Tara's Urdu body is copied from the French.
+      await save(
+        id,
+        "ur",
+        {
+          body: "Nous",
+          _provenance: {
+            body: {
+              origin: "copy",
+              sourceLocale: "fr",
+              sourceRevision: (french.data as Record<string, unknown>)._rev,
+            },
+          },
+        },
+        "tara",
+        "articles"
+      );
+      await publishAll();
+      // The document taken down by its main row: the French, still marked published, is hidden.
+      await save(id, "en", { status: "draft" }, "pat", "articles");
+
+      await save(id, "fr", { body: "Nous faisons" }, "finn", "articles");
+
+      // Nobody can read the French change yet, so nobody is told of it.
+      expect(await itemsOf("tara")).toEqual([]);
+
+      await publishAll();
+
+      expect((await onlyItemOf("tara")).title).toBe(
+        "“About us” needs Urdu updated after the French change"
+      );
+    });
+
+    it("tells the translators of a document without Draft/Published, whatever its own field named status holds", async () => {
+      await boot(dialect);
+      await person(app(), "tara", EDITS);
+      await person(app(), "pat", EDITS);
+      const created = (await app().nextly.create({
+        collection: "tickets",
+        locale: "en",
+        data: { title: "Printer jam", status: "closed" },
+      })) as unknown as { item: { id: string } };
+      const id = created.item.id;
+      await save(id, "ur", { title: "Printer phans gaya" }, "tara", "tickets");
+
+      await save(id, "en", { title: "Printer jam, again" }, "pat", "tickets");
+
+      expect((await onlyItemOf("tara")).title).toBe(
+        "“Printer jam, again” needs Urdu updated after the English change"
+      );
+    });
+
     describe("asks each translator's own access", () => {
       it("tells a translator only of the languages they may still update", async () => {
         await boot(dialect);

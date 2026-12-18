@@ -203,13 +203,7 @@ function renderPanel() {
   return render(
     <QueryClientProvider client={client}>
       <TooltipProvider>
-        <ContentPanel
-          hasCollections
-          hasSingles
-          isActive={() => false}
-          search=""
-          onSearchChange={() => {}}
-        />
+        <ContentPanel hasCollections hasSingles isActive={() => false} />
       </TooltipProvider>
     </QueryClientProvider>
   );

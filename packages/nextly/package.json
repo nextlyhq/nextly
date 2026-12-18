@@ -1,6 +1,6 @@
 {
   "name": "nextly",
-  "version": "0.0.2-alpha.92",
+  "version": "0.0.2-alpha.95",
   "description": "Nextly is an open-source Next.js CMS with a visual page builder. It runs inside your Next.js app, keeps content in your own database, and is MIT licensed and in alpha.",
   "license": "MIT",
   "type": "module",
@@ -290,6 +290,10 @@
       "types": "./dist/api/dashboard-summary-types.d.mts",
       "import": "./dist/api/dashboard-summary-types.mjs"
     },
+    "./api/email-provider-descriptor-types": {
+      "types": "./dist/api/email-provider-descriptor-types.d.mts",
+      "import": "./dist/api/email-provider-descriptor-types.mjs"
+    },
     "./api/email-template-preview-types": {
       "types": "./dist/api/email-template-preview-types.d.mts",
       "import": "./dist/api/email-template-preview-types.mjs"
@@ -424,6 +428,7 @@
     "semver": "^7.8.6",
     "server-only": "^0.0.1",
     "tar-stream": "^2.2.0",
+    "uqr": "^0.1.3",
     "zod": "^4.6.7"
   },
   "repository": {

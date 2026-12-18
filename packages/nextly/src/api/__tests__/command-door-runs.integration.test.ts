@@ -7,8 +7,8 @@
  *
  * - An agent pass is capped by the level: Read only runs reads, Drafts
  *   drafts, Full every level, but on the live site a critical run waits for
- *   the approval page, which can't hold it yet, so it is refused naming the
- *   page, its own code never called. The level asked is the run's own: a
+ *   the approval page: it is held as an approval request, answered 202 with
+ *   the request, its own code never called. The level asked is the run's own: a
  *   draft raised to a change by its input is refused at Drafts, unraised it
  *   runs.
  * - The site's environment decides the page: on production a critical run
@@ -94,6 +94,7 @@ import {
   FIXTURE_POSTS,
   localFixtures,
 } from "../../operations/__tests__/local-door-fixtures";
+import { ApprovalRequests } from "../../domains/agent-access/approvals/approval-requests";
 import { assembleOperationList } from "../../operations/list";
 import { OPERATION_RUN_ACTIVITY_COLLECTION } from "../../operations/run/activity";
 import { rateLimitClient } from "../../plugins/routes/route-options";
@@ -187,7 +188,11 @@ const sweep = writeOperation({
       steps: [`Sweep ${count} posts`],
       triggers: [],
       target: { count },
-      summary: { action: "Sweep", count, unit: "posts" },
+      summary: {
+        action: "Sweep",
+        count,
+        unit: { one: "post", other: "posts" },
+      },
       ...(removesForGood === undefined ? {} : { removesForGood }),
     });
   },
@@ -326,6 +331,11 @@ for (const dialect of getConfiguredTestDialects()) {
       tokens.key = created.key;
       ids.key = created.meta.id;
 
+      const approvals = new ApprovalRequests({
+        db: t.adapter,
+        notices: () => t.getService("noticesService"),
+        credentials: cliCredentialStore(t.adapter),
+      });
       fixtures = localFixtures();
       const list = await assembleOperationList({
         core: [
@@ -360,6 +370,8 @@ for (const dialect of getConfiguredTestDialects()) {
           },
           // The site's own run record, as the live door is handed it.
           runs: () => t.getService("dataRuns"),
+          // The site's approval requests, where a run that needs the page is held.
+          approvals: () => approvals,
         })
       );
       whoIs = async token => {
@@ -424,7 +436,8 @@ for (const dialect of getConfiguredTestDialects()) {
         critical: { operation: purge.id, input: {} },
       };
       const EXCEEDED = "AI_ACCESS_LEVEL_EXCEEDED";
-      const APPROVAL = "APPROVALS_NOT_AVAILABLE";
+      // Held for the approval page: no error, answered 202.
+      const APPROVAL = "held";
       const expected: Record<
         "read-only" | "drafts" | "full",
         Record<keyof typeof ops, string | undefined>
@@ -453,6 +466,11 @@ for (const dialect of getConfiguredTestDialects()) {
         for (const level of ["read", "draft", "change", "critical"] as const) {
           const answer = await serve(ops[level], tokens.pass);
           const code = expected[setting][level];
+          if (code === APPROVAL) {
+            expect(answer.status, `${setting} ${level}`).toBe(202);
+            expect(answer.body.status, `${setting} ${level}`).toBe("held");
+            continue;
+          }
           expect(codeOf(answer), `${setting} ${level}`).toBe(code);
           expect(answer.status, `${setting} ${level}`).toBe(
             code === undefined ? 200 : 403
@@ -497,11 +515,12 @@ for (const dialect of getConfiguredTestDialects()) {
       for (const [setting, token] of asked) {
         await storeLevel(setting);
         const held = await serve(critical, token);
-        expect(held.status, setting).toBe(403);
-        expect(codeOf(held), setting).toBe("APPROVALS_NOT_AVAILABLE");
-        expect((held.body.error as { message: string }).message).toContain(
-          "approval page"
-        );
+        expect(held.status, setting).toBe(202);
+        expect(held.body, setting).toMatchObject({
+          status: "held",
+          exitCode: 5,
+          approval: { state: "waiting" },
+        });
       }
       expect(purge.run).not.toHaveBeenCalled();
 
@@ -522,7 +541,8 @@ for (const dialect of getConfiguredTestDialects()) {
       environment = () => Promise.reject(new Error("no stamp yet"));
       await storeLevel("full");
       const held = await serve({ operation: purge.id, input: {} }, tokens.pass);
-      expect(codeOf(held)).toBe("APPROVALS_NOT_AVAILABLE");
+      expect(held.status).toBe(202);
+      expect(held.body.status).toBe("held");
       expect(purge.run).not.toHaveBeenCalled();
     });
 

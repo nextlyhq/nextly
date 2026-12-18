@@ -385,6 +385,18 @@ export const PLUGIN_CODES = defineCodes({
     cause:
       "`nextly plugins add` was run with no one at a terminal to approve the plan, or with `--json`, and without `--yes`, so it changed nothing.",
   },
+  PLUGIN_ADD_NEEDS_CONSENT: {
+    cause:
+      "`nextly plugins add` refused a plugin that may reach the database directly or decide who is signed in: `nextly.config.ts` does not list it, and only you add that line. Nothing was changed.",
+  },
+  PLUGIN_ADD_ACCESS_DIFFERS: {
+    cause:
+      "Once installed, a plugin's package.json declares other access than the one the plan was read from, so `nextly plugins add` put every project file back and refused it.",
+  },
+  PLUGIN_ADD_CONSENT_NAME_DIFFERS: {
+    cause:
+      "A plugin asking for direct database access or sign-ins names itself otherwise than its package, so a line listing the package grants nothing. `nextly plugins add` put every file back.",
+  },
   PLUGIN_HAS_INSTALL_SCRIPT: {
     cause:
       "A plugin's own package declares an install script (`preinstall`, `install` or `postinstall`). `nextly plugins add` never runs a plugin's own scripts, so it refuses the plugin before installing anything.",
@@ -1040,7 +1052,7 @@ export function installTargetUnclear(name: string | undefined): CliError {
  * (`siteUrl`, `nextly.config.ts`) that a capital would misspell, so the
  * callers write the capital themselves where one belongs.
  */
-const closed = (text: string): string => {
+export const closed = (text: string): string => {
   const trimmed = text.trim();
   return /[.!?]$/.test(trimmed) ? trimmed : `${trimmed}.`;
 };
@@ -1182,11 +1194,14 @@ export function pluginRegistryUnreachable(
  * `nextly plugins add` aimed at a saved site: plugins are added in code, on
  * the person's machine, and reach a site through a deploy.
  */
-export function pluginAddOnSite(site: string): CliError {
+export function pluginAddOnSite(
+  site: string,
+  command: "add" | "update" = "add"
+): CliError {
   return new CliError("PLUGIN_ADD_ON_SITE", {
-    what: `A plugin can't be added on the site "${site}".`,
+    what: `A plugin can't be ${command === "add" ? "added" : "updated"} on the site "${site}".`,
     why: "Plugins are added in code: the package, the configuration and the build change together, and a site gets them when it is deployed. Nothing was changed.",
-    next: "Run `nextly plugins add` without `--site` on your machine, commit the change, and deploy it.",
+    next: `Run \`nextly plugins ${command}\` without \`--site\` on your machine, commit the change, and deploy it.`,
   });
 }
 
@@ -1207,6 +1222,64 @@ export function pluginAddNeedsApproval(
         : "There is no terminal to ask at."
     } Adding a plugin installs code and changes the project, so it needs \`--yes\` to go on without a question. Nothing was changed.`,
     next: `Read the plan, then run \`${command}\` to apply it.`,
+  });
+}
+
+/** What each kind of access only the app's config grants lets a plugin do, in words. */
+const CONSENT_KIND_WORDS = {
+  rawSql: "reach the database directly",
+  login: "decide who is signed in",
+} as const;
+
+/**
+ * The plugin asks for access only the app's own config grants, direct
+ * database access or deciding who is signed in, and the config does not list
+ * it: each kind with the exact line to add. The command never adds the line,
+ * so it changed nothing.
+ */
+export function pluginAddNeedsConsent(
+  name: string,
+  needs: readonly { kind: keyof typeof CONSENT_KIND_WORDS; line: string }[]
+): CliError {
+  const asks = needs.map(need => CONSENT_KIND_WORDS[need.kind]);
+  const lines = needs.map(need => `\`${need.line}\``);
+  return new CliError("PLUGIN_ADD_NEEDS_CONSENT", {
+    what: `${name} was not added: it asks to ${asks.join(" and ")}, which only your nextly.config.ts can grant.`,
+    why: "Nextly never grants that itself, with or without `--yes`: the line naming the plugin goes in your own config, where it is reviewed with your code. Nothing was installed or changed.",
+    next: `Review the plugin, add ${lines.length === 1 ? "this line" : "these lines"} to nextly.config.ts yourself: ${lines.join(" and ")}, then run the add again.`,
+  });
+}
+
+/**
+ * The installed package declares other access than the package.json the plan
+ * was read from: the person approved what the plan showed, so the plugin is
+ * not added, each difference named.
+ */
+export function pluginAddAccessDiffers(
+  name: string,
+  differences: readonly string[]
+): CliError {
+  return new CliError("PLUGIN_ADD_ACCESS_DIFFERS", {
+    what: `${name} as installed declares other access than the plan you approved.`,
+    why: `As installed, ${differences.join("; ")}. The plan was read from the package before it was installed, and an approval covers only what the plan showed, so the plugin was not added. Every project file was put back.`,
+    next: "Check where the package is installed from: an override in package.json, a workspace link, or a registry that serves another package.json. To approve the package as it is there, add it from its folder (`nextly plugins add ./path/to/plugin`), which reads the plan from that folder.",
+  });
+}
+
+/**
+ * A plugin asking for access only the app's config grants names itself
+ * otherwise than its package, so the line the plan named, listing the
+ * package, grants nothing: refused after the install, every file put back.
+ */
+export function pluginAddConsentNameDiffers(
+  packageName: string,
+  pluginName: string,
+  lines: readonly string[]
+): CliError {
+  return new CliError("PLUGIN_ADD_CONSENT_NAME_DIFFERS", {
+    what: `${packageName} names its plugin "${pluginName}", not "${packageName}", and asks for access only your nextly.config.ts can grant.`,
+    why: `The plan lists a plugin under its package's name, the only name known before the install, so ${lines.map(line => `\`${line}\``).join(" and ")} grants this plugin nothing. Every project file was put back.`,
+    next: `If you added that line for this plugin, take it out of nextly.config.ts again. Ask the plugin's author to name the plugin "${packageName}": \`nextly plugins add\` adds a plugin asking for this access only under its package's name.`,
   });
 }
 

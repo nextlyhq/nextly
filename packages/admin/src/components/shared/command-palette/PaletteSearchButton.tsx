@@ -11,7 +11,7 @@
 import { detectApplePlatform } from "@nextlyhq/ui";
 import { useRef, useSyncExternalStore, type JSX } from "react";
 
-import { Search } from "@admin/components/icons";
+import { Search, type LucideIcon } from "@admin/components/icons";
 import { RailEntry } from "@admin/components/layout/sidebar/RailColumn";
 
 import { openCommandPalette } from "./palette-store";
@@ -25,11 +25,23 @@ function searchButtonLabel(apple: boolean): string {
   return apple ? "Search (⌘K)" : "Search (Ctrl+K)";
 }
 
+/**
+ * The icon the rail's Search entry draws. Named so the sidebar's icon test
+ * holds it apart from every other rail item: a second magnifier on the rail
+ * reads as a second way into search.
+ */
+export const RAIL_SEARCH_ICON: LucideIcon = Search;
+
 /** The platform never changes while the page is open. */
 const subscribeNever = () => () => {};
 const appleSnapshot = () => detectApplePlatform();
 // A server render can't know the platform; the first client render corrects it.
 const appleOnServer = () => true;
+
+/** Whether the page runs on an Apple machine, for every place that asks. */
+export function useApplePlatform(): boolean {
+  return useSyncExternalStore(subscribeNever, appleSnapshot, appleOnServer);
+}
 
 /**
  * The rail's Search entry, drawn as every rail entry is. Focus returns to it
@@ -39,16 +51,12 @@ const appleOnServer = () => true;
 export function RailSearchButton(): JSX.Element {
   // The entry gives its select no element, so a layout-free wrapper finds it.
   const wrapper = useRef<HTMLSpanElement>(null);
-  const apple = useSyncExternalStore(
-    subscribeNever,
-    appleSnapshot,
-    appleOnServer
-  );
+  const apple = useApplePlatform();
   return (
     <span ref={wrapper} className="contents">
       <RailEntry
         label={searchButtonLabel(apple)}
-        icon={Search}
+        icon={RAIL_SEARCH_ICON}
         // A button, not a link: it opens the palette and goes nowhere.
         href=""
         asLink={false}

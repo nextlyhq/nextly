@@ -250,4 +250,11 @@ describe("readJournal", () => {
     expect(result.rows[0].startedAt).toBe("2026-04-29T18:00:00.000Z");
     expect(result.rows[0].endedAt).toBe("2026-04-29T18:00:00.500Z");
   });
+
+  it("refuses a cursor id without its time, rather than answering the first page again", async () => {
+    const db = makeFakeDb([baseRow()]);
+    await expect(
+      readJournal({ db, dialect: "postgresql", limit: 20, beforeId: "id-1" })
+    ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+  });
 });

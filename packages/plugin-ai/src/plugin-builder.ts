@@ -45,12 +45,22 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * Two folders' contributions under one key, joined. Lists are joined in order
  * (routes, jobs, collections); records of named entries (services, limits) are
  * joined with a name given twice refused, unless both give a list under it,
- * which is joined in order too (the activity log's `audit.kinds`); anything
- * else is one folder's alone, and a second folder giving it is refused. A
- * refusal names the key, so a clash between two folders surfaces when the
- * config is read, not as one silently replacing the other.
+ * which is joined in order too (the activity log's `audit.kinds`), or both a
+ * record of named entries, which is joined by name in turn (the archive's
+ * `tables`, one folder's and another's), an entry given in both refused;
+ * anything else is one folder's alone, and a second
+ * folder giving it is refused. A refusal names the key, so a clash between
+ * two folders surfaces when the config is read, not as one silently
+ * replacing the other.
  */
-function joined(key: string, held: unknown, added: unknown): unknown {
+function joined(
+  key: string,
+  held: unknown,
+  added: unknown,
+  // Whether this is already a record inside a record: its entries are named
+  // ones, joined only by name, never field by field.
+  inner = false
+): unknown {
   if (Array.isArray(held) && Array.isArray(added)) return [...held, ...added];
   if (key !== "schema" && isRecord(held) && isRecord(added)) {
     const both: Record<string, unknown> = { ...held };
@@ -60,6 +70,8 @@ function joined(key: string, held: unknown, added: unknown): unknown {
         both[name] = value;
       } else if (Array.isArray(kept) && Array.isArray(value)) {
         both[name] = [...kept, ...value];
+      } else if (!inner && isRecord(kept) && isRecord(value)) {
+        both[name] = joined(`${key}.${name}`, kept, value, true);
       } else {
         throw clash(`${key}.${name}`);
       }

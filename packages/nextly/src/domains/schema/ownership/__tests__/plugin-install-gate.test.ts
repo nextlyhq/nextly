@@ -9,6 +9,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import type { SchemaEventRow } from "../../events/schema-events-repository";
+import { ownerRowsToRecord } from "../kept-elements";
 import type { OwnerRecord } from "../owner-registry";
 import {
   assertBootPluginsInstalled,
@@ -243,12 +244,78 @@ describe("assertBootPluginsInstalled", () => {
     ).resolves.toBeUndefined();
   });
 
+  // A plugin `nextly migrate` recorded removed from the config with its data kept, listed again:
+  // refused in production and in development alike, as a `--keep-data` uninstall is, naming the
+  // install that reinstates it. Read as no record, it would only be warned about in development.
+  it.each([true, false])(
+    "refuses a plugin recorded removed from code and listed again (production %s)",
+    async production => {
+      await expect(
+        boot({
+          production,
+          readLifecycleEvents: async () => [
+            lifecycleRow("auth", "installed", 1),
+            lifecycleRow("seo", "installed", 1),
+            lifecycleRow("seo", "removed-from-code", 2),
+          ],
+        })
+      ).rejects.toMatchObject({
+        code: "PLUGIN_SCHEMA_UNINSTALLED",
+        publicMessage: expect.stringContaining(
+          'Run "nextly plugins install seo" to reinstate it with its data'
+        ),
+        logContext: { plugin: "seo", state: "removed-from-code" },
+      });
+    }
+  );
+
+  it("boots once the install that reinstates a plugin removed from code has recorded it", async () => {
+    await expect(
+      boot({
+        readLifecycleEvents: async () => [
+          lifecycleRow("auth", "installed", 1),
+          lifecycleRow("seo", "removed-from-code", 1),
+          lifecycleRow("seo", "installed", 2),
+        ],
+      })
+    ).resolves.toBeUndefined();
+  });
+
   it("refuses a plugin whose owner rows an uninstall marked before these events existed", async () => {
     await expect(
       boot({
         production: false,
         readLifecycleEvents: async () => [lifecycleRow("auth", "installed", 1)],
         readOwners: async () => [ownerRow("seo", "uninstalled")],
+      })
+    ).rejects.toMatchObject({ code: "PLUGIN_SCHEMA_UNINSTALLED" });
+  });
+
+  it("does not take the rows of what a plugin added to a collection's table for its install", async () => {
+    const added = ownerRowsToRecord(
+      [
+        {
+          table: "dc_posts",
+          elementKind: "column",
+          elementName: "seo_score",
+          owner: { kind: "plugin", id: "seo" },
+        },
+      ],
+      new Set(),
+      []
+    );
+    const events = {
+      readLifecycleEvents: async () => [lifecycleRow("auth", "installed", 1)],
+    };
+    await expect(
+      boot({ ...events, readOwners: async () => added })
+    ).rejects.toMatchObject({ code: "PLUGIN_NOT_INSTALLED" });
+    // CONTROL: the same row, marked as an uninstall that kept the data marks it, is read.
+    await expect(
+      boot({
+        ...events,
+        readOwners: async () =>
+          added.map(row => ({ ...row, state: "orphaned" as const })),
       })
     ).rejects.toMatchObject({ code: "PLUGIN_SCHEMA_UNINSTALLED" });
   });

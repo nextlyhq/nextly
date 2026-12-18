@@ -164,7 +164,9 @@ export function mcpPlugin(options: McpPluginOptions = {}): PluginDefinition {
     repository: "https://github.com/nextlyhq/nextly",
     license: "MIT",
     admin: {
-      appearance: { tint: "teal" },
+      // `Bot`, the glyph the admin already draws for an agent, since the
+      // plugin serves agents. Without one the admin draws a generic package.
+      appearance: { icon: "Bot", tint: "teal" },
       description:
         "Experimental. Serves a Model Context Protocol endpoint for AI agents when enabled, authenticated like every other Nextly route. Agents read what their credential may read and where documents stand in review, and may submit for review; no tool approves, requests changes, publishes, or creates, updates or deletes content.",
     },

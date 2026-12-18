@@ -60,6 +60,21 @@ export const SITE_CODES = defineCodes({
     cause:
       "A saved site answered a call from the command line with an error this command line has no code of its own for, or could not be reached partway through a run.",
   },
+  // A person's own change on a live site, asked about at their terminal before it is sent.
+  SITE_RUN_DECLINED: {
+    cause:
+      "A change on a live site was not confirmed at the terminal: its question was answered no or left unanswered, or the site's name was typed wrong, so nothing was sent to run.",
+  },
+  // A person's own change on a live site that nobody can be asked about here, given no `--yes`.
+  SITE_RUN_CONFIRMATION_REQUIRED: {
+    cause:
+      "A change on a live site, run on your own sign-in, asks before it is sent, and no terminal could ask it (output that isn't a terminal, CI, or --non-interactive) and --yes was not given, so nothing was sent to run.",
+  },
+  // `--yes` meeting a question it never answers (`cli/render/yes-answers.ts`).
+  YES_NOT_ACCEPTED: {
+    cause:
+      "--yes was given for a question it never answers: consent to remove content or media on a live site, or a live site's question about an agent's run, so nothing was sent to run.",
+  },
   PROTOCOL_VERSION_UNSUPPORTED: {
     cause:
       "The command line and the site share no command protocol version, so nothing was sent; the command line or the site must be upgraded.",
@@ -245,5 +260,66 @@ export function siteSignInElsewhere(
     why: "A sign-in is sent only to the address it was made at. The saved site's address and its issuer name different places: the saved-sites file may have been edited to send your sign-in elsewhere.",
     next: `Check ${SITES_FILE}. If ${url} is the site you mean, sign in to it with \`nextly login ${url}\`.`,
     context: { site: name },
+  });
+}
+
+/**
+ * A person's own run of `command` on the saved site `name` (at `url`) was not confirmed at their
+ * terminal: `typedName` says whether the question asked for the site's name to be typed, which
+ * a run that removes content or media asks for, or for a yes. Nothing was sent to run.
+ */
+export function siteRunDeclined(
+  command: readonly string[],
+  name: string,
+  url: string,
+  typedName: boolean
+): CliError {
+  return new CliError("SITE_RUN_DECLINED", {
+    what: `\`nextly ${command.join(" ")}\` was not run on ${siteHost(url)}: ${typedName ? `the name typed is not "${name}"` : "the question was not answered yes"}. Nothing was sent to run.`,
+    why: typedName
+      ? "A run that removes content or media on a live site goes ahead from a person's terminal only once they type the site's saved name exactly. Anything else, Enter and the end of input included, is no."
+      : "A change on a live site goes ahead from a person's terminal only once they answer y. Enter and the end of input are no.",
+    next: typedName
+      ? `Run the command again and type ${name} when asked.`
+      : "Run the command again and answer y, or give --yes to answer it without being asked.",
+    context: { site: name, typedName },
+  });
+}
+
+/**
+ * A person's own change, `command`, on the saved site `name` at `url` could not be asked about:
+ * nobody can answer at this terminal (`canPrompt`), and `--yes` was not given. A run on the
+ * person's own sign-in is never sent unasked; `typedName` where its question is the site's name,
+ * which `--yes` never answers. Nothing was sent to run.
+ */
+export function siteRunConfirmationRequired(
+  command: readonly string[],
+  name: string,
+  url: string,
+  typedName: boolean
+): CliError {
+  return new CliError("SITE_RUN_CONFIRMATION_REQUIRED", {
+    what: `\`nextly ${command.join(" ")}\` was not run on ${siteHost(url)}: it asks before it is sent, and nobody could be asked here. Nothing was sent to run.`,
+    why: "A change on a live site, run on your own sign-in, goes ahead only once you confirm it. No terminal is attached to ask (or `--non-interactive` was given, or `CI` is set), and `--yes` was not given.",
+    next: typedName
+      ? `Run it again from your own terminal and type ${name} when asked: --yes never answers a run that removes content or media.`
+      : `Run it again from your own terminal and answer y, or give --yes to answer it without being asked.`,
+    context: { site: name, typedName },
+  });
+}
+
+/**
+ * `--yes` was given to a run of `command` on the saved site at `url` whose question it never
+ * answers; `needs` is what must happen instead, as `yesAnswer` says it. Nothing was sent to run.
+ */
+export function yesNotAccepted(
+  command: readonly string[],
+  url: string,
+  needs: string
+): CliError {
+  return new CliError("YES_NOT_ACCEPTED", {
+    what: `\`nextly ${command.join(" ")}\` was not run on ${siteHost(url)}: this run needs ${needs}. Nothing was sent to run.`,
+    why: "--yes answers routine questions only: never consent to remove content or media on a live site, and never a live site's question about a run an agent makes.",
+    next: "Run it again without --yes: a person answers its question at their own terminal, and the site's own rules decide an agent's run.",
   });
 }
