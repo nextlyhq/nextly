@@ -19,6 +19,7 @@ import {
 } from "../../../schemas/schema-owners";
 import { asRepositoryDb, type RepositoryDb } from "../events/repository-db";
 import { assertSchemaLockHeld } from "../pipeline/schema-lock";
+import { elementNameKey } from "../utils/resolve-catalog-name";
 
 import {
   ownerRecordKey,
@@ -88,12 +89,14 @@ export async function schemaOwnersTableExists(adapter: {
 
 export class SchemaOwnersRepository {
   private readonly db: RepositoryDb;
+  private readonly dialect: SupportedDialect;
   private readonly table: ReturnType<
     typeof schemaOwnersTables
   >["nextlySchemaOwners"];
 
   constructor(db: unknown, dialect: SupportedDialect) {
     this.db = asRepositoryDb(db);
+    this.dialect = dialect;
     this.table = schemaOwnersTables(dialect).nextlySchemaOwners;
   }
 
@@ -171,9 +174,16 @@ export class SchemaOwnersRepository {
     rows: readonly OwnerRecord[]
   ): Promise<Array<{ row: OwnerRecord; recordedOwner: string }>> {
     if (rows.length === 0) return [];
+    // Keyed by the element's name as the database compares it (`elementNameKey`), so a row for
+    // `idx_stamp` is found for `idx_STAMP` where the two name one index (SQLite, MySQL).
+    const keyOf = (row: OwnerRecord) =>
+      ownerRecordKey({
+        ...row,
+        elementName: elementNameKey(this.dialect, row.elementName ?? ""),
+      });
     const existing = new Map(
       (await this.read([...new Set(rows.map(row => row.tableName))])).map(
-        row => [ownerRecordKey(row), row]
+        row => [keyOf(row), row]
       )
     );
     // A run that lost the schema lock since its read writes none of them (`assertSchemaLockHeld`):
@@ -182,7 +192,7 @@ export class SchemaOwnersRepository {
     const now = new Date();
     const kept: Array<{ row: OwnerRecord; recordedOwner: string }> = [];
     for (const row of rows) {
-      const found = existing.get(ownerRecordKey(row));
+      const found = existing.get(keyOf(row));
       if (found === undefined) {
         await this.insertRow(row, now);
       } else if (

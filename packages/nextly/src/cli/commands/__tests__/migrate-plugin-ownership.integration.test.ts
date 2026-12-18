@@ -20,6 +20,7 @@ import {
   buildExtensionSchema,
   type ExtensionSchema,
 } from "../../../domains/schema/extension/build-extension-schema";
+import type { SchemaDraft } from "../../../domains/schema/extension/draft";
 import { col, defineTable } from "../../../domains/schema/extension/dsl";
 import { getSchemaEventsDdl } from "../../../domains/schema/events/schema-events-ddl";
 import { SchemaEventsRepository } from "../../../domains/schema/events/schema-events-repository";
@@ -157,6 +158,47 @@ describe.each(getConfiguredTestDialects())(
 
     function owners() {
       return new SchemaOwnersRepository(handle.adapter.getDrizzle(), dialect);
+    }
+
+    /**
+     * A collection's table made by the app's migrations, with an `id` and the text `columns`, and
+     * the schema of `plugin` adding `extension` to it.
+     */
+    async function pluginExtending(
+      table: string,
+      columns: readonly string[],
+      plugin: string,
+      extension: Parameters<SchemaDraft["extendTable"]>[1]
+    ): Promise<ExtensionSchema> {
+      await handle.adapter.executeQuery(
+        `CREATE TABLE ${quoted(dialect, table)} (${[
+          `${quoted(dialect, "id")} VARCHAR(36)`,
+          ...columns.map(column => `${quoted(dialect, column)} VARCHAR(64)`),
+        ].join(", ")})`
+      );
+      return buildExtensionSchema({
+        dialect,
+        coreTableNames: CORE_TABLE_NAMES,
+        entities: [
+          {
+            name: table,
+            slug: table,
+            entityKind: "collection",
+            columns: [{ name: "id", nullable: false }],
+          },
+        ],
+        pluginPrefixes: new Map([[plugin, plugin]]),
+        plugins: [
+          {
+            owner: { kind: "plugin", id: plugin },
+            extend: [
+              ({ schema: draft }) => {
+                draft.extendTable(table, extension);
+              },
+            ],
+          },
+        ],
+      });
     }
 
     // In the plugin's run order: the ledger is read unordered, and rows of
@@ -451,55 +493,37 @@ describe.each(getConfiguredTestDialects())(
       ).toEqual(["hando"]);
     });
 
-    it("never replaces a row another run recorded for the element after this run read the rows, and says so", async () => {
-      const table = "dc_raced";
-      const q = (name: string) =>
-        dialect === "mysql" ? `\`${name}\`` : `"${name}"`;
-      // The element is there, made by the app's migrations.
-      await handle.adapter.executeQuery(
-        `CREATE TABLE ${q(table)} (${q("id")} VARCHAR(36), ${q("raced_marker")} VARCHAR(64))`
-      );
-      const schema = await buildExtensionSchema({
-        dialect,
-        coreTableNames: CORE_TABLE_NAMES,
-        entities: [
-          {
-            name: table,
-            slug: "raced",
-            entityKind: "collection",
-            columns: [{ name: "id", nullable: false }],
-          },
-        ],
-        pluginPrefixes: new Map([["racer", "racer"]]),
-        plugins: [
-          {
-            owner: { kind: "plugin", id: "racer" },
-            extend: [
-              ({ schema: draft }) => {
-                draft.extendTable(table, {
-                  columns: { raced_marker: col.shortText({ nullable: true }) },
-                });
-              },
-            ],
-          },
-        ],
-      });
-      // Another run records the column as another plugin's, after this run read no row for it.
-      const repository = owners();
-      await repository.upsert(
+    /** A row naming `owner` for `table`'s element, as a run before this one recorded it. */
+    async function recordedAs(
+      table: string,
+      elementKind: "column" | "index",
+      elementName: string,
+      owner: string
+    ): Promise<void> {
+      await owners().upsert(
         ownerRowsToRecord(
           [
             {
               table,
-              elementKind: "column",
-              elementName: "raced_marker",
-              owner: { kind: "plugin", id: "first-in" },
+              elementKind,
+              elementName,
+              owner: { kind: "plugin", id: owner },
             },
           ],
           new Set(),
           []
         )
       );
+    }
+
+    it("never replaces a row another run recorded for the element after this run read the rows, and says so", async () => {
+      const table = "dc_raced";
+      // The element is there, made by the app's migrations.
+      const schema = await pluginExtending(table, ["raced_marker"], "racer", {
+        columns: { raced_marker: col.shortText({ nullable: true }) },
+      });
+      // Another run records the column as another plugin's, after this run read no row for it.
+      await recordedAs(table, "column", "raced_marker", "first-in");
       const warned: string[] = [];
       // The rows as this run read them before the other run's write: none for the column.
       await recordEntityElementOwners(
@@ -510,7 +534,7 @@ describe.each(getConfiguredTestDialects())(
         { read: () => Promise.resolve([]) }
       );
 
-      expect((await repository.read([table])).map(row => row.ownerId)).toEqual([
+      expect((await owners().read([table])).map(row => row.ownerId)).toEqual([
         "first-in",
       ]);
       expect(warned.join("\n")).toContain("cannot take it over");
@@ -518,37 +542,8 @@ describe.each(getConfiguredTestDialects())(
 
     it("records no row once another run took the schema lock between this run's read and its write, and says so", async () => {
       const table = "dc_lapsed";
-      const q = (name: string) =>
-        dialect === "mysql" ? `\`${name}\`` : `"${name}"`;
-      await handle.adapter.executeQuery(
-        `CREATE TABLE ${q(table)} (${q("id")} VARCHAR(36), ${q("lapsed_marker")} VARCHAR(64))`
-      );
-      const schema = await buildExtensionSchema({
-        dialect,
-        coreTableNames: CORE_TABLE_NAMES,
-        entities: [
-          {
-            name: table,
-            slug: "lapsed",
-            entityKind: "collection",
-            columns: [{ name: "id", nullable: false }],
-          },
-        ],
-        pluginPrefixes: new Map([["lapser", "lapser"]]),
-        plugins: [
-          {
-            owner: { kind: "plugin", id: "lapser" },
-            extend: [
-              ({ schema: draft }) => {
-                draft.extendTable(table, {
-                  columns: {
-                    lapsed_marker: col.shortText({ nullable: true }),
-                  },
-                });
-              },
-            ],
-          },
-        ],
+      const schema = await pluginExtending(table, ["lapsed_marker"], "lapser", {
+        columns: { lapsed_marker: col.shortText({ nullable: true }) },
       });
       const warned: string[] = [];
       try {
@@ -590,6 +585,73 @@ describe.each(getConfiguredTestDialects())(
 
       expect(await owners().read([table])).toEqual([]);
       expect(warned.join("\n")).toContain("lost the schema lock");
+    });
+
+    it.skipIf(dialect !== "sqlite")(
+      "does not take an index whose name differs from the plugin's only in a non-ASCII letter's case as held on SQLite",
+      async () => {
+        const table = "dc_umlaut";
+        const schema = await pluginExtending(
+          table,
+          ["umlaut_marker"],
+          "umlauter",
+          {
+            columns: { umlaut_marker: col.shortText({ nullable: true }) },
+            indexes: [{ columns: ["umlaut_marker"], name: "idx_\u00c4" }],
+          }
+        );
+        // SQLite folds only A to Z, so this index and the plugin's `idx_Ä` are two indexes.
+        await handle.adapter.executeQuery(
+          `CREATE INDEX "idx_\u00e4" ON "${table}" ("umlaut_marker")`
+        );
+
+        await recordEntityElementOwners(
+          schema,
+          handle.adapter.getDrizzle(),
+          dialect,
+          { warn: () => {} }
+        );
+
+        // The control: the run recorded the column the database holds.
+        expect(
+          (await owners().read([table])).map(row => [
+            row.elementKind,
+            row.elementName,
+          ])
+        ).toEqual([["column", "umlaut_marker"]]);
+      }
+    );
+
+    it("writes no second row for an index a removed plugin left that another plugin declares in another case, and says so where the names are one", async () => {
+      const table = "dc_stamped";
+      const schema = await pluginExtending(table, ["stamp"], "later", {
+        columns: { stamp: col.shortText({ nullable: true }) },
+        indexes: [{ columns: ["stamp"], name: "idx_STAMP" }],
+      });
+      // The removed plugin's index, still on the table with its row.
+      await handle.adapter.executeQuery(
+        `CREATE INDEX ${quoted(dialect, "idx_stamp")} ON ${quoted(dialect, table)} (${quoted(dialect, "stamp")})`
+      );
+      await recordedAs(table, "index", "idx_stamp", "earlier");
+      const warned: string[] = [];
+
+      // A run that stopped before the later plugin's file: the database holds only the earlier index.
+      await recordEntityElementOwners(
+        schema,
+        handle.adapter.getDrizzle(),
+        dialect,
+        { warn: message => warned.push(message) }
+      );
+
+      expect(
+        (await owners().read([table]))
+          .filter(row => row.elementKind === "index")
+          .map(row => [row.elementName, row.ownerId])
+      ).toEqual([["idx_stamp", "earlier"]]);
+      // PostgreSQL keeps the two names apart, so there the later index is not held and nothing is said.
+      expect(
+        warned.some(message => message.includes("cannot take it over"))
+      ).toBe(dialect !== "postgresql");
     });
 
     it("passes the boot gate for a plugin whose modules own no table", async () => {

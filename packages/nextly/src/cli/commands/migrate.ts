@@ -356,6 +356,7 @@ import {
   newestAppliedAppMigration,
   writeRegistryRows,
 } from "../../domains/schema/schema-version";
+import { elementNameKey } from "../../domains/schema/utils/resolve-catalog-name";
 import {
   fileTypeChangeRefusals,
   fileTypeChangesOf,
@@ -2472,13 +2473,11 @@ export async function recordEntityElementOwners(
   const live = await introspectLiveSnapshot(db, dialect, [
     ...new Set(judged.onEntities.map(element => element.table)),
   ]);
-  // Names compared as each database compares them. PostgreSQL keeps a quoted name's case, so
-  // `idx_stamp` and `idx_Stamp` are two indexes: compared exactly. MySQL compares index and column
-  // names without case, and SQLite compares identifiers without ASCII case: compared folded.
-  const sameName =
-    dialect === "postgresql"
-      ? (a: string, b: string) => a === b
-      : (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+  // Names compared as each database compares them (`elementNameKey`): exactly on PostgreSQL,
+  // `A`-`Z` folded on SQLite, folded across the character set on MySQL. The tables named here are
+  // the app's and core's, whose names Nextly makes in lower case, so the rule serves them too.
+  const sameName = (a: string, b: string) =>
+    elementNameKey(dialect, a) === elementNameKey(dialect, b);
   const holds = (element: ContributedElement): boolean => {
     const table = live.tables.find(each => sameName(each.name, element.table));
     const named = table?.[LIVE_DIMENSION[element.elementKind]] as
