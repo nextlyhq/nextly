@@ -446,6 +446,62 @@ export interface AIProviderEmbedOutcome {
 }
 
 /**
+ * @experimental How one check of a key test ended: passed, failed, or not
+ * tested (the provider can't be checked without making something, or no
+ * role uses it). Only a failed check fails the test.
+ */
+export const AI_KEY_TEST_RESULTS = ["passed", "failed", "not-tested"] as const;
+
+/** @experimental One of {@link AI_KEY_TEST_RESULTS}. */
+export type AIKeyTestResult = (typeof AI_KEY_TEST_RESULTS)[number];
+
+/**
+ * @experimental One line of a key test: a configured provider's key, or a
+ * role's model (its fallback on a line of its own), with what came of it in
+ * plain words. Never a key, nor anything a provider answered beyond the
+ * fact of its answer.
+ */
+export interface AIKeyTestCheck {
+  /** A provider's key, or a role's model. */
+  readonly kind: "provider" | "role";
+  /** The provider, by the id the site configures it under. */
+  readonly provider: string;
+  /** The role, for a role's line; null for a provider's. */
+  readonly role: AIModelRole | null;
+  /** Whether the line is the role's fallback model rather than its own. */
+  readonly fallback: boolean;
+  /** The model asked, for a role's line; null for a provider's. */
+  readonly model: string | null;
+  readonly result: AIKeyTestResult;
+  /** What came of it, and for a failure what to do next, in plain words. */
+  readonly message: string;
+  /** A failure's error code; null otherwise. */
+  readonly code: string | null;
+  /** The code's docs page; null where there is no code. */
+  readonly docs: string | null;
+  /** How long the model took, in milliseconds; null where none was asked. */
+  readonly ms: number | null;
+  /**
+   * What the check cost, in millionths of a US dollar, as the usage ledger
+   * recorded it; null where nothing was sent or the model has no price.
+   */
+  readonly costMicroUsd: number | null;
+}
+
+/** @experimental What a key test found, one line per provider and per role. */
+export interface AIKeyTestReport {
+  readonly checks: readonly AIKeyTestCheck[];
+}
+
+/** @experimental What core hands the provider for a key test. */
+export interface AIKeyTestRequest {
+  /** The person the test runs for, or null for trusted server code. */
+  readonly personId: string | null;
+  /** How the test started, as core derived it: attribution only. */
+  readonly startedBy: AIRunStartedBy;
+}
+
+/**
  * @experimental The service an AI provider contributes under
  * {@link AI_SERVICE}. Core has checked the caller before calling any of it.
  */
@@ -460,6 +516,14 @@ export interface AIProvider {
   run(request: AIProviderRunRequest): Promise<AIProviderRunOutcome>;
   stream(request: AIProviderRunRequest): Promise<AIProviderStream>;
   embed(request: AIProviderEmbedRequest): Promise<AIProviderEmbedOutcome>;
+  /**
+   * @experimental Checks each configured provider's key and each role's
+   * model with the smallest request that proves it answers as the role
+   * needs, and reports each in plain words. Core asks it only of a caller
+   * who may manage AI's settings. Optional: a provider older than this
+   * contract has none, and core then says the test isn't available.
+   */
+  test?(request: AIKeyTestRequest): Promise<AIKeyTestReport>;
 }
 
 /**
