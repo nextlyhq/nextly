@@ -16,13 +16,17 @@
  * which a gate run on every deploy would fail forever; a declared side missing Nextly's, the app's
  * or a plugin's tables, which hides every difference on them; and any write, which the gate would
  * repeat on every deploy. So each case asserts the exact list of differences, not only the code,
- * and the clean case compares every table and its row count before and after.
+ * and both the clean database and one with differences are compared whole before and after a run:
+ * every table's columns, indexes and constraints, every row's values, the lock table's rows, and
+ * on SQLite the files beside the database. A run that repaired what it found would pass a check on
+ * a clean database, where there is nothing to repair; only the one with differences tells them
+ * apart.
  *
  * The commands are driven themselves (`runMigrateCreate`, `runMigrate`, `runMigrateStatus`)
  * against a project folder and a database of the test's own; only the config file is not read
  * from disk.
  */
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -41,6 +45,8 @@ import { createAdapter } from "../../../database/factory";
 import { shutdownServices } from "../../../di/register";
 import { buildExtensionSchema } from "../../../domains/schema/extension/build-extension-schema";
 import { col, defineTable } from "../../../domains/schema/extension/dsl";
+import { introspectLiveSnapshot } from "../../../domains/schema/pipeline/diff/introspect-live";
+import type { NextlySchemaSnapshot } from "../../../domains/schema/pipeline/diff/types";
 import { setNonInteractive } from "../../../domains/schema/migrate/can-prompt";
 import type { PluginMigration } from "../../../domains/schema/migrate/plugin/plugin-migration";
 import { buildPluginMigration } from "../../../domains/schema/migrate-create/generate-plugin";
@@ -95,7 +101,14 @@ const ITEMS = `${PREFIX}__items`;
 const INDEX = "idx_mss_items_label";
 const FOREIGN_KEY = "fk_mss_items_list";
 
-const lists = defineTable("lists", { id: col.id(), title: col.shortText() });
+/** A declared unique index, which another index of the same shape can meet under another name. */
+const lists = defineTable(
+  "lists",
+  { id: col.id(), title: col.shortText() },
+  {
+    indexes: [{ columns: ["title"], unique: true, name: "uq_mss_lists_title" }],
+  }
+);
 /** A database-assigned key: PostgreSQL gives it a sequence default the declaration does not name. */
 const counters = defineTable("counters", {
   id: col.serial(),
@@ -159,7 +172,10 @@ async function pluginModule(): Promise<PluginMigration> {
   return built.module;
 }
 
-function siteConfig(module: PluginMigration) {
+function siteConfig(
+  module: PluginMigration,
+  extraPlugins: readonly ReturnType<typeof definePlugin>[] = []
+) {
   return defineConfig({
     collections: [
       defineCollection({
@@ -196,6 +212,7 @@ function siteConfig(module: PluginMigration) {
           },
         },
       }),
+      ...extraPlugins,
     ],
     fieldGroups: [
       defineFieldGroup({
@@ -284,7 +301,7 @@ describe.each(getConfiguredTestDialects())(
     }
 
     /** `nextly migrate:create`, which must succeed. */
-    async function migrateCreate(): Promise<void> {
+    async function migrateCreate(name = "init"): Promise<void> {
       tick();
       const { context, said } = command();
       setNonInteractive(true);
@@ -292,7 +309,7 @@ describe.each(getConfiguredTestDialects())(
         throw new Error(`exit ${String(code)}\n${said.join("\n")}`);
       });
       try {
-        await runMigrateCreate("init", { cwd: state.dir }, context);
+        await runMigrateCreate(name, { cwd: state.dir }, context);
       } finally {
         exit.mockRestore();
         setNonInteractive(false);
@@ -464,19 +481,46 @@ describe.each(getConfiguredTestDialects())(
       );
     }
 
-    /** Every table with its row count. */
-    async function databaseState(): Promise<Record<string, number>> {
+    /**
+     * Everything a write could change: each table, its columns, indexes and constraints as the
+     * catalog reads them, every row's values, and on SQLite the files beside the database.
+     */
+    async function fullState(): Promise<{
+      schema: NextlySchemaSnapshot;
+      rows: Record<string, string[]>;
+      files: string[];
+    }> {
       const adapter = await open();
       try {
-        const counts: Record<string, number> = {};
-        for (const name of (await adapter.listTables()).sort()) {
-          const q = dialect === "mysql" ? `\`${name}\`` : `"${name}"`;
-          const rows = await adapter.executeQuery<{ n: unknown }>(
-            `SELECT COUNT(*) AS n FROM ${q}`
+        const tables = (await adapter.listTables()).sort();
+        const read = await introspectLiveSnapshot(
+          adapter.getDrizzle(),
+          dialect,
+          tables
+        );
+        const rows: Record<string, string[]> = {};
+        for (const name of tables) {
+          const all = await adapter.executeQuery<Record<string, unknown>>(
+            `SELECT * FROM ${q(name)}`
           );
-          counts[name] = Number(rows[0]?.n ?? 0);
+          rows[name] = all
+            .map(row =>
+              JSON.stringify(row, (_key, value: unknown) =>
+                typeof value === "bigint" ? value.toString() : value
+              )
+            )
+            .sort();
         }
-        return counts;
+        return {
+          schema: {
+            ...read,
+            tables: [...read.tables].sort((a, b) =>
+              a.name.localeCompare(b.name)
+            ),
+          },
+          rows,
+          files: dialect === "sqlite" ? readdirSync(state.dir).sort() : [],
+        };
       } finally {
         await adapter.disconnect();
       }
@@ -486,7 +530,7 @@ describe.each(getConfiguredTestDialects())(
       dialect === "mysql" ? `\`${name}\`` : `"${name}"`;
 
     it("a database the migrations just built: exit 0, every declared table compared, nothing written", async () => {
-      const before = await databaseState();
+      const before = await fullState();
 
       const checked = await status();
       const listed = await status({ check: false });
@@ -499,7 +543,7 @@ describe.each(getConfiguredTestDialects())(
       expect(listed.code, listed.said).toBe(0);
       expect(json.code, json.said).toBe(0);
       expect(json.differences).toEqual([]);
-      expect(await databaseState()).toEqual(before);
+      expect(await fullState()).toEqual(before);
       // Nextly's own tables, the app's and the plugin's are each among those compared: each one
       // dropped is named, and nothing else is. A core table is named by the statements the core
       // upgrade would run to make it again, or, where that push falls back to its baseline, as absent.
@@ -604,7 +648,7 @@ describe.each(getConfiguredTestDialects())(
       // The diff leaves such an index alone, since no migration made it; it still refuses rows the
       // declaration accepts.
       await run(
-        `CREATE UNIQUE INDEX ${q("mss_lists_title_key")} ON ${q(LISTS)} (${q("title")})`
+        `CREATE UNIQUE INDEX ${q("mss_items_label_key")} ON ${q(ITEMS)} (${q("label")})`
       );
 
       const checked = await status({ json: true });
@@ -613,8 +657,137 @@ describe.each(getConfiguredTestDialects())(
       expect(checked.differences).toEqual([
         {
           kind: "+",
+          table: ITEMS,
+          detail: `index 'mss_items_label_key' on '${ITEMS}' present in DB`,
+        },
+      ]);
+    }, 240_000);
+
+    it("a declared unique index met by a unique index of the same shape under another name: not a difference; one of another shape is", async () => {
+      // As after a rename by hand, or an earlier release's inline UNIQUE: the same columns in the
+      // same order, unique, with no predicate on either side.
+      await run(
+        dialect === "mysql"
+          ? `DROP INDEX ${q("uq_mss_lists_title")} ON ${q(LISTS)}`
+          : `DROP INDEX ${q("uq_mss_lists_title")}`,
+        `CREATE UNIQUE INDEX ${q("mss_lists_title_key")} ON ${q(LISTS)} (${q("title")})`
+      );
+
+      const met = await status({ json: true });
+
+      expect(met.code, met.said).toBe(0);
+      expect(met.differences).toEqual([]);
+
+      // The control: unique over other columns enforces something the declaration does not.
+      await run(
+        `CREATE UNIQUE INDEX ${q("mss_lists_title_id_key")} ON ${q(LISTS)} (${q("title")}, ${q("id")})`
+      );
+
+      const other = await status({ json: true });
+
+      expect(other.code, other.said).toBe(2);
+      expect(other.differences).toEqual([
+        {
+          kind: "+",
           table: LISTS,
-          detail: `index 'mss_lists_title_key' on '${LISTS}' present in DB`,
+          detail: `index 'mss_lists_title_id_key' on '${LISTS}' present in DB`,
+        },
+      ]);
+    }, 240_000);
+
+    it("the per-document columns nextly migrate adds: a dropped _revision on a collection and an extra one on a plugin table are each named", async () => {
+      await run(
+        `ALTER TABLE ${q("dc_mss_posts")} DROP COLUMN ${q("_revision")}`
+      );
+
+      const dropped = await status({ json: true });
+
+      expect(dropped.code, dropped.said).toBe(2);
+      expect(dropped.differences).toEqual([
+        {
+          kind: "-",
+          table: "dc_mss_posts",
+          detail: "dc_mss_posts._revision absent from DB",
+        },
+      ]);
+
+      await run(
+        `ALTER TABLE ${q("dc_mss_posts")} ADD COLUMN ${q("_revision")} INTEGER DEFAULT 1 NOT NULL`,
+        `ALTER TABLE ${q(LISTS)} ADD COLUMN ${q("_revision")} INTEGER`
+      );
+
+      const extra = await status({ json: true });
+
+      expect(extra.code, extra.said).toBe(2);
+      expect(extra.differences).toEqual([
+        {
+          kind: "+",
+          table: LISTS,
+          detail: `${LISTS}._revision present in DB`,
+        },
+      ]);
+    }, 240_000);
+
+    it("a database with differences: --schema --check names them and changes nothing, no lock row and no file", async () => {
+      await run(
+        `ALTER TABLE ${q("dc_mss_posts")} DROP COLUMN ${q("summary")}`,
+        `ALTER TABLE ${q("dc_mss_posts")} DROP COLUMN ${q("_revision")}`,
+        dialect === "mysql"
+          ? `DROP INDEX ${q(INDEX)} ON ${q(ITEMS)}`
+          : `DROP INDEX ${q(INDEX)}`,
+        `INSERT INTO ${q(LISTS)} (${q("id")}, ${q("title")}) VALUES ('018f2c2e-0000-7000-8000-000000000001', 'kept as written')`
+      );
+      const before = await fullState();
+
+      const checked = await status({ json: true });
+
+      expect(checked.code, checked.said).toBe(2);
+      expect(checked.differences?.length).toBe(3);
+      const after = await fullState();
+      // Every table, column, index and constraint, and every row, as it was.
+      expect(after).toEqual(before);
+      // The lock table's rows included: the check took no lock, not even for a moment it gave back.
+      expect(after.rows.nextly_schema_lock ?? []).toEqual(
+        before.rows.nextly_schema_lock ?? []
+      );
+    }, 240_000);
+
+    it("a collection a removed plugin contributed stays compared, since the migrations keep its table", async () => {
+      const keeper = definePlugin({
+        name: "@test/mss-keeper",
+        version: "1.0.0",
+        nextly: "*",
+        contributes: {
+          collections: [
+            defineCollection({
+              slug: "mss_kept",
+              fields: [text({ name: "note" })],
+            }),
+          ],
+        },
+      });
+      state.config = siteConfig(module, [keeper]);
+      await migrateCreate("add_kept");
+      await migrate();
+      // The plugin taken out of the configuration: its collection's table stays, as the
+      // migrations keep it.
+      state.config = siteConfig(module);
+
+      const kept = await status({ json: true });
+
+      expect(kept.code, kept.said).toBe(0);
+      expect(kept.differences).toEqual([]);
+
+      await run(`DROP TABLE ${q("dc_mss_kept")}`);
+
+      const dropped = await status({ json: true });
+
+      expect(dropped.code, dropped.said).toBe(2);
+      expect(dropped.differences).toEqual([
+        {
+          kind: "-",
+          table: "dc_mss_kept",
+          detail: "table 'dc_mss_kept' absent from DB",
         },
       ]);
     }, 240_000);

@@ -22,7 +22,9 @@
  * each difference is named as `nextly migrate` names drift (`toDriftItem`). The extension schema
  * is compiled over the field groups' stored names, and the app's inputs read what `nextly migrate`
  * reads of the database, so a site whose field groups moved to the current names compares them
- * under those names. What Nextly keeps in a database on purpose
+ * under those names. The per-document columns `nextly migrate` adds itself, which the diff leaves
+ * out, are compared from the step that adds them (`missingDocumentColumns`); a unique index the
+ * database holds under a name Nextly does not manage is named unless it enforces a declared one. What Nextly keeps in a database on purpose
  * is not a difference: what a plugin taken out of the configuration added to another owner's
  * table, which the push and `nextly migrate` leave in place (`keptElements`), and the retired media
  * `sizes` column, which the core reconcile keeps until `nextly media remove-sizes --apply --drop`
@@ -49,6 +51,7 @@ import {
 import { compileExtensionSchema } from "../../domains/schema/extension/publish";
 import { planCoreReconcile } from "../../domains/schema/migrate/core-reconcile";
 import { describeDeletion } from "../../domains/schema/migrate/data-loss-consent";
+import { missingDocumentColumns } from "../../domains/schema/migrate/document-columns";
 import { toDriftItem } from "../../domains/schema/migrate/drift-reconcile";
 import {
   isNewDatabaseHistoryUnreadable,
@@ -67,9 +70,13 @@ import { readKeptPluginElements } from "../../domains/schema/ownership/recorded-
 import { readingOthersElements } from "../../domains/schema/ownership/removed-elements";
 import { planPending } from "../../domains/schema/pending/plan-pending";
 import { diffSnapshots } from "../../domains/schema/pipeline/diff/diff";
-import { isManagedIndexName } from "../../domains/schema/pipeline/diff/index-util";
+import {
+  isManagedIndexName,
+  keyedIndexes,
+} from "../../domains/schema/pipeline/diff/index-util";
 import { introspectLiveSnapshot } from "../../domains/schema/pipeline/diff/introspect-live";
 import type {
+  ColumnSpec,
   ContributedElements,
   NextlySchemaSnapshot,
   Operation,
@@ -80,6 +87,7 @@ import {
   findCoreSchemaDrift,
   findMissingCoreTables,
 } from "../../init/core-schema-drift";
+import { isNextlyOwnedDocumentColumn } from "../../lib/system-columns";
 import type { DeferredExtend } from "../../plugins/schema/apply-contributions";
 import { getCoreSchema, getCoreTableNames } from "../../schemas/core-schema";
 
@@ -238,12 +246,15 @@ function tableOf(op: Operation): string {
 }
 
 /**
- * Each unique index the database holds on a declared table that its declaration does not, whatever
+ * Each unique index the database holds on a declared table that no declared index matches, whatever
  * its name, as the operation that names it (`add_index`, read declared to live: present in the
- * database). The diff leaves out a live index whose name Nextly does not manage
- * (`isManagedIndexName`), since a migration must never drop what it did not make; a unique one
- * still changes which rows the table accepts, so the comparison names it. A non-unique one changes
- * no answer the table gives and stays out, as it does for the diff.
+ * database). An index matches as the diff pairs them (`keyedIndexes`): the same columns in the same
+ * order, unique, with the same predicate or expression, so a unique index under another name that
+ * already enforces a declared one meets it. The diff leaves out a live index whose name Nextly does
+ * not manage (`isManagedIndexName`), since a migration must never drop what it did not make; an
+ * unmatched unique one still refuses rows the declaration accepts, so the comparison names it. A
+ * non-unique one changes no answer the table gives and stays out, as it does for the diff. A table
+ * whose declaration tracks no indexes is left to the diff, which compares none there either.
  */
 function undeclaredUniqueIndexes(
   declared: NextlySchemaSnapshot,
@@ -251,21 +262,81 @@ function undeclaredUniqueIndexes(
 ): Operation[] {
   return declared.tables.flatMap(table => {
     const liveTable = live.get(table.name);
-    if (liveTable === undefined) return [];
-    const named = new Set((table.indexes ?? []).map(index => index.name));
-    return (liveTable.indexes ?? [])
+    if (liveTable?.indexes === undefined || table.indexes === undefined) {
+      return [];
+    }
+    const declaredKeys = keyedIndexes(table.indexes, table.columns);
+    return [...keyedIndexes(liveTable.indexes, liveTable.columns)]
       .filter(
-        index =>
+        ([key, index]) =>
           index.unique &&
           !isManagedIndexName(index.name) &&
-          !named.has(index.name)
+          !declaredKeys.has(key)
       )
-      .map(index => ({
+      .map(([, index]) => ({
         type: "add_index" as const,
         tableName: table.name,
         index,
       }));
   });
+}
+
+/**
+ * The per-document columns `nextly migrate` adds itself (`_revision`, `_changed_*`), which the diff
+ * leaves out on every table because no migration file carries them (`isNextlyOwnedDocumentColumn`),
+ * compared from the sources that step reads, as operations read declared to live:
+ *
+ * - each one a content table lacks, from the registries and the step's own column descriptors
+ *   (`missingDocumentColumns`, what `addDocumentColumns` would add). Asked only where the database
+ *   holds the registries: without them every core table is missing, which the core plan names;
+ * - on a table compiled from the extension schema, which the step never touches, each one the
+ *   database holds and the declaration does not, and each one declared and missing.
+ */
+async function documentColumnDifferences(args: {
+  db: unknown;
+  dialect: SupportedDialect;
+  live: NextlySchemaSnapshot;
+  compiled: readonly TableSpec[];
+}): Promise<Operation[]> {
+  const { live } = args;
+  const liveByName = new Map(live.tables.map(table => [table.name, table]));
+  const registries = ["dynamic_collections", "dynamic_singles"];
+  const missing = registries.every(name => liveByName.has(name))
+    ? await missingDocumentColumns({ db: args.db, dialect: args.dialect })
+    : [];
+  const owned = (columns: readonly ColumnSpec[]) =>
+    columns.filter(column => isNextlyOwnedDocumentColumn(column.name));
+  return [
+    ...missing.map(({ table, column }) => ({
+      type: "drop_column" as const,
+      tableName: table,
+      columnName: column.name,
+      columnType: column.dialectType,
+    })),
+    ...args.compiled.flatMap(table => {
+      const liveTable = liveByName.get(table.name);
+      if (liveTable === undefined) return [];
+      const declaredNames = new Set(table.columns.map(column => column.name));
+      const liveNames = new Set(liveTable.columns.map(column => column.name));
+      return [
+        ...owned(liveTable.columns)
+          .filter(column => !declaredNames.has(column.name))
+          .map(column => ({
+            type: "add_column" as const,
+            tableName: table.name,
+            column,
+          })),
+        ...owned(table.columns)
+          .filter(column => !liveNames.has(column.name))
+          .map(column => ({
+            type: "drop_column" as const,
+            tableName: table.name,
+            columnName: column.name,
+            columnType: column.type,
+          })),
+      ];
+    }),
+  ];
 }
 
 /** Whether an operation is about one of a table's contributed elements (`names`). */
@@ -497,6 +568,12 @@ export async function compareWithDeclaredSchema(
   const tableDifferences = [
     ...buildInverseOperations(diffSnapshots(live, compared), live).reverse(),
     ...undeclaredUniqueIndexes(compared, liveByName),
+    ...(await documentColumnDifferences({
+      db,
+      dialect,
+      live,
+      compiled: compared.tables.filter(table => compiled.has(table.name)),
+    })),
   ].filter(op => {
     const table = tableOf(op);
     if (!coreNames.has(table)) return true;

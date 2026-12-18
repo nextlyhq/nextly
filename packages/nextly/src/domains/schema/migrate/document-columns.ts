@@ -131,12 +131,14 @@ async function addColumn(
 }
 
 /**
- * Add each per-document column a content table lacks. Reports how many
- * columns it added, 0 when every table already has them all.
+ * Each per-document column a content table that is there lacks, read only:
+ * what {@link addDocumentColumns} adds, and what `migrate:status --schema`
+ * names as missing. The registries say which tables are content tables, and
+ * the descriptors which columns they need.
  */
-export async function addDocumentColumns(
-  args: DocumentColumnsArgs
-): Promise<{ added: number }> {
+export async function missingDocumentColumns(
+  args: Omit<DocumentColumnsArgs, "logger">
+): Promise<{ table: string; column: ColumnDescriptor }[]> {
   const { db, dialect } = args;
   const only =
     args.tables &&
@@ -144,14 +146,25 @@ export async function addDocumentColumns(
   const tables = (await contentTables(db, dialect)).filter(
     table => only === undefined || only.has(table)
   );
-  if (tables.length === 0) return { added: 0 };
+  if (tables.length === 0) return [];
   // The same descriptors `CREATE TABLE` is written from, so an added column
   // and a created one cannot differ in type, default or nullability.
-  const missing = missingColumns(
+  return missingColumns(
     tables,
     await liveColumnNames(db, dialect, tables),
     migrateStepColumnDescriptors(dialect)
   );
+}
+
+/**
+ * Add each per-document column a content table lacks. Reports how many
+ * columns it added, 0 when every table already has them all.
+ */
+export async function addDocumentColumns(
+  args: DocumentColumnsArgs
+): Promise<{ added: number }> {
+  const { db, dialect } = args;
+  const missing = await missingDocumentColumns(args);
   let added = 0;
   // One statement per column, each its own commit on MySQL: a run stopped
   // part-way leaves whole columns, and the next run adds the rest.
