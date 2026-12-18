@@ -5,13 +5,14 @@ import {
   type PluginArchiveTable,
   type PluginContext,
 } from "@nextlyhq/plugin-sdk";
-import { asc, gt, inArray } from "@nextlyhq/plugin-sdk/db";
+import { asc, eq, gt, inArray } from "@nextlyhq/plugin-sdk/db";
 import { z } from "zod";
 
 import type { settings } from "../schema/tables";
 import { TASK_NAME } from "../task-name";
 
 import { MONTH } from "./month";
+import { groupKeyOf } from "./rollup";
 import { usageMonthlyTable, usageTable } from "./tables";
 
 /**
@@ -120,10 +121,14 @@ export const usageArchiveTable: PluginArchiveTable = {
   // added where it isn't.
   import: async (ctx, batch) => {
     const rows = parsedRows("usage", ARCHIVED_ROW, batch.rows);
-    await writeById(rows, {
-      held: ids => {
+    await writeByKey(rows, row => row.id, {
+      held: async ids => {
         const columns = ctx.db.table(usageTable);
-        return ctx.db.select(usageTable).where(inArray(columns.id, ids)).all();
+        const held = await ctx.db
+          .select(usageTable)
+          .where(inArray(columns.id, ids))
+          .all();
+        return held.map(row => row.id);
       },
       update: async row => {
         const columns = ctx.db.table(usageTable);
@@ -136,56 +141,70 @@ export const usageArchiveTable: PluginArchiveTable = {
   },
 };
 
-/** The monthly totals older rows were rolled into, a page at a time by id. */
+/**
+ * The monthly totals older rows were rolled into, a page at a time by id.
+ * Each total's group key travels with it but is made again from the row on
+ * the way in ({@link groupKeyOf}), as it is the row's own identity and not
+ * outside input to trust; a total is matched by that key, which is unique,
+ * so the one a site holds for the group, whatever its id, is the one the
+ * archive's replaces.
+ */
 export const usageMonthlyArchiveTable: PluginArchiveTable = {
-  labels: runtimeLabels(Object.keys(ARCHIVED_TOTAL.shape)),
+  labels: runtimeLabels([...Object.keys(ARCHIVED_TOTAL.shape), "groupKey"]),
   keptInBackups: true,
   export: (ctx, page) => pageById(ctx, usageMonthlyTable, page),
   import: async (ctx, batch) => {
-    const rows = parsedRows("usage_monthly", ARCHIVED_TOTAL, batch.rows);
-    await writeById(rows, {
-      held: ids => {
+    const rows = parsedRows("usage_monthly", ARCHIVED_TOTAL, batch.rows).map(
+      row => ({ ...row, groupKey: groupKeyOf(row) })
+    );
+    await writeByKey(rows, row => row.groupKey, {
+      held: async keys => {
         const columns = ctx.db.table(usageMonthlyTable);
-        return ctx.db
+        const held = await ctx.db
           .select(usageMonthlyTable)
-          .where(inArray(columns.id, ids))
+          .where(inArray(columns.groupKey, keys))
           .all();
+        return held.flatMap(total =>
+          total.groupKey === null ? [] : [total.groupKey]
+        );
       },
-      update: async row => {
+      // The held total keeps its own id: only what it counts is replaced.
+      update: async ({ id: _archivedId, ...counts }) => {
         const columns = ctx.db.table(usageMonthlyTable);
         await ctx.db
-          .update(usageMonthlyTable, row)
-          .where(inArray(columns.id, [row.id]));
+          .update(usageMonthlyTable, counts)
+          .where(eq(columns.groupKey, counts.groupKey));
       },
       insert: rowsToAdd => ctx.db.insert(usageMonthlyTable, rowsToAdd),
     });
   },
 };
 
-/** How one table's rows are read, replaced and added by id. */
-interface ById<TRow extends { readonly id: string }> {
-  readonly held: (ids: string[]) => Promise<readonly { readonly id: string }[]>;
+/** How one table's rows are read, replaced and added by their key. */
+interface ByKey<TRow> {
+  /** Of `keys`, the ones a row here already has. */
+  readonly held: (keys: string[]) => Promise<readonly string[]>;
   readonly update: (row: TRow) => Promise<void>;
   readonly insert: (rows: TRow[]) => Promise<void>;
 }
 
 /**
- * `rows` written by their ids: the ones already here replaced, the others
- * added in one statement. Read first rather than inserted and caught, as a
- * failed insert ends a PostgreSQL transaction, and an update that changes
- * nothing counts no rows on MySQL.
+ * `rows` written by their keys (`keyOf`): the ones already here replaced,
+ * the others added in one statement. Read first rather than inserted and
+ * caught, as a failed insert ends a PostgreSQL transaction, and an update
+ * that changes nothing counts no rows on MySQL. A key is an id or a hex
+ * digest, which compare the same under any collation.
  */
-async function writeById<TRow extends { readonly id: string }>(
+async function writeByKey<TRow>(
   rows: readonly TRow[],
-  table: ById<TRow>
+  keyOf: (row: TRow) => string,
+  table: ByKey<TRow>
 ): Promise<void> {
   if (rows.length === 0) return;
-  const here = new Set(
-    (await table.held(rows.map(row => row.id))).map(row => row.id)
-  );
-  for (const row of rows.filter(each => here.has(each.id))) {
+  const here = new Set(await table.held(rows.map(keyOf)));
+  for (const row of rows.filter(each => here.has(keyOf(each)))) {
     await table.update(row);
   }
-  const added = rows.filter(each => !here.has(each.id));
+  const added = rows.filter(each => !here.has(keyOf(each)));
   if (added.length > 0) await table.insert(added);
 }

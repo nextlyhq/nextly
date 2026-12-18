@@ -5,27 +5,45 @@
 import type { PluginMigration } from "@nextlyhq/plugin-sdk/schema";
 
 export default {
-  name: "20261217_185050_503_create_ai_spend",
+  name: "20261218_013444_268_create_ai_spend",
   schemaVersion: 3,
-  checksum: "2a1ff7111d8c16f3859be142908efad0c9eca4f405a447aa1b54eb8cbdad88c4",
+  checksum: "18d732be5daab4989a8acccb99aef859b4f3a76ce337036836ff02d7fa876f4c",
   dialects: {
     postgresql: {
       up: [
         'CREATE TABLE "ai__spend" (\n  "id" text PRIMARY KEY NOT NULL,\n  "month" text NOT NULL,\n  "scope" text NOT NULL,\n  "runs" int4 NOT NULL,\n  "cost_micro_usd" int8 NOT NULL\n);\nCREATE UNIQUE INDEX IF NOT EXISTS "uq_ai__spend_month_scope_01dlbb1" ON "ai__spend" ("month", "scope")',
+        'ALTER TABLE "ai__usage_monthly" ADD COLUMN "group_key" text',
+        'CREATE UNIQUE INDEX IF NOT EXISTS "uq_ai__usage_monthly_group_key" ON "ai__usage_monthly" ("group_key")',
       ],
-      down: ['DROP TABLE "ai__spend" CASCADE'],
+      down: [
+        'ALTER TABLE "ai__usage_monthly" DROP CONSTRAINT IF EXISTS "uq_ai__usage_monthly_group_key"; DROP INDEX IF EXISTS "uq_ai__usage_monthly_group_key"',
+        'ALTER TABLE "ai__usage_monthly" DROP COLUMN "group_key"',
+        'DROP TABLE "ai__spend" CASCADE',
+      ],
     },
     mysql: {
       up: [
         "CREATE TABLE `ai__spend` (\n  `id` varchar(36) PRIMARY KEY NOT NULL,\n  `month` varchar(7) NOT NULL,\n  `scope` varchar(320) NOT NULL,\n  `runs` int NOT NULL,\n  `cost_micro_usd` bigint NOT NULL\n);\nCREATE UNIQUE INDEX `uq_ai__spend_month_scope_01dlbb1` ON `ai__spend` (`month`, `scope`)",
+        "ALTER TABLE `ai__usage_monthly` ADD COLUMN `group_key` varchar(64)",
+        "CREATE UNIQUE INDEX `uq_ai__usage_monthly_group_key` ON `ai__usage_monthly` (`group_key`)",
       ],
-      down: ["DROP TABLE `ai__spend`"],
+      down: [
+        "DROP INDEX `uq_ai__usage_monthly_group_key` ON `ai__usage_monthly`",
+        "ALTER TABLE `ai__usage_monthly` DROP COLUMN `group_key`",
+        "DROP TABLE `ai__spend`",
+      ],
     },
     sqlite: {
       up: [
         'CREATE TABLE "ai__spend" (\n  "id" text PRIMARY KEY NOT NULL,\n  "month" text NOT NULL,\n  "scope" text NOT NULL,\n  "runs" integer NOT NULL,\n  "cost_micro_usd" integer NOT NULL\n);\nCREATE UNIQUE INDEX IF NOT EXISTS "uq_ai__spend_month_scope_01dlbb1" ON "ai__spend" ("month", "scope")',
+        'ALTER TABLE "ai__usage_monthly" ADD COLUMN "group_key" text',
+        'CREATE UNIQUE INDEX IF NOT EXISTS "uq_ai__usage_monthly_group_key" ON "ai__usage_monthly" ("group_key")',
       ],
-      down: ['DROP TABLE "ai__spend"'],
+      down: [
+        'DROP INDEX IF EXISTS "uq_ai__usage_monthly_group_key"',
+        'ALTER TABLE "ai__usage_monthly" DROP COLUMN "group_key"',
+        'DROP TABLE "ai__spend"',
+      ],
     },
   },
   snapshot: {
@@ -247,6 +265,11 @@ export default {
               type: "int8",
               nullable: false,
             },
+            {
+              name: "group_key",
+              type: "text",
+              nullable: true,
+            },
           ],
           indexes: [
             {
@@ -258,6 +281,11 @@ export default {
               name: "idx_ai__usage_monthly_month_task_owner_task_name_04b02vf",
               columns: ["month", "task_owner", "task_name"],
               unique: false,
+            },
+            {
+              name: "uq_ai__usage_monthly_group_key",
+              columns: ["group_key"],
+              unique: true,
             },
           ],
           foreignKeys: [],
@@ -733,6 +761,11 @@ export default {
               type: "bigint",
               nullable: false,
             },
+            {
+              name: "group_key",
+              type: "varchar(64)",
+              nullable: true,
+            },
           ],
           indexes: [
             {
@@ -744,6 +777,11 @@ export default {
               name: "idx_ai__usage_monthly_month_task_owner_task_name_04b02vf",
               columns: ["month", "task_owner", "task_name"],
               unique: false,
+            },
+            {
+              name: "uq_ai__usage_monthly_group_key",
+              columns: ["group_key"],
+              unique: true,
             },
           ],
           foreignKeys: [],
@@ -1218,6 +1256,11 @@ export default {
               type: "integer",
               nullable: false,
             },
+            {
+              name: "group_key",
+              type: "text",
+              nullable: true,
+            },
           ],
           indexes: [
             {
@@ -1229,6 +1272,11 @@ export default {
               name: "idx_ai__usage_monthly_month_task_owner_task_name_04b02vf",
               columns: ["month", "task_owner", "task_name"],
               unique: false,
+            },
+            {
+              name: "uq_ai__usage_monthly_group_key",
+              columns: ["group_key"],
+              unique: true,
             },
           ],
           foreignKeys: [],

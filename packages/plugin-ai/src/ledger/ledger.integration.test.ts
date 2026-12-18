@@ -33,7 +33,7 @@ import {
   type LedgerTestSite,
 } from "./__tests__/site";
 import { updateRunResult } from "./record";
-import { rollUpOldUsage } from "./rollup";
+import { groupKeyOf, rollUpOldUsage } from "./rollup";
 import { usageMonthlyTable, usageTable } from "./tables";
 import { wholeNumber } from "./totals";
 
@@ -362,18 +362,23 @@ describe.each(getConfiguredTestDialects())(
           at: new Date("2025-11-01T00:00:00.000Z"),
           costMicroUsd: 9,
         });
-        // A total of A's for October already there, which the roll-up adds to.
-        await db.insert(usageMonthlyTable, {
+        // A total of A's for October already there, which the roll-up adds to,
+        // found by its group's key.
+        const groupOfA = {
           month: "2025-10",
           personId: t.ownerId,
           taskOwner: OWNER,
           taskName: "describe",
           provider: "stub",
           model: "small",
+        };
+        await db.insert(usageMonthlyTable, {
+          ...groupOfA,
           runs: 2,
           tokensIn: 1_000,
           tokensOut: 6,
           costMicroUsd: 1_000,
+          groupKey: groupKeyOf(groupOfA),
         });
 
         const totals = async () =>
@@ -436,6 +441,148 @@ describe.each(getConfiguredTestDialects())(
           tokensOut: 18,
           estimatedCostMicroUsd: 1_157,
         });
+      },
+      SLOW
+    );
+
+    it(
+      "rolls tasks whose names differ only in case or accents into totals of their own",
+      async () => {
+        const db = t.ledger().db;
+        const now = new Date("2026-12-17T12:00:00.000Z");
+        const old = {
+          month: "2025-10",
+          at: new Date("2025-10-05T09:00:00.000Z"),
+        };
+        // Four tasks MySQL's default collation compares as one or two names:
+        // two runs of the first, one of each other, each its own cost.
+        const runs: [string, number][] = [
+          ["Summarize", 1],
+          ["Summarize", 2],
+          ["summarize", 40],
+          ["décrire", 300],
+          ["decrire", 5_000],
+        ];
+        for (const [taskName, costMicroUsd] of runs) {
+          await t.seed({ ...old, taskName, costMicroUsd });
+        }
+
+        expect(
+          await rollUpOldUsage(db, now, new Date(Date.now() + 60_000))
+        ).toBe("done");
+
+        const totals = (await db.select(usageMonthlyTable).all())
+          .map(total => [
+            total.taskName,
+            wholeNumber(total.runs),
+            wholeNumber(total.costMicroUsd),
+          ])
+          // By code point, as written, whatever the database's order.
+          .sort((a, b) => (String(a[0]) < String(b[0]) ? -1 : 1));
+        expect(totals).toEqual([
+          ["Summarize", 2, 3],
+          ["decrire", 1, 5_000],
+          ["décrire", 1, 300],
+          ["summarize", 1, 40],
+        ]);
+        expect(await t.rows()).toHaveLength(0);
+      },
+      SLOW
+    );
+
+    it(
+      "adds a group to the total another pass made first, when that pass's insert took the group's key",
+      async () => {
+        const real = t.ledger().db;
+        const now = new Date("2026-12-17T12:00:00.000Z");
+        await t.seed({
+          month: "2025-10",
+          at: new Date("2025-10-05T09:00:00.000Z"),
+          costMicroUsd: 30,
+        });
+        const group = {
+          month: "2025-10",
+          personId: t.ownerId,
+          taskOwner: OWNER,
+          taskName: "describe",
+          provider: "stub",
+          model: "small",
+        };
+        // The first try's insert of the group's total loses to another
+        // pass's: it fails, its transaction rolls back, and the other pass's
+        // total is there, committed, before the try after it.
+        let lost = false;
+        let othersMade = false;
+        const racing = new Proxy(real, {
+          get(target, property, receiver) {
+            if (property !== "transaction") {
+              const value: unknown = Reflect.get(target, property, receiver);
+              return typeof value === "function" ? value.bind(target) : value;
+            }
+            const transaction: typeof real.transaction = async (
+              work,
+              options
+            ) => {
+              try {
+                return await target.transaction(
+                  tx =>
+                    work(
+                      lost
+                        ? tx
+                        : new Proxy(tx, {
+                            get(inner, name, innerReceiver) {
+                              if (name === "insert") {
+                                const insert: typeof inner.insert =
+                                  async () => {
+                                    lost = true;
+                                    throw new Error("the group's key is taken");
+                                  };
+                                return insert;
+                              }
+                              const value: unknown = Reflect.get(
+                                inner,
+                                name,
+                                innerReceiver
+                              );
+                              return typeof value === "function"
+                                ? value.bind(inner)
+                                : value;
+                            },
+                          })
+                    ),
+                  options
+                );
+              } catch (error) {
+                if (lost && !othersMade) {
+                  othersMade = true;
+                  await target.insert(usageMonthlyTable, {
+                    ...group,
+                    runs: 2,
+                    tokensIn: 100,
+                    tokensOut: 10,
+                    costMicroUsd: 1_000,
+                    groupKey: groupKeyOf(group),
+                  });
+                }
+                throw error;
+              }
+            };
+            return transaction;
+          },
+        });
+
+        expect(
+          await rollUpOldUsage(racing, now, new Date(Date.now() + 60_000))
+        ).toBe("done");
+
+        expect(lost).toBe(true);
+        expect(
+          (await real.select(usageMonthlyTable).all()).map(total => [
+            wholeNumber(total.runs),
+            wholeNumber(total.costMicroUsd),
+          ])
+        ).toEqual([[3, 1_030]]);
+        expect(await t.rows()).toHaveLength(0);
       },
       SLOW
     );

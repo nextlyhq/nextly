@@ -1,26 +1,16 @@
+import { createHash } from "node:crypto";
+
 import {
   NextlyError,
   type PluginContext,
   type PluginSchedule,
 } from "@nextlyhq/plugin-sdk";
-import {
-  asc,
-  eq,
-  increment,
-  inArray,
-  isNull,
-  lt,
-} from "@nextlyhq/plugin-sdk/db";
+import { asc, eq, increment, inArray, lt } from "@nextlyhq/plugin-sdk/db";
 import type { PluginTransaction } from "@nextlyhq/plugin-sdk/schema";
 
 import { monthOf, shiftMonth } from "./month";
 import { usageMonthlyTable, usageTable } from "./tables";
-import {
-  allOf,
-  wholeNumber,
-  type Condition,
-  type LedgerRowRead,
-} from "./totals";
+import { wholeNumber, type LedgerRowRead } from "./totals";
 
 /**
  * How many full months of ledger rows are kept before the current one. Older
@@ -49,14 +39,41 @@ export function oldestKeptMonth(now: Date): string {
   return shiftMonth(monthOf(now), -KEEP_MONTHS);
 }
 
-/** One group of rows rolled into one monthly total. */
-interface Group {
+/** What a monthly total is the total of: a month, person, task, provider and model. */
+export interface GroupIdentity {
   readonly month: string;
   readonly personId: string | null;
   readonly taskOwner: string;
   readonly taskName: string;
   readonly provider: string | null;
   readonly model: string | null;
+}
+
+/**
+ * A group's key: a SHA-256 of its month, person, task, provider and model,
+ * exactly as written. A total is found by it rather than by those columns,
+ * which a database may compare without regard to case or accents (MySQL's
+ * default collation), so `Summarize` and `summarize` are two groups on every
+ * database, as they are two tasks.
+ */
+export function groupKeyOf(group: GroupIdentity): string {
+  return createHash("sha256")
+    .update(
+      JSON.stringify([
+        group.month,
+        group.personId,
+        group.taskOwner,
+        group.taskName,
+        group.provider,
+        group.model,
+      ])
+    )
+    .digest("hex");
+}
+
+/** One group of rows rolled into one monthly total. */
+interface Group extends GroupIdentity {
+  readonly key: string;
   readonly ids: string[];
   runs: number;
   tokensIn: number;
@@ -68,15 +85,9 @@ interface Group {
 function groupsOf(rows: readonly LedgerRowRead[]): Group[] {
   const groups = new Map<string, Group>();
   for (const row of rows) {
-    const key = JSON.stringify([
-      row.month,
-      row.personId,
-      row.taskOwner,
-      row.taskName,
-      row.provider,
-      row.model,
-    ]);
+    const key = groupKeyOf(row);
     const group = groups.get(key) ?? {
+      key,
       month: row.month,
       personId: row.personId,
       taskOwner: row.taskOwner,
@@ -100,14 +111,6 @@ function groupsOf(rows: readonly LedgerRowRead[]): Group[] {
   return [...groups.values()];
 }
 
-/** A value's condition on `column`: equal to it, or empty when it is null. */
-function sameAs(
-  column: Parameters<typeof eq>[0],
-  value: string | null
-): Condition {
-  return value === null ? isNull(column) : eq(column, value);
-}
-
 /** Why a group's transaction is rolled back: another pass rolled its rows first. */
 const ROLLED_ELSEWHERE = "ai-usage-rolled-elsewhere";
 
@@ -124,6 +127,8 @@ function rolledElsewhere(error: unknown): boolean {
  * was still there is the group added, so a group two passes read at once is
  * added by the one whose delete took the rows and rolled back in the other.
  * A pass that dies part-way leaves each group either rolled or untouched.
+ * The group's total is found by its key ({@link groupKeyOf}), which is
+ * unique, so a group has one total.
  */
 async function rollGroup(tx: PluginTransaction, group: Group): Promise<void> {
   const rows = tx.table(usageTable);
@@ -139,16 +144,7 @@ async function rollGroup(tx: PluginTransaction, group: Group): Promise<void> {
   const totals = tx.table(usageMonthlyTable);
   const existing = await tx
     .select(usageMonthlyTable)
-    .where(
-      allOf(
-        eq(totals.month, group.month),
-        sameAs(totals.personId, group.personId),
-        eq(totals.taskOwner, group.taskOwner),
-        eq(totals.taskName, group.taskName),
-        sameAs(totals.provider, group.provider),
-        sameAs(totals.model, group.model)
-      )
-    )
+    .where(eq(totals.groupKey, group.key))
     .first();
   if (existing === null) {
     await tx.insert(usageMonthlyTable, {
@@ -162,12 +158,11 @@ async function rollGroup(tx: PluginTransaction, group: Group): Promise<void> {
       tokensIn: group.tokensIn,
       tokensOut: group.tokensOut,
       costMicroUsd: group.costMicroUsd,
+      groupKey: group.key,
     });
     return;
   }
   // Added in the statement, so a total two passes add to at once counts both.
-  // Two passes that each found no total both insert one: a month's totals are
-  // read by summing every row of a group, so the group still counts once.
   await tx
     .update(usageMonthlyTable, {
       runs: increment(group.runs),
@@ -223,11 +218,25 @@ async function rollBatch(
   for (const group of groupsOf(page)) {
     if (late()) return "more";
     try {
-      await db.transaction(tx => rollGroup(tx, group));
-    } catch (error) {
-      // Another pass rolled these rows: the next batch reads what is left.
-      if (!rolledElsewhere(error)) throw error;
+      await rollOnce(db, group);
+    } catch {
+      // Two passes rolling the same group's rows from two batches each found
+      // no total, and the other's insert took the group's unique key first:
+      // its total is committed, and the second try, whose transaction rolled
+      // back with its rows still there, adds to it. Any other failure fails
+      // the second try too.
+      await rollOnce(db, group);
     }
   }
   return "done";
+}
+
+/** Rolls one group in a transaction; nothing when another pass rolled its rows first. */
+async function rollOnce(db: PluginContext["db"], group: Group): Promise<void> {
+  try {
+    await db.transaction(tx => rollGroup(tx, group));
+  } catch (error) {
+    // Another pass rolled these rows: the next batch reads what is left.
+    if (!rolledElsewhere(error)) throw error;
+  }
 }

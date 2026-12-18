@@ -27,6 +27,8 @@ const TASK_NAME = TASK_NAME_MAX;
 const PROVIDER_ID = 40;
 /** A model's name, as core's usage check allows it. */
 const MODEL = 200;
+/** A monthly total's group key: a SHA-256, as 64 hex digits. */
+const GROUP_KEY = 64;
 
 type Timestamps = {
   readonly createdAt: ColumnBuilder<Date, false, true>;
@@ -134,6 +136,7 @@ type UsageMonthlyColumns = Id & {
   readonly tokensIn: ColumnBuilder<number, false, false>;
   readonly tokensOut: ColumnBuilder<number, false, false>;
   readonly costMicroUsd: ColumnBuilder<number, false, false>;
+  readonly groupKey: ColumnBuilder<string, true, false>;
 };
 
 /**
@@ -157,11 +160,20 @@ export const usageMonthly: TableDefinition<
     tokensIn: col.bigint(),
     tokensOut: col.bigint(),
     costMicroUsd: col.bigint(),
+    // The group's exact identity (a SHA-256 of its month, person, task,
+    // provider and model), unique: a total is found by it, so a database
+    // that compares text without regard to case or accents (MySQL's default
+    // collation) never takes one task's total for another's. Every total is
+    // written with one; it may be empty only because the table came before
+    // it, in versions that never wrote a total, and a unique key holds any
+    // number of empty ones on every dialect.
+    groupKey: col.varchar(GROUP_KEY, { nullable: true }),
   },
   {
     indexes: [
       { columns: ["month", "personId"] },
       { columns: ["month", "taskOwner", "taskName"] },
+      { columns: ["groupKey"], unique: true },
     ],
   }
 );

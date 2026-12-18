@@ -2,7 +2,9 @@
  * The ledger in a backup, on each dialect: its rows and monthly totals,
  * and the budgets and model prices, carried, a page at a time, in this
  * site's own backup and never in an export to another site; restored into
- * a database that holds none of them, twice over to no other effect; and
+ * a database that holds none of them but a monthly total of its own for an
+ * archived total's group, which the archived one replaces, twice over to no
+ * other effect; and
  * the spend counters made again from what was restored when core ends the
  * restore. The other AI settings stay out of the archive, as before.
  */
@@ -20,7 +22,7 @@ import { settings } from "../schema/tables";
 import { startLedgerSite, type LedgerTestSite } from "./__tests__/site";
 import { rollUpOldUsage } from "./rollup";
 import { spendTable, usageMonthlyTable } from "./tables";
-import { wholeNumber } from "./totals";
+import { wholeNumber, type MonthlyRowRead } from "./totals";
 
 const SLOW = 300_000;
 const LEDGER = ["usage", "usage_monthly", "settings"];
@@ -71,6 +73,7 @@ async function ledgerOf(t: LedgerTestSite) {
       task: `${total.taskOwner}/${total.taskName}`,
       runs: wholeNumber(total.runs),
       cost: wholeNumber(total.costMicroUsd),
+      groupKey: total.groupKey,
     }))
     .sort((a, b) => (a.id < b.id ? -1 : 1));
   const counters: Record<string, { runs: number; cost: number }> = {};
@@ -94,11 +97,12 @@ describe.each(getConfiguredTestDialects())(
   "the AI usage ledger in a backup on %s",
   (dialect: TestDialect) => {
     it(
-      "restores the ledger and its monthly totals into a database that holds none, and makes the counters again from them",
+      "restores the ledger and its monthly totals, replacing a total the database holds for an archived total's group, and makes the counters again from them",
       async () => {
         const source = await startLedgerSite(dialect);
         let carried: unknown;
         let held: Awaited<ReturnType<typeof ledgerOf>>;
+        let heldTotal: MonthlyRowRead | undefined;
         let heldBudgets: unknown;
         let heldPrices: unknown;
         let heldNeverSend: unknown;
@@ -160,6 +164,9 @@ describe.each(getConfiguredTestDialects())(
           });
           expect(held.rows).toHaveLength(5);
           expect(held.totals).toHaveLength(1);
+          heldTotal = (
+            await source.ledger().db.select(usageMonthlyTable).all()
+          )[0];
 
           const kit = archiveTestKit(source.site);
           // An export to another site carries none of it.
@@ -215,6 +222,18 @@ describe.each(getConfiguredTestDialects())(
           });
           expect(await read(target, "never-send")).toEqual({ fields: [] });
           expect(writerOf(await read(target, "settings"))).toBeNull();
+          // A total of its own for the old month's group, under an id of its
+          // own: the archive's replaces what it counts, rather than adding a
+          // second total for the group.
+          if (heldTotal === undefined) throw new Error("no total was rolled");
+          await db.insert(usageMonthlyTable, {
+            ...heldTotal,
+            id: "00000000-0000-7000-8000-000000000001",
+            runs: 99,
+            tokensIn: 99,
+            tokensOut: 99,
+            costMicroUsd: 99,
+          });
           const kit = archiveTestKit(target.site);
           const parts = carried as Parameters<typeof kit.importTables>[0];
           await kit.importTables(parts, { sameSite: true });
@@ -225,7 +244,13 @@ describe.each(getConfiguredTestDialects())(
             kind: "restore",
           });
           expect(rebuilt.failed).toEqual([]);
-          expect(await ledgerOf(target)).toEqual(held);
+          expect(await ledgerOf(target)).toEqual({
+            ...held,
+            totals: held.totals.map(total => ({
+              ...total,
+              id: "00000000-0000-7000-8000-000000000001",
+            })),
+          });
           expect(await read(target, "budgets")).toEqual(heldBudgets);
           expect(await read(target, "prices")).toEqual(heldPrices);
           expect(await read(target, "never-send")).toEqual(heldNeverSend);
