@@ -565,7 +565,7 @@ async function readSchemaComparison(args: {
   try {
     return {
       schema: await compareWithDeclaredSchema({
-        db: args.database.getDrizzle(),
+        adapter: args.database,
         dialect: args.dialect,
         config: configResult.config,
         ...(configResult.deferredExtends === undefined

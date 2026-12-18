@@ -3,11 +3,11 @@
  * `--check`, is the gate a deploy reads by its exit code: 0 where every declared table matches the
  * database, 2 where one differs, on every configured dialect.
  *
- * The project is real: an app collection and Single, written by `migrate:create`, and a plugin
- * whose two tables (one with a default, an index and a foreign key to the other) ship in a module
- * the real generator wrote, and a column the plugin adds to Nextly's own `users` table, all applied
- * by `nextly migrate`. A database the migrations just built
- * must compare clean, Nextly's own tables included; each case then changes one element behind the
+ * The project is real: an app collection, Single and field group, written by `migrate:create`,
+ * and a plugin whose tables (one with a default, an index and a foreign key to another, one keyed
+ * by a serial) ship in a module the real generator wrote, with a column it adds to Nextly's own
+ * `users` table and one to the field group's table, which a new site names `fg_<slug>`, all
+ * applied by `nextly migrate`. A database the migrations just built must compare clean, Nextly's own tables included; each case then changes one element behind the
  * migrations' back, as a hand-run statement or a failed deploy would: a column dropped from the
  * app's table, an index dropped, a default changed and a foreign key dropped on the plugin's.
  *
@@ -33,6 +33,7 @@ import { createScratchDatabase } from "../../../__tests__/helpers/fresh-database
 import {
   defineCollection,
   defineConfig,
+  defineFieldGroup,
   defineSingle,
   text,
 } from "../../../config";
@@ -95,6 +96,11 @@ const INDEX = "idx_mss_items_label";
 const FOREIGN_KEY = "fk_mss_items_list";
 
 const lists = defineTable("lists", { id: col.id(), title: col.shortText() });
+/** A database-assigned key: PostgreSQL gives it a sequence default the declaration does not name. */
+const counters = defineTable("counters", {
+  id: col.serial(),
+  label: col.shortText(),
+});
 /** A default, an index and a foreign key, each one element a case changes. */
 const items = defineTable(
   "items",
@@ -133,7 +139,10 @@ async function pluginModule(): Promise<PluginMigration> {
         entities: [],
         pluginPrefixes: new Map([[PLUGIN, PREFIX]]),
         plugins: [
-          { owner: { kind: "plugin", id: PLUGIN }, tables: [lists, items] },
+          {
+            owner: { kind: "plugin", id: PLUGIN },
+            tables: [lists, items, counters],
+          },
         ],
       })
     ).specs;
@@ -170,7 +179,7 @@ function siteConfig(module: PluginMigration) {
         contributes: {
           schema: {
             prefix: PREFIX,
-            tables: [lists, items],
+            tables: [lists, items, counters],
             migrations: [module],
             // A column on one of Nextly's own tables, which rides the app's migrations.
             extend: [
@@ -178,10 +187,20 @@ function siteConfig(module: PluginMigration) {
                 schema.extendTable("users", {
                   columns: { mssHint: col.text({ nullable: true }) },
                 });
+                // A new site keeps a field group in `fg_<slug>`, which only the stored names say.
+                schema.extendTable("fg_mss_card", {
+                  columns: { mssNote: col.text({ nullable: true }) },
+                });
               },
             ],
           },
         },
+      }),
+    ],
+    fieldGroups: [
+      defineFieldGroup({
+        slug: "mss_card",
+        fields: [text({ name: "heading" })],
       }),
     ],
     db: { migrationsDir: "./migrations" },
@@ -397,6 +416,54 @@ describe.each(getConfiguredTestDialects())(
       }
     }
 
+    /** Drops the unique constraint on `email_templates.slug`, however this dialect keeps it. */
+    async function dropSlugUniqueness(): Promise<void> {
+      if (dialect === "sqlite") {
+        const adapter = await open();
+        let index: string | undefined;
+        try {
+          index = (
+            await adapter.executeQuery<{ name: string }>(
+              "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'email_templates' AND sql LIKE 'CREATE UNIQUE INDEX%slug%'"
+            )
+          )[0]?.name;
+        } finally {
+          await adapter.disconnect();
+        }
+        if (index !== undefined) {
+          await run(`DROP INDEX ${q(index)}`);
+          return;
+        }
+        await rebuildSqliteTable("email_templates", create =>
+          create.replace(/(["`]slug["`][^,]*?)\s+UNIQUE/i, "$1")
+        );
+        return;
+      }
+      const adapter = await open();
+      let name: string | undefined;
+      try {
+        name = (
+          await adapter.executeQuery<{ name: string }>(
+            dialect === "postgresql"
+              ? "SELECT conname AS name FROM pg_constraint WHERE conrelid = 'email_templates'::regclass AND contype = 'u'"
+              : "SELECT INDEX_NAME AS name FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'email_templates' AND COLUMN_NAME = 'slug' AND NON_UNIQUE = 0"
+          )
+        )[0]?.name;
+      } finally {
+        await adapter.disconnect();
+      }
+      if (name === undefined) {
+        throw new Error(
+          "email_templates.slug has no unique constraint to drop"
+        );
+      }
+      await run(
+        dialect === "postgresql"
+          ? `ALTER TABLE ${q("email_templates")} DROP CONSTRAINT ${q(name)}`
+          : `DROP INDEX ${q(name)} ON ${q("email_templates")}`
+      );
+    }
+
     /** Every table with its row count. */
     async function databaseState(): Promise<Record<string, number>> {
       const adapter = await open();
@@ -500,6 +567,36 @@ describe.each(getConfiguredTestDialects())(
       expect(checked.code, checked.said).toBe(2);
       expect(checked.differences).toEqual([
         { kind: "-", table: "users", detail: "users.mss_hint absent from DB" },
+      ]);
+    }, 240_000);
+
+    it("a unique constraint the core snapshot does not model, dropped from Nextly's own table: exit 2 naming the table", async () => {
+      // `email_templates.slug` is unique as a column constraint, which the core snapshot does not
+      // record: only the core push, reading the database itself, sees it gone.
+      await dropSlugUniqueness();
+
+      const checked = await status({ json: true });
+
+      expect(checked.code, checked.said).toBe(2);
+      const differences = checked.differences ?? [];
+      expect(differences.length, checked.said).toBeGreaterThan(0);
+      for (const each of differences) {
+        expect(each.table, JSON.stringify(each)).toBe("email_templates");
+      }
+    }, 240_000);
+
+    it("a column the plugin added to a field group's table, dropped: exit 2 naming it", async () => {
+      await run(`ALTER TABLE ${q("fg_mss_card")} DROP COLUMN ${q("mss_note")}`);
+
+      const checked = await status({ json: true });
+
+      expect(checked.code, checked.said).toBe(2);
+      expect(checked.differences).toEqual([
+        {
+          kind: "-",
+          table: "fg_mss_card",
+          detail: "fg_mss_card.mss_note absent from DB",
+        },
       ]);
     }, 240_000);
 

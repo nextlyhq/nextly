@@ -7,8 +7,8 @@
  * and each part is judged as the command that makes it judges it:
  *
  * - Nextly's own tables, by the core reconcile of `nextly migrate`, read-only
- *   (`planCoreReconcile`, the plan `nextly migrate --dry-run` reads): each statement its push would
- *   run against this version's declaration (`getCoreSchema`, under the field-group registry name
+ *   (`planCoreReconcile`, the plan `nextly migrate --dry-run` reads, here planned whatever its
+ *   snapshot diff finds): each statement its push would run against this version's declaration (`getCoreSchema`, under the field-group registry name
  *   the database holds), and each column or table the database holds that the declaration no
  *   longer does. What the app and the plugins contribute to these tables rides the app's
  *   migrations, so it is judged with the app's tables below;
@@ -18,8 +18,11 @@
  *   would record them (`appMigrationInputs`, then the plan `migrate:create` makes).
  *
  * Those last two are compared with the database by the diff every migration command judges a
- * database with (`diffSnapshots`), from the declared side to the live one, and each difference is
- * named as `nextly migrate` names drift (`toDriftItem`). What Nextly keeps in a database on purpose
+ * database with (`diffSnapshots`), from the live side to the declared one as an apply diffs, and
+ * each difference is named as `nextly migrate` names drift (`toDriftItem`). The extension schema
+ * is compiled over the field groups' stored names, and the app's inputs read what `nextly migrate`
+ * reads of the database, so a site whose field groups moved to the current names compares them
+ * under those names. What Nextly keeps in a database on purpose
  * is not a difference: what a plugin taken out of the configuration added to another owner's
  * table, which the push and `nextly migrate` leave in place (`keptElements`), and the retired media
  * `sizes` column, which the core reconcile keeps until `nextly media remove-sizes --apply --drop`
@@ -32,9 +35,11 @@
  *
  * @module cli/commands/migrate-status-schema
  */
+import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 
 import type { SanitizedNextlyConfig } from "../../collections/config/define-config";
+import { declaredFieldGroupStorage } from "../../domains/field-groups/services/field-group-stored-tables";
 import { resolveRegistryNameFromCatalog } from "../../domains/field-groups/storage/resolve-storage-names";
 import type { ExtensionSchema } from "../../domains/schema/extension/build-extension-schema";
 import {
@@ -45,8 +50,14 @@ import { compileExtensionSchema } from "../../domains/schema/extension/publish";
 import { planCoreReconcile } from "../../domains/schema/migrate/core-reconcile";
 import { describeDeletion } from "../../domains/schema/migrate/data-loss-consent";
 import { toDriftItem } from "../../domains/schema/migrate/drift-reconcile";
+import {
+  isNewDatabaseHistoryUnreadable,
+  newDatabaseFieldGroupNaming,
+} from "../../domains/schema/migrate/new-database-naming";
+import { appInputsFromDatabase } from "../../domains/schema/migrate/refuse-unwritten-changes";
 import { appMigrationInputs } from "../../domains/schema/migrate-create/app-migration-inputs";
 import { tracking } from "../../domains/schema/migrate-create/app-stream";
+import { buildInverseOperations } from "../../domains/schema/migrate-create/down-generator";
 import {
   keptElements,
   pushElementOwners,
@@ -122,9 +133,32 @@ interface DeclaredParts {
  * with everything contributed to them. Thrown, as `migrate:create` throws it, where a declaration
  * cannot be compiled.
  */
-async function declaredParts(args: DeclaredSchemaArgs): Promise<DeclaredParts> {
-  const { config, dialect, logger } = args;
+async function declaredParts(
+  args: DeclaredSchemaArgs & { adapter: DrizzleAdapter }
+): Promise<DeclaredParts> {
+  const { adapter, config, dialect, logger } = args;
+  // Each field group's stored table and type column, as `nextly migrate` reads them before it
+  // compiles, so a contribution to a group compiles against the table the group is in
+  // (`fg_<slug>` on a site whose field-group storage moved to the current names).
+  const fieldGroups = await declaredFieldGroupStorage(
+    adapter,
+    config.fieldGroups,
+    () =>
+      newDatabaseFieldGroupNaming({
+        adapter,
+        migrationsDir: args.migrationsDir,
+      }).catch((error: unknown) => {
+        if (isNewDatabaseHistoryUnreadable(error)) return undefined;
+        throw error;
+      })
+  );
   const extensions = await compileExtensionSchema({
+    ...(fieldGroups === undefined
+      ? {}
+      : {
+          fieldGroupTables: fieldGroups.tables,
+          fieldGroupTypeColumns: fieldGroups.typeColumns,
+        }),
     dialect,
     plugins: config.plugins ?? [],
     config,
@@ -139,6 +173,9 @@ async function declaredParts(args: DeclaredSchemaArgs): Promise<DeclaredParts> {
     migrationsDir: args.migrationsDir,
     dialect,
     logger,
+    // What the database says of the field groups' names and the entities' plugins, as
+    // `nextly migrate` reads it before it compares the configuration with the migrations.
+    ...appInputsFromDatabase(adapter, dialect),
   });
   const planned = await planPending({
     inputs,
@@ -273,6 +310,9 @@ async function coreDifferences(args: {
   const plan = await planCoreReconcile({
     db,
     dialect,
+    // Asked of the push whatever the snapshot diff finds: the push reads elements the core
+    // snapshot does not model (`planWithoutDiff`).
+    planWithoutDiff: true,
     fieldGroupRegistryTable: args.fieldGroupRegistryTable,
     ...(extensions === undefined
       ? {}
@@ -293,11 +333,14 @@ async function coreDifferences(args: {
       : [{ kind: "?" as const, table: "", detail: plan.unsupported }]),
     ...(plan.degraded
       ? missingCoreElements(args.live, args.declared)
-      : plan.statements.map(statement => ({
-          kind: "?" as const,
-          table: statementTable(statement),
-          detail: `\`nextly migrate\` would run on Nextly's own tables: ${statement}`,
-        }))),
+      : // A SQLite rebuild's pragmas change no table: the statements around them name it.
+        plan.statements
+          .filter(statement => !/^\s*PRAGMA\b/i.test(statement))
+          .map(statement => ({
+            kind: "?" as const,
+            table: statementTable(statement),
+            detail: `\`nextly migrate\` would run on Nextly's own tables: ${statement}`,
+          }))),
     ...plan.drops.map(drop => ({
       kind: "+" as const,
       table: drop.kind === "unnamed" ? "" : drop.table,
@@ -347,9 +390,10 @@ function missingCoreElements(
  * read the database is thrown.
  */
 export async function compareWithDeclaredSchema(
-  args: DeclaredSchemaArgs & { db: unknown }
+  args: DeclaredSchemaArgs & { adapter: DrizzleAdapter }
 ): Promise<SchemaComparison> {
-  const { db, dialect } = args;
+  const { adapter, dialect } = args;
+  const db = adapter.getDrizzle();
   const parts = await declaredParts(args);
   const fieldGroupRegistryTable = await resolveRegistryNameFromCatalog({
     dialect,
@@ -412,14 +456,23 @@ export async function compareWithDeclaredSchema(
             desired: declared,
           })
         );
+  // Diffed from the database to the declaration, the direction every apply diffs in, which the
+  // diff's own exemptions assume (a serial's sequence default, read from the live column), and
+  // turned around (`buildInverseOperations`) so each names what the database holds against what
+  // is declared, as `toDriftItem` words drift.
   // On Nextly's own tables the diff judges only what the app and the plugins contributed, which
   // rides the app's migrations; the rest of each is the core reconcile's (`coreDifferences`).
-  const tableDifferences = diffSnapshots(compared, live).filter(op => {
-    const table = tableOf(op);
-    if (!coreNames.has(table)) return true;
-    const contributed = core.contributed.get(table);
-    return contributed !== undefined && isContributed(op, contributed);
-  });
+  const tableDifferences = buildInverseOperations(
+    diffSnapshots(live, compared),
+    live
+  )
+    .reverse()
+    .filter(op => {
+      const table = tableOf(op);
+      if (!coreNames.has(table)) return true;
+      const contributed = core.contributed.get(table);
+      return contributed !== undefined && isContributed(op, contributed);
+    });
   return {
     tables: declaredTables.length,
     differences: [

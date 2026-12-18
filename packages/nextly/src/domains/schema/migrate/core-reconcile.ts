@@ -140,6 +140,14 @@ export interface ReconcileCoreDeps {
    * been asserted held, marked with the run's claim.
    */
   executeSql?: (sql: string) => Promise<unknown>;
+  /**
+   * `planCoreReconcile` only: plan the push even where the snapshot diff finds nothing. The core
+   * snapshot does not model every element the push makes (a column's unique constraint, a partial
+   * index), so a diff that finds nothing does not prove the tables stand as declared; the push
+   * reads the database itself. A run gates on the diff, so its push runs only for a change it can
+   * name; a read-only comparison asks the push every time.
+   */
+  planWithoutDiff?: boolean;
   /** Injectable for tests. Default: introspectLiveSnapshot. */
   introspect?: (
     db: unknown,
@@ -812,7 +820,10 @@ export async function planCoreReconcile(
   const retiredDrops = await decideRetiredDrops(deps);
   const { deletions } = await coreDeletionsAmong(deps, ops);
   const drops = ops.filter(isCoreDrop).map(coreDeletionOf);
-  if (ops.filter(op => !isCoreDrop(op)).length === 0) {
+  if (
+    deps.planWithoutDiff !== true &&
+    ops.filter(op => !isCoreDrop(op)).length === 0
+  ) {
     return { statements: [], degraded: false, deletions, retiredDrops, drops };
   }
   let push: Awaited<ReturnType<typeof planFreshPush>>;
