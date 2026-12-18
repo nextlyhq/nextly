@@ -330,6 +330,7 @@ import {
   refuseRunRemovingOthersElements,
   removedElementsSourcesOn,
 } from "../../domains/schema/ownership/removed-elements";
+import { SchemaOwnersRepository } from "../../domains/schema/ownership/schema-owners-repository";
 import {
   introspectLiveSnapshot,
   liveColumnNames,
@@ -2373,7 +2374,7 @@ async function recordElementOwners(
   // recorded only by a run that applied them: a run scoped to plugins' modules, as `nextly plugins
   // install` runs, would claim an element the database does not hold yet.
   if (contributors === undefined) {
-    await recordEntityElementOwners(schema, deps.db, deps.dialect, owners);
+    await recordEntityElementOwners(schema, deps.db, deps.dialect, deps.logger);
   }
   const elementOwners = schema.elementOwners;
   if (elementOwners.size === 0) return;
@@ -2444,16 +2445,23 @@ async function recordElementOwners(
  * written (`assertNoContributedOwnerChange`), as the push refuses it: another owner taking over what
  * the first one added.
  */
-async function recordEntityElementOwners(
+export async function recordEntityElementOwners(
   schema: ExtensionSchema,
   db: unknown,
   dialect: SupportedDialect,
-  owners: {
-    read(tables?: readonly string[]): Promise<OwnerRecord[]>;
-    upsert(rows: readonly OwnerRecord[]): Promise<void>;
-  }
+  logger: Pick<CommandContext["logger"], "warn">,
+  /**
+   * Where the rows the run judges by are read; the record itself where not given. A test reads
+   * them as a run that read before another run's write did.
+   */
+  readFirst?: Pick<SchemaOwnersRepository, "read">
 ): Promise<void> {
-  const judged = await entityElementsJudged(schema, dialect, owners);
+  const owners = new SchemaOwnersRepository(db, dialect);
+  const judged = await entityElementsJudged(
+    schema,
+    dialect,
+    readFirst ?? owners
+  );
   if (judged === undefined) return;
   const [{ ownerRowsToRecord }, { LIVE_DIMENSION }] = await Promise.all([
     import("../../domains/schema/ownership/kept-elements"),
@@ -2480,13 +2488,23 @@ async function recordEntityElementOwners(
       named?.some(each => sameName(each.name, element.elementName)) ?? false
     );
   };
-  await owners.upsert(
+  // Written only where no row names the element: a row another run recorded since the read above,
+  // as one whose lease ran out while this one waited would find, is never replaced, and is said.
+  const kept = await owners.recordAbsent(
     ownerRowsToRecord(
       judged.onEntities.filter(holds),
       new Set(schema.owners.keys()),
       judged.existing
     )
   );
+  const { ownerChangeMessage } = await import(
+    "../../domains/schema/ownership/owner-registry"
+  );
+  for (const { row, recordedOwner } of kept) {
+    logger.warn(
+      `${ownerChangeMessage(row, recordedOwner)} Its row was left as it is.`
+    );
+  }
 }
 
 /**
@@ -2559,15 +2577,7 @@ async function recordOwnersAfter(
   const schema = deps.extensionSchema;
   if (schema === undefined || endsTheRun(failure)) return;
   try {
-    const { SchemaOwnersRepository: OwnersRepo } = await import(
-      "../../domains/schema/ownership/schema-owners-repository"
-    );
-    await recordEntityElementOwners(
-      schema,
-      deps.db,
-      deps.dialect,
-      new OwnersRepo(deps.db, deps.dialect)
-    );
+    await recordEntityElementOwners(schema, deps.db, deps.dialect, deps.logger);
   } catch (error) {
     if (endsTheRun(error)) throw error;
     deps.logger.warn(

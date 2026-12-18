@@ -148,6 +148,26 @@ export const ELEMENT_NOUNS: Record<
 };
 
 /**
+ * What a claim by `row` on what `from` already owns is told with, wherever it is refused or left
+ * unwritten: the table for a table-level row, or the column, index, foreign key or check on it.
+ */
+export function ownerChangeMessage(
+  row: Pick<
+    OwnerRecord,
+    "tableName" | "elementKind" | "elementName" | "ownerId"
+  >,
+  from: string
+): string {
+  const kind = row.elementKind ?? "table";
+  const noun = kind === "table" ? "table" : ELEMENT_NOUNS[kind];
+  const what =
+    kind === "table"
+      ? `The table "${row.tableName}"`
+      : `The ${noun} "${row.elementName ?? ""}" on the table "${row.tableName}"`;
+  return `${what} is recorded as belonging to "${from}", so "${row.ownerId}" cannot take it over. If "${from}" was removed and its ${noun} is meant to pass to "${row.ownerId}", delete "${from}"'s rows from nextly_schema_owners first.`;
+}
+
+/**
  * The refusal for `row` claiming what `from` already owns, naming what is
  * claimed: the table for a table-level row, or the column, index, foreign
  * key or check on it for an element row.
@@ -160,13 +180,8 @@ function ownerChangeRefusal(
   from: string
 ): NextlyError {
   const kind = row.elementKind ?? "table";
-  const noun = kind === "table" ? "table" : ELEMENT_NOUNS[kind];
-  const what =
-    kind === "table"
-      ? `The table "${row.tableName}"`
-      : `The ${noun} "${row.elementName ?? ""}" on the table "${row.tableName}"`;
   return NextlyError.conflict({
-    message: `${what} is recorded as belonging to "${from}", so "${row.ownerId}" cannot take it over. If "${from}" was removed and its ${noun} is meant to pass to "${row.ownerId}", delete "${from}"'s rows from nextly_schema_owners first.`,
+    message: ownerChangeMessage(row, from),
     logContext: {
       reason:
         kind === "table"

@@ -42,7 +42,11 @@ import {
 } from "../../../plugins/test-nextly";
 import { CORE_TABLE_NAMES } from "../../../schemas/index";
 import { createLogger } from "../../utils/logger";
-import { runPluginPhase, syncElementOwners } from "../migrate";
+import {
+  recordEntityElementOwners,
+  runPluginPhase,
+  syncElementOwners,
+} from "../migrate";
 
 const ALL = ["postgresql", "mysql", "sqlite"] as const;
 
@@ -444,6 +448,71 @@ describe.each(getConfiguredTestDialects())(
           .filter(row => row.tableName === "dc_handoff")
           .map(row => row.ownerId)
       ).toEqual(["hando"]);
+    });
+
+    it("never replaces a row another run recorded for the element after this run read the rows, and says so", async () => {
+      const table = "dc_raced";
+      const q = (name: string) =>
+        dialect === "mysql" ? `\`${name}\`` : `"${name}"`;
+      // The element is there, made by the app's migrations.
+      await handle.adapter.executeQuery(
+        `CREATE TABLE ${q(table)} (${q("id")} VARCHAR(36), ${q("raced_marker")} VARCHAR(64))`
+      );
+      const schema = await buildExtensionSchema({
+        dialect,
+        coreTableNames: CORE_TABLE_NAMES,
+        entities: [
+          {
+            name: table,
+            slug: "raced",
+            entityKind: "collection",
+            columns: [{ name: "id", nullable: false }],
+          },
+        ],
+        pluginPrefixes: new Map([["racer", "racer"]]),
+        plugins: [
+          {
+            owner: { kind: "plugin", id: "racer" },
+            extend: [
+              ({ schema: draft }) => {
+                draft.extendTable(table, {
+                  columns: { raced_marker: col.shortText({ nullable: true }) },
+                });
+              },
+            ],
+          },
+        ],
+      });
+      // Another run records the column as another plugin's, after this run read no row for it.
+      const repository = owners();
+      await repository.upsert(
+        ownerRowsToRecord(
+          [
+            {
+              table,
+              elementKind: "column",
+              elementName: "raced_marker",
+              owner: { kind: "plugin", id: "first-in" },
+            },
+          ],
+          new Set(),
+          []
+        )
+      );
+      const warned: string[] = [];
+      // The rows as this run read them before the other run's write: none for the column.
+      await recordEntityElementOwners(
+        schema,
+        handle.adapter.getDrizzle(),
+        dialect,
+        { warn: message => warned.push(message) },
+        { read: () => Promise.resolve([]) }
+      );
+
+      expect((await repository.read([table])).map(row => row.ownerId)).toEqual([
+        "first-in",
+      ]);
+      expect(warned.join("\n")).toContain("cannot take it over");
     });
 
     it("passes the boot gate for a plugin whose modules own no table", async () => {
