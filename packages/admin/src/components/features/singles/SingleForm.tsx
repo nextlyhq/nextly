@@ -2105,13 +2105,14 @@ export function SingleForm({
       onCancel={onSeedHandled}
     >
       <UnsavedWorkProvider report={unsavedWork.report}>
-        {/* The Single's place in the admin's top bar: Content, Singles, then
-            this Single. */}
+        {/* The Single's place in the admin's top bar: Content, then this
+            Single. */}
         <DocumentTrail
           // On a phone layout, by the editor's own width, the way back
           // folds to its chevron with the editor's other phone folds.
           compact={panel.mode === "sheet"}
           kind="single"
+          slug={schema.slug}
           label={schema.label}
           control={form.control}
           titleName={titleFieldName}
