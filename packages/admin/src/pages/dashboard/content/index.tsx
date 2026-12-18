@@ -50,12 +50,27 @@ function useMayBuildCollections(): boolean | "unknown" | "unread" {
   return branding.showBuilder === true && CHANGE_SETTINGS.every(hasPermission);
 }
 
+/**
+ * What the page shows while it decides where to go or what to offer: nothing
+ * seen, and one status a screen reader announces, so a slow answer is not
+ * silence. The landing and the empty state share it.
+ */
+function Deciding(): JSX.Element {
+  return (
+    <div className="h-32">
+      <p role="status" className="sr-only">
+        Loading content
+      </p>
+    </div>
+  );
+}
+
 /** There is nothing here the reader can open, and, to one who may build one, how to start. */
 function NothingToOpen(): JSX.Element {
   const canBuild = useMayBuildCollections();
   // Nothing is claimed until who may build one is known.
   if (canBuild === "unknown") {
-    return <div className="h-32" aria-hidden="true" />;
+    return <Deciding />;
   }
   return (
     <div className="flex min-h-[40vh] items-center justify-center px-6">
@@ -128,5 +143,5 @@ export default function ContentLandingPage(): JSX.Element {
     return <NothingToOpen />;
   }
   // On the way, or still asking: nothing is claimed of the lists yet.
-  return <div className="h-32" aria-hidden="true" />;
+  return <Deciding />;
 }

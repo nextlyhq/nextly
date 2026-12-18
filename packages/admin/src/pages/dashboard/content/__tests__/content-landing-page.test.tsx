@@ -78,6 +78,31 @@ describe("Content's own address", () => {
     expect(screen.queryByText("No content you can open")).toBeNull();
   });
 
+  it("tells a screen reader it is loading while the page decides, by one status", () => {
+    // Fails against a blank box hidden from assistive technology: a slow
+    // answer would leave a screen-reader user hearing nothing.
+    state.landing = { status: "pending" };
+    render(<ContentLandingPage />);
+    expect(screen.getAllByRole("status")).toHaveLength(1);
+    expect(screen.getByRole("status").textContent).toBe("Loading content");
+    cleanup();
+    // Still deciding what to offer: there is nothing to open, and who may
+    // build one is not known yet. The same status, not a second one.
+    state.landing = {
+      status: "settled",
+      landing: { kind: "nothing-to-open" },
+    };
+    state.permissionsAnswered = false;
+    render(<ContentLandingPage />);
+    expect(screen.getAllByRole("status")).toHaveLength(1);
+    expect(screen.getByRole("status").textContent).toBe("Loading content");
+    cleanup();
+    // Decided: the page says so itself, and the status is gone.
+    state.permissionsAnswered = true;
+    render(<ContentLandingPage />);
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
   it("says there is no content the reader can open, and sends them nowhere", () => {
     state.landing = {
       status: "settled",
