@@ -211,10 +211,11 @@ describe("nextly prune and the collections the migration history carries for a p
       // The plugin is not among the departed, as once its uninstall is recorded.
       departedPlugins: async () => new Set<string>(),
       carriedForPlugins: async () => new Map([["a", "@acme/gone"]]),
+      uninstalledPlugins: async () => new Set(["@acme/gone"]),
     });
 
     expect(result.keptForPlugins).toEqual([
-      { slug: "a", plugin: "@acme/gone" },
+      { slug: "a", plugin: "@acme/gone", uninstalled: true },
     ]);
     expect(result.dropped).toEqual(["b"]);
     expect(db.executed.join("\n")).not.toContain("dc_a");

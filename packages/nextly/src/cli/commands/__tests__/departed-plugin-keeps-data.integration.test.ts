@@ -893,9 +893,13 @@ for (const dialect of getConfiguredTestDialects()) {
       const said = await prune(onMigrations(withoutPlugin()));
 
       expect(await adapter.tableExists(EVENTS_TABLE)).toBe(true);
+      // Named with its plugin as staying until the plugin's data is dropped: the uninstall the
+      // way for a departed plugin names has already run, so it is not offered again.
       expect(said).toContain(`${EVENTS.slug} (${PLUGIN})`);
-      expect(said).toContain("add the plugin back to your config");
-      expect(said).toContain(`nextly plugins uninstall ${PLUGIN}`);
+      expect(said).toContain("already uninstalled");
+      expect(said).toContain("`nextly plugins remove --data`");
+      expect(said).not.toContain("add the plugin back to your config");
+      expect(said).not.toContain(`nextly plugins uninstall ${PLUGIN}`);
       // Exits 0, or not at all, where the configuration and its migrations agree.
       await command(() =>
         runMigrateCheck({ cwd: dir, dialect } as never, context())
