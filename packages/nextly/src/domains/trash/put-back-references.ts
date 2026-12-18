@@ -36,9 +36,12 @@ export type ReferencesDb = Pick<
   "tableExistsThrough" | "getCapabilities"
 >;
 
-/** The ids of `table` among `ids` that are there now. */
+/**
+ * The ids of `table` among `ids` that are there now, each as the table spells
+ * it: on MySQL an id asked in another case is answered as stored.
+ */
 export async function idsPresent(
-  tx: TransactionContext,
+  tx: Pick<TransactionContext, "select">,
   table: string,
   ids: readonly string[]
 ): Promise<Set<string>> {

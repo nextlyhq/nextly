@@ -26,6 +26,7 @@ import {
 } from "../i18n/companion-columns";
 
 import { idChunks } from "./id-chunks";
+import { idsPresent } from "./put-back-references";
 
 /** What the answer reads rows through: the delete's transaction, or the pool. */
 export type RowReader = Pick<TransactionContext, "select">;
@@ -163,9 +164,13 @@ async function referrersOf(
   for (const kept of incoming) {
     const source = kept.source;
     if (source === undefined) continue;
+    // A junction may spell a source's id otherwise than its row (MySQL
+    // compares ids without case), and a cached read is tagged with the id as
+    // stored: each is answered by its row. The column kind's ids are read
+    // from the rows themselves.
     const ids =
       kept.kind === "links"
-        ? [...kept.sourceIds]
+        ? [...(await idsPresent(reader, kept.sourceTable, kept.sourceIds))]
         : [...kept.ids, ...(kept.languageRows ?? []).map(row => row.parent)];
     if (source.kind !== "fieldGroup") {
       // Under the slug it has now: a rename since the delete moved its

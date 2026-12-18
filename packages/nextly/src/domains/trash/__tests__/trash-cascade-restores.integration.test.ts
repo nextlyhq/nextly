@@ -727,6 +727,45 @@ describe.each(getConfiguredTestDialects())(
     );
 
     it.runIf(dialect === "mysql")(
+      "drops the cached reads of a linking entry by its own id where the link spells it otherwise",
+      async () => {
+        const t = await boot(dialect);
+        const { author, book } = await authorWithBook(t);
+        const note = await make(t, NOTES, { body: "Links", books: [book] });
+        // The junction keeps another spelling of the note's own id, as a
+        // write naming it so leaves it: MySQL takes it for the same row.
+        const junction = junctionTableNameFor(`dc_${NOTES}`, {
+          name: "books",
+          options: { target: BOOKS },
+        });
+        const { sourceColumn } = junctionLinkColumnsOf(`dc_${NOTES}`, BOOKS);
+        await t.adapter.transaction(tx =>
+          tx.runStatement(
+            sql`UPDATE ${sql.identifier(junction)} SET ${sql.identifier(sourceColumn)} = ${note.toUpperCase()} WHERE ${sql.identifier(sourceColumn)} = ${note}`
+          )
+        );
+        const revalidator = container.get<CacheRevalidator>("cacheRevalidator");
+        const flush = vi.spyOn(revalidator, "flush");
+        const flushedTags = () =>
+          flush.mock.calls.flatMap(call =>
+            (call[0] as { tags: string[] }[]).flatMap(intent => intent.tags)
+          );
+
+        try {
+          // A page cached the note by its id as stored, which is what its own
+          // write drops: the delete and the restore drop the same tag.
+          await t.nextly.delete({ collection: AUTHORS, id: author });
+          expect(flushedTags()).toContain(`nextly:${NOTES}:id:${note}`);
+          flush.mockClear();
+          await t.nextly.trash.restore({ id: author });
+          expect(flushedTags()).toContain(`nextly:${NOTES}:id:${note}`);
+        } finally {
+          flush.mockRestore();
+        }
+      }
+    );
+
+    it.runIf(dialect === "mysql")(
       "counts no JSON reference of an entry it took as gone where it spells a target otherwise",
       async () => {
         const t = await boot(dialect);
