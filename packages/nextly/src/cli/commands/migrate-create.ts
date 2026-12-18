@@ -53,7 +53,11 @@ import type { Command } from "commander";
 
 import type { FieldGroupNaming } from "../../domains/field-groups/services/field-group-storage-names";
 import { refuseWhileSaveLeftPartWay } from "../../domains/schema/builder-save/save-in-progress";
-import { buildExtensionSchema } from "../../domains/schema/extension/build-extension-schema";
+import { configuredPluginNames } from "../../domains/schema/extension/active-schema";
+import {
+  buildExtensionSchema,
+  type ExtensionSchema,
+} from "../../domains/schema/extension/build-extension-schema";
 import type { SchemaContribution } from "../../domains/schema/extension/run-hooks";
 import { canPrompt } from "../../domains/schema/migrate/can-prompt";
 import {
@@ -78,7 +82,7 @@ import {
 } from "../../domains/schema/migrate/plugin/plugin-migration";
 import { appMigrationInputs } from "../../domains/schema/migrate-create/app-migration-inputs";
 import { contributedElementsOf } from "../../domains/schema/migrate-create/app-stream";
-import { declaredPermissionsOf } from "../../domains/schema/migrate-create/declared-permissions";
+import type { EntityProvenance } from "../../domains/schema/migrate-create/departed-plugin-entities";
 import {
   formatBlankFile,
   migrationBaseName,
@@ -378,15 +382,14 @@ function reachableDatabase(dialect: SupportedDialect): {
 }
 
 /**
- * The field-group names the database is on, for the first migration of a project
- * (`AppMigrationInputsArgs.firstFieldGroupNaming`): a site an earlier release set up by its
- * development starts holds its groups under the legacy names, and a migration that made them under
- * the current ones would be one its own database could not record. Undefined where the database
- * holds no registry or cannot be read.
+ * What `read` finds in the database this migration is for, opened and closed around it.
+ * Undefined where no database of this dialect can be reached or read: every such read is a fact a
+ * run may go without.
  */
-async function databaseFieldGroupNaming(
-  dialect: SupportedDialect
-): Promise<FieldGroupNaming | undefined> {
+async function readReachableDatabase<T>(
+  dialect: SupportedDialect,
+  read: (adapter: DrizzleAdapter) => Promise<T | undefined>
+): Promise<T | undefined> {
   // A URL whose scheme names another database is not the one this migration is for.
   const url = schemaDatabaseUrl(process.env)?.url;
   const named = url ? detectDialectFromUrl(url) : undefined;
@@ -395,15 +398,48 @@ async function databaseFieldGroupNaming(
   try {
     const adapter = await database.open();
     if (adapter === undefined) return undefined;
-    const { standingRegistryNaming } = await import(
-      "../../domains/field-groups/services/field-group-new-site"
-    );
-    return await standingRegistryNaming(adapter as unknown as DrizzleAdapter);
+    return await read(adapter as unknown as DrizzleAdapter);
   } catch {
     return undefined;
   } finally {
     await database.close();
   }
+}
+
+/**
+ * The field-group names the database is on, for the first migration of a project
+ * (`AppMigrationInputsArgs.firstFieldGroupNaming`): a site an earlier release set up by its
+ * development starts holds its groups under the legacy names, and a migration that made them under
+ * the current ones would be one its own database could not record. Undefined where the database
+ * holds no registry or cannot be read.
+ */
+function databaseFieldGroupNaming(
+  dialect: SupportedDialect
+): Promise<FieldGroupNaming | undefined> {
+  return readReachableDatabase(dialect, async adapter => {
+    const { standingRegistryNaming } = await import(
+      "../../domains/field-groups/services/field-group-new-site"
+    );
+    return standingRegistryNaming(adapter);
+  });
+}
+
+/**
+ * Which plugin each entity the database's registries record belongs to
+ * (`AppMigrationInputsArgs.entityProvenance`), asked only for an entity the newest snapshot records
+ * without naming its plugin. Undefined where the database cannot be reached or read: the
+ * snapshot's own record is then all the run has. `migrate:check` asks the same, so both judge an
+ * older history alike.
+ */
+export function databaseEntityProvenance(
+  dialect: SupportedDialect
+): Promise<EntityProvenance | undefined> {
+  return readReachableDatabase(dialect, async adapter => {
+    const { readEntityProvenance } = await import(
+      "../../domains/schema/migrate-create/departed-plugin-entities"
+    );
+    return readEntityProvenance(adapter.getDrizzle(), dialect);
+  });
 }
 
 /**
@@ -711,7 +747,11 @@ async function within<T>(
 async function refuseRemovingOthersElementsIn(
   deletions: readonly Deletion[],
   dialect: SupportedDialect,
-  logger: CommandContext["logger"]
+  logger: CommandContext["logger"],
+  /** What this run compiled of the configuration: what each owner declares. None where nothing declares a schema. */
+  extensionSchema: ExtensionSchema | undefined,
+  /** The plugins the configuration lists, whatever each declares (`configuredPluginNames`). */
+  configuredPlugins: ReadonlySet<string>
 ): Promise<void> {
   if (!deletions.some(deletion => deletion.core !== true)) return;
   const opened = await openDryRunAdapter({ dialect }).catch(
@@ -736,7 +776,11 @@ async function refuseRemovingOthersElementsIn(
       // it treats it.
       sources: databaseRemovedElementsSources(
         opened as unknown as DrizzleAdapter,
-        dialect
+        dialect,
+        {
+          extensionSchema: () => Promise.resolve(extensionSchema ?? null),
+          configuredPlugins,
+        }
       ),
       // The code-first change has the fields' columns: each column names its field.
       fieldOf: (_table, column) => column,
@@ -1025,6 +1069,9 @@ export async function runMigrateCreate(
         dialect,
         logger,
         firstFieldGroupNaming: () => databaseFieldGroupNaming(dialect),
+        // A departed plugin's entities, recorded before snapshots named their plugin, are told
+        // from the app's own by the database's registry rows where one can be reached.
+        entityProvenance: () => databaseEntityProvenance(dialect),
       });
     } catch (error) {
       // A field declaration Nextly cannot use ends the run as `migrate:check`
@@ -1050,10 +1097,8 @@ export async function runMigrateCreate(
     // Every permission the config declares, by owner, which every snapshot records; a plugin
     // release that only adds or removes one is a migration of its own. Read before the empty-schema
     // check: an app with no table yet may still declare permissions, which travel as a migration.
-    const permissions = declaredPermissionsOf(configResult.config, {
-      collections,
-      singles,
-    });
+    // A departed plugin's own permissions are kept as recorded (`appMigrationInputs`).
+    const { permissions } = inputs;
     // Either side counts: the config declaring one now, or the newest snapshot recording one the
     // config no longer declares, whose removal is a change too.
     const ownsAny = (record: { app: object; plugins: object } | undefined) =>
@@ -1134,7 +1179,13 @@ export async function runMigrateCreate(
         judgeDeletions: async deletions => {
           // What the change removes takes no element another owner built there, judged before
           // the consent is asked for and before anything is written.
-          await refuseRemovingOthersElementsIn(deletions, dialect, logger);
+          await refuseRemovingOthersElementsIn(
+            deletions,
+            dialect,
+            logger,
+            inputs.appStream.extensionSchema,
+            configuredPluginNames(configResult.config.plugins ?? [])
+          );
           return judgeMigrationDeletions(deletions, {
             consent,
             dialect,

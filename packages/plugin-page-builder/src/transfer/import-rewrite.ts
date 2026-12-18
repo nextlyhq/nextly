@@ -17,7 +17,10 @@
  * identity, and a `var()` of its custom property in any CSS text (a style
  * value, a shared style's, a page's or a block's custom CSS), which the source
  * site wrote under its own prefix. One remap per import, the engine's, points
- * both at the identity the variable takes here, under this site's prefix.
+ * both at the identity the variable takes here, under this site's prefix. Words
+ * in a site colour name it by its identity too, in a block's props, a
+ * placement's values, a variant's and a binding's fallback, and are pointed
+ * with them.
  *
  * Nothing else changes: node ids, exposure ids and variant keys are the
  * document's own, so a variant keeps its stable id and a placement's values
@@ -34,6 +37,7 @@ import {
   isComponentInstance,
   mapForest,
   remapTokenReferences,
+  remapWordColours,
   styleIconIssue,
   type BlockDocument,
   type BlockNode,
@@ -140,6 +144,9 @@ export function rewriteDocument<T extends BlockDocument>(
   }
   if (document.kind === "component") {
     const definition = rewritten as ComponentDocument;
+    if (definition.variants !== undefined) {
+      definition.variants = remapWordColours(definition.variants, maps.tokens);
+    }
     const own = {
       images: imageExposureIds(document as ComponentDocument),
       styles: styleExposureIds(document as ComponentDocument),
@@ -209,10 +216,11 @@ export function rewriteClass(
 }
 
 function rewriteNode(
-  node: BlockNode,
+  stored: BlockNode,
   maps: ReferenceMaps,
   lookups: RewriteLookups
 ): BlockNode {
+  const node = rewriteWords(stored, maps);
   const next = rewriteLook(node, maps);
   if (isComponentInstance(node)) {
     next.props = rewritePlacement(node.props, maps, lookups);
@@ -236,6 +244,18 @@ function rewriteNode(
   const bindings = rewriteFallbacks(node, mediaProps, maps);
   if (bindings !== undefined) next.bindings = bindings;
   return next;
+}
+
+/** A node with the site colours its words take mapped, wherever it holds them. */
+function rewriteWords(node: BlockNode, maps: ReferenceMaps): BlockNode {
+  const props = remapWordColours(node.props, maps.tokens);
+  return node.bindings === undefined
+    ? { ...node, props }
+    : {
+        ...node,
+        props,
+        bindings: remapWordColours(node.bindings, maps.tokens),
+      };
 }
 
 /**

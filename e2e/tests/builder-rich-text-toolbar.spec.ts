@@ -35,6 +35,8 @@ const RICH_TEXT_BUTTONS = [
   "Bold",
   "Italic",
   "Link",
+  "Text color",
+  "Highlight",
   "Clear formatting",
   "Heading 2",
   "Heading 3",
@@ -166,7 +168,7 @@ async function storedPassage(page: Page): Promise<string> {
 test.describe.configure({ mode: "serial", lock: [LOCK.homepage] });
 
 test.describe("a Rich text edited on the canvas", () => {
-  test("offers B, I, Link, Clear formatting, H2, H3, bullets, numbers, quote and Turn into in its toolbar, then the block's actions", async ({
+  test("offers B, I, Link, Text color, Highlight, Clear formatting, H2, H3, bullets, numbers, quote and Turn into in its toolbar, then the block's actions", async ({
     page,
   }) => {
     test.slow();
@@ -258,8 +260,8 @@ test.describe("a Rich text edited on the canvas", () => {
     await page.keyboard.press("Alt+F10");
     const bar = page.getByRole("toolbar", { name: "Text formatting" });
     await expect(bar.getByRole("button", { name: "Bold" })).toBeFocused();
-    // Past Italic, Link and Clear formatting.
-    for (let i = 0; i < 4; i++) await page.keyboard.press("ArrowRight");
+    // Past Italic, Link, Text color, Highlight and Clear formatting.
+    for (let i = 0; i < 6; i++) await page.keyboard.press("ArrowRight");
     const h2 = bar.getByRole("button", { name: "Heading 2" });
     await expect(h2).toBeFocused();
     // A visible focus ring on the bar's ink.

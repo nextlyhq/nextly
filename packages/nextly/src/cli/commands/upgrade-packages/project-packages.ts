@@ -20,7 +20,7 @@ import { dirname, join } from "node:path";
 import validRange from "semver/ranges/valid.js";
 
 /** The sections of `package.json` a project declares what it installs in. */
-const SECTIONS = [
+export const SECTIONS = [
   "dependencies",
   "devDependencies",
   "optionalDependencies",

@@ -1,22 +1,25 @@
 /**
- * The builder's SEO tab is the SEO plugin's own, shown exactly where the
- * page's edit page shows its SEO tab. The playground runs the SEO plugin as
- * the founder's configuration does: it names its own types and leaves the
- * Page Builder's Pages out. So a Page has no SEO tab in either place, and
- * Page settings and the right panel say SEO is turned off for Pages, with
- * the way to the SEO settings. An SEO page, which the plugin edits and which
- * the builder can open, has the tab in both: what is typed in the builder's
- * is on the entry page's, unsaved, and one Save stores it.
+ * The builder's SEO tab is the SEO plugin's own, shown in the page's Details
+ * exactly where the page's edit page shows its SEO tab, and once. The
+ * playground runs the SEO plugin as the founder's configuration does: it
+ * names its own types and leaves the Page Builder's Pages out. So a Page has
+ * no SEO tab in either place, and the right panel says SEO is turned off for
+ * Pages. An SEO page, which the plugin edits and which the builder can open,
+ * has the tab: the right panel says in one line what it has and opens it,
+ * and one Save stores what is typed there.
  *
  * @module tests/builder-seo-tab.spec
  */
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 
-import { clearSelection } from "./canvas/editor-driver";
+import { clearSelection, pressSave } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
 import { LOCK } from "./support/locks";
 import { createEntry } from "./support/runtime-collection";
-import { openPageSettings as openPageSettingsFromPanel } from "./support/settings-doors";
+import {
+  openPageSettings as openDetails,
+  showPage,
+} from "./support/settings-doors";
 import { test } from "./support/test";
 
 // The dashboard SEO spec counts the SEO pages before and after it writes its
@@ -26,9 +29,7 @@ test.describe.configure({ lock: [LOCK.dashboard], timeout: 180_000 });
 const RUN = Date.now().toString(36);
 
 const canvas = (page: Page) => page.getByRole("region", { name: "Canvas" });
-const settingsDialog = (page: Page) =>
-  page.getByRole("dialog", { name: /^Page settings · / });
-const seoTab = (scope: Page | ReturnType<typeof settingsDialog>) =>
+const seoTab = (scope: Page | Locator) =>
   scope.getByRole("tab", { name: /^SEO\b/ });
 const pagePanel = (page: Page) =>
   page
@@ -38,11 +39,6 @@ const pagePanel = (page: Page) =>
 async function openBuilder(page: Page, path: string): Promise<void> {
   await gotoAdmin(page, path);
   await expect(canvas(page)).toBeVisible({ timeout: 60_000 });
-}
-
-async function openPageSettings(page: Page): Promise<void> {
-  await openPageSettingsFromPanel(page);
-  await expect(settingsDialog(page)).toBeVisible();
 }
 
 test("a page whose type the SEO plugin leaves out has no SEO tab in either place, and says SEO is turned off", async ({
@@ -60,35 +56,23 @@ test("a page whose type the SEO plugin leaves out has no SEO tab in either place
   await expect(page.getByTestId("document-bar")).toBeVisible();
   await expect(seoTab(page)).toHaveCount(0);
 
-  // Nor does the builder: General says so, once, with the way to the
-  // settings for someone who may change them, and no preview of its own.
+  // Nor does the builder's Details.
   await openBuilder(page, `/collections/pages/${id}/builder?field=content`);
-  await openPageSettings(page);
-  const dialog = settingsDialog(page);
-  await expect(dialog.getByRole("tab", { name: "General" })).toBeVisible();
-  await expect(seoTab(dialog)).toHaveCount(0);
-  await expect(dialog.getByText("SEO is turned off for Pages.")).toBeVisible();
+  const details = await openDetails(page);
   await expect(
-    dialog.getByRole("link", { name: "SEO settings" })
-  ).toHaveAttribute(
-    "href",
-    "/admin/plugins/nextlyhq-plugin-seo/settings?tab=types"
-  );
-  await expect(
-    dialog.getByRole("figure", { name: "Share preview" })
-  ).toHaveCount(0);
-  await expect(dialog.getByText(/The SEO plugin (adds|lets)/)).toHaveCount(0);
-  await page.keyboard.press("Escape");
-  await expect(dialog).toBeHidden();
+    details.getByRole("textbox", { name: "Title", exact: true })
+  ).toBeVisible();
+  await expect(seoTab(details)).toHaveCount(0);
+  await showPage(page);
 
-  // The right panel's page settings say the same.
+  // The right panel's page settings say SEO is turned off.
   await clearSelection(page);
   await expect(
     pagePanel(page).getByText("SEO is turned off for Pages.")
   ).toBeVisible();
 });
 
-test("where the SEO plugin edits the page's type, the builder's SEO tab is the entry page's: typed there, found unsaved on the form, saved once", async ({
+test("where the SEO plugin edits the page's type, Details has one SEO tab, the entry page's: typed there, read by the right panel, saved once", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
@@ -100,48 +84,41 @@ test("where the SEO plugin edits the page's type, the builder's SEO tab is the e
   const typed = `Typed in the builder ${RUN}`;
 
   await openBuilder(page, `/collections/seo-pages/${id}/builder?field=body`);
-  await openPageSettings(page);
-  const dialog = settingsDialog(page);
-  // One SEO panel: the tab, and no second preview or "missing" line on
-  // General.
-  await expect(dialog.getByRole("tab", { name: "General" })).toHaveAttribute(
-    "aria-selected",
-    "true"
-  );
+  const details = await openDetails(page);
+  // One SEO tab: the form's own, and not a second copy from the builder.
+  await expect(seoTab(details)).toHaveCount(1);
+  // And the plugin's section in the form's side panel, once too.
   await expect(
-    dialog.getByRole("figure", { name: "Share preview" })
-  ).toHaveCount(0);
-  await expect(
-    dialog.getByText(/SEO is turned off|The SEO plugin (adds|lets)/)
-  ).toHaveCount(0);
-  await seoTab(dialog).click();
-  await dialog.getByLabel("Title on Google").fill(typed);
-  await expect(dialog.getByTestId("seo-search-title")).toHaveText(typed);
-  await page.keyboard.press("Escape");
-  await expect(dialog).toBeHidden();
+    details
+      .getByRole("complementary", { name: "Document panel" })
+      .getByRole("region", { name: "Search", exact: true })
+  ).toHaveCount(1);
+  await seoTab(details).click();
+  await details.getByLabel("Title on Google").fill(typed);
+  await expect(details.getByTestId("seo-search-title")).toHaveText(typed);
+  await showPage(page);
 
-  // The right panel's search result is the tab's own answer.
+  // The right panel says in one line what the tab's own answer has, and
+  // names the page's fields that are in Details.
   await clearSelection(page);
-  await expect(pagePanel(page).getByTestId("seo-search-title")).toHaveText(
-    typed
+  const search = pagePanel(page).getByRole("region", {
+    name: "Search results",
+  });
+  await expect(search.getByTestId("seo-search-line")).toHaveText(
+    "Title and description set"
+  );
+  await expect(pagePanel(page)).toContainText(
+    "Excerpt, Author, Published at and 1 more field are in Details."
   );
 
-  // On the form, the entry page's SEO tab holds what was typed, unsaved.
-  await openPageSettings(page);
-  await settingsDialog(page)
-    .getByRole("button", { name: "Open in the content editor" })
-    .click();
-  await expect(page).toHaveURL(
-    new RegExp(`/admin/collections/seo-pages/${id}(\\?.*)?$`)
-  );
-  await expect(
-    page.getByTestId("document-bar").getByText("Unsaved changes")
-  ).toBeVisible();
-  await seoTab(page).click();
-  await expect(page.getByLabel("Title on Google")).toHaveValue(typed);
+  // Open SEO goes back to Details, on the SEO tab.
+  await search.getByRole("button", { name: "Open SEO" }).click();
+  await expect(seoTab(details)).toHaveAttribute("aria-selected", "true");
+  await expect(details.getByLabel("Title on Google")).toHaveValue(typed);
+  await showPage(page);
 
   // One Save stores it.
-  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await pressSave(page);
   await expect
     .poll(async () => {
       const read = await page.request.get(

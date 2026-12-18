@@ -53,6 +53,70 @@ describe("the folders' contributions", () => {
     ).toEqual({ reason: "ai-contribution-given-twice", key: "services.first" });
   });
 
+  it("joins a list two folders give under one name, such as the activity log's kinds", () => {
+    const kind = (name: string) => ({
+      kind: `nextlyhq-plugin-ai.${name}`,
+      type: "settings" as const,
+      label: name,
+    });
+    const { contributions } = gatherContributions(
+      [
+        builder => builder.contribute({ audit: { kinds: [kind("first")] } }),
+        builder => builder.contribute({ audit: { kinds: [kind("second")] } }),
+      ],
+      runtime,
+      {}
+    );
+    expect(contributions.audit?.kinds?.map(each => each.label)).toEqual([
+      "first",
+      "second",
+    ]);
+  });
+
+  it("joins records two folders give under one name, such as the archive's tables, and refuses a name in them given twice", () => {
+    const table = {
+      labels: {},
+      export: () => Promise.resolve({ rows: [], cursor: null }),
+      import: () => Promise.resolve(),
+    };
+    const { contributions } = gatherContributions(
+      [
+        builder => builder.contribute({ archive: { tables: { keys: table } } }),
+        builder =>
+          builder.contribute({
+            archive: {
+              tables: { usage: table },
+              derived: { tables: ["spend"] },
+            },
+          }),
+      ],
+      runtime,
+      {}
+    );
+    expect(Object.keys(contributions.archive?.tables ?? {})).toEqual([
+      "keys",
+      "usage",
+    ]);
+    expect(contributions.archive?.derived).toEqual({ tables: ["spend"] });
+    expect(
+      reasonOf(() =>
+        gatherContributions(
+          [
+            builder =>
+              builder.contribute({ archive: { tables: { keys: table } } }),
+            builder =>
+              builder.contribute({ archive: { tables: { keys: table } } }),
+          ],
+          runtime,
+          {}
+        )
+      )
+    ).toEqual({
+      reason: "ai-contribution-given-twice",
+      key: "archive.tables.keys",
+    });
+  });
+
   it("refuses a single value two folders give, rather than keeping either", () => {
     expect(
       reasonOf(() =>

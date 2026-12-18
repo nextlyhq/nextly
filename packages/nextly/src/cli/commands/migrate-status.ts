@@ -21,7 +21,16 @@
  *
  * # Show verbose output with error details
  * nextly migrate:status --verbose
+ *
+ * # Deploy gate: exit 0 in step, 2 out of step, 1 could not tell
+ * nextly migrate:status --check
+ *
+ * # Every difference between the tables and the declared schema; 2 on any with --check
+ * nextly migrate:status --schema --check
  * ```
+ *
+ * It only reads: SQLite's file is opened read-only and never made, and the
+ * schema lock is read, never waited for or taken.
  */
 
 import { resolve } from "node:path";
@@ -31,6 +40,7 @@ import type { Command } from "commander";
 
 import {
   isPluginLedgerRow,
+  ledgerFilename,
   pluginOfLedgerRow,
   scopeLedgerRows,
 } from "../../domains/schema/events/ledger-scope";
@@ -63,7 +73,6 @@ import {
 import {
   findRegistryDisagreements,
   migrationsToCompare,
-  registryDisagreementLines,
   type RegistryDisagreements,
 } from "../../domains/schema/migrate/registry-consistency";
 import {
@@ -71,8 +80,15 @@ import {
   resolveDeclaredSchema,
 } from "../../domains/schema/migrate/resolved-schema";
 import { marksNoTransaction } from "../../domains/schema/migrate/split-sql";
+import { inReadSnapshot } from "../../domains/schema/pipeline/read-snapshot";
+import {
+  describeHolder,
+  observeFieldGroupLock,
+  readSchemaLockState,
+  type SchemaLockReading,
+} from "../../domains/schema/pipeline/schema-lock";
 import { reportedSchemaVersion } from "../../domains/schema/schema-version";
-import { describeError } from "../../errors/index";
+import { describeError, NextlyError } from "../../errors/index";
 import type { PluginDefinition } from "../../plugins/plugin-context";
 import type {
   MigrationErrorJson,
@@ -80,25 +96,44 @@ import type {
 } from "../../schemas/dynamic-collections/types";
 import type { CommandContext } from "../context";
 import { databaseEnvError, exitWithError, exitWithJsonError } from "../errors";
+import { connectionFailure } from "../errors/areas/database";
+import {
+  migrationInProgress,
+  migrationLockUnreadable,
+  schemaComparisonFailed,
+} from "../errors/areas/migrations";
+import { pluginNotListedForCheck } from "../errors/areas/plugins";
+import { setRefusalStatus } from "../errors/run-refusal";
 import {
   cameAfterConnecting,
-  createCliAdapter,
+  openDryRunAdapter,
   validateDatabaseEnv,
   getDialectDisplayName,
   type CLIDatabaseAdapter,
   type SupportedDialect,
 } from "../utils/adapter";
 import { loadConfig, type LoadConfigResult } from "../utils/config-loader";
-import { formatCount } from "../utils/logger";
 import {
+  migrationFilesWithText,
   oldBuilderFileLine,
-  readableMigrationFiles,
   readMigrationFolder,
   type DeclaredNames,
 } from "../utils/migration-discovery";
 import { installRegistryResolver } from "../utils/registry-resolver";
 
 import { commandRun } from "./command-run";
+import {
+  printReport,
+  type CollectionPendingChange,
+  type FailedRollback,
+  type MigrateStatusResult,
+  type MigrationStatus,
+  type OutOfStep,
+} from "./migrate-status-report";
+import {
+  compareWithDeclaredSchema,
+  type SchemaComparison,
+} from "./migrate-status-schema";
 import {
   NO_TRANSACTION_ROLLBACK_NOTE,
   PARTIAL_ROLLBACK_NOTE,
@@ -117,6 +152,17 @@ export interface MigrateStatusCommandOptions {
    * List <name>'s migration rows instead of the app's
    */
   plugin?: string;
+  /**
+   * End with the deploy gate's exit code: 0 where every migration is applied and none changed
+   * since, 2 where the database and the folder are out of step, 1 where it could not tell.
+   */
+  check?: boolean;
+  /**
+   * Also compare the database's tables with the declared schema, Nextly's own, the app's and the
+   * plugins' (`compareWithDeclaredSchema`), and list each difference. With `check`, a difference
+   * ends the run with 2.
+   */
+  schema?: boolean;
 }
 
 /**
@@ -182,80 +228,6 @@ interface MigrationRecord {
 }
 
 /**
- * Combined status of a migration (file + database state).
- *
- * F11 adds two new states:
- * - `applied (modified)`: hash mismatch — file edited after apply.
- * - `applied (file missing)`: DB row exists but `.sql` file is gone.
- * - `applied (file removed)`: the same, but its removal was recorded on
- *   purpose (`migrate:resolve --removed`): information, not a problem.
- */
-interface MigrationStatus {
-  filename: string;
-  status:
-    | "applied"
-    | "applied (modified)"
-    | "applied (file missing)"
-    | "applied (file removed)"
-    | "pending"
-    | "failed"
-    | "unfinished";
-  appliedAt: Date | null;
-  durationMs: number | null;
-  errorJson: MigrationErrorJson | null;
-  checksumMismatch: boolean;
-  /**
-   * Present when the file is marked to run outside a transaction, so a
-   * failure part-way leaves what ran before it applied.
-   */
-  outsideTransaction?: true;
-}
-
-/**
- * Collection with pending schema changes
- */
-interface CollectionPendingChange {
-  slug: string;
-  name: string;
-  migrationStatus: string;
-  lastMigrationId: string | null;
-}
-
-/**
- * Result of the status command for JSON output
- */
-interface MigrateStatusResult {
-  migrations: MigrationStatus[];
-  /** Applied migrations whose latest rollback attempt failed. */
-  failedRollbacks: FailedRollback[];
-  collections: CollectionPendingChange[];
-  /**
-   * Where the registry and the tables disagree; null when the database has
-   * no registry yet.
-   */
-  registry: RegistryDisagreements | null;
-  /**
-   * Why the registry could not be compared with the tables, when it could
-   * not; `registry` is then null.
-   */
-  registryError?: string;
-  /** The old Schema Builder files in the folder, which every reader ignores. */
-  ignoredOldBuilderFiles: string[];
-  /**
-   * The database's schema version (`reportedSchemaVersion`): the newest app
-   * migration its stored version names, or null where it names none.
-   */
-  schemaVersion: string | null;
-  summary: {
-    applied: number;
-    pending: number;
-    failed: number;
-    unfinished: number;
-    collectionsWithPendingChanges: number;
-  };
-}
-
-/**
  * Ends the run on `error`. Under `--json`, with the one document it has always printed, which
  * names the error, and nothing else; otherwise in the error shape.
  */
@@ -278,6 +250,101 @@ function openFailureText(error: unknown): string {
   return cameAfterConnecting(error)
     ? text
     : `Failed to connect to database: ${text}`;
+}
+
+/**
+ * A `--plugin` name the configuration does not list and the ledger has no row of leaves the check
+ * nothing to compare, so a misspelt name would read as in step: with `--check` it cannot tell, and
+ * ends 1. One the configuration no longer lists but the ledger still records is judged from those
+ * rows; without `--check` the listing goes on, empty.
+ */
+function endIfNothingToCheckOfPlugin(
+  options: ResolvedMigrateStatusOptions,
+  logger: CommandContext["logger"],
+  plugins: readonly PluginDefinition[],
+  appliedCount: number
+): void {
+  if (options.check !== true || options.plugin === undefined) return;
+  if (configuredPlugin(plugins, options.plugin) !== undefined) return;
+  if (appliedCount > 0) return;
+  endWithError(
+    options,
+    logger,
+    `Plugin "${options.plugin}" is not among the plugins the configuration lists, and this database records no migration of it.`,
+    pluginNotListedForCheck(options.plugin)
+  );
+}
+
+/**
+ * The first read of the schema lock, and the migration files and ledger the verdict is judged
+ * from, in one read-only snapshot (`inReadSnapshot`), so the lock and the ledger are of one moment:
+ * a run that takes the lock and writes part of its record while the check reads is either seen
+ * holding the lock or not seen at all, never judged from its part-written record. The field-group
+ * lock, which only an earlier version's run holds alone, is read just before the snapshot begins.
+ */
+async function readInOneSnapshot(args: {
+  database: DrizzleAdapter;
+  dialect: SupportedDialect;
+  options: ResolvedMigrateStatusOptions;
+  logger: CommandContext["logger"];
+  /** Whether a lock that could not be read was already warned about in this run. */
+  told: { unknown: boolean };
+  configResult: LoadConfigResult;
+  cwd: string;
+  migrationsDir: string;
+}) {
+  const { database, dialect, options, logger, configResult, migrationsDir } =
+    args;
+  // Read before the snapshot begins, on a connection of its own (`readSchemaLockState`).
+  const fieldGroup = await observeFieldGroupLock(database);
+  return inReadSnapshot(database, async reads => {
+    const heldAtStart = runInProgress(
+      await readSchemaLockState(database, {
+        // A lock table that is missing or unreadable is caught there, and the ledger read after it.
+        reads: {
+          queryStatement: statement => reads.queryThatMayFail(statement),
+        },
+        fieldGroup,
+      }),
+      options,
+      logger,
+      args.told
+    );
+
+    logger.debug(`Scanning migrations in ${migrationsDir}...`);
+
+    // Read as `nextly migrate` reads the folder, under the ledger's old
+    // Builder marks. A manifest that cannot be read is the registry check's
+    // to report; until then none is declared.
+    const { declared } = await withOldBuilderMarks({
+      adapter: reads,
+      db: reads.getDrizzle(),
+      dialect,
+      declared: await declaredNamesOf(
+        { ...configResult, projectRoot: args.cwd },
+        { orNone: true }
+      ),
+    });
+
+    const migrationFiles = await migrationEntries({
+      plugin: options.plugin,
+      plugins: configResult.config.plugins ?? [],
+      migrationsDir,
+      dialect,
+      declared,
+      ...unreadableFileEndsCheck(options, logger),
+    });
+    logger.debug(`Found ${migrationFiles.length} migration file(s)`);
+
+    const ledger = await readStatusLedger(
+      reads,
+      dialect,
+      options.plugin,
+      migrationsDir,
+      declared
+    );
+    return { heldAtStart, declared, migrationFiles, ledger };
+  });
 }
 
 /**
@@ -342,53 +409,33 @@ export async function runMigrateStatus(
 
   logger.debug(`Connecting to ${getDialectDisplayName(dialect)}...`);
 
-  let adapter: CLIDatabaseAdapter;
-  try {
-    adapter = await createCliAdapter({
-      dialect: dbValidation.dialect,
-      databaseUrl: dbValidation.databaseUrl,
-      logger: options.verbose ? logger : undefined,
-    });
-    logger.debug("Database connected");
-  } catch (error) {
-    endWithError(options, logger, openFailureText(error), error);
-  }
+  const adapter = await openReadOnly(options, logger, {
+    dialect,
+    databaseUrl: dbValidation.databaseUrl,
+  });
 
   try {
+    const database = adapter as unknown as DrizzleAdapter;
+    // A lock that could not be read at both reads is warned about once.
+    const told = { unknown: false };
+
     const cwd = options.cwd ?? process.cwd();
     const migrationsDir = resolve(cwd, configResult.config.db.migrationsDir);
 
-    logger.debug(`Scanning migrations in ${migrationsDir}...`);
-
-    // Read as `nextly migrate` reads the folder, under the ledger's old
-    // Builder marks. A manifest that cannot be read is the registry check's
-    // to report; until then none is declared.
-    const { declared } = await withOldBuilderMarks({
-      adapter,
-      db: (adapter as unknown as DrizzleAdapter).getDrizzle(),
-      dialect,
-      declared: await declaredNamesOf(
-        { ...configResult, projectRoot: cwd },
-        { orNone: true }
-      ),
-    });
-
-    const migrationFiles = await migrationEntries({
-      plugin: options.plugin,
-      plugins: configResult.config.plugins ?? [],
-      migrationsDir,
-      dialect,
-      declared,
-    });
-    logger.debug(`Found ${migrationFiles.length} migration file(s)`);
-
-    const ledger = await readStatusLedger(
-      adapter as unknown as DrizzleAdapter,
-      dialect,
-      options.plugin,
-      migrationsDir,
-      declared
-    );
+    // The lock and the ledger are read in one read-only snapshot (`readInOneSnapshot`). The lock is
+    // read again once the snapshot ends (below): a run holding it then has changed the database
+    // since, and the check cannot tell.
+    const { heldAtStart, declared, migrationFiles, ledger } =
+      await readInOneSnapshot({
+        database,
+        dialect,
+        options,
+        logger,
+        told,
+        configResult,
+        cwd,
+        migrationsDir,
+      });
     const ignoredOldBuilderFiles = await nameOldBuilderFiles({
       plugin: options.plugin,
       migrationsDir,
@@ -400,6 +447,12 @@ export async function runMigrateStatus(
     });
     const appliedMigrations = ledger.applied;
     logger.debug(`${appliedMigrations.length} migration(s) in database`);
+    endIfNothingToCheckOfPlugin(
+      options,
+      logger,
+      configResult.config.plugins ?? [],
+      appliedMigrations.length
+    );
 
     const migrationStatuses = buildMigrationStatuses(
       migrationFiles,
@@ -410,6 +463,22 @@ export async function runMigrateStatus(
       appliedMigrations,
       ledger.rollbacks
     );
+
+    // Read before the lock is read again, so a run that takes it while the tables are read
+    // ends a `--check` as could-not-tell, as it does for the ledger.
+    const compared = await readSchemaComparison({
+      database,
+      dialect,
+      options,
+      logger,
+      configResult,
+      cwd,
+      migrationsDir,
+    });
+
+    if (heldAtStart === undefined) {
+      runInProgress(await readSchemaLockState(database), options, logger, told);
+    }
 
     const pendingCollections = await getCollectionsWithPendingChanges(
       adapter as unknown as DrizzleAdapter,
@@ -431,53 +500,94 @@ export async function runMigrateStatus(
       migrationsDir
     );
 
-    // F11: include the new status variants in the applied bucket so the
-    // summary count reflects "actually-applied rows" regardless of whether
-    // the file was modified or missing post-apply.
-    const summary = {
-      applied: migrationStatuses.filter(
-        m =>
-          m.status === "applied" ||
-          m.status === "applied (modified)" ||
-          m.status === "applied (file missing)" ||
-          m.status === "applied (file removed)"
-      ).length,
-      pending: migrationStatuses.filter(m => m.status === "pending").length,
-      failed: migrationStatuses.filter(m => m.status === "failed").length,
-      unfinished: migrationStatuses.filter(m => m.status === "unfinished")
-        .length,
-      collectionsWithPendingChanges: pendingCollections.length,
-    };
+    const outOfStep =
+      options.check === true
+        ? outOfStepMigrations(
+            migrationStatuses,
+            failedRollbacks,
+            ledger.changedOldBuilderFiles ?? []
+          )
+        : [];
 
-    if (options.json) {
-      const result: MigrateStatusResult = {
-        migrations: migrationStatuses,
-        failedRollbacks,
-        collections: pendingCollections,
-        registry,
-        ...(registryError !== undefined ? { registryError } : {}),
-        ignoredOldBuilderFiles,
-        schemaVersion,
-        summary,
-      };
-      console.log(JSON.stringify(result, null, 2));
-    } else {
-      displaySchemaVersion(schemaVersion, context);
-      displayStatus(migrationStatuses, pendingCollections, summary, context);
-      displayFailedRollbacks(failedRollbacks, context);
-      displayRegistryDisagreements(registry, registryError, context);
+    printReport(options, context, {
+      migrations: migrationStatuses,
+      failedRollbacks,
+      collections: pendingCollections,
+      registry,
+      ...(registryError !== undefined ? { registryError } : {}),
+      ignoredOldBuilderFiles,
+      schemaVersion,
+      ...(options.check === true ? { outOfStep } : {}),
+      ...compared,
+      summary: summaryOf(migrationStatuses, pendingCollections),
+    });
+    // The gate's verdict, once the report is printed: out of step is 2, in step leaves 0.
+    if (endsOutOfStep(options, outOfStep, compared.schema)) {
+      process.exitCode = 2;
     }
   } finally {
     await adapter.disconnect();
   }
 }
 
-/** The schema version's line of the status, as text. */
-function displaySchemaVersion(
-  version: string | null,
-  context: CommandContext
-): void {
-  context.logger.keyValue("Schema version", version ?? "none stored");
+/**
+ * Whether a `--check` run ends 2, out of step: a migration out of step here, or with `--schema` a
+ * table that differs from the declared schema. Without `--check` the listing always ends 0.
+ */
+function endsOutOfStep(
+  options: ResolvedMigrateStatusOptions,
+  outOfStep: readonly OutOfStep[],
+  schema: SchemaComparison | undefined
+): boolean {
+  if (options.check !== true) return false;
+  return outOfStep.length > 0 || (schema?.differences.length ?? 0) > 0;
+}
+
+/**
+ * With `--schema`, each difference between the database's tables and the declared schema
+ * (`compareWithDeclaredSchema`), as the document's `schema`; nothing without it. A declaration that cannot be compiled, or a
+ * database whose catalog cannot be read, ends the run as could-not-tell (1): no difference found
+ * is then no answer.
+ */
+async function readSchemaComparison(args: {
+  database: DrizzleAdapter;
+  dialect: SupportedDialect;
+  options: ResolvedMigrateStatusOptions;
+  logger: CommandContext["logger"];
+  configResult: LoadConfigResult;
+  cwd: string;
+  migrationsDir: string;
+}): Promise<Pick<MigrateStatusResult, "schema">> {
+  const { options, logger, configResult } = args;
+  if (options.schema !== true) return {};
+  logger.debug("Comparing the tables with the declared schema...");
+  const notice = (line: string) => statusNotice(options, logger, line);
+  try {
+    return {
+      schema: await compareWithDeclaredSchema({
+        adapter: args.database,
+        dialect: args.dialect,
+        config: configResult.config,
+        ...(configResult.deferredExtends === undefined
+          ? {}
+          : { deferredExtends: configResult.deferredExtends }),
+        projectRoot: args.cwd,
+        migrationsDir: args.migrationsDir,
+        logger: { warn: notice, error: notice },
+      }),
+    };
+  } catch (error) {
+    // An error that names its own cause (a configuration the compile refuses, a database that
+    // could not be opened) keeps its code; any other is the comparison's own failure to read.
+    endWithError(
+      options,
+      logger,
+      `Could not compare the database with the declared schema: ${describeError(error)}`,
+      NextlyError.is(error)
+        ? error
+        : schemaComparisonFailed(describeError(error))
+    );
+  }
 }
 
 /**
@@ -497,6 +607,185 @@ async function statusSchemaVersion(
     logger.debug(`Schema version not read: ${describeError(error)}`);
     return null;
   }
+}
+
+/**
+ * The database, opened read-only: a report changes nothing, so a SQLite file that is not there
+ * is not made (an empty database there would read as "nothing applied"), and nothing is set on
+ * the file. One that is not there, or cannot be opened, ends the run as could-not-run.
+ */
+async function openReadOnly(
+  options: ResolvedMigrateStatusOptions,
+  logger: CommandContext["logger"],
+  target: { dialect: SupportedDialect; databaseUrl: string | undefined }
+): Promise<CLIDatabaseAdapter> {
+  try {
+    const opened = await openDryRunAdapter({
+      dialect: target.dialect,
+      databaseUrl: target.databaseUrl,
+      logger: options.verbose ? logger : undefined,
+    });
+    if ("missing" in opened) {
+      throw connectionFailure(target.dialect, opened.missing);
+    }
+    logger.debug("Database connected");
+    return opened;
+  } catch (error) {
+    endWithError(options, logger, openFailureText(error), error);
+  }
+}
+
+/**
+ * The summary's counts. Every applied variant counts as applied, so the count is of the rows
+ * actually applied, whether the file was modified, is missing or was removed since.
+ */
+function summaryOf(
+  statuses: readonly MigrationStatus[],
+  collections: readonly CollectionPendingChange[]
+): MigrateStatusResult["summary"] {
+  const count = (...wanted: MigrationStatus["status"][]) =>
+    statuses.filter(m => wanted.includes(m.status)).length;
+  return {
+    applied: count(
+      "applied",
+      "applied (modified)",
+      "applied (file missing)",
+      "applied (file removed)"
+    ),
+    pending: count("pending"),
+    failed: count("failed"),
+    unfinished: count("unfinished"),
+    collectionsWithPendingChanges: collections.length,
+  };
+}
+
+/**
+ * The migrations `--check` finds out of step, read from the statuses the listing shows: one in
+ * the folder not applied here, one whose run failed or stopped with no outcome, one applied here
+ * whose file the folder lacks, and one whose file changed since it ran. A file removed on purpose
+ * (`migrate:resolve --removed`) is in step, as `nextly migrate` takes it.
+ *
+ * Two more, read beside the statuses: an applied migration whose newest rollback failed or stopped
+ * part-way (`possiblyPartial`), since part of its DOWN may have committed and the schema may no
+ * longer be what it applied; a rollback rolled back whole leaves it applied and is only listed.
+ * And a marked old Builder file changed since it was recognised, which `nextly migrate` refuses.
+ */
+function outOfStepMigrations(
+  statuses: readonly MigrationStatus[],
+  failedRollbacks: readonly FailedRollback[],
+  changedOldBuilderFiles: readonly ChangedOldBuilderFile[]
+): OutOfStep[] {
+  const reasons: Record<MigrationStatus["status"], OutOfStep["reason"] | null> =
+    {
+      applied: null,
+      "applied (file removed)": null,
+      pending: "not applied here",
+      failed: "failed",
+      unfinished: "failed: its last attempt recorded no outcome",
+      "applied (file missing)": "applied here but missing from the folder",
+      "applied (modified)": "edited since it was applied (checksum differs)",
+    };
+  return [
+    ...statuses.flatMap(({ filename, status }) => {
+      const reason = reasons[status];
+      return reason === null ? [] : [{ filename, reason }];
+    }),
+    ...failedRollbacks
+      .filter(rollback => rollback.possiblyPartial)
+      .map(({ filename }) => ({
+        filename,
+        reason:
+          "a rollback of it failed or stopped part-way, so the schema may not match it" as const,
+      })),
+    ...changedOldBuilderFiles.map(({ file }) => ({
+      filename: file,
+      reason:
+        "changed since it was recognised as a file an earlier Schema Builder wrote" as const,
+    })),
+  ];
+}
+
+/**
+ * With `--check`, what ends the run on a migration file that is there and cannot be read: it may
+ * be a migration not applied here, so the check cannot answer "in step", and the run ends as
+ * could-not-tell (1). Without it, nothing: the listing leaves such a file out, as it always has.
+ */
+function unreadableFileEndsCheck(
+  options: ResolvedMigrateStatusOptions,
+  logger: CommandContext["logger"]
+): { onUnreadable?: (filePath: string, error: unknown) => void } {
+  if (options.check !== true) return {};
+  return {
+    onUnreadable: (filePath, error) =>
+      endWithError(
+        options,
+        logger,
+        `Could not read the migration file ${filePath}: ${describeError(error)}`,
+        error
+      ),
+  };
+}
+
+/**
+ * What a status run does with the schema lock as it read it, returning the holder where it is
+ * held. With `--check` a held lock ends the run as could-not-run (exit 1): a migration is in
+ * progress, so the ledger may be part-written, and "out of step" read from it would be wrong.
+ * Without it the listing goes on under a warning naming the holder. A lock that could not be read
+ * also ends a `--check` run with 1, since the check cannot tell whether a run is writing the
+ * ledger; the listing is warned about it once and goes on, the ledger being the best answer there
+ * is.
+ */
+function runInProgress(
+  reading: SchemaLockReading,
+  options: ResolvedMigrateStatusOptions,
+  logger: CommandContext["logger"],
+  /** Whether a lock that could not be read was already warned about in this run. */
+  told: { unknown: boolean }
+): string | undefined {
+  if (reading.state === "unknown") {
+    if (options.check === true) {
+      endWithError(
+        options,
+        logger,
+        `Could not tell whether a migration is in progress: ${reading.reason}.`,
+        migrationLockUnreadable(reading.reason)
+      );
+    }
+    if (told.unknown) return undefined;
+    told.unknown = true;
+    statusNotice(
+      options,
+      logger,
+      `Could not tell whether a migration is in progress: ${reading.reason}.`
+    );
+    return undefined;
+  }
+  if (reading.state !== "held") return undefined;
+  const holder = describeHolder(reading.holder);
+  if (options.check === true) {
+    endWithError(
+      options,
+      logger,
+      `A migration is in progress: ${holder} Run this check again when it finishes.`,
+      migrationInProgress(holder)
+    );
+  }
+  statusNotice(
+    options,
+    logger,
+    `A migration is in progress: ${holder} The listing below may change when it finishes.`
+  );
+  return holder;
+}
+
+/** A warning: on standard error under `--json`, so standard output holds only the document. */
+function statusNotice(
+  options: ResolvedMigrateStatusOptions,
+  logger: CommandContext["logger"],
+  line: string
+): void {
+  if (options.json === true) process.stderr.write(`${line}\n`);
+  else logger.warn(line);
 }
 
 /**
@@ -555,24 +844,37 @@ export async function migrationEntries(args: {
   dialect: SupportedDialect;
   /** What the run's declared schema names, which old Builder files are judged against. */
   declared?: DeclaredNames;
+  /**
+   * Told of each app migration file that is there and could not be read, before the entries are
+   * returned. Without it such a file is left out.
+   */
+  onUnreadable?: (filePath: string, error: unknown) => void;
 }): Promise<MigrationEntry[]> {
   return args.plugin
     ? pluginModuleEntries(args.plugins, args.plugin)
-    : discoverMigrations(args.migrationsDir, args.dialect, args.declared);
+    : discoverMigrations(
+        args.migrationsDir,
+        args.dialect,
+        args.declared,
+        args.onUnreadable
+      );
 }
 
 async function discoverMigrations(
   migrationsDir: string,
   dialect: SupportedDialect,
-  declared: DeclaredNames | undefined
+  declared: DeclaredNames | undefined,
+  onUnreadable: ((filePath: string, error: unknown) => void) | undefined
 ): Promise<ParsedMigration[]> {
-  const migrations = (
-    await readableMigrationFiles(migrationsDir, dialect, declared)
-  ).map(({ baseName, filePath, content }) =>
+  const { readable, unreadable } = await migrationFilesWithText(
+    migrationsDir,
+    dialect,
+    declared
+  );
+  for (const { filePath, error } of unreadable) onUnreadable?.(filePath, error);
+  return readable.map(({ baseName, filePath, content }) =>
     parseMigrationFile(baseName, filePath, content)
   );
-
-  return migrations;
 }
 
 function parseMigrationFile(
@@ -653,26 +955,6 @@ export async function readStatusLedger(
   };
 }
 
-/** An applied migration whose latest rollback attempt failed or stopped. */
-export interface FailedRollback {
-  filename: string;
-  failedAt: Date;
-  note: string | null;
-  /**
-   * The DOWN may have committed part of its statements: on MySQL, or where
-   * it ran outside a transaction (`outsideTransaction`).
-   */
-  possiblyPartial: boolean;
-  /** The DOWN ran outside a transaction, as its migration is marked to. */
-  outsideTransaction: boolean;
-  /**
-   * The attempt recorded no outcome: its process stopped, or is still
-   * running. Its start is recorded only where part of a DOWN can commit
-   * before it ends, so it is `possiblyPartial` too.
-   */
-  stopped: boolean;
-}
-
 /**
  * The applied migrations whose most recent rollback failed, or stopped with
  * no outcome, after they were applied. The failure does not change the migration's applied state — on
@@ -684,11 +966,20 @@ export function failedRollbacksSinceApply(
   applied: readonly MigrationRecord[],
   rollbacks: SchemaEventRow[]
 ): FailedRollback[] {
-  const newestFailure = newestEventsByFilename(rollbacks);
+  // Keyed by the ledger key (`ledgerFilename`) on both sides: an early release recorded an app
+  // migration bare, and `migrate:down` records its rollback with `.sql`, and the two are one
+  // migration, as every reader of the applied set takes them.
+  const newestFailure = newestEventsByFilename(
+    rollbacks.map(row =>
+      row.filename === null
+        ? row
+        : { ...row, filename: ledgerFilename(row.filename) }
+    )
+  );
   const failures: FailedRollback[] = [];
   for (const record of applied) {
     if (record.status !== "applied") continue;
-    const failure = newestFailure.get(record.filename);
+    const failure = newestFailure.get(ledgerFilename(record.filename));
     // Only a newest rollback that failed or stopped is one: an attempt that
     // ended with nothing applied resolved it, and the failures before it.
     if (
@@ -713,27 +1004,6 @@ export function failedRollbacksSinceApply(
     });
   }
   return failures;
-}
-
-/** Warns about each applied migration whose rollback failed. */
-function displayFailedRollbacks(
-  failures: readonly FailedRollback[],
-  context: CommandContext
-): void {
-  for (const failure of failures) {
-    const failed = `${failure.filename}: a rollback failed at ${formatDate(failure.failedAt)}`;
-    const compare =
-      "It is still recorded as applied; compare the schema with the migration before running migrate or migrate:down again.";
-    context.logger.warn(
-      failure.stopped
-        ? `${failure.filename}: a rollback started at ${formatDate(failure.failedAt)} recorded no outcome: the process running it stopped, or is still running, and part of its DOWN may have committed. ${compare}`
-        : failure.outsideTransaction
-          ? `${failed}. Its DOWN ran outside a transaction, so the statements before the failing one stayed applied. ${compare}`
-          : failure.possiblyPartial
-            ? `${failed}, and MySQL may have committed part of its DOWN. ${compare}`
-            : `${failed} and was undone; it is still applied.`
-    );
-  }
 }
 
 /**
@@ -889,7 +1159,7 @@ export function pluginModuleEntries(
   plugins: readonly PluginDefinition[],
   plugin: string
 ): MigrationEntry[] {
-  const definition = plugins.find(p => p.name === plugin);
+  const definition = configuredPlugin(plugins, plugin);
   return orderedMigrations(
     definition?.contributes?.schema?.migrations ?? []
   ).map(module => ({
@@ -897,6 +1167,14 @@ export function pluginModuleEntries(
     checksum: migrationChecksum(module),
     transaction: module.transaction !== false,
   }));
+}
+
+/** The plugin the configuration lists under `name` (`--plugin <name>`), if it lists one. */
+function configuredPlugin(
+  plugins: readonly PluginDefinition[],
+  name: string
+): PluginDefinition | undefined {
+  return plugins.find(p => p.name === name);
 }
 
 /** An applied record whose file the folder lacks: removed on purpose when recorded so, else missing. */
@@ -996,177 +1274,6 @@ function compareStatusFilenames(a: string, b: string): number {
   return compareModuleNames(a.slice(prefix), b.slice(prefix));
 }
 
-function displayStatus(
-  migrations: MigrationStatus[],
-  collections: CollectionPendingChange[],
-  summary: MigrateStatusResult["summary"],
-  context: CommandContext
-): void {
-  const { logger } = context;
-
-  if (migrations.length === 0) {
-    logger.newline();
-    logger.info("No migrations found.");
-    logger.info(
-      'Run `nextly migrate:create --name="<migration-name>"` to create a migration.'
-    );
-  } else {
-    logger.newline();
-
-    // F11: dropped Batch column (forward-only model has no batches);
-    // added Duration so operators can spot slow migrations at a glance.
-    const headers = ["Migration", "Status", "Applied At", "Duration"];
-    const rows: (string | number | boolean)[][] = migrations.map(m => {
-      const statusDisplay = `${formatStatusForDisplay(m.status)}${
-        m.outsideTransaction ? " (no transaction)" : ""
-      }`;
-      return [
-        m.filename,
-        statusDisplay,
-        m.appliedAt ? formatDate(m.appliedAt) : "-",
-        m.durationMs !== null ? `${m.durationMs}ms` : "-",
-      ];
-    });
-
-    logger.table(headers, rows);
-    for (const hint of statusHints(migrations)) logger.info(hint);
-    if (context.options.verbose) logVerboseDetails(migrations, logger);
-
-    logger.newline();
-    const line = summaryLine(summary);
-    if (line !== undefined) logger.info(line);
-  }
-
-  if (collections.length > 0) logPendingCollections(collections, logger);
-}
-
-/** The notes under the table that explain a status some row shows. */
-function statusHints(migrations: readonly MigrationStatus[]): string[] {
-  const hints: string[] = [];
-  if (migrations.some(m => m.status === "unfinished")) {
-    hints.push(
-      "(unfinished): its last attempt recorded no outcome: the process running it stopped, or is still running. `nextly migrate` refuses one that runs outside a transaction, or any on MySQL, until it is finished by hand and recorded, or reversed and cleared with `nextly migrate:resolve --failed-cleanup <file>`."
-    );
-  }
-  if (migrations.some(m => m.outsideTransaction && m.status === "pending")) {
-    hints.push(
-      "(no transaction): marked -- nextly:no-transaction (a plugin module: transaction: false), so it runs outside a transaction; if a statement fails, the statements before it stay applied."
-    );
-  }
-  return hints;
-}
-
-/** `--verbose`: each failure's recorded error, and each edited migration. */
-function logVerboseDetails(
-  migrations: readonly MigrationStatus[],
-  logger: CommandContext["logger"]
-): void {
-  const failedMigrations = migrations.filter(
-    m => m.status === "failed" && m.errorJson
-  );
-  if (failedMigrations.length > 0) {
-    logger.newline();
-    logger.error("Error Details:");
-    for (const m of failedMigrations) {
-      // F11: render the structured error_json so operators see SQLSTATE
-      // and the failing statement, not just an opaque message.
-      const e = m.errorJson;
-      logger.error(`  ${m.filename}: ${e?.message ?? "unknown error"}`);
-      if (e?.sqlState) logger.error(`    sqlState: ${e.sqlState}`);
-      if (e?.statement) logger.error(`    statement: ${e.statement}`);
-    }
-  }
-
-  const modifiedMigrations = migrations.filter(m => m.checksumMismatch);
-  if (modifiedMigrations.length > 0) {
-    logger.newline();
-    logger.warn("Modified Migrations (checksum mismatch):");
-    for (const m of modifiedMigrations) {
-      logger.warn(`  ${m.filename}`);
-    }
-  }
-}
-
-/** The summary line, naming each non-zero count, or undefined for none. */
-export function summaryLine(
-  summary: MigrateStatusResult["summary"]
-): string | undefined {
-  const parts = (
-    [
-      [summary.applied, "applied"],
-      [summary.pending, "pending"],
-      [summary.failed, "failed"],
-      [summary.unfinished, "unfinished"],
-    ] as const
-  )
-    .filter(([count]) => count > 0)
-    .map(([count, label]) => `${count} ${label}`);
-  return parts.length > 0 ? `Summary: ${parts.join(", ")}` : undefined;
-}
-
-/** The collections whose schema changed with no migration for it yet. */
-function logPendingCollections(
-  collections: readonly CollectionPendingChange[],
-  logger: CommandContext["logger"]
-): void {
-  logger.newline();
-  logger.divider();
-  logger.newline();
-  logger.info("Collections with Pending Changes");
-  logger.newline();
-
-  const collHeaders = ["Collection", "Slug", "Status"];
-  const collRows: (string | number | boolean)[][] = collections.map(c => [
-    c.name,
-    c.slug,
-    c.migrationStatus,
-  ]);
-
-  logger.table(collHeaders, collRows);
-
-  logger.newline();
-  logger.info(
-    `${formatCount(collections.length, "collection")} with pending schema changes.`
-  );
-  logger.info(
-    'Run `nextly migrate:create --name="<migration-name>"` to generate migrations.'
-  );
-}
-
-// F11: render the status union as a human-friendly string. Title-cased
-// for table display; matches the colour intent (green = applied, yellow
-// = applied (modified), red = applied (file missing) / failed). The
-// underlying logger doesn't take colours here; we just title-case the text.
-function formatStatusForDisplay(status: MigrationStatus["status"]): string {
-  switch (status) {
-    case "applied":
-      return "Applied";
-    case "applied (modified)":
-      return "Applied (modified)";
-    case "applied (file missing)":
-      return "Applied (file missing)";
-    case "applied (file removed)":
-      return "Applied (file removed)";
-    case "pending":
-      return "Pending";
-    case "failed":
-      return "Failed";
-    case "unfinished":
-      return "Unfinished";
-  }
-}
-
-function formatDate(date: Date): string {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  const hours = String(date.getHours()).padStart(2, "0");
-  const minutes = String(date.getMinutes()).padStart(2, "0");
-  const seconds = String(date.getSeconds()).padStart(2, "0");
-
-  return `${year}-${month}-${day} ${hours}:${minutes}:${seconds}`;
-}
-
 /**
  * The registry rows against the tables they name, and the declared entities
  * against the rows: the comparison `nextly migrate` makes when it finishes.
@@ -1209,29 +1316,6 @@ async function compareRegistry(
   }
 }
 
-/** Warns about each place the registry and the tables disagree. */
-function displayRegistryDisagreements(
-  registry: RegistryDisagreements | null,
-  registryError: string | undefined,
-  context: CommandContext
-): void {
-  if (registryError !== undefined) {
-    context.logger.warn(
-      `Could not compare the registry with the tables: ${registryError}`
-    );
-    return;
-  }
-  const lines = registryDisagreementLines(registry);
-  if (lines.length === 0) return;
-  const { logger } = context;
-  logger.newline();
-  logger.divider();
-  logger.newline();
-  logger.info("Registry and Tables");
-  logger.newline();
-  for (const line of lines) logger.warn(line);
-}
-
 /**
  * The action of `nextly migrate:status`, loaded when it runs.
  */
@@ -1241,6 +1325,9 @@ export async function migrateStatusAction(
 ): Promise<void> {
   const { context, options } = commandRun(cmdOptions, cmd);
   const resolvedOptions: ResolvedMigrateStatusOptions = options;
+  // With --check, 2 is the verdict "out of step"; settings that name two databases leave nothing
+  // to judge, so their refusal ends 1, could not tell.
+  setRefusalStatus(options.check === true ? 1 : 2);
 
   try {
     await runMigrateStatus(resolvedOptions, context);

@@ -161,7 +161,7 @@ vi.mock(
       read() {
         return Promise.resolve([]);
       }
-      deletePluginOwner() {
+      deletePluginOwnStream() {
         return Promise.resolve();
       }
     },

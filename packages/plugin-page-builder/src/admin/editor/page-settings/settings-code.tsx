@@ -104,14 +104,43 @@ async function declaredKey(text: {
   return (await checkSiteCode({ ...text, scope: "page" })).cspKey;
 }
 
+/**
+ * A box's text, following what the page holds while the box holds no draft.
+ *
+ * The tab stays drawn while the page changes under it (Undo in the bar, a
+ * restore): a box still showing what the page held takes the new value, and
+ * a box holding text the author has not kept yet keeps it. Each box is
+ * judged on its own, so a change to one never touches a draft in another.
+ */
+function useFollowedText<T>(
+  stored: T,
+  same: (a: T, b: T) => boolean
+): [T, (next: T) => void] {
+  const [text, setText] = useState(stored);
+  const [was, setWas] = useState(stored);
+  if (!same(was, stored)) {
+    setWas(stored);
+    if (same(text, was)) setText(stored);
+  }
+  return [text, setText];
+}
+
 /** The tab's state: the text, where it stands, and what can be done. */
 function usePageCodeFlow({ value, set }: PageCodeTabProps) {
-  const [text, setText] = useState(() => textOf(value));
+  const stored = textOf(value);
+  // Head and End of body each follow the page on their own, so a draft in
+  // one never holds the other back from an Undo.
+  const [head, setHead] = useFollowedText(stored.head, Object.is);
+  const [body, setBody] = useFollowedText(stored.body, Object.is);
+  const text = { head, body };
+  const setText = (next: { head: string; body: string }): void => {
+    setHead(next.head);
+    setBody(next.body);
+  };
   const [step, setStep] = useState<Step>({ kind: "edit" });
   const [working, setWorking] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [kept, setKept] = useState(false);
-  const stored = textOf(value);
   const unchanged = text.head === stored.head && text.body === stored.body;
 
   const keep = async (acknowledged: boolean): Promise<void> => {
@@ -174,7 +203,7 @@ function PageCssBox({
   css: PageCssProps;
   writable: boolean;
 }): JSX.Element {
-  const [text, setText] = useState(css.value ?? "");
+  const [text, setText] = useFollowedText(css.value ?? "", Object.is);
   const [refusals, setRefusals] = useState<readonly string[] | null>(null);
   const [kept, setKept] = useState(false);
   const firstRefusal = useRef<HTMLLIElement>(null);

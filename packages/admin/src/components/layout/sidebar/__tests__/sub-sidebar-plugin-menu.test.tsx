@@ -93,8 +93,6 @@ function renderPanel(selectedMain: MainMenuCategory, search = "") {
       <SubSidebarContent
         selectedMain={selectedMain}
         standaloneLabel=""
-        contentSearch=""
-        onContentSearchChange={() => undefined}
         hasCollectionsSection
         hasSinglesSection
         pluginSearch={search}
@@ -212,8 +210,6 @@ describe("a plugin's own panel", () => {
         <SubSidebarContent
           selectedMain="standalone-acme"
           standaloneLabel="Acme"
-          contentSearch=""
-          onContentSearchChange={() => undefined}
           hasCollectionsSection
           hasSinglesSection
           pluginSearch=""
@@ -246,8 +242,6 @@ describe("a plugin's own panel", () => {
         <SubSidebarContent
           selectedMain="standalone-forms"
           standaloneLabel="Forms"
-          contentSearch=""
-          onContentSearchChange={() => undefined}
           hasCollectionsSection
           hasSinglesSection
           pluginSearch=""

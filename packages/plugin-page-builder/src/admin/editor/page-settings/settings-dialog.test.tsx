@@ -26,7 +26,6 @@ import userEvent from "@testing-library/user-event";
 import { getBrandingCss } from "nextly/config";
 import {
   StrictMode,
-  useContext,
   useEffect,
   useRef,
   useState,
@@ -318,7 +317,6 @@ vi.mock("@nextlyhq/builder/shell", async importOriginal => ({
   ),
 }));
 
-import { ManageSetsContext } from "../header-footer/manage-sets";
 import {
   SettingsTabRequestContext,
   useSettingsTabRequestState,
@@ -336,11 +334,7 @@ Element.prototype.scrollIntoView ??= () => {};
 
 const MANAGER: SiteSettingsRead = {
   mayManageSite: true,
-  mayChooseDefaultLayout: true,
-  defaultLayout: "main",
   breakpoints: null,
-  // The default only, which Site settings names.
-  layouts: [{ id: "main", title: "Main" }],
 };
 
 /** The place a page's dialog is drawn with. */
@@ -535,7 +529,7 @@ describe("Page settings", () => {
     expect(screen.queryByText(/This page adds its own code/)).toBeNull();
     cleanup();
 
-    siteRead = { ...MANAGER, mayManageSite: false, layouts: [] };
+    siteRead = { ...MANAGER, mayManageSite: false };
     show({ place });
     expect(tabNames()).toEqual(["General", "More details", "Reviews"]);
     expect(
@@ -572,7 +566,7 @@ describe("Page settings", () => {
 
     // An editor: a page with CSS and no code is said to add its own, and
     // the CSS is shown nowhere.
-    siteRead = { ...MANAGER, mayManageSite: false, layouts: [] };
+    siteRead = { ...MANAGER, mayManageSite: false };
     show({ place });
     expect(tabNames()).not.toContain("Code");
     expect(
@@ -1076,36 +1070,6 @@ describe("the page's saved address", () => {
   });
 });
 
-describe("leaving Page settings for the Pages panel", () => {
-  it("closes Page settings for the Pages panel from the header & footer menu", () => {
-    const openSets = vi.fn();
-    let leave: (() => void) | null = null;
-    function Menu(): null {
-      leave = useContext(ManageSetsContext);
-      return null;
-    }
-    const onOpenChange = vi.fn();
-    render(
-      <ManageSetsContext.Provider value={openSets}>
-        <SettingsDialog
-          open
-          onOpenChange={onOpenChange}
-          returnFocus={() => null}
-          kind="page"
-          pageTitle="Pricing"
-          fieldName="layout"
-          headerFooter={<Menu />}
-          place={null}
-          share={{ title: "Who we are" }}
-        />
-      </ManageSetsContext.Provider>
-    );
-    act(() => leave?.());
-    expect(onOpenChange).toHaveBeenCalledWith(false);
-    expect(openSets).toHaveBeenCalledTimes(1);
-  });
-});
-
 /** The site's Settings, as the builder's gear opens it, on Screen sizes. */
 function showSite(): { onOpenChange: ReturnType<typeof vi.fn> } {
   const onOpenChange = vi.fn();
@@ -1265,7 +1229,7 @@ describe("the site's Settings in the builder", () => {
   });
 
   it("tells someone who may not manage the site so, and offers nothing to change", () => {
-    siteRead = { ...MANAGER, mayManageSite: false, layouts: [] };
+    siteRead = { ...MANAGER, mayManageSite: false };
     showSite();
     const site = screen.getByRole("dialog", { name: "Settings" });
     expect(

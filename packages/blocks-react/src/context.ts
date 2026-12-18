@@ -686,6 +686,11 @@ export interface BlockHostPolicy {
    * list gets exactly the behaviour it had before this existed.
    */
   remotePatterns?: readonly RemotePatternInput[];
+  /**
+   * The prefix the site's variables are written under, for words in one of the
+   * site's colours. The page sets it from its styles; absent, the engine's.
+   */
+  tokenPrefix?: string;
 }
 
 /**

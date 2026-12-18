@@ -17,6 +17,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
 import {
+  collectionDeciding,
   formatPresetReachNotice,
   presetDeclarationsOf,
   presetReachNotice,
@@ -105,7 +106,7 @@ export async function seedRolePresets(
   const roleService = container.roles;
   const rolePermissionService = container.rolePermissions;
 
-  for (const { preset, permissionIds } of await resolvePresetGrants(
+  for (const { preset, permissionIds, keep } of await resolvePresetGrants(
     adapter,
     container,
     logger,
@@ -135,11 +136,12 @@ export async function seedRolePresets(
       // orphaned one is in no preset's set. Set by difference alone, that
       // took a preset's grant of it away at the start that orphaned it; an
       // orphan mark takes nothing away, so its grants are left as they are,
-      // and are there as they were when it is declared again.
+      // and are there as they were when it is declared again. A kept
+      // permission the role holds is kept, decided under the role's lock.
       await rolePermissionService.setRolePermissions(
         String(existing.id),
         permissionIds,
-        { leaveOrphanedGrants: true }
+        { leaveOrphanedGrants: true, keep }
       );
     } catch (error) {
       // One bad preset must not stop the rest, and must never stop boot.
@@ -170,10 +172,16 @@ export function withPresetGrantsRequired<T>(run: () => Promise<T>): Promise<T> {
   return presetGrantsRequired.run(true, run);
 }
 
-/** A preset, and the ids of the stored permissions it resolves to. */
+/** A preset, the ids of the stored permissions it resolves to, and what its roles keep. */
 interface PresetGrants {
   preset: RolePreset;
   permissionIds: string[];
+  /**
+   * The keys of the flagged permissions this preset's own `presets` no longer
+   * name: whoever holds one keeps it, decided under the role's lock when the
+   * grants are written.
+   */
+  keep?: ReadonlySet<string>;
 }
 
 /**
@@ -186,6 +194,14 @@ interface PresetGrants {
  * where this database has none yet: set by difference first, the presets
  * would lose every existing collection's grants at the first run after the
  * upgrade.
+ *
+ * A declared permission whose presets stop naming a role — or which names
+ * none at all, the flag standing alone — is kept by whoever holds it
+ * (`keepWhenPresetsDropIt`): the keys of the ones dropped travel with the
+ * grants, and the write keeps what the role holds of them, decided under
+ * the role's lock. A role without them — a new install's preset included —
+ * is given none, and a drop the collection's opening decides is the site's
+ * word, not undone.
  */
 async function resolvePresetGrants(
   adapter: DrizzleAdapter,
@@ -235,9 +251,10 @@ async function resolvePresetGrants(
       return holdings;
     },
   });
+  const declarations = presetDeclarationsOf(declared);
   const inputs = {
     collectionSlugs,
-    declarations: presetDeclarationsOf(declared),
+    declarations,
     grandfathered,
   };
   tellPresetReach(formatPresetReachNotice(presetReachNotice(inputs)), logger);
@@ -266,13 +283,42 @@ async function resolvePresetGrants(
   const isWorkflow = (p: (typeof permissions)[number]) =>
     attached(p) || isWorkflowSeededRow(p);
 
+  // A flagged permission, as the reach asks about it: its resource and
+  // owner.
+  const flaggedByKey = new Map(
+    permissions.map(p => [
+      `${p.action.toLowerCase()}:${p.resource.toLowerCase()}`,
+      { resource: p.resource, owner: p.owner },
+    ])
+  );
+  // The one reading of a permission's collection restriction, shared with
+  // the resolution above.
+  const deciding = collectionDeciding(inputs);
+
   return ROLE_PRESETS.map(preset => {
     const matched = resolvePreset(preset, permissions, reach, isWorkflow);
+    // The flagged permissions this preset's own `presets` dropped: the ones
+    // the seeding keeps for whoever holds them — and only where the reach
+    // still permits the role, asked of the reach's own reading. A drop the
+    // collection's opening decides, alone or stacked on the presets' drop,
+    // is the site's word, and none of these. A declaration with no list at
+    // all consults neither: retention is the flag's promise there.
+    const keep = new Set(
+      [...declarations.kept].filter(key => {
+        const named = declarations.permissions.get(key);
+        if (named === undefined) return true;
+        if (named.includes(preset.slug)) return false;
+        const flagged = flaggedByKey.get(key);
+        const consulted = flagged === undefined ? undefined : deciding(flagged);
+        return consulted === undefined || consulted.includes(preset.slug);
+      })
+    );
     return {
       preset,
       permissionIds: permissions
         .filter(p => matched.includes(p))
         .map(p => p.id),
+      ...(keep.size > 0 ? { keep } : {}),
     };
   });
 }
@@ -334,14 +380,14 @@ async function setPresetGrantsRecorded(
     declared
   );
   const settled = async (): Promise<boolean> => {
-    for (const { preset, permissionIds } of resolved) {
+    for (const { preset, permissionIds, keep } of resolved) {
       const existing = await roleService.findRoleIdBySlug(preset.slug);
       if (
         !existing ||
         !(await rolePermissionService.rolePermissionsSettled(
           String(existing.id),
           permissionIds,
-          { leaveOrphanedGrants: true }
+          { leaveOrphanedGrants: true, keep }
         ))
       ) {
         return false;
@@ -369,7 +415,7 @@ async function setPresetGrantsRecorded(
           leftTo = standing.recorded;
           return;
         }
-        for (const { preset, permissionIds } of resolved) {
+        for (const { preset, permissionIds, keep } of resolved) {
           const role = await roleService.ensureSystemRoleOn(tx, {
             name: preset.name,
             slug: preset.slug,
@@ -377,13 +423,14 @@ async function setPresetGrantsRecorded(
             level: preset.level,
           });
           // Orphaned permissions' grants are left as they are, as the
-          // unrecorded seeding leaves them.
+          // unrecorded seeding leaves them; a kept permission the role
+          // holds is kept, decided under the role's lock.
           if (
             await rolePermissionService.replaceRolePermissionsOn(
               tx,
               role.id,
               permissionIds,
-              { leaveOrphanedGrants: true }
+              { leaveOrphanedGrants: true, keep }
             )
           ) {
             changed.push(role.id);

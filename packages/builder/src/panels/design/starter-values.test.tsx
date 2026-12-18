@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 
 /**
- * The starter spacing steps and corner sizes in Design: the one-click add in
- * the empty Radius group, which never renames, changes or moves what the
- * site has and is one change; and `space.4`, listed only while used.
+ * The starter spacing steps and corner sizes in Design: the add in the empty
+ * Radius group, which says what it would bring before it adds anything, never
+ * renames, changes or moves what the site has, and is one change; and `space.4`, listed only while used.
  */
 import {
   defaultSiteTokens,
@@ -11,7 +11,13 @@ import {
   type SiteToken,
   type SiteTokenSet,
 } from "@nextlyhq/blocks-engine";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import * as React from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
@@ -93,7 +99,7 @@ const ADD = "Add the starter spacing and radius";
 describe("adding the starter values", () => {
   it("adds all twelve after the site's own, as they are", () => {
     const { tokens, added } = addStarterValues({ tokens: [] }, STARTER);
-    expect(added).toBe(12);
+    expect(added).toEqual(STARTER);
     expect(tokens.tokens).toEqual(STARTER);
   });
 
@@ -120,9 +126,14 @@ describe("adding the starter values", () => {
       tokens: mine,
       order: ["space.mid", "radius.small"],
     };
-    const { tokens, added } = addStarterValues(site, STARTER);
+    const { tokens, added, skipped } = addStarterValues(site, STARTER);
 
-    expect(added).toBe(10);
+    expect(added).toHaveLength(10);
+    // What was left out is named, so the author can be told before adding.
+    expect(skipped.map(token => token.name)).toEqual([
+      "space.m",
+      "radius.small",
+    ]);
     // Nothing the site had is renamed, changed or moved, nor its order.
     expect(tokens.tokens.slice(0, 3)).toEqual(mine);
     expect(tokens.order).toEqual(["space.mid", "radius.small"]);
@@ -145,12 +156,17 @@ describe("adding the starter values", () => {
       ],
     };
     const { tokens, added } = addStarterValues(site, STARTER);
-    expect(added).toBe(11);
+    expect(added).toHaveLength(11);
     expect(tokens.tokens.map(token => token.name)).not.toContain("space.m");
   });
 
   it("adds nothing to a site that already has them all", () => {
-    expect(addStarterValues({ tokens: [...STARTER] }, STARTER).added).toBe(0);
+    const { added, skipped } = addStarterValues(
+      { tokens: [...STARTER] },
+      STARTER
+    );
+    expect(added).toEqual([]);
+    expect(skipped).toEqual(STARTER);
   });
 });
 
@@ -223,7 +239,6 @@ function counts(used: readonly string[] = []): VariablesAccess {
     usage: async ids => ({
       whole: true,
       counting: false,
-      mayCount: false,
       variables: new Map(
         ids.map(id => [
           id,
@@ -317,7 +332,7 @@ describe("a new site's Spacing tab", () => {
     // The value drawn on the row; the whole value stays in its name.
     const chip = round?.querySelector(".nx-vars__chip");
     expect(chip?.textContent).toBe("pill");
-    // Radius holds values: no one-click add.
+    // Radius holds values: no add is offered.
     expect(screen.queryByRole("button", { name: ADD })).toBeNull();
   });
 
@@ -340,12 +355,67 @@ describe("a new site's Spacing tab", () => {
   });
 });
 
-describe("the one-click add in an empty Radius group", () => {
+describe("the add in an empty Radius group", () => {
+  const summary = () => screen.getByRole("dialog", { name: ADD });
+  /** What one group's card in the summary says it would add. */
+  const card = (group: string) =>
+    within(summary()).getByRole("listitem", { name: group }).textContent;
+
+  it("says what would be added by group, and adds nothing until it is confirmed", () => {
+    const onChange = vi.fn();
+    render(<SpacingTab tokens={ENGINE} onChange={onChange} />);
+
+    fireEvent.click(screen.getByRole("button", { name: ADD }));
+
+    expect(card("Spacing steps")).toContain("2XS, XS, S, M, L, XL, 2XL, 3XL");
+    expect(card("Radius")).toContain("Small, Medium, Large, Round");
+    expect(
+      within(summary()).queryByText("Already on this site, left as they are")
+    ).toBeNull();
+    fireEvent.click(within(summary()).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(onChange).not.toHaveBeenCalled();
+    expect(namesIn("Radius")).toEqual([]);
+  });
+
+  it("names a value the site has already, and counts only the rest", () => {
+    const onChange = vi.fn();
+    const mine: SiteToken = {
+      name: "space.mid",
+      label: "M",
+      kind: "dimension",
+      values: { light: "20px" },
+    };
+    render(
+      <SpacingTab
+        tokens={{ tokens: [...defaultSiteTokens(), mine] }}
+        onChange={onChange}
+      />
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: ADD }));
+
+    expect(card("Spacing steps")).toContain("2XS, XS, S, L, XL, 2XL, 3XL");
+    const left = within(summary()).getByText(
+      "Already on this site, left as they are"
+    );
+    expect(left.parentElement?.querySelector("p")?.textContent).toBe("M");
+    fireEvent.click(
+      within(summary()).getByRole("button", { name: "Add 11 values" })
+    );
+    const next = onChange.mock.calls[0]?.[0] as SiteTokenSet;
+    expect(next.tokens).toContainEqual(mine);
+    expect(next.tokens.map(token => token.name)).not.toContain("space.m");
+  });
+
   it("adds the twelve values in one change, and goes once Radius holds them", () => {
     const onChange = vi.fn();
     render(<SpacingTab tokens={ENGINE} onChange={onChange} />);
 
     fireEvent.click(screen.getByRole("button", { name: ADD }));
+    fireEvent.click(
+      within(summary()).getByRole("button", { name: "Add 12 values" })
+    );
 
     expect(onChange).toHaveBeenCalledTimes(1);
     const next = onChange.mock.calls[0]?.[0] as SiteTokenSet;

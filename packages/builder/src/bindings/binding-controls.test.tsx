@@ -32,10 +32,13 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import type { BindingFieldSource, UnbindPlanAnswer } from "./binding-services";
 import type { ContentServices } from "../inspector/content/content-controls";
+import type { SettingAsked } from "../store/editor-asks";
 import type { EditorState } from "../store/editor-state";
 import { inspectSelection } from "../inspector/inspector";
 import { InspectorPanel } from "../inspector/inspector-panel";
 import { propGroupsOf } from "../inspector/content/prop-groups";
+
+import { FIELD_PICKER_ITEM } from "./binding-controls";
 
 beforeAll(() => {
   // What the picker asks of an element, which jsdom does not draw: its
@@ -96,7 +99,8 @@ const SOURCES: readonly BindingFieldSource[] = [
 function mount(
   bindings: BlockNode["bindings"],
   services: Partial<ContentServices> = {},
-  blockLabel = "Badge"
+  blockLabel = "Badge",
+  asked?: SettingAsked
 ): EditorState {
   registerBlocks(
     [
@@ -150,6 +154,7 @@ function mount(
     canRedo: false,
     undoDepth: 0,
     composed: () => undefined,
+    ...(asked === undefined ? {} : { settingAsked: asked }),
   } as unknown as EditorState;
   const contentServices = {
     listBindingFields: async () => SOURCES,
@@ -1996,5 +2001,63 @@ describe("every bindable prop", () => {
         )
         .sort()
     ).toEqual(["decorative", "rel", "target"]);
+  });
+});
+
+describe("an ask for a prop's field picker", () => {
+  // What a "Pick another field" link asks the editor for: the setting, and
+  // its field picker as the item to open.
+  const pickAsk = (setting: string): SettingAsked => ({
+    id: "a",
+    tab: "content",
+    setting,
+    item: FIELD_PICKER_ITEM,
+    seq: 1,
+  });
+
+  it("opens a bound prop's change picker directly", async () => {
+    mount({ label: { $bind: "title" } }, {}, "Badge", pickAsk("label"));
+    const list = await screen.findByRole("listbox", {
+      name: "Fields for Text",
+    });
+    expect(list).toBeTruthy();
+    // The change picker, not a menu first: no menu item to press.
+    expect(
+      screen.queryByRole("menuitem", { name: "Change field…" })
+    ).toBeNull();
+  });
+
+  it("opens an unbound prop's bind picker", async () => {
+    mount(undefined, {}, "Badge", pickAsk("label"));
+    await screen.findByRole("listbox", { name: "Fields for Text" });
+    expect(
+      screen
+        .getByRole("button", { name: "Connect Text to a field" })
+        .hasAttribute("data-open")
+    ).toBe(true);
+  });
+
+  it("opens nothing for a setting the block does not have", async () => {
+    mount({ label: { $bind: "title" } }, {}, "Badge", pickAsk("missing"));
+    // The ask gives up once it has looked for the setting for a while.
+    await new Promise(resolve => setTimeout(resolve, 1100));
+    expect(screen.queryByRole("listbox")).toBeNull();
+  });
+
+  it("opens nothing where the field can't be changed", async () => {
+    // No field list: the chip offers only the unbind, and the ask opens no
+    // picker it could not fill.
+    mount(
+      { label: { $bind: "title" } },
+      {
+        listBindingFields: undefined,
+        planUnbind: vi.fn(async () => ({ refusal: "Not now." })),
+      },
+      "Badge",
+      pickAsk("label")
+    );
+    await new Promise(resolve => setTimeout(resolve, 1100));
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(screen.queryByRole("menu")).toBeNull();
   });
 });

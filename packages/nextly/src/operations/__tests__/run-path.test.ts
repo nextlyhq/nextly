@@ -3185,13 +3185,34 @@ describe("an operation's own code going wrong", () => {
     ],
     [
       "counts a summary in part of an item",
-      { summary: { action: "Publish", count: 1.5, unit: "posts" } },
+      {
+        summary: {
+          action: "Publish",
+          count: 1.5,
+          unit: { one: "post", other: "posts" },
+        },
+      },
     ],
     [
       "counts a summary below zero",
-      { summary: { action: "Publish", count: -1, unit: "posts" } },
+      {
+        summary: {
+          action: "Publish",
+          count: -1,
+          unit: { one: "post", other: "posts" },
+        },
+      },
     ],
     ["gives a summary no unit", { summary: { action: "Publish", count: 1 } }],
+    // One form alone can't read right for one and for several.
+    [
+      "gives a summary's unit as one word",
+      { summary: { action: "Publish", count: 1, unit: "posts" } },
+    ],
+    [
+      "gives a summary's unit without its form for one",
+      { summary: { action: "Publish", count: 1, unit: { other: "posts" } } },
+    ],
     // Publishing destroys nothing, so its plan can't remove anything for good.
     [
       "says it removes data for good, of an operation that destroys nothing",
@@ -3244,7 +3265,11 @@ describe("an operation's own code going wrong", () => {
     };
     expect(
       await ask({
-        summary: { action: "Publish", count: 40, unit: "posts" },
+        summary: {
+          action: "Publish",
+          count: 40,
+          unit: { one: "post", other: "posts" },
+        },
         removesForGood: false,
       })
     ).toEqual([{ items: 40, removesForGood: false }]);

@@ -51,3 +51,18 @@ describe("a colour's group", () => {
     ).toBe(true);
   });
 });
+
+describe("what a spacing value is for", () => {
+  const base: SiteToken = {
+    name: "space.card",
+    kind: "dimension",
+    values: { light: "24px" },
+  };
+
+  it("makes a token different, so a change of it alone is saved", () => {
+    expect(sameSiteToken(base, { ...base, purpose: "any" })).toBe(false);
+    expect(
+      sameSiteToken({ ...base, purpose: "gap" }, { ...base, purpose: "gap" })
+    ).toBe(true);
+  });
+});

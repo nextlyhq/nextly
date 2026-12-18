@@ -3,8 +3,6 @@ title: AI tasks
 description: Declare what an AI feature needs from a model, and where its result goes, without being handed a provider or a key.
 ---
 
-# AI tasks
-
 > **Alpha (`0.x`) — `@experimental`.** `defineAITask`, `contributes.aiTasks` and the `AITask*` types are new and may change as the first AI features use them.
 
 An AI task is a declaration: it says what a model is given, what its answer must look like, which kind of model it needs, and where the result goes. Your plugin never calls a model. The site's AI package does the calling. Nextly checks the caller's input against your input shape before the model is asked, checks the answer against your output shape, records what the run used, and hands your task only the checked output. Nextly hands your task no provider, no API key and no network client: its one function gets the checked output and reads of content as the person the run acts as. That keeps model calls, and what they cost, in one place the site controls. It is not a sandbox: a plugin's code runs in the site's own process, with whatever that process can reach, so install only plugins you trust.
@@ -66,6 +64,7 @@ Each start reads the tasks of the plugins that start. A start is refused, naming
 
 - a task has no `name`, or an empty one;
 - your plugin declares two tasks with the same `name`;
+- a task's `name` is longer than 100 characters (counted as characters, not bytes), the most the AI usage ledger keeps for a task's name: a longer one is refused, never shortened;
 - a task has no `input` shape;
 - a task has no `output` shape;
 - a task's `role` is missing or isn't one of the five;

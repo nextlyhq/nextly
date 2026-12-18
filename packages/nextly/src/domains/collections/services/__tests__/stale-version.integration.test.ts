@@ -1290,7 +1290,9 @@ describe.each(getConfiguredTestDialects())(
       const t = await boot(dialect);
       const created = await handlerOf(t).createEntry(
         { collectionName: LIVES, overrideAccess: true, locale: "en" },
-        { headline: "Hi", status: "published" }
+        // A title too: publishing is refused by the title's required rule
+        // since an untitled draft stays untitled (#6010).
+        { title: "Hi", headline: "Hi", status: "published" }
       );
       const id = idOf(created);
       await update(
@@ -1581,7 +1583,9 @@ describe.each(getConfiguredTestDialects())(
       const t = await boot(dialect);
       const live = await handlerOf(t).createEntry(
         { collectionName: LIVES, overrideAccess: true, locale: "en" },
-        { headline: "Hi", status: "published" }
+        // A title too: publishing is refused by the title's required rule
+        // since an untitled draft stays untitled (#6010).
+        { title: "Hi", headline: "Hi", status: "published" }
       );
       const liveId = idOf(live);
       await update(
@@ -1655,7 +1659,9 @@ describe.each(getConfiguredTestDialects())(
       const t = await boot(dialect);
       const live = await handlerOf(t).createEntry(
         { collectionName: LIVES, overrideAccess: true, locale: "en" },
-        { headline: "Hi", status: "published" }
+        // A title too: publishing is refused by the title's required rule
+        // since an untitled draft stays untitled (#6010).
+        { title: "Hi", headline: "Hi", status: "published" }
       );
       const id = idOf(live);
       await update(

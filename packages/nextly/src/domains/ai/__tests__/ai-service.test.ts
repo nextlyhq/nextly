@@ -232,6 +232,8 @@ describe("the AI contract against a stub provider", () => {
         target: { collection: "posts", id: "p1" },
         personId: "ana",
         agent: { id: "agent-7", name: "Claude Desktop" },
+        startedBy: "agent",
+        jobId: null,
         recheckCaller: expect.any(Function),
       },
     ]);
@@ -1870,8 +1872,10 @@ describe("the declaration a provider is handed", () => {
       "checkAnswer",
       "declaration",
       "input",
+      "jobId",
       "personId",
       "recheckCaller",
+      "startedBy",
       "target",
       "task",
     ]);

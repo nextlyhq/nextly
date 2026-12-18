@@ -98,7 +98,7 @@ for (const width of [1440, 1280]) {
       page
         .getByRole("radiogroup", { name: "Device" })
         .getByRole("radio", { checked: true })
-    ).toHaveAccessibleName("Desktop · 1025px and wider");
+    ).toHaveAccessibleName("Desktop · 1025px and wider · previewed at 1280px");
     // Scaled to fit inside the well: 4px from the region on every side.
     await expect
       .poll(async () => {

@@ -455,6 +455,57 @@ describe("which clipboard events are the blocks'", () => {
     document.getSelection()?.removeAllRanges();
   });
 
+  // The popovers and the modal below stay in the document otherwise, and an
+  // open modal would hold back every later test's copy.
+  afterEach(() => {
+    for (const open of document.querySelectorAll('[role="dialog"]')) {
+      (open.closest("[data-radix-popper-content-wrapper]") ?? open).remove();
+    }
+  });
+
+  /** An open popover beside a control, as the page's recovery offer is drawn. */
+  function openPopover(): HTMLElement {
+    const layer = document.createElement("div");
+    layer.setAttribute("data-radix-popper-content-wrapper", "");
+    const popover = document.createElement("div");
+    popover.setAttribute("role", "dialog");
+    popover.setAttribute("data-state", "open");
+    layer.append(popover);
+    chrome().append(layer);
+    return popover;
+  }
+
+  it("takes a copy in the editor while a popover is open, which is no modal", () => {
+    // The recovery offer opens by itself and leaves focus where it was, so
+    // the author can keep working: the blocks keep their copy meanwhile.
+    openPopover();
+    const button = document.createElement("button");
+    chrome().append(button);
+    const { event } = clipboardEvent("copy");
+    Object.defineProperty(event, "target", { value: button });
+    expect(blocksTakeClipboardEvent(event, document)).toBe(true);
+  });
+
+  it("leaves a copy inside a popover to the popover", () => {
+    const button = document.createElement("button");
+    openPopover().append(button);
+    const { event } = clipboardEvent("copy");
+    Object.defineProperty(event, "target", { value: button });
+    expect(blocksTakeClipboardEvent(event, document)).toBe(false);
+  });
+
+  it("leaves a paste to an open modal, wherever it is raised", () => {
+    const modal = document.createElement("div");
+    modal.setAttribute("role", "dialog");
+    modal.setAttribute("data-state", "open");
+    document.body.append(modal);
+    const button = document.createElement("button");
+    chrome().append(button);
+    const { event } = clipboardEvent("paste");
+    Object.defineProperty(event, "target", { value: button });
+    expect(blocksTakeClipboardEvent(event, document)).toBe(false);
+  });
+
   it("leaves the hosting page's own controls alone", () => {
     const outside = document.createElement("button");
     document.body.append(outside);

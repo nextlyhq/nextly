@@ -75,7 +75,10 @@ import { reconcileRetired } from "../retired-history";
 import { retiredPins } from "../retired-pins";
 import { allRetired, retiredStore } from "../retired-store";
 import { savePatternRoute } from "../save-pattern-route";
-import { siteLocales as siteLocalesOf } from "../site-style-route";
+import {
+  mayReadForBuilderDrawing,
+  siteLocales as siteLocalesOf,
+} from "../site-style-route";
 import { readEntryBlocksFields } from "../templates/entry-content-fields";
 import { templateTargets } from "../templates/template-guard";
 import { exportRoutes } from "../transfer/export-route";
@@ -684,9 +687,12 @@ export function routesForComponents(
     patternLibrary: patternLibraryRoute(),
     // Each component with the pages using it, from the usage index, so the
     // editor can say how widely a component reaches.
+    // And the published definitions to someone who may only read a page,
+    // by the one rule every read that draws a page for them asks.
     componentLibrary: componentLibraryRoute(
       componentStoreOf(opts),
-      usageParts(def).componentUsagesOf()
+      usageParts(def).componentUsagesOf(),
+      ctx => mayReadForBuilderDrawing(ctx, componentStoreOf(opts))
     ),
     savePattern: savePatternRoute(def.blocks),
     // What the editor may offer this caller: saving a pattern, making a

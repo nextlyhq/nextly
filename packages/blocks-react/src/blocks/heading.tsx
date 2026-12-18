@@ -16,8 +16,8 @@
  *
  * ## What it stores
  *
- * Its words, with bold, italic, links and line breaks on some of them, as ONE
- * paragraph: the value a Text stores, held to the same restriction
+ * Its words, with bold, italic, links, colours and line breaks on some of them,
+ * as ONE paragraph: the value a Text stores, held to the same restriction
  * (`toOneParagraph`) when it is read and when the editor writes it. A heading
  * stored as plain text, as every heading was before it could hold formatting,
  * is read as its words without formatting, each `\n` a line break, so it
@@ -43,7 +43,7 @@ import {
 import { createElement } from "react";
 import type { ReactElement, ReactNode } from "react";
 
-import type { BlockRenderArgs, PageContext } from "../context";
+import type { BlockHostPolicy, BlockRenderArgs, PageContext } from "../context";
 import { headingAnchors } from "../outline";
 import { drawsInteractive, RichTextParagraphContent } from "../rich-text";
 
@@ -122,6 +122,7 @@ function drawHeading(
     bound,
     ctx,
     node,
+    hostPolicy,
   }: BlockRenderArgs<HeadingProps>,
   link: LinkAttributes | undefined
 ): ReactElement {
@@ -139,7 +140,7 @@ function drawHeading(
   // as words alone where it has one.
   const label =
     bound?.text === undefined
-      ? ownWords(props.text, link !== undefined)
+      ? ownWords(props.text, link !== undefined, hostPolicy)
       : boundText(text(props.text), bound.text);
 
   // The text moves between two elements, which is why the block marks it rather
@@ -174,11 +175,15 @@ function drawHeading(
  * a link is not HTML. A heading stored as plain text is read as its words,
  * each newline a break, and draws the markup it always did.
  */
-function ownWords(value: unknown, insideLink: boolean): ReactNode {
+function ownWords(
+  value: unknown,
+  insideLink: boolean,
+  hostPolicy: BlockHostPolicy | undefined
+): ReactNode {
   // The words its outline and anchor read; inside the heading's own link, a
   // word's link is drawn as its words.
   const words = headingWords(value, insideLink).value;
-  return createElement(RichTextParagraphContent, { value: words });
+  return createElement(RichTextParagraphContent, { value: words, hostPolicy });
 }
 
 // Defined against the ENGINE's `defineBlock`, not the plugin SDK's: the engine

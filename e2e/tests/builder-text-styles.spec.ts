@@ -20,14 +20,22 @@
  *
  * @module builder-text-styles.spec
  */
-import { expect, type APIRequestContext, type Page } from "@playwright/test";
+import {
+  expect,
+  type APIRequestContext,
+  type Locator,
+  type Page,
+} from "@playwright/test";
 
 import { block, emptyHomepage, openEditorWith } from "./canvas/editor-driver";
 import { publishDesignChanges } from "./support/design-changes";
 import { gotoAdmin } from "./support/admin";
 import { openTextTabGroup } from "./support/design-groups";
 import { expectNoAxeViolations } from "./support/axe";
-import { signInAsLimitedUser } from "./support/limited-user";
+import {
+  PAGE_EDITOR_PERMISSIONS,
+  signInAsLimitedUser,
+} from "./support/limited-user";
 import { LOCK } from "./support/locks";
 import { fileAccount, test } from "./support/test";
 import { countEveryPage, writeHeaders } from "./support/usage-count";
@@ -277,28 +285,29 @@ test('makes "Eyebrow" (12 / 1.4, Semi bold, Uppercase, +8%) and reads it back un
   await store(page.request, { classes: [] });
   await openEditorWith(page, [NODES[1]], "ts-h1");
   const section = await openTextStyles(page);
-  await section.getByRole("button", { name: "+ Add text style" }).click();
-  await enter(
-    section.getByRole("textbox", { name: "New text style name" }),
-    "Eyebrow"
-  );
-  await expect(styleRow(section, "Eyebrow")).toBeVisible();
-
-  await styleRow(section, "Eyebrow").click();
-  const popup = page.getByRole("dialog", { name: "Edit Eyebrow" });
+  await section.getByRole("button", { name: "Add text style" }).click();
+  // Every part is set in the form, and nothing is made until it is added.
+  // Each field is left with Tab: Enter in one would add the style.
+  const popup = page.getByRole("dialog", { name: "New text style" });
+  const set = async (field: Locator, value: string): Promise<void> => {
+    await field.fill(value);
+    await field.press("Tab");
+  };
+  await set(popup.getByRole("textbox", { name: "Name" }), "Eyebrow");
   for (const device of ["Desktop", "Tablet", "Mobile"]) {
     await pickDevice(popup, device);
-    await enter(popup.getByLabel(`Size on ${device}`, { exact: true }), "12px");
+    await set(popup.getByLabel(`Size on ${device}`, { exact: true }), "12px");
   }
-  await enter(popup.getByRole("textbox", { name: "Line height" }), "1.4");
+  await set(popup.getByRole("textbox", { name: "Line height" }), "1.4");
   await choose(page, /^Weight, /, /^Semi bold 600/);
-  await enter(popup.getByRole("textbox", { name: "Letter spacing" }), "0.08");
-  // The case is held by the stored style, so the button shows as pressed
-  // once the editor's write has re-rendered it: clicked, then waited for,
-  // rather than asserted the instant the click lands.
+  await set(popup.getByRole("textbox", { name: "Letter spacing" }), "0.08");
   const uppercase = popup.getByRole("radio", { name: "Uppercase" });
   await uppercase.click();
   await expect(uppercase).toBeChecked();
+  expect(await storedStyle(page.request, "Eyebrow")).toBeUndefined();
+  await popup.getByRole("button", { name: "Add text style" }).click();
+  await expect(popup).toBeHidden();
+  await expect(styleRow(section, "Eyebrow")).toBeFocused();
   const want = {
     base: {
       base: {
@@ -316,7 +325,6 @@ test('makes "Eyebrow" (12 / 1.4, Semi bold, Uppercase, +8%) and reads it back un
   await expect
     .poll(async () => (await storedStyle(page.request, "Eyebrow"))?.styles)
     .toEqual(want);
-  await page.keyboard.press("Escape");
 
   await page.reload();
   const again = await openTextStyles(page);
@@ -545,14 +553,19 @@ test("the rows are made, renamed and opened with the keyboard alone", async ({
   test.setTimeout(300_000);
   await openEditorWith(page, NODES, "ts-h1");
   const section = await openTextStyles(page);
-  await section.getByRole("button", { name: "+ Add text style" }).focus();
+  await section.getByRole("button", { name: "Add text style" }).focus();
   await page.keyboard.press("Enter");
+  await expect(
+    page
+      .getByRole("dialog", { name: "New text style" })
+      .getByRole("textbox", { name: "Name" })
+  ).toBeFocused();
   await page.keyboard.type("Caption note");
   await page.keyboard.press("Enter");
   const made = styleRow(section, "Caption note");
-  await expect(made).toBeVisible();
+  // Made, with focus on its row.
+  await expect(made).toBeFocused();
 
-  await made.focus();
   await page.keyboard.press("F2");
   const rename = section.getByRole("textbox", { name: "Rename Caption note" });
   await expect(rename).toBeFocused();
@@ -637,6 +650,7 @@ test("a role that may read Design but not change it sees the text styles and can
   const reader = await signInAsLimitedUser(browser, page.request, baseURL, [
     "read-pages",
     "update-pages",
+    ...PAGE_EDITOR_PERMISSIONS,
     "read-components",
     "read-site-style",
   ]);
@@ -663,7 +677,7 @@ test("a role that may read Design but not change it sees the text styles and can
     const section = await openTextStyles(view);
     await expect(styleRow(section, "Eyebrow")).toBeVisible();
     await expect(
-      section.getByRole("button", { name: "+ Add text style" })
+      section.getByRole("button", { name: "Add text style" })
     ).toHaveCount(0);
     await expect(
       section.getByRole("button", { name: /^More actions for/ })

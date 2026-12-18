@@ -1,0 +1,181 @@
+/**
+ * Codes for an AI task's run that ended without a result: the task came
+ * without its description, named no entry to read or no one to read as, its
+ * caller no longer stood or couldn't be asked about, a monthly budget had no
+ * room for it or its model had no price to estimate it with, the provider
+ * refused it, took too long, couldn't be reached or failed, the model's
+ * answer wasn't in the task's shape, or the task keeps its result somewhere
+ * the site can't write yet.
+ *
+ * The AI package's run pipeline throws each as a `NextlyError` under the
+ * same code, so a run started from the admin, an agent or the command line
+ * names the same code and docs page. Its message names the provider and the
+ * model role at most: never what was sent, what came back, or a key. The one
+ * exception is an answer of the wrong shape, which core's AI service refuses
+ * itself, after the pipeline hands the answer back; its error is read here
+ * by its reason.
+ *
+ * @module cli/errors/areas/ai
+ * @experimental
+ */
+
+import type { NextlyError } from "../../../errors/nextly-error";
+import type { CliErrorParts } from "../cli-error";
+import { defineCodes } from "../define";
+
+/**
+ * The error under `code` (and `reason`, where the code is shared), as the
+ * terminal reads it: its own message, then why and what next.
+ */
+function from(code: string, why: string, next: string, reason?: string) {
+  return [
+    {
+      code,
+      ...(reason === undefined ? {} : { reason }),
+      describe: (error: NextlyError): CliErrorParts => ({
+        what: error.publicMessage,
+        why,
+        next,
+      }),
+    },
+  ];
+}
+
+export const AI_CODES = defineCodes({
+  AI_TASK_NOT_DESCRIBED: {
+    cause:
+      "The AI package was handed a run without its task's description (instructions, shapes and fields), which a Nextly older than the package doesn't give, so nothing was sent to a model.",
+    from: from(
+      "AI_TASK_NOT_DESCRIBED",
+      "Nextly describes each AI task to the AI package with every run, and the package builds the model's request from that description. A Nextly older than the package sends none, and a request can't be built without it.",
+      "Upgrade Nextly and @nextlyhq/plugin-ai together to the same version, then run the task again."
+    ),
+  },
+  AI_TARGET_NOT_AN_ENTRY: {
+    cause:
+      "An AI task that reads the fields of one entry was run on a whole collection, or with no target at all, naming no entry or Single, so there was nothing to read and nothing was sent to a model.",
+    from: from(
+      "AI_TARGET_NOT_AN_ENTRY",
+      "The task declares the fields it reads, and the AI package reads them from the one entry, or the Single, a run names. A run that names a collection without an entry, or names nothing, gives it none to read.",
+      "Run the task on one entry: name the entry's id with its collection, or name a Single."
+    ),
+  },
+  AI_TARGET_NOT_FOUND: {
+    cause:
+      "The entry or Single an AI task's run names isn't one the site has, or one the run's caller may read, so nothing was read or sent to a model.",
+    from: from(
+      "AI_TARGET_NOT_FOUND",
+      "The AI package reads what a run names only as its caller, and only from a collection or Single the site's registry knows. The entry is gone, the caller may not read it (which Nextly answers the same way, as REST does), or the registry didn't know the name or couldn't be read, so the run doesn't go on as if nothing were held back.",
+      "Check the collection or Single and the entry's id, and that the person or API key the run is for may read it, then run the task again."
+    ),
+  },
+  AI_RUN_HAS_NO_READER: {
+    cause:
+      "An AI task that reads content was run as trusted server code, which names no one to read the content as, so nothing was read or sent to a model.",
+    from: from(
+      "AI_RUN_HAS_NO_READER",
+      "A run reads content as its caller, judged as that person's or API key's own read would be. Trusted server code names no caller, so a task that reads content has no one to read it as.",
+      "Run the task as a person, or with an API key, that may read what it reads."
+    ),
+  },
+  AI_CALLER_NOT_RECHECKABLE: {
+    cause:
+      "The AI package was handed a run with no way to ask again, during the run, whether its caller may still use it, which a Nextly older than the package doesn't give, so nothing was read or sent to a model.",
+    from: from(
+      "AI_CALLER_NOT_RECHECKABLE",
+      "Before each model call the AI package asks Nextly again whether whoever the run is for still stands: their API key not revoked, expired or changed, their account active. A Nextly older than the package can't be asked, and a run doesn't go on with a caller nobody can re-check.",
+      "Upgrade Nextly and @nextlyhq/plugin-ai together to the same version, then run the task again."
+    ),
+  },
+  AI_CALLER_NO_LONGER_STANDS: {
+    cause:
+      "Whoever an AI task's run was for could no longer use it when it was about to call a model (their API key revoked, expired or changed, or their account no longer active), so the run stopped and nothing more was sent.",
+    from: from(
+      "AI_CALLER_NO_LONGER_STANDS",
+      "Before each model call, the first try, each retry and a fallback, the AI package asks Nextly again whether whoever the run is for still stands. They didn't, so the run stopped there, whatever it had done before.",
+      "Run the task again as a person, or with an API key, that may still use AI. If the key was revoked on purpose, nothing needs doing."
+    ),
+  },
+  AI_RESULT_TARGET_UNAVAILABLE: {
+    cause:
+      "An AI task keeps its result as a suggestion or a draft, which this version of the AI package can't write yet, so nothing was sent to a model and nothing was written.",
+    from: from(
+      "AI_RESULT_TARGET_UNAVAILABLE",
+      "A task's result is kept only where the AI package can write it, as the person the run is for, and never published. This version can hand a result back to the caller only.",
+      "Upgrade @nextlyhq/plugin-ai and Nextly together, then run the task again."
+    ),
+  },
+  AI_IMAGE_INPUT_UNAVAILABLE: {
+    cause:
+      "An AI task needs a model to see an image, which this version of the AI package can't send yet, so nothing was sent to a model and nothing was written.",
+    from: from(
+      "AI_IMAGE_INPUT_UNAVAILABLE",
+      "Every request this version of the AI package builds is text, so a model asked about an image would answer about one it never saw. A task that declares it needs image input is refused before its content is read or sent, so the run costs nothing.",
+      "Upgrade @nextlyhq/plugin-ai and Nextly together, then run the task again."
+    ),
+  },
+  AI_BUDGET_USED_UP: {
+    cause:
+      "An AI task's estimated cost would have taken a monthly AI budget (the site's, the person's own or the task's) past its limit, so it was refused before anything was sent to a model.",
+    from: from(
+      "AI_BUDGET_USED_UP",
+      "Before a run reads anything, its cost is estimated from the model's price and a default size of 2,000 tokens in and 1,000 out (tasks don't carry a size of their own yet), and again before it sends anything, from the size of what it would send; each is added to what the budget's runs have cost this month. A run that would go past the limit is refused; the budget starts again on the 1st of next month (UTC). Every amount is an estimate.",
+      "Wait for the budget to start again, or raise it in Settings › AI."
+    ),
+  },
+  AI_MODEL_NOT_PRICED: {
+    cause:
+      "A monthly AI budget applies to an AI task, and a model its role may call has no price, so its cost couldn't be estimated and it was refused before anything was read or sent to a model.",
+    from: from(
+      "AI_MODEL_NOT_PRICED",
+      "A budget is checked against each run's estimated cost, which needs the model's price per million tokens. The AI package ships prices for the models of OpenAI, Anthropic, Google and Mistral it lists; a model it doesn't list, a deployment's own name, or a model run locally has none until the owner gives it one.",
+      "Give the model a price in Settings › AI (a local model can be given a price of zero), then run the task again."
+    ),
+  },
+  AI_PROVIDER_REFUSED: {
+    cause:
+      "The AI provider refused an AI task's request: its key (a 401 or 403 answer) or the request itself (another 4xx answer), so nothing was written.",
+    from: from(
+      "AI_PROVIDER_REFUSED",
+      "The provider answered that it won't take the request. A refused key has been revoked, mistyped or has no access to the model; a refused request is one the same provider would refuse again, so it isn't retried.",
+      "Enter a working key in Settings › AI, or check the model the role names, then run the task again."
+    ),
+  },
+  AI_PROVIDER_TIMED_OUT: {
+    cause:
+      "The AI provider didn't answer an AI task's request in time: every try ran past its time limit, or the run's deadline came first, so nothing was written.",
+    from: from(
+      "AI_PROVIDER_TIMED_OUT",
+      "Each try at the model has a time limit, and the whole run has a deadline: a try that runs past its limit is stopped and retried, at most twice, while enough of the deadline is left. The provider may be overloaded, or the model slow for this request.",
+      "Run the task again later, or map the role to a faster model or give it a fallback in Settings › AI."
+    ),
+  },
+  AI_PROVIDER_UNREACHABLE: {
+    cause:
+      "The AI provider couldn't be reached for an AI task's request: no connection, or an address the site won't send requests to, so nothing was written.",
+    from: from(
+      "AI_PROVIDER_UNREACHABLE",
+      "No answer came back at all. The provider may be down, the address in the AI settings or config may be wrong, or it is an address inside your network that the site isn't allowed to reach.",
+      "Check the provider's address, and that the site can reach it, then run the task again."
+    ),
+  },
+  AI_PROVIDER_FAILED: {
+    cause:
+      "The AI provider answered an AI task's request with a failure of its own (busy, or failing) on every try, or with an answer that couldn't be read, so nothing was written.",
+    from: from(
+      "AI_PROVIDER_FAILED",
+      "The provider took the request and failed it: a busy (429) or failing (5xx) answer is retried at most twice before the run gives up.",
+      "Run the task again later, or give the role a fallback on another provider in Settings › AI."
+    ),
+  },
+  AI_ANSWER_UNUSABLE: {
+    cause:
+      "The AI provider's answer to an AI task couldn't be read: it wasn't in the shape the task asks for, or wasn't an answer at all, so the run was stopped and nothing was written.",
+    from: from(
+      "EXTERNAL_SERVICE_ERROR",
+      "Every answer is checked against the task's output shape before anything is done with it. An answer of another shape is never used, whatever it says, so content that tries to give the model other instructions can't make a task do anything else.",
+      "Run the task again. If it keeps failing, map the task's role to a model that follows structured output well.",
+      "ai-provider-answer-unreadable"
+    ),
+  },
+});

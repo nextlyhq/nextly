@@ -81,13 +81,15 @@ export {
   componentEntriesFrom,
   type CompositionRefusal,
   compositionRefusal,
-  insertionPropSets,
   nodeForComponentEntry,
   PATTERN_ENTRY_PREFIX,
   patternEntriesFrom,
   unplaceableComponentEntries,
   variationLabel,
 } from "./inserter-catalog";
+// What a block starts as when it is placed: the engine's one answer, which
+// the server judges a page write by too.
+export { insertionPropSets } from "@nextlyhq/blocks-engine";
 export {
   categoryHeading,
   filterEntries,

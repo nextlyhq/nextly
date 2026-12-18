@@ -193,6 +193,10 @@ const TEMPLATE_PICKS_KEPT =
 const HELD_WRITES_KEPT =
   "While a data run writes entries it sends no webhook, in-process event or cache expiry per entry: each write leaves a row here instead, and when the run ends one event and one cache expiry are sent and its rows removed. The table is new, so nothing an installation held lives in it, and it stays empty until a run writes.";
 
+/** Why the runs held for a person's approval get a table. */
+const APPROVAL_REQUESTS_KEPT =
+  "A run held for a person's approval on the approval page is recorded as a request, one row per request, with what it would run until it ends and what it ended with. The table is new, so nothing an installation held lives in it, and it stays empty until a run is held.";
+
 /**
  * Why the webhooks table gains its failure-run and switch-off columns: how
  * many deliveries in a row failed for good and since when, and when and why
@@ -271,6 +275,13 @@ const SLUG_EXACT_COLLATION =
 /** Why a slug column of a collection with Draft/Published moves to `utf8mb4_0900_bin` and becomes nullable. */
 const SLUG_EXACT_COLLATION_AND_DRAFT_REQUIRED_NULLABLE =
   "The slug of a collection with Draft/Published moves to utf8mb4_0900_bin so addresses compare exactly (#5914), and becomes nullable so a draft may be saved without one (#5919). Neither converts or changes a stored value: the character set stays utf8mb4, and dropping NOT NULL keeps every value.";
+
+/**
+ * Why the site style gains the design changes waiting for "Publish design
+ * changes", added by the waiting design changes work.
+ */
+const DESIGN_CHANGES_KEPT =
+  'The site style gains a nullable column holding the design changes waiting for "Publish design changes". It is new and NULL on the site style an installation holds, which reads as no changes waiting, so the published design and every value it held stay as they were.';
 
 export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
   {
@@ -1627,6 +1638,10 @@ export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
     reason: HELD_WRITES_KEPT,
   },
   {
+    operation: "create table nextly_approval_requests",
+    reason: APPROVAL_REQUESTS_KEPT,
+  },
+  {
     operation: "add column dc_templates.alternate_of: text null",
     dialects: ["postgresql", "sqlite"],
     reason: TEMPLATE_ALTERNATES,
@@ -2018,5 +2033,20 @@ export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
       "create index single_page_builder_settings.idx_single_page_builder_settings_default_header: btree (default_header)",
     dialects: ["mysql"],
     reason: PAGE_PARTS_INDEXED,
+  },
+  {
+    operation: "add column single_site_style.design_changes: text null",
+    dialects: ["sqlite"],
+    reason: DESIGN_CHANGES_KEPT,
+  },
+  {
+    operation: "add column single_site_style.design_changes: jsonb null",
+    dialects: ["postgresql"],
+    reason: DESIGN_CHANGES_KEPT,
+  },
+  {
+    operation: "add column single_site_style.design_changes: json null",
+    dialects: ["mysql"],
+    reason: DESIGN_CHANGES_KEPT,
   },
 ];

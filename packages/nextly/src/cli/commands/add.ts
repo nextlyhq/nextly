@@ -90,12 +90,12 @@ import {
   type GlobalOptions,
 } from "../context";
 import { projectPath } from "../dry-run";
-import { environmentFolder } from "../environment";
 import { exitWithError } from "../errors";
 import { packageInstallFailed } from "../errors/areas/commands";
 import {
   pluginAddFailed,
   pluginAddNeedsApproval,
+  pluginAddNeedsConsent,
   pluginAddOnSite,
   pluginConfigNotEditable,
   pluginDeclarationDisagrees,
@@ -118,10 +118,15 @@ import {
 } from "../utils/config-loader";
 import { answered } from "../utils/prompt-cancelled";
 
+import { appConsentFor, declarationIn } from "./plugins-add/access";
+import { approvalWay, type ApprovalWay } from "./plugins-add/access-record";
 import {
   ApplyStopped,
   applyPlan,
+  checkConsentName,
+  checkInstalledAccess,
   HealthCheckFailed,
+  runAccessStep,
   runDatabaseStep,
   runEnvStep,
   runFilesStep,
@@ -133,6 +138,7 @@ import {
   pluginRegistrationEdit,
 } from "./plugins-add/config-registration";
 import { plannedEnvVars } from "./plugins-add/env-vars";
+import { environmentReadElsewhere } from "./plugins-add/environment-elsewhere";
 import type { SnapshotPaths } from "./plugins-add/file-snapshot";
 import {
   checkPluginFits,
@@ -145,10 +151,12 @@ import {
   importEntry,
   type PackageManifest,
 } from "./plugins-add/installed-package";
+import { optionsFromParent } from "./plugins-add/options-from-parent";
 import {
   differencesFromPlan,
   envAndFileNextSteps,
   lineDiff,
+  pluginAddApprovalQuestion,
   pluginAddPlan,
   pluginAddPlanText,
   pluginAddResultText,
@@ -212,7 +220,7 @@ export interface AddCommandOptions {
   yes?: boolean;
 }
 
-interface ResolvedAddOptions extends AddCommandOptions {
+export interface ResolvedAddOptions extends AddCommandOptions {
   cwd?: string;
   config?: string;
   verbose?: boolean;
@@ -313,7 +321,7 @@ function targetOf(given: string, cwd: string): AddTarget {
 }
 
 /** The package as read, before anything is installed, and where from. */
-interface ReadPackage {
+export interface ReadPackage {
   name: string;
   version: string | undefined;
   manifest: PackageManifest;
@@ -716,15 +724,14 @@ async function readToCheck(
  * project. Files read from another folder name another project's database,
  * so it is left unchecked, and the plan says so.
  */
-async function projectSite(
+export async function projectSite(
   site: PluginSiteFacts,
   cwd: string,
   notes: string[]
 ): Promise<PluginSiteFacts> {
   const installed = await siteNextlyVersion(cwd);
-  const environment = environmentFolder();
-  const elsewhere =
-    environment !== undefined && resolve(environment) !== resolve(cwd);
+  const environment = environmentReadElsewhere(cwd);
+  const elsewhere = environment !== undefined;
   if (elsewhere && site.database !== undefined) {
     notes.push(
       `The environment files were read from ${environment}, not from ${resolve(cwd)}, so the database was not checked.`
@@ -788,8 +795,21 @@ function pinnedName(given: string, read: ReadPackage): string {
   return pinned ? `${read.name}@${read.version}` : given;
 }
 
+/**
+ * What `nextly plugins update` changes in the plan and the apply, so it runs
+ * through them rather than beside them; `add` itself passes none.
+ */
+export interface AddHooks {
+  /** Read the version asked for from the registry, and install it, though the plugin is added already. */
+  readonly update?: boolean;
+  /** The command that applies the plan without a question, from the pinned name. */
+  readonly applyCommand?: (pinned: string) => string;
+  /** The options to check the package with, from its package.json, in place of `--option`. */
+  readonly options?: (manifest: PackageManifest) => string[];
+}
+
 /** The plan, and what the run needs of it to go on. */
-interface Planned {
+export interface Planned {
   plan: PluginAddPlan;
   read: ReadPackage;
 }
@@ -798,11 +818,12 @@ interface Planned {
  * Reads, checks and plans, refusing before anything changes: the name, the
  * package, whether it is a plugin and fits, the options and the config.
  */
-async function planAdd(
+export async function planAdd(
   given: string,
   cwd: string,
   options: ResolvedAddOptions,
-  sources: AddSources
+  sources: AddSources,
+  hooks: AddHooks = {}
 ): Promise<Planned> {
   const registry = sources.registry ?? pluginRegistry({ cwd });
   const target = targetOf(given, cwd);
@@ -815,7 +836,13 @@ async function planAdd(
     notes
   );
   const added = site.plugins[target.kind === "package" ? target.name : ""];
-  const read = await readToCheck(target, added, cwd, options, registry);
+  const read = await readToCheck(
+    target,
+    hooks.update ? undefined : added,
+    cwd,
+    options,
+    registry
+  );
   notes.push(...read.notes);
   // A plugin's own install scripts are never run: one that declares any is
   // refused before anything is installed.
@@ -834,7 +861,16 @@ async function planAdd(
     found: read.found,
   });
   const planOnly = options.plan === true || options.dryRun === true;
-  const config = await configSection(read, site, cwd, options, planOnly, notes);
+  const config = await configSection(
+    read,
+    site,
+    cwd,
+    hooks.options
+      ? { ...options, option: hooks.options(read.manifest) }
+      : options,
+    planOnly,
+    notes
+  );
   // The env vars and project files as the project has them now.
   const declared: Partial<PluginPackageDeclaration> =
     check.reading.kind === "declared" ? check.reading.declaration : {};
@@ -853,6 +889,8 @@ async function planAdd(
     config,
     env: await plannedEnvVars(cwd, declared.env ?? []),
     files: await plannedFiles(cwd, read.name, declared, parse),
+    // What the app lists plugins for, read only for one asking for such access.
+    consent: await appConsentFor(check.reading, cwd, options.config),
     build: await buildSection(read.name, cwd),
     alreadyAdded: added,
     newerVersion:
@@ -865,7 +903,9 @@ async function planAdd(
         dependencyBuildScriptNote(detectPackageManager(cwd).manager, each)
       ),
     ],
-    applyCommand: applyCommand(pinnedName(given, read), options),
+    applyCommand: (
+      hooks.applyCommand ?? (pinned => applyCommand(pinned, options))
+    )(pinnedName(given, read)),
   });
   return { plan, read };
 }
@@ -877,6 +917,8 @@ interface Registered {
   registration: Registration;
   values: Record<string, string>;
   plugin: PluginShape;
+  /** The installed package's declaration; undefined where it has none. */
+  declaration: PluginPackageDeclaration | undefined;
 }
 
 /**
@@ -938,7 +980,12 @@ async function planRegistration(
       );
     }
   }
-  return { registration, values, plugin };
+  return {
+    registration,
+    values,
+    plugin,
+    declaration: declarationIn(reading),
+  };
 }
 
 /** The config file to register the plugin in: the one `--config` names, or the one the project has. */
@@ -1006,17 +1053,19 @@ async function register(
     localName: registration.localName,
     entry,
   });
-  if (answer.kind === "manual") {
-    throw pluginConfigNotEditable(answer.reason, answer.lines, plugin.name);
-  }
   if (answer.kind === "listed") {
     return { outcome: "skipped", detail: `${shown} lists it already` };
   }
   // The file can list the plugin in a shape the edit does not read, such as
-  // `const made = factory()` and then `made.plugin`; a second entry would be
-  // a duplicate the config refuses. What the config registers decides it.
+  // `const made = factory()` and then `made.plugin`, or a list imported from
+  // a file of its own; a second entry would be a duplicate the config
+  // refuses, and an edit it can't make is no reason to refuse. What the
+  // config registers decides it.
   if (await alreadyConfigured(plugin.name, cwd, options)) {
     return { outcome: "skipped", detail: `${shown} registers it already` };
+  }
+  if (answer.kind === "manual") {
+    throw pluginConfigNotEditable(answer.reason, answer.lines, plugin.name);
   }
   await writeFile(file, answer.after);
   // The loader keeps the config it read last; the next step must read this one.
@@ -1084,18 +1133,20 @@ async function loadsWithPlugin(
  * project's package manager. A plugin already added and installed is left as
  * it is: nothing is installed again.
  */
-async function installStep(
+export async function installStep(
   planned: Planned,
   cwd: string,
   options: ResolvedAddOptions,
   context: CommandContext,
-  ran: { install: boolean }
+  ran: { install: boolean },
+  update = false
 ): Promise<StepDone> {
   const { plan, read } = planned;
   if (read.install === undefined) {
     return { outcome: "skipped", detail: "the package is installed already" };
   }
   if (
+    !update &&
     plan.alreadyAdded !== null &&
     (await findInstalledPackage(cwd, read.name)) !== undefined
   ) {
@@ -1105,14 +1156,37 @@ async function installStep(
     .filter(each => each.name !== read.name)
     // An exact version, or the range the declaration gives where none was
     // read: never the bare name, which would install whatever is newest.
-    .map(each => ({ name: each.name, spec: `${each.name}@${each.version}` }));
-  const packages = [{ name: read.name, spec: read.install }, ...companions];
+    // Each is recorded as the plan shows it: exactly where it says "(exact)".
+    .map(each => ({
+      name: each.name,
+      spec: `${each.name}@${each.version}`,
+      exact: each.exact,
+    }));
+  // The plugin itself is recorded exactly where the plan shows its version so
+  // and the install names that version; a folder is installed from its path,
+  // which the package manager records as the path whatever the flag.
+  const shown = plan.packages.find(each => each.name === read.name);
+  const packages = [
+    {
+      name: read.name,
+      spec: read.install,
+      exact: shown?.exact === true && read.readFrom !== "folder",
+    },
+    ...companions,
+  ];
   // The one detection the upgrade uses: lockfiles, Bun's included, then the
   // manifest's packageManager field, up to the repository's root.
   const pm = detectPackageManager(cwd).manager;
-  // One run, or two where Nextly's own packages and others are installed
-  // together: only Nextly's are recorded at exactly the version installed.
-  for (const { specs, args } of installRuns(pm, packages, options.dev)) {
+  // One run, or two where packages recorded exactly and others are installed
+  // together: Nextly's own and each one the plan shows at an exact version
+  // are recorded at that version. An update records every version its plan
+  // approved exactly, whoever made it.
+  for (const { specs, args } of installRuns(
+    pm,
+    packages,
+    options.dev,
+    update
+  )) {
     context.logger.info(
       `Installing ${pc.cyan(specs.join(" "))} with ${pc.yellow(pm)}…`
     );
@@ -1131,7 +1205,7 @@ async function installStep(
  * Puts `node_modules` back as the restored lockfile records it, after a run
  * that installed and then failed or was stopped.
  */
-async function reinstall(
+export async function reinstall(
   cwd: string,
   context: CommandContext
 ): Promise<"ran" | "failed"> {
@@ -1165,7 +1239,7 @@ async function typesStep(
  * beside package.json, the lockfile and the config: each file the plan adds
  * or wraps, and the record of added files, so a failure removes them again.
  */
-async function touchedPaths(
+export async function touchedPaths(
   cwd: string,
   options: ResolvedAddOptions,
   plan: PluginAddPlan
@@ -1235,7 +1309,7 @@ const LOCKFILE_NAMES = [
 const ENV_FILES = [".env", ".env.local", ".env.example"] as const;
 
 /** Each planned package as `node_modules` has it now. */
-async function installedPackages(
+export async function installedPackages(
   plan: PluginAddPlan,
   cwd: string
 ): Promise<PluginAddApplied["packages"]> {
@@ -1268,13 +1342,15 @@ function removeCommand(pluginName: string, packageName: string, cwd: string) {
 }
 
 /** Quotes a value for the shell where it needs it. */
-const shellWord = (value: string): string =>
+export const shellWord = (value: string): string =>
   /^[\w@./:=+-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
 
-/** The command that applies the plan without a question, as the person ran it plus `--yes`. */
-function applyCommand(given: string, options: ResolvedAddOptions): string {
-  // The project and config the plan was read from, so the command applies to
-  // the same ones from the same shell.
+/**
+ * The flags a command that applies a plan repeats from the run that made it:
+ * the project and config the plan was read from, so it applies to the same
+ * ones from the same shell, and the options the plugin was given.
+ */
+export function repeatedFlags(options: ResolvedAddOptions): string[] {
   const cwd =
     options.cwd !== undefined && resolve(options.cwd) !== process.cwd()
       ? [`--cwd ${shellWord(options.cwd)}`]
@@ -1284,11 +1360,18 @@ function applyCommand(given: string, options: ResolvedAddOptions): string {
       ? []
       : [`--config ${shellWord(options.config)}`];
   return [
-    "nextly plugins add",
-    shellWord(given),
     ...cwd,
     ...config,
     ...(options.option ?? []).map(value => `--option ${shellWord(value)}`),
+  ];
+}
+
+/** The command that applies the plan without a question, as the person ran it plus `--yes`. */
+function applyCommand(given: string, options: ResolvedAddOptions): string {
+  return [
+    "nextly plugins add",
+    shellWord(given),
+    ...repeatedFlags(options),
     ...(options.dev ? ["-D"] : []),
     ...(options.skipInstall ? ["--skip-install"] : []),
     ...(options.json ? ["--json"] : []),
@@ -1317,7 +1400,7 @@ async function approved(
   }
   const answer = await answered(
     await clack.confirm({
-      message: `Apply this plan?`,
+      message: pluginAddApprovalQuestion(plan),
       initialValue: plan.tier !== "community",
     })
   );
@@ -1333,7 +1416,8 @@ async function apply(
   planned: Planned,
   cwd: string,
   options: ResolvedAddOptions,
-  context: CommandContext
+  context: CommandContext,
+  how: ApprovalWay
 ): Promise<{ applied: PluginAddApplied; exitCode: number; error?: unknown }> {
   const name = planned.read.name;
   const ran = { install: false };
@@ -1357,7 +1441,19 @@ async function apply(
         // It may wait at a prompt for an option, and starts nothing.
         stopsAtOnce: true,
         run: async () => {
+          // The installed package must declare the access the plan showed and
+          // the person approved, checked before its code is imported.
+          await checkInstalledAccess({
+            cwd,
+            packageName: name,
+            planned: declarationIn(reading),
+          });
           registered = await planRegistration(name, cwd, options);
+          checkConsentName({
+            packageName: name,
+            pluginName: registered.plugin.name,
+            installed: registered.declaration,
+          });
           return {
             outcome: "done",
             detail: "matches the plugin's own definition",
@@ -1376,6 +1472,18 @@ async function apply(
             cwd,
             packageName: name,
             declaration: declared,
+            recordFile: pluginRecordFile(cwd, configFileOf(cwd, options)),
+          }),
+      },
+      {
+        step: "access",
+        run: () =>
+          runAccessStep({
+            cwd,
+            config: options.config,
+            packageName: name,
+            declaration: registered?.declaration,
+            how,
             recordFile: pluginRecordFile(cwd, configFileOf(cwd, options)),
           }),
       },
@@ -1462,6 +1570,15 @@ export async function runAdd(
   };
   print(pluginAddPlanText(planned.plan));
   if (planOnly) return { plan: planned.plan, exitCode: 0 };
+  // Access only the app's own config grants is never granted here, `--yes`
+  // or not: refused before the question, with the line for the person to add.
+  if (planned.plan.consent.length > 0) {
+    const error = pluginAddNeedsConsent(
+      planned.plan.plugin.package,
+      planned.plan.consent
+    );
+    return { plan: planned.plan, exitCode: exitCodeOf(error), error };
+  }
   let approval: boolean;
   try {
     approval = await approved(planned.plan, given, options);
@@ -1475,11 +1592,14 @@ export async function runAdd(
     return { plan: planned.plan, exitCode: 0 };
   }
 
+  // How it was approved, as the record says: answered, or skipped with `--yes`.
+  const how = approvalWay(options.yes === true, canPrompt());
   const { applied, exitCode, error } = await apply(
     planned,
     cwd,
     options,
-    context
+    context,
+    how
   );
   const plan = { ...planned.plan, applied };
   print(pluginAddResultText(applied));
@@ -1508,6 +1628,9 @@ export async function runAdd(
 const REFUSALS: ReadonlySet<string> = new Set([
   "PLUGIN_ADD_ON_SITE",
   "PLUGIN_ADD_NEEDS_APPROVAL",
+  "PLUGIN_ADD_NEEDS_CONSENT",
+  "PLUGIN_ADD_ACCESS_DIFFERS",
+  "PLUGIN_ADD_CONSENT_NAME_DIFFERS",
   "PLUGIN_DECLARATION_DISAGREES",
   "PLUGIN_HAS_INSTALL_SCRIPT",
   "PLUGIN_DOES_NOT_FIT",
@@ -1518,8 +1641,29 @@ const REFUSALS: ReadonlySet<string> = new Set([
 ]);
 
 /** The exit code a run that failed with `error` ends with. */
-function exitCodeOf(error: unknown): 1 | 2 {
+export function exitCodeOf(error: unknown): 1 | 2 {
   return error instanceof CliError && REFUSALS.has(error.code) ? 2 : 1;
+}
+
+/**
+ * What a plugin command's action runs with: its context, whether it writes
+ * text or one JSON document, and its options with the global ones.
+ */
+export function actionOptions<Options extends AddCommandOptions>(
+  cmdOptions: Options,
+  cmd: Command
+) {
+  const globalOpts: GlobalOptions = cmd.optsWithGlobals();
+  const mode = outputModeOf(cmdOptions, process.env);
+  const resolved: Options & ResolvedAddOptions = {
+    ...cmdOptions,
+    json: mode === "json",
+    cwd: globalOpts.cwd,
+    config: globalOpts.config,
+    verbose: globalOpts.verbose,
+    quiet: globalOpts.quiet,
+  };
+  return { context: createContext(globalOpts), mode, resolved };
 }
 
 /** The action of `nextly plugins add` and `nextly add`, loaded when it runs. */
@@ -1528,17 +1672,10 @@ export async function addAction(
   cmdOptions: AddCommandOptions,
   cmd: Command
 ) {
-  const globalOpts: GlobalOptions = cmd.optsWithGlobals();
-  const context = createContext(globalOpts);
-  const mode = outputModeOf(cmdOptions, process.env);
-  const resolved: ResolvedAddOptions = {
-    ...cmdOptions,
-    json: mode === "json",
-    cwd: globalOpts.cwd,
-    config: globalOpts.config,
-    verbose: globalOpts.verbose,
-    quiet: globalOpts.quiet,
-  };
+  const { context, mode, resolved } = actionOptions(cmdOptions, cmd);
+  // Options a starting run passed on standard input, kept off the command line.
+  const fromParent = await optionsFromParent();
+  if (fromParent !== undefined) resolved.option = fromParent;
   if (mode === "text") {
     let outcome: AddOutcome | undefined;
     try {

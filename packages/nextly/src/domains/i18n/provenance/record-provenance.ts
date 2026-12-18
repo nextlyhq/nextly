@@ -26,6 +26,7 @@ import type {
 import { walkNodes, type BlockNode } from "@nextlyhq/blocks-engine";
 
 import type { RequestActor } from "../../../auth/request-actor";
+import { getNextlyLogger } from "../../../observability/logger";
 import {
   SOURCE_FINGERPRINT_MOVED,
   TRANSLATION_PROVENANCE_FIELD_PATH_LENGTH,
@@ -53,6 +54,8 @@ import {
   languageCounterInVersion,
   storedVersionOf,
 } from "../../versions/stale-version";
+import { appLocalization } from "../configured-locales";
+import { languagesGoingLiveFrom } from "../languages-going-live";
 import { documentTexts } from "../pipeline/document-texts";
 import {
   isTextPath,
@@ -1376,6 +1379,119 @@ export async function recordWrittenValues(
     );
   }
   await recordTranslationProvenance(db, { ...write, values });
+  // A live write may leave the document's other languages behind, or bring this one up to date:
+  // the translators hear of either once it has committed. A draft changes nothing live.
+  if (write.partState === "live") {
+    await settleAfterCommit({
+      document: documentOf(write),
+      locale: write.locale,
+      changedBy: write.savedBy,
+    });
+  }
+}
+
+/** Logs a failure to queue the translation items' settlement, which never reaches the change. */
+function logSettleFailure(stage: string, error: unknown): void {
+  getNextlyLogger().error({
+    kind: "translation-notice-failed",
+    stage,
+    message: error instanceof Error ? error.message : String(error),
+  });
+}
+
+/**
+ * Settles the document's translation items once the change has committed. Loaded when first
+ * asked: the access questions it asks reach the collection services, which import this module.
+ *
+ * Never fails the change it reports: loading the module, finding the adapter and queueing the
+ * work are all caught and logged here. Inside the change's transaction none of them sends a
+ * statement, which on PostgreSQL would leave the transaction aborted even once caught; the work
+ * itself waits for the commit, and runs at once only where no transaction is open.
+ */
+export async function settleAfterCommit(change: {
+  document: Pick<ProvenanceWrite, "scopeKind" | "scopeSlug" | "entryId">;
+  locale: string;
+  changedBy?: RequestActor;
+  /** A review that changed no value: it only marks read what it brought up to date. */
+  reviewOnly?: boolean;
+}): Promise<void> {
+  try {
+    const { settleTranslationNoticesAfterCommit } = await import(
+      "./out-of-date-notices"
+    );
+    await settleTranslationNoticesAfterCommit(change);
+  } catch (error) {
+    logSettleFailure("queue", error);
+  }
+}
+
+/**
+ * Settles each language a publish put live ({@link settleAfterCommit}), by the one rule of what
+ * goes live (`languagesGoingLiveFrom`): where each language keeps its own status, the languages
+ * whose status was not published (or every one, where the main row was not); where the document
+ * keeps one status for every language, every language when that status moves to published, and
+ * none when it was published already. A language that did not go live is not settled, so a
+ * status-only save that puts nothing new live tells nobody. Guarded as {@link settleAfterCommit}
+ * is: it never fails the publish.
+ */
+export async function settleLanguagesPutLive(args: {
+  document: Pick<ProvenanceWrite, "scopeKind" | "scopeSlug" | "entryId">;
+  changedBy?: RequestActor;
+  /** Whether the write publishes: false for a takedown, a held edit or a save naming no status. */
+  publishes: boolean;
+  /** Who keeps the status: each language its own, or the document one for all. */
+  ownsStatus: "language" | "document";
+  /** The main row's status before the write. */
+  priorMainStatus: unknown;
+  /** Each language's status before the write, where each language keeps its own. */
+  priorStatuses?: ReadonlyMap<string, string | null>;
+  /** The languages the write moves, where it moves fewer than all of them. */
+  only?: readonly string[];
+}): Promise<void> {
+  if (!args.publishes) return;
+  try {
+    const localization = appLocalization();
+    const configured = (localization?.locales ?? []).map(l => l.code);
+    const priorMain =
+      typeof args.priorMainStatus === "string" ? args.priorMainStatus : null;
+    const statuses =
+      args.ownsStatus === "language"
+        ? (args.priorStatuses ?? new Map<string, string | null>())
+        : new Map(configured.map(code => [code, priorMain]));
+    const live = languagesGoingLiveFrom({
+      statuses,
+      configured,
+      defaultLocale: localization?.defaultLocale,
+      mainPublished: priorMain === "published",
+    }).filter(locale => args.only === undefined || args.only.includes(locale));
+    for (const locale of live) {
+      await settleAfterCommit({
+        document: args.document,
+        locale,
+        changedBy: args.changedBy,
+      });
+    }
+  } catch (error) {
+    logSettleFailure("put-live", error);
+  }
+}
+
+/**
+ * Runs `work`, a change of several languages of one document, so that every language it settles
+ * ({@link settleAfterCommit}) is settled in one pass once it commits, rather than one pass per
+ * language. Whatever this fails at itself is logged, and `work` then runs as it would alone:
+ * `work` runs once, and its own outcome reaches the caller unchanged.
+ */
+export async function settleTranslationsTogether<T>(
+  work: () => Promise<T>
+): Promise<T> {
+  let together: (<R>(run: () => Promise<R>) => Promise<R>) | undefined;
+  try {
+    ({ settleTogether: together } = await import("./out-of-date-notices"));
+  } catch (error) {
+    logSettleFailure("together", error);
+  }
+  return together === undefined ? work() : together(work);
 }
 
 /**

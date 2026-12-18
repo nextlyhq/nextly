@@ -32,6 +32,7 @@ import { commitOnEnter } from "../commit-on-enter";
 import { useFieldDescription } from "../css-hint";
 
 import { InheritedValue } from "./inherited-value";
+import { ValueWithSource } from "./source-tag";
 
 type CommitOutcome = "applied" | "refused" | "unchanged";
 
@@ -203,7 +204,10 @@ export function AspectRatioField({
             ? { "data-inherited": "" }
             : {})}
         >
-          <SelectValue placeholder={inherited ?? "Not set"} />
+          {/* Where an inherited ratio comes from, after it in the box. */}
+          <ValueWithSource>
+            <SelectValue placeholder={inherited ?? "Not set"} />
+          </ValueWithSource>
         </SelectTrigger>
         <SelectContent>
           {PRESETS.map(preset => (

@@ -451,6 +451,38 @@ for (const dialect of getConfiguredTestDialects()) {
         expect(await owners()).toEqual(RECORDED);
       }, 240_000);
 
+      // The history is applied to a new database once the plugin has left the configuration: the
+      // plugin is then named only by what the migration recorded.
+      it("by a migration that creates them, applied once the plugin has left the configuration", async () => {
+        mkdirSync(join(dir, "migrations"));
+        const migrationsDir = { migrationsDir: "./migrations" };
+        loaded.config = {
+          ...withPlugin(),
+          db: { ...withPlugin().db, ...migrationsDir },
+        };
+        setNonInteractive(true);
+        try {
+          await runMigrateCreate("one", { cwd: dir } as never, context());
+          const departed = defineConfig({
+            collections: [NOTES],
+            singles: [APP_SINGLE],
+            fieldGroups: [APP_GROUP],
+          });
+          loaded.config = {
+            ...departed,
+            db: { ...departed.db, ...migrationsDir },
+          };
+          await runMigrate(
+            { cwd: dir, throwOnFailure: true } as never,
+            context()
+          );
+        } finally {
+          setNonInteractive(false);
+        }
+
+        expect(await owners()).toEqual(RECORDED);
+      }, 240_000);
+
       it("by the slug the host renamed each to, and not by the one it vacated", async () => {
         const renamed = {
           ...THE_PLUGIN,
@@ -510,15 +542,26 @@ for (const dialect of getConfiguredTestDialects()) {
       });
     }, 240_000);
 
-    it("names the migration that drops them, and never prune, on a site that keeps migration files", async () => {
+    // Taking a plugin out of the config never drops its data, so neither a migration nor `nextly
+    // prune` is named as the way to remove it: only the plugin's own uninstall, once it is back in
+    // the config, on a site with migration files and on one without alike.
+    it("names the plugin's uninstall, and never a migration or prune, with migration files or without", async () => {
       const site = (config: ReturnType<typeof defineConfig>) => ({
         ...config,
         db: { ...config.db, migrationsDir: "./migrations" },
       });
+      const named = (said: string) => {
+        expect(said).toContain("add the plugin back to your config");
+        expect(said).toContain(`nextly plugins uninstall ${PLUGIN}`);
+        expect(said).not.toContain("plugins remove");
+        expect(said).not.toContain("migrate:create");
+        expect(said).not.toContain("prune");
+        expect(said).toContain(`${SETTINGS.slug} (${PLUGIN})`);
+      };
       mkdirSync(join(dir, "migrations"));
       // An empty folder is no migration: the site applies its schema directly.
       await dbSync(site(withPlugin()));
-      expect(await dbSync(site(withoutPlugin()))).toContain("nextly prune");
+      named(await dbSync(site(withoutPlugin())));
 
       loaded.config = site(withPlugin());
       setNonInteractive(true);
@@ -527,10 +570,7 @@ for (const dialect of getConfiguredTestDialects()) {
       } finally {
         setNonInteractive(false);
       }
-      const said = await dbSync(site(withoutPlugin()));
-      expect(said).toContain("nextly migrate:create");
-      expect(said).not.toContain("nextly prune");
-      expect(said).toContain(`${SETTINGS.slug} (${PLUGIN})`);
+      named(await dbSync(site(withoutPlugin())));
     }, 240_000);
 
     it("leaves a departed plugin's Single out of every push, as it leaves one the app removed", async () => {

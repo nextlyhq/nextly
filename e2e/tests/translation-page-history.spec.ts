@@ -187,8 +187,9 @@ test("a shared field is restored in the document, in a new tab, from the Spanish
       .click(),
   ]);
   // The page stays where it was, its restore list still open.
+  // Named by the version's time, as it has no name.
   await expect(
-    page.getByRole("alertdialog", { name: "Restore from version 2?" })
+    page.getByRole("alertdialog", { name: /^Restore from .+\?$/ })
   ).toBeVisible();
   expect(new URL(page.url()).pathname).toBe(
     `/admin/translations/collections/authors/${id}`
@@ -199,7 +200,7 @@ test("a shared field is restored in the document, in a new tab, from the Spanish
     .poll(() => new URL(tab.url()).pathname, { timeout: 30_000 })
     .toBe(`/admin/collections/authors/${id}`);
   const dialog = tab.getByRole("alertdialog", {
-    name: "Restore from version 2?",
+    name: /^Restore from .+\?$/,
   });
   await expect(dialog).toBeVisible({ timeout: 30_000 });
   const address = new URL(tab.url()).searchParams;

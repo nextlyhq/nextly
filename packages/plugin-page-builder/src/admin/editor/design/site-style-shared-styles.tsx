@@ -42,6 +42,7 @@ export function SharedStylesStudio({
   suppliedClassIds,
   tokens,
   looks,
+  firstStep,
 }: {
   classes: ClassSurface;
   pageBlocks: PageClassBlocks;
@@ -51,6 +52,8 @@ export function SharedStylesStudio({
   tokens: SiteTokenSet | undefined;
   /** The look the inspector edits on its own, which a Block looks row chooses. */
   looks?: React.ComponentProps<typeof SharedStylesPanel>["looks"];
+  /** The empty list's first step: the block verbs, and Open Layers. */
+  firstStep?: React.ComponentProps<typeof SharedStylesPanel>["firstStep"];
 }): React.JSX.Element {
   const mayChange = useCan("update-site-style");
   // Named with what the editor has open, as the inspector's read is: the
@@ -89,6 +92,7 @@ export function SharedStylesStudio({
         onEditClasses={classes.edit}
         {...(folds === undefined ? {} : { folds })}
         {...(looks === undefined ? {} : { looks })}
+        {...(firstStep === undefined ? {} : { firstStep })}
         {...(initialOpenId === undefined ? {} : { initialOpenId })}
       />
     </SharedStylesHostSearch.Provider>

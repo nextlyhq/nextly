@@ -118,10 +118,12 @@ describe("the features ticked at install", () => {
       features: ["page-builder", "seo", "forms"],
     });
 
+    // Each add carries --yes: ticking the feature at install is the person's
+    // approval of its plan, and the run has no terminal to ask at.
     expect(adds()).toEqual([
-      "pnpm exec nextly plugins add @nextlyhq/plugin-page-builder",
-      "pnpm exec nextly plugins add @nextlyhq/plugin-seo",
-      "pnpm exec nextly plugins add @nextlyhq/plugin-form-builder",
+      "pnpm exec nextly plugins add @nextlyhq/plugin-page-builder --yes",
+      "pnpm exec nextly plugins add @nextlyhq/plugin-seo --yes",
+      "pnpm exec nextly plugins add @nextlyhq/plugin-form-builder --yes",
     ]);
     const where = execa.mock.calls
       .filter(([, args]) => args.includes("plugins"))
@@ -217,8 +219,8 @@ describe("the features ticked at install", () => {
 
     // SEO was added before Forms failed, and stays.
     expect(adds()).toEqual([
-      "pnpm exec nextly plugins add @nextlyhq/plugin-seo",
-      "pnpm exec nextly plugins add @nextlyhq/plugin-form-builder",
+      "pnpm exec nextly plugins add @nextlyhq/plugin-seo --yes",
+      "pnpm exec nextly plugins add @nextlyhq/plugin-form-builder --yes",
     ]);
     const message = String(said.cancel.mock.calls[0]?.[0]);
     expect(message).toContain(

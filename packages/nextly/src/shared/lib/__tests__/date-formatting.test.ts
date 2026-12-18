@@ -11,7 +11,11 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { dbTimestampToInstant, normalizeDbTimestamp } from "../date-formatting";
+import {
+  dbTimestampToInstant,
+  isTimestampFieldKey,
+  normalizeDbTimestamp,
+} from "../date-formatting";
 
 let previousTz: string | undefined;
 
@@ -54,5 +58,30 @@ describe("normalizeDbTimestamp", () => {
   it("returns null for none or an invalid Date", () => {
     expect(normalizeDbTimestamp(null)).toBeNull();
     expect(normalizeDbTimestamp(new Date("nonsense"))).toBeNull();
+  });
+});
+
+// The key the timezone pass judges a value by. The camelCase "At" arm is
+// what reads `uploadedAt` and `exportedAt` as timestamps again; the listed
+// words at a key's start or after a `_` keep their older coverage.
+describe("isTimestampFieldKey", () => {
+  it("reads a camelCase key ending in At as a timestamp key", () => {
+    expect(isTimestampFieldKey("uploadedAt")).toBe(true);
+    expect(isTimestampFieldKey("exportedAt")).toBe(true);
+    expect(isTimestampFieldKey("updatedAt")).toBe(true);
+  });
+
+  it("keeps keys whose name is not a camelCase At suffix out", () => {
+    expect(isTimestampFieldKey("data")).toBe(false);
+    expect(isTimestampFieldKey("UPLOADAT")).toBe(false);
+    expect(isTimestampFieldKey("cat")).toBe(false);
+    expect(isTimestampFieldKey("format")).toBe(false);
+    expect(isTimestampFieldKey(undefined)).toBe(false);
+  });
+
+  it("keeps the listed words at a key's start or after a `_`", () => {
+    expect(isTimestampFieldKey("createdAt")).toBe(true);
+    expect(isTimestampFieldKey("user_created_at")).toBe(true);
+    expect(isTimestampFieldKey("expires_at")).toBe(true);
   });
 });
