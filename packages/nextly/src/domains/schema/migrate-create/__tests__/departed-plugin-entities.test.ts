@@ -8,10 +8,15 @@
  * names none, by the database. The app's own removed entity, a configured plugin's, and one the
  * configuration declares are never carried, and the database is not read where the snapshot says.
  */
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import { describe, expect, it, vi } from "vitest";
 
 import type { PermissionRecord } from "../declared-permissions";
 import {
+  collectionsCarriedForPlugins,
   departedPluginEntities,
   withKeptPluginPermissions,
   withPluginProvenance,
@@ -134,7 +139,7 @@ describe("departedPluginEntities", () => {
       permissions: PERMISSIONS,
       declared: {
         ...NONE,
-        singles: [{ slug: "form-settings", tableName: "x", fields: [] }],
+        singles: [{ slug: "form-settings" }],
       },
       configured: new Set(["@acme/forms", "@acme/stays"]),
     });
@@ -251,5 +256,71 @@ describe("withPluginProvenance", () => {
       ["form-settings", "@acme/forms"],
       ["hero", "@acme/forms"],
     ]);
+  });
+});
+
+describe("collectionsCarriedForPlugins", () => {
+  /**
+   * A migrations folder whose one migration's snapshot holds `entities`, or with no migration
+   * where absent; `read` is given its `meta` folder.
+   */
+  async function inFolder<T>(
+    entities: EntitySettingsRecord | undefined,
+    read: (metaDir: string) => Promise<T>
+  ): Promise<T> {
+    const migrationsDir = mkdtempSync(join(tmpdir(), "nextly-carried-"));
+    const metaDir = join(migrationsDir, "meta");
+    mkdirSync(metaDir);
+    try {
+      if (entities !== undefined) {
+        // A snapshot counts once its migration file is beside the folder.
+        writeFileSync(join(migrationsDir, "20260101_000000_000_init.sql"), "");
+        writeFileSync(
+          join(metaDir, "20260101_000000_000_init.snapshot.json"),
+          JSON.stringify({
+            version: 1,
+            migrationHash: "0".repeat(64),
+            snapshot: { tables: [] },
+            entities,
+          })
+        );
+      }
+      return await read(metaDir);
+    } finally {
+      rmSync(migrationsDir, { recursive: true, force: true });
+    }
+  }
+
+  it("names each collection the newest snapshot carries for a plugin no longer listed, with its plugin", async () => {
+    const carried = await inFolder(RECORDED, metaDir =>
+      collectionsCarriedForPlugins({
+        metaDir,
+        declared: NONE,
+        configured: new Set(["@acme/stays"]),
+        fromDatabase: async () =>
+          new Map([["collection:submissions", "@acme/forms"]]),
+      })
+    );
+
+    // Singles and field groups are not collections; the app's own `notes` and the configured
+    // plugin's `stays` are not carried.
+    expect(carried).toEqual(
+      new Map([
+        ["forms", "@acme/forms"],
+        ["submissions", "@acme/forms"],
+      ])
+    );
+  });
+
+  it("carries none on a site with no snapshot", async () => {
+    const carried = await inFolder(undefined, metaDir =>
+      collectionsCarriedForPlugins({
+        metaDir,
+        declared: NONE,
+        configured: new Set(),
+      })
+    );
+
+    expect(carried).toBeUndefined();
   });
 });
