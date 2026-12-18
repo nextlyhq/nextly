@@ -53,6 +53,7 @@ import {
   describeChange,
   PNPM_WORKSPACE_FILE,
   trimmedWorkspaceFile,
+  workspaceFileOf,
 } from "./release-age-exemptions";
 import {
   chooseRelease,
@@ -241,7 +242,7 @@ interface Saved {
    * release it installs before its wait is over: put back with the other two,
    * so a failed run leaves no exemption for a release it did not install.
    */
-  workspaceFile: { file: string; bytes: Buffer } | undefined;
+  workspaceFile: { file: string; bytes: Buffer | undefined } | undefined;
   installed: Map<string, string | undefined>;
   /** The framework packages moved with this run, read back with the rest on a failure. */
   frameworks: FrameworkPlan;
@@ -249,14 +250,19 @@ interface Saved {
 
 function save(project: Project, frameworks: FrameworkPlan): Saved {
   const file = project.detected.lockfile;
-  const workspaceFile = join(project.detected.root, PNPM_WORKSPACE_FILE);
+  const workspaceFile = workspaceFileOf(project.dir, project.detected.root);
   return {
     manifest: project.manifestText,
     lockfile:
       file === undefined ? undefined : { file, bytes: readFileSync(file) },
     workspaceFile:
-      project.detected.manager === "pnpm" && existsSync(workspaceFile)
-        ? { file: workspaceFile, bytes: readFileSync(workspaceFile) }
+      project.detected.manager === "pnpm"
+        ? {
+            file: workspaceFile,
+            bytes: existsSync(workspaceFile)
+              ? readFileSync(workspaceFile)
+              : undefined,
+          }
         : undefined,
     installed: installedOf(project, frameworks),
     frameworks,
@@ -269,8 +275,12 @@ function save(project: Project, frameworks: FrameworkPlan): Saved {
  */
 function putFilesBack(project: Project, saved: Saved): void {
   replaceFile(join(project.dir, "package.json"), saved.manifest);
-  if (saved.workspaceFile !== undefined) {
-    replaceFile(saved.workspaceFile.file, saved.workspaceFile.bytes);
+  // One the failed install created goes, as a created lockfile does.
+  const workspace = saved.workspaceFile;
+  if (workspace?.bytes !== undefined) {
+    replaceFile(workspace.file, workspace.bytes);
+  } else if (workspace !== undefined) {
+    rmSync(workspace.file, { force: true });
   }
   if (saved.lockfile !== undefined) {
     replaceFile(saved.lockfile.file, saved.lockfile.bytes);
@@ -362,7 +372,10 @@ function trimReleaseAgeExemptions(
   const lockfile = lockfileOf("pnpm", root);
   if (lockfile === undefined) return;
   try {
-    const trimmed = trimmedWorkspaceFile(root, lockfile);
+    const trimmed = trimmedWorkspaceFile(
+      workspaceFileOf(project.dir, root),
+      lockfile
+    );
     if (trimmed === undefined) return;
     replaceFile(trimmed.file, trimmed.text);
     for (const change of trimmed.changes) log(describeChange(change));

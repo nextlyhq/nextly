@@ -21,6 +21,7 @@
  */
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -73,9 +74,13 @@ fs.writeFileSync(
       .map(key => "  " + key + ":\\n    resolution: {integrity: sha512-x}\\n")
       .join("")
 );
-const workspace = fs.readFileSync("pnpm-workspace.yaml", "utf8");
+const workspaceFile = process.env.WORKSPACE_FILE || "pnpm-workspace.yaml";
+if (process.env.CREATE_WORKSPACE === "1" && version === "${NEW}" && !fs.existsSync(workspaceFile)) {
+  fs.writeFileSync(workspaceFile, "minimumReleaseAgeExclude:\\n  - nextly@" + version + "\\n");
+}
+const workspace = fs.readFileSync(workspaceFile, "utf8");
 fs.writeFileSync(
-  "pnpm-workspace.yaml",
+  workspaceFile,
   workspace.replace(/(nextly(?:hq\\/blocks-engine)?@[0-9][^'"#\\n]*?)(['"]?)( +#.*)?$/gm, (line, entry, quote, comment) =>
     entry.includes(version) ? line : entry + " || " + version + quote + (comment ?? "")
   )
@@ -188,6 +193,47 @@ allowBuilds:
       expect(workspaceFile()).toContain(`  - 'nextly@${NEW}' # the CMS\n`);
     });
 
+    it("removes a workspace file the failed install created", async () => {
+      rmSync(join(folder, "app", "pnpm-workspace.yaml"));
+      vi.stubEnv("FAIL", "1");
+      vi.stubEnv("CREATE_WORKSPACE", "1");
+
+      await expect(upgrade()).rejects.toThrow();
+
+      expect(existsSync(join(folder, "app", "pnpm-workspace.yaml"))).toBe(
+        false
+      );
+    });
+
+    it("leaves a workspace root's file alone where the project keeps a lockfile of its own", async () => {
+      // The workspace's settings sit a folder above, and this project has its
+      // own lockfile: another project's lockfile may still install the old
+      // release, so its exemption stays as pnpm left it.
+      rmSync(join(folder, "app", "pnpm-workspace.yaml"));
+      writeFileSync(join(folder, "pnpm-workspace.yaml"), WORKSPACE);
+      vi.stubEnv("WORKSPACE_FILE", join(folder, "pnpm-workspace.yaml"));
+
+      await upgrade();
+
+      expect(lines).toContain(`Every Nextly package is at ${NEW}.`);
+      expect(
+        readFileSync(join(folder, "pnpm-workspace.yaml"), "utf8")
+      ).toContain(`  - 'nextly@${OLD} || ${NEW}' # the CMS\n`);
+    });
+
+    it("puts a workspace root's file back when the install fails", async () => {
+      rmSync(join(folder, "app", "pnpm-workspace.yaml"));
+      writeFileSync(join(folder, "pnpm-workspace.yaml"), WORKSPACE);
+      vi.stubEnv("WORKSPACE_FILE", join(folder, "pnpm-workspace.yaml"));
+      vi.stubEnv("FAIL", "1");
+
+      await expect(upgrade()).rejects.toThrow();
+
+      expect(readFileSync(join(folder, "pnpm-workspace.yaml"), "utf8")).toBe(
+        WORKSPACE
+      );
+    });
+
     it("puts the file back with the project when the install fails", async () => {
       vi.stubEnv("FAIL", "1");
 
@@ -222,6 +268,16 @@ describe("withoutGoneNextlyExemptions", () => {
     expect(changes).toEqual([{ from: `nextly@${OLD}`, to: undefined }]);
   });
 
+  it("keeps the exemption of a Nextly package the lockfile does not install", () => {
+    // Written ahead of adding a plugin: not the upgrade's to remove.
+    const yaml = `minimumReleaseAgeExclude:\n  - '@nextlyhq/plugin-seo@${NEW}'\n`;
+
+    expect(withoutGoneNextlyExemptions(yaml, lock)).toEqual({
+      text: yaml,
+      changes: [],
+    });
+  });
+
   it("keeps a file's Windows line endings", () => {
     const { text } = withoutGoneNextlyExemptions(
       `minimumReleaseAgeExclude:\r\n  - nextly@${OLD} || ${NEW}\r\nother: 1\r\n`,
@@ -245,10 +301,11 @@ describe("withoutGoneNextlyExemptions", () => {
   it("does not take a package whose name ends in a Nextly name for it", () => {
     const yaml = `minimumReleaseAgeExclude:\n  - nextly@${OLD}\n`;
 
-    // The lockfile installs `not-nextly` at the old version, not `nextly`.
+    // The lockfile installs `not-nextly` at the old version, and `nextly` only
+    // at the new one.
     const { text } = withoutGoneNextlyExemptions(
       yaml,
-      `packages:\n  not-nextly@${OLD}:\n`
+      `packages:\n  not-nextly@${OLD}:\n  nextly@${NEW}:\n`
     );
 
     expect(text).toBe(`minimumReleaseAgeExclude:\n`);

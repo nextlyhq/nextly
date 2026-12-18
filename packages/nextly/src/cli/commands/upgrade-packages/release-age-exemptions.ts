@@ -21,7 +21,7 @@
  */
 
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import validVersion from "semver/functions/valid.js";
 
@@ -44,17 +44,25 @@ const ITEM = /^(\s*-\s+)(.*?)(\s+#.*)?$/;
 const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /**
- * Whether the lockfile installs `name` at `version`. pnpm's lockfile names
+ * Whether the lockfile installs `name` at a version matching `versionPattern`
+ * (a regular expression's source). pnpm's lockfile names
  * each package as `name@version`, quoted where it starts with `@`, and adds
  * its peers in brackets: so the key starts a line's text or follows a quote,
  * and ends at a quote, a colon or a bracket.
  */
-function lockfileInstalls(lockfile: string, name: string, version: string) {
+function lockfileInstalls(
+  lockfile: string,
+  name: string,
+  versionPattern: string
+) {
   return new RegExp(
-    `(?:^|[\\s'"])${escaped(name)}@${escaped(version)}(?=['":(\\s]|$)`,
+    `(?:^|[\\s'"])${escaped(name)}@${versionPattern}(?=['":(\\s]|$)`,
     "m"
   ).test(lockfile);
 }
+
+/** Any version, as `lockfileInstalls` takes a pattern: a digit, then no key's end. */
+const VERSION_PATTERN = `\\d[^'":(\\s]*`;
 
 /** An item's value without its quotes, and the quote it was written with. */
 function unquoted(value: string): { text: string; quote: string } {
@@ -127,8 +135,12 @@ function rewrittenItem(
   const { text, quote } = unquoted(item[2]);
   const entry = nextlyVersionsOf(text);
   if (entry === undefined) return undefined;
+  // A package the lockfile does not install at all keeps its exemption: one
+  // written ahead of adding a plugin, say, is not the upgrade's to remove.
+  if (!lockfileInstalls(lockfile, entry.name, VERSION_PATTERN))
+    return undefined;
   const installed = entry.versions.filter(version =>
-    lockfileInstalls(lockfile, entry.name, version)
+    lockfileInstalls(lockfile, entry.name, escaped(version))
   );
   if (installed.length === entry.versions.length) return undefined;
   if (installed.length === 0) {
@@ -142,15 +154,30 @@ function rewrittenItem(
 }
 
 /**
- * The workspace file at `root` with its Nextly exemptions brought in line
- * with `lockfileFile`, or undefined where either is missing or nothing
- * changes.
+ * The workspace file pnpm reads for a project: the nearest one in its folder
+ * or a folder above, as pnpm finds its workspace root; where there is none,
+ * the one pnpm would create, beside the lockfile at `root`.
+ */
+export function workspaceFileOf(projectDir: string, root: string): string {
+  for (let dir = projectDir; ; dir = dirname(dir)) {
+    const file = join(dir, PNPM_WORKSPACE_FILE);
+    if (existsSync(file)) return file;
+    if (dirname(dir) === dir) return join(root, PNPM_WORKSPACE_FILE);
+  }
+}
+
+/**
+ * `file` with its Nextly exemptions brought in line with `lockfileFile`, or
+ * undefined where either is missing or nothing changes. Only where the two
+ * share a folder: a workspace whose projects keep lockfiles of their own
+ * (`sharedWorkspaceLockfile: false`) has versions this lockfile cannot see,
+ * and an exemption one of them still needs must not go.
  */
 export function trimmedWorkspaceFile(
-  root: string,
+  file: string,
   lockfileFile: string
 ): { file: string; text: string; changes: ExemptionChange[] } | undefined {
-  const file = join(root, PNPM_WORKSPACE_FILE);
+  if (dirname(file) !== dirname(lockfileFile)) return undefined;
   if (!existsSync(file) || !existsSync(lockfileFile)) return undefined;
   const result = withoutGoneNextlyExemptions(
     readFileSync(file, "utf8"),
