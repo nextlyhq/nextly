@@ -2047,57 +2047,47 @@ export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
   },
   {
     operation: "drop table dc_layouts",
-    dialects: ["sqlite"],
     reason: SET_STORAGE_DROPPED,
   },
   {
     operation: "drop table dc_layouts_locales",
-    dialects: ["sqlite"],
     reason: SET_STORAGE_DROPPED,
   },
   {
     operation: "drop column dc_pages.layout",
-    dialects: ["sqlite"],
     reason: SET_STORAGE_DROPPED,
   },
   {
     operation: "drop column dc_pages.no_header_footer",
-    dialects: ["sqlite"],
     reason: SET_STORAGE_DROPPED,
   },
   {
     operation: "drop index dc_pages.idx_dc_pages_layout",
-    dialects: ["sqlite"],
     reason: SET_STORAGE_DROPPED,
   },
   {
     operation:
       "drop column single_page_builder_settings.default_layout",
-    dialects: ["sqlite"],
     reason: SET_STORAGE_DROPPED,
   },
   {
     operation:
       "drop column single_page_builder_settings.default_layout_changed_by",
-    dialects: ["sqlite"],
     reason: SET_STORAGE_DROPPED,
   },
   {
     operation:
       "drop column single_page_builder_settings.seeded_layout",
-    dialects: ["sqlite"],
     reason: SET_STORAGE_DROPPED,
   },
   {
     operation:
       "drop index single_page_builder_settings.idx_single_page_builder_settings_default_layout",
-    dialects: ["sqlite"],
     reason: SET_STORAGE_DROPPED,
   },
   {
     operation:
       "drop index single_page_builder_settings.idx_single_page_builder_settings_seeded_layout",
-    dialects: ["sqlite"],
     reason: SET_STORAGE_DROPPED,
   },
 ];
