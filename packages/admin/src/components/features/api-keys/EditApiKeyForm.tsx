@@ -48,6 +48,16 @@ const editApiKeySchema: z.ZodMiniObject<{
 
 export type EditApiKeyFormValues = z.infer<typeof editApiKeySchema>;
 
+/**
+ * What a save asks to change: the name and description as entered, and the
+ * agent mark only when this admin moved its switch from the value the form
+ * loaded with. A mark another admin changed while this form was open is then
+ * left as they set it, rather than undone by a rename.
+ */
+export type EditApiKeySubmission = Omit<EditApiKeyFormValues, "forAgent"> & {
+  forAgent?: boolean;
+};
+
 // ============================================================
 // Helpers
 // ============================================================
@@ -112,7 +122,7 @@ function ReadOnlyRow({
 export interface EditApiKeyFormProps {
   apiKey: ApiKeyMeta;
   isPending: boolean;
-  onSubmit: (values: EditApiKeyFormValues) => void;
+  onSubmit: (values: EditApiKeySubmission) => void;
 }
 
 export function EditApiKeyForm({
@@ -149,7 +159,13 @@ export function EditApiKeyForm({
     <Form {...form}>
       <form
         onSubmit={e => {
-          void form.handleSubmit(onSubmit)(e);
+          void form.handleSubmit(({ forAgent, ...rest }) =>
+            onSubmit(
+              form.getFieldState("forAgent").isDirty
+                ? { ...rest, forAgent }
+                : rest
+            )
+          )(e);
         }}
         className="space-y-6"
       >
