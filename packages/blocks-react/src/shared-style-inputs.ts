@@ -95,7 +95,7 @@ export type SharedStyleInputs = Pick<
   // reason: a sheet stored before this field existed was compiled without the
   // baseline at all, and is refused rather than served.
   | "elementBases"
-  // The heading and caption rows, written apart from the element baseline on
+  // The heading rows, written apart from the element baseline on
   // the elements that wear no text style. A row moving changes every heading
   // on the page, so it has to move the stamp as the baseline does.
   | "elementRows"
@@ -225,7 +225,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * writes it at `0-1-0`, so a block's own class rule loses to it on order:
  * refused, not served.
  *
- * `v18`: a heading or caption wearing a text style no longer takes its
+ * `v18`: a heading wearing a text style no longer takes its
  * level's Site text row: the rows are written apart from the baseline, on
  * the elements that wear no text style. A sheet stored before lays the row
  * under the text style, so a silent part of it (a case, a font) leaks

@@ -29,4 +29,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-A heading with a text style no longer picks up its level's Site text case or font: the text style's look replaces the row (such as Heading 3 following a text style in capitals) instead of being laid over it. A part the text style leaves unset now comes from the text around it, as it does wherever else the text style is used. The heading's own defaults, bold and no outer margin, still apply. Published pages are restyled the next time they are read.
+A heading with a text style no longer picks up its level's Site text size, case or font: the text style's look replaces the row (such as Heading 3 following a text style in capitals) instead of being laid over it. A part the text style leaves unset, its size included, now comes from the text around it, as it does wherever else the text style is used. The heading's own defaults, bold and no outer margin, still apply. Published pages are restyled the next time they are read.

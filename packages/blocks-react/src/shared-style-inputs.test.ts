@@ -1122,7 +1122,7 @@ describe("the label the stamp is taken over", () => {
   });
 
   it("refuses every sheet stored before a text style replaced its element's row", () => {
-    // `v18` writes the heading and caption rows apart from the baseline, on
+    // `v18` writes the heading rows apart from the baseline, on
     // the elements wearing no text style. A `v17` sheet lays the row under a
     // heading's text style, so a case or font the text style leaves unset
     // comes from the row: recompiled, not served. Rebuilt from the label the

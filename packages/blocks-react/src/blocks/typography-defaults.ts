@@ -12,8 +12,8 @@
  * text map (`siteText` on the compile context, from the site's token set)
  * says what each heading level, Body, Links and Captions look like, and the
  * engine's `siteTextElementTiers` turns it into the tier: each element's own
- * defaults (no outer margin, bold headings), Body and Links, and apart from
- * them the heading and caption rows, which a text style a block wears
+ * defaults (no outer margin, bold headings), Body, Links and Captions, and
+ * apart from them the heading rows, which a text style a heading wears
  * replaces. A context
  * carrying no map gets the engine's built-in rows: each heading at the
  * built-in type size of its level, and nothing for the rest, so a host's own
@@ -49,7 +49,7 @@ export function withTypographyDefaults(
   if (context.elementBases !== undefined) return context;
   // The site's classes too: a row following a text style writes that text
   // style's look, read from the same library the class tier is written from.
-  // The heading and caption rows go apart from the defaults, so the compiler
+  // The heading rows go apart from the defaults, so the compiler
   // writes them only on an element that wears no text style: a heading
   // wearing one takes its look whole, never laid over its level's row.
   const tiers = siteTextElementTiers(context.siteText, context.namedClasses);
