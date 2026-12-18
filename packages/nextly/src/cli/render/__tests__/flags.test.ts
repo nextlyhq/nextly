@@ -8,7 +8,8 @@
  * command, so a command whose operation never reads it accepts it and ignores it (`--reveal` on a
  * command with no secret is the case that matters); a flag keyed on the old name's words rather
  * than the operation's; a flag spelled or described differently on two commands; `--limit`
- * accepting what is not a whole number from 1; and `--sudo`, `--accept` or `--force` on a built
+ * accepting what is not a whole number from 1; `--yes` on a command with nothing to answer on a
+ * live site; and `--sudo`, `--accept` or `--force` on a built
  * command. No core operation declares content today, so `--locale` is shown on a fixture.
  */
 import { Command, CommanderError, type Option } from "commander";
@@ -80,7 +81,17 @@ const SITE_PURGE = op(["widgets", "erase"], {
   level: "critical",
   doors: ["site"],
 });
-const EVERY = [LIST, GET, PLAIN, PRUNE, IMPORT, TOKEN, ENTRIES, PURGE];
+const EVERY = [
+  LIST,
+  GET,
+  PLAIN,
+  PRUNE,
+  IMPORT,
+  TOKEN,
+  ENTRIES,
+  PURGE,
+  SITE_PURGE,
+];
 
 /** A program that throws rather than exits, its output kept from the test's. */
 function bareProgram(): Command {
@@ -248,6 +259,46 @@ describe("--production-database", () => {
   });
 });
 
+describe("--yes", () => {
+  /** A change through a live site's door: a person's run of it is asked about at their terminal. */
+  const SITE_CHANGE = op(["widgets", "tidy"], {
+    level: "change",
+    doors: ["local", "site"],
+  });
+  /** A read through a live site's door: nothing is asked, so nothing is answered. */
+  const SITE_READ = op(["widgets", "peek"], { level: "read", doors: ["site"] });
+
+  it("is on a command whose run may write on a live site, and on no other", () => {
+    const { program } = built([
+      SITE_CHANGE,
+      SITE_PURGE,
+      SITE_READ,
+      PURGE,
+      LIST,
+    ]);
+    const has = (words: string[]) =>
+      flagsOf(at(program, words)).includes("--yes");
+    expect(has(["widgets", "tidy"])).toBe(true);
+    expect(has(["widgets", "erase"])).toBe(true);
+    // A read on a site, a write only on this machine, and a plain list ask nothing on a site.
+    expect(has(["widgets", "peek"])).toBe(false);
+    expect(has(["widgets", "purge"])).toBe(false);
+    expect(has(["widgets", "list"])).toBe(false);
+  });
+
+  it("is refused as unknown on a command that can't write, not taken and ignored", async () => {
+    const { program, given } = built([SITE_CHANGE, SITE_READ]);
+    await expect(
+      program.parseAsync(["widgets", "peek", "--yes"], { from: "user" })
+    ).rejects.toMatchObject({ code: "commander.unknownOption" });
+    expect(given).toEqual([]);
+
+    // The control: the same flag reaches the run of a command that can write on a site.
+    await program.parseAsync(["widgets", "tidy", "--yes"], { from: "user" });
+    expect(given).toEqual([{ wait: true, yes: true }]);
+  });
+});
+
 describe("a flag the operation does not declare", () => {
   it("is refused as unknown, not taken and ignored", async () => {
     const { program, given } = built([TOKEN, PLAIN]);
@@ -319,6 +370,7 @@ describe("the vocabulary over every built command", () => {
       "--reveal": [FLAG_HELP.reveal],
       "--locale": [FLAG_HELP.locale],
       "--production-database": [FLAG_HELP.productionDatabase],
+      "--yes": [FLAG_HELP.yes],
       "--site": [SITE_HELP],
     });
   });
