@@ -46,6 +46,7 @@ import {
   workspaceManifests,
 } from "./adapter-vercel-trace-app.mjs";
 import { isCliEntry } from "./cli-entry.mjs";
+import { markTestProject } from "./usage-data-test-project.mjs";
 
 /** The package under test. */
 const NEXTLY = "nextly";
@@ -252,6 +253,9 @@ async function verify(appDir) {
   if (!existsSync(join(appDir, ".next", "BUILD_ID"))) {
     throw new Error(`no build in ${appDir}: run \`next build\` there first.`);
   }
+  // The installed app runs a packed `nextly`: its usage data, and every
+  // child's, goes to the test project, never production.
+  markTestProject();
   const port = await freePort();
   const next = join(appDir, "node_modules", "next", "dist", "bin", "next");
   const server = spawn(
