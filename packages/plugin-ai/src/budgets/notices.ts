@@ -248,6 +248,11 @@ async function fixUnlessReached(
  * otherwise is one a run has overtaken. Recording is idempotent (one alert
  * per budget, mark and month), so what is found standing is recorded again
  * harmlessly.
+ *
+ * The budgets are taken in the order of their scopes' keys, past `after`'s
+ * when one is given, and `late` is read before each: out of time, it
+ * answers where it stopped, the key of the last budget it finished, for the
+ * next pass to carry on past.
  */
 async function bringAlertsInLine(
   ledger: LedgerSite,
@@ -255,14 +260,26 @@ async function bringAlertsInLine(
   month: string,
   applied: readonly AppliedBudget[],
   changed: ReadonlySet<string>,
-  late: () => boolean
-): Promise<"done" | "more"> {
+  late: () => boolean,
+  after: string | null
+): Promise<InLine> {
   const notices = ledger.notices;
-  if (notices === undefined || applied.length === 0) return "done";
+  if (notices === undefined) return { done: true };
+  const ordered = applied
+    .map(budget => ({ key: scopeKey(budget.scope), budget }))
+    .filter(each => after === null || each.key > after)
+    .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  if (ordered.length === 0) return { done: true };
   const kind = budgetNoticeKind(runtime);
-  for (const status of await budgetStatuses(ledger.db, month, applied)) {
+  const statuses = await budgetStatuses(
+    ledger.db,
+    month,
+    ordered.map(each => each.budget)
+  );
+  let finished = after;
+  for (const status of statuses) {
     // Read between budgets, so a pass out of time stops with the rest left.
-    if (late()) return "more";
+    if (late()) return { done: false, after: finished };
     for (const mark of BUDGET_MARKS) {
       const reached =
         status.marksReached.includes(mark) ||
@@ -282,9 +299,29 @@ async function bringAlertsInLine(
         });
       }
     }
+    finished = scopeKey(status.budget.scope);
   }
-  return "done";
+  return { done: true };
 }
+
+/**
+ * How far {@link bringAlertsInLine} got: every budget, or those up to the
+ * one whose scope's key is `after` (none of them when it is null).
+ */
+type InLine =
+  | { readonly done: true }
+  | { readonly done: false; readonly after: string | null };
+
+/**
+ * Where an alerts catch-up out of time carries on: in `month`, past the
+ * budget whose scope's key is `after`, or from the first when it is null.
+ * The nightly job hands it to the pass it queues, in the job's input: a
+ * type rather than an interface, so it is the JSON a job's input is.
+ */
+export type AlertsCursor = {
+  readonly month: string;
+  readonly after: string | null;
+};
 
 /**
  * After a run's row is written: an alert for each mark this run took a
@@ -348,11 +385,12 @@ async function monthInLine(
   month: string,
   budgets: Budgets,
   before: Budgets | null,
-  late: () => boolean = () => false
-): Promise<{ personIds: readonly string[]; left: "done" | "more" }> {
+  late: () => boolean = () => false,
+  after: string | null = null
+): Promise<{ personIds: readonly string[]; progress: InLine }> {
   const personIds = await personIdsOf(ledger.db, month);
   const applied = budgetsInMonth(budgets, personIds);
-  const left = await bringAlertsInLine(
+  const progress = await bringAlertsInLine(
     ledger,
     runtime,
     month,
@@ -360,9 +398,10 @@ async function monthInLine(
     before === null
       ? new Set()
       : changedScopes(budgetsInMonth(before, personIds), applied),
-    late
+    late,
+    after
   );
-  return { personIds, left };
+  return { personIds, progress };
 }
 
 /**
@@ -448,26 +487,36 @@ export async function alertBudgetsSaved(
  * recorded again unchanged, which leaves it as it is. Never throws: it is
  * the job's side work, and a failure is logged and tried again the next
  * night.
+ *
+ * Out of time, it answers where it stopped, and the pass handed that
+ * (`from`) carries on past the budgets already done rather than from the
+ * first, so a month with more budgets than one pass reaches is caught up
+ * across passes. A cursor of another month is the catch-up of a month
+ * over, and this one starts from the first. A budget or person added
+ * behind where a sweep has got to waits for the next night's.
  */
 export async function catchUpAlerts(
   ledger: LedgerSite,
   runtime: AIRuntime,
   month: string,
-  late: () => boolean
-): Promise<"done" | "more"> {
-  // Out of time before it starts: the next pass catches up.
-  if (late()) return "more";
+  late: () => boolean,
+  from: AlertsCursor | null = null
+): Promise<AlertsCursor | "done"> {
+  const after = from !== null && from.month === month ? from.after : null;
+  // Out of time before it starts: the next pass catches up from here.
+  if (late()) return { month, after };
   try {
     // No budget changed: marks reached get their alert, and none is fixed.
-    const { left } = await monthInLine(
+    const { progress } = await monthInLine(
       ledger,
       runtime,
       month,
       await readBudgets(ledger.db),
       null,
-      late
+      late,
+      after
     );
-    return left;
+    return progress.done ? "done" : { month, after: progress.after };
   } catch (error) {
     ledger.logger.warn("The AI budget alerts could not be caught up", {
       kind: "ai-budget-alerts-not-caught-up",

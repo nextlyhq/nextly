@@ -590,10 +590,18 @@ describe.each(getConfiguredTestDialects())(
           record.mockRestore();
           expect(await openAlerts()).toEqual([]);
 
-          // A pass whose time is up: no catch-up, and more left to do.
-          expect(
-            await nightlyPass(t.ledger(), t.runtime(), new Date(), new Date(0))
-          ).toBe("more");
+          // A pass whose time is up: no catch-up, and more left to do, from
+          // the first budget.
+          const left = await nightlyPass(
+            t.ledger(),
+            t.runtime(),
+            new Date(),
+            new Date(0)
+          );
+          expect(left).toEqual({
+            left: "more",
+            alerts: { month: month(), after: null },
+          });
           expect(await openAlerts()).toEqual([]);
 
           // The next pass, queued for it, catches up.
@@ -602,12 +610,72 @@ describe.each(getConfiguredTestDialects())(
               t.ledger(),
               t.runtime(),
               new Date(),
-              new Date(Date.now() + 60_000)
+              new Date(Date.now() + 60_000),
+              left.left === "more" ? left.alerts : null
             )
-          ).toBe("done");
+          ).toEqual({ left: "done" });
           expect(await openAlerts()).toEqual([
             "The site's monthly AI budget is 80% used",
           ]);
+        } finally {
+          await setBudgets(NONE);
+        }
+      },
+      SLOW
+    );
+
+    it(
+      "carries the alerts catch-up on across passes when each pass has time for one budget, until every budget is caught up",
+      async () => {
+        const tasks = ["describe", "remembered", "unusable"];
+        try {
+          // Four budgets, each past its 80% mark once the spend below is in,
+          // with no alert recorded for any: the spend is written as the
+          // ledger writes it, with no run to record one.
+          await setBudgets({
+            ...NONE,
+            site: 30,
+            tasks: tasks.map(name => ({ owner: OWNER, name, limitUsd: 10 })),
+          });
+          for (const taskName of tasks) {
+            await t.seed({ taskName, costMicroUsd: 9_000_000 });
+          }
+          expect(await openAlerts()).toEqual([]);
+
+          // Each pass's time runs out after its first budget: the roll-up's
+          // read of the time, the catch-up's before it starts, and its read
+          // before the first budget come before the deadline, the next after.
+          let from: Parameters<typeof nightlyPass>[4] = null;
+          let passes = 0;
+          // At most ten passes, so a catch-up that never gets on stops here.
+          while (passes < 10) {
+            passes += 1;
+            let reads = 0;
+            const clock = () => {
+              reads += 1;
+              return reads <= 3 ? 0 : 2_000;
+            };
+            const pass = await nightlyPass(
+              t.ledger(),
+              t.runtime(),
+              new Date(),
+              new Date(1_000),
+              from,
+              clock
+            );
+            if (pass.left === "done") break;
+            from = pass.alerts;
+          }
+
+          expect(await openAlerts()).toEqual([
+            ...tasks.map(
+              name =>
+                `The monthly AI budget of the task ${OWNER}/${name} is 80% used`
+            ),
+            "The site's monthly AI budget is 80% used",
+          ]);
+          // One budget a pass: the fourth pass caught up the last and was done.
+          expect(passes).toBe(4);
         } finally {
           await setBudgets(NONE);
         }
