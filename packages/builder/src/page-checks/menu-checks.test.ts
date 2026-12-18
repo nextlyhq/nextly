@@ -133,7 +133,10 @@ describe("a menu's links", () => {
             {
               id: "opener",
               label: "Services",
-              children: [{ id: "child", label: "Repairs" }],
+              children: [
+                { id: "child", label: "Repairs" },
+                { id: "drawn", label: "Parts", href: "/parts" },
+              ],
             },
             { id: "typed", label: "Shop", href: "/shop" },
           ]),
@@ -148,6 +151,33 @@ describe("a menu's links", () => {
         fix: { tab: "content", id: "links", item },
       }))
     );
+  });
+
+  it("lists a top link with no address whose every sub-link is left out too, as the page leaves both out", () => {
+    expect(
+      found(
+        [
+          menu("m", [
+            {
+              id: "empty-opener",
+              label: "Services",
+              children: [{ id: "child", label: "Repairs" }],
+            },
+            {
+              id: "draft-opener",
+              label: "Parts",
+              children: [page("parts")],
+            },
+          ]),
+        ],
+        { linkedPages: SITE }
+      ).map(each => [each.what, each.fix?.item])
+    ).toEqual([
+      ["Menu link has no address", "empty-opener"],
+      ["Menu link has no address", "child"],
+      ["Menu link has no address", "draft-opener"],
+      ["Menu link goes to a page that isn’t published", "l-parts"],
+    ]);
   });
 
   it("lists a picked page with no title of its own and a link with no label, whatever the list calls the page", () => {

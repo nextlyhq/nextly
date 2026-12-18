@@ -383,14 +383,16 @@ export function refKey(collection: string, id: string): string {
 /**
  * Whether a link has nowhere to go, so the page leaves it out of the menu
  * whatever its label: no picked page and no address the Menu block follows
- * (none, or one it refuses, such as `javascript:`). A top link with sub-links
- * is drawn as their dropdown's opener without one, so it is never said to.
- * `top` is whether the link is a top link. The one answer the Links row and
- * the page check both give.
+ * (none, or one it refuses, such as `javascript:`). A top link whose
+ * dropdown is drawn opens it by its label without one, so it is never said
+ * to; one whose every sub-link is left out is left out with them.
+ * `opensDropdown` is whether the link is a top link with at least one
+ * sub-link drawn, which the caller judges by its own read of each sub-link.
+ * The one answer the Links row and the page check both give.
  */
-export function goesNowhere(link: MenuLink, top: boolean): boolean {
-  // A top link with sub-links opens them by its label, address or not.
-  if (top && link.children.length > 0) return false;
+export function goesNowhere(link: MenuLink, opensDropdown: boolean): boolean {
+  // A top link with a sub-link drawn opens it by its label, address or not.
+  if (opensDropdown) return false;
   // A picked page goes to its address; one that is gone is said apart.
   if (link.entryId !== undefined) return false;
   return !isLinkableUrl(link.href);

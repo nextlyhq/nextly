@@ -373,6 +373,11 @@ describe("the rows", () => {
             label: "Services",
             children: [{ id: "shop", label: "Shop", href: "/shop" }],
           },
+          {
+            id: "empty-opener",
+            label: "Parts",
+            children: [{ id: "nowhere-child", label: "Engines" }],
+          },
         ]}
       />
     );
@@ -380,10 +385,16 @@ describe("the rows", () => {
     expect(
       within(nowhere).getByText(/No link · left out of the menu on the site/)
     ).toBeTruthy();
-    // A top link with sub-links opens them by its label: it is drawn.
+    // A top link with a sub-link drawn opens it by its label: it is drawn.
     expect(
       row("Services").querySelector(":scope > .nx-menu-links__standing")
     ).toBeNull();
+    // One whose every sub-link is left out is left out with them.
+    expect(
+      within(row("Parts")).getAllByText(
+        /No link · left out of the menu on the site/
+      )
+    ).toHaveLength(2);
     fireEvent.click(
       within(nowhere).getByRole("button", { name: "Add a link" })
     );

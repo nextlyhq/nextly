@@ -113,7 +113,14 @@ function linkFinding(
   }
   // Nowhere to go is said first: a label written for it would not bring it
   // back. One answer with the Links row's.
-  if (goesNowhere(link, top)) {
+  // A top link opens its dropdown where one of its sub-links is drawn: one
+  // this check says nothing of (an unread page counts as drawn).
+  const opensDropdown =
+    top &&
+    link.children.some(
+      child => linkFinding(menu, child, page, false) === undefined
+    );
+  if (goesNowhere(link, opensDropdown)) {
     return {
       ...at,
       part: `link:${link.id}:unlinked`,

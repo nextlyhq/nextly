@@ -149,7 +149,12 @@ function standingOf(
   const page = pickedOf(link, pages);
   if (page === null) return "missing";
   if (page !== undefined && !page.published) return "unpublished";
-  if (goesNowhere(link, top)) return "unlinked";
+  // A top link opens its dropdown where a sub-link of it is drawn: one the
+  // row says nothing of.
+  const opensDropdown =
+    top &&
+    link.children.some(child => standingOf(child, pages, false) === undefined);
+  if (goesNowhere(link, opensDropdown)) return "unlinked";
   return drawsNoWords(link, page) ? "unlabelled" : undefined;
 }
 

@@ -29,4 +29,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-A Menu link with nowhere to go (no page picked and no address, or one the Menu refuses such as `javascript:`) is left out of the menu on the page and the canvas, whatever its label. Its row in Content › Links now says so ("No link · left out of the menu on the site") with "Add a link", which opens the row, and Page checks lists it ("Menu link has no address"). A top link with sub-links still opens them without an address, so it is not listed.
+A Menu link with nowhere to go (no page picked and no address, or one the Menu refuses such as `javascript:`) is left out of the menu on the page and the canvas, whatever its label. Its row in Content › Links now says so ("No link · left out of the menu on the site") with "Add a link", which opens the row, and Page checks lists it ("Menu link has no address"). A top link opens its dropdown without an address, so it is not listed while one of its sub-links is drawn; once every sub-link is left out, it is listed with them.
