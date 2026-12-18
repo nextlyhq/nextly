@@ -520,6 +520,26 @@
   color: var(--nx-builder-component);
 }
 
+/*
+ * A visibility property's default: a box and its words, under the field's
+ * name in the Shown row and under the block it comes from in the list of
+ * properties, drawn as a variant's Shown value is.
+ */
+.nx-shown-default {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin-top: 0.25rem;
+}
+
+.nx-shown-default__row {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: var(--text-xs);
+}
+
 /* A field's name and its refusal, stacked. */
 .nx-field-name {
   display: flex;
