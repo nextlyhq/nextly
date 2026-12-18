@@ -86,7 +86,9 @@ Without it nothing is listed, and the refusal (`PLUGIN_RESOLUTION_ERROR`,
 - **Icons:** every icon your plugin names for the admin's sidebar and menus (its own
   `appearance.icon`, its menu items' and their children's, its person's-menu item's) is
   one the admin draws. The admin carries a curated set of Lucide icons, and a name
-  outside it is drawn as a generic fallback without a warning:
+  outside it is drawn as a generic fallback without a warning. The check reads the
+  admin's own icon set, so install `@nextlyhq/admin` (the same version as your other
+  Nextly packages) as a dev dependency, even for a plugin with no admin screens:
 
   ```ts
   import { iconsTheAdminCannotDraw } from "@nextlyhq/plugin-sdk/testing/admin";
