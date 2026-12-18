@@ -782,7 +782,10 @@ describe.each(DIALECTS)("nextly plugins update (%s)", dialect => {
         expect(
           await at.query(`SELECT label FROM ${items} WHERE id = 'kept-1'`)
         ).toEqual([{ label: "kept" }]);
-        expect(at.runs()).toEqual([`add ${NOTES}@1.0.0`, `add ${NOTES}@2.0.0`]);
+        expect(at.runs()).toEqual([
+          `add ${NOTES}@1.0.0`,
+          `add --save-exact ${NOTES}@2.0.0`,
+        ]);
       } finally {
         await at.drop();
       }
@@ -810,7 +813,7 @@ describe.each(DIALECTS)("nextly plugins update (%s)", dialect => {
         expect(await at.tables()).toEqual(tablesBefore);
         expect(at.runs()).toEqual([
           `add ${BROKEN}@1.0.0`,
-          `add ${BROKEN}@2.0.0`,
+          `add --save-exact ${BROKEN}@2.0.0`,
           "install --no-frozen-lockfile",
         ]);
       } finally {
