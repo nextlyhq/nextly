@@ -157,6 +157,13 @@ describe("structuredData.nodes", () => {
       { "@type": "Organization", "@id": page.ids.owner, name: "Someone else" },
       productOf(page),
       { "@type": "Thing", "@id": `${page.url}#product`, name: "Twice" },
+      // Describing the organisation inside another node is describing it
+      // too; naming it by a bare reference, as the product does, is not.
+      {
+        "@type": "Service",
+        "@id": `${page.url}#service`,
+        provider: { "@id": page.ids.owner, name: "Someone else" },
+      },
     ]).resolve(input);
 
     const nodes = answer.structuredData ?? [];
@@ -167,7 +174,8 @@ describe("structuredData.nodes", () => {
       each => each["@id"] === "https://example.com/shop/mower#product"
     );
     expect(products.map(each => each.name)).toEqual(["Mower"]);
-    expect(logger.warn).toHaveBeenCalledTimes(2);
+    expect(nodes.map(each => each["@type"])).not.toContain("Service");
+    expect(logger.warn).toHaveBeenCalledTimes(3);
   });
 
   it("leaves out a node JSON cannot state, and drops keys holding undefined", async () => {
@@ -180,6 +188,9 @@ describe("structuredData.nodes", () => {
     // A list of two holes, which JSON would write as two nulls.
     const holes: unknown[] = [];
     holes.length = 2;
+    // Nested past what the answer's later checks can walk.
+    let deep: unknown = "bottom";
+    for (let level = 0; level < 40; level += 1) deep = [deep];
     const answer = await resolverWith(() => [
       { "@type": "Event", startDate: new Date("2026-12-18") },
       { "@type": "Offer", price: Number.NaN },
@@ -193,6 +204,7 @@ describe("structuredData.nodes", () => {
         },
       },
       { "@type": "Thing", sameAs: holes },
+      { "@type": "Thing", sameAs: deep },
       { "@type": "Thing", name: "Kept", description: undefined },
     ]).resolve(input);
 
@@ -200,7 +212,11 @@ describe("structuredData.nodes", () => {
       each => each["@type"] === "Thing" || each["@type"] === "Offer"
     );
     expect(added).toEqual([{ "@type": "Thing", name: "Kept" }]);
-    expect(logger.warn).toHaveBeenCalledTimes(7);
+    expect(logger.warn).toHaveBeenCalledTimes(8);
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining("nests deeper than 32 levels"),
+      expect.anything()
+    );
   });
 
   it("serves the plugin's graph alone when the function throws", async () => {
@@ -213,6 +229,37 @@ describe("structuredData.nodes", () => {
 
     expect(answer.structuredData).toEqual(without.structuredData);
     expect(logger.error).toHaveBeenCalledOnce();
+
+    const rejected = await resolverWith(() =>
+      Promise.reject(new Error("catalogue down"))
+    ).resolve(input);
+    expect(rejected.structuredData).toEqual(without.structuredData);
+  });
+
+  it("adds nothing where the function answers something other than a list", async () => {
+    logger.warn.mockClear();
+    const without = await resolverWith(() => []).resolve(input);
+
+    const answer = await resolverWith(
+      () => ({ "@type": "Thing" }) as unknown as []
+    ).resolve(input);
+
+    expect(answer.structuredData).toEqual(without.structuredData);
+    expect(logger.warn).toHaveBeenCalledOnce();
+  });
+
+  it("passes on a signal that stops or defers the render", async () => {
+    // As Next.js marks a redirect, a not-found or dynamic data in a
+    // prerender: thrown through the render, never kept as an answer.
+    const signal = Object.assign(new Error("redirect"), {
+      digest: "NEXT_REDIRECT;replace;/elsewhere;307;",
+    });
+
+    await expect(
+      resolverWith(() => {
+        throw signal;
+      }).resolve(input)
+    ).rejects.toBe(signal);
   });
 
   it("cannot change the plugin's own nodes", async () => {

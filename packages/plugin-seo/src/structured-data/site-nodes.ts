@@ -2,17 +2,17 @@
  * Nodes a site adds to each page's graph from its own code, such as a
  * product and its offer read from a catalogue Nextly does not hold.
  *
- * The site gives one function (`structuredData.nodes`). It is asked once for
+ * The site gives one function (`structuredData.nodes`). It is asked for
  * each page the plugin writes a graph for, with the page and the `@id`s of
  * the plugin's own nodes, and answers the nodes to add, which name the
  * plugin's by `@id`: one graph, one script element, as WordPress SEO
  * plugins do with their schema graph filters.
  *
  * What it answers is checked before it reaches the page: a node that is not
- * plain JSON (a date object, a class, a number that is not finite, a cycle)
- * is left out, and so is a node whose `@id` the plugin's own graph or an
- * earlier added node already uses, since the plugin's nodes are the ones
- * every page agrees on. Each one left out is logged. A function that throws
+ * plain JSON (a date object, a class, a number that is not finite, a cycle,
+ * nesting past 32 levels) is left out, and so is a node that describes an
+ * `@id` the plugin's own graph or an earlier added node already describes,
+ * since the plugin's nodes are the ones every page agrees on. Each one left out is logged. A function that throws
  * is logged too, and the page is served with the plugin's graph alone. The
  * nodes are written into the page by the same code as the plugin's, which
  * escapes every character that could end the script element.
@@ -20,6 +20,7 @@
  * @module structured-data/site-nodes
  */
 import {
+  failRenderWhenUnavailable,
   NextlyError,
   type PageMetadataSource,
   type PluginContext,
@@ -101,11 +102,12 @@ export interface SeoStructuredDataOptions extends StructuredDataOptions {
    * }
    * ```
    *
-   * Asked once for each page the plugin writes a graph for, and kept with
-   * the page's head, so it is asked again when the page's head is. A node
-   * that is not plain JSON, or whose `@id` the graph already uses, is left
-   * out and logged; a function that throws is logged, and the page keeps
-   * the plugin's graph.
+   * Asked each time the plugin works out a page's answer, for every page it
+   * writes a graph for. The answer, these nodes included, is kept until the
+   * page or the SEO settings change, or the route's revalidation time
+   * passes. A node that is not plain JSON, or that describes an `@id` the
+   * graph already describes, is left out and logged; a function that throws
+   * is logged, and that answer keeps the plugin's graph alone.
    */
   nodes?: SiteStructuredDataNodes;
 }
@@ -133,11 +135,29 @@ const isPlainObject = (value: unknown): value is Record<string, unknown> => {
   return prototype === Object.prototype || prototype === null;
 };
 
-/** Why `value` is not plain JSON, at the path given; nothing where it is. */
+/**
+ * How deep a site's node may nest lists and objects. Far past any real
+ * description, and far below what would exhaust the stack of the code that
+ * checks and writes the page's answer after this, which would otherwise
+ * fail the page's whole head rather than the one node.
+ */
+const MAX_DEPTH = 32;
+
+/** Why a node is not plain JSON, and where in it. */
 class NotJson extends Error {
-  constructor(readonly at: string) {
-    super(`not plain JSON at ${at}`);
+  constructor(
+    readonly at: string,
+    readonly reason = "holds a value JSON cannot state"
+  ) {
+    super(`${reason} (${at})`);
   }
+}
+
+/** Where a value sits in the node being read, and what holds it. */
+interface Place {
+  at: string;
+  depth: number;
+  holding: Set<object>;
 }
 
 /**
@@ -145,10 +165,19 @@ class NotJson extends Error {
  * `JSON.stringify` leaves them out, and anything else that JSON cannot hold
  * the same way back refused.
  */
-function plainJson(value: unknown, at: string, holding: Set<object>): Json {
+function plainJson(value: unknown, place: Place): Json {
   return typeof value === "object" && value !== null
-    ? plainContainer(value, at, holding)
-    : plainScalar(value, at);
+    ? plainContainer(value, place)
+    : plainScalar(value, place.at);
+}
+
+/** The place of a value held at `key` (a list's index, or an object's key). */
+function inside(place: Place, key: string | number): Place {
+  return {
+    ...place,
+    at: typeof key === "number" ? `${place.at}[${key}]` : `${place.at}.${key}`,
+    depth: place.depth + 1,
+  };
 }
 
 /** A string, a finite number, a boolean or null; anything else refused. */
@@ -160,7 +189,11 @@ function plainScalar(value: unknown, at: string): Json {
 }
 
 /** A list or a plain object, each value in it plain JSON. */
-function plainContainer(value: object, at: string, holding: Set<object>): Json {
+function plainContainer(value: object, place: Place): Json {
+  const { at, holding } = place;
+  if (place.depth > MAX_DEPTH) {
+    throw new NotJson(at, `nests deeper than ${MAX_DEPTH} levels`);
+  }
   // A node that holds itself has no JSON form.
   if (holding.has(value)) throw new NotJson(at);
   holding.add(value);
@@ -169,7 +202,7 @@ function plainContainer(value: object, at: string, holding: Set<object>): Json {
       // Every index, a hole included, which JSON would write as null.
       return Array.from(value as unknown[], (each, index) => {
         if (each === undefined) throw new NotJson(`${at}[${index}]`);
-        return plainJson(each, `${at}[${index}]`, holding);
+        return plainJson(each, inside(place, index));
       });
     }
     if (!isPlainObject(value)) throw new NotJson(at);
@@ -177,11 +210,28 @@ function plainContainer(value: object, at: string, holding: Set<object>): Json {
     return Object.fromEntries(
       Object.entries(value)
         .filter(([, inner]) => inner !== undefined)
-        .map(([key, inner]) => [key, plainJson(inner, `${at}.${key}`, holding)])
+        .map(([key, inner]) => [key, plainJson(inner, inside(place, key))])
     );
   } finally {
     holding.delete(value);
   }
+}
+
+/**
+ * Every `@id` `value` describes rather than only names: one on an object
+ * that says more than its `@id`, at any depth. A bare `{ "@id": ... }` is a
+ * reference, which any node may make.
+ */
+function describedIds(value: Json, into: Set<string> = new Set()): Set<string> {
+  if (Array.isArray(value)) {
+    for (const each of value) describedIds(each, into);
+    return into;
+  }
+  if (typeof value !== "object" || value === null) return into;
+  const id = value["@id"];
+  if (typeof id === "string" && Object.keys(value).length > 1) into.add(id);
+  for (const inner of Object.values(value)) describedIds(inner, into);
+  return into;
 }
 
 /** The `@id` of the node `value` names by reference, where it names one. */
@@ -220,9 +270,40 @@ function pageLinksOf(
   };
 }
 
+/** A site's node as it may join the graph, or why it may not. */
+type Checked =
+  | { node: StructuredDataNode; ids: Set<string> }
+  | { refused: string; error?: unknown };
+
 /**
- * The site's nodes that may join `graph`: each plain JSON with an `@id` no
- * node before it uses, in the order given. Each one left out is logged.
+ * The site's node `each` as plain JSON, refused where it is not an object,
+ * JSON cannot state it, or it describes a node the graph already holds.
+ */
+function checkedNode(each: unknown, at: string, taken: Set<string>): Checked {
+  if (!isPlainObject(each)) return { refused: `${at} is not an object` };
+  let plain: Json;
+  try {
+    plain = plainJson(each, { at, depth: 0, holding: new Set() });
+  } catch (error) {
+    // A getter that throws is the node's own fault too: the page is served
+    // with the rest either way.
+    return error instanceof NotJson
+      ? { refused: `${at} ${error.reason} (${error.at})` }
+      : { refused: `${at} could not be read`, error };
+  }
+  const ids = describedIds(plain);
+  const clash = [...ids].find(id => taken.has(id));
+  return clash === undefined
+    ? { node: plain as StructuredDataNode, ids }
+    : {
+        refused: `${at} describes "${clash}", which the page's graph already has`,
+      };
+}
+
+/**
+ * The site's nodes that may join `graph`: each plain JSON that describes no
+ * `@id` a node before it describes, in the order given. Each one left out
+ * is logged.
  */
 function siteNodesFor(
   ctx: Pick<PluginContext, "logger">,
@@ -238,45 +319,38 @@ function siteNodesFor(
     );
     return [];
   }
-  const taken = new Set(
-    graph.map(each => each["@id"]).filter(id => typeof id === "string")
-  );
+  // The plugin's own nodes win: an `@id` any of them describes, nested ones
+  // such as an article's author included, is taken.
+  const taken = describedIds([...graph]);
   const added: StructuredDataNode[] = [];
   given.forEach((each: unknown, index) => {
-    const node = `structuredData.nodes[${index}]`;
-    if (!isPlainObject(each)) {
-      ctx.logger.warn(`${node} is not an object, so it was left out`, {
+    const checked = checkedNode(each, `structuredData.nodes[${index}]`, taken);
+    if ("refused" in checked) {
+      ctx.logger.warn(`${checked.refused}, so it was left out`, {
         path,
+        ...(checked.error === undefined ? {} : { error: checked.error }),
       });
       return;
     }
-    let plain: Json;
-    try {
-      plain = plainJson(each, node, new Set());
-    } catch (error) {
-      // A getter that throws is the node's own fault too: the page is
-      // served with the rest either way.
-      ctx.logger.warn(
-        error instanceof NotJson
-          ? `${node} holds a value JSON cannot state (${error.at}), so it was left out`
-          : `${node} could not be read, so it was left out`,
-        { path, ...(error instanceof NotJson ? {} : { error }) }
-      );
-      return;
-    }
-    const written = plain as StructuredDataNode;
-    const id = written["@id"];
-    if (typeof id === "string" && taken.has(id)) {
-      ctx.logger.warn(
-        `${node} uses the @id "${id}", which the page's graph already has, so it was left out`,
-        { path }
-      );
-      return;
-    }
-    if (typeof id === "string") taken.add(id);
-    added.push(written);
+    for (const id of checked.ids) taken.add(id);
+    added.push(checked.node);
   });
   return added;
+}
+
+/**
+ * Whether `error` is a signal Next.js or React throws through a render to
+ * stop or defer it, such as a redirect, a not-found or dynamic data during
+ * a prerender: each carries a string `digest`, or is React's postpone. It
+ * is passed on, never taken as the site's function failing.
+ */
+function isRenderSignal(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false;
+  const signal = error as { digest?: unknown; $$typeof?: unknown };
+  return (
+    typeof signal.digest === "string" ||
+    signal.$$typeof === Symbol.for("react.postpone")
+  );
 }
 
 /**
@@ -301,6 +375,11 @@ export async function withSiteNodes(
       graph: structuredClone(graph),
     });
   } catch (error) {
+    // A render stopped or deferred on purpose, or Nextly unavailable while
+    // a page is rendered for production, fails this render as it would
+    // anywhere else in it: neither is kept as the page's answer.
+    if (isRenderSignal(error)) throw error;
+    failRenderWhenUnavailable(error);
     ctx.logger.error(
       "structuredData.nodes failed, so the page's graph was served without the site's own nodes",
       { path: page.path, error }

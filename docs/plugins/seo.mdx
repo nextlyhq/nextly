@@ -2198,7 +2198,7 @@ search engines and AI tools that read the page's structured data.
 Some of what a page describes comes from outside Nextly, such as a product and its price read from a
 catalogue the site keeps elsewhere. `structuredData.nodes` adds the site's own nodes to the page's
 graph, so the page still has one JSON-LD script, and its nodes name the plugin's by `@id`. It is
-asked once for each page the plugin writes a graph for, with:
+asked for each page the plugin writes a graph for, with:
 
 - `path`, `url` and `locale`: where the route served the page, its absolute address (where it has a
   canonical) and its language;
@@ -2247,23 +2247,30 @@ seoPlugin({
 
 The plugin's own nodes are the ones every page agrees on, so they always win:
 
-- a node whose `@id` the page's graph already has, or an earlier node of yours has, is left out;
+- a node that describes an `@id` the page's graph already describes, or an earlier node of yours
+  does, is left out, at any depth: `{ "@id": ids.owner, "name": "..." }` inside your node describes
+  the organisation, while a bare `{ "@id": ids.owner }` only names it, which any node may do;
 - a node JSON cannot state the same way back (a `Date` object, an instance of a class, a number that
-  is not finite, a list holding `undefined`, a node that holds itself) is left out. A key holding
-  `undefined` is dropped, as `JSON.stringify` drops it, so optional values can be written inline;
-- a function that throws, or answers something other than a list, adds nothing.
+  is not finite, a list holding `undefined`, a node that holds itself, or one nested more than 32
+  levels deep) is left out. A key holding `undefined` is dropped, as `JSON.stringify` drops it, so
+  optional values can be written inline;
+- a function that throws, or answers something other than a list, adds nothing. A redirect, a
+  not-found or dynamic data thrown through it by Next.js is passed on, as anywhere else in a render.
 
 Each of these is logged, and the page is served with the rest. The nodes are written into the page
 by the same code as the plugin's, which escapes every character that could end the script element
 (`<`, `>`, `&` and the two line separators), so a value read from outside, a product name holding
 `</script>` included, stays text.
 
-The answer is kept with the page's head, so the function is asked again when the page's head is:
-when the page or the SEO settings change, or as the route's own revalidation says. Read a catalogue
-through your own cache, or give the route a revalidation time, so a price change reaches the page.
-The nodes are added to the served graph only: the SEO tab and the problem list judge the plugin's
-own description of the page, and a page whose site has no address (`baseUrl`) has no graph to add
-to.
+The function runs each time the plugin works out a page's answer. A route that gives
+[structured data hints](#what-a-route-tells-structured-data) has its head and its structured data
+worked out apart, so it is asked for both. The answer, your nodes included, is kept until the page
+or the SEO settings change, or the route's revalidation time passes, so give a page whose nodes
+come from outside Nextly a revalidation time to bring a price change to it. An answer worked out
+while the function threw is kept the same way, without your nodes: where that matters, answer from
+your own last good copy rather than throwing. The nodes are added to the served graph only: the SEO
+tab and the problem list judge the plugin's own description of the page, and a page whose site has
+no address (`baseUrl`) has no graph to add to.
 
 ## Redirects
 
