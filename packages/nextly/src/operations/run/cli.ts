@@ -44,18 +44,24 @@ import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { detectIsCi } from "@nextlyhq/telemetry/ci";
 import type { Command } from "commander";
 
+import { followsHeldRun, heldLines } from "../../cli/approval-wait";
+import { followHeldRun } from "../../cli/approval-wait/follow-on-site";
 import { withoutControls } from "../../cli/commands/login-site";
 import { withBootedPlugins } from "../../cli/commands/plugin-hook-boot";
 import { createContext, type GlobalOptions } from "../../cli/context";
 import { databaseText } from "../../cli/database-target";
 import {
   liveLine,
+  personTokenFor,
   reachSite,
   realSiteDoorDeps,
   runOnSite,
   savedEnvironmentNotice,
   siteRefusalExitCode,
+  type ReachedSite,
+  type SiteDoorDeps,
   type SiteReport,
+  type SiteRunAnswer,
 } from "../../cli/door-client/site-run";
 import { runTargetOf } from "../../cli/door-client/target";
 import { DRY_RUN_DONE } from "../../cli/dry-run";
@@ -87,17 +93,20 @@ import { targetLine } from "../../cli/render/environment-mark";
 import { commandInput } from "../../cli/render/input-flags";
 import type {
   DocumentActor,
+  DocumentApproval,
   DocumentJob,
   DocumentPlan,
   DocumentTarget,
   RunOutcome,
 } from "../../cli/render/json-document";
 import { documentTargetOf } from "../../cli/render/json-document";
+import { outputModeOf } from "../../cli/render/output-mode";
 import {
   runOperationCommand,
   type TextRun,
   type TextStyle,
 } from "../../cli/render/run-operation";
+import { agentIn } from "../../cli/render/terminal";
 import {
   detachedLines,
   DETACHED_EXIT_CODE,
@@ -725,6 +734,74 @@ async function projectOutcome(
 }
 
 /**
+ * Whether a run held on `site` is followed here (`followsHeldRun`), from this process's terminal,
+ * output mode, CI and agent, and the agent the site names the run's credential for.
+ */
+async function followsHere(
+  command: Command,
+  site: ReachedSite
+): Promise<boolean> {
+  const opts = command.opts<{ json?: boolean; wait?: boolean }>();
+  return followsHeldRun({
+    stdinIsTerminal: process.stdin.isTTY === true,
+    stdoutIsTerminal: process.stdout.isTTY === true,
+    outputMode: outputModeOf(opts, process.env),
+    wait: opts.wait !== false,
+    ci: detectIsCi(process.env),
+    siteAgent: site.caller.agent,
+    localAgent: await agentIn(process.env),
+  });
+}
+
+/**
+ * How a run on a saved site ends with its approval request: as the door answered, or, for a run
+ * held for a person's approval in their own terminal (`followsHere`), as the request ended once it was
+ * followed here (`cli/approval-wait`).
+ */
+async function heldEnding(
+  command: Command,
+  site: ReachedSite,
+  answer: SiteRunAnswer,
+  deps: SiteDoorDeps
+): Promise<{
+  exitCode: number;
+  errors: unknown[];
+  approval?: DocumentApproval;
+}> {
+  if (answer.approval === undefined || !(await followsHere(command, site))) {
+    return {
+      exitCode: answer.exitCode,
+      errors: [],
+      ...(answer.approval === undefined
+        ? {}
+        : { approval: { ...answer.approval } }),
+    };
+  }
+  const followed = await followHeldRun(
+    site,
+    answer.approval,
+    answer.plan === undefined ? [] : planLines(answer.plan),
+    {
+      fetch: deps.fetch,
+      // The person's own sign-in for each read, renewed when due, since a request can wait
+      // longer than an access token lasts.
+      token: () => personTokenFor(site.saved, deps),
+      // On standard error, so `--json` stays one document, and whatever `--quiet` says: the
+      // person waiting needs the page. In no color and with no control character, as everything
+      // a site sends is written.
+      write: line => {
+        process.stderr.write(`${withoutControls(line)}\n`);
+      },
+    }
+  );
+  return {
+    exitCode: followed.exitCode,
+    errors: [...followed.errors],
+    approval: { ...answer.approval, state: followed.state },
+  };
+}
+
+/**
  * Runs `operation` for the parsed `command` on the saved site `name`, through its command door
  * (`cli/door-client/site-run`), the project in `projectFolder` naming it. Nothing of this machine's
  * database is named, read or opened, whatever `DATABASE_URL` says. Before the operation is sent,
@@ -792,10 +869,11 @@ async function savedSiteOutcome(
       deps.fetch
     );
     if (answer.plan !== undefined) keepPlan(answer.plan);
+    const ending = await heldEnding(command, site, answer, deps);
     return {
-      exitCode: answer.exitCode,
+      exitCode: ending.exitCode,
       result: answer.status === "done" ? (answer.result ?? null) : null,
-      errors: [],
+      errors: ending.errors,
       target,
       actor,
       environment: report.environment,
@@ -803,9 +881,7 @@ async function savedSiteOutcome(
       ...(answer.plan === undefined
         ? {}
         : { plan: documentPlanOf(answer.plan) }),
-      ...(answer.approval === undefined
-        ? {}
-        : { approval: { ...answer.approval } }),
+      ...(ending.approval === undefined ? {} : { approval: ending.approval }),
       // A long operation's run started on the site: its ID, to follow it there.
       ...(answer.job === undefined ? {} : { job: documentJobOf(answer.job) }),
       // A list's page, as the same command on this machine hands it on.
@@ -930,8 +1006,10 @@ function outcomeText(
     }
     const plan = planOf();
     if (outcome.approval !== undefined) {
+      // Followed until it was decided: what it ended as was written as it happened.
+      if (outcome.approval.state !== "waiting") return [];
       return [
-        `Waiting for approval: ${outcome.approval.link} (request ${outcome.approval.id}, until ${outcome.approval.expiresAt}).`,
+        ...heldLines(outcome.approval),
         ...(plan === undefined ? [] : planLines(plan)),
       ];
     }

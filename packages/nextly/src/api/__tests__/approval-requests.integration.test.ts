@@ -498,6 +498,8 @@ for (const dialect of getConfiguredTestDialects()) {
         link: `${SITE}/admin/approvals/${approval.id}`,
         expiresAt: new Date(clock + HOUR).toISOString(),
         state: "waiting",
+        // What it asks in one line, for the command line to print beside the link.
+        summary: "Star 1 post",
       });
 
       const stored = await requests.get(approval.id);
