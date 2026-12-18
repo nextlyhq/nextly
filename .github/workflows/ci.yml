@@ -2986,6 +2986,10 @@ jobs:
       # Nextly that read the clock there fails the build.
       - name: Build the app that installs nextly
         if: steps.decide.outputs.inert != 'true'
+        # Its prerender runs a packed nextly: usage data goes to the test
+        # project, as from every launcher under scripts/.
+        env:
+          NEXTLY_TELEMETRY_PROJECT: test
         run: |
           cd "$RUNNER_TEMP/installed-app"
           ./node_modules/.bin/next build
