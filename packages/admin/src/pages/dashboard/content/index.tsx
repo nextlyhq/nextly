@@ -16,6 +16,7 @@ import { Button, PageHeader } from "@nextlyhq/ui";
 import { useEffect, type JSX } from "react";
 
 import { List, Plus } from "@admin/components/icons";
+import { PageContainer } from "@admin/components/layout/page-container";
 import { SectionErrorFallback } from "@admin/components/shared/error-fallbacks";
 import { Link } from "@admin/components/ui/link";
 import { ROUTES } from "@admin/constants/routes";
@@ -79,31 +80,38 @@ function NothingToOpen(): JSX.Element {
   // The page's title, from the shared page header like every admin page's:
   // what is missing, why, and the one way forward where the reader has it.
   return (
-    <PageHeader
-      media={
-        <div className="flex h-14 w-14 items-center justify-center rounded-full bg-muted">
-          <List aria-hidden="true" className="h-6 w-6 text-muted-foreground" />
-        </div>
-      }
-      title="No content you can open"
-      description={
-        canBuild === true
-          ? "There are no collections or Singles yet. Create a collection to start writing content."
-          : canBuild === "unread"
-            ? "There are no collections or Singles you can open."
-            : "There are no collections or Singles you can open. Ask an administrator for access."
-      }
-      actions={
-        canBuild === true ? (
-          <Button asChild>
-            <Link href={ROUTES.BUILDER_COLLECTIONS_NEW}>
-              <Plus aria-hidden="true" className="mr-2 h-4 w-4" />
-              Create a collection
-            </Link>
-          </Button>
-        ) : undefined
-      }
-    />
+    // In the admin's page frame, so the title, message and action sit inside
+    // the page's own padding as every list page's do.
+    <PageContainer type="list">
+      <PageHeader
+        media={
+          <div className="flex h-14 w-14 items-center justify-center rounded-full bg-muted">
+            <List
+              aria-hidden="true"
+              className="h-6 w-6 text-muted-foreground"
+            />
+          </div>
+        }
+        title="No content you can open"
+        description={
+          canBuild === true
+            ? "There are no collections or Singles yet. Create a collection to start writing content."
+            : canBuild === "unread"
+              ? "There are no collections or Singles you can open."
+              : "There are no collections or Singles you can open. Ask an administrator for access."
+        }
+        actions={
+          canBuild === true ? (
+            <Button asChild>
+              <Link href={ROUTES.BUILDER_COLLECTIONS_NEW}>
+                <Plus aria-hidden="true" className="mr-2 h-4 w-4" />
+                Create a collection
+              </Link>
+            </Button>
+          ) : undefined
+        }
+      />
+    </PageContainer>
   );
 }
 
