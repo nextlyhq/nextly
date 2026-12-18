@@ -1,8 +1,8 @@
 /**
  * The names a walk of the foreign keys reaching a table goes by (`reachedFrom` in
- * `file-deletions.ts`): where it starts, how two relations it meets are told apart, and the name a
- * reached table is listed under. On PostgreSQL every one is the relation's `regclass` text, the
- * root's included, so a key back into the root is known as the root's.
+ * `file-deletions/fact-reading.ts`): where it starts, how two relations it meets are told apart,
+ * and the name a reached table is listed under. On PostgreSQL every one is the relation's
+ * `regclass` text, the root's included, so a key back into the root is known as the root's.
  *
  * @module domains/schema/migrate/key-walk-names
  */
