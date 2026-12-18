@@ -29,7 +29,11 @@ import { pageBindingRun } from "../prepare-document";
 import { createBlockResolver } from "../resolver";
 
 import { coreBlocks } from "./index";
-import { headingReadingOf, stretchedLinkName } from "./stretched-link";
+import {
+  headingReadingOf,
+  STRETCHED_LINK_CSS,
+  stretchedLinkName,
+} from "./stretched-link";
 
 const blocks = createBlockResolver(coreBlocks as AnyBlockDefinition[]);
 
@@ -491,5 +495,23 @@ describe("the stretched area", () => {
     );
     expect(html).toMatch(/\[data-nx-linked\]\{isolation:isolate\}/);
     expect(html).toMatch(/\[data-nx-stretched-link\]:focus-visible\{outline:/);
+  });
+
+  it("lets a press through the blocks inside, and gives it back to controls and popovers after", () => {
+    // Every rule here weighs nothing, so the later one wins: a button that is
+    // the container's own block is both, and has to keep its press. Pressed
+    // for real in `e2e/tests/stretched-link-layers.spec.ts`.
+    const through = STRETCHED_LINK_CSS.indexOf(
+      ":where([data-nx-linked]>:not([data-nx-stretched-link])){pointer-events:none}"
+    );
+    const controls = STRETCHED_LINK_CSS.indexOf(
+      "z-index:1;pointer-events:auto"
+    );
+    const popovers = STRETCHED_LINK_CSS.indexOf(
+      ":where([data-nx-linked] :is([popover],dialog)){pointer-events:auto}"
+    );
+    expect(through).toBeGreaterThan(-1);
+    expect(controls).toBeGreaterThan(through);
+    expect(popovers).toBeGreaterThan(through);
   });
 });

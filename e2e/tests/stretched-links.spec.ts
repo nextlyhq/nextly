@@ -203,13 +203,23 @@ const UNLINKED_TWIN = node("twin", "core/card", { as: "article" }, [
 ]);
 
 /**
- * A linked card holding a Box with an effect (an opacity), which makes a
- * stacking context of its own, and a Button inside that Box.
+ * A linked card whose blocks are drawn over its link: a heading raised by its
+ * Position and overlap order, and a Box with an effect (an opacity), which
+ * makes a stacking context of its own, with words and a Button inside it.
  */
 const EFFECT = node("effect", "core/card", { link: "/effect-card" }, [
-  node("effect-title", "core/heading", { text: "With an effect", level: "h2" }),
+  {
+    ...node("effect-title", "core/heading", {
+      text: "With an effect",
+      level: "h2",
+    }),
+    styles: {
+      base: { base: { position: { type: "relative", zIndex: 5 } } },
+    },
+  },
   {
     ...node("dimmed", "core/box", {}, [
+      node("effect-words", "core/text", { text: "Words in the effect." }),
       node("effect-button", "core/button", {
         label: "Inside an effect",
         href: "/effect-button",
@@ -286,10 +296,16 @@ test.describe("a linked card on a published page", () => {
     expect(await offset("Pricing plans")).toEqual(await offset("Twin plans"));
   });
 
-  test("keeps a Button inside a block with an effect pressable", async ({
+  test("opens the card's link from blocks drawn over it, and keeps a Button inside one pressable", async ({
     page,
   }) => {
     await page.goto(`/${slug}`);
+    await pressLeadsTo(
+      page,
+      page.getByText("Words in the effect."),
+      "/effect-card"
+    );
+    await page.goBack();
     await Promise.all([
       page.waitForURL(url => url.pathname === "/effect-button"),
       page.getByRole("link", { name: "Inside an effect" }).click(),

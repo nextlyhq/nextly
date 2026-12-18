@@ -72,12 +72,17 @@ const CONTROLS = [
  *   own, so nothing in it is drawn over the page around it. Its position is
  *   at no weight (`:where()`), so a Position an author sets still wins.
  * - The link itself is laid over the whole container, out of the flow, so
- *   a flex row or a grid lays the container's blocks out as it did. It is
- *   drawn over the words and pictures inside (a click there follows it) and
- *   under every control, which is lifted above it at no weight. A block in
- *   between with an effect that makes a stacking context of its own (an
- *   opacity, a transform) is drawn over it too: its own controls still
- *   work, and only its area stops following the link.
+ *   a flex row or a grid lays the container's blocks out as it did.
+ * - A press goes through the container's blocks to the link, whatever is
+ *   drawn over it: a block with a Position, an overlap order, an opacity or
+ *   a transform is, and no order given to the link could pass them all and
+ *   still leave a button inside one above it. Said once, on the container's
+ *   own blocks, since what is inside them inherits it.
+ * - Every control takes its presses back, for itself and all it holds, and
+ *   is lifted above the link. So does a popover or a dialog (an enlarged
+ *   picture, a menu's panel), which is drawn over the whole page wherever it
+ *   is written; that one is not lifted, as it keeps a Position of its own.
+ *   All at no weight, so a block's own rule for either still wins.
  * - Its focus ring is its own outline, inset so a card that clips its
  *   corners still shows it, and rounded as the container is.
  * - Its name is drawn for screen readers only, in the usual way.
@@ -90,7 +95,9 @@ export const STRETCHED_LINK_CSS: string = [
   `:where(${LINKED}){position:relative}`,
   `${LINKED}{isolation:isolate}`,
   `${LINK}{position:absolute;inset:0;z-index:0;border-radius:inherit}`,
-  `:where(${LINKED} :is(${CONTROLS}):not(${LINK})){position:relative;z-index:1}`,
+  `:where(${LINKED}>:not(${LINK})){pointer-events:none}`,
+  `:where(${LINKED} :is(${CONTROLS}):not(${LINK})){position:relative;z-index:1;pointer-events:auto}`,
+  `:where(${LINKED} :is([popover],dialog)){pointer-events:auto}`,
   `${LINK}:focus-visible{outline:2px solid currentColor;outline-offset:-2px}`,
   `${LINK}>span{position:absolute;width:1px;height:1px;margin:-1px;padding:0;border:0;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap}`,
   `.nx-pb-page :where(${LINKED})>a:where(${LINK})+*{margin-block-start:0}`,
