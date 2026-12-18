@@ -64,3 +64,16 @@ export function toInputValue(
     return "";
   }
 }
+
+/**
+ * An input's value with a year past four digits written as `Date` reads one:
+ * signed and six digits long (`+020261-12-01`). A date input with no latest
+ * date takes a year of up to six digits, so one digit too many is a keystroke
+ * away; `Date` reads `20261-12-01` as no date at all, and the field was
+ * emptied under the person typing. Any other value is returned as it is.
+ */
+export function withReadableYear(inputValue: string): string {
+  const year = /^(\d{5,6})-/.exec(inputValue)?.[1];
+  if (year === undefined) return inputValue;
+  return `+${year.padStart(6, "0")}${inputValue.slice(year.length)}`;
+}

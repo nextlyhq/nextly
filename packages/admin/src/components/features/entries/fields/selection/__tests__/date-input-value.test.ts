@@ -6,7 +6,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { toInputValue } from "../date-input-value";
+import { toInputValue, withReadableYear } from "../date-input-value";
 
 const zone = process.env.TZ;
 beforeAll(() => {
@@ -77,5 +77,25 @@ describe("toInputValue", () => {
     expect(formats.map(format => toInputValue(MOMENT, format))).not.toContain(
       ""
     );
+  });
+});
+
+describe("withReadableYear", () => {
+  it("signs a year past four digits and pads it to six, as Date reads one", () => {
+    expect(withReadableYear("20261-12-01")).toBe("+020261-12-01");
+    expect(withReadableYear("275760-09-13")).toBe("+275760-09-13");
+    expect(withReadableYear("20261-12-01T10:30")).toBe("+020261-12-01T10:30");
+    expect(withReadableYear("20261-12")).toBe("+020261-12");
+  });
+
+  it("leaves every other value as it is", () => {
+    for (const value of [
+      "2026-12-01",
+      "0002-12",
+      "2026-12-01T10:30",
+      "09:30",
+    ]) {
+      expect(withReadableYear(value)).toBe(value);
+    }
   });
 });
