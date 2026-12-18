@@ -13,6 +13,7 @@ import {
   entryFor,
   missingRuleCollections,
   readBackDifferences,
+  schemaProblems,
   searchIndexProblems,
   valueForField,
   writeOrder,
@@ -243,5 +244,65 @@ describe("the search index", () => {
     expect(searchIndexProblems(dir)).toEqual([
       "the index says built, and public/pagefind has no pagefind.js",
     ]);
+  });
+});
+
+describe("the schema comparison's verdict", () => {
+  const document = body => JSON.stringify(body);
+
+  it("is clean only where the command exits 0", () => {
+    expect(schemaProblems({ status: 0, stdout: "", stderr: "" })).toEqual([]);
+  });
+
+  it("names each difference and each migration out of step from the document, not the log", () => {
+    const run = {
+      status: 2,
+      stdout: document({
+        schema: {
+          tables: 124,
+          differences: [
+            {
+              kind: "-",
+              table: "dc_pages",
+              detail: "dc_pages.title absent from DB",
+            },
+            {
+              kind: "-",
+              table: "dc_pages",
+              detail:
+                "index 'idx_dc_pages_layout' on 'dc_pages' absent from DB",
+            },
+          ],
+        },
+        outOfStep: [
+          { filename: "20261218_000001_init", reason: "not applied here" },
+        ],
+      }),
+      stderr: "[WARN] a line the planner logs about a table it leaves alone",
+    };
+
+    expect(schemaProblems(run)).toEqual([
+      "exited 2",
+      "- dc_pages.title absent from DB",
+      "- index 'idx_dc_pages_layout' on 'dc_pages' absent from DB",
+      "20261218_000001_init: not applied here",
+    ]);
+  });
+
+  it("names the error of a run that could not tell, and the log of one with no document", () => {
+    expect(
+      schemaProblems({
+        status: 1,
+        stdout: document({ error: "A migration is in progress." }),
+        stderr: "",
+      })
+    ).toEqual(["exited 1", "A migration is in progress."]);
+    expect(
+      schemaProblems({
+        status: 1,
+        stdout: "not json",
+        stderr: "the database could not be read",
+      })
+    ).toEqual(["exited 1", "not json", "the database could not be read"]);
   });
 });

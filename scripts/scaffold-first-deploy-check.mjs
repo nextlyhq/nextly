@@ -12,9 +12,10 @@
  *   `.env.production` name different databases, and the development one holds no table.
  * - "migrate:status --check exits 0": every migration in the folder, and every plugin's, is
  *   applied to the production database, none failed, none edited.
- * - "the live schema equals the declared schema": `migrate:status --check --schema` compares
+ * - "the live schema equals the declared schema": `migrate:status --schema --check` compares
  *   every table the project, its plugins and Nextly declare with the production database,
- *   element by element, and exits 0 only when nothing differs.
+ *   element by element, and exits 0 only when nothing differs; each difference it names in its
+ *   `--json` document is listed (`schemaProblems`).
  * - "every registered plugin is ready": each plugin the configuration registers has no module
  *   pending, failed or unfinished, and a production boot, which refuses a plugin that
  *   `nextly plugins install` has not recorded, completes.
@@ -391,6 +392,35 @@ function commandProblems(projectDir, args) {
   return run.status === 0 ? [] : [`exited ${run.status}`, ...tail(run)];
 }
 
+/**
+ * What `migrate:status --check --schema` found, read from its `--json` document rather than its
+ * log: each table that differs from the declared schema, as `+`, `-` or `?` and what differs,
+ * and each migration out of step. The log can bury those lines (on SQLite the core upgrade's
+ * plan warns about every table it leaves alone), and the document names them alone. Where the
+ * command exits 0 nothing is wrong; where it prints no document, its exit and last lines say why.
+ */
+export function schemaProblems(run) {
+  if (run.status === 0) return [];
+  let document;
+  try {
+    document = JSON.parse(run.stdout);
+  } catch {
+    return [`exited ${run.status}`, ...tail(run)];
+  }
+  const differences = (document.schema?.differences ?? []).map(
+    d => `${d.kind} ${d.detail}`
+  );
+  const outOfStep = (document.outOfStep ?? []).map(
+    m => `${m.filename}: ${m.reason}`
+  );
+  const named = [...differences, ...outOfStep];
+  if (named.length > 0) return [`exited ${run.status}`, ...named];
+  // A run that could not tell says why in its document; one that names nothing, in its log.
+  return typeof document.error === "string"
+    ? [`exited ${run.status}`, document.error]
+    : [`exited ${run.status}`, "and named nothing that differs", ...tail(run)];
+}
+
 /** Whether the start registers plugins as expected, and each one's modules are all applied. */
 function pluginProblems(projectDir, plugins, withPlugins) {
   const problems = [];
@@ -530,7 +560,12 @@ async function runChecks(projectDir, { withPlugins }) {
     ),
     record(
       "the live schema equals the declared schema",
-      commandProblems(projectDir, ["migrate:status", "--check", "--schema"])
+      schemaProblems(
+        nextly(projectDir, [
+          ...["migrate:status", "--schema", "--check", "--json"],
+          ...["--mode", "production"],
+        ])
+      )
     ),
   ];
 
