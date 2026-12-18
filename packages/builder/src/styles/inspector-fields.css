@@ -386,11 +386,13 @@
 
 /*
  * Where the label does not sit in a column of its own (a switch row with its
- * words beside it, a row labelled above its field, a block's own inspector
- * listing names alone) the icon goes to the row's end, where nothing is
- * drawn: at the label column's end it would sit on the label above.
+ * words beside it, a row labelled above its field, a prop named by a note
+ * across the row, a block's own inspector listing names alone) the icon goes
+ * to the row's end, where nothing is drawn: at the label column's end it
+ * would sit on the label above, or on the note's words.
  */
 .nx-inspector__prop:has(> .nx-inspector__field--inline) .nx-expose__toggle,
+.nx-inspector__prop:has(> .nx-inspector__note:first-child) .nx-expose__toggle,
 .nx-inspector__prop:has(> .nx-inspector__field--stacked) .nx-expose__toggle,
 .nx-inspector__prop:has([data-row="above"]) .nx-expose__toggle,
 [data-expose-rows] .nx-expose__toggle {
@@ -912,6 +914,7 @@
   .nx-inspector__field,
   .nx-inspector__prop,
   .nx-binding-row,
+  .nx-make-setting,
   .nx-field-pair
 ) {
   --nx-field-label-column: 6rem;

@@ -114,7 +114,12 @@
   outline-offset: 1px;
 }
 
-.nx-binding-row__bind:disabled,
+.nx-binding-row__bind:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+/* The component mark held while a setting is being made, as the bind is. */
 .nx-make-setting__expose:disabled {
   cursor: not-allowed;
   opacity: 0.5;

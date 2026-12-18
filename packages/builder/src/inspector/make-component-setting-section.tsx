@@ -7,7 +7,8 @@
  *
  * - The component mark, "Let each page change Kicker · Text": asks the host
  *   to add the setting, named after the prop, and binds nothing; the
- *   placement keeps showing what it shows until a page sets it.
+ *   placement stores what it shows now as its own value of the setting, so
+ *   it keeps showing it until a page sets another.
  * - The database icon, "Connect Kicker · Text to a field": the field picker.
  *   A pick asks the host to add the setting, named after the field, and binds
  *   this placement's new setting to that field in one edit.
@@ -19,6 +20,7 @@
  * @module make-component-setting-section
  */
 import {
+  findNode,
   settingBindingKey,
   type BlockDocument,
   type BuilderOp,
@@ -41,6 +43,7 @@ import {
 import { BlockPopoverContent } from "../popups/block-popover";
 
 import type { ContentServices } from "./content/content-controls";
+import { setOverrideOp } from "./instance-inspector";
 
 /** What the section needs of the placement and the editor. */
 export interface MakeSettingPlacement {
@@ -203,7 +206,22 @@ function CandidateRow({
       return;
     }
     // Made with no field: a property each page may set, bound to nothing.
+    // The placement stores what it shows now as its own value of it, as one
+    // edit: it keeps showing the same, the host keeps a setting only while
+    // a placement binds it or stores a value of it, and one undo takes the
+    // value and the setting back together. A prop the component leaves
+    // empty is stored as cleared, which shows nothing, as it does now.
     if (picked === undefined) {
+      const node = findNode(latest.current.nodes, placement.nodeId);
+      const value =
+        candidate.value === undefined ? { $unset: true } : candidate.value;
+      if (
+        node === undefined ||
+        !placement.onApply(setOverrideOp(node, answer.settingId, value))
+      ) {
+        setNote({ text: EDIT_REFUSED, tone: "refused" });
+        return;
+      }
       setNote({
         text: `“${label}” is a property of ${placement.label} now, which each page can change. The change to ${placement.label} is saved with the page.`,
         tone: "kept",

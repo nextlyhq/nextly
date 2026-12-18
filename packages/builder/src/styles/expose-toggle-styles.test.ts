@@ -195,6 +195,19 @@ describe("the expose icon beside a property", () => {
     expect(bindTop).toBeCloseTo(line + 0.25);
   });
 
+  it("goes to the row's end where the prop is named by a note across the row", () => {
+    // A prop the panel draws no control for ("Open in a new tab" inside a
+    // link group) is a note spanning the row, so at the label column's end
+    // the icon was drawn over the note's words.
+    const end = RULES.find(
+      ([prelude, body]) =>
+        prelude.includes(
+          ".nx-inspector__prop:has(> .nx-inspector__note:first-child) .nx-expose__toggle"
+        ) && body.includes("justify-self: end;")
+    );
+    expect(end).toBeDefined();
+  });
+
   it("leaves the label room for it, held or not", () => {
     // Found by the rule's first selector: a long selector list is wrapped
     // across lines by the formatter, so the whole list is read up to `{`.
@@ -259,5 +272,12 @@ describe("a placement's make-a-property row", () => {
     expect(fade).toBeDefined();
     expect(fade?.[0]).not.toContain("nx-make-setting");
     expect(ruleBody(".nx-make-setting")).toContain("display: grid;");
+    // Its columns read the field rows' end slot, which must be declared for
+    // it: an undeclared one voids the whole template, and the buttons fell
+    // under the name, one per line.
+    const scope = RULES.find(([, body]) =>
+      body.includes("--nx-field-end-slot:")
+    );
+    expect(scope?.[0]).toContain(".nx-make-setting");
   });
 });

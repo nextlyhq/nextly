@@ -279,14 +279,24 @@ describe("making a component's prop a setting, from a placement", () => {
         label: "Kicker · Text",
       })
     );
-    // A property and nothing more: no field picked, so nothing is bound.
+    // No field picked, so nothing is bound: the placement stores what it
+    // shows now as its own value of the new setting, in one edit, which is
+    // what keeps the setting for the page's Save and what one undo takes
+    // back with it.
     expect(screen.queryByRole("listbox")).toBeNull();
+    await waitFor(() => expect(editor.apply).toHaveBeenCalledTimes(1));
+    expect(editor.apply).toHaveBeenCalledWith({
+      kind: "update",
+      id: "p",
+      patch: {
+        props: { componentId: "card", overrides: { kicker: "New" } },
+      },
+    });
     const said = await screen.findByRole("status");
     expect(said.textContent).toContain(
       "“Kicker · Text” is a property of Card now"
     );
     expect(said.textContent).toContain("saved with the page");
-    expect(editor.apply).not.toHaveBeenCalled();
   });
 
   it("drops an answer that comes after its row has gone", async () => {
