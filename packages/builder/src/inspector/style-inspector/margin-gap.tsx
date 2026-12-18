@@ -89,7 +89,7 @@ export function useMarginGap(
  * A computed length as the panel says it: "16 px", rounded to a tenth, as a
  * fluid gap computes to a length no author typed ("23.9937px").
  */
-export function gapSizeWords(size: string): string {
+function gapSizeWords(size: string): string {
   const match = /^(-?[\d.]+)([a-z%]*)$/i.exec(size.trim());
   if (match === null) return size.trim();
   const rounded = String(Math.round(Number(match[1]) * 10) / 10);
