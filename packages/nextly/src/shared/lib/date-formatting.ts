@@ -39,7 +39,7 @@ export const TIMESTAMP_KEY_REGEX =
 // The camelCase arm of the same rule: a key whose name ends in "At" with the
 // letter before it lowercase. Judged exactly, so a word that merely ends in
 // "at" (`format`, `cat`) and an uppercase one (`UPLOADAT`) stay out.
-export const CAMEL_CASE_AT_KEY_REGEX = /[a-z]At$/;
+const CAMEL_CASE_AT_KEY_REGEX = /[a-z]At$/;
 
 // ============================================================================
 // Utility Functions
