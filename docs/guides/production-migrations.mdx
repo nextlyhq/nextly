@@ -1061,6 +1061,8 @@ Some things are not compared, on purpose:
 
 - a table the project does not declare, such as one a removed plugin left behind;
 - a translations (`_locales`) table, which no snapshot records;
+- an index someone added by hand under a name Nextly doesn't use (not `idx_` or `uq_`), unless
+  it's unique: a unique one is listed, since it refuses rows the declaration accepts;
 - what Nextly keeps on purpose: the columns, indexes and keys a plugin taken out of the
   configuration added to another table, and the retired media `sizes` column until
   `nextly media remove-sizes --apply --drop` drops it.
