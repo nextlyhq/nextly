@@ -35,6 +35,7 @@ import { NextlyError } from "../../../errors/nextly-error";
 import { describeEachDialect } from "../../../plugins/__tests__/helpers/dialect-matrix";
 import { definePlugin } from "../../../plugins/plugin-context";
 import { col } from "../../schema/extension/dsl";
+import { readDepartedPlugins } from "../../schema/ownership/recorded-plugins";
 import {
   createTestNextly,
   type TestDialect,
@@ -812,14 +813,16 @@ describeEachDialect("deleting a collection something depends on", dialect => {
     expect(await tagsState(t, false)).toEqual(INTACT);
   }, 120_000);
 
-  it("prunes a removed plugin's collection on whose table the same plugin added a hidden column and index, dropping them with it", async () => {
-    // The plugin that declares TAGS adds the column and index to it too: they are its own, and
-    // go with its collection. Another owner's on the same table refuses (the case above).
+  it("prunes a plugin's collection its next version no longer declares, with the hidden column and index the same plugin added to its table", async () => {
+    // The plugin that declares TAGS adds the column and index to it too: they are its own, and go
+    // with its collection once the plugin, still configured, stops declaring it. Another owner's
+    // on the same table refuses (the case above).
+    const plugin = "@t/dep-tags-and-marker";
     current = await createTestNextly({
       dialect,
       plugins: [
         definePlugin({
-          name: "@t/dep-tags-and-marker",
+          name: plugin,
           version: "1.0.0",
           nextly: ">=0.0.0",
           contributes: {
@@ -841,15 +844,39 @@ describeEachDialect("deleting a collection something depends on", dialect => {
       ],
     });
     await current.nextly.create({ collection: TAGS, data: { label: "kept" } });
-    // The control: the column and index are there, recorded as the plugin's.
+    // The controls: the column and index are there, recorded as the plugin's; and with the plugin
+    // taken out of the configuration, the prune keeps its collection, as every road keeps a
+    // departed plugin's data.
     expect((await markerState(current)).indexes).toHaveLength(1);
+    const departed = await pruneConfigured(current, new Set());
+    expect([...departed.dropped]).toEqual([]);
+    expect(await current.adapter.tableExists(TAGS_TABLE)).toBe(true);
 
-    const result = await prune(current, []);
+    // Still configured, in a version that no longer declares the collection.
+    const result = await pruneConfigured(current, new Set([plugin]));
 
     expect([...result.dropped]).toEqual([TAGS]);
     expect(await current.adapter.tableExists(TAGS_TABLE)).toBe(false);
     expect(await registryOf(current).getCollectionBySlug(TAGS)).toBeNull();
   }, 120_000);
+
+  /** `nextly prune` with the configuration listing `configured`, which declares no collection. */
+  const pruneConfigured = (t: TestNextly, configured: ReadonlySet<string>) =>
+    runPrune({
+      registry: registryOf(t),
+      adapter: t.adapter,
+      currentSlugs: [],
+      lock: pruneUnderSchemaLock(t.adapter),
+      approve: () => Promise.resolve(true),
+      extensionSchema: () => Promise.resolve(getActiveExtensionSchema(dialect)),
+      // Which plugins left, read from the database as the command reads it.
+      departedPlugins: () =>
+        readDepartedPlugins({
+          adapter: t.adapter as never,
+          dialect,
+          configured,
+        }),
+    });
 
   it("prunes orphans that point only at each other, dropping every one", async () => {
     // Each points at the other, so whichever is dropped first still has a
