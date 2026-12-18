@@ -43,7 +43,7 @@ import {
  * as they read it now (its title, and its icon, status and update time where
  * it has them).
  */
-export interface ShownRecentItem extends DocumentHeading {
+interface ShownRecentItem extends DocumentHeading {
   targetType: "entry" | "single";
   targetSlug: string;
   /** The opened entry's id; "" for a Single. */
@@ -74,36 +74,49 @@ async function headingsOf(
   try {
     return await readableHeadings(refs, caller, registries);
   } catch {
-    const headings = new Map<string, DocumentHeading>();
-    const bySlug = new Map<string, DocumentRef[]>();
-    for (const ref of refs) {
-      const key = `${ref.kind}:${ref.slug}`;
-      bySlug.set(key, [...(bySlug.get(key) ?? []), ref]);
-    }
-    for (const [key, group] of bySlug) {
-      try {
-        for (const [found, heading] of await readableHeadings(
-          group,
-          caller,
-          registries
-        )) {
-          headings.set(found, heading);
-        }
-      } catch (error) {
-        getNextlyLogger().warn({
-          op: "recent-items-heading-read-failed",
-          message:
-            "A recent item's collection or Single could not be read; its items are left out of Recent.",
-          item: key,
-          error: error instanceof Error ? error.message : String(error),
-        });
-      }
-    }
-    return headings;
+    return headingsOneByOne(refs, caller, registries);
   }
 }
 
-export class RecentItemsService {
+/** `refs` grouped by the collection or Single they name. */
+function byEntity(refs: readonly DocumentRef[]): Map<string, DocumentRef[]> {
+  const groups = new Map<string, DocumentRef[]>();
+  for (const ref of refs) {
+    const key = `${ref.kind}:${ref.slug}`;
+    groups.set(key, [...(groups.get(key) ?? []), ref]);
+  }
+  return groups;
+}
+
+/**
+ * The headings of `refs` read one collection or Single at a time, leaving
+ * out, and logging, each whose read fails.
+ */
+async function headingsOneByOne(
+  refs: readonly DocumentRef[],
+  caller: ReadCaller,
+  registries: HeadingRegistries
+): Promise<Map<string, DocumentHeading>> {
+  const headings = new Map<string, DocumentHeading>();
+  for (const [key, group] of byEntity(refs)) {
+    try {
+      const found = await readableHeadings(group, caller, registries);
+      for (const [headingOf, heading] of found)
+        headings.set(headingOf, heading);
+    } catch (error) {
+      getNextlyLogger().warn({
+        op: "recent-items-heading-read-failed",
+        message:
+          "A recent item's collection or Single could not be read; its items are left out of Recent.",
+        item: key,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+  return headings;
+}
+
+class RecentItemsService {
   constructor(
     private readonly items: RecentItems,
     private readonly registries: HeadingRegistries

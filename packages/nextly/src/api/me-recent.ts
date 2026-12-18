@@ -37,21 +37,15 @@ const MAX_BODY_BYTES = 4 * 1024;
 /** How many items a read answers when it names no limit: ⌘K's empty box. */
 const DEFAULT_LIMIT = 5;
 
+/** A slug or an entry id, as the table's columns hold them. */
+const name = z.string().min(1).max(191);
+
 /** What an open names: an entry of a collection, or a Single. */
 const openedItem = z.discriminatedUnion("targetType", [
   z
-    .object({
-      targetType: z.literal("entry"),
-      targetSlug: z.string().min(1).max(191),
-      entryId: z.string().min(1).max(191),
-    })
+    .object({ targetType: z.literal("entry"), targetSlug: name, entryId: name })
     .strict(),
-  z
-    .object({
-      targetType: z.literal("single"),
-      targetSlug: z.string().min(1).max(191),
-    })
-    .strict(),
+  z.object({ targetType: z.literal("single"), targetSlug: name }).strict(),
 ]);
 
 /** A read's limit: a whole count from 1 to the most a person keeps. */

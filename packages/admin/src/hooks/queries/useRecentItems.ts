@@ -23,7 +23,7 @@ import {
 import type { DocumentAddressOf } from "@admin/lib/navigation/useDocumentAddress";
 
 /** Every read of the person's recent items starts with this key. */
-export const RECENT_ITEMS_KEY = ["me", "recent"] as const;
+const RECENT_ITEMS_KEY = ["me", "recent"] as const;
 
 /**
  * The one read of the person's recent items, as the startup request names it:
