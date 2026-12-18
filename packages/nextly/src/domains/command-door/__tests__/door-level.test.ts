@@ -26,7 +26,7 @@ const codeOf = (error: { code: string } | null) => error?.code ?? null;
 describe("personOnlyRefusal", () => {
   const approve = { command: ["entries", "approve"], personOnly: true };
 
-  it("refuses an act kept for a person to an agent pass and an API key, and runs it for a person's own sign-in", () => {
+  it("refuses an act kept for a person to an agent pass and an API key, an agent's or not, and runs it for a person's own sign-in", () => {
     const answers = Object.fromEntries(
       COMMAND_DOOR_CREDENTIALS.map(credential => [
         credential,
@@ -36,6 +36,7 @@ describe("personOnlyRefusal", () => {
     expect(answers).toEqual({
       "cli-sign-in": null,
       "agent-pass": "OPERATION_KEPT_FOR_PERSON",
+      "agent-key": "OPERATION_KEPT_FOR_PERSON",
       "api-key": "OPERATION_KEPT_FOR_PERSON",
     });
   });
