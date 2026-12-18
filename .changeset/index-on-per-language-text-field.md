@@ -29,4 +29,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-An index on a text field of a collection that is not localized is refused where the collection is defined, and the message says why: every site keeps its text fields per language, in the collection's `_locales` table, and `localized: false` keeps a key on the collection's own table. Before, `defineCollection` accepted the index and `nextly migrate:create` then stopped with only "Validation failed.". Nothing about where values are stored changes.
+Every `nextly` command now refuses an index on a text field of a collection that is not localized, and says why: every site keeps its text fields per language, in the collection's `_locales` table, so the index can't be made, and `localized: false` keeps a key on the collection's own table. Before, `nextly migrate:create` stopped with only "Validation failed.". A site that already declares such an index still starts, without the index as before, and now logs a warning with the same reason and fix. Nothing about where values are stored changes.

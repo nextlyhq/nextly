@@ -382,10 +382,17 @@ import { defineCollection, text } from "nextly";
 
 export const Places = defineCollection({
   slug: "places",
-  fields: [text({ name: "country" }), text({ name: "city", index: true })],
+  fields: [
+    text({ name: "country", localized: false }),
+    text({ name: "city", localized: false, index: true }),
+  ],
   indexes: [{ fields: ["country", "city"], unique: true }],
 });
 ```
+
+Text fields are kept per language, in the collection's `_locales` table, so a text
+field an index names says `localized: false`, which keeps it on the collection's own
+table. See [`indexes`](/docs/configuration/collections#indexes).
 
 A declared table takes `indexes` too, by column key:
 `{ indexes: [{ columns: ["provider", "accountId"], unique: true }] }`. A unique index

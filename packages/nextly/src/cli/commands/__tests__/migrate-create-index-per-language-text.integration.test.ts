@@ -1,5 +1,5 @@
 /**
- * `nextly migrate:create` and a declared index on a text field, in a collection that is not
+ * The `nextly` commands and a declared index on a text field, in a collection that is not
  * translated, on a site with no `localization` block, on the storage layout every installation
  * runs (`perLanguageStorageSuite`).
  *
@@ -40,7 +40,9 @@ import { _resetEnvCache } from "../../../shared/lib/env";
 import type { CommandContext } from "../../program";
 import { clearConfigCache } from "../../utils/config-loader";
 import { createLogger } from "../../utils/logger";
+import { runDbSync } from "../db-sync";
 import { runMigrate } from "../migrate";
+import { runMigrateCheck } from "../migrate-check";
 import { runMigrateCreate } from "../migrate-create";
 
 perLanguageStorageSuite();
@@ -241,6 +243,27 @@ describe.each(getConfiguredTestDialects())(
       );
       expect(refused.said).toContain('add localized: false to "account"');
       expect(files()).toEqual(before);
+    });
+
+    it.each([
+      ["db:sync", runDbSync],
+      ["migrate", runMigrate],
+      ["migrate:check", runMigrateCheck],
+    ] as const)("is refused by %s, naming the fix", async (_, run) => {
+      await openDatabase(dialect);
+      bundleAndRequire.mockResolvedValue({
+        mod: { default: configOf(watches("unmarked")) },
+        dependencies: [],
+      });
+      setNonInteractive(true);
+      const { context, said } = command();
+
+      const code = await ran(said, () =>
+        run({ cwd: dir, config: configPath }, context)
+      );
+
+      expect(code, said.join("\n")).not.toBeUndefined();
+      expect(said.join("\n")).toContain('add localized: false to "account"');
     });
 
     it("is built on the main table once the key says localized: false", async () => {

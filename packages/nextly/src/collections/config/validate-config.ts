@@ -205,6 +205,12 @@ export interface ValidationError {
 
   /** Machine-readable error code for programmatic handling. */
   code: ValidationErrorCode;
+
+  /**
+   * Whether a site declaring this still starts: the problem keeps something from being made
+   * and nothing from running. A start warns of it, and every command refuses it.
+   */
+  startsAnyway?: true;
 }
 
 /**
@@ -307,7 +313,7 @@ function optionValue(option: unknown): string {
 function validateIndexes(
   indexes: unknown,
   fields: unknown[],
-  textKeptPerLanguage: boolean,
+  collection: { localized?: unknown },
   errors: ValidationError[]
 ): void {
   if (!indexes) {
@@ -333,9 +339,23 @@ function validateIndexes(
       typeof (field as { name?: unknown }).name === "string" &&
       typeof (field as { type?: unknown }).type === "string"
   );
+  // Where the collection's text fields are stored, as the schema build reads it
+  // (`storesPerLanguage`): per language on every site, a collection that is not
+  // translated included. Reading `localized` alone accepted an index the build
+  // then refused on every migrate:create and db:sync.
   const localizedNames = new Set(
-    textKeptPerLanguage ? resolveLocalizedFieldNames(namedFields, true) : []
+    storesPerLanguage(collection)
+      ? resolveLocalizedFieldNames(namedFields, true)
+      : []
   );
+  // Whether an index on `fieldName` is one a running site may declare: refused
+  // only because the field is kept per language, in a collection that is not
+  // translated. Such a site starts and serves without the index. In a
+  // translated collection the same index has always stopped the start.
+  const startsWithout = (fieldName: string) =>
+    collection.localized !== true &&
+    resolveDeclaredIndexName(fieldName, namedFields, new Set()).kind !==
+      "refused";
 
   indexes.forEach((index, idx) => {
     const indexPath = `indexes[${idx}]`;
@@ -398,6 +418,7 @@ function validateIndexes(
           path: `${indexPath}.fields[${fieldIdx}]`,
           message: target.message,
           code: "INDEX_FIELD_UNKNOWN",
+          ...(startsWithout(fieldName) ? { startsAnyway: true as const } : {}),
         });
       }
     });
@@ -970,16 +991,7 @@ export function validateCollectionConfig(
     errsBase
   );
 
-  // Where the collection's text fields are stored, as the schema build reads it
-  // (`storesPerLanguage`): per language on every site, a collection that is not
-  // translated included. Reading `localized` alone accepted an index the build
-  // then refused on every migrate:create, db:sync and start.
-  validateIndexes(
-    config.indexes,
-    config.fields,
-    storesPerLanguage(config),
-    errors
-  );
+  validateIndexes(config.indexes, config.fields, config, errors);
 
   validateAccess(config.access, errors);
 
