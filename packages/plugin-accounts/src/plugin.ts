@@ -109,8 +109,14 @@ export function buildAccounts(
     // build carries every API it calls.
     nextly: `>=${PLUGIN_VERSION}`,
     schemaVersion: SCHEMA_VERSION,
-    // Its list of accounts sits with the site's own people, under Users.
-    admin: { placement: "users" },
+    // Its list of accounts sits with the site's own people, under Users. The
+    // description is what the admin's plugin lists show for it, in place of
+    // the bare package name.
+    admin: {
+      placement: "users",
+      description:
+        "Experimental. Lets site visitors sign up, sign in and manage their own account, kept apart from staff users.",
+    },
     contributes: {
       schema: accountsSchema,
       // The limit rules every flow reserves on, from the site's settings;
