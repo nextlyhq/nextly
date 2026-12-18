@@ -10,6 +10,7 @@ import type { QueryClient } from "@tanstack/react-query";
 
 import { ROUTES } from "@admin/constants/routes";
 import { protectedApi } from "@admin/lib/api/protectedApi";
+import { singleOnPath } from "@admin/lib/content-address";
 
 import {
   applyPreferencesChange,
@@ -26,43 +27,52 @@ import {
 } from "./useMyPreferences";
 
 /**
- * Each page's change on its way, settled either way, by its query cache: a
- * change is sent once the one before it has been answered, so the server
- * keeps them in the order the person made them, whatever order requests would
- * otherwise arrive in. None while nothing is on its way, so a change is sent
- * at once.
+ * Each page's change on its way, settled either way, by its query cache and
+ * the device-memory session it was made in: a change is sent once the one
+ * before it has been answered, so the server keeps them in the order the
+ * person made them, whatever order requests would otherwise arrive in. None
+ * while nothing is on its way, so a change is sent at once.
+ *
+ * 🔴 Kept per session: the person who signs in next never waits behind the
+ * last person's request, which may never be answered; its answer is theirs and
+ * not drawn (`stillTheirs`), and a change of theirs still waiting is not sent.
  */
-const writing = new WeakMap<QueryClient, Promise<void>>();
+const writing = new WeakMap<QueryClient, Map<number, Promise<void>>>();
 
-/** Send `write` after the page's change on its way, or at once. */
+/** Send `write` after the change on its way in `session` on this page, or at once. */
 function inOrder<T>(
   queryClient: QueryClient,
+  session: number,
   write: () => Promise<T>
 ): Promise<T> {
-  const before = writing.get(queryClient);
+  const bySession =
+    writing.get(queryClient) ?? new Map<number, Promise<void>>();
+  writing.set(queryClient, bySession);
+  const before = bySession.get(session);
   const sending = before === undefined ? write() : before.then(write);
   const settled = sending.then(
     () => undefined,
     () => undefined
   );
-  writing.set(queryClient, settled);
+  bySession.set(session, settled);
   void settled.then(() => {
-    if (writing.get(queryClient) === settled) writing.delete(queryClient);
+    if (bySession.get(session) === settled) bySession.delete(session);
   });
   return sending;
 }
 
 /**
  * Send `change`, already drawn as change number `mine` in device-memory
- * session `session`, and draw the answer if it answers the latest.
+ * session `session`, and draw the answer if it answers the latest. Settles
+ * once the change is answered, or refused and the read after it is done.
  */
 export function sendDrawnChange(
   queryClient: QueryClient,
   change: MyPreferencesChange,
   mine: number,
   session: number
-): void {
-  inOrder(queryClient, () =>
+): Promise<void> {
+  return inOrder(queryClient, session, () =>
     // Waiting its turn, the change may outlive the person who made it: sent
     // after they signed out, it would change whoever signed in next.
     stillTheirs(session)
@@ -84,7 +94,7 @@ export function sendDrawnChange(
       // rest are the server's, not defaults or the device's copy.
       if (hasDrawnAnAnswer(queryClient) || mine !== latestChange()) return;
       if (!stillTheirs(session)) return;
-      protectedApi
+      return protectedApi
         .get<MyPreferences>(MY_PREFERENCES_PATH)
         .then(fresh => {
           if (mine !== latestChange() || !stillTheirs(session)) return;
@@ -118,12 +128,12 @@ function routePattern(route: string): RegExp {
 }
 
 const COLLECTION_LIST = routePattern(ROUTES.COLLECTION_ENTRIES);
-const SINGLE = routePattern(ROUTES.SINGLE_EDIT);
 const VIEW = routePattern(`${ROUTES.CONTENT}/[view]`);
 
 /**
  * The last list a Content panel link opens, as it is kept: a collection's
- * list, a Single or one of the panel's Views; `null` for any other link.
+ * list, a Single (in its form or one of its own views) or one of the panel's
+ * Views; `null` for any other link.
  */
 export function lastListOfHref(href: string): string | null {
   let path: string;
@@ -134,8 +144,10 @@ export function lastListOfHref(href: string): string | null {
   }
   const collection = COLLECTION_LIST.exec(path);
   if (collection) return `collection:${collection[1]}`;
-  const single = SINGLE.exec(path);
-  if (single) return `single:${single[1]}`;
+  // A Single in its form or one of its own views (the Page Builder for a
+  // Homepage), as the panel's link opens one: still that Single, kept as it.
+  const single = singleOnPath(path);
+  if (single !== null) return `single:${single}`;
   const view = VIEW.exec(path);
   if (view) return `view:${view[1]}`;
   return null;

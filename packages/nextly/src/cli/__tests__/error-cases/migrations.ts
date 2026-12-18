@@ -253,6 +253,7 @@ export const MIGRATION_CASES = {
         fieldOf: (_table, column) => column,
         sources: {
           extensionSchema: () => Promise.resolve(null),
+          configuredPlugins: () => Promise.resolve(new Set(["@acme/search"])),
           recordedElements: () =>
             Promise.resolve([
               {

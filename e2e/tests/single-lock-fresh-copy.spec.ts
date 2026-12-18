@@ -159,10 +159,10 @@ test.describe(
             // editor unmounts.
             await page
               .getByRole("navigation", { name: "Breadcrumb" })
-              .getByRole("link", { name: "Singles", exact: true })
+              .getByRole("link", { name: "Content", exact: true })
               .click();
-            // The Singles page sends the browser on to the first Single, so
-            // what is waited for is leaving this one.
+            // Content sends the browser on to a list or another Single,
+            // never the one being left, so what is waited for is leaving it.
             await page.waitForURL(
               url => !url.pathname.endsWith("/singles/site-settings")
             );

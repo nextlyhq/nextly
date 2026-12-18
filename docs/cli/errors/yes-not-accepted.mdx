@@ -1,0 +1,29 @@
+---
+title: YES_NOT_ACCEPTED
+description: "--yes was given for a question it never answers: consent to remove content or media on a live site, or a live site's question about an agent's run, so nothing was sent to run."
+---
+
+## Cause
+
+--yes was given for a question it never answers: consent to remove content or media on a live site, or a live site's question about an agent's run, so nothing was sent to run.
+
+`--yes` answers a routine question only. On a live site that is the y/N question a person's own change asks before it is sent. It never answers:
+
+- the typed name a run that removes content or media asks for: that consent is given at a terminal, by a person. The run ends with exit 1.
+- anything for an agent: a run made with an agent pass, or by a coding agent, is decided by the site's own rules, and an agent's `--yes` counts only on the person's own machine. The run ends with exit 2.
+
+Nothing is sent to run in either case.
+
+## Fix
+
+- Run the command again without `--yes`, from your own terminal, and answer its question there.
+- For an agent, run it without `--yes`: the site's AI access and approval rules decide whether it runs or waits for a person's approval.
+
+## Example
+
+```text
+✗ `nextly media delete` was not run on example.com: this run needs consent to lose data, given by the command's own consent flag or answered at a terminal; --yes never gives it. Nothing was sent to run.
+  Why:  --yes answers routine questions only: never consent to remove content or media on a live site, and never a live site's question about a run an agent makes.
+  Next: Run it again without --yes: a person answers its question at their own terminal, and the site's own rules decide an agent's run.
+  Docs: https://nextlyhq.com/docs/cli/errors/yes-not-accepted  (YES_NOT_ACCEPTED)
+```
