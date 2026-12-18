@@ -214,8 +214,14 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * where it reached none of them. A sheet stored before keeps the type's
  * default gap there, and the published page disagrees with the editor:
  * refused, not served.
+ *
+ * `v17`: the baseline of the elements text is drawn as (headings, paragraphs,
+ * quotes, lists, figures, links, captions) weighs one element,
+ * `:where(.nx-pb-page) h1`, where it weighed one class. A sheet stored before
+ * writes it at `0-1-0`, so a block's own class rule loses to it on order:
+ * refused, not served.
  */
-const ENCODING = "v16";
+const ENCODING = "v17";
 
 /**
  * Whether a stored stamp was written under the current {@link ENCODING}.

@@ -41,6 +41,7 @@ import { useCallback, useMemo, useRef } from "react";
 import {
   useDocumentIdentity,
   useDocumentKeepsRecoveryPoints,
+  useDocumentRecordingVersion,
 } from "@admin/components/features/entries/EntryForm/EntryFormContext";
 import { useEntryLocale } from "@admin/components/features/entries/EntryLocaleContext";
 import {
@@ -52,6 +53,7 @@ import {
   type AutosaveStatus,
   DEFAULT_AUTOSAVE_DEBOUNCE_MS,
 } from "@admin/hooks/useSnapshotAutosave";
+import { DOCUMENT_VERSION_KEY } from "@admin/lib/document-version";
 import { versionApi } from "@admin/services/versionApi";
 
 export interface UseDocumentCheckpointOptions {
@@ -132,11 +134,19 @@ export function useDocumentCheckpoint({
 
   const snapshotRef = useRef(snapshot);
   snapshotRef.current = snapshot;
+  // The version the editor's edits began from, read at flush as the editor's
+  // own recording reads it: a restore of this point is then judged by it.
+  const startedFrom = useDocumentRecordingVersion();
 
   const save = useCallback(async () => {
     if (!scope) throw new Error("checkpoint: no document to record against");
-    return versionApi.saveAutosave(scope, snapshotRef.current, locale ?? null);
-  }, [scope, locale]);
+    const version = startedFrom?.();
+    const recorded =
+      version === undefined
+        ? snapshotRef.current
+        : { ...snapshotRef.current, [DOCUMENT_VERSION_KEY]: version };
+    return versionApi.saveAutosave(scope, recorded, locale ?? null);
+  }, [scope, locale, startedFrom]);
 
   /*
    * Keyed the same way the form's own recording is, so the two describe the

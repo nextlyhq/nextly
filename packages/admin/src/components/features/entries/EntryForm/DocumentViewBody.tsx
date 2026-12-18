@@ -687,12 +687,11 @@ function valueAtPath(record: Record<string, unknown>, path: string): unknown {
 /** The offer as Save can keep it, while it is `offered`; else null. */
 function useKeepableOffer(
   keep: PendingRecovery["restoreChecked"],
-  dismiss: () => void,
   offered: boolean
 ): PendingRecovery | null {
   return useMemo(
-    () => (offered ? { restoreChecked: keep, dismiss } : null),
-    [offered, keep, dismiss]
+    () => (offered ? { restoreChecked: keep } : null),
+    [offered, keep]
   );
 }
 
@@ -1000,11 +999,7 @@ export function DocumentViewBody({
   // then). A view that leaves the offer to the banner has its Save wait for
   // an edit, as the entry page's does.
   useOfferPendingRecovery(
-    useKeepableOffer(
-      offered.keep,
-      offered.recovery.dismiss,
-      recoveryOffer.value.offer !== null
-    )
+    useKeepableOffer(offered.keep, recoveryOffer.value.offer !== null)
   );
 
   const { errors, submitCount } = form.formState;

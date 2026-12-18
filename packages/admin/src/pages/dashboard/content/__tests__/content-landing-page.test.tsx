@@ -145,6 +145,20 @@ describe("Content's own address", () => {
     ).toBeNull();
   });
 
+  it("asks the reader to choose where all they can open is in another menu, and claims no lack of access", () => {
+    state.landing = { status: "settled", landing: { kind: "choose" } };
+    render(<ContentLandingPage />);
+    expect(replaceTo).not.toHaveBeenCalled();
+    expect(
+      screen.getAllByRole("heading", { level: 1 }).map(h => h.textContent)
+    ).toEqual(["Content"]);
+    expect(
+      screen.getByText(/Choose a collection or Single from the Content menu/)
+    ).toBeTruthy();
+    expect(screen.queryByText("No content you can open")).toBeNull();
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
   it("offers to build a collection to a reader who may change the schema", () => {
     state.landing = {
       status: "settled",
