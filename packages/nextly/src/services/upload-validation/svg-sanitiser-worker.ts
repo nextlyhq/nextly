@@ -24,7 +24,9 @@
  *
  * @module services/upload-validation/svg-sanitiser-worker
  */
-import { createRequire } from "node:module";
+import { readdirSync } from "node:fs";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { Worker } from "node:worker_threads";
 
 import type isomorphicDomPurify from "isomorphic-dompurify";
@@ -230,25 +232,65 @@ export function createSvgWorkerPool(
   };
 }
 
-let defaultPool: SvgWorkerPool | null = null;
+/** The package the worker loads: DOMPurify set up on jsdom. */
+const SANITISER_PACKAGE = "isomorphic-dompurify";
 
 /**
- * The process's pool, sanitising with `purify` on the DOMPurify module this
- * package depends on. `createRequire` resolves it from this file, as Node
- * would, and stays opaque to bundlers.
+ * Where the sanitiser package is on disk, for the worker to `require()`.
+ *
+ * Asked of Node through `process.getBuiltinModule`, which a bundler does not
+ * see: Turbopack rewrites a visible `createRequire(...).resolve("x")` into a
+ * module id of its bundle, a number no worker can load (seen in a
+ * `next build` of an app, which bundles part of nextly even with nextly
+ * listed as external). Tried from this file first (an installed nextly),
+ * then from the app's folder (a hoisted install), then among the packages
+ * Next.js links into `.next/node_modules` for a server external.
  */
-export function sharedSvgWorkerPool(purify: PurifyFn): SvgWorkerPool {
-  if (defaultPool) return defaultPool;
-  let modulePath: string;
+function sanitiserModulePath(): string {
+  const { createRequire } = process.getBuiltinModule("node:module");
+  const app = process.cwd();
+  const tried: string[] = [];
+  const bases = [
+    import.meta.url,
+    pathToFileURL(join(app, "package.json")).href,
+  ];
+  for (const base of bases) {
+    try {
+      return createRequire(base).resolve(SANITISER_PACKAGE);
+    } catch (error) {
+      tried.push(
+        `${base}: ${error instanceof Error ? error.message : String(error)}`
+      );
+    }
+  }
+  const linked = join(app, ".next", "node_modules");
   try {
-    modulePath = createRequire(import.meta.url).resolve("isomorphic-dompurify");
+    const name = readdirSync(linked).find(
+      entry =>
+        entry === SANITISER_PACKAGE || entry.startsWith(`${SANITISER_PACKAGE}-`)
+    );
+    if (name)
+      return createRequire(join(linked, name, "index.js")).resolve(
+        join(linked, name)
+      );
+    tried.push(`${linked}: no ${SANITISER_PACKAGE} link`);
   } catch (error) {
-    const cause = error instanceof Error ? error : new Error(String(error));
-    throw workerFailure(
-      `isomorphic-dompurify could not be found (${cause.message})`,
-      cause
+    tried.push(
+      `${linked}: ${error instanceof Error ? error.message : String(error)}`
     );
   }
-  defaultPool = createSvgWorkerPool({ purify, modulePath });
+  throw workerFailure(
+    `${SANITISER_PACKAGE} could not be found (${tried.join("; ")})`
+  );
+}
+
+let defaultPool: SvgWorkerPool | null = null;
+
+/** The process's pool, sanitising with `purify` on the sanitiser package. */
+export function sharedSvgWorkerPool(purify: PurifyFn): SvgWorkerPool {
+  defaultPool ??= createSvgWorkerPool({
+    purify,
+    modulePath: sanitiserModulePath(),
+  });
   return defaultPool;
 }
