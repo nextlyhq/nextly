@@ -68,6 +68,19 @@ const DOCUMENT = {
   formatVersion: 1,
   kind: "page",
   nodes: [
+    // Above the card, so its open dropdown lies over the card.
+    node("menu", "menu", {
+      label: "Site",
+      phoneMenuOn: "never",
+      links: [
+        {
+          id: "services",
+          label: "Services",
+          href: "#services",
+          children: [{ id: "repairs", label: "Repairs", href: "#repairs" }],
+        },
+      ],
+    }),
     node("card", "box", { link: "#card" }, undefined, [
       picture("photo", "A positioned picture", at("relative")),
       node(
@@ -84,6 +97,11 @@ const DOCUMENT = {
         node("raised-words", "text", { text: "Raised words" }),
         node("go", "button", { label: "Its own button", href: "#button" }),
         picture("zoom", "Plan chart", undefined, { whenClicked: "enlarge" }),
+        node("clip", "embed", {
+          src: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+          title: "The tour",
+          load: "click",
+        }),
         node("inner", "box", { link: "#inner" }, at("relative", 2), [
           node(
             "inner-words",
@@ -126,6 +144,17 @@ test.beforeAll(async () => {
 </head><body>${await new Response(prelude).text()}<a id="menu" href="#menu">Menu</a></body></html>`;
 });
 
+/** Open the drawn page, at an address of its own so a `#` link stays on it. */
+async function serve(page: Page): Promise<void> {
+  await page.route("http://page.test/", route =>
+    route.fulfill({ contentType: "text/html", body: html })
+  );
+  await page.route("http://page.test/photo.svg", route =>
+    route.fulfill({ contentType: "image/svg+xml", body: PICTURE })
+  );
+  await page.goto("http://page.test/");
+}
+
 /** Press the middle of an element, whatever is drawn over it there. */
 async function press(page: Page, target: Locator): Promise<void> {
   await target.scrollIntoViewIfNeeded();
@@ -143,10 +172,24 @@ async function leadsTo(page: Page, target: Locator): Promise<string> {
   return page.evaluate(() => window.location.hash);
 }
 
-const ENGINES: readonly { name: string; type: BrowserType }[] = [
-  { name: "chromium", type: chromium },
-  { name: "firefox", type: firefox },
-  { name: "webkit", type: webkit },
+/**
+ * The engines, and how each tabs to a link: Firefox on macOS only with its
+ * keyboard navigation pref on, and WebKit with Option-Tab, as Safari does.
+ */
+const ENGINES: readonly {
+  name: string;
+  type: BrowserType;
+  launch: Parameters<BrowserType["launch"]>[0];
+  tab: string;
+}[] = [
+  { name: "chromium", type: chromium, launch: {}, tab: "Tab" },
+  {
+    name: "firefox",
+    type: firefox,
+    launch: { firefoxUserPrefs: { "accessibility.tabfocus": 7 } },
+    tab: "Tab",
+  },
+  { name: "webkit", type: webkit, launch: {}, tab: "Alt+Tab" },
 ];
 
 for (const engine of ENGINES) {
@@ -161,7 +204,7 @@ for (const engine of ENGINES) {
         !existsSync(engine.type.executablePath()),
         `${engine.name} isn't installed here: run \`playwright install ${engine.name}\``
       );
-      browser = await engine.type.launch();
+      browser = await engine.type.launch(engine.launch);
     });
     test.afterAll(async () => {
       await browser?.close();
@@ -170,14 +213,7 @@ for (const engine of ENGINES) {
       if (browser === undefined)
         throw new Error(`${engine.name} never launched`);
       page = await browser.newPage({ viewport: { width: 800, height: 1200 } });
-      // An address of its own, so a `#` link moves within the page.
-      await page.route("http://page.test/", route =>
-        route.fulfill({ contentType: "text/html", body: html })
-      );
-      await page.route("http://page.test/photo.svg", route =>
-        route.fulfill({ contentType: "image/svg+xml", body: PICTURE })
-      );
-      await page.goto("http://page.test/");
+      await serve(page);
     });
     test.afterEach(async () => {
       await page.close();
@@ -228,31 +264,105 @@ for (const engine of ENGINES) {
       await expect(opened).toHaveCount(0);
     });
 
+    test("leaves a video's player its own press", async () => {
+      // Answered here, so the test asks nothing of the provider.
+      await page.route(/youtube/, route =>
+        route.fulfill({ contentType: "text/html", body: "The player" })
+      );
+      const asked = page.waitForRequest(/youtube/);
+      expect(await leadsTo(page, page.getByTitle("The tour"))).toBe("");
+      // The press reached the poster's play link inside the frame.
+      await asked;
+    });
+
+    test("keeps under a dropdown opened over it", async () => {
+      await page.getByRole("button", { name: /Services/ }).click();
+      const inDropdown = page.getByRole("link", { name: "Repairs" });
+      // The premise: it is open over the card, not above it.
+      const over = await inDropdown.evaluate(link => {
+        const card = document.querySelector("[data-nx-linked]");
+        if (card === null) return false;
+        const middle = (({ top, height }) => top + height / 2)(
+          link.getBoundingClientRect()
+        );
+        return middle > card.getBoundingClientRect().top;
+      });
+      expect(over).toBe(true);
+      expect(await leadsTo(page, inDropdown)).toBe("#repairs");
+    });
+
+    test("answers a tap as it answers a click", async () => {
+      const touch = await browser?.newContext({
+        hasTouch: true,
+        viewport: { width: 390, height: 900 },
+      });
+      if (touch === undefined) throw new Error(`${engine.name} never launched`);
+      try {
+        const phone = await touch.newPage();
+        await serve(phone);
+        const tap = async (target: Locator): Promise<string> => {
+          await phone.evaluate(() => {
+            window.location.hash = "";
+          });
+          await target.scrollIntoViewIfNeeded();
+          const box = await target.boundingBox();
+          if (box === null) throw new Error("[e2e] nothing to tap");
+          await phone.touchscreen.tap(
+            box.x + box.width / 2,
+            box.y + box.height / 2
+          );
+          return phone.evaluate(() => window.location.hash);
+        };
+        expect(
+          await tap(phone.getByRole("heading", { name: "A raised title" }))
+        ).toBe("#card");
+        expect(
+          await tap(phone.getByRole("link", { name: "Its own button" }))
+        ).toBe("#button");
+      } finally {
+        await touch.close();
+      }
+    });
+
     test("never reaches over what the page lays on top of it", async () => {
       expect(
         await leadsTo(page, page.getByRole("link", { name: "Menu" }))
       ).toBe("#menu");
     });
 
-    test("keeps one Tab stop for the box's link, then one for each control", async () => {
-      const stops = await page.evaluate(() =>
-        [
-          ...document.querySelectorAll<HTMLElement>(
-            "[data-nx-linked] :is(a[href], button)"
-          ),
-        ]
-          .filter(element => {
-            element.focus();
-            return document.activeElement === element;
-          })
-          .map(
-            element => element.getAttribute("href") ?? element.ariaLabel ?? ""
-          )
-      );
+    test("is one Tab stop for the box's link, then one for each control", async () => {
+      await page
+        .locator("[data-nx-linked]")
+        .first()
+        .evaluate(card => {
+          // Start just before the card, so the next Tab is its first stop.
+          const before = document.createElement("button");
+          before.textContent = "before";
+          card.before(before);
+          before.focus();
+        });
+      const stops: string[] = [];
+      // A frame keeps the focus for each stop inside it, so a stop is written
+      // down once; the walk ends at the card's last control, or gives up.
+      for (let press = 0; press < 10 && stops.at(-1) !== "#inner"; press += 1) {
+        await page.keyboard.press(engine.tab);
+        const stop = await page.evaluate(() => {
+          const active = document.activeElement;
+          return (
+            active?.getAttribute("href") ??
+            active?.getAttribute("aria-label") ??
+            active?.getAttribute("title") ??
+            active?.tagName ??
+            ""
+          );
+        });
+        if (stop !== stops.at(-1)) stops.push(stop);
+      }
       expect(stops).toEqual([
         "#card",
         "#button",
         "Enlarge: Plan chart",
+        "The tour",
         "#inner",
       ]);
     });
