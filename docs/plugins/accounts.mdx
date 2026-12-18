@@ -40,6 +40,36 @@ export default defineConfig({
 its records in collections it adds: run `nextly migrate:create` and `nextly migrate` after
 installing it.
 
+## Sending its emails
+
+The plugin sends every email from a [background job](/docs/jobs), so nothing goes out until the
+job queue runs. **Run the queue [on a schedule](/docs/jobs#running-the-queue), at least every 5
+minutes**: the code in a confirmation email works for 10 minutes by default, and a visitor is
+waiting for it.
+
+An email that waits longer than that still goes out, as long as its link works:
+
+| When the queue runs | What happens |
+|---|---|
+| While the code works (10 minutes) | The email goes out with its link and its code |
+| After the code expired, while the link works (24 hours) | The email goes out with its link alone |
+| After the link expired | No email. The job shows as **Failed** with `ACCOUNTS_EMAIL_LINK_EXPIRED` in **Settings › Background Jobs**, and isn't retried |
+
+Emails that carry only a link, such as a password reset or an invitation, follow the first and
+last rows. An email whose link or code was used, or replaced by a newer email, is never sent.
+
+An email with its link alone has a template of its own, so wording about a code never reaches
+someone who has none:
+
+| Template | Sent instead, after its code expired |
+|---|---|
+| Verify an address | Verify an address, sent after its code expired |
+| Confirm a new address | Confirm a new address, sent after its code expired |
+
+**If you translated or branded the first template, edit the second one too.** It doesn't take the
+first one's wording, sender, reply-to, email provider or chosen layout. Until you edit it, it goes out in
+English, from your default sender, in your default layout.
+
 ## What it offers
 
 - **Typed server functions** for every action a visitor takes, from `accountsServer()`, and the
