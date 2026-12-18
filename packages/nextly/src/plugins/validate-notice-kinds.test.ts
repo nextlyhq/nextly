@@ -154,6 +154,21 @@ describe("collectPluginNoticeKinds", () => {
     });
   });
 
+  it("refuses a key in the namespace of core's approval waiting item", () => {
+    // A plugin named `approvals` would otherwise record what reads as a
+    // command waiting for the person's approval (`approvals.waiting`).
+    const error = refusal(() =>
+      collectPluginNoticeKinds([
+        plugin([kind({ key: "approvals.waiting" })], { name: "approvals" }),
+      ])
+    );
+    expect(named(error)).toMatchObject({
+      reason: "plugin-notice-kind-core-namespace",
+      plugin: "approvals",
+      kind: "approvals.waiting",
+    });
+  });
+
   it("refuses a key declared twice by one plugin", () => {
     const error = refusal(() =>
       collectPluginNoticeKinds([plugin([kind(), kind()])])

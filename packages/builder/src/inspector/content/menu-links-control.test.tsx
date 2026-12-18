@@ -240,6 +240,14 @@ describe("the rows", () => {
     ).toBeTruthy();
   });
 
+  it("gives a typed link's address, cut short where it is long, as its tooltip", () => {
+    const href = "https://www.example.com/parts-and-service/financing-options";
+    render(<Host initial={[{ id: "x", label: "Financing", href }]} />);
+    const type = row("Financing").querySelector(".nx-form-fields__type");
+    expect(type?.textContent).toBe(href);
+    expect(type?.getAttribute("title")).toBe(href);
+  });
+
   it("reads where every picked page stands in one read, never one per page", async () => {
     const { findSitePages, asked } = sitePages(SITE);
     render(

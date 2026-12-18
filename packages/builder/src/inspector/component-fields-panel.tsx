@@ -20,6 +20,7 @@
  * @module component-fields-panel
  */
 import {
+  hiddenByDefault,
   variantOptions,
   type ComponentDocument,
   type ExposedProperty,
@@ -28,6 +29,7 @@ import {
 } from "@nextlyhq/blocks-engine";
 import {
   Button,
+  Checkbox,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -77,6 +79,7 @@ import {
   removalSentences,
   renameField,
   reservedIds,
+  setShownByDefault,
   slotSource,
   styleExposure,
   visibilityExposure,
@@ -489,6 +492,9 @@ export function VisibilityExposeControl({
             label={`Name pages see for hiding ${blockName}`}
           />
         )}
+        {field === undefined ? null : (
+          <ShownByDefault binding={binding} field={field} />
+        )}
         {problem === undefined ? null : (
           <p id={reasonId} className="nx-expose__reason" role="alert">
             {problem}
@@ -566,6 +572,56 @@ export function StyleExposeControl({
         </p>
       )}
     </div>
+  );
+}
+
+/**
+ * Whether a visibility field's block shows where a page and its variant
+ * choose nothing: the default each use starts from, as a text field's is its
+ * block's own words. Ticked is shown, as the placements' and the variants'
+ * own Shown boxes read. Hidden by default, the block is still drawn in the
+ * component's own view, marked, so it can be edited.
+ *
+ * It reads the block's default as the resolver does, so a second visibility
+ * field on the same block saying hidden unticks this one too.
+ */
+function ShownByDefault({
+  binding,
+  field,
+}: {
+  binding: ComponentFieldsBinding;
+  field: ExposedProperty;
+}): React.JSX.Element {
+  const [problem, setProblem] = useEditProblem();
+  const id = React.useId();
+  return (
+    <span className="nx-shown-default">
+      <span className="nx-shown-default__row">
+        <Checkbox
+          id={id}
+          aria-label={`Shown by default: ${field.label}`}
+          checked={
+            !hiddenByDefault(binding.context.component.exposed).has(
+              field.nodeId
+            )
+          }
+          onCheckedChange={checked => {
+            const outcome = setShownByDefault(
+              binding.context,
+              field.id,
+              checked === true
+            );
+            setProblem(outcome.applied ? undefined : outcome.reason);
+          }}
+        />
+        <label htmlFor={id}>Shown by default</label>
+      </span>
+      {problem === undefined ? null : (
+        <span className="nx-expose__reason" role="alert">
+          {problem}
+        </span>
+      )}
+    </span>
   );
 }
 
@@ -825,6 +881,9 @@ function ExposedFieldRow({
         <span className="nx-component-field__source">
           {fieldSource(editor.document, field)}
         </span>
+        {field.type === "visibility" ? (
+          <ShownByDefault binding={binding} field={field} />
+        ) : null}
       </span>
       <RowActions
         selectLabel={`Select the block ${field.label} comes from`}
