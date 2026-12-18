@@ -3,8 +3,8 @@
  * item lists only its libraries, belongs to Content: the Content menu lists
  * it, and its screens keep that menu beside them and Content lit in the rail.
  *
- * The Page Builder's own collections are the control: their screens keep the
- * Page Builder's menu.
+ * That holds for a person who may read Pages alone. The Page Builder's own
+ * collections are the control: their screens keep the Page Builder's menu.
  *
  * Reads only the rows it names, never how many there are, so it needs no lock
  * against specs adding collections.
@@ -15,6 +15,7 @@ import { expect, type Page } from "@playwright/test";
 
 import { test } from "./support/test";
 import { gotoAdmin } from "./support/admin";
+import { signInAsLimitedUser } from "./support/limited-user";
 import { waitForShellAnswers } from "./support/shell-geometry";
 
 /** The Content menu beside the page, with Pages and another collection in it. */
@@ -61,6 +62,37 @@ test("Pages is in the Content menu, whose other collections stay beside its list
   await page.waitForURL(/\/admin\/collections\/pages$/);
   await waitForShellAnswers(page);
   await expectContentMenu(page);
+});
+
+test("a person who may read Pages alone is taken to Pages, in the Content menu", async ({
+  browser,
+  page,
+  baseURL,
+}) => {
+  const reader = await signInAsLimitedUser(
+    browser,
+    page.request,
+    baseURL ?? "",
+    ["read-pages"]
+  );
+  try {
+    const view = await reader.context.newPage();
+    await view.setViewportSize({ width: 1440, height: 900 });
+    await gotoAdmin(view, "/collections");
+    await view.waitForURL(/\/admin\/collections\/pages$/);
+    await waitForShellAnswers(view);
+    const panel = view
+      .getByTestId("sub-sidebar")
+      .getByRole("navigation", { name: "Content" });
+    await expect(
+      panel.getByRole("link", { name: "Pages", exact: true })
+    ).toBeVisible();
+    await expect(
+      panel.getByRole("link", { name: "Posts", exact: true })
+    ).toHaveCount(0);
+  } finally {
+    await reader.context.close();
+  }
 });
 
 test("a library the Page Builder lists keeps the Page Builder's menu", async ({
