@@ -1045,6 +1045,12 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
       const user = readAuthenticatedUser();
 
       const result = await svc.entry.get(slug, {
+        // A read stores nothing: a Single nobody has saved answers its
+        // defaults, built and not stored, and its document is stored by the
+        // first save. So a site served on a login that may only read still
+        // answers it, rather than failing a creation it may not make.
+        createIfMissing: false,
+        whenAbsent: "default",
         // The request this read's hooks are told about.
         request,
         user,

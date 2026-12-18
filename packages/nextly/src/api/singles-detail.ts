@@ -127,8 +127,8 @@ function parseRichTextFormat(value: string | null): RichTextOutputFormat {
  * GET handler for retrieving a Single document by slug.
  *
  * This is a public endpoint - no authentication required.
- * If the Single document doesn't exist, it will be auto-created with default
- * field values.
+ * If the Single document doesn't exist, its default field values are answered,
+ * built and not stored: the first save stores the document.
  *
  * Query Parameters:
  * - depth: Relationship expansion depth (reserved for future use)
@@ -181,6 +181,10 @@ export const GET = withErrorHandler(
     );
 
     const result = await service.get(slug, {
+      // A read stores nothing: a Single nobody has saved answers its
+      // defaults, built and not stored, as the dispatcher's read does.
+      createIfMissing: false,
+      whenAbsent: "default",
       depth,
       locale,
       fallbackLocale,

@@ -1,0 +1,257 @@
+/**
+ * A Single with no stored document, read on a site whose database login may
+ * only read, on PostgreSQL and MySQL (SQLite has no logins).
+ *
+ * A site can be served read-only: its database login is granted SELECT and
+ * nothing else, so no visitor or signed-in reader can change anything. Such
+ * a site still reads Singles nobody has saved yet. What separates a correct
+ * read from a plausibly broken one:
+ * - the REST read (`GET /singles/:slug`) answers the Single's defaults and
+ *   stores nothing, even where the login could write: a read that stored the
+ *   default document, or locked rows to store it, would fail on the
+ *   read-only login and answer 500;
+ * - a Direct API read that may create the document (`findSingle` with its
+ *   default `createIfMissing`) answers the defaults on the read-only login
+ *   instead of failing, says once that it could not store them, and stores
+ *   nothing; a second read says nothing more.
+ *
+ * Each case migrates a database of its own as its owner, then starts Nextly
+ * in production through its real entry points on a second login, granted
+ * only SELECT.
+ */
+
+process.env.NEXTLY_SECRET =
+  process.env.NEXTLY_SECRET ??
+  "test-secret-must-be-at-least-32-characters-long!!";
+
+import { randomBytes } from "node:crypto";
+
+import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { createScratchDatabase } from "../../../__tests__/helpers/fresh-database";
+import { defineConfig, defineSingle, text } from "../../../config";
+import { createAdapter } from "../../../database/factory";
+import { shutdownServices } from "../../../di/register";
+import { getNextly, shutdownNextly } from "../../../init";
+import {
+  createTestNextly,
+  getConfiguredTestDialects,
+} from "../../../plugins/test-nextly";
+import { resetDispatcherForTests } from "../../../route-handler/auth-handler";
+import { createDynamicHandlers } from "../../../routeHandler";
+import { _resetEnvCache } from "../../../shared/lib/env";
+import { sanitizeConfig } from "../../../shared/types/config";
+
+/** The Single nobody has saved: readable by anyone, with a default. */
+const SLUG = "rol_about";
+const TABLE = `single_${SLUG}`;
+
+function about() {
+  return defineSingle({
+    slug: SLUG,
+    access: { read: () => true },
+    fields: [text({ name: "title", defaultValue: "Welcome" })],
+  });
+}
+
+/** What the read-only login says it could not store, in the log. */
+const COULD_NOT_STORE = /could not store/i;
+
+const DIALECTS = getConfiguredTestDialects().filter(
+  (dialect): dialect is "postgresql" | "mysql" => dialect !== "sqlite"
+);
+
+describe.each(DIALECTS)(
+  "a Single with no document, read on a read-only login (%s)",
+  dialect => {
+    let url: string;
+    let drop: () => Promise<void>;
+    /** The read-only login's name, made for the case and removed after. */
+    let reader: string;
+
+    const adapterOn = (at: string): Promise<DrizzleAdapter> =>
+      createAdapter({ type: dialect, url: at } as Parameters<
+        typeof createAdapter
+      >[0]) as Promise<DrizzleAdapter>;
+
+    /** Run `statements` as the database's owner, on a connection of its own. */
+    async function asOwner(...statements: string[]): Promise<void> {
+      const owner = await adapterOn(url);
+      try {
+        for (const statement of statements) {
+          await owner.executeQuery(statement);
+        }
+      } finally {
+        await owner.disconnect().catch(() => undefined);
+      }
+    }
+
+    /** How many documents the Single's table holds, read as the owner. */
+    async function storedDocuments(): Promise<number> {
+      const owner = await adapterOn(url);
+      try {
+        const rows = await owner.executeQuery<{ n: number | string }>(
+          `SELECT COUNT(*) AS n FROM ${TABLE}`
+        );
+        return Number(rows[0]?.n);
+      } finally {
+        await owner.disconnect().catch(() => undefined);
+      }
+    }
+
+    /**
+     * A login granted SELECT on every table of the database and nothing
+     * else, and its URL.
+     */
+    async function readOnlyLogin(): Promise<string> {
+      const database = new URL(url).pathname.replace(/^\//, "");
+      if (dialect === "postgresql") {
+        await asOwner(
+          `CREATE ROLE ${reader} LOGIN PASSWORD 'reader'`,
+          `GRANT CONNECT ON DATABASE ${database} TO ${reader}`,
+          `GRANT USAGE ON SCHEMA public TO ${reader}`,
+          `GRANT SELECT ON ALL TABLES IN SCHEMA public TO ${reader}`
+        );
+      } else {
+        await asOwner(
+          `CREATE USER '${reader}'@'%' IDENTIFIED BY 'reader'`,
+          `GRANT SELECT ON \`${database}\`.* TO '${reader}'@'%'`
+        );
+      }
+      const login = new URL(url);
+      login.username = reader;
+      login.password = "reader";
+      if (dialect === "mysql") await signInOnceOverTls(login.toString());
+      return login.toString();
+    }
+
+    /**
+     * Sign `login` in once over TLS. MySQL's default password plugin signs a
+     * new login in the first time only over TLS (or with the server's key,
+     * which mysql2 refuses to fetch over plain TCP), and then keeps it, so
+     * the site's own connections, without TLS, sign in from then on. The
+     * test server's certificate is the one it made itself.
+     */
+    async function signInOnceOverTls(login: string): Promise<void> {
+      const { createConnection } = await import("mysql2/promise");
+      const connection = await createConnection({
+        uri: login,
+        ssl: { rejectUnauthorized: false },
+      });
+      try {
+        await connection.query("SELECT 1");
+      } finally {
+        await connection.end();
+      }
+    }
+
+    beforeEach(async () => {
+      const scratch = await createScratchDatabase(dialect, "nextly_rol");
+      url = scratch.url;
+      drop = scratch.drop;
+      reader = `rol_${randomBytes(6).toString("hex")}`;
+      vi.stubEnv("DB_DIALECT", dialect);
+      vi.stubEnv("DATABASE_URL", url);
+      // A production start validates its address before it opens the database.
+      vi.stubEnv("NEXT_PUBLIC_APP_URL", "http://localhost:3000");
+      vi.stubEnv("NODE_ENV", "test");
+      _resetEnvCache();
+      // Migrated as the owner, as a deployment has it, with the Single's
+      // table empty: nobody has saved it.
+      const setup = await adapterOn(url);
+      // The Public role is given the read the Single's rule allows, as a
+      // start that can write gives it.
+      await createTestNextly({
+        adapter: setup as never,
+        singles: [about()],
+        seedPublic: true,
+      });
+      await shutdownServices();
+      await setup.disconnect().catch(() => undefined);
+    }, 180_000);
+
+    afterEach(async () => {
+      await shutdownNextly();
+      await shutdownServices();
+      resetDispatcherForTests();
+      vi.restoreAllMocks();
+      vi.unstubAllEnvs();
+      _resetEnvCache();
+      // The login's grants live in the case's database; the login itself in
+      // the server, so it goes before the database does.
+      await (
+        dialect === "postgresql"
+          ? asOwner(`DROP OWNED BY ${reader}`, `DROP ROLE ${reader}`)
+          : asOwner(`DROP USER '${reader}'@'%'`)
+      ).catch(() => undefined);
+      await drop();
+    });
+
+    /** Start in production on `at` with the Single declared. */
+    async function productionStart(at: string) {
+      vi.stubEnv("DATABASE_URL", at);
+      vi.stubEnv("NODE_ENV", "production");
+      _resetEnvCache();
+      const config = sanitizeConfig(
+        defineConfig({ singles: [about()] })
+      ) as never;
+      const nextly = await getNextly({ config });
+      return { nextly, handlers: createDynamicHandlers({ config }) };
+    }
+
+    /** The Single as a visitor reads it over REST. */
+    async function restRead(
+      handlers: ReturnType<typeof createDynamicHandlers>
+    ): Promise<Response> {
+      const path = ["singles", SLUG];
+      return handlers.GET(
+        new Request(`http://localhost/api/${path.join("/")}`),
+        { params: Promise.resolve({ params: path }) }
+      );
+    }
+
+    it("answers the REST read with the defaults and stores nothing, on the owner's login", async () => {
+      const { handlers } = await productionStart(url);
+
+      const response = await restRead(handlers);
+
+      expect(response.status, await response.clone().text()).toBe(200);
+      expect(((await response.json()) as { title?: unknown }).title).toBe(
+        "Welcome"
+      );
+      expect(await storedDocuments()).toBe(0);
+    }, 180_000);
+
+    it("answers the REST read and a creating Direct API read with the defaults on a read-only login, saying so once", async () => {
+      const login = await readOnlyLogin();
+      const warn = vi.spyOn(console, "warn");
+      const { nextly, handlers } = await productionStart(login);
+
+      const response = await restRead(handlers);
+      expect(response.status, await response.clone().text()).toBe(200);
+      expect(((await response.json()) as { title?: unknown }).title).toBe(
+        "Welcome"
+      );
+
+      // `createIfMissing` left at its default: the read may create the
+      // document, and the login refuses the write.
+      const first = (await nextly.findSingle({
+        slug: SLUG,
+        overrideAccess: true,
+      } as never)) as { title?: unknown } | null;
+      const second = (await nextly.findSingle({
+        slug: SLUG,
+        overrideAccess: true,
+      } as never)) as { title?: unknown } | null;
+
+      expect(first?.title).toBe("Welcome");
+      expect(second?.title).toBe("Welcome");
+      const said = warn.mock.calls
+        .map(call => call.map(String).join(" "))
+        .filter(line => COULD_NOT_STORE.test(line) && line.includes(SLUG));
+      expect(said).toHaveLength(1);
+      expect(await storedDocuments()).toBe(0);
+    }, 180_000);
+  }
+);

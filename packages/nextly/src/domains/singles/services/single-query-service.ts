@@ -125,6 +125,7 @@ import {
 } from "../../../shared/lib/password-fields";
 import { readLocksRows } from "../../../shared/lib/read-transaction-scope";
 import { isUniqueViolation } from "../../../shared/lib/unique-violation";
+import { refusedWrite } from "../../../shared/lib/write-refusal";
 import type { Logger } from "../../../shared/types";
 import { fieldTrustOf } from "../../collections/services/collection-query-service";
 import { entryDetails } from "../../collections/services/entry-details";
@@ -244,6 +245,10 @@ import { readSingleForCreation } from "./single-first-row";
 import { recordSingleProvenance } from "./single-provenance";
 import { singleReadPlan, tableProjection } from "./single-read-plan";
 import { applyReadShape } from "./single-read-shape";
+import {
+  creationRefused,
+  rememberRefusedCreation,
+} from "./single-refused-creation";
 import type { SingleRegistryService } from "./single-registry-service";
 import {
   assertNoNestedPasswordDefault,
@@ -3168,14 +3173,32 @@ export class SingleQueryService extends BaseService {
   > {
     const answered = await this.answerWithoutCreating(slug, options);
     if (answered !== null) return { answer: answered };
-    if (options.createIfMissing === false) {
+    // Built and not stored where the caller asked not to create it, and
+    // where this login already refused to store it (`single-refused-creation`).
+    if (
+      options.createIfMissing === false ||
+      creationRefused(this.adapter, singleMeta.tableName)
+    ) {
       return this.unstoredDefaultDocument(slug, singleMeta, options);
     }
     this.logger.info("Auto-creating Single document", { slug });
-    return {
-      doc: await this.createDefaultDocumentOnce(singleMeta),
-      translations: undefined,
-    };
+    try {
+      return {
+        doc: await this.createDefaultDocumentOnce(singleMeta),
+        translations: undefined,
+      };
+    } catch (error) {
+      // A login that may only read refuses the creation: the read still
+      // answers, with the defaults built and not stored, and says so once.
+      if (!refusedWrite(error)) throw error;
+      if (rememberRefusedCreation(this.adapter, singleMeta.tableName)) {
+        this.logger.warn(
+          `Could not store the default document of the Single "${slug}": the database login may not write. Its defaults are answered and nothing is stored until someone saves it, or a login that may write reads it.`,
+          { slug }
+        );
+      }
+      return this.unstoredDefaultDocument(slug, singleMeta, options);
+    }
   }
 
   /**
