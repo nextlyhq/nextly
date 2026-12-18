@@ -61,7 +61,7 @@
       "call": true
     },
     "companions": {
-      "@nextlyhq/blocks-react": "0.0.2-alpha.95"
+      "@nextlyhq/blocks-react": "0.0.2-alpha.96"
     },
     "access": {
       "outbound": [

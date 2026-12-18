@@ -44,6 +44,24 @@
         ],
         "singles": ["seo-settings"],
         "extends": [{ "every": ["collection", "single"] }],
+        "files": [
+          { "from": "project-files/proxy.ts", "to": "src/proxy.ts" },
+          {
+            "edit": "wrap",
+            "to": "next.config.ts",
+            "wrapper": { "import": "nextly/next", "export": "withNextly" }
+          }
+        ],
+        "conflictingFiles": [
+          {
+            "path": "src/middleware.ts",
+            "reason": "Next.js refuses to build with both a middleware file and the proxy.ts the SEO plugin adds; move what it does into src/proxy.ts, as composeProxy shows"
+          },
+          {
+            "path": "middleware.ts",
+            "reason": "Next.js refuses to build with both a middleware file and the proxy.ts the SEO plugin adds; move what it does into src/proxy.ts, as composeProxy shows"
+          }
+        ],
         "steps": { "install": true, "uninstall": true },
         "admin": {
           "pages": [
@@ -103,6 +121,7 @@
         "core": ">=0.0.2-alpha.96",
         "databases": ["postgresql", "mysql", "sqlite"],
         "plugin": { "export": "pageBuilder", "call": true },
+        "companions": { "@nextlyhq/blocks-react": "0.0.2-alpha.96" },
         "access": { "outbound": ["api.fontsource.org", "cdn.jsdelivr.net"] },
         "tables": [
           "usage_runs",
@@ -138,6 +157,34 @@
           "site-style",
           "page-builder-settings",
           "page-builder-site-code"
+        ],
+        "files": [
+          {
+            "from": "project-files/pages-route.tsx",
+            "to": "src/app/(frontend)/[[...slug]]/page.tsx"
+          }
+        ],
+        "conflictingFiles": [
+          {
+            "path": "src/app/page.tsx",
+            "reason": "it serves / too, as the page builder's pages route does, and two routes for one address stop the build; move what it shows into a page, or remove it"
+          },
+          {
+            "path": "src/app/(frontend)/page.tsx",
+            "reason": "it serves / too, as the page builder's pages route does, and two routes for one address stop the build; move what it shows into a page, or remove it"
+          },
+          {
+            "path": "src/app/[...slug]/page.tsx",
+            "reason": "it is a pages route of your own, and the page builder's beside it stops the build; keep yours, or remove it for the page builder's"
+          },
+          {
+            "path": "src/app/[[...slug]]/page.tsx",
+            "reason": "it is a pages route of your own, and the page builder's beside it stops the build; keep yours, or remove it for the page builder's"
+          },
+          {
+            "path": "src/app/(frontend)/[...slug]/page.tsx",
+            "reason": "it is a pages route of your own, and the page builder's beside it stops the build; keep yours, or remove it for the page builder's"
+          }
         ],
         "steps": { "install": true, "uninstall": false },
         "admin": {
