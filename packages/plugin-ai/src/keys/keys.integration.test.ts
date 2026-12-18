@@ -169,7 +169,7 @@ async function start(
   };
 }
 
-type Method = "GET" | "PUT" | "DELETE";
+type Method = "GET" | "PUT" | "POST" | "DELETE";
 
 /** One call to the package's routes through core's handler, as `bearer`. */
 async function call(
@@ -632,6 +632,8 @@ describe.each(getConfiguredTestDialects())("provider keys on %s", dialect => {
             },
           ],
         },
+        // Clears the kept answers, of which this site has none.
+        "POST /cache/clear": {},
       };
       const answers: string[] = [];
       const routes = definition.contributes?.routes ?? [];
@@ -639,10 +641,15 @@ describe.each(getConfiguredTestDialects())("provider keys on %s", dialect => {
       for (const route of routes) {
         const name = `${route.method} ${route.path}`;
         const method = route.method;
-        if (method !== "GET" && method !== "PUT" && method !== "DELETE") {
+        if (
+          method !== "GET" &&
+          method !== "PUT" &&
+          method !== "POST" &&
+          method !== "DELETE"
+        ) {
           throw new Error(`${name}: add a case for this method`);
         }
-        if (method === "PUT" && !(name in bodies)) {
+        if ((method === "PUT" || method === "POST") && !(name in bodies)) {
           throw new Error(`${name}: add a body for this route`);
         }
         const path = route.path
