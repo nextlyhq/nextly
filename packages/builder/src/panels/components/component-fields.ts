@@ -26,6 +26,7 @@ import {
   planRemoveExposedSlot,
   planRemoveExposure,
   planRenameExposure,
+  planSetExposureShown,
   sameStoredValue,
   type BlockDocument,
   type ComponentDocument,
@@ -434,6 +435,24 @@ export function renameField(
     editor,
     component,
     planRenameExposure(component, id, label, editor.limits)
+  );
+}
+
+/**
+ * Whether a visibility field's block shows where a page and its variant
+ * choose nothing: its default, as a text field's is its block's own words.
+ * One undo step, as a rename is.
+ */
+export function setShownByDefault(
+  context: Omit<FieldEditContext, "reserved">,
+  id: string,
+  shown: boolean
+): FieldEditOutcome {
+  const { editor, component } = context;
+  return applyFieldEdit(
+    editor,
+    component,
+    planSetExposureShown(component, id, shown, editor.limits)
   );
 }
 
