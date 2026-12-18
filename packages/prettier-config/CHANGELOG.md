@@ -1,5 +1,11 @@
 # @nextlyhq/prettier-config
 
+## 0.0.2-alpha.96
+
+### Patch Changes
+
+- [#6204](https://github.com/nextlyhq/nextly/pull/6204) [`97f2f3b`](https://github.com/nextlyhq/nextly/commit/97f2f3bb8b0b9a87b426d340d335318ba956ddcc) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - A site with Cache Components on now builds and serves its content pages, page-builder pages among them, with `nextly` installed from npm. Before, `next build` failed on the first published page with "Next.js encountered the unstable value `new Date()` while prerendering", and a page first built on request answered 500. Nextly now takes the setting from the app's `src/nextly/cached-read.ts` (`registerCachedRead`), which the root layout loads during `next build` too, and from `instrumentation.ts`, rather than from `process.env.__NEXT_CACHE_COMPONENTS`, which Next.js sets only in code it bundles. A site that copied that value into `process.env` itself can drop the copy.
+
 ## 0.0.2-alpha.95
 
 ### Patch Changes
