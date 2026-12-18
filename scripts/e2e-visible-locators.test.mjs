@@ -58,31 +58,74 @@ export function absenceOnVisibleOnlyPage(source) {
     ].map(([, name]) => name)
   );
   const found = [];
-  for (const match of source.matchAll(/\bexpect\(/g)) {
-    const from = match.index + match[0].length;
-    let depth = 1;
-    let quote = null;
-    let i = from;
-    for (; i < source.length && depth > 0; i += 1) {
-      const c = source[i];
-      if (quote) {
-        if (c === "\\") i += 1;
-        else if (c === quote) quote = null;
-      } else if (c === '"' || c === "'" || c === "`") quote = c;
-      else if (c === "(" || c === "[" || c === "{") depth += 1;
-      else if (c === ")" || c === "]" || c === "}") depth -= 1;
-    }
-    const subject = source.slice(from, i - 1).trim();
+  for (const { subject, assertion } of absenceAssertions(source)) {
     const name = /^(\w+)(?:\(\s*\))?$/.exec(subject)?.[1];
     if (!VISIBLE_ONLY.test(subject) && !(name && bound.has(name))) continue;
+    found.push(`${subject.split("(")[0]} ${assertion}`);
+  }
+  return found;
+}
+
+/**
+ * Each absence assertion in a source, by its subject (the expression `expect`
+ * is given) and its assertion, `toHaveCount(0)` or `not.toBeAttached(`.
+ */
+function absenceAssertions(source) {
+  const found = [];
+  for (const match of source.matchAll(/\bexpect\(/g)) {
+    const from = match.index + match[0].length;
+    const end = closingOf(source, from);
     const assertion =
       /^\s*\.(toHaveCount\(\s*0\s*\)|not\s*\.\s*toBeAttached\()/.exec(
-        source.slice(i)
+        source.slice(end)
       );
     if (assertion)
-      found.push(
-        `${subject.split("(")[0]} ${assertion[1].replace(/\s+/g, "")}`
-      );
+      found.push({
+        subject: source.slice(from, end - 1).trim(),
+        assertion: assertion[1].replace(/\s+/g, ""),
+      });
+  }
+  return found;
+}
+
+/**
+ * Where the bracket opened just before `from` closes: the index after it.
+ * Strings are skipped, so a bracket inside one does not count.
+ */
+function closingOf(source, from) {
+  let depth = 1;
+  let quote = null;
+  let i = from;
+  for (; i < source.length && depth > 0; i += 1) {
+    const c = source[i];
+    if (quote) {
+      if (c === "\\") i += 1;
+      else if (c === quote) quote = null;
+    } else if (c === '"' || c === "'" || c === "`") quote = c;
+    else if (c === "(" || c === "[" || c === "{") depth += 1;
+    else if (c === ")" || c === "]" || c === "}") depth -= 1;
+  }
+  return i;
+}
+
+/**
+ * Each absence assertion that reads through `includingHidden(...)` and then
+ * leaves hidden elements out again: a role lookup in the chain without
+ * `includeHidden: true`. A role locator leaves hidden elements out unless
+ * asked, so a hidden element the page should never have held would pass the
+ * assertion the chain was opened to make.
+ */
+export function absenceDroppingHidden(source) {
+  const found = [];
+  for (const { subject, assertion } of absenceAssertions(source)) {
+    if (!/^includingHidden\(/.test(subject)) continue;
+    for (const role of subject.matchAll(/\.getByRole\(/g)) {
+      const from = role.index + role[0].length;
+      const args = subject.slice(from, closingOf(subject, from) - 1);
+      if (!/\bincludeHidden\s*:\s*true\b/.test(args)) {
+        found.push(`includingHidden getByRole(${args.trim()}) ${assertion}`);
+      }
+    }
   }
   return found;
 }
@@ -116,6 +159,41 @@ describe("the browser suite's locators", () => {
       )
     );
     expect(found).toEqual([]);
+  });
+
+  it("keep hidden elements in a chain read through includingHidden", () => {
+    const found = browserSuiteFiles().flatMap(file =>
+      absenceDroppingHidden(readFileSync(path.join(ROOT, file), "utf8")).map(
+        assertion => `${file}: ${assertion}`
+      )
+    );
+    expect(found).toEqual([]);
+  });
+
+  it("tell a role lookup that drops hidden elements from one that keeps them", () => {
+    expect(
+      absenceDroppingHidden(
+        'await expect(\n  includingHidden(page).getByTestId("s").getByRole("textbox")\n).toHaveCount(0);'
+      )
+    ).toEqual(['includingHidden getByRole("textbox") toHaveCount(0)']);
+    expect(
+      absenceDroppingHidden(
+        'await expect(includingHidden(page).getByRole("tab", { name: "x" })).not.toBeAttached();'
+      )
+    ).toEqual([
+      'includingHidden getByRole("tab", { name: "x" }) not.toBeAttached(',
+    ]);
+    expect(
+      absenceDroppingHidden(
+        'await expect(includingHidden(page).getByTestId("s").getByRole("textbox", { includeHidden: true })).toHaveCount(0);'
+      )
+    ).toEqual([]);
+    // Not an absence, or not read through includingHidden: another rule's, or none.
+    expect(
+      absenceDroppingHidden(
+        'await expect(includingHidden(page).getByRole("x")).toHaveCount(1);\nawait expect(page.getByRole("x")).toHaveCount(0);'
+      )
+    ).toEqual([]);
   });
 
   it("tell an absence on a visible-only locator from one that sees hidden elements", () => {

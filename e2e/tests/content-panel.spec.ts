@@ -130,9 +130,13 @@ test("its box opens the command palette holding what was typed, and leaves the p
     contentList(page).getByRole("link", { name: "Posts", exact: true })
   ).toBeVisible();
   // An absence check sees hidden elements too: a hidden copy of the page
-  // holding the old search field would otherwise pass it.
+  // holding the old search field would otherwise pass it. Both halves keep
+  // them: the test-id lookup through `includingHidden`, and the role lookup,
+  // which leaves hidden elements out unless asked.
   await expect(
-    includingHidden(page).getByTestId("sub-sidebar").getByRole("textbox")
+    includingHidden(page)
+      .getByTestId("sub-sidebar")
+      .getByRole("textbox", { includeHidden: true })
   ).toHaveCount(0);
 });
 
