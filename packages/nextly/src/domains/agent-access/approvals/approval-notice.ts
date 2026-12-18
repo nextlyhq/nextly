@@ -20,10 +20,9 @@ import { container } from "../../../di/container";
 import { APPROVAL_REQUESTS_TABLE } from "../../../schemas/approval-requests/table-name";
 import { defineNoticeKind } from "../../notices/notice-kinds";
 
-/** The approval page of a request, in the admin. */
-export function approvalPagePath(id: string): string {
-  return `/admin/approvals/${id}`;
-}
+// The page's path lives with the request's view, which every reader of a
+// request's link shares.
+import { approvalPagePath } from "./request-view";
 
 const approvalWaitingData = z.object({
   /** The request's one line: "Purge 3 posts". */

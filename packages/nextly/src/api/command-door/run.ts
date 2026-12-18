@@ -24,6 +24,10 @@
  *   sends to the approval page is held as an approval request on the site
  *   (`domains/agent-access/approvals`), holding the operation, the input as
  *   sent and the plan, and nothing else changes;
+ * - an operation on the caller's own approval requests is handed only the
+ *   requests of the CLI credential's sign-in family, which the door read
+ *   from the credential it resolved; an API key's call is handed none, and
+ *   is refused;
  * - its Activity log row names the caller's credential, and every call that
  *   reaches an operation gets one, reads and refusals included, but a dry
  *   run, which changes nothing.
@@ -66,6 +70,7 @@ import type {
   ApprovalQuestion,
 } from "../../operations/run/approval";
 import type {
+  OperationApprovalsDependency,
   OperationRunOutcome,
   RunCaller,
   SiteHandles,
@@ -293,6 +298,27 @@ function holdAtPage(
   };
 }
 
+/**
+ * The caller's own approval requests, as the run path hands them to the operations that read
+ * and withdraw them: held to the sign-in family of the CLI credential the door resolved (a
+ * sign-in's own, shared by the agent passes made from it), never to anything the body names.
+ * None for an API key, which makes no request, nor where the site keeps none.
+ */
+function ownApprovalsOf(
+  caller: CommandDoorCaller,
+  origin: string,
+  approvals: (() => ApprovalRequests) | undefined
+): { approvals?: OperationApprovalsDependency } {
+  if (caller.kind !== "cli" || approvals === undefined) return {};
+  return {
+    approvals: {
+      requests: approvals(),
+      familyId: caller.credential.familyId,
+      origin,
+    },
+  };
+}
+
 /** The site's environment for this call, or `unknown` where it can't be read. */
 async function environmentOf(
   deps: CommandDoorEnvironmentRead
@@ -432,6 +458,7 @@ export async function runAtCommandDoor(
   }
   const actor = await deps.actorFor(caller);
   const environment = await environmentOf(deps);
+  const origin = acceptedOwnOrigin(req);
   const outcome = await list.run(
     {
       operation: op.id,
@@ -447,17 +474,12 @@ export async function runAtCommandDoor(
         environment,
         deps.approvals === undefined
           ? null
-          : holdAtPage(
-              caller,
-              call.input,
-              environment,
-              acceptedOwnOrigin(req),
-              deps.approvals
-            )
+          : holdAtPage(caller, call.input, environment, origin, deps.approvals)
       ),
       activity: actor.activity,
       site: actor.site,
       runs: { record: deps.runs(), operations: list.operations },
+      ...ownApprovalsOf(caller, origin, deps.approvals),
     }
   );
   return answerOf(op, outcome);
