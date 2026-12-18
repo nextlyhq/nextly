@@ -4,8 +4,10 @@
 // microseconds the page's cursor cannot carry. Paged by the row's time and its
 // id together, every row appears exactly once, newest first, on each dialect.
 //
-// Each dialect builds the events table from the production DDL; PostgreSQL and
-// MySQL self-skip when their URL is unset, and SQLite runs in memory.
+// Each dialect builds the events table from the production DDL. The run covers
+// the dialects it has a test database for, as every per-dialect suite picks
+// them (`getConfiguredTestDialects`): SQLite always, in memory, and PostgreSQL
+// and MySQL where their URL is set.
 
 import Database from "better-sqlite3";
 import { drizzle as drizzleSqlite } from "drizzle-orm/better-sqlite3";
@@ -16,6 +18,7 @@ import { Pool } from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { makeTestContext } from "../../../../database/__tests__/integration/helpers/test-db";
+import { getConfiguredTestDialects } from "../../../../plugins/test-nextly";
 import { nextlySchemaEventsMysql } from "../../../../schemas/schema-events/mysql";
 import { nextlySchemaEventsPg } from "../../../../schemas/schema-events/postgres";
 import { nextlySchemaEventsSqlite } from "../../../../schemas/schema-events/sqlite";
@@ -100,12 +103,10 @@ async function everyPage(db: unknown, dialect: Dialect, limit: number) {
 
 const HARNESSES: Array<{
   dialect: Dialect;
-  available: boolean;
   open: () => Promise<Harness>;
 }> = [
   {
     dialect: "sqlite",
-    available: true,
     open: async () => {
       const sqlite = new Database(":memory:");
       for (const stmt of getSchemaEventsDdl("sqlite")) sqlite.exec(stmt);
@@ -128,7 +129,6 @@ const HARNESSES: Array<{
   },
   {
     dialect: "postgresql",
-    available: makeTestContext("postgresql").available,
     open: async () => {
       const pool = new Pool({
         connectionString: makeTestContext("postgresql").url ?? undefined,
@@ -179,7 +179,6 @@ const HARNESSES: Array<{
   },
   {
     dialect: "mysql",
-    available: makeTestContext("mysql").available,
     open: async () => {
       const pool = createPool({ uri: makeTestContext("mysql").url ?? "" });
       const raw = pool.promise();
@@ -214,13 +213,12 @@ const HARNESSES: Array<{
   },
 ];
 
-for (const { dialect, available, open } of HARNESSES) {
-  describe(`Load more on the schema journal (${dialect})`, () => {
-    if (!available) {
-      it.skip(`Skipping: no ${dialect} test database`, () => {});
-      return;
-    }
+const CONFIGURED = new Set<Dialect>(getConfiguredTestDialects());
 
+for (const { dialect, open } of HARNESSES.filter(h =>
+  CONFIGURED.has(h.dialect)
+)) {
+  describe(`Load more on the schema journal (${dialect})`, () => {
     let harness: Harness;
 
     beforeAll(async () => {
