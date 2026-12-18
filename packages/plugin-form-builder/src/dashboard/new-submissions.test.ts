@@ -8,6 +8,7 @@
  * suite's question (`new-submissions.integration.test.ts`); this one is about
  * what the widget asks and what it makes of the answer.
  */
+import type { WidgetReadServices } from "@nextlyhq/plugin-sdk";
 import { describe, expect, it } from "vitest";
 
 import { formBuilder } from "../plugin";
@@ -21,7 +22,8 @@ import {
   type NewSubmissionsData,
 } from "./new-submissions";
 
-type Row = Record<string, unknown>;
+/** A row as the widget's reads answer one. */
+type Row = Awaited<ReturnType<WidgetReadServices["find"]>>["items"][number];
 
 interface FindOptions {
   where?: Record<string, Record<string, unknown>>;

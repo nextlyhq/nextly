@@ -1,6 +1,6 @@
 {
   "name": "@nextlyhq/plugin-page-builder",
-  "version": "0.0.2-alpha.92",
+  "version": "0.0.2-alpha.97",
   "description": "Visual page builder plugin for Nextly (blocks, drag-and-drop, server-first rendering)",
   "license": "MIT",
   "type": "module",
@@ -45,11 +45,12 @@
   },
   "files": [
     "dist",
-    "README.md"
+    "README.md",
+    "project-files"
   ],
   "nextly": {
     "format": 1,
-    "core": ">=0.0.2-alpha.92",
+    "core": ">=0.0.2-alpha.97",
     "databases": [
       "postgresql",
       "mysql",
@@ -58,6 +59,9 @@
     "plugin": {
       "export": "pageBuilder",
       "call": true
+    },
+    "companions": {
+      "@nextlyhq/blocks-react": "0.0.2-alpha.97"
     },
     "access": {
       "outbound": [
@@ -99,6 +103,34 @@
       "site-style",
       "page-builder-settings",
       "page-builder-site-code"
+    ],
+    "files": [
+      {
+        "from": "project-files/pages-route.tsx",
+        "to": "src/app/(frontend)/[[...slug]]/page.tsx"
+      }
+    ],
+    "conflictingFiles": [
+      {
+        "path": "src/app/page.tsx",
+        "reason": "it serves / too, as the page builder's pages route does, and two routes for one address stop the build; move what it shows into a page, or remove it"
+      },
+      {
+        "path": "src/app/(frontend)/page.tsx",
+        "reason": "it serves / too, as the page builder's pages route does, and two routes for one address stop the build; move what it shows into a page, or remove it"
+      },
+      {
+        "path": "src/app/[...slug]/page.tsx",
+        "reason": "it is a pages route of your own, and the page builder's beside it stops the build; keep yours, or remove it for the page builder's"
+      },
+      {
+        "path": "src/app/[[...slug]]/page.tsx",
+        "reason": "it is a pages route of your own, and the page builder's beside it stops the build; keep yours, or remove it for the page builder's"
+      },
+      {
+        "path": "src/app/(frontend)/[...slug]/page.tsx",
+        "reason": "it is a pages route of your own, and the page builder's beside it stops the build; keep yours, or remove it for the page builder's"
+      }
     ],
     "steps": {
       "install": true,

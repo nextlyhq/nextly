@@ -263,12 +263,21 @@ async function upsert(
     );
     return;
   }
+  const pathKey = sha256(path);
   try {
     await ctx.services.collections.createEntry(
       slug,
       {
-        pathKey: sha256(path),
+        pathKey,
         path,
+        // The row's own slug is its address's key, given rather than left
+        // to Nextly to make from the page's name. A made slug is unique only
+        // by a check before the insert, so pages named alike, recorded at
+        // once by a build's workers, were each given the same slug and all
+        // but one refused; the address's key is one per address, so only
+        // two writes for one address ever meet, and the one that loses
+        // changes the row the other made, below.
+        slug: pathKey,
         ...values,
       },
       { as: "system" }

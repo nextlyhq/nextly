@@ -12,11 +12,10 @@ import {
   perLanguageMovesFrom,
   perLanguageMoveWhy,
 } from "../../../domains/i18n/per-language-move-guidance";
-import { immediateMessage } from "../../../errors/describe-error";
 import { NextlyError } from "../../../errors/nextly-error";
 import { CliError, type CliErrorParts } from "../cli-error";
 import { defineCodes } from "../define";
-import { messageWithCause, sentences } from "../messages";
+import { forTerminal, operatorMessage, sentences } from "../messages";
 
 /** An input refusal in the refusing check's own words: its first sentence, then the rest. */
 function refusedInput(error: NextlyError): CliErrorParts {
@@ -163,39 +162,25 @@ export function issueLines(error: NextlyError): string[] {
     );
 }
 
-/** `error`, whatever it is, as the catch-all code, keeping its own words and its detail. */
+/**
+ * `error`, whatever it is, as the catch-all code, keeping its own words and its detail.
+ *
+ * The Why is what the operator reads: an internal or configuration error's log message (their
+ * public messages are generic on purpose), any other error's own message, with the deepest cause
+ * after it (`operatorMessage`). The text shape and `--json` both print it, so it is redacted as a
+ * log line is, and a path under the home folder is shortened to `~`.
+ */
 export function unexpectedError(error: unknown): CliError {
-  if (NextlyError.is(error)) {
-    // The public message of an internal error is deliberately generic ("An unexpected error
-    // occurred."), so its operator headline is the log message; any other error's public message
-    // is the sentence written for the person reading it. The fault is the deepest cause.
-    const headline =
-      error.code === "INTERNAL_ERROR" && error.logMessage
-        ? error.logMessage
-        : error.publicMessage;
-    // A validation error's summary is only "Validation failed."; its issues say what failed.
-    const issues = issueLines(error);
-    return new CliError(
-      "UNEXPECTED_ERROR",
-      {
-        what: "The command stopped on an error Nextly did not expect.",
-        why:
-          issues.length > 0
-            ? issues.join("\n")
-            : messageWithCause(headline, error.cause),
-        next: "Run it again with `--verbose` to see the details, and report it at https://github.com/nextlyhq/nextly/issues if it keeps happening.",
-      },
-      error
-    );
-  }
+  // A validation error's summary is only "Validation failed."; its issues say what failed.
+  const issues = NextlyError.is(error) ? issueLines(error) : [];
   return new CliError(
     "UNEXPECTED_ERROR",
     {
       what: "The command stopped on an error Nextly did not expect.",
-      why: messageWithCause(
-        immediateMessage(error),
-        error instanceof Error ? error.cause : undefined
-      ),
+      why:
+        issues.length > 0
+          ? forTerminal(issues.join("\n"))
+          : operatorMessage(error),
       next: "Run it again with `--verbose` to see the details, and report it at https://github.com/nextlyhq/nextly/issues if it keeps happening.",
     },
     error instanceof Error ? error : undefined

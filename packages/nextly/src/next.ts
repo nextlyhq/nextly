@@ -29,6 +29,7 @@ import {
   newestMigrationIn,
   type RunnersFolderReading,
 } from "./domains/schema/build-schema-version";
+import { NextlyError } from "./errors/nextly-error";
 import { nextlyTracingIncludes } from "./next-runtime-includes";
 import { statedDialect } from "./shared/lib/stated-dialect";
 import { DEFAULT_MIGRATIONS_DIR } from "./shared/types/migrations-dir-default";
@@ -64,6 +65,12 @@ const NEXTLY_SERVER_EXTERNAL_PACKAGES = [
   "drizzle-kit",
   // Auth (jose is a pure ESM package, no native bindings)
   "jose",
+  // Loaded at run time and broken by a bundle: the password hasher, the image
+  // library (a native binding) and the compiler that loads the config. A new
+  // project's config lists them; here too, for a config wrapped with no list.
+  "bcryptjs",
+  "sharp",
+  "esbuild",
   // The command line's keychain: a native binding no bundler can place in a
   // server chunk. No app graph reaches it (a test walks them); listed so a
   // later reach loads it from node_modules instead of failing the bundle.
@@ -238,7 +245,18 @@ function withUploadHeaders(
   const theirs = nextConfig.headers as
     | (() => Promise<NextlyHeaderRule[]>)
     | undefined;
-  return async () => [...((await theirs?.()) ?? []), ...nextlyUploadHeaders()];
+  return async () => {
+    const ours = nextlyUploadHeaders();
+    // A config that sends the upload rules itself, as a new project's does
+    // from its own `headers()`, gets them once: its copies are dropped and
+    // Nextly's kept last, since Next.js applies the last matching rule for a
+    // header and the SVG policy must win over a site-wide one.
+    const sent = new Set(ours.map(rule => JSON.stringify(rule)));
+    const own = ((await theirs?.()) ?? []).filter(
+      rule => !sent.has(JSON.stringify(rule))
+    );
+    return [...own, ...ours];
+  };
 }
 
 /**
@@ -624,23 +642,38 @@ function loadRunnersReading(): RunnersFolderReading {
   return loaded.readMigrationFolderSync;
 }
 
-export function withNextly<T extends Record<string, unknown>>(
-  nextConfig: T,
+export function withNextly<T extends object>(
+  // A function is an object too, but not a config this can wrap.
+  nextConfig: T extends (...args: never[]) => unknown ? never : T,
   options: WithNextlyOptions = {}
 ): T {
+  // Next.js also takes a config written as a function of the build phase.
+  // Spread as an object it would keep none of the app's settings, so it is
+  // refused here, at the one place that would lose them, rather than lost.
+  if (typeof nextConfig === "function") {
+    throw NextlyError.configuration({
+      logMessage:
+        "withNextly() takes a Next.js config object, not a function of the build phase: call withNextly() on the object it returns.",
+    });
+  }
+  // Any object: Next.js types a config as `NextConfig`, an interface with no
+  // index signature, so asking for `Record<string, unknown>` refused
+  // `withNextly(nextConfig)` in a typed next.config.ts. Read through one view
+  // of its fields; what comes back keeps the config's own type.
+  const config = nextConfig as Record<string, unknown>;
   // Read while Next.js loads the config, before anything builds or serves.
   // Only here does Nextly see `partialPrefetching`: Next.js passes it to no
   // code at run time.
   warnIfCacheComponentsOff(
     {
-      cacheComponents: nextConfig.cacheComponents,
-      partialPrefetching: nextConfig.partialPrefetching,
+      cacheComponents: config.cacheComponents,
+      partialPrefetching: config.partialPrefetching,
     },
     "this next.config"
   );
 
   const existing =
-    (nextConfig.serverExternalPackages as string[] | undefined) ?? [];
+    (config.serverExternalPackages as string[] | undefined) ?? [];
 
   // Merge without duplicates
   const merged = [
@@ -659,10 +692,10 @@ export function withNextly<T extends Record<string, unknown>>(
   // app's own. So the app's entries, from either place, are merged with
   // Nextly's at the top level, and none is left under `experimental`.
   const { outputFileTracingIncludes: experimentalIncludes, ...experimental } =
-    (nextConfig.experimental as Record<string, unknown> | undefined) ?? {};
+    (config.experimental as Record<string, unknown> | undefined) ?? {};
   const includes = mergeIncludes(
     mergeIncludes(
-      nextConfig.outputFileTracingIncludes as TracingIncludes | undefined,
+      config.outputFileTracingIncludes as TracingIncludes | undefined,
       experimentalIncludes as TracingIncludes | undefined
     ),
     { "/**": nextlyTracingIncludes() }
@@ -688,7 +721,7 @@ export function withNextly<T extends Record<string, unknown>>(
   if (buildVersion !== undefined) {
     process.env[BUILD_SCHEMA_VERSION_ENV] = buildVersion;
   }
-  const env = nextConfig.env as Record<string, string> | undefined;
+  const env = config.env as Record<string, string> | undefined;
 
   return {
     ...nextConfig,
@@ -696,15 +729,15 @@ export function withNextly<T extends Record<string, unknown>>(
       ? {}
       : { env: { ...env, [BUILD_SCHEMA_VERSION_ENV]: buildVersion } }),
     serverExternalPackages: merged,
-    ...(nextConfig.experimental === undefined ? {} : { experimental }),
+    ...(config.experimental === undefined ? {} : { experimental }),
     outputFileTracingIncludes: includes,
     // The app's own list stands where it set one; otherwise Nextly's, so the
     // crawlers it names read each page's whole head in the first HTML.
-    htmlLimitedBots: nextConfig.htmlLimitedBots ?? nextlyHtmlLimitedBots,
-    rewrites: withRootFileRewrites(nextConfig, options),
+    htmlLimitedBots: config.htmlLimitedBots ?? nextlyHtmlLimitedBots,
+    rewrites: withRootFileRewrites(config, options),
     // Local uploads Next.js serves as static files carry the headers the
     // uploads route sends.
-    headers: withUploadHeaders(nextConfig),
+    headers: withUploadHeaders(config),
   };
 }
 

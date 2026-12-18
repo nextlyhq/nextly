@@ -196,9 +196,12 @@ import {
   checkedTypeRules,
   rulesFromOptions,
   type ReadStructuredDataRules,
-  type StructuredDataOptions,
   type StructuredDataBrand,
 } from "./structured-data/rules";
+import {
+  checkedSiteNodes,
+  type SeoStructuredDataOptions,
+} from "./structured-data/site-nodes";
 import { seoTabParts } from "./tab/install";
 import { SEO_GROUP } from "./tab/typed";
 import {
@@ -354,8 +357,11 @@ export interface SeoPluginOptions {
    *
    * Structured data is written with absolute addresses, so `baseUrl` is
    * needed for any to be served.
+   *
+   * `nodes` adds the site's own nodes to each page's graph, linked to the
+   * plugin's by `@id` (see {@link SeoStructuredDataOptions.nodes}).
    */
-  structuredData?: StructuredDataOptions;
+  structuredData?: SeoStructuredDataOptions;
   /**
    * @experimental What every page's social card states beyond the page:
    * the site's name, until one is saved in the SEO settings, the language
@@ -941,6 +947,8 @@ export function seoPlugin(options: SeoPluginOptions = {}): PluginDefinition {
     defaultSeoFields({ hardLengthLimits: options.hardLengthLimits === true });
   const pagePermissions = options.pagePermissions === true;
   const goneAnswer = goneAnswerOf(options.gonePage);
+  // Checked here, so a value that is not a function fails when the site starts.
+  const siteNodes = checkedSiteNodes(options.structuredData?.nodes);
   const seoGroup = group({
     name: "seo",
     label: "SEO",
@@ -1076,7 +1084,8 @@ export function seoPlugin(options: SeoPluginOptions = {}): PluginDefinition {
                 ),
                 readSocialCardRules
               ),
-              structuredDataFromSettings(readStructuredDataRules)
+              structuredDataFromSettings(readStructuredDataRules),
+              siteNodes
             ),
             plainCopies
           ),
@@ -1495,7 +1504,10 @@ export function seoPlugin(options: SeoPluginOptions = {}): PluginDefinition {
       settingsPage: SETTINGS_PAGE_HREF,
       // Setup lives on the Overview, whose checklist reports how far along it is.
       setup: { page: OVERVIEW_PAGE_HREF, progress: SETUP_PROGRESS_ROUTE_PATH },
-      appearance: { icon: "Search", label: "SEO", tint: "blue" },
+      // A globe: how the site appears on the web. Not `Search`, which the
+      // rail's Search button wears, and which made SEO read as a second way
+      // into search.
+      appearance: { icon: "Globe", label: "SEO", tint: "blue" },
       description:
         "Add an SEO meta field group to your collections, with title, description and social preview fields",
     },

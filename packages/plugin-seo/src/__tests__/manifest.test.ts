@@ -17,7 +17,10 @@ describe("the plugin's manifest", () => {
     // Every module of the plugin imports the SDK at run time. As a peer, a
     // site that listed it among its devDependencies started without it in
     // production; as a dependency, it is installed wherever the plugin is.
-    expect(manifest.dependencies?.["@nextlyhq/plugin-sdk"]).toBe("workspace:*");
+    // The range is `workspace:^`, published as `^<version>`, so npm can move
+    // the SDK with the rest of Nextly on an upgrade; an exact version pins
+    // it, and the upgrade fails with ERESOLVE.
+    expect(manifest.dependencies?.["@nextlyhq/plugin-sdk"]).toBe("workspace:^");
     expect(manifest.peerDependencies?.["@nextlyhq/plugin-sdk"]).toBeUndefined();
     expect(manifest.devDependencies?.["@nextlyhq/plugin-sdk"]).toBeUndefined();
   });

@@ -26,6 +26,7 @@ vi.mock("../build-record", () => ({ recordBuiltPage }));
 // The head as a cache kept it: the provider, where pages are recorded as
 // their head is answered, is never asked.
 vi.mock("nextly/runtime", () => ({
+  cachedReadRegistered: () => false,
   cachedFind: async () => ({ collection: "nx_seo_code_pages", row: null }),
   contentPageMetadata: async () => ({ title: "Kept" }),
 }));

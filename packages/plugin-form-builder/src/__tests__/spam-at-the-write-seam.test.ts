@@ -48,7 +48,11 @@ function writeOf(
   const ip = "ip" in opts ? opts.ip : "203.0.113.7";
   const row = asPluginSubmission(
     { form, data: payload },
-    { form: { id: form, fields: (opts.fields ?? FIELDS) as never } }
+    {
+      // A handler's ordinary row, not spam it keeps as evidence.
+      keepAsEvidence: false,
+      form: { id: form, fields: (opts.fields ?? FIELDS) as never },
+    }
   );
   return {
     data: row,
