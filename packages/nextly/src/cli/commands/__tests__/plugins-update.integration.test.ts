@@ -783,7 +783,7 @@ describe.each(DIALECTS)("nextly plugins update (%s)", dialect => {
           await at.query(`SELECT label FROM ${items} WHERE id = 'kept-1'`)
         ).toEqual([{ label: "kept" }]);
         expect(at.runs()).toEqual([
-          `add ${NOTES}@1.0.0`,
+          `add --save-exact ${NOTES}@1.0.0`,
           `add --save-exact ${NOTES}@2.0.0`,
         ]);
       } finally {
@@ -812,7 +812,7 @@ describe.each(DIALECTS)("nextly plugins update (%s)", dialect => {
         expect(installedVersion(at.cwd, BROKEN)).toBe("1.0.0");
         expect(await at.tables()).toEqual(tablesBefore);
         expect(at.runs()).toEqual([
-          `add ${BROKEN}@1.0.0`,
+          `add --save-exact ${BROKEN}@1.0.0`,
           `add --save-exact ${BROKEN}@2.0.0`,
           "install --no-frozen-lockfile",
         ]);
@@ -848,7 +848,7 @@ describe.each(DIALECTS)("nextly plugins update (%s)", dialect => {
         }
         expect(everyFile(at.cwd)).toEqual(before);
         expect(await at.tables()).toEqual(tablesBefore);
-        expect(at.runs()).toEqual([`add ${REACH}@1.0.0`]);
+        expect(at.runs()).toEqual([`add --save-exact ${REACH}@1.0.0`]);
       } finally {
         await at.drop();
       }
@@ -1104,7 +1104,7 @@ describe("what nextly plugins update changes nothing for", () => {
         );
         expect(everyFile(at.cwd)).toEqual(before);
         expect(registry.asked.length).toBe(asked);
-        expect(at.runs()).toEqual([`add ${NOTES}@1.0.0`]);
+        expect(at.runs()).toEqual([`add --save-exact ${NOTES}@1.0.0`]);
       } finally {
         await at.drop();
       }

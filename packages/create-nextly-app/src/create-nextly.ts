@@ -11,6 +11,7 @@ import {
   projectNextlyVersion,
   readBundledSkills,
   skillsVersionMismatch,
+  skillHomesFor,
   writeAgentSkills,
 } from "./generators/agent-skills";
 import { generateEnv } from "./generators/env";
@@ -61,6 +62,7 @@ import {
   nextlyVersionConflicts,
 } from "./lib/nextly-release";
 import { packageVersion } from "./lib/package-version";
+import { MIGRATIONS_DIR } from "./lib/project-paths";
 import { localTemplateSource } from "./lib/templates";
 // The prompt layer and colours, shaped for a screen that is not a terminal
 // and for --json, where standard output holds only the JSON document.
@@ -225,6 +227,7 @@ function withPlanAnswers(options: CreateNextlyOptions): CreateNextlyOptions {
     // the host needs.
     host: options.host ?? answers.host,
     skills: options.skills ?? (answers.agents && answers.agents.length > 0),
+    agents: options.agents ?? answers.agents,
   };
 }
 
@@ -576,6 +579,7 @@ export async function createNextly(
           ? options.databaseUrl
           : undefined),
       skills: plan.agents.length > 0,
+      agents: plan.agents,
       // A plugin is asked nothing about hosting; its plan has no host.
       host: plan.start === "plugin" ? undefined : plan.host,
       packageManager:
@@ -1176,7 +1180,12 @@ export async function createNextly(
             // The update command names this CLI's release, whose tag publishes
             // this bundle; the release the skills were checked against may
             // be an older one whose tag carries no user skills.
-            await writeAgentSkills(cwd, agentSkills, packageVersion())
+            await writeAgentSkills(
+              cwd,
+              agentSkills,
+              packageVersion(),
+              skillHomesFor(options.agents)
+            )
           );
         } else {
           warnings.push(mismatch);
@@ -1256,7 +1265,8 @@ export async function createNextly(
             s.stop(`Added ${label}`);
             const next = features[features.indexOf(feature) + 1];
             if (next) s.start(`Adding ${FEATURE_PLUGINS[next].label}...`);
-          }
+          },
+          { newProject: isFreshProject }
         );
       } catch (error) {
         if (!(error instanceof FeatureAddError)) throw error;
@@ -1454,7 +1464,7 @@ export async function createNextly(
       `  While you develop, ${pc.bold(devCommand)} applies schema changes to your database at once; ${pc.bold(`${binaryRunner(pm)} nextly migrate:check`)} lists the changes not yet in a migration.`
     );
     lines.push(
-      `  Before you deploy, capture them with ${pc.bold(`${binaryRunner(pm)} nextly migrate:create <name>`)}, and commit the ${pc.dim("src/db/migrations")} folder with your config.`
+      `  Before you deploy, capture them with ${pc.bold(`${binaryRunner(pm)} nextly migrate:create <name>`)}, and commit the ${pc.dim(MIGRATIONS_DIR)} folder with your config.`
     );
     // A new project's build script runs the migrations; an existing app keeps
     // its own build script, which this run does not change.

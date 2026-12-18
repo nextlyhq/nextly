@@ -49,7 +49,7 @@ const state = vi.hoisted(() => ({
   pinned: [] as string[],
   permissionList: {
     hasAnswer: true,
-    isFetching: false,
+    retrying: false,
     error: null as Error | null,
   },
 }));
@@ -106,7 +106,7 @@ vi.mock("@admin/hooks/useCurrentUserPermissions", () => ({
     retry: () => {},
     hasPermission: () => true,
     hasAnswer: state.permissionList.hasAnswer,
-    isFetching: state.permissionList.isFetching,
+    retrying: state.permissionList.retrying,
     error: state.permissionList.error,
   }),
 }));
@@ -180,7 +180,7 @@ beforeEach(() => {
     { id: "3", slug: "homepage", label: "Homepage" },
   ] as unknown as ApiSingle[];
   state.pluginCollectionItems = [];
-  state.permissionList = { hasAnswer: true, isFetching: false, error: null };
+  state.permissionList = { hasAnswer: true, retrying: false, error: null };
   state.pinsLoaded = true;
   state.pinned = [];
 });
@@ -379,12 +379,12 @@ describe("where a click on Content lands, as the page has it", () => {
     ];
     // Fails against judging the plugin items on a list not yet read: none
     // would be granted, and the page would say there is nothing to open.
-    state.permissionList = { hasAnswer: false, isFetching: true, error: null };
+    state.permissionList = { hasAnswer: false, retrying: false, error: null };
     expect(landing()).toEqual({ status: "pending" });
     const offline = new Error("offline");
     state.permissionList = {
       hasAnswer: false,
-      isFetching: false,
+      retrying: false,
       error: offline,
     };
     expect(landing()).toMatchObject({
@@ -394,11 +394,11 @@ describe("where a click on Content lands, as the page has it", () => {
     // Asked again: the failure kept meanwhile is not yet the answer.
     state.permissionList = {
       hasAnswer: false,
-      isFetching: true,
+      retrying: true,
       error: offline,
     };
     expect(landing()).toEqual({ status: "pending" });
-    state.permissionList = { hasAnswer: true, isFetching: false, error: null };
+    state.permissionList = { hasAnswer: true, retrying: false, error: null };
     expect(landing()).toEqual({
       status: "settled",
       landing: { kind: "open", href: "/admin/plugins/shop/orders" },
@@ -428,7 +428,7 @@ describe("where a click on Content lands, as the page has it", () => {
   });
 
   it("never waits on the permission list for a reader with a collection or Single to open", () => {
-    state.permissionList = { hasAnswer: false, isFetching: true, error: null };
+    state.permissionList = { hasAnswer: false, retrying: false, error: null };
     expect(landing()).toEqual({
       status: "settled",
       landing: { kind: "open", href: "/admin/collections/pages" },

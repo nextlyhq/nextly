@@ -12,8 +12,8 @@
 
 import type { ElementType, JSX } from "react";
 
-import * as Icons from "@admin/components/icons";
 import { Database } from "@admin/components/icons";
+import { iconByName } from "@admin/components/icons/icon-by-name";
 import { Link } from "@admin/components/ui/link";
 import { buildRoute, ROUTES } from "@admin/constants/routes";
 import { contentIcon } from "@admin/lib/content-icons";
@@ -32,8 +32,6 @@ import { PaletteSearchBox } from "./SidebarSearch";
 
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "./index";
 
-const ICONS = Icons as unknown as Record<string, ElementType>;
-
 /** The admin's own rail entries, whose icons it draws itself. */
 const CORE_RAIL_ICONS = new Map<string, ElementType>(
   getFilteredMenuItems(true).map(item => [item.id, item.icon])
@@ -42,7 +40,9 @@ const CORE_RAIL_ICONS = new Map<string, ElementType>(
 /** The icon of a remembered entry: the admin's own, or the one it named. */
 function iconOf(id: string, named: string | undefined): ElementType {
   return (
-    CORE_RAIL_ICONS.get(id) ?? (named ? ICONS[named] : undefined) ?? Database
+    CORE_RAIL_ICONS.get(id) ??
+    (named ? iconByName(named) : undefined) ??
+    Database
   );
 }
 

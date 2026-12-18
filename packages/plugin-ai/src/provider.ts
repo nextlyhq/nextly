@@ -9,6 +9,8 @@ import {
 import {
   AI_MODEL_ROLES,
   type AIProvider,
+  type AIProviderEmbedOutcome,
+  type AIProviderEmbedRequest,
   type AIProviderRunRequest,
   type AIProviderStatus,
   type AIRunUsage,
@@ -16,6 +18,7 @@ import {
 
 import { AI_PERMISSION_REFS } from "./permissions";
 import { SDK_TELEMETRY_OFF } from "./providers/sdk-telemetry";
+import type { ResolvedRole } from "./roles/resolve";
 import type { AIRunner, AIRuntime, RoleTarget } from "./runtime";
 
 /** Retries a provider call gets after its first attempt fails. */
@@ -133,6 +136,48 @@ async function* streamedFrom(
 }
 
 /**
+ * An embedding of `request`'s texts by the embedding role's model, or its
+ * fallback where the first provider failed, with the provider and model
+ * that answered: core is handed only the outcome, and the ledger needs to
+ * know which of the two to price it at, as both may name one model.
+ */
+export async function embedAnswered(
+  runtime: AIRuntime,
+  request: AIProviderEmbedRequest,
+  // The embedding role as the caller resolved and checked it, when it did.
+  role?: ResolvedRole
+): Promise<{
+  outcome: AIProviderEmbedOutcome;
+  answeredBy: { readonly provider: string; readonly model: string };
+}> {
+  const { result, answeredBy } = await runtime.call(
+    "embedding",
+    target =>
+      calling(target, () =>
+        embedMany({
+          model: target.source.embeddingModel(target.model),
+          values: [...request.texts],
+          maxRetries: MAX_RETRIES,
+          telemetry: SDK_TELEMETRY_OFF,
+        })
+      ),
+    role
+  );
+  return {
+    outcome: {
+      vectors: result.embeddings,
+      usage: {
+        model: answeredBy.model,
+        tokensIn: result.usage.tokens,
+        tokensOut: 0,
+        estimatedCostMicroUsd: null,
+      },
+    },
+    answeredBy: { provider: answeredBy.provider, model: answeredBy.model },
+  };
+}
+
+/**
  * The model call a run pipeline builds on: it sends a run's input, as JSON, to
  * the model the task's role is mapped to, and hands back the answer and its
  * usage. It knows nothing of the task's instructions, abilities or where its
@@ -190,27 +235,7 @@ export function directRunner(runtime: AIRuntime): AIRunner {
           ),
         };
       }),
-    embed: async request => {
-      const { result, answeredBy } = await runtime.call("embedding", target =>
-        calling(target, () =>
-          embedMany({
-            model: target.source.embeddingModel(target.model),
-            values: [...request.texts],
-            maxRetries: MAX_RETRIES,
-            telemetry: SDK_TELEMETRY_OFF,
-          })
-        )
-      );
-      return {
-        vectors: result.embeddings,
-        usage: {
-          model: answeredBy.model,
-          tokensIn: result.usage.tokens,
-          tokensOut: 0,
-          estimatedCostMicroUsd: null,
-        },
-      };
-    },
+    embed: async request => (await embedAnswered(runtime, request)).outcome,
   };
 }
 

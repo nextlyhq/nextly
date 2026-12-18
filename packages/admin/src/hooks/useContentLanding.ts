@@ -162,12 +162,12 @@ function stillAsking(answers: {
  */
 function settledOrAsking(
   landing: ContentLanding,
-  permissionList: { isFetching: boolean; error: Error | null },
+  permissionList: { retrying: boolean; error: Error | null },
   retry: () => void
 ): ContentLandingState {
   if (landing.kind !== "unknown") return { status: "settled", landing };
   // A failure kept while the list is asked again is not yet the answer.
-  const permissionsError = permissionList.isFetching
+  const permissionsError = permissionList.retrying
     ? null
     : permissionList.error;
   // The pins are read just after the first render: waited for, never failed.
@@ -276,7 +276,7 @@ export function useContentLanding({
     retry,
     hasPermission,
     hasAnswer: permissionsAnswered,
-    isFetching,
+    retrying,
     error,
   } = useCurrentUserPermissions();
   const branding = useBranding();
@@ -320,7 +320,7 @@ export function useContentLanding({
       pluginItemsKnown: permissionsAnswered,
       pinsKnown: pinsRead(collectionPins, singles),
     }),
-    { isFetching, error },
+    { retrying, error },
     retry
   );
 }

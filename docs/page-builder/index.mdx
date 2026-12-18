@@ -175,8 +175,16 @@ The places are the main menu (`"standalone"`), `"collections"`, `"singles"`, `"u
 
 ## Render the pages
 
-A plugin cannot add routes to your Next.js app, so you declare one catch-all route and
-let `createPublicBlocksPage` fill it. It resolves the incoming path against your
+`nextly plugins add @nextlyhq/plugin-page-builder` adds one route that serves every page
+and the homepage, `src/app/(frontend)/[[...slug]]/page.tsx`, made with
+`createPublicContentPage` (see [Serve the homepage from your route](/docs/page-builder/home-page#serve-the-homepage-from-your-route)),
+and installs `@nextlyhq/blocks-react`, which the route imports, beside the plugin. It never
+writes over a file of yours, and it names a route of yours that serves `/` too
+(`src/app/page.tsx` or `src/app/(frontend)/page.tsx`): two routes for one address stop the
+build, so move what that file shows into a page, or remove it. The file is yours to change.
+
+To write the route yourself, declare one catch-all route and let `createPublicBlocksPage`
+fill it. It resolves the incoming path against your
 collections, 404s on a miss, and renders the stored document. Each published page is
 built ahead of time and served from the cache, and publishing or unpublishing it, or
 anything it is drawn from, refreshes it.

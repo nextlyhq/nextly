@@ -99,6 +99,9 @@ export {
 // A Form's picked form, by the rule the block draws with, for the editor's
 // panel, canvas notice and page checks. `@experimental`.
 export { pickedForm } from "./blocks/form";
+// The event a Form sends once a send is accepted, for a site's analytics to
+// hook, and a listener for it that a React effect can stop. `@experimental`.
+export { FORM_SENT_EVENT, onFormSent, type FormSentDetail } from "./form-sent";
 // A Menu's stored links as the page reads them, for the editor's panel and
 // page checks to read and write the same links, ids and one level of
 // dropdowns; and the name a link's label goes by on the canvas, which the
