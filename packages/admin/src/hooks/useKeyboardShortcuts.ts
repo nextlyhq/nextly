@@ -235,7 +235,8 @@ function isInsideField(element: Element | null): boolean {
  *
  * Shortcuts:
  * - Ctrl+S: Save (when form is dirty and not submitting)
- * - Escape: Cancel and go back (only when `onCancel` is given)
+ * - Escape: Go back, when nothing is unsaved and the focus is in no field (only when
+ *   `onCancel` is given)
  *
  * @param options - Entry form shortcut options
  */
@@ -270,12 +271,17 @@ export function useEntryFormShortcuts({
       // keystroke meant.
       key: "Escape",
       action: onCancel,
-      description: "Cancel and go back",
-      // Out of a field's own controls too, not only its text boxes. A field draws buttons (a
+      description: "Go back, when nothing is unsaved",
+      // Only a form with nothing unsaved. Leaving one that holds unsaved work opens the prompt
+      // asking whether to discard it, and an Escape meant for something else (a menu just
+      // closed, a focus that fell to the page, a button some browsers leave unfocused when it is
+      // clicked) was the commonest way there. Unsaved work is left by a deliberate leave, the
+      // breadcrumb or the back button, which still asks.
+      //
+      // And out of a field's own controls, not only its text boxes. A field draws buttons (a
       // picker's results, a card's remove, a toolbar's menus), and Escape pressed on one, to
-      // close what it opened or just after closing it, is meant for the field. Leaving the form
-      // from there asked whether to discard every change.
-      when: () => !isInsideField(document.activeElement),
+      // close what it opened or just after closing it, is meant for the field.
+      when: () => !isDirty && !isInsideField(document.activeElement),
     });
   }
 

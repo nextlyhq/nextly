@@ -99,17 +99,21 @@ describe("saving from inside the field being edited", () => {
   it("fires mod+s while typing, and leaves Escape to the field", () => {
     const onSave = vi.fn();
     const onCancel = vi.fn();
-    function Form(): null {
-      useEntryFormShortcuts({ onSave, onCancel, isDirty: true });
+    function Form({ isDirty }: { isDirty: boolean }): null {
+      useEntryFormShortcuts({ onSave, onCancel, isDirty });
       return null;
     }
-    render(<Form />, { wrapper: Wrapper });
+    const view = render(<Form isDirty />, { wrapper: Wrapper });
 
     const field = withField();
     field.focus();
 
     pressFrom(field, "s", { ctrlKey: true });
     expect(onSave).toHaveBeenCalledTimes(1);
+
+    // Nothing unsaved from here on: a form holding unsaved work is never left by Escape, so
+    // what is shown below is the field's part alone.
+    view.rerender(<Form isDirty={false} />);
 
     // Escape stays out of fields: it is how a menu, popover or IME composition is dismissed, and
     // cancelling the whole form out from under one of those is not what the keystroke meant.
@@ -128,7 +132,7 @@ describe("saving from inside the field being edited", () => {
     // used to leave the form and ask whether to discard every change.
     const onCancel = vi.fn();
     function Form(): null {
-      useEntryFormShortcuts({ onSave: vi.fn(), onCancel, isDirty: true });
+      useEntryFormShortcuts({ onSave: vi.fn(), onCancel, isDirty: false });
       return null;
     }
     render(<Form />, { wrapper: Wrapper });
@@ -147,6 +151,26 @@ describe("saving from inside the field being edited", () => {
     document.body.append(outside);
     outside.focus();
     pressFrom(outside, "Escape");
+    expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves only a form with nothing unsaved, so Escape never asks to discard", () => {
+    // Leaving a form that holds unsaved work opens the prompt asking whether
+    // to discard it, and an Escape meant for something else (a closed menu, a
+    // focus that fell to the page) is the commonest way to get there. With
+    // unsaved work the form is left by a deliberate leave, which still asks.
+    const onCancel = vi.fn();
+    function Form({ isDirty }: { isDirty: boolean }): null {
+      useEntryFormShortcuts({ onSave: vi.fn(), onCancel, isDirty });
+      return null;
+    }
+    const view = render(<Form isDirty />, { wrapper: Wrapper });
+    pressFrom(document.body, "Escape");
+    expect(onCancel).not.toHaveBeenCalled();
+
+    // The control: the same Escape on a form with nothing unsaved leaves it.
+    view.rerender(<Form isDirty={false} />);
+    pressFrom(document.body, "Escape");
     expect(onCancel).toHaveBeenCalledTimes(1);
   });
 

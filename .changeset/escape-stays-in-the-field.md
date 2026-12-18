@@ -29,4 +29,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-Escape inside an entry's field no longer asks whether to discard the whole entry. In the relationship picker, Escape now closes the picker and puts the focus back on its Add or Select button. Picking a result in a field that holds many keeps the focus in the picker's search box. Escape on any of a field's own buttons stays with the field. The Unsaved Changes prompt now opens only when you leave the entry, for example with Escape pressed outside every field or by navigating away.
+Escape in an entry's editing form no longer offers to discard your work. With unsaved changes, Escape never leaves the form; you leave by the breadcrumb or the browser's back button, which still ask first. With nothing unsaved, Escape still goes back, though not while the focus is in a field. In the related-document picker, Escape closes the picker and puts the focus back on its Add or Select button. After a pick in a field that holds many, the focus stays in the picker's search box. Help lists the Escape shortcut as "Go back, when nothing is unsaved".

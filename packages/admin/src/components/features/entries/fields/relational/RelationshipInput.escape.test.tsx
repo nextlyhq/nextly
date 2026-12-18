@@ -61,7 +61,9 @@ const TAGS = {
 
 function Form({ onCancel }: { onCancel: () => void }): ReactElement {
   const form = useForm<{ tags: unknown }>({ defaultValues: { tags: [] } });
-  useEntryFormShortcuts({ onSave: () => {}, onCancel, isDirty: true });
+  // A form with nothing unsaved, the one Escape may leave: so a picker that
+  // let the key through would show here as the form being left.
+  useEntryFormShortcuts({ onSave: () => {}, onCancel, isDirty: false });
   return (
     <div data-field="tags">
       <RelationshipInput name="tags" field={TAGS} control={form.control} />

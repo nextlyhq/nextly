@@ -241,7 +241,15 @@ export function RelationshipSearch({
    */
   const handleKeyDown = useCallback(
     (event: KeyboardEvent<HTMLDivElement>) => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
+      // An Escape during composition belongs to the input method, which it
+      // tells to abandon what is being composed.
+      if (
+        event.key !== "Escape" ||
+        event.defaultPrevented ||
+        event.nativeEvent.isComposing
+      ) {
+        return;
+      }
       event.preventDefault();
       event.stopPropagation();
       onClose();
