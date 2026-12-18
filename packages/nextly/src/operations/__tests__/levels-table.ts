@@ -90,6 +90,34 @@ export const CORE_LEVELS_TABLE: Readonly<Record<string, LevelsRow>> = {
     chatExposed: false,
     personOnly: true,
   },
+  // Read the caller's own approval requests on a site: the list, and one request. Only a site
+  // keeps them, under the sign-in its door resolved.
+  "approvals.list": {
+    level: "read",
+    raises: [],
+    effects: PLAIN,
+    doors: ["site"],
+    chatExposed: false,
+    personOnly: false,
+  },
+  "approvals.get": {
+    level: "read",
+    raises: [],
+    effects: PLAIN,
+    doors: ["site"],
+    chatExposed: false,
+    personOnly: false,
+  },
+  // Taking back one's own request that still waits grants nothing and touches nobody else's
+  // work: a draft. A second try changes nothing more (it is refused), and the request is kept.
+  "approvals.reject": {
+    level: "draft",
+    raises: [],
+    effects: PLAIN,
+    doors: ["site"],
+    chatExposed: false,
+    personOnly: false,
+  },
   // Saves a site in the project's file, after reading the site's discovery document over the
   // network; \`sites remove\` puts it back. A second run with the same name is refused.
   "sites.add": {

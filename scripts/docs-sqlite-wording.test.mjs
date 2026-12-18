@@ -5,9 +5,9 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 /**
- * The docs describe SQLite in one agreed sentence: great on your own machine
- * and on a single server, and PostgreSQL on Vercel, where a function's disk
- * does not last. Calling it "for local demos only" tells people that the
+ * The docs describe SQLite in one agreed wording: it works on your own
+ * computer and on a single server, and on Vercel and similar hosts, where a
+ * function's disk does not last, PostgreSQL or MySQL is the choice. Calling it "for local demos only" tells people that the
  * database a new project starts on is not fit for the single-server site it
  * serves well. These tests keep the sentence on the pages people choose a
  * database from, and keep any other verdict and the old wording out of every
@@ -16,9 +16,18 @@ import { describe, expect, it } from "vitest";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
-/** The agreed description, as it reads inside a sentence. */
+/**
+ * The agreed description, as it reads inside a sentence or a table cell. On its
+ * own it is two sentences, "SQLite works on your own computer and on a single
+ * server. On Vercel and similar hosts, use PostgreSQL or MySQL.", which
+ * `AGREED` accepts as the same wording.
+ */
 const SENTENCE =
-  "great on your own machine and on a single server; on Vercel, choose PostgreSQL";
+  "works on your own computer and on a single server; on Vercel and similar hosts, use PostgreSQL or MySQL";
+
+/** The agreed wording in either form, its two halves joined by `;` or `. `. */
+const AGREED =
+  /works on your own computer and on a single server(?:;|\.)\s+on Vercel and similar hosts, use PostgreSQL or MySQL/gi;
 
 /** The pages that describe SQLite to someone choosing a database. */
 const PAGES = [
@@ -47,6 +56,8 @@ const OLD_WORDINGS = [
   /\blocal only\b/i,
   /\bnot for production\b/i,
   /\bnot localhost\b.*\bsqlite\b/i,
+  // The sentence the docs used before this wording.
+  /\bgreat on your own machine\b/i,
 ];
 
 /**
@@ -109,14 +120,13 @@ function readerPages() {
 const read = file => readFileSync(resolve(repoRoot, file), "utf-8");
 
 /** Whether a text states the sentence, its first letter in either case. */
-export const statesTheSentence = text =>
-  text.toLowerCase().includes(SENTENCE.toLowerCase());
+export const statesTheSentence = text => {
+  AGREED.lastIndex = 0;
+  return AGREED.test(unwrapped(text));
+};
 
 /** A text with every copy of the sentence taken out, any case. */
-const withoutSentence = text =>
-  text
-    .split(new RegExp(SENTENCE.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"))
-    .join(" ");
+const withoutSentence = text => text.split(AGREED).join(" ");
 
 /**
  * The lines of a page that describe SQLite in an old wording, as
@@ -194,7 +204,9 @@ export function unwrapped(text) {
 }
 
 export function otherDescriptionsIn(text) {
-  text = unwrapped(text);
+  // The two-sentence form is read as one sentence, so splitting at its full
+  // stop does not leave half of the agreed wording to be judged on its own.
+  text = unwrapped(text).replace(AGREED, SENTENCE);
   const found = [];
   // The database the previous sentence or line ended on, for a verdict that
   // follows it without naming one: "SQLite. It is not for production." and a
@@ -283,7 +295,7 @@ describe("docs: how SQLite is described", () => {
     ]) {
       expect(oldWordingsIn("page.mdx", line)).toHaveLength(1);
     }
-    expect(oldWordingsIn("page.mdx", `SQLite is ${SENTENCE}.`)).toEqual([]);
+    expect(oldWordingsIn("page.mdx", `SQLite ${SENTENCE}.`)).toEqual([]);
     // The same words about something other than SQLite are not this check's.
     expect(
       oldWordingsIn(
@@ -293,14 +305,21 @@ describe("docs: how SQLite is described", () => {
     ).toEqual([]);
     expect(
       statesTheSentence(
-        "Great on your own machine and on a single server; on Vercel, choose PostgreSQL."
+        "SQLite works on your own computer and on a single server. On Vercel and similar hosts, use PostgreSQL or MySQL."
       )
     ).toBe(true);
+    // The sentence used before this wording now counts as an old one.
+    expect(
+      oldWordingsIn(
+        "page.mdx",
+        "SQLite is great on your own machine and on a single server; on Vercel, choose PostgreSQL."
+      )
+    ).toHaveLength(1);
   });
 
   it("would catch a second description beside the agreed one", () => {
     const page = [
-      `SQLite is ${SENTENCE}.`,
+      `SQLite ${SENTENCE}.`,
       "Pick SQLite only when you are trying something out locally, never in production.",
     ].join("\n");
     expect(otherDescriptionsIn(page)).toEqual([
@@ -315,7 +334,7 @@ describe("docs: how SQLite is described", () => {
   });
 
   it("would catch a verdict added inside the agreed sentence", () => {
-    const added = `SQLite is ${SENTENCE}, and SQLite is recommended for production.`;
+    const added = `SQLite ${SENTENCE}, and SQLite is recommended for production.`;
     expect(otherDescriptionsIn(added)).toEqual([added]);
     // A clause about another database beside the agreed wording is not one.
     expect(
@@ -329,7 +348,7 @@ describe("docs: how SQLite is described", () => {
     "SQLite adapter (not for production)",
     "| [SQLite](x) | 3.38+ | Not recommended for production. |",
     "| SQLite | Local only |",
-    `SQLite is ${SENTENCE} (but not in production).`,
+    `SQLite ${SENTENCE} (but not in production).`,
     "Pick SQLite only when you are prototyping.",
     "- SQLite — recommended for production",
     "| @foo | SQLite | Not for production |",
@@ -358,7 +377,9 @@ describe("docs: how SQLite is described", () => {
     // A place named after SQLite is not a verdict carried over to it.
     "PostgreSQL, MySQL, or SQLite. Local disk by default; S3 or Vercel Blob for storage.",
     // The agreed sentence wrapped across two lines is still the agreed one.
-    "SQLite is great on your own machine and on a single server;\non Vercel, choose PostgreSQL.",
+    "SQLite works on your own computer and on a single server;\non Vercel and similar hosts, use PostgreSQL or MySQL.",
+    // The agreed wording as two sentences is still the agreed one.
+    "SQLite works on your own computer and on a single server. On Vercel and similar hosts, use PostgreSQL or MySQL.",
   ])("would leave %s alone", line => {
     expect(otherDescriptionsIn(line)).toEqual([]);
   });

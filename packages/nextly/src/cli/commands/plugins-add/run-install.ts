@@ -65,15 +65,21 @@ export interface PlannedInstallRun {
  * scaffold and `nextly upgrade` declare them; any other package is recorded
  * as the package manager records it by default. The exact flag applies to a
  * whole run, so a mix of the two takes two runs: the others first, as they
- * may be peers Nextly's packages need, then Nextly's.
+ * may be peers Nextly's packages need, then Nextly's. `exact` records every
+ * package at exactly its version, as an update records the one its plan
+ * approved.
  */
 export function installRuns(
   pm: PackageManager,
   packages: readonly PackageToInstall[],
-  dev = false
+  dev = false,
+  exact = false
 ): PlannedInstallRun[] {
   const groups = [
-    { exact: false, specs: packages.filter(p => !isNextlyPackage(p.name)) },
+    {
+      exact,
+      specs: packages.filter(p => !isNextlyPackage(p.name)),
+    },
     { exact: true, specs: packages.filter(p => isNextlyPackage(p.name)) },
   ];
   return groups

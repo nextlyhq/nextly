@@ -4,7 +4,7 @@ description: Contribute collections, extend existing entities (including Builder
 ---
 
 A plugin's schema contributions flow through the **same unified merge pipeline** as your
-app's own code-first schema and the Visual Schema Builder's schema. The host can read them
+app's own code-first schema and the Schema Builder's schema. The host can read them
 _without running your plugin_, so the admin and codegen can reason about them.
 
 ## Contribute new entities
@@ -340,27 +340,50 @@ When you remove a plugin from `defineConfig({ plugins })`, its contributed table
 Nextly does **not** auto-drop them (your data is never deleted behind your back). Its
 collections and Singles can still be read, but every write to them is refused until the
 plugin is added back, because the access rules, hooks and validation that guarded them
-left with the plugin. Use the
-`prune` CLI to review and remove them:
+left with the plugin. To remove them, add the plugin back to your config and uninstall it,
+as described below; `nextly prune` keeps them.
 
-```bash
-nextly prune                      # dry run — lists orphaned plugin:* tables/columns/permissions
-nextly prune --accept-data-loss   # actually drops them (and their data + seeded permissions)
-```
-
-`prune` only ever targets `plugin:<name>` provenance. Code-first (`code`) and
-Builder (`ui`) entities are **always retained** — they're yours, not the plugin's. This
-is why declaring everything through `contributes` (rather than creating tables yourself
-with raw SQL through `ctx.db.raw`) matters: it's what lets uninstall be clean and reversible.
+Code-first (`code`) and Builder (`ui`) entities are yours, not the plugin's. This is why
+declaring everything through `contributes` (rather than creating tables yourself with raw
+SQL through `ctx.db.raw`) matters: it's what lets uninstall be clean and reversible.
 
 A departed plugin's Singles and field groups stay too: `nextly db:sync`, with
-`--remove-orphaned` as well, keeps them and names each with its plugin. `prune` takes
-collections only. Such a Single is read as before and takes no writes until the plugin is back.
+`--remove-orphaned` as well, keeps them and names each with its plugin. Such a Single is
+read as before and takes no writes until the plugin is back.
 
-On a site that keeps migration files, remove all of them with a migration instead:
-`nextly migrate:create` writes the one that drops what left your config, and `nextly migrate`
-applies it with your consent. Dropped by `prune` there, a table is one the applied migrations
-still record, and `nextly migrate` refuses until it is back.
+Taking a plugin out of your config never deletes its data, whichever road the change takes: a
+development start or configuration reload, `nextly db:sync` (`--remove-orphaned` included),
+`nextly migrate:create`, `nextly migrate`, `nextly migrate:check` or a deploy. Its collections,
+Singles and field groups keep their tables, rows and registry rows, and its settings stay.
+`migrate:create` writes no migration that drops them, and `nextly migrate` and
+`migrate:check` do not count them as changes waiting for one. `nextly migrate`'s core upgrade
+keeps a column, index or check the plugin added to one of Nextly's own tables where the site's
+records name the plugin as its owner and no app migration wrote it.
+
+Each migration records which plugin contributes each entity. On a history written before that
+record, `migrate:create` and `migrate:check` read the plugin from the database `DATABASE_URL`
+reaches, read-only. With no database reachable, `migrate:check` reports the plugin's entities
+as removals waiting for a migration, so run it where the database can be read.
+
+A kept entity is rebuilt from its recorded settings, not from its table, so some of what the
+plugin gave it is not carried yet: a field of the plugin's own field type (its storage reads as
+text once the plugin is gone), a column or index added through a schema hook, and anything else
+an app migration wrote for the plugin, on its own collections or on Nextly's tables.
+`migrate:check` reports these as changes, and `nextly migrate` refuses with changes no
+migration records rather than dropping them. Only `migrate:create` writes a change to them,
+and only with `--accept-data-loss`, which names the loss, where the change drops data.
+
+On a site that keeps migration files, `nextly migrate` records such a plugin as **removed from
+code, data kept**. Added back, it is treated as after `plugins uninstall --keep-data`: it is
+refused at start until `nextly plugins install <name>` reinstates it, which a deploy's build runs for
+each configured plugin, and it then finds its data where it left it.
+
+Removing the data is a choice of its own: add the plugin back to your config, then run
+`nextly plugins uninstall <name>`, which drops its tables once you accept the data loss.
+`nextly db:sync` and `nextly prune` name that command for each plugin they find, and neither
+drops a departed plugin's collections, `--accept-data-loss` given or not. Tables a development push made,
+with no applied plugin module to undo them, are refused
+([`PLUGIN_UNINSTALL_IRREVERSIBLE`](/docs/cli/errors/plugin-uninstall-irreversible)).
 
 Releases up to 0.0.2-alpha.81 recorded a plugin's Singles and field groups, and collections
 under its legacy top-level `collections` key, as the app's own. A development start, a
@@ -406,7 +429,12 @@ refusal names each one and its owner. Remove them in their owner's code and migr
 uninstall with `--keep-data`, which drops nothing. A full uninstall also deletes the
 plugin's settings (secrets included), its owner records and its migration history, so a
 later install starts from nothing. It forgets them only once its DOWNs have removed
-everything it added to other owners' tables; if one is left, it keeps them and refuses
+everything they carry of what it added to other owners' tables (a column or index it added to
+a collection's, Single's, field group's or core table rides the app's migrations, so no DOWN
+drops it: the uninstall leaves it in place and keeps the record that it is the plugin's, so
+a development push and the core upgrade keep it after that, though `nextly migrate:create`
+does not yet and, given the data-loss consent, writes a column's removal); if one is left,
+it keeps them and refuses
 (`PLUGIN_UNINSTALL_IRREVERSIBLE`), and before anything runs when no applied module is left to remove it: drop what it names and run the uninstall again. Every other refusal comes before anything runs. After an
 uninstall, with or without `--keep-data`, the boot refuses the plugin while it is
 still listed (`PLUGIN_SCHEMA_UNINSTALLED`): remove it from the config, or install it
