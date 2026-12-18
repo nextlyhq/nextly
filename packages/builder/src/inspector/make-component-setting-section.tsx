@@ -148,6 +148,52 @@ export function MakeSettingSection(
   );
 }
 
+/**
+ * The page's half of a setting the host added, as one edit, and what to say
+ * once it is applied; `op` is `null` where none can be made.
+ *
+ * - With a field picked: this placement's new setting bound to it.
+ * - Made with no field: a property each page may set, bound to nothing. The
+ *   placement stores what it shows now as its own value of it: it keeps
+ *   showing the same, the host keeps a setting only while a placement binds
+ *   it or stores a value of it, and one undo takes the value and the setting
+ *   back together. A prop the component leaves empty is stored as cleared,
+ *   which shows nothing, as it does now.
+ */
+function madeEdit(
+  document: BlockDocument,
+  placement: MakeSettingPlacement,
+  candidate: SettingCandidate,
+  made: { settingId: string; label: string; picked: Picked | undefined }
+): { op: BuilderOp | null; said: string } {
+  const component = placement.label;
+  if (made.picked === undefined) {
+    const node = findNode(document.nodes, placement.nodeId);
+    const value =
+      candidate.value === undefined ? { $unset: true } : candidate.value;
+    return {
+      op:
+        node === undefined ? null : setOverrideOp(node, made.settingId, value),
+      said: `“${made.label}” is a property of ${component} now, which each page can change. The change to ${component} is saved with the page.`,
+    };
+  }
+  const { op } = pickOp(
+    {
+      document,
+      nodeId: placement.nodeId,
+      prop: settingBindingKey(made.settingId),
+      clearsOnBind: undefined,
+      entryLink: undefined,
+    },
+    made.picked,
+    undefined
+  );
+  return {
+    op,
+    said: `“${made.picked.label}” is a setting of ${component} now, connected to that field here. The change to ${component} is saved with the page.`,
+  };
+}
+
 /** One prop the placement may make a setting, with its picker. */
 function CandidateRow({
   placement,
@@ -205,48 +251,16 @@ function CandidateRow({
       setNote({ text: answer.refusal, tone: "refused" });
       return;
     }
-    // Made with no field: a property each page may set, bound to nothing.
-    // The placement stores what it shows now as its own value of it, as one
-    // edit: it keeps showing the same, the host keeps a setting only while
-    // a placement binds it or stores a value of it, and one undo takes the
-    // value and the setting back together. A prop the component leaves
-    // empty is stored as cleared, which shows nothing, as it does now.
-    if (picked === undefined) {
-      const node = findNode(latest.current.nodes, placement.nodeId);
-      const value =
-        candidate.value === undefined ? { $unset: true } : candidate.value;
-      if (
-        node === undefined ||
-        !placement.onApply(setOverrideOp(node, answer.settingId, value))
-      ) {
-        setNote({ text: EDIT_REFUSED, tone: "refused" });
-        return;
-      }
-      setNote({
-        text: `“${label}” is a property of ${placement.label} now, which each page can change. The change to ${placement.label} is saved with the page.`,
-        tone: "kept",
-      });
-      return;
-    }
-    const { op } = pickOp(
-      {
-        document: latest.current,
-        nodeId: placement.nodeId,
-        prop: settingBindingKey(answer.settingId),
-        clearsOnBind: undefined,
-        entryLink: undefined,
-      },
+    const made = madeEdit(latest.current, placement, candidate, {
+      settingId: answer.settingId,
+      label,
       picked,
-      undefined
-    );
-    if (op === null || !placement.onApply(op)) {
+    });
+    if (made.op === null || !placement.onApply(made.op)) {
       setNote({ text: EDIT_REFUSED, tone: "refused" });
       return;
     }
-    setNote({
-      text: `“${picked.label}” is a setting of ${placement.label} now, connected to that field here. The change to ${placement.label} is saved with the page.`,
-      tone: "kept",
-    });
+    setNote({ text: made.said, tone: "kept" });
   };
 
   const name = candidate.label;
