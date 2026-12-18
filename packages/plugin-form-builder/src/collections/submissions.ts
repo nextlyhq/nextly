@@ -253,18 +253,22 @@ function builtInSubmissionFields(formSlug: string): FieldConfig[] {
 
 /**
  * The fields a host added to the submissions collection: every named
- * top-level field that is not one of the plugin's own, and not one the host
- * hid from the admin. The submission page shows them, since it replaces the
- * default editor that would have drawn them.
+ * top-level field of the collection as built that is not one of the
+ * plugin's own, and not one the host hid from the admin. The submission page
+ * shows them, since it replaces the default editor that would have drawn
+ * them. Read from the built collection rather than building it again, so a
+ * host's function-style override is asked once and the page describes the
+ * fields the collection was registered with.
  */
 export function submissionExtensionFields(
-  pluginConfig: ResolvedFormBuilderConfig
+  pluginConfig: ResolvedFormBuilderConfig,
+  collection: Pick<CollectionConfig, "fields">
 ): Array<{ name: string; label: string; type: string }> {
   const builtIn = new Set(
     builtInSubmissionFields(pluginConfig.formOverrides.slug).map(fieldName)
   );
-  return submissionsCollection(pluginConfig)
-    .fields.filter(field => !hiddenFromAdmin(field))
+  return collection.fields
+    .filter(field => !hiddenFromAdmin(field))
     .map(field => ({
       name: fieldName(field),
       label: fieldLabel(field),

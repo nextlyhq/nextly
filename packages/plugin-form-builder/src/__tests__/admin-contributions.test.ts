@@ -135,13 +135,18 @@ describe("the fields a host adds to submissions", () => {
         ],
       },
     });
-    expect(submissionExtensionFields(config)).toEqual([
+    expect(
+      submissionExtensionFields(config, submissionsCollection(config))
+    ).toEqual([
       { name: "priority", label: "Priority", type: "select" },
       { name: "source", label: "source", type: "text" },
     ]);
   });
 
   it("are none on a plain install", () => {
-    expect(submissionExtensionFields(formBuilder().config)).toEqual([]);
+    const { config } = formBuilder();
+    expect(
+      submissionExtensionFields(config, submissionsCollection(config))
+    ).toEqual([]);
   });
 });

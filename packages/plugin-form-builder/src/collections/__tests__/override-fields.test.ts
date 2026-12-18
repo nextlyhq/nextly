@@ -65,4 +65,17 @@ describe("fields a host adds to the plugin's collections", () => {
       [...plain.submissions, "source"].sort()
     );
   });
+
+  it("are asked of a function once, so the collection and what the admin is told of it agree", () => {
+    let calls = 0;
+    formBuilder({
+      formSubmissionOverrides: {
+        fields: ({ defaultFields }) => {
+          calls += 1;
+          return [...defaultFields, text({ name: `extra${calls}` })];
+        },
+      },
+    });
+    expect(calls).toBe(1);
+  });
 });
