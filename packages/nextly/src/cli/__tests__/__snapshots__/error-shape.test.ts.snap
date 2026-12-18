@@ -2826,6 +2826,20 @@ exports[`each code, as a command ends with it > SITE_PRODUCTION_TAKEN 1`] = `
   Docs: https://nextlyhq.com/docs/cli/errors/site-production-taken  (SITE_PRODUCTION_TAKEN)"
 `;
 
+exports[`each code, as a command ends with it > SITE_RUN_CONFIRMATION_REQUIRED 1`] = `
+"✗ \`nextly media delete\` was not run on example.com: it asks before it is sent, and nobody could be asked here. Nothing was sent to run.
+  Why:  A change on a live site, run on your own sign-in, goes ahead only once you confirm it. No terminal is attached to ask (or \`--non-interactive\` was given, or \`CI\` is set), and \`--yes\` was not given.
+  Next: Run it again from your own terminal and type live when asked: --yes never answers a run that removes content or media.
+  Docs: https://nextlyhq.com/docs/cli/errors/site-run-confirmation-required  (SITE_RUN_CONFIRMATION_REQUIRED)"
+`;
+
+exports[`each code, as a command ends with it > SITE_RUN_DECLINED 1`] = `
+"✗ \`nextly media delete\` was not run on example.com: the name typed is not "live". Nothing was sent to run.
+  Why:  A run that removes content or media on a live site goes ahead from a person's terminal only once they type the site's saved name exactly. Anything else, Enter and the end of input included, is no.
+  Next: Run the command again and type live when asked.
+  Docs: https://nextlyhq.com/docs/cli/errors/site-run-declined  (SITE_RUN_DECLINED)"
+`;
+
 exports[`each code, as a command ends with it > SITE_SIGN_IN_ELSEWHERE 1`] = `
 "✗ The saved site "live" is at https://example.net, and the sign-in kept for it was made at https://example.com. Nothing was sent to either.
   Why:  A sign-in is sent only to the address it was made at. The saved site's address and its issuer name different places: the saved-sites file may have been edited to send your sign-in elsewhere.
@@ -3026,4 +3040,11 @@ exports[`each code, as a command ends with it > WORKFLOW_CANNOT_ATTACH 1`] = `
   Why:  \`editorial\` cannot be attached to \`pages\`: it does not keep drafts: set \`status: true\` and \`versions: { drafts: true }\`.
   Next: Give each target what its workflow needs, such as drafts, or attach the workflow elsewhere, then run the command again.
   Docs: https://nextlyhq.com/docs/cli/errors/workflow-cannot-attach  (WORKFLOW_CANNOT_ATTACH)"
+`;
+
+exports[`each code, as a command ends with it > YES_NOT_ACCEPTED 1`] = `
+"✗ \`nextly media delete\` was not run on example.com: this run needs consent to lose data, given by the command's own consent flag or answered at a terminal; --yes never gives it. Nothing was sent to run.
+  Why:  --yes answers routine questions only: never consent to remove content or media on a live site, and never a live site's question about a run an agent makes.
+  Next: Run it again without --yes: a person answers its question at their own terminal, and the site's own rules decide an agent's run.
+  Docs: https://nextlyhq.com/docs/cli/errors/yes-not-accepted  (YES_NOT_ACCEPTED)"
 `;

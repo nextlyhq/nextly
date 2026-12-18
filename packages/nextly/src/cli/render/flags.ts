@@ -3,8 +3,10 @@
  * on every command that takes it: `--json` on every one, `--dry-run` where a dry run returns the plan, `--no-wait` where
  * the run goes on in the background or can be held for a person's approval on a live site, `--fields` on every list and get, `--limit`, `--after` and
  * `--all` on every list, `--locale` where the operation reads or writes content, `--reveal`
- * where it can print a secret, and `--production-database` where a run on this machine can be
- * refused for its database's production stamp (a critical run, or one that removes data). A command whose operation declares none of these takes none of
+ * where it can print a secret, `--production-database` where a run on this machine can be
+ * refused for its database's production stamp (a critical run, or one that removes data), and
+ * `--yes` where a run on a live site may write, to answer its routine question
+ * (`cli/site-questions`). A command whose operation declares none of these takes none of
  * them but `--json`, so an unknown flag is refused rather than ignored. The flags that carry the
  * operation's own input, `--data` and a flag per field, come from its input schema
  * (`input-flags.ts`).
@@ -52,15 +54,17 @@ export const FLAG_HELP = Object.freeze({
   reveal: "Print the secret, which is otherwise left out",
   productionDatabase:
     "Run it even though this database is stamped production, for this run only",
+  yes: "Answer yes to a live site's routine question; never to removing content or media",
 });
 
 /**
- * Whether a run of `operation` can be held for a person's approval, which the command line then
- * waits on: one that may write (`mayWrite`: a level above `read`, a rule that raises it, or a long
- * run), on a live site's door. The level its input reaches is what the site's approval policy
- * weighs, so a read a rule can raise is held too.
+ * Whether a run of `operation` may write on a live site: one that may write (`mayWrite`: a level
+ * above `read`, a rule that raises it, or a long run), on a live site's door. Such a run can be
+ * held for a person's approval, which the command line then waits on, and can be asked about at
+ * the person's terminal before it is sent. The level its input reaches is what both weigh, so a
+ * read a rule can raise counts too.
  */
-function canBeHeld(operation: FlaggedOperation): boolean {
+function writesOnSite(operation: FlaggedOperation): boolean {
   return (
     (operation.doors ?? []).includes("site") &&
     operation.level !== undefined &&
@@ -90,9 +94,13 @@ export function addOperationFlags(
   // Every command writes the one document when asked (`output-mode.ts`).
   command.option("--json", FLAG_HELP.json);
   if (operation.dryRun) withDryRun(command);
-  if (operation.long || canBeHeld(operation)) {
+  if (operation.long || writesOnSite(operation)) {
     command.option("--no-wait", FLAG_HELP.noWait);
   }
+  // Only where a run can be asked about: on a command that can't write on a live site there is no
+  // question to answer, so `--yes` there is refused as unknown rather than taken and ignored. On a
+  // command that can, run on this machine with no site, the run path refuses it (`yesWithoutSite`).
+  if (writesOnSite(operation)) command.option("--yes", FLAG_HELP.yes);
   if (verb === "list" || verb === "get") {
     command.option("--fields <a,b>", FLAG_HELP.fields);
   }

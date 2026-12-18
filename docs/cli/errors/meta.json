@@ -330,6 +330,8 @@
     "site-not-signed-in",
     "site-operation-not-offered",
     "site-production-taken",
+    "site-run-confirmation-required",
+    "site-run-declined",
     "site-sign-in-elsewhere",
     "site-unreachable",
     "sites-file-damaged",
@@ -359,6 +361,7 @@
     "data-steps-backup-declined",
     "data-steps-backup-not-confirmed",
     "widget-generate-cancelled",
-    "workflow-cannot-attach"
+    "workflow-cannot-attach",
+    "yes-not-accepted"
   ]
 }
