@@ -48,7 +48,11 @@ import { fillDefaultOnFirstPublish } from "./first-fill";
 import { PAGE_BUILDER_SETTINGS_SLUG } from "./settings-single";
 import { starterRecordStore, type StarterRecord } from "./starter-record";
 import type { StarterParts } from "./starter-seed";
-import { readLayoutSettings, writeLayoutSettings } from "./store";
+import {
+  readLayoutSettings,
+  sitePartFields,
+  writeLayoutSettings,
+} from "./store";
 
 const SLUGS = {
   settings: PAGE_BUILDER_SETTINGS_SLUG,
