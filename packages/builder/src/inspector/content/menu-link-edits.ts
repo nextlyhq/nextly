@@ -373,14 +373,6 @@ export function refKey(collection: string, id: string): string {
 }
 
 /**
- * Whether a link has no words to be drawn with, so the page leaves it out
- * of the menu: no label of its own, and no picked page's title to stand in,
- * as the Menu block draws it. `picked` is the picked page as read: `null`
- * for one that is gone, `undefined` while unread. A picked page not read yet
- * may have a title, so nothing is said of it. The one answer the Links row
- * and the page check both give, so the two never disagree.
- */
-/**
  * Whether a link has nowhere to go, so the page leaves it out of the menu
  * whatever its label: no picked page and no address the Menu block follows
  * (none, or one it refuses, such as `javascript:`). A top link whose
@@ -424,6 +416,14 @@ export function drawnOnPage(
   return link.label !== "" || picked.title.trim() !== "";
 }
 
+/**
+ * Whether a link has no words to be drawn with, so the page leaves it out
+ * of the menu: no label of its own, and no picked page's title to stand in,
+ * as the Menu block draws it. `picked` is the picked page as read: `null`
+ * for one that is gone, `undefined` while unread. A picked page not read yet
+ * may have a title, so nothing is said of it. The one answer the Links row
+ * and the page check both give, so the two never disagree.
+ */
 export function drawsNoWords(
   link: MenuLink,
   picked: { readonly title: string } | null | undefined

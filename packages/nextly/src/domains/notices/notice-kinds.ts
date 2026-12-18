@@ -801,6 +801,9 @@ function alertOnlyProblem(
  */
 export const CORE_NOTICE_NAMESPACES: readonly string[] = [
   "api-keys",
+  // A command waiting for a person's approval (`approvals.waiting`), so a
+  // plugin named `approvals` cannot record what reads as one.
+  "approvals",
   "auth",
   "core",
   "document-lock",

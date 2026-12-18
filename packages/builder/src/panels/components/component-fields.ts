@@ -26,6 +26,7 @@ import {
   planRemoveExposedSlot,
   planRemoveExposure,
   planRenameExposure,
+  planSetExposureShown,
   sameStoredValue,
   type BlockDocument,
   type ComponentDocument,
@@ -305,10 +306,34 @@ export function applyFieldEdit(
 
 /** What the planners read from the editor and the host, gathered once. */
 export interface FieldEditContext {
-  readonly editor: Pick<EditorState, "apply" | "lockDefinitions" | "limits">;
+  readonly editor: Pick<
+    EditorState,
+    "apply" | "lockDefinitions" | "limits" | "documentNow"
+  >;
+  /**
+   * The component as the panel drew it. An edit is planned from the editor's
+   * document at the moment it is made instead (see `componentNow`), and this
+   * only where the editor holds no component then.
+   */
   readonly component: ComponentDocument;
   /** The ids a new field must avoid, or why they are not known yet. */
   readonly reserved: RetiredExposures | ReservedUnavailable;
+}
+
+/**
+ * The component as the editor holds it at the moment of an edit.
+ *
+ * An edit is one op replacing the whole property list, planned from a copy of
+ * the component. Planned from the copy the panel last drew, a panel that had
+ * not drawn since (the inspector keeps a hidden tab mounted and undrawn, so a
+ * name typed there survives) dropped every property exposed since, with no
+ * step to show for it. The editor's own document at this moment is the copy
+ * the op is applied to, so it is the one planned from.
+ */
+export function componentNow(
+  context: Pick<FieldEditContext, "editor" | "component">
+): ComponentDocument {
+  return editedComponent(context.editor.documentNow()) ?? context.component;
 }
 
 /**
@@ -330,7 +355,8 @@ export function exposeProp(
   propPath: string,
   label: string
 ): FieldEditOutcome {
-  const { editor, component } = context;
+  const { editor } = context;
+  const component = componentNow(context);
   const retired = additionRetired(context.reserved);
   if ("reason" in retired) return retired;
   return applyFieldEdit(
@@ -378,7 +404,8 @@ function exposeNode(
     | { readonly nodeId: string; readonly style: true },
   label: string
 ): FieldEditOutcome {
-  const { editor, component } = context;
+  const { editor } = context;
+  const component = componentNow(context);
   const retired = additionRetired(context.reserved);
   if ("reason" in retired) return retired;
   return applyFieldEdit(
@@ -402,11 +429,30 @@ export function renameField(
   id: string,
   label: string
 ): FieldEditOutcome {
-  const { editor, component } = context;
+  const { editor } = context;
+  const component = componentNow(context);
   return applyFieldEdit(
     editor,
     component,
     planRenameExposure(component, id, label, editor.limits)
+  );
+}
+
+/**
+ * Whether a visibility field's block shows where a page and its variant
+ * choose nothing: its default, as a text field's is its block's own words.
+ * One undo step, as a rename is.
+ */
+export function setShownByDefault(
+  context: Omit<FieldEditContext, "reserved">,
+  id: string,
+  shown: boolean
+): FieldEditOutcome {
+  const { editor, component } = context;
+  return applyFieldEdit(
+    editor,
+    component,
+    planSetExposureShown(component, id, shown, editor.limits)
   );
 }
 

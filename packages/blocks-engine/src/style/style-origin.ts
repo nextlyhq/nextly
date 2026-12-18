@@ -89,11 +89,12 @@ export interface StyleQuery {
  * compete and specificity decides between them.
  *
  * Within one reach, `classes` before `types`, because a type never outranks a
- * class however many of it there are. The default tiers are anchored to a
- * SINGLE page-root class with the rest of the selector inside `:where()`, where
- * a descendant and its pseudo-classes contribute nothing — so a block default's
- * `a:hover` must not count as heavier than a node's own `a`, which is what
- * counting pseudo-classes alone made it.
+ * class however many of it there are. A block type's defaults are anchored to
+ * a SINGLE page-root class with the rest of the selector inside `:where()`,
+ * where a descendant and its pseudo-classes contribute nothing — so a block
+ * default's `a:hover` must not count as heavier than a node's own `a`, which
+ * is what counting pseudo-classes alone made it. The element baseline wraps
+ * the page root too and weighs its element alone.
  *
  * Derived from what the compiler emits rather than parsed out of a selector:
  * the anchor is a property of the ORIGIN, and the two live in one package so
@@ -106,9 +107,10 @@ function weightOf(entry: StyleTraceEntry): readonly [number, number, number] {
     // adds nothing, which is the whole point of the wrapper.
     // The page root's own text (Site text's Body) lands on the root, so a
     // block reads it by inheritance, on the single root class: below the
-    // page's values, which are written on the doubled one.
+    // page's values, which are written on the doubled one. Every other
+    // element's rule wraps the root too and weighs the bare element alone.
     case "element":
-      return origin.tag === SITE_TEXT_ROOT ? [INHERITED, 1, 0] : [DIRECT, 1, 0];
+      return origin.tag === SITE_TEXT_ROOT ? [INHERITED, 1, 0] : [DIRECT, 0, 1];
     case "blockType":
       return [DIRECT, 1, 0];
     case "page":

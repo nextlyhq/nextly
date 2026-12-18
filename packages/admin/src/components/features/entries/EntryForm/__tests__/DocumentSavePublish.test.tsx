@@ -606,7 +606,6 @@ describe("changes from the last visit", () => {
     const discard = vi.fn();
     const pending: PendingRecovery = {
       restoreChecked: vi.fn(async () => "restored" as const),
-      dismiss: vi.fn(),
     };
     const hosted: HostedRecoveryOffer = {
       savedAt: new Date(Date.now() - 60 * 60 * 1000),
@@ -645,7 +644,6 @@ describe("changes from the last visit", () => {
   it("are shown open as the page opens, leaving the focus where it was", async () => {
     const pending: PendingRecovery = {
       restoreChecked: vi.fn(async () => "restored" as const),
-      dismiss: vi.fn(),
     };
     const hosted: HostedRecoveryOffer = {
       savedAt: new Date(Date.now() - 60 * 60 * 1000),
