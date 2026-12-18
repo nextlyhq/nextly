@@ -271,6 +271,8 @@ export class ClackTerminalPromptDispatcher implements PromptDispatcher {
           table: drop.tableName,
           column: drop.columnName,
           count: nonEmptyValuesOf(drop),
+          // What else the drop takes, named beside the column it goes with.
+          ...(drop.goesWith === undefined ? {} : { reason: drop.goesWith }),
         })),
         ...chosen,
       ],

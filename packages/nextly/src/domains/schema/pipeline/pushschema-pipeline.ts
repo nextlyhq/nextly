@@ -75,11 +75,13 @@ import {
 } from "../ownership/drop-guard";
 import {
   describeKept,
+  indexesGoingWithDrops,
   keptElements,
   pushElementOwners,
   refuseChangesToKeptElements,
   refuseRebuildsLosingKeptElements,
   withKeptElements,
+  type PushElementOwners,
 } from "../ownership/kept-elements";
 import {
   deletionsOfOperations,
@@ -1329,10 +1331,14 @@ export class PushSchemaPipeline {
 
         // The questions this change asks: its rename candidates, and the classifier's events less
         // each drop a candidate covers (`pushQuestionSet`).
-        const { events: dispatchEvents } = pushQuestionSet({
-          candidates,
-          events: classificationResult.events,
-        });
+        // Each column drop names the removed plugin's index that goes with it (`namedGoingWith`).
+        const dispatchEvents = namedGoingWith(
+          pushQuestionSet({ candidates, events: classificationResult.events })
+            .events,
+          judged,
+          elementOwners,
+          liveSnapshot
+        );
 
         const needsPrompt = candidates.length > 0 || dispatchEvents.length > 0;
         const dispatchResult = needsPrompt
@@ -3533,4 +3539,38 @@ async function boundSqliteWait(
 function nameIndexesGoingWith(going: readonly GoingWithColumn[]): void {
   if (going.length === 0) return;
   consoleLogger.info(`[Nextly schema] The change ${describeGoingWith(going)}.`);
+}
+
+/**
+ * `events` with each column drop naming the indexes of plugins no longer in the configuration that
+ * go with it (`indexesGoingWithDrops`), so the push's data-loss question names them before anyone
+ * consents.
+ */
+function namedGoingWith(
+  events: ClassifierEvent[],
+  operations: readonly Operation[],
+  owners: PushElementOwners | undefined,
+  live: NextlySchemaSnapshot
+): ClassifierEvent[] {
+  if (owners === undefined) return events;
+  const going = indexesGoingWithDrops({
+    operations,
+    rows: owners.rows,
+    declaring: owners.declaring,
+    live,
+  });
+  if (going.length === 0) return events;
+  return events.map(event => {
+    if (event.kind !== "destructive_drop") return event;
+    const here = going.filter(
+      index =>
+        index.table.toLowerCase() === event.tableName.toLowerCase() &&
+        index.columns.some(
+          column => column.toLowerCase() === event.columnName.toLowerCase()
+        )
+    );
+    return here.length === 0
+      ? event
+      : { ...event, goesWith: describeGoingWith(here) };
+  });
 }

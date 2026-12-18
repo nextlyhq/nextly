@@ -532,6 +532,52 @@ function refusePlannedChanges(
   }
 }
 
+/**
+ * The indexes of plugins the configuration no longer lists that a push drops with the columns they
+ * stand on alone (`goesWithDroppedColumns`): what its data-loss question names beside each column.
+ */
+export function indexesGoingWithDrops(input: {
+  operations: readonly Operation[];
+  rows: readonly OwnerRecord[];
+  declaring: ReadonlySet<string>;
+  live: NextlySchemaSnapshot;
+}): { table: string; name: string; plugin: string; columns: string[] }[] {
+  const removed = removedOwnersElements(input.rows, input.declaring);
+  const live = byName(input.live);
+  const dropped = droppedColumnsOf(input.operations);
+  return input.operations.flatMap(op => {
+    if (op.type !== "drop_index") return [];
+    const name = op.index.name;
+    const owner = removed.find(
+      element =>
+        element.kind === "index" &&
+        element.name === name &&
+        element.table.toLowerCase() === op.tableName.toLowerCase()
+    );
+    const table = live.get(op.tableName.toLowerCase());
+    if (
+      owner === undefined ||
+      !goesWithDroppedColumns(
+        table,
+        name,
+        dropped.get(op.tableName.toLowerCase())
+      )
+    ) {
+      return [];
+    }
+    const columns =
+      table?.indexes?.find(each => each.name === name)?.columns ?? [];
+    return [
+      {
+        table: op.tableName,
+        name,
+        plugin: owner.ownerId,
+        columns: [...columns],
+      },
+    ];
+  });
+}
+
 /** The columns `operations` drop, lower-cased, by lower-cased table. */
 function droppedColumnsOf(
   operations: readonly Operation[]

@@ -274,6 +274,24 @@ describeEachDialect(
       expect(after.indexes).not.toContain(INDEX);
     }, 120_000);
 
+    it("a push names the index beside the field's column in its data-loss question, before any consent", async () => {
+      const url = await databaseFor(dialect);
+      await boot(url, [single]);
+      const before = await shapeOf(url);
+      expect(before.indexes).toContain(INDEX);
+
+      // No consent given, and no one to ask: the question is refused with what it asked about.
+      await boot(url, []);
+      const pushed = await push(false);
+
+      expect(pushed.success).toBe(false);
+      const said = pushed.success ? "" : pushed.error.message;
+      expect(said).toContain(
+        `also removes the index "${INDEX}" that the plugin "${PLUGIN}" added to ${TABLE}, whose plugin is no longer in the configuration`
+      );
+      expect(await shapeOf(url)).toEqual(before);
+    }, 120_000);
+
     it("a push refuses removing the field where the index also stands on a field it keeps, changing nothing", async () => {
       const url = await databaseFor(dialect);
       vi.stubEnv("NEXTLY_ACCEPT_DATA_LOSS", `${TABLE}.code`);
