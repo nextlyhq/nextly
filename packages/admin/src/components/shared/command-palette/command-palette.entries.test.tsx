@@ -3,8 +3,9 @@
  * Entries and Singles found by title in the palette, as a reader sees them:
  * asked of the server only from two characters, listed first under their own
  * heading with their collection and status, "Edit ↵" on the highlighted one,
- * opened where their collection opens, and never replaced by an answer to
- * text the reader has typed past.
+ * opened where their collection opens, never replaced by an answer to text
+ * the reader has typed past, and the first of them highlighted when they
+ * arrive, unless the reader moved the highlight while the search was out.
  *
  * The server is the admin's HTTP client, replaced: each search is answered
  * when the test says, so the order answers arrive in is the test's to choose.
@@ -39,6 +40,10 @@ interface AskedSearch {
 }
 
 const asked: AskedSearch[] = [];
+/** The Singles the palette lists by name, set per case. */
+const listed = vi.hoisted(() => ({
+  singles: [] as { slug: string; label: string }[],
+}));
 
 vi.mock("@admin/lib/api/protectedApi", () => ({
   protectedApi: {
@@ -69,7 +74,7 @@ vi.mock("@admin/hooks/useSidebarContentLists", () => ({
     retry: vi.fn(),
   }),
   useSidebarSingleList: () => ({
-    items: [],
+    items: listed.singles,
     isComplete: true,
     error: null,
     retry: vi.fn(),
@@ -137,6 +142,13 @@ function optionsUnder(heading: string): HTMLElement[] {
   return within(group).queryAllByRole("option");
 }
 
+/** The option the palette has highlighted. */
+function highlighted(): HTMLElement | null {
+  return document.querySelector<HTMLElement>(
+    '[cmdk-item][aria-selected="true"]'
+  );
+}
+
 /** The heading of each group drawn, in order. */
 function headings(): string[] {
   return [...document.querySelectorAll("[cmdk-group-heading]")].map(
@@ -179,6 +191,7 @@ const SALE: FoundRow = {
 
 beforeEach(() => {
   asked.length = 0;
+  listed.singles = [];
   navigateTo.mockClear();
 });
 
@@ -260,5 +273,86 @@ describe("entries found by title", () => {
     const titles = optionsUnder("Entries").map(o => o.textContent ?? "");
     expect(titles).toHaveLength(1);
     expect(titles[0]).toContain("Spring sale");
+  });
+
+  it("highlights the first entry when the answer arrives, rather than keeping the row highlighted before it", async () => {
+    // Two Singles whose names match: the palette highlights one of them as
+    // the text is typed, before the server has answered.
+    listed.singles = [
+      { slug: "office", label: "Springfield office" },
+      { slug: "fair", label: "Spring fair" },
+    ];
+    openPalette();
+    typeInto("spring");
+    const search = await searchFor("spring");
+    await waitFor(() => expect(highlighted()).toHaveTextContent(/Spring/));
+    expect(optionsUnder("Singles")).toContain(highlighted());
+
+    act(() => search.answer([LAUNCH, SALE]));
+
+    await waitFor(() => expect(optionsUnder("Entries")).toHaveLength(2));
+    const [launch] = optionsUnder("Entries");
+    await waitFor(() => expect(highlighted()).toBe(launch));
+    expect(launch).toHaveTextContent("Edit ↵");
+    // Enter opens the entry drawn on top.
+    fireEvent.keyDown(screen.getByPlaceholderText("Search or jump to…"), {
+      key: "Enter",
+    });
+    expect(navigateTo).toHaveBeenCalledWith("/admin/collections/posts/p1");
+  });
+
+  it("leaves the highlight where the person moved it before the answer arrived", async () => {
+    listed.singles = [
+      { slug: "office", label: "Springfield office" },
+      { slug: "fair", label: "Spring fair" },
+    ];
+    openPalette();
+    typeInto("spring");
+    const search = await searchFor("spring");
+    await waitFor(() => expect(highlighted()).toHaveTextContent(/Spring/));
+    const first = highlighted();
+    // The person moves down to the other Single while the search is out.
+    fireEvent.keyDown(screen.getByPlaceholderText("Search or jump to…"), {
+      key: "ArrowDown",
+    });
+    const chosen = highlighted();
+    expect(chosen).not.toBe(first);
+    expect(optionsUnder("Singles")).toContain(chosen);
+
+    act(() => search.answer([LAUNCH, SALE]));
+
+    await waitFor(() => expect(optionsUnder("Entries")).toHaveLength(2));
+    // Given time to move it, the highlight stays where the person put it.
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(highlighted()).toBe(chosen);
+  });
+
+  it("leaves no listener behind once the palette closes", async () => {
+    // The listeners that watch for the person moving the highlight are on the
+    // palette's element, so they must go when the palette does.
+    const add = vi.spyOn(EventTarget.prototype, "addEventListener");
+    const remove = vi.spyOn(EventTarget.prototype, "removeEventListener");
+    try {
+      openPalette();
+      typeInto("spring");
+      await searchFor("spring");
+
+      act(() => setPaletteOpen(false));
+
+      const onPalette = (target: unknown) =>
+        target instanceof Element && target.matches("[cmdk-root]");
+      const watching = add.mock.calls.filter(
+        ([type], index) =>
+          (type === "keydown" || type === "pointermove") &&
+          onPalette(add.mock.contexts[index])
+      );
+      expect(watching.length).toBe(2);
+      for (const [type, listener] of watching) {
+        expect(remove).toHaveBeenCalledWith(type, listener);
+      }
+    } finally {
+      add.mockRestore();
+      remove.mockRestore();
+    }
   });
 });

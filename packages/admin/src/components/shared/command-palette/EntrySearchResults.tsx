@@ -12,6 +12,12 @@
  * palette's own matching ranks it at the top rather than filtering it out by
  * its title alone.
  *
+ * The answer arrives after the palette has already highlighted something for
+ * the text (a Single or a page whose name matches), and the palette keeps that
+ * highlight when rows are added above it. So when a text's rows first arrive
+ * and the person has not moved the highlight since typing it, the first row is
+ * highlighted: Enter then opens the entry drawn on top, not one further down.
+ *
  * @module components/shared/command-palette/EntrySearchResults
  */
 
@@ -22,7 +28,7 @@ import {
   CommandShortcut,
   useCommandHighlight,
 } from "@nextlyhq/ui";
-import type { JSX } from "react";
+import { useEffect, useRef, type JSX } from "react";
 
 import {
   useAdminSearch,
@@ -34,6 +40,31 @@ import { useDocumentAddress } from "@admin/lib/navigation/useDocumentAddress";
 /** A row's value in the palette: unique, by its kind, slug and id. */
 function valueOf(row: AdminSearchRow): string {
   return `found ${row.kind} ${row.slug} ${row.id}`;
+}
+
+/** The keys that move the palette's highlight, as the person moves it. */
+const MOVING_KEYS = new Set([
+  "ArrowUp",
+  "ArrowDown",
+  "Home",
+  "End",
+  "PageUp",
+  "PageDown",
+]);
+/** The same with Ctrl held: the palette's n, p, j and k bindings. */
+const MOVING_CTRL_KEYS = new Set(["n", "p", "j", "k"]);
+
+/**
+ * Highlights the palette's first row through the palette's own key handling,
+ * Home, which moves its cursor, what it announces and its scroll together.
+ * Setting the palette's value would mark a row without moving the other two.
+ */
+function highlightFirstRow(palette: Element): void {
+  palette
+    .querySelector("[cmdk-input]")
+    ?.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Home", bubbles: true })
+    );
 }
 
 /** A status as the admin's lists say it: "Draft", "Published". */
@@ -50,15 +81,87 @@ export function EntrySearchResults({
   search: string;
   /** Closes the palette, then runs what the pick does. */
   onSelect: (run: () => void) => void;
-}): JSX.Element | null {
+}): JSX.Element {
   const { rows } = useAdminSearch(search);
   const addressOf = useDocumentAddress();
   // Nothing at all before the palette first highlights a row, not only "".
   const highlighted = useCommandHighlight() ?? "";
-  if (rows.length === 0) return null;
   const typed = search.trim();
+
+  // Whether the person moved the highlight since typing this text: a key that
+  // moves it, or the pointer over the palette, which highlights what it
+  // crosses. Cleared when the text changes. Watched on this palette's own
+  // element, found from a marker drawn whenever text is typed, so it sees only
+  // this palette's keys; it only notes them, and never stops or prevents one.
+  const marker = useRef<HTMLSpanElement>(null);
+  const moved = useRef(false);
+  useEffect(() => {
+    moved.current = false;
+  }, [typed]);
+  useEffect(() => {
+    const palette = marker.current?.closest("[cmdk-root]");
+    if (!palette) return undefined;
+    const onKey = (event: Event) => {
+      if (!(event instanceof KeyboardEvent)) return;
+      const moves = event.ctrlKey
+        ? MOVING_CTRL_KEYS.has(event.key)
+        : MOVING_KEYS.has(event.key);
+      if (moves) moved.current = true;
+    };
+    const onPointer = () => {
+      moved.current = true;
+    };
+    palette.addEventListener("keydown", onKey);
+    palette.addEventListener("pointermove", onPointer);
+    return () => {
+      palette.removeEventListener("keydown", onKey);
+      palette.removeEventListener("pointermove", onPointer);
+    };
+  }, []);
+
+  // When a text's rows first arrive, the first is highlighted unless the
+  // person has moved the highlight since typing; once per text, so the rows
+  // being drawn again never take the highlight back.
+  // The palette draws a new row only once it has scored it, a render after
+  // the row is given to it, so the first row is highlighted once it is drawn.
+  const settledFor = useRef<string | null>(null);
+  const hasRows = rows.length > 0;
+  const firstValue = rows[0] === undefined ? undefined : valueOf(rows[0]);
+  useEffect(() => {
+    if (firstValue === undefined || settledFor.current === typed) return;
+    settledFor.current = typed;
+    const palette = marker.current?.closest("[cmdk-root]");
+    if (!palette) return undefined;
+    // The palette may give a value back in another case.
+    const drawn = () =>
+      [...palette.querySelectorAll("[cmdk-item]")].some(
+        item =>
+          item.getAttribute("data-value")?.toLowerCase() ===
+          firstValue.toLowerCase()
+      );
+    const settle = () => {
+      if (!moved.current) highlightFirstRow(palette);
+    };
+    if (drawn()) {
+      settle();
+      return undefined;
+    }
+    const watch = new MutationObserver(() => {
+      if (!drawn()) return;
+      watch.disconnect();
+      settle();
+    });
+    watch.observe(palette, { childList: true, subtree: true });
+    return () => watch.disconnect();
+  }, [firstValue, typed]);
+
+  // The marker the palette's element is found from, drawn while there are no
+  // rows yet too, so a key pressed before the answer is seen.
+  const markerElement = <span ref={marker} hidden aria-hidden="true" />;
+  if (!hasRows) return markerElement;
   return (
     <>
+      {markerElement}
       <CommandGroup heading="Entries">
         {rows.map(row => {
           const value = valueOf(row);
