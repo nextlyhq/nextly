@@ -82,7 +82,20 @@ export function withKnownAddresses(
   for (const each of recorded) {
     add(each.path, each.route ?? each.path, "build-record");
   }
-  for (const each of stated) add(each.path, each.pattern, "options");
+  for (const each of stated) {
+    // A page the build's files already name, as they name every page a route
+    // prerendered from `generateStaticParams`, keeps their listing, but the
+    // files say nothing of whether its route calls `seoMetadata`, and the
+    // options say it does: so it counts as calling it, as a stated page the
+    // files do not name does. Otherwise a stated page whose head was never
+    // read through `seoMetadata` (no row records a call) was left out of the
+    // sitemap whenever the build had prerendered it.
+    const named = found.get(each.path);
+    if (named !== undefined && named.declared !== true) {
+      found.set(each.path, { ...named, declared: true });
+    }
+    add(each.path, each.pattern, "options");
+  }
   return [...found.values()].sort((left, right) =>
     left.path < right.path ? -1 : left.path > right.path ? 1 : 0
   );
