@@ -316,6 +316,7 @@ import {
   readLiveTables,
   tablesDroppedIn,
 } from "../../domains/schema/ownership/drop-guard";
+import type { ContributedElement } from "../../domains/schema/ownership/kept-elements";
 import {
   carriedByPlugin,
   createOwnerRegistry,
@@ -2453,22 +2454,71 @@ async function recordEntityElementOwners(
     upsert(rows: readonly OwnerRecord[]): Promise<void>;
   }
 ): Promise<void> {
-  const {
-    assertNoContributedOwnerChange,
-    contributedElements,
-    ownerRowsToRecord,
-  } = await import("../../domains/schema/ownership/kept-elements");
-  // The extension tables' elements are recorded below with their contributor's stream and version.
+  const judged = await entityElementsJudged(schema, dialect, owners);
+  if (judged === undefined) return;
+  const { ownerRowsToRecord } = await import(
+    "../../domains/schema/ownership/kept-elements"
+  );
+  await owners.upsert(
+    ownerRowsToRecord(
+      judged.onEntities,
+      new Set(schema.owners.keys()),
+      judged.existing
+    )
+  );
+}
+
+/**
+ * What the configuration adds to entity and core tables, with the rows already recorded for those
+ * tables, once judged to hand no element from one owner to another (`assertNoContributedOwnerChange`).
+ * Undefined where it adds nothing there.
+ */
+async function entityElementsJudged(
+  schema: ExtensionSchema,
+  dialect: SupportedDialect,
+  owners: { read(tables?: readonly string[]): Promise<OwnerRecord[]> }
+): Promise<
+  | {
+      onEntities: ContributedElement[];
+      existing: OwnerRecord[];
+    }
+  | undefined
+> {
+  const { assertNoContributedOwnerChange, contributedElements } = await import(
+    "../../domains/schema/ownership/kept-elements"
+  );
+  // The extension tables' elements are recorded with their contributor's stream and version.
   const onEntities = contributedElements(
     { ...schema, elementOwners: new Map() },
     dialect
   );
-  if (onEntities.length === 0) return;
+  if (onEntities.length === 0) return undefined;
   const tables = [...new Set(onEntities.map(element => element.table))];
   const existing = await owners.read(tables);
   assertNoContributedOwnerChange(onEntities, existing);
-  await owners.upsert(
-    ownerRowsToRecord(onEntities, new Set(schema.owners.keys()), existing)
+  return { onEntities, existing };
+}
+
+/**
+ * Refuse the run, before any statement, where an element on an entity's or a core table recorded
+ * for one owner is now added by another (`entityElementsJudged`). The rows are recorded once the
+ * files have applied, and a takeover found only then would stop the run with its files applied.
+ */
+async function refuseEntityOwnerHandoffs(deps: MigrateCoreDeps): Promise<void> {
+  const schema = deps.extensionSchema;
+  if (schema === undefined) return;
+  const { SchemaOwnersRepository: OwnersRepo, schemaOwnersTableExists } =
+    await import("../../domains/schema/ownership/schema-owners-repository");
+  const recorded = await readingOthersElements("The database", () =>
+    schemaOwnersTableExists(
+      deps.adapter as unknown as { listTables: () => Promise<string[]> }
+    )
+  );
+  if (!recorded) return;
+  await entityElementsJudged(
+    schema,
+    deps.dialect,
+    new OwnersRepo(deps.db, deps.dialect)
   );
 }
 
@@ -3447,6 +3497,9 @@ export async function migrateCore(
   // asked again under the lock, below.
   await refuseFieldGroupHistoryBehindStorage(deps);
   await refuseDatabaseBehindLedger(deps);
+  // An element on an entity's or a core table recorded for one plugin that another now adds is
+  // refused here, before any statement, rather than once the files have applied.
+  await refuseEntityOwnerHandoffs(deps);
   // Before the lock as well, so a person is asked without other runs waiting
   // on them; judged again under the lock, below, against the database as it
   // stands then, accepting only what was agreed here.
@@ -4601,10 +4654,11 @@ async function judgeFileDeletions(
 
 /**
  * An app file's deletions, each removed column that takes an index of a plugin no longer in the
- * configuration saying so, so the consent names the index and its plugin. Judged as the run judges
- * the file before its first statement (`refuseRunRemovingOthersElements`): a file that would take
- * another owner's element is refused here, before anyone is asked to consent to it. A plugin
- * module's deletions are its own plugin's, and are returned as they are.
+ * configuration saying so, so the consent names the index and its plugin. Read against the
+ * database before the run's plugin modules have run, so it refuses nothing: where it would, the
+ * deletions are returned as they are, and the run's own check, made once the modules have applied
+ * and before the first app file (`refuseRunRemovingOthersElements`), decides. A plugin module's
+ * deletions are its own plugin's, and are returned as they are.
  */
 async function withIndexesGoingWithFile(
   deps: MigrateCoreDeps,
@@ -4626,8 +4680,10 @@ async function withIndexesGoingWithFile(
     }),
     // A file has the fields' columns, not their definitions: each column names its field.
     fieldOf: (_table, column) => column,
-  });
-  return withIndexesGoingWith(deletions, going);
+  }).catch(() => undefined);
+  return going === undefined
+    ? deletions
+    : withIndexesGoingWith(deletions, going);
 }
 
 /** The database's default language, as the run was given it or as Settings stores it. */

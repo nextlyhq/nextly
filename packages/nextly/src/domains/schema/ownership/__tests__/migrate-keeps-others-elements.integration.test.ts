@@ -1513,6 +1513,48 @@ describe.each(getConfiguredTestDialects())(
       expect(after.indexes).not.toContain(DECLARED_INDEX);
     });
 
+    it("nextly migrate refuses, before the first file runs, a plugin taking over an index another plugin recorded on the app's table", async () => {
+      const url = await emptyDatabase();
+      use(url);
+      wentThrough(await migrateCreate("add_posts", pluggedWith(true, true)));
+      wentThrough(await migrate(pluggedWith(true, true)));
+      const indexOn = async () =>
+        (await snapshotOf(url, [TABLE])).tables
+          .find(each => each.name === TABLE)
+          ?.indexes?.find(index => index.name === DECLARED_INDEX)?.columns;
+      // The control: the first plugin's index is on `code`, recorded as its own.
+      expect(await indexOn()).toEqual(["code"]);
+      // Another plugin now declares an index of that name on `code` and `id`; the first is taken out.
+      const taker = definePlugin({
+        name: "@test/mko-taker",
+        version: "1.0.0",
+        nextly: ">=0.0.0",
+        contributes: {
+          schema: {
+            extend: [
+              ({ schema }) => {
+                schema.extendTable(TABLE, {
+                  indexes: [{ columns: ["code", "id"], name: DECLARED_INDEX }],
+                });
+              },
+            ],
+          },
+        },
+      });
+      const taken = {
+        ...pluggedWith(false, true),
+        plugins: [taker],
+      };
+      wentThrough(await migrateCreate("move_index", taken));
+
+      const ran = await migrate(taken);
+
+      expect(ran.code, ran.said).toBe(1);
+      expect(ran.said).toContain("cannot take it over");
+      // No statement of the file ran: the index is still the first plugin's, on `code`.
+      expect(await indexOn()).toEqual(["code"]);
+    });
+
     it("migrate:create refuses removing a collection whole while a removed plugin's column is on its table, writing nothing", async () => {
       const url = await emptyDatabase();
       use(url);
