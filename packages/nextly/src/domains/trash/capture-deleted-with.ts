@@ -175,7 +175,12 @@ async function captureMember(
   const removed = new Set([
     child.tableName,
     `${child.tableName}${STORAGE_FORMAT.companionSuffix}`,
-    ...context.fieldGroupTables,
+    // Each field group's table and its rows per language, which deleting the
+    // group's rows takes with them through their key.
+    ...context.fieldGroupTables.flatMap(table => [
+      table,
+      `${table}${STORAGE_FORMAT.companionSuffix}`,
+    ]),
     VERSION_PINS_TABLE,
     VERSION_VIEWS_TABLE,
     DASHBOARD_PINS_TABLE,

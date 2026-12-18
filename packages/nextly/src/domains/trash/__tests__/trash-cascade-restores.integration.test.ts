@@ -86,6 +86,9 @@ const DRAFTS_RENAMED = "trashgrp_notes_in_draft";
 const SHELVES = "trashgrp_shelves";
 const LABELS = "trashgrp_labels";
 const TAG = "trashgrp_tag";
+const CAPTION = "trashgrp_caption";
+const JOTS = "trashgrp_jots";
+const JOTS_RENAMED = "trashgrp_scribbles";
 
 const SILENT = {
   debug: () => {},
@@ -956,6 +959,139 @@ describe.each(getConfiguredTestDialects())(
       await expect(
         make(t, LABELS, { title: "Second", tag: { code: "A1" } })
       ).resolves.toBeTypeOf("string");
+    });
+
+    it("keeps the translated values of a field group of an entry it takes", async () => {
+      vi.stubEnv("NODE_ENV", "development");
+      current = await createTestNextly({
+        dialect,
+        localization: { locales: ["en", "de"], defaultLocale: "en" },
+        fieldGroups: [
+          defineFieldGroup({
+            slug: CAPTION,
+            localized: true,
+            fields: [text({ name: "text" })],
+          }),
+        ],
+      });
+      const t = current;
+      await builderCollection(SHELVES, [{ name: "name", type: "text" }]);
+      await builderCollection(LABELS, [
+        { name: "title", type: "text" },
+        { name: "caption", type: "component", component: CAPTION },
+        pointsAt("shelf", SHELVES, "cascade"),
+      ]);
+      const shelf = await make(t, SHELVES, { name: "Top" });
+      const label = await make(t, LABELS, {
+        title: "First",
+        caption: { text: "Hello" },
+        shelf,
+      });
+      await t.nextly.update({
+        collection: LABELS,
+        id: label,
+        locale: "de",
+        data: { caption: { text: "Hallo" }, _overwrite: true },
+      });
+      await t.nextly.delete({ collection: SHELVES, id: shelf });
+
+      await t.nextly.trash.restore({ id: shelf });
+      const german = (await t.nextly.findByID({
+        collection: LABELS,
+        id: label,
+        locale: "de",
+        depth: 0,
+      })) as { caption?: { text?: unknown } };
+      expect(german.caption?.text).toBe("Hallo");
+    });
+
+    it("is refused where the field holding a group of an entry it took was renamed since", async () => {
+      vi.stubEnv("NODE_ENV", "development");
+      current = await createTestNextly({
+        dialect,
+        fieldGroups: [
+          defineFieldGroup({ slug: TAG, fields: [text({ name: "code" })] }),
+        ],
+      });
+      const t = current;
+      await builderCollection(SHELVES, [{ name: "name", type: "text" }]);
+      await builderCollection(LABELS, [
+        { name: "title", type: "text" },
+        { name: "tag", type: "component", component: TAG },
+        pointsAt("shelf", SHELVES, "cascade"),
+      ]);
+      const shelf = await make(t, SHELVES, { name: "Top" });
+      await make(t, LABELS, { title: "First", tag: { code: "A1" }, shelf });
+      await t.nextly.delete({ collection: SHELVES, id: shelf });
+      // The label's group now lives under another field.
+      await dispatchCollections(
+        {} as ServiceContainer,
+        "updateCollection",
+        { collectionName: LABELS },
+        {
+          fields: [
+            { name: "title", type: "text" },
+            { name: "badge", type: "component", component: TAG },
+            pointsAt("shelf", SHELVES, "cascade"),
+          ],
+          renames: [{ from: "tag", to: "badge", choice: "rename" }],
+        }
+      );
+
+      const refused = await t.nextly.trash.restore({ id: shelf }).then(
+        () => undefined,
+        (error: unknown) => error
+      );
+      expect(NextlyError.is(refused) && refused.statusCode).toBe(409);
+    });
+
+    it("restores an entry's recovery points under its collection's slug, renamed since the delete", async () => {
+      const t = await boot(dialect);
+      await builderCollection(JOTS, [{ name: "body", type: "text" }]);
+      const jot = await make(t, JOTS, { body: "Draft" });
+      // Two authors' recovery points of it, in one language.
+      const authors = [
+        await superAdminUser(t, "trashgrp-jot-author-1"),
+        await superAdminUser(t, "trashgrp-jot-author-2"),
+      ];
+      for (const author of authors) {
+        await t.adapter.insert(VERSIONS_TABLE, {
+          id: randomUUID(),
+          scopeKind: "collection",
+          scopeSlug: JOTS,
+          entryId: jot,
+          versionNo: null,
+          status: "draft",
+          isAutosave: true,
+          snapshot: JSON.stringify({ body: author }),
+          label: null,
+          locale: "en",
+          sourceVersionNo: null,
+          createdBy: author,
+          createdAt: new Date("2026-01-01T00:00:00Z"),
+          updatedAt: new Date("2026-01-01T00:00:00Z"),
+        });
+      }
+      await t.nextly.delete({ collection: JOTS, id: jot });
+      await new DynamicCollectionRegistryService(
+        t.adapter,
+        SILENT
+      ).updateCollectionMetadata(JOTS, { slug: JOTS_RENAMED });
+
+      const restored = (await t.nextly.trash.restore({ id: jot })).item;
+      expect(restored).toMatchObject({ restored: true });
+      const points = await t.adapter.select<{ draftKey: unknown }>(
+        VERSIONS_TABLE,
+        {
+          where: {
+            and: [
+              { column: "entryId", op: "=", value: jot },
+              { column: "isAutosave", op: "=", value: true },
+            ],
+          },
+        }
+      );
+      expect(points.map(point => point.draftKey ?? null)).toEqual([null, null]);
     });
 
     it("restores an entry of a collection renamed since the delete", async () => {

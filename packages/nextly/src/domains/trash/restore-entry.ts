@@ -789,11 +789,20 @@ function underSlug(
   if (derived === undefined || !("derived" in derived) || !derived.derived) {
     return;
   }
+  // Only rows the rename itself would key again: a working draft carries a
+  // `draft_key`, a recovery point keeps it empty.
+  const onlyWhereSet = derived.derived.onlyWhereSet;
   // The kept row's keys are its fields' names; the rename reads columns.
   const view: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(row)) {
     view[key] = value;
     view[toSnakeCase(key)] = value;
+  }
+  if (
+    onlyWhereSet !== undefined &&
+    (view[onlyWhereSet] === null || view[onlyWhereSet] === undefined)
+  ) {
+    return;
   }
   for (const [column, value] of Object.entries(
     derived.derived.derive(view, slug, from)
@@ -1265,6 +1274,12 @@ export async function restorePreflight(
   // before the restore's transaction, so a preview answers the same.
   for (const member of members) {
     await refuseTablesGoneSince(deps, member.kept.stored);
+    refuseGroupRowsPlacedElsewhere(
+      memberRecord(first, member),
+      member.collection,
+      groups,
+      trashId
+    );
     refusePublishedWithPendingEdits(
       member.kept.stored,
       member.collection,
