@@ -614,6 +614,22 @@ export default defineConfig({ plugins: [made.plugin] });
     );
   });
 
+  it("leaves a config whose plugin list comes from another file as it is, where that list registers the plugin", async () => {
+    await installed(PLAIN);
+    const imported = `import { defineConfig } from "nextly/config";
+import { plugins } from "./plugins";
+
+export default defineConfig({ plugins });
+`;
+    await writeFile(join(project, "nextly.config.ts"), imported);
+    install.configured = ["@acme/p"];
+    expect(await add({ skipInstall: true })).toBeUndefined();
+    expect(await config()).toBe(imported);
+    expect(printed.join("")).toMatch(
+      /· config {7}nextly\.config\.ts registers it already/
+    );
+  });
+
   it("puts every file back when the loader refuses the config with the plugin, and stops before the database", async () => {
     await installed(PLAIN);
     install.refuses = true;
