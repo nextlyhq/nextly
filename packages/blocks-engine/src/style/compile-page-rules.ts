@@ -70,6 +70,9 @@ interface EnvelopeContext {
    * browser: with the reset present, the fully wrapped rule left an `h1` at
    * 16px and the anchored one at its declared 36px.
    *
+   * (The element baseline wraps this anchor as well and keeps its element
+   * outside, for `0-0-1`: see {@link elementWeight}.)
+   *
    * One class outside and the rest inside gives `0-1-0`, which is what
    * Tailwind Typography emits and what the two ends of the contract need: it
    * beats a bare element reset, and it still loses to a host's own
@@ -110,6 +113,22 @@ interface EnvelopeContext {
   linksNarrowing?: string;
 }
 
+/**
+ * A descendant written after the element baseline's element, weighing
+ * nothing: ` a` becomes ` :where(a)`. A descendant that starts with a
+ * combinator (`> details > summary`) keeps it outside the wrapper, where
+ * `:where(> details > summary)` would be no selector at all and the browser
+ * would drop the rule.
+ */
+function weightlessDescendant(descendant: string): string {
+  const rest = descendant.trim();
+  if (rest === "") return "";
+  const combinator = /^[>+~]/.exec(rest)?.[0];
+  return combinator === undefined
+    ? ` :where(${rest})`
+    : ` ${combinator} :where(${rest.slice(1).trim()})`;
+}
+
 /** Compile one styles envelope into rules under one selector. */
 // RELOCATED, not written here — see the docblock of `compile-page.ts`.
 // fallow-ignore-next-line complexity
@@ -144,7 +163,8 @@ export function envelopeRules(
     linksNarrowing,
   } = about;
   // The baseline's anchor weighs nothing either: wrapped, it leaves the
-  // element outside as the rule's only weight.
+  // element outside as the rule's only weight. The flags and link rules
+  // written beside a rule keep the anchor as given, as they always had.
   const weightlessAnchor =
     anchoredAt !== undefined && elementWeight === true
       ? `:where(${anchoredAt})`
@@ -247,7 +267,8 @@ export function envelopeRules(
           // included: `${anchor} :where(x) a` leaves the `a` outside carrying
           // weight of its own, so a default that styles something inside
           // itself would outrank a host rule of the same shape. The anchor is
-          // the only part that weighs.
+          // the only part that weighs, or, for the element baseline, the
+          // element alone.
           selector:
             rule.selector !== undefined
               ? weightlessAnchor === undefined
@@ -256,11 +277,7 @@ export function envelopeRules(
               : weightlessAnchor === undefined
                 ? `${selector}${stateSelectors[state]}${rule.descendant}`
                 : elementWeight === true
-                  ? `${weightlessAnchor} ${selector}${stateSelectors[state]}${
-                      rule.descendant === ""
-                        ? ""
-                        : ` :where(${rule.descendant.trim()})`
-                    }`
+                  ? `${weightlessAnchor} ${selector}${stateSelectors[state]}${weightlessDescendant(rule.descendant)}`
                   : `${weightlessAnchor} :where(${selector}${stateSelectors[state]}${rule.descendant})`,
           declarations: withContainInset(
             rule.declarations,
@@ -275,7 +292,7 @@ export function envelopeRules(
             ? childFlagRule(
                 rule,
                 `${selector}${stateSelectors[state]} > *`,
-                weightlessAnchor,
+                anchoredAt,
                 context.atRule
               )
             : rule.boxes === undefined
@@ -283,7 +300,7 @@ export function envelopeRules(
               : childFlagRule(
                   { descendant: "", declarations: rule.declarations },
                   rule.boxes.map(box => `${box} > *`).join(", "),
-                  weightlessAnchor,
+                  anchoredAt,
                   context.atRule
                 );
         if (flags !== undefined) rules.push(flags);
@@ -292,7 +309,7 @@ export function envelopeRules(
           rule,
           linksNarrowing,
           `${selector}${stateSelectors[state]}`,
-          weightlessAnchor,
+          anchoredAt,
           context.atRule
         );
         if (links !== undefined) rules.push(links);

@@ -110,8 +110,8 @@ describe("the element tier a site's text becomes", () => {
         `:where(.nx-pb-page) h${level} { font-size: var(--site-font-size-h${level}); font-weight: 700; line-height: var(--site-line-height-h${level}); margin-block-end: 0; margin-block-start: 0 }`
       );
     }
-    expect(css).not.toMatch(/:where\(a\)/);
-    expect(css).not.toMatch(/:where\(figcaption\)/);
+    expect(css).not.toMatch(/:where\(\.nx-pb-page\) a \{/);
+    expect(css).not.toMatch(/:where\(\.nx-pb-page\) figcaption \{/);
     // No rule on the page root itself: nothing for body text.
     expect(css).not.toMatch(/^\.nx-pb-page \{/m);
   });
@@ -314,7 +314,7 @@ describe("the Body and Headings fonts", () => {
     }
     // Nothing on paragraphs: they take the root's font by inheritance, so a
     // block that sets its own font still passes it to the text inside it.
-    expect(css).not.toMatch(/:where\(p\) \{[^}]*font-family/);
+    expect(css).not.toMatch(/:where\(\.nx-pb-page\) p \{[^}]*font-family/);
   });
 
   it("writes no font at all for a site that never picked one", () => {

@@ -1838,6 +1838,22 @@ describe("element defaults", () => {
     );
   });
 
+  it("keeps a child selector an element default writes a valid one", () => {
+    // A value that styles something inside the element can start with a
+    // combinator (`> details > summary`). Inside `:where()` that is no
+    // selector at all and the browser drops the rule, so the combinator
+    // stays outside the wrapper.
+    const out = css(doc([node("n1")]), {
+      ...CTX,
+      elementBases: { ul: { base: { base: { disclosureIcon: "plus" } } } },
+    });
+
+    expect(out).toContain(
+      `:where(.${PAGE_ROOT_CLASS}) ul > :where(details > summary) {`
+    );
+    expect(out).not.toMatch(/:where\(\s*[>+~]/);
+  });
+
   it("drops an element the compiler does not emit", () => {
     // A tag reaches a SELECTOR, so the set is a closed list rather than an
     // escaped string. `table` is a plausible thing for a host to supply and
