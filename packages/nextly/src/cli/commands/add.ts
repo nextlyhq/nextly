@@ -1156,14 +1156,31 @@ export async function installStep(
     .filter(each => each.name !== read.name)
     // An exact version, or the range the declaration gives where none was
     // read: never the bare name, which would install whatever is newest.
-    .map(each => ({ name: each.name, spec: `${each.name}@${each.version}` }));
-  const packages = [{ name: read.name, spec: read.install }, ...companions];
+    // Each is recorded as the plan shows it: exactly where it says "(exact)".
+    .map(each => ({
+      name: each.name,
+      spec: `${each.name}@${each.version}`,
+      exact: each.exact,
+    }));
+  // The plugin itself is recorded exactly where the plan shows its version so
+  // and the install names that version; a folder is installed from its path,
+  // which the package manager records as the path whatever the flag.
+  const shown = plan.packages.find(each => each.name === read.name);
+  const packages = [
+    {
+      name: read.name,
+      spec: read.install,
+      exact: shown?.exact === true && read.readFrom !== "folder",
+    },
+    ...companions,
+  ];
   // The one detection the upgrade uses: lockfiles, Bun's included, then the
   // manifest's packageManager field, up to the repository's root.
   const pm = detectPackageManager(cwd).manager;
-  // One run, or two where Nextly's own packages and others are installed
-  // together: only Nextly's are recorded at exactly the version installed.
-  // An update records the version its plan approved exactly, whoever made it.
+  // One run, or two where packages recorded exactly and others are installed
+  // together: Nextly's own and each one the plan shows at an exact version
+  // are recorded at that version. An update records every version its plan
+  // approved exactly, whoever made it.
   for (const { specs, args } of installRuns(
     pm,
     packages,

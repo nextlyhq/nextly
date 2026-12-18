@@ -140,10 +140,12 @@ than another installed in its place.
 
 Once approved, the command takes a copy of every project file the plan may touch, then, in order:
 
-1. installs the packages at the versions the plan shows. Nextly's own packages (`nextly` and every
-   `@nextlyhq/*` package) are recorded in `package.json` at exactly that version, as a new project
-   declares them, since they are released together; any other package is recorded as your package
-   manager records it by default, usually a caret range;
+1. installs the packages at the versions the plan shows, and records each one the plan shows as
+   "(exact)" in `package.json` at exactly that version: Nextly's own packages (`nextly` and every
+   `@nextlyhq/*` package), which are released together, and any plugin or companion read from the
+   registry. A later install without the lockfile then can't move to a version the fit and access
+   checks never saw. A companion read without the registry, which the plan shows with its range, is
+   recorded as your package manager records it by default, and a folder by its path;
 2. reads the plugin's declaration again from the installed package and checks it against the
    plugin's own definition: where they disagree it is refused, each difference named
    ([`PLUGIN_DECLARATION_DISAGREES`](/docs/cli/errors/plugin-declaration-disagrees)). It also
