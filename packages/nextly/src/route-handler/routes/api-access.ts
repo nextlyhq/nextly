@@ -2,7 +2,7 @@
  * The routes that give tools access: API keys, and signing the CLI in.
  */
 
-import type { OperationType } from "@nextly/services/dispatcher";
+import type { OperationType, ServiceType } from "@nextly/services/dispatcher";
 
 import type { ParsedRoute } from "./parsed-route";
 
@@ -231,7 +231,7 @@ function matchRoutePath(
  * is not mistaken for a shorter route.
  */
 export function parseRouteTable(
-  service: string,
+  service: ServiceType,
   table: RouteTable,
   params: readonly string[],
   httpMethod: string,
