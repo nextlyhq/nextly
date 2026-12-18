@@ -388,14 +388,22 @@ for (const dialect of getConfiguredTestDialects()) {
       );
       expect((await listed(made.doc.id)).forAgent).toBe(false);
 
+      // Compared sorted: the three rows are written within one second, which
+      // is as fine as MySQL's stored time reads, so their order can tie.
       const rows = await keyRows(made.doc.id, "api-key-updated");
+      const sorted = (list: unknown[][]) =>
+        [...list].sort((x, y) =>
+          JSON.stringify(x).localeCompare(JSON.stringify(y))
+        );
       expect(
-        rows.map(row => [row.metadata?.changed, row.metadata?.forAgent])
-      ).toEqual([
-        [["forAgent"], true],
-        [["name"], true],
-        [["forAgent"], false],
-      ]);
+        sorted(rows.map(row => [row.metadata?.changed, row.metadata?.forAgent]))
+      ).toEqual(
+        sorted([
+          [["forAgent"], true],
+          [["name"], true],
+          [["forAgent"], false],
+        ])
+      );
     });
 
     it("records a marked key's REST write as an agent acting for the key, and an unmarked key's as the key's own", async () => {
