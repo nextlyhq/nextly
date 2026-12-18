@@ -38,7 +38,14 @@ function run(
   queueWithTemplate: ReturnType<typeof vi.fn>,
   emails: FormEmailNotification[] = [notification],
   inTransaction:
-    | { tx: object; record: ReturnType<typeof vi.fn> }
+    | {
+        tx: object;
+        // Typed as the function it stands in for: a bare `vi.fn()` type is
+        // also a constructor, which the option does not take.
+        record: NonNullable<
+          Parameters<typeof queueNotificationEmails>[0]["record"]
+        >;
+      }
     | undefined = undefined
 ) {
   const logger = { info: vi.fn(), error: vi.fn() };
@@ -286,7 +293,7 @@ describe("queueing a form's notifications", () => {
     await done;
 
     const attached = queueWithTemplate.mock.calls.map(
-      call => (call[3] as { attachments?: unknown }).attachments
+      call => ((call as unknown[])[3] as { attachments?: unknown }).attachments
     );
     expect(attached).toEqual([
       [{ mediaId: "cv" }],

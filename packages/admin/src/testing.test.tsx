@@ -5,7 +5,7 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { widgetCardElement } from "./testing";
+import { adminDrawsIcon, widgetCardElement } from "./testing";
 import type { RegisteredWidgetMeta } from "./types/branding";
 
 /** A figure widget as the registry publishes it. */
@@ -79,5 +79,18 @@ describe("a test's widget card", () => {
       })
     );
     expect(container.firstElementChild).toHaveClass("nextly-admin", "dark");
+  });
+});
+
+describe("whether the admin draws an icon a plugin names", () => {
+  it("draws a name its icon set carries", () => {
+    expect(adminDrawsIcon("Globe")).toBe(true);
+  });
+
+  it("does not draw a Lucide name its icon set leaves out, nor a made-up one", () => {
+    // `Accessibility` is a real Lucide icon this admin does not carry: the case
+    // a plugin hits when it names an icon from Lucide's full set.
+    expect(adminDrawsIcon("Accessibility")).toBe(false);
+    expect(adminDrawsIcon("NotAnIcon")).toBe(false);
   });
 });

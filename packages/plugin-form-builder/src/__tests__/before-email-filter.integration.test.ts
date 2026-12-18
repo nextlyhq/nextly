@@ -86,7 +86,7 @@ describe("form-builder.beforeEmail D63 filter seam (A8)", () => {
     });
 
     expect(form).toMatchObject({ item: { id: expect.any(String) } });
-    const formId = (form as { item: { id: string } }).item.id;
+    const formId = (form as unknown as { item: { id: string } }).item.id;
 
     // Creating a submission queues its notifications in the write's
     // transaction, through the seam, and sends them once it commits.

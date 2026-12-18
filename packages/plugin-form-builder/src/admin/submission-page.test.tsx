@@ -250,7 +250,9 @@ function server(options: ServerOptions) {
   // moves its version on, as revision checking does.
   let status = options.status;
   let rev = 7;
-  const store = options.store ?? { data: DATA };
+  const store: NonNullable<typeof options.store> = options.store ?? {
+    data: DATA,
+  };
   const formsSlug = options.formsSlug ?? "forms";
   // The submission as stored now, as a read or an update answers it.
   const doc = () => ({
