@@ -140,6 +140,12 @@ afterEach(async () => {
   }
 });
 
+/** Stops the running instance, where one runs, so a case can start another. */
+async function stopInstance(): Promise<void> {
+  await instance?.destroy();
+  instance = undefined;
+}
+
 /** A database both starts reach: a SQLite file in the test's folder, or a scratch database. */
 async function databaseFor(dialect: TestDialect): Promise<string> {
   if (dialect === "sqlite") return `file:${join(basePath, "app.db")}`;
@@ -1147,8 +1153,7 @@ describe.each(getConfiguredTestDialects())(
       expect(
         await save([...fields, { name: "extra", type: "text" } as Field], {})
       ).toBeUndefined();
-      await instance?.destroy();
-      instance = undefined;
+      await stopInstance();
 
       // A second copy of the site: it applied the history's first file, then a development start
       // pushed the same collection with the same plugin's index, handed to the Builder the same way.
@@ -1173,8 +1178,7 @@ describe.each(getConfiguredTestDialects())(
       try {
         const bare = await startWith(dialect, second, {});
         await migrateOn(bare.adapter as unknown as DrizzleAdapter, 1);
-        await bare.destroy();
-        instance = undefined;
+        await stopInstance();
         const pushed = await startWith(dialect, second, {
           collections: [coded],
           plugins: [declaring],
@@ -1200,8 +1204,7 @@ describe.each(getConfiguredTestDialects())(
         expect(await columnsOf(pushed, table)).toContain("extra");
         expect(await indexesOf(pushed, table)).toContain(index);
       } finally {
-        await instance?.destroy();
-        instance = undefined;
+        await stopInstance();
         await dropSecond?.();
       }
     });
