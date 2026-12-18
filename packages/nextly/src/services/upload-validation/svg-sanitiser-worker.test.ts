@@ -96,7 +96,7 @@ describe("SVG sanitiser worker", () => {
     expect(worker.running).toBe(true);
   }, 30_000);
 
-  it("refuses a call that runs past its time, stops that worker, and starts a fresh one next", async () => {
+  it("refuses only the call that runs past its time, and the calls behind it get a fresh worker", async () => {
     // Self-contained, as the worker rebuilds it from its source text.
     const hangsOnRequest: PurifyFn = (dompurify, dirty) => {
       if (dirty === "hang") {
@@ -108,11 +108,26 @@ describe("SVG sanitiser worker", () => {
     };
     const worker = pool(hangsOnRequest, { timeoutMs: 2_000 });
 
-    const message = await refusal(worker.purify("hang"));
-    expect(message).toContain("took longer than 2000 ms");
-    expect(worker.running).toBe(false);
+    // Queued behind the hanging call: its wait must not count against it.
+    const hanging = refusal(worker.purify("hang"));
+    const behind = worker.purify("<b>behind</b>");
 
+    expect(await hanging).toContain("took longer than 2000 ms");
+    await expect(behind).resolves.toBe("<b>behind</b>");
     await expect(worker.purify("<b>ok</b>")).resolves.toBe("<b>ok</b>");
+  }, 30_000);
+
+  it("stops nothing once a call has answered in time", async () => {
+    const worker = pool(purifySvg, { timeoutMs: 1_500 });
+
+    await worker.purify("<svg></svg>");
+    // Past the limit of the call that already answered.
+    await new Promise(resolve => setTimeout(resolve, 2_000));
+
+    expect(worker.running).toBe(true);
+    await expect(worker.purify("<svg><script>1</script></svg>")).resolves.toBe(
+      "<svg></svg>"
+    );
   }, 30_000);
 
   it("refuses with the cause and the host remedy when the worker cannot load the sanitiser", async () => {

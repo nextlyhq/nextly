@@ -15,12 +15,12 @@
  * DOMPurify module, so the two paths cannot drift apart.
  *
  * Bounds: one worker per pool, made at first use and reused (uploads that
- * arrive together queue on it instead of each loading jsdom), unref'd so an
- * idle worker never keeps the process alive. Every call has a timeout; on a
- * timeout, a crash or a worker that cannot load, the worker is terminated,
- * every waiting call is refused, and the next call starts a fresh worker.
- * A refused call is an error, never unsanitised bytes: the caller fails the
- * upload.
+ * arrive together queue for it instead of each loading jsdom), unref'd so an
+ * idle worker never keeps the process alive. Each call has a time limit
+ * while the worker runs it; on a timeout, a crash or a worker that cannot
+ * load, that call is refused, the worker is terminated, and the calls
+ * behind it go to a fresh worker. A refused call is an error, never
+ * unsanitised bytes: the caller fails the upload.
  *
  * @module services/upload-validation/svg-sanitiser-worker
  */
@@ -72,9 +72,17 @@ interface WorkerReply {
   error?: string;
 }
 
-interface Waiting {
+/** A call waiting its turn. */
+interface Job {
+  dirty: string;
   resolve: (clean: string) => void;
   reject: (error: Error) => void;
+}
+
+/** The one call the worker is running now. */
+interface Running {
+  id: number;
+  job: Job;
   timer: ReturnType<typeof setTimeout>;
 }
 
@@ -112,27 +120,38 @@ function workerFailure(detail: string, cause?: Error): NextlyError {
   });
 }
 
-/** A pool holding at most one sanitiser worker. */
+/**
+ * A pool holding at most one sanitiser worker. Calls queue here, in this
+ * thread, and the worker is handed one at a time, so a call's time limit
+ * runs only while the worker is on it: calls waiting behind others are
+ * never timed out by the wait. A call that fails (timeout, crash, a
+ * worker that cannot load) is refused on its own; the worker is stopped
+ * and the calls behind it go to a fresh one. Sanitising has no side
+ * effects, so nothing is lost by that.
+ */
 export function createSvgWorkerPool(
   options: SvgWorkerPoolOptions
 ): SvgWorkerPool {
   const timeoutMs = options.timeoutMs ?? SVG_WORKER_TIMEOUT_MS;
   const purifySource = String(options.purify);
-  const waiting = new Map<number, Waiting>();
+  const queue: Job[] = [];
   let worker: Worker | null = null;
+  let running: Running | null = null;
   let nextId = 0;
 
-  // Refuses every waiting call and stops the worker, so a stuck or broken
-  // worker is never reused and no timer or thread outlives the failure.
+  // Stops the worker and refuses the call it was running. The worker is
+  // dropped before it is terminated, so its own exit event finds it is no
+  // longer current and does nothing.
   const fail = (error: Error): void => {
     const current = worker;
     worker = null;
-    for (const call of waiting.values()) {
-      clearTimeout(call.timer);
-      call.reject(error);
-    }
-    waiting.clear();
     if (current) void current.terminate();
+    const failed = running;
+    running = null;
+    if (failed) {
+      clearTimeout(failed.timer);
+      failed.job.reject(error);
+    }
   };
 
   const start = (): Worker => {
@@ -142,42 +161,67 @@ export function createSvgWorkerPool(
       workerData: { modulePath: options.modulePath, purifySource },
     });
     created.on("message", (reply: WorkerReply) => {
-      const call = waiting.get(reply.id);
-      if (!call) return;
-      waiting.delete(reply.id);
-      clearTimeout(call.timer);
-      if (typeof reply.clean === "string") call.resolve(reply.clean);
-      else call.reject(workerFailure(reply.error ?? "no result"));
+      if (worker !== created || running?.id !== reply.id) return;
+      const done = running;
+      running = null;
+      clearTimeout(done.timer);
+      if (typeof reply.clean === "string") done.job.resolve(reply.clean);
+      else done.job.reject(workerFailure(reply.error ?? "no result"));
+      next();
     });
     created.on("error", error => {
-      if (worker === created) fail(workerFailure(error.message, error));
+      if (worker !== created) return;
+      fail(workerFailure(error.message, error));
+      next();
     });
     created.on("exit", code => {
-      if (worker === created) fail(workerFailure(`it exited (code ${code})`));
+      if (worker !== created) return;
+      fail(workerFailure(`it exited (code ${code})`));
+      next();
     });
     // After the listeners: adding one refs the worker again.
     created.unref();
     return created;
   };
 
+  // Hands the worker the next call, starting a worker if none is running.
+  const next = (): void => {
+    while (!running && queue.length > 0) {
+      const job = queue.shift() as Job;
+      let target: Worker;
+      try {
+        worker ??= start();
+        target = worker;
+      } catch (error) {
+        const cause = error instanceof Error ? error : new Error(String(error));
+        job.reject(
+          workerFailure(`it could not start (${cause.message})`, cause)
+        );
+        continue;
+      }
+      const id = nextId++;
+      const timer = setTimeout(() => {
+        if (running?.id !== id) return;
+        fail(workerFailure(`it took longer than ${timeoutMs} ms`));
+        next();
+      }, timeoutMs);
+      running = { id, job, timer };
+      target.postMessage({ id, dirty: job.dirty });
+    }
+  };
+
   return {
     purify(dirty) {
-      worker ??= start();
-      const target = worker;
-      const id = nextId++;
       return new Promise<string>((resolve, reject) => {
-        const timer = setTimeout(() => {
-          if (worker === target) {
-            fail(workerFailure(`it took longer than ${timeoutMs} ms`));
-          }
-        }, timeoutMs);
-        waiting.set(id, { resolve, reject, timer });
-        target.postMessage({ id, dirty });
+        queue.push({ dirty, resolve, reject });
+        next();
       });
     },
     async close() {
       const current = worker;
-      fail(workerFailure("the pool was closed"));
+      const closed = workerFailure("the pool was closed");
+      fail(closed);
+      for (const job of queue.splice(0)) job.reject(closed);
       if (current) await current.terminate();
     },
     get running() {
