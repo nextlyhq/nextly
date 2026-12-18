@@ -201,7 +201,7 @@ function mount(
 async function pickTitleForKicker(): Promise<void> {
   fireEvent.click(
     screen.getByRole("button", {
-      name: "Let each page change Kicker · Text",
+      name: "Connect Kicker · Text to a field",
     })
   );
   const list = await screen.findByRole("listbox", {
@@ -224,7 +224,13 @@ describe("making a component's prop a setting, from a placement", () => {
       within(section)
         .getAllByRole("button")
         .map(button => button.getAttribute("aria-label"))
-    ).toEqual(["Let each page change Kicker · Text"]);
+    ).toEqual([
+      // Each icon says what it does, as it does everywhere in the builder:
+      // the component mark makes the property, the database icon connects
+      // it to a field.
+      "Let each page change Kicker · Text",
+      "Connect Kicker · Text to a field",
+    ]);
     // Said once: the change reaches every page placing the component.
     expect(section.textContent).toContain("Used on 3 pages.");
   });
@@ -255,6 +261,32 @@ describe("making a component's prop a setting, from a placement", () => {
     expect((await screen.findByRole("status")).textContent).toContain(
       "saved with the page"
     );
+  });
+
+  it("makes the property with no field when each page may change it, opening no picker", async () => {
+    const makeComponentSetting = vi.fn(async () => ({ settingId: "kicker" }));
+    const editor = mount({}, { makeComponentSetting });
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Let each page change Kicker · Text",
+      })
+    );
+    await waitFor(() =>
+      expect(makeComponentSetting).toHaveBeenCalledWith({
+        componentId: "card",
+        nodeId: "k",
+        propPath: "text",
+        label: "Kicker · Text",
+      })
+    );
+    // A property and nothing more: no field picked, so nothing is bound.
+    expect(screen.queryByRole("listbox")).toBeNull();
+    const said = await screen.findByRole("status");
+    expect(said.textContent).toContain(
+      "“Kicker · Text” is a property of Card now"
+    );
+    expect(said.textContent).toContain("saved with the page");
+    expect(editor.apply).not.toHaveBeenCalled();
   });
 
   it("drops an answer that comes after its row has gone", async () => {

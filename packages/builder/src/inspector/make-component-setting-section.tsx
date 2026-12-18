@@ -3,9 +3,18 @@
 /**
  * "Make this a property of the component", in a placement's inspector: the
  * component's props a field could fill that are not settings yet, each with
- * the field picker. A pick asks the host to add the setting, named after the
- * field, and binds this placement's new setting to that field in one edit;
- * the host writes the component with the page's next save.
+ * two buttons, each icon meaning what it means everywhere in the builder.
+ *
+ * - The component mark, "Let each page change Kicker · Text": asks the host
+ *   to add the setting, named after the prop, and binds nothing; the
+ *   placement keeps showing what it shows until a page sets it.
+ * - The database icon, "Connect Kicker · Text to a field": the field picker.
+ *   A pick asks the host to add the setting, named after the field, and binds
+ *   this placement's new setting to that field in one edit.
+ *
+ * The host writes the component with the page's next save. Both are drawn at
+ * rest: they are the row's only controls, so a row whose buttons showed only
+ * on hover read as a list of names with nothing to press.
  *
  * @module make-component-setting-section
  */
@@ -16,11 +25,15 @@ import {
   type ComponentDocument,
 } from "@nextlyhq/blocks-engine";
 import { Popover, PopoverTrigger } from "@nextlyhq/ui";
-import { Check, Database } from "lucide-react";
+import { Check, Component, Database } from "lucide-react";
 import * as React from "react";
 
 import { BindingPicker, pickOp } from "../bindings/binding-picker";
-import { letEachPageChange, PROPERTY_WORDS } from "../glossary/words";
+import {
+  connectToAField,
+  letEachPageChange,
+  PROPERTY_WORDS,
+} from "../glossary/words";
 import {
   settingCandidates,
   type SettingCandidate,
@@ -158,7 +171,14 @@ function CandidateRow({
     };
   }, []);
 
-  const make = async (picked: Picked): Promise<void> => {
+  /**
+   * Add the setting, named `label`, and where a field was picked, bind this
+   * placement's new setting to it.
+   */
+  const make = async (
+    label: string,
+    picked: Picked | undefined
+  ): Promise<void> => {
     const ask = placement.services?.makeComponentSetting;
     if (ask === undefined) return;
     setPending(true);
@@ -168,7 +188,7 @@ function CandidateRow({
         componentId: placement.componentId,
         nodeId: candidate.nodeId,
         propPath: candidate.propPath,
-        label: picked.label,
+        label,
       });
     } catch {
       answer = { refusal: "The setting could not be added. Try again." };
@@ -180,6 +200,14 @@ function CandidateRow({
     setPending(false);
     if ("refusal" in answer) {
       setNote({ text: answer.refusal, tone: "refused" });
+      return;
+    }
+    // Made with no field: a property each page may set, bound to nothing.
+    if (picked === undefined) {
+      setNote({
+        text: `“${label}” is a property of ${placement.label} now, which each page can change. The change to ${placement.label} is saved with the page.`,
+        tone: "kept",
+      });
       return;
     }
     const { op } = pickOp(
@@ -205,17 +233,25 @@ function CandidateRow({
 
   const name = candidate.label;
   return (
-    <div className="nx-binding-row">
-      <div className="nx-binding-row__field">
-        <span className="nx-inspector__label">{name}</span>
-      </div>
+    <div className="nx-make-setting">
+      <span className="nx-inspector__label nx-make-setting__name">{name}</span>
+      <button
+        type="button"
+        className="nx-make-setting__expose"
+        aria-label={letEachPageChange(name)}
+        title={letEachPageChange(name)}
+        disabled={pending}
+        onClick={() => void make(name, undefined)}
+      >
+        <Component aria-hidden="true" size={14} />
+      </button>
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
           <button
             type="button"
             className="nx-binding-row__bind"
-            aria-label={letEachPageChange(name)}
-            title={letEachPageChange(name)}
+            aria-label={connectToAField(name)}
+            title={connectToAField(name)}
             disabled={pending}
             data-open={open ? "" : undefined}
           >
@@ -241,7 +277,7 @@ function CandidateRow({
             entryLink={undefined}
             onPick={picked => {
               setOpen(false);
-              void make(picked);
+              void make(picked.label, picked);
             }}
           />
         </BlockPopoverContent>

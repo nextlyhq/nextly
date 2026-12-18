@@ -42,6 +42,77 @@ function labelColumn(): string {
   return `var(${columns[1]})`;
 }
 
+/** The rule giving the bind button its place beside a field labelled above. */
+const BIND_ABOVE = "> .nx-binding-row__bind {";
+
+/** Every sheet of the chrome, for a rule whose selector list is wrapped. */
+const CHROME_BINDINGS = CHROME;
+
+/**
+ * The value one declaration of a rule holds. `sheet` and the rule's last
+ * selector find a rule whose selector list the formatter wraps over lines.
+ */
+function declared(body: string, property: string, sheet?: string): string {
+  let text = body;
+  if (sheet !== undefined) {
+    const at = sheet.indexOf(body);
+    if (at === -1) throw new Error(`no rule ending in ${body}`);
+    const open = sheet.indexOf("{", at);
+    text = sheet.slice(open + 1, sheet.indexOf("}", open));
+  }
+  const found = new RegExp(`(?:^|[;\\s])${property}:\\s*([^;]+);`).exec(text);
+  if (found?.[1] === undefined) throw new Error(`no ${property}`);
+  return found[1].replace(/\s+/g, " ").trim();
+}
+
+/** A custom property's value as the chrome declares it. */
+function customProperty(name: string): string {
+  const found = new RegExp(`${name}:\\s*([^;]+);`).exec(CHROME);
+  if (found?.[1] === undefined) throw new Error(`no ${name}`);
+  return found[1].trim();
+}
+
+/**
+ * A length the sheet writes, in rem: a rem number, a custom property the
+ * chrome declares, or a calc() of those with + - * / and brackets.
+ */
+function remOf(value: string): number {
+  const tokens = value
+    .replace(/var\((--[\w-]+)\)/g, (_, name: string) =>
+      String(remOf(customProperty(name)))
+    )
+    .replace(/calc\(/g, "(")
+    .replace(/(-?\d*\.?\d+)rem/g, "$1")
+    .match(/\d*\.?\d+|[-+*/()]/g);
+  if (tokens === null) throw new Error(`not a length: ${value}`);
+  let at = 0;
+  const atom = (): number => {
+    const token = tokens[at++];
+    if (token === "(") {
+      const inner = sum();
+      at++;
+      return inner;
+    }
+    if (token === "-") return -atom();
+    return Number(token);
+  };
+  const product = (): number => {
+    let value = atom();
+    while (tokens[at] === "*" || tokens[at] === "/") {
+      value = tokens[at++] === "*" ? value * atom() : value / atom();
+    }
+    return value;
+  };
+  const sum = (): number => {
+    let value = product();
+    while (tokens[at] === "+" || tokens[at] === "-") {
+      value = tokens[at++] === "+" ? value + product() : value - product();
+    }
+    return value;
+  };
+  return sum();
+}
+
 describe("the expose icon beside a property", () => {
   it("takes no column of the control's: the prop row keeps the field's one", () => {
     const row = ruleBody(".nx-inspector__prop");
@@ -75,6 +146,31 @@ describe("the expose icon beside a property", () => {
     const body = CHROME.slice(open + 1, CHROME.indexOf("}", open));
     expect(body).toContain("justify-self: end;");
     expect(body).toContain("margin-left: 0;");
+  });
+
+  it("stays on the label's line where the label sits above its field, clear of the bind button", () => {
+    // The plausible broken layout, measured in the browser: the icon at the
+    // row's end, 0.25rem down and 1.5rem tall, reached 0.5rem into the
+    // control's line, where the end slot draws "Connect to a field", so the
+    // two buttons overlapped and a press meant for one could open the other.
+    // The icon's foot must end where the bind button's top begins.
+    // Its own rule's top margin where it has one, else the icon's own.
+    const aboveSelector =
+      '.nx-inspector__prop:has([data-row="above"]) .nx-expose__toggle';
+    const above = CHROME.includes(`${aboveSelector} {`)
+      ? ruleBody(aboveSelector)
+      : ruleBody(".nx-expose__toggle");
+    const top = remOf(declared(above, "margin-top"));
+    const size = remOf("var(--nx-expose-toggle-size)");
+    const bindTop = remOf(
+      declared(BIND_ABOVE, "margin-block-start", CHROME_BINDINGS)
+    );
+    expect(top + size).toBeLessThanOrEqual(bindTop);
+    // And no higher than half the icon over the row above: centred on the
+    // label's line, not lifted off it.
+    expect(top).toBeGreaterThanOrEqual(
+      (remOf("var(--nx-builder-line-height)") - size) / 2
+    );
   });
 
   it("leaves the label room for it, held or not", () => {
@@ -119,5 +215,28 @@ describe("a variant's value row", () => {
     const slot = ruleBody(".nx-variants__reset-slot");
     expect(slot).toContain("flex: 0 0 1.5rem;");
     expect(slot).toContain("width: 1.5rem;");
+  });
+});
+
+describe("a placement's make-a-property row", () => {
+  it("draws its two buttons at rest, never faded until hovered", () => {
+    // The row's only controls: faded at rest, as a field's bind button is,
+    // the row read as a name alone, and the button found by its name opened
+    // a picker nobody had seen. No rule naming the row may fade them.
+    const rules = [...CHROME.matchAll(/([^{}]+)\{([^{}]*)\}/g)];
+    const rowRules = rules.filter(([, prelude]) =>
+      (prelude ?? "").includes("nx-make-setting")
+    );
+    expect(rowRules.length).toBeGreaterThan(0);
+    for (const [, prelude, body] of rowRules) {
+      expect(`${prelude ?? ""}{${body ?? ""}}`).not.toMatch(/opacity:\s*0;/);
+    }
+    // And the hover-to-show rule's rows leave it out.
+    const fade = rules.find(([, prelude]) =>
+      (prelude ?? "").includes(":not(:hover, :focus-within)")
+    );
+    expect(fade).toBeDefined();
+    expect(fade?.[1]).not.toContain("nx-make-setting");
+    expect(ruleBody(".nx-make-setting")).toContain("display: grid;");
   });
 });

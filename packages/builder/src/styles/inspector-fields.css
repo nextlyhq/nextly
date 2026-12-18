@@ -398,6 +398,19 @@
   margin-left: 0;
 }
 
+/*
+ * Where the label sits above its field, the row's end slot holds the field's
+ * own end control (a "Connect to a field" button) on the CONTROL's line. The
+ * icon is centred on the label's line instead, so its foot ends where that
+ * button begins: drawn 0.25rem down, it reached half a rem into the button
+ * and a press meant for one could land on the other.
+ */
+.nx-inspector__prop:has([data-row="above"]) .nx-expose__toggle {
+  margin-top: calc(
+    (var(--nx-builder-line-height) - var(--nx-expose-toggle-size)) / 2
+  );
+}
+
 .nx-expose__toggle:hover {
   color: var(--nx-builder-component);
   background: color-mix(in oklch, var(--nx-builder-component) 8%, transparent);
