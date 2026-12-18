@@ -129,8 +129,7 @@ const STATE_HELD = "A text style is the same in every state.";
  * wears one. Drawn above the section's rows rather than as one, so without
  * this entry a search for it hid the Text section it is in. Listed where the
  * picker is drawn: for a block, never a shared style, once the library is
- * read, and only where the Text section is (`text`, as the Style tab's
- * entries hold it).
+ * read, and only where the Style tab draws the Text section (`text`).
  */
 export function textStyleEntries(
   node: BlockNode | undefined,

@@ -115,6 +115,7 @@ import { PanelFoldsProvider } from "./panel-folds-context";
 import { PanelOptions } from "./panel-options";
 import {
   advancedEntries,
+  arrangeEntries,
   contentEntries,
   styleEntries,
 } from "./settings-entries";
@@ -139,6 +140,7 @@ import {
   type SettingsFilter,
   type StoredStyles,
 } from "./settings-index";
+import { arrangeCssProperties } from "./style-inspector/css-properties";
 import { blockStyleEntries } from "./style-inspector/look-tiles-view";
 import { stateLabel } from "./style-inspector/state-switcher";
 import { inspectStyle } from "./style-inspector/style-inspector";
@@ -1046,6 +1048,15 @@ function blockEntries(
 ): SettingEntry[] {
   const { sections, parent, family } = styleOfBlock(document, block, at);
   const node = findNode(document.nodes, block.nodeId);
+  const shared = at.reported?.shared === true;
+  // The sections as the Style tab draws them, placed by the one rule it
+  // places them by: where Arrange and the Text style picker are drawn.
+  const drawn = arrangeCssProperties(sections, {
+    blockType: shared ? undefined : node?.type,
+    arranges: at.reported?.arranges,
+    added: at.reported?.added,
+    kept: at.reported?.kept,
+  }).sections;
   const style = styleEntries(
     sections,
     block,
@@ -1060,19 +1071,17 @@ function blockEntries(
     at.reported?.widthPlace,
     family
   );
-  // The Text section as the Style tab draws it, which the picker leads.
-  const text = style.find(entry => entry.section === TEXT_SECTION);
   return [
     ...contentEntries(block, node, at.breakpoints),
+    // Arrange, drawn above Layout's rows.
+    ...arrangeEntries(drawn, sections, node?.type),
     ...style,
     // The Text section's "Text style", drawn above its rows.
     ...textStyleEntries(
       node,
       at.library,
-      text === undefined
-        ? undefined
-        : { key: text.section, label: text.sectionLabel },
-      at.reported?.shared === true
+      drawn.find(section => section.key === TEXT_SECTION),
+      shared
     ),
     ...advancedEntries(block, node, at.offersCustomCss),
     // The Block style section, drawn above the Style tab's bar.
