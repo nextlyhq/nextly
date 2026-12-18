@@ -70,9 +70,10 @@ export function parseMeRoutes(
         };
   }
 
+  // Its answer is the route's: any other verb or a longer path is not found,
+  // as every sub-resource below that matches nothing is.
   if (subresource === "recent") {
-    const recent = parseMeRecentRoute(httpMethod, hasMoreSegments, routeParams);
-    if (recent) return recent;
+    return parseMeRecentRoute(httpMethod, hasMoreSegments, routeParams);
   }
 
   // Sub-resource routes that don't match above → not found
