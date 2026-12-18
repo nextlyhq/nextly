@@ -127,6 +127,9 @@ function perLanguageIndexRefusal(field: {
           "Every site keeps its text fields (text, textarea, rich text, email, code) per language, a collection that is not translated included.",
           `If "${name}" is a key that is never translated, add localized: false to "${name}": its column then stays on this table.`,
         ];
+  parts.push(
+    `If "${name}" already holds values, none are lost: the next migration moves the default language's to this table and keeps every other language's in the archive; migrate:create says what it needs first.`
+  );
   if (textLike) {
     parts.push(
       "A text or email field there can be part of an index; a textarea, rich text or code field has no bounded width, so no index can name it."

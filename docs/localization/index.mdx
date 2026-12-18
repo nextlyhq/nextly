@@ -147,6 +147,13 @@ Changing a translated field to shared keeps its content, for a collection, a Sin
 
 In code, set `localized: false` on the field and run `nextly migrate:create`. It writes three files that `nextly migrate` runs in order: one that writes the other languages to the archive, the migration that gives the main table the field's column, and one that copies the default language's value into it and removes the translated column. Rolling them back with `nextly migrate:down` puts the translated field back, every language included. `nextly migrate --dry-run` shows all three before anything runs.
 
+A site that translates nothing meets the same move when it marks a text field `localized: false`, to put an index on it for example: its values are already kept per language, under the default language. No value is lost. `migrate:create` asks for two things first, and writes no file until it has both:
+
+1. The language the content is in. Where the config has no `localization` block, add one that names it, such as `localization: { locales: ["en"], defaultLocale: "en" }`.
+2. Consent to remove the per-language column, which it names with the number of values it holds: `--accept-data-loss=<table>_locales.<column>`. The migration copies those values to the collection's own table before it removes the column.
+
+Then `nextly migrate` moves the values and builds the index.
+
 If the archive cannot be written, the change is refused and nothing is changed.
 
 In development, `next dev` makes the same move when you save the config, and so does `nextly db:sync` (and each re-sync of `nextly db:sync --watch`): the other languages go to the archive, the default language's value is copied into the shared column, and then the translated column is removed. A Required or Unique field gets its setting once its values are copied. When the values can't take it, the change is refused before anything changes, and the message names the field and how many entries are in the way.

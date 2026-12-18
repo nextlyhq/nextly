@@ -35,6 +35,7 @@ import {
   createTestNextly,
   getConfiguredTestDialects,
   type TestDialect,
+  type TestNextly,
 } from "../../../plugins/test-nextly";
 import { _resetEnvCache } from "../../../shared/lib/env";
 import type { CommandContext } from "../../program";
@@ -54,8 +55,11 @@ vi.mock("../../utils/config-bundler", () => ({ bundleAndRequire }));
 
 const SLUG = "ipl_watches";
 
-/** Watches indexed on `account` and `n`; `account` marked `localized: false` or left unmarked. */
-function watches(account: "unmarked" | "shared") {
+/**
+ * Watches indexed on `account` and `n`; `account` marked `localized: false` or left unmarked.
+ * `indexed` false is the collection before its index was declared.
+ */
+function watches(account: "unmarked" | "shared", indexed = true) {
   return [
     defineCollection({
       slug: SLUG,
@@ -66,14 +70,23 @@ function watches(account: "unmarked" | "shared") {
           : text({ name: "account" }),
         number({ name: "n" }),
       ],
-      indexes: [{ fields: ["account", "n"] }],
+      ...(indexed ? { indexes: [{ fields: ["account", "n"] }] } : {}),
     }),
   ];
 }
 
-/** No `localization` block: a site in one language, with nothing translated. */
-const configOf = (collections: ReturnType<typeof watches>) =>
-  defineConfig({ collections, db: { migrationsDir: "./migrations" } });
+/**
+ * A site in one language, with nothing translated: no `localization` block, or one that only
+ * names `declared`.
+ */
+const configOf = (collections: ReturnType<typeof watches>, declared?: string) =>
+  defineConfig({
+    collections,
+    ...(declared === undefined
+      ? {}
+      : { localization: { locales: [declared], defaultLocale: declared } }),
+    db: { migrationsDir: "./migrations" },
+  });
 
 let dir: string;
 let configPath: string;
@@ -125,8 +138,12 @@ async function openDatabase(dialect: TestDialect): Promise<string> {
   return url;
 }
 
-/** Start the app over the database at `url` with no collections, so its own tables exist. */
-async function start(dialect: TestDialect, url: string): Promise<void> {
+/** Start the app over the database at `url`, with no collections unless given any. */
+async function start(
+  dialect: TestDialect,
+  url: string,
+  collections: ReturnType<typeof watches> = []
+): Promise<TestNextly> {
   await shutdownServices().catch(() => {});
   clearServices();
   const adapter = (await createAdapter({
@@ -136,9 +153,11 @@ async function start(dialect: TestDialect, url: string): Promise<void> {
   closers.unshift(() => adapter.disconnect().catch(() => {}));
   const app = await createTestNextly({
     adapter: adapter as never,
+    collections,
   } as Parameters<typeof createTestNextly>[0]);
   // Destroyed first, before its adapter is closed and the database dropped.
   closers.unshift(() => app.destroy().catch(() => {}));
+  return app;
 }
 
 /** A command's context, and everything it said. */
@@ -202,10 +221,11 @@ async function ran(
 /** `migrate:create` with `name` over `collections`; how it ended and what it said. */
 async function create(
   name: string,
-  collections: ReturnType<typeof watches>
+  collections: ReturnType<typeof watches>,
+  declared?: string
 ): Promise<{ code: number | undefined; said: string }> {
   bundleAndRequire.mockResolvedValue({
-    mod: { default: configOf(collections) },
+    mod: { default: configOf(collections, declared) },
     dependencies: [],
   });
   clearConfigCache();
@@ -242,6 +262,9 @@ describe.each(getConfiguredTestDialects())(
         "Every site keeps its text fields (text, textarea, rich text, email, code) per language, a collection that is not translated included."
       );
       expect(refused.said).toContain('add localized: false to "account"');
+      expect(refused.said).toContain(
+        'If "account" already holds values, none are lost'
+      );
       expect(files()).toEqual(before);
     });
 
@@ -292,5 +315,87 @@ describe.each(getConfiguredTestDialects())(
         run.said.join("\n")
       ).toBeUndefined();
     });
+
+    // The fix the refusal gives, taken by a site that already holds values: they were stored per
+    // language, so the key's values have to come back to the main table, where the index is.
+    // A site that named no language stored them under the default one, "en", whatever language
+    // they are in, so one that then names another keeps them too.
+    it.each(["en", "de"])(
+      "keeps the values already stored when the key is marked localized: false and indexed, the site declaring %s",
+      async language => {
+        const url = await openDatabase(dialect);
+        await start(dialect, url);
+        const migrate = async () => {
+          setNonInteractive(true);
+          const { context, said } = command();
+          const code = await ran(said, () =>
+            runMigrate({ cwd: dir, config: configPath }, context)
+          );
+          expect(code, said.join("\n")).toBeUndefined();
+        };
+
+        // The site before its index: migrated, and holding entries written through the app.
+        const first = await create("before_index", watches("unmarked", false));
+        expect(first.code, first.said).toBeUndefined();
+        await migrate();
+        const before = await start(dialect, url, watches("unmarked", false));
+        for (const [account, n] of [
+          ["acme", 1],
+          ["", 2],
+          ["zenith", 3],
+        ] as const) {
+          await before.nextly.create({
+            collection: SLUG,
+            data: { title: `w${n}`, slug: `w${n}`, label: `L${n}`, account, n },
+          });
+        }
+
+        // The values' language is recorded as they move, so the config has to name it first. Until
+        // it does nothing is written, and nothing is moved.
+        const written = files();
+        const unnamed = await create("with_index", watches("shared"));
+        expect(unnamed.code, unnamed.said).toBe(1);
+        expect(unnamed.said).toContain(
+          "Declare `localization` with its defaultLocale in the config"
+        );
+        expect(files()).toEqual(written);
+
+        // Removing the per-language column needs consent, which names it and how much it holds.
+        const asked = await create("with_index", watches("shared"), language);
+        expect(asked.code, asked.said).toBe(1);
+        expect(asked.said).toContain(
+          `--accept-data-loss=dc_${SLUG}_locales.account`
+        );
+        expect(files()).toEqual(written);
+
+        vi.stubEnv("NEXTLY_ACCEPT_DATA_LOSS", `dc_${SLUG}_locales.account`);
+        const second = await create("with_index", watches("shared"), language);
+        expect(second.code, second.said).toBeUndefined();
+        await migrate();
+
+        const after = await start(dialect, url, watches("shared"));
+        const { items } = await after.nextly.find({
+          collection: SLUG,
+          sort: "n",
+        });
+        expect(
+          items.map(({ account, label, n }) => ({
+            account,
+            label,
+            n: Number(n),
+          }))
+        ).toEqual([
+          { account: "acme", label: "L1", n: 1 },
+          { account: "", label: "L2", n: 2 },
+          { account: "zenith", label: "L3", n: 3 },
+        ]);
+        // Read by the key itself, which the main table's column answers.
+        const acme = await after.nextly.find({
+          collection: SLUG,
+          where: { account: { equals: "acme" } },
+        });
+        expect(acme.items).toHaveLength(1);
+      }
+    );
   }
 );
