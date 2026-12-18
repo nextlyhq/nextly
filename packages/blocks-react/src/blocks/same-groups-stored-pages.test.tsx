@@ -203,6 +203,12 @@ describe("a page stored before the standard groups", () => {
       .replace(
         /\.nx-pb-page :where\((ol|ul)\) \{ margin-block-end: 0; margin-block-start: 0 \}/g,
         ".nx-pb-page :where($1) { list-style-type: revert; margin-block-end: 0; margin-block-start: 0; padding-inline-start: max(2.5em, var(--nx-contain-inset, 0px)) }"
+      )
+      // Since the sheet was held, the elements text is drawn as carry their
+      // baseline at one element's weight, so a block's own class beats it.
+      .replace(
+        /^\.nx-pb-page :where\((h[1-6]|p|blockquote|figure|hr|ol|ul|pre)\) \{/gm,
+        ":where(.nx-pb-page) $1 {"
       );
     // Each rewritten rule is in the old sheet exactly once, so the rewrite
     // reaches the one rule it means and none goes missing.

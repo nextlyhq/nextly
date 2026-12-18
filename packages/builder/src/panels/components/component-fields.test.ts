@@ -108,6 +108,9 @@ function editorOver(start: ComponentDocument) {
         .document as ComponentDocument;
       return state.document;
     },
+    // The document as the editor holds it at this moment, as the editor
+    // state answers it.
+    documentNow: () => state.document,
     lockDefinitions: registryBlockSource(),
     limits: DEFAULT_LIMITS,
   };
@@ -122,6 +125,44 @@ function context(
   const at: FieldEditContext = { editor, component: start, reserved };
   return { state, at };
 }
+
+describe("an edit planned from a copy of the component older than the editor's", () => {
+  /*
+   * A property edit was planned against the component as the panel last drew
+   * it and written as one op replacing the whole property list. A panel that
+   * had not drawn since (the inspector keeps a hidden tab mounted, undrawn, so
+   * a name typed there survives) committed a pending name from that older
+   * copy, and every property exposed since was dropped without a step.
+   */
+  const ids = (document: ComponentDocument) =>
+    exposedFields(document).map(field => field.label);
+
+  it("keeps a property exposed since, when a name is committed from the copy before it", () => {
+    const { state, at } = context(component());
+    expect(exposeProp(at, "c1", "title", "Label").applied).toBe(true);
+    // The panel as it drew after Label: the copy a pending name holds.
+    const afterLabel: FieldEditContext = { ...at, component: state.document };
+    expect(exposeProp(afterLabel, "c2", "title", "Number").applied).toBe(true);
+    const labelId = propExposure(state.document, "c1", "title")?.id ?? "";
+
+    // The name typed for Label is committed from that older copy.
+    expect(renameField(afterLabel, labelId, "Stat label").applied).toBe(true);
+
+    expect(ids(state.document)).toEqual(["Stat label", "Number"]);
+  });
+
+  it("keeps a property exposed since, when another is exposed from the copy before it", () => {
+    const { state, at } = context(component());
+    expect(exposeProp(at, "c2", "title", "Number").applied).toBe(true);
+
+    // Exposed from the copy from before Number, with no properties at all.
+    expect(exposeProp(at, "c1", "title", "Label").applied).toBe(true);
+
+    expect(ids(state.document)).toEqual(["Number", "Label"]);
+    const [number, label] = exposedFields(state.document);
+    expect(number?.id).not.toBe(label?.id);
+  });
+});
 
 describe("exposing a prop", () => {
   it("adds the field as ONE envelope op the editor can undo", () => {
