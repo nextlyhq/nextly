@@ -400,4 +400,48 @@ describe("the Content panel keeping the person's last list", () => {
     });
     expect(prevented).toEqual([false, false]);
   });
+
+  // Fails against Recent drawn inside the Content nav, whose click capture
+  // would keep the Single opened from Recent as the list Content opens next.
+  // The same Single clicked under its heading is the control that the
+  // capture is caught at all.
+  it("keeps no last list for an item opened from Recent", async () => {
+    api.get.mockImplementation(path => {
+      if (path === MY_PREFERENCES_PATH) {
+        return Promise.resolve(preferences());
+      }
+      if (path.startsWith("/me/recent")) {
+        return Promise.resolve({
+          items: [
+            {
+              targetType: "single",
+              targetSlug: "homepage",
+              entryId: "",
+              title: "Homepage",
+              openedAt: STAMP,
+            },
+          ],
+        });
+      }
+      return Promise.reject(new Error(`unexpected ${path}`));
+    });
+    renderPanel();
+    const recent = await screen.findByRole("navigation", { name: "Recent" });
+
+    const record = (event: Event) => event.preventDefault();
+    document.addEventListener("click", record);
+    try {
+      fireEvent.click(within(recent).getByRole("link", { name: "Homepage" }));
+    } finally {
+      document.removeEventListener("click", record);
+    }
+    await afterClicks();
+    expect(api.patch).not.toHaveBeenCalled();
+
+    clickLink("Homepage", []);
+    await afterClicks();
+    expect(api.patch).toHaveBeenCalledWith(MY_PREFERENCES_PATH, {
+      contentLastList: "single:homepage",
+    });
+  });
 });

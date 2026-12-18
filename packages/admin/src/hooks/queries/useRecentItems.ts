@@ -7,14 +7,19 @@
  * read, or one that was deleted, is left out, title and all. This hook only
  * reads that answer, and records an open when an editor shows its document.
  */
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useSyncExternalStore } from "react";
+import {
+  type QueryClient,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
+import { useCallback, useEffect, useSyncExternalStore } from "react";
 
 import { protectedApi } from "@admin/lib/api/protectedApi";
 import {
   deviceMemorySession,
   onDeviceMemoryChange,
 } from "@admin/lib/device-memory/device-memory";
+import type { DocumentAddressOf } from "@admin/lib/navigation/useDocumentAddress";
 
 /** Every read of the person's recent items starts with this key. */
 export const RECENT_ITEMS_KEY = ["me", "recent"] as const;
@@ -37,6 +42,45 @@ export interface RecentItem {
   /** Its collection's or Single's icon, where it names one. */
   icon?: string;
   openedAt: string;
+}
+
+/** What an item names, as a record of it sends it. */
+export function recentTargetOf(item: RecentItem): RecentTarget {
+  return item.targetType === "single"
+    ? { targetType: "single", targetSlug: item.targetSlug }
+    : {
+        targetType: "entry",
+        targetSlug: item.targetSlug,
+        entryId: item.entryId,
+      };
+}
+
+/** Where an item opens: where every other link to its document opens. */
+export function recentItemHref(
+  item: RecentItem,
+  addressOf: DocumentAddressOf
+): string {
+  return item.targetType === "single"
+    ? addressOf({ kind: "single", slug: item.targetSlug })
+    : addressOf({
+        kind: "collection",
+        slug: item.targetSlug,
+        id: item.entryId,
+      });
+}
+
+/**
+ * Record that the person opened `target`, then read their recent items
+ * again. A failed record is not the person's concern: whatever opened the
+ * item goes on, and it is recorded on its next open.
+ */
+function recordOpen(queryClient: QueryClient, target: RecentTarget): void {
+  void protectedApi.post(RECENT_PATH, target).then(
+    () => queryClient.invalidateQueries({ queryKey: RECENT_ITEMS_KEY }),
+    () => {
+      // Recorded on the next open instead; nothing to tell the person.
+    }
+  );
 }
 
 /** Which of the person's sessions this page is in, followed as it moves. */
@@ -84,9 +128,6 @@ function targetKey(target: RecentTarget | null): string | null {
  * Record that the person opened `target`, once per item while the editor
  * stays on it, and read their recent items again. `null` until the editor
  * shows its document, so a page that fails to load records nothing.
- *
- * A failed record is not the person's concern: the editor goes on, and the
- * item is recorded on its next open.
  */
 export function useRecordOpen(target: RecentTarget | null): void {
   const queryClient = useQueryClient();
@@ -98,15 +139,24 @@ export function useRecordOpen(target: RecentTarget | null): void {
       string,
       string,
     ];
-    const body: RecentTarget =
+    recordOpen(
+      queryClient,
       targetType === "entry"
         ? { targetType, targetSlug, entryId }
-        : { targetType, targetSlug };
-    void protectedApi.post(RECENT_PATH, body).then(
-      () => queryClient.invalidateQueries({ queryKey: RECENT_ITEMS_KEY }),
-      () => {
-        // Recorded on the next open instead; nothing to tell the person.
-      }
+        : { targetType, targetSlug }
     );
   }, [key, queryClient]);
+}
+
+/**
+ * Record an item the person picked to open from somewhere other than its
+ * editor (⌘K): what it opens in, an editor or a collection's own view, may
+ * record nothing itself. Recording an open twice keeps one record.
+ */
+export function useRecordPick(): (target: RecentTarget) => void {
+  const queryClient = useQueryClient();
+  return useCallback(
+    (target: RecentTarget) => recordOpen(queryClient, target),
+    [queryClient]
+  );
 }
