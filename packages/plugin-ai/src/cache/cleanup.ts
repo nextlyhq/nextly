@@ -15,7 +15,7 @@ import { removeUnused } from "./store";
 export const CACHE_KEEP_DAYS = 90;
 
 /** The clean-up's job, and the schedule that runs it each night. */
-export const CACHE_CLEANUP_JOB = "ai:cache-cleanup";
+const CACHE_CLEANUP_JOB = "ai:cache-cleanup";
 export const CACHE_CLEANUP_SCHEDULE: PluginSchedule = {
   slug: "ai-cache-cleanup-nightly",
   cron: "@daily",
