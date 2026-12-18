@@ -28,6 +28,12 @@ Restoring brings the entry back:
 
 The site's `entry.created` event fires for a restore, with one extra field, `restoredFrom: "trash"`. A plain create never carries that field.
 
+### Entries deleted with it
+
+A relation made in the Schema Builder can delete its entries with their target (`onDelete: cascade`). Deleting the target then takes those entries with it, and the trash keeps them in the target's own record. One restore brings the whole group back together; emptying the record removes them all for good.
+
+Restoring such a group needs `restore-<collection>` on every collection in it, not only the target's. Without one of them, the restore is refused and the whole group stays in the trash. The preset roles are not affected: Admin and Editor hold the permission on every collection.
+
 ### When a value it held is taken
 
 While the entry was in the trash, another entry may have taken one of its unique values, typically its slug. In that case **the restore writes nothing**, and the entry stays in the trash. The restore names each field that is taken, and its value where you may read it.

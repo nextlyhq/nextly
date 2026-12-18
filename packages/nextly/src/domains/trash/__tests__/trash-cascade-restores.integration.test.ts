@@ -1467,6 +1467,62 @@ describe.each(getConfiguredTestDialects())(
       expect(linked.map(idOf).sort()).toEqual([...books].sort());
     });
 
+    it("refuses the whole group, keeping the record, to a person who may not restore every collection in it", async () => {
+      const t = await boot(dialect);
+      const { author, book } = await authorWithBook(t);
+      await t.nextly.delete({ collection: AUTHORS, id: author });
+      // May read and restore authors only.
+      const restorer = await userWhoMay(t, "trashgrp-restorer", "read", [
+        AUTHORS,
+      ]);
+      await grantTo(t, restorer, "restore", [AUTHORS]);
+      const asRestorer = {
+        id: author,
+        user: { id: restorer },
+        overrideAccess: false,
+      };
+      const refusalOf = (error: unknown) =>
+        NextlyError.is(error)
+          ? { code: error.code, message: error.publicMessage }
+          : error;
+
+      // What a restore would do is refused as the restore is.
+      const described = await t.nextly.trash
+        .restore({ ...asRestorer, describe: true })
+        .then(() => undefined, refusalOf);
+      const refused = await t.nextly.trash
+        .restore(asRestorer)
+        .then(() => undefined, refusalOf);
+
+      expect(refused).toEqual({
+        code: "FORBIDDEN",
+        message: expect.stringContaining("other collections"),
+      });
+      // No collection it may not read is named.
+      expect(JSON.stringify(refused)).not.toContain(BOOKS);
+      expect(described).toEqual(refused);
+      expect(
+        (await t.nextly.trash.list({})).items.map(item => item.itemId)
+      ).toEqual([author]);
+      expect(await read(t, AUTHORS, author)).toBeUndefined();
+      expect(await read(t, BOOKS, book)).toBeUndefined();
+
+      // A person who may restore books too brings the group back.
+      const both = await userWhoMay(t, "trashgrp-restores-both", "read", [
+        AUTHORS,
+      ]);
+      await grantTo(t, both, "restore", [AUTHORS, BOOKS]);
+      expect(
+        (
+          await t.nextly.trash.restore({
+            ...asRestorer,
+            user: { id: both },
+          })
+        ).item
+      ).toMatchObject({ restored: true });
+      expect(await read(t, BOOKS, book)).toBeDefined();
+    });
+
     it("never shows a taken value of an entry it took to a person who may not read its collection", async () => {
       const t = await boot(dialect);
       const author = await make(t, AUTHORS, { name: "Private" });
@@ -1474,9 +1530,10 @@ describe.each(getConfiguredTestDialects())(
       await t.nextly.delete({ collection: AUTHORS, id: author });
       // Another book takes the kept book's unique value meanwhile.
       await make(t, BOOKS, { title: "Since", isbn: "978-1" });
-      // May read and restore authors, and may not read books.
+      // May read and restore authors, and restore books (which a restore of
+      // the group needs), and may not read books.
       const reader = await userWhoMay(t, "trashgrp-reader", "read", [AUTHORS]);
-      await grantTo(t, reader, "restore", [AUTHORS]);
+      await grantTo(t, reader, "restore", [AUTHORS, BOOKS]);
 
       const asReader = (
         await t.nextly.trash.restore({

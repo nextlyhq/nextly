@@ -921,7 +921,42 @@ async function restorableRecordFor(
       },
     });
   }
+  await requireGroupRestorable(caller, record);
   return record;
+}
+
+/**
+ * Refuses, before anything is written, a restore by a caller who may not
+ * restore every collection of what the entry's delete took with it: one
+ * restore brings the whole group back, so it needs `restore-<collection>` on
+ * each, asked as the entry's own is (`holds`). Each collection is judged
+ * under its slug now, found by its registry id as the restore finds it, so
+ * a rename since the delete is judged by the name it has; one gone since is
+ * left to the restore, which refuses it. Trusted code is not asked.
+ */
+async function requireGroupRestorable(
+  caller: TrashCaller,
+  record: TrashListItem
+): Promise<void> {
+  if (caller.overrideAccess === true) return;
+  const kept = await readTrashRecord(adapter(), record.id);
+  const slugs = new Set<string>();
+  for (const member of kept?.stored.deletedWith ?? []) {
+    const now = await collectionOf(member.collection, member.collectionId);
+    if (now !== undefined && now.slug !== record.scopeSlug) slugs.add(now.slug);
+  }
+  const lacking: string[] = [];
+  for (const slug of slugs) {
+    if (!(await holds(caller, RESTORE_ACTION, slug))) lacking.push(slug);
+  }
+  if (lacking.length === 0) return;
+  throw NextlyError.trashGroupRestoreNotGranted({
+    logContext: {
+      reason: "restore-group-not-granted",
+      collection: record.scopeSlug,
+      lacking,
+    },
+  });
 }
 
 /**
