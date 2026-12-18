@@ -103,6 +103,18 @@ describe("releaseBoundedRevalidate under Cache Components", () => {
     expect(maxCacheSeconds).not.toHaveBeenCalled();
   });
 
+  it("stays on when the app's instrumentation does not pass the setting", async () => {
+    // `createRegister(config)` with no `cacheComponents`: it cannot tell, so
+    // what the cached-read module said stands.
+    registerCachedRead(cachedRead, "true");
+    recordCacheComponents(undefined);
+
+    const { answers, reads } = await answersAndClockReads();
+
+    expect(answers).toEqual([false, 600]);
+    expect(reads).toBe(0);
+  });
+
   it("still bounds the lifetime by the next release with Cache Components off", async () => {
     registerCachedRead(cachedRead, undefined);
 

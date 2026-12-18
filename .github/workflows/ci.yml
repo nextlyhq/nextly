@@ -2860,7 +2860,7 @@ jobs:
         env:
           SCOPE_TITLE: Cache Components scope
           # An inclusion list: what renders the playground's content routes.
-          INERT_PATHS: '^(?!(packages/nextly/src/runtime/.*|packages/nextly/src/cache-components\.ts|packages/nextly/src/domains/(collections/services/collection-query-service|singles/services/single-query-service)\.ts|packages/nextly/src/domains/releases/.*|packages/blocks-react/src/.*|apps/playground/.*|scripts/installed-cache-components-app\.mjs|pnpm-lock\.yaml|\.github/workflows/ci\.yml)$)'
+          INERT_PATHS: '^(?!(packages/nextly/src/runtime/.*|packages/nextly/src/cache-components\.ts|packages/nextly/src/domains/(collections/services/collection-query-service|singles/services/single-query-service)\.ts|packages/nextly/src/domains/releases/.*|packages/blocks-react/src/.*|apps/playground/.*|packages/nextly/(package\.json|tsdown\.config\.ts)|scripts/(installed-cache-components-app|adapter-vercel-trace-app|cli-entry)\.mjs|pnpm-lock\.yaml|\.github/workflows/ci\.yml)$)'
         run: node scripts/change-scope.mjs
 
       - name: Setup pnpm

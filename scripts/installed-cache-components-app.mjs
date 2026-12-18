@@ -216,7 +216,7 @@ export function refusalsIn(log) {
 /** Waits until the server answers at `origin`, or throws with its output. */
 async function untilAnswering(origin, server, output) {
   for (let tries = 0; tries < 120; tries += 1) {
-    if (server.exitCode !== null) break;
+    if (server.exitCode !== null || server.signalCode !== null) break;
     try {
       await (await fetch(`${origin}/`)).arrayBuffer();
       return;

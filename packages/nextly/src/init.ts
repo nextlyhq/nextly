@@ -974,7 +974,11 @@ function beginStart(config: SanitizedNextlyConfig, host: RegisterHost): void {
   // code it bundles, and Nextly is a server-external package.
   // `__NEXT_CACHE_COMPONENTS` is an undocumented Next.js internal;
   // `cache-components.test.ts` pins it, so a rename fails loudly there.
-  recordCacheComponents(cacheComponentsEnabled(host.cacheComponents));
+  recordCacheComponents(
+    host.cacheComponents === undefined
+      ? undefined
+      : cacheComponentsEnabled(host.cacheComponents)
+  );
   // Before Nextly starts, so the line comes first in the server's output.
   warnIfRegisteredWithCacheComponentsOff(host.cacheComponents);
   // Kept for the production start's schema version comparison, which reads

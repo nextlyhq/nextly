@@ -108,10 +108,12 @@ const CACHED_READ_DOCS_URL =
 /**
  * Records whether the app's build has Cache Components on, from
  * `createRegister`. Each boot starts the once-only warning afresh.
+ * `undefined` is an `instrumentation.ts` that passed no setting: it cannot
+ * tell, so what the app's cached-read module said stands.
  */
-export function recordCacheComponents(on: boolean): void {
+export function recordCacheComponents(on: boolean | undefined): void {
   const current = state();
-  current.cacheComponents = on;
+  if (on !== undefined) current.cacheComponents = on;
   current.unregisteredReported = false;
 }
 
