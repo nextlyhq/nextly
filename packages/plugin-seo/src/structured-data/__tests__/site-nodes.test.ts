@@ -197,6 +197,34 @@ describe("structuredData.nodes", () => {
     expect(logger.warn).toHaveBeenCalledOnce();
   });
 
+  it("reads an identifier under any name the graph's context gives it, and refuses a context of its own", async () => {
+    logger.warn.mockClear();
+    const answer = await resolverWith(page => [
+      // schema.org's context, the graph's, makes `id` another name for `@id`.
+      { "@type": "Organization", id: page.ids.owner, name: "Someone else" },
+      // A context of its own could rename `@id` to anything.
+      {
+        "@context": { ident: "@id" },
+        "@type": "Organization",
+        ident: page.ids.owner,
+        name: "Someone else",
+      },
+      {
+        "@type": "Thing",
+        name: "Nested context",
+        subjectOf: { "@context": { "@base": "https://elsewhere.example/" } },
+      },
+      // A bare reference under either name may be made by any node.
+      { "@type": "Thing", name: "Kept", provider: { id: page.ids.owner } },
+    ]).resolve(input);
+
+    const names = (answer.structuredData ?? []).map(each => each.name);
+    expect(names).not.toContain("Someone else");
+    expect(names).not.toContain("Nested context");
+    expect(names).toContain("Kept");
+    expect(logger.warn).toHaveBeenCalledTimes(3);
+  });
+
   it("leaves out a node JSON cannot state, and drops keys holding undefined", async () => {
     logger.warn.mockClear();
     const cycle: Record<string, unknown> = { "@type": "Thing" };

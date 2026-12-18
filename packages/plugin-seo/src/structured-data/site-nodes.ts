@@ -237,8 +237,15 @@ function resolverFor(base: string | undefined): ResolveId {
 }
 
 /**
+ * The keys a node's identifier is written under in the page's graph:
+ * `@id`, and `id`, which schema.org's context, the one the graph is read
+ * in, makes another name for it.
+ */
+const ID_KEYS = ["@id", "id"] as const;
+
+/**
  * Every `@id` `value` describes rather than only names, resolved: one on an
- * object that says more than its `@id`, at any depth. A bare
+ * object that says more than its identifier, at any depth. A bare
  * `{ "@id": ... }` is a reference, which any node may make.
  */
 function describedIds(
@@ -251,9 +258,12 @@ function describedIds(
     return into;
   }
   if (typeof value !== "object" || value === null) return into;
-  const id = value["@id"];
-  if (typeof id === "string" && Object.keys(value).length > 1) {
-    into.add(resolve(id));
+  const says = Object.keys(value).some(
+    key => !(ID_KEYS as readonly string[]).includes(key)
+  );
+  for (const key of ID_KEYS) {
+    const id = value[key];
+    if (says && typeof id === "string") into.add(resolve(id));
   }
   for (const inner of Object.values(value)) {
     describedIds(inner, resolve, into);
@@ -297,6 +307,20 @@ function pageLinksOf(
   };
 }
 
+/**
+ * Whether `value` sets a context of its own anywhere in it. A context can
+ * rename `@id`, or change the address ids resolve against, so a node
+ * could describe the plugin's nodes under a name no check here reads; the
+ * graph's own schema.org context is the only one a node is read in.
+ */
+function holdsContext(value: Json): boolean {
+  if (Array.isArray(value)) return value.some(holdsContext);
+  if (typeof value !== "object" || value === null) return false;
+  return (
+    Object.hasOwn(value, "@context") || Object.values(value).some(holdsContext)
+  );
+}
+
 /** A site's node as it may join the graph, or why it may not. */
 type Checked =
   | { node: StructuredDataNode; ids: Set<string> }
@@ -321,6 +345,9 @@ function checkedNode(
     return error instanceof NotJson
       ? { refused: `${at} ${error.reason} (${error.at})` }
       : { refused: `${at} could not be read`, error };
+  }
+  if (holdsContext(plain)) {
+    return { refused: `${at} sets an @context of its own` };
   }
   const ids = describedIds(plain, taken.resolve);
   const clash = [...ids].find(id => taken.ids.has(id));
