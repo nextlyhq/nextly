@@ -1854,6 +1854,7 @@ Google, the rest describe the page without one:
 | --------------------- | --------------------- | ---------------------------------------- | ---------------------------------- |
 | Article               | `article`             | author, date published, image            | Yes                                |
 | Blog post             | `blogPosting`         | author, date published, image            | Yes                                |
+| News article          | `newsArticle`         | author, date published, image            | Yes                                |
 | Technical article     | `techArticle`         | none                                     | Yes                                |
 | Web page              | `webPage`             | none                                     | No                                 |
 | About page            | `aboutPage`           | none                                     | No                                 |
@@ -1868,6 +1869,7 @@ Google, the rest describe the page without one:
 | Video                 | `videoObject`         | video file, upload date, image           | Yes                                |
 | Review                | `review`              | author, item reviewed, item type, rating | Yes                                |
 | Local business        | `localBusiness`       | street address, opening hours            | Yes                                |
+| Service               | `service`             | none                                     | No                                 |
 
 What each type states beyond what it needs, where the page has it:
 
@@ -1886,7 +1888,13 @@ What each type states beyond what it needs, where the page has it:
   page gives one, and a rating only where the page gives one with its count. Google shows an app as
   a rich result only with both a price and a rating; without them the app is still described, and
   no rating is ever made up to earn one;
-- **source code** states its repository (an absolute address), programming language and licence.
+- **source code** states its repository (an absolute address), programming language and licence;
+- a **local business** states its address, opening hours, phone, map location and image, and is
+  written as its kind of business where one is given. See
+  [A local business](#a-local-business);
+- a **service** states its name, description, page address and image, provided by the organisation (the
+  person, on a person's site). Google shows no rich result for a service; search and answer engines
+  still read what it is.
 
 The image is the page's share image unless a field is mapped to it. A rating is read out of 5, as
 search engines read one with no scale; a content type rating out of 10 maps `bestRating`, such as
@@ -1990,6 +1998,53 @@ own name, from the settings or these options, before the site's name, and descri
 default description only where neither gives a description. A content type's choice kept in the
 settings wins over the one given here. Whatever the settings leave empty, the options still answer,
 and the Organization tab shows each such value in its field, marked as set in the site's code.
+
+### A local business
+
+A place of business, such as a branch, a store or an office, is described from its fields, in the
+shapes content models keep them in:
+
+- **street address**: text, or a group with `street` (and `street2`), `city`, `state` (or
+  `region`), `postalCode` (or `zipCode`, `zip`) and `country`;
+- **opening hours**: text in schema.org's form (`Mo-Fr 09:00-17:00`), one line or a list, or rows
+  of days with an opening and a closing time, such as a repeater of
+  `{ days: ["Mon", "Tue"], opens: "08:00", closes: "17:00" }`. A row's days may be written as
+  `Mon`, `Monday`, `mo` or the day's schema.org address, and its times as `8:00`, `08:00`,
+  `08:00:00` or a time field (`date()` with `pickerAppearance: "timeOnly"`). `24:00` is closing at
+  midnight. Rows are stated as `openingHoursSpecification`, which Google reads for a business's
+  hours; a row with no day, or a time it cannot read, is left out;
+- **phone**: a field named `telephone`, `phone` or `phoneNumber`;
+- **map location**: a group named `geo`, `geoPoint`, `coordinates` or `mapLocation`, with
+  `latitude` and `longitude` (or `lat` and `lng`, `lon` or `long`), as numbers or numbers written as text. A point outside the
+  globe, or missing half, is left out;
+- **kind of business**: one of schema.org's
+  [kinds of LocalBusiness](https://schema.org/LocalBusiness), such as `Store`, `AutoDealer` or
+  `Dentist`, which the business is then written as. Every place of a type is usually one kind, so
+  give it as a fixed value. Any other value is ignored, and the business stays a `LocalBusiness`, so
+  check the spelling: a misspelled kind is not reported.
+
+```ts
+seoPlugin({
+  collections: ["locations"],
+  baseUrl: "https://example.com",
+  structuredData: {
+    types: {
+      locations: {
+        type: "localBusiness",
+        details: {
+          localBusiness: {
+            streetAddress: "address",
+            openingHours: "openingHours",
+            telephone: "phone",
+            geo: "geo",
+            businessType: { value: "Store" },
+          },
+        },
+      },
+    },
+  },
+});
+```
 
 ### People: one person on every page
 
