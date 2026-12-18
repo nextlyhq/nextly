@@ -2237,6 +2237,13 @@ exports[`each code, as a command ends with it > PLUGIN_NOT_A_NEXTLY_PLUGIN 1`] =
   Docs: https://nextlyhq.com/docs/cli/errors/plugin-not-a-nextly-plugin  (PLUGIN_NOT_A_NEXTLY_PLUGIN)"
 `;
 
+exports[`each code, as a command ends with it > PLUGIN_NOT_ADDED 1`] = `
+"✗ @acme/notes is not added to this project, so there is nothing to update.
+  Why:  Its package is not in the project's package.json and node_modules. Nothing was changed.
+  Next: Run \`nextly plugins add @acme/notes\` to add it, or \`nextly plugins list\` to see the plugins this project has.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-not-added  (PLUGIN_NOT_ADDED)"
+`;
+
 exports[`each code, as a command ends with it > PLUGIN_NOT_FOUND 1`] = `
 "✗ Plugin "@acme/sitemap" not found.
   Why:  No plugin the configuration lists has that name or admin slug.
@@ -2417,6 +2424,55 @@ exports[`each code, as a command ends with it > PLUGIN_UNINSTALL_WOULD_DROP_OTHE
   Why:  Dropping it would delete data that belongs to the app or another plugin, which no consent to this uninstall covers. Nothing was changed.
   Next: Remove each from its owner's code (and migrate), or run the uninstall with --keep-data, which keeps the tables and drops nothing.
   Docs: https://nextlyhq.com/docs/cli/errors/plugin-uninstall-would-drop-others  (PLUGIN_UNINSTALL_WOULD_DROP_OTHERS)"
+`;
+
+exports[`each code, as a command ends with it > PLUGIN_UPDATE_FAILED 1`] = `
+"✗ Updating @acme/notes failed at its database step; the site keeps 1.0.0.
+  Why:  relation "missing" does not exist. Put back as they were: nextly.config.ts, package.json, pnpm-lock.yaml. node_modules was installed again from the restored lockfile.
+  Next: Fix what the reason names, then run the command again.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-update-failed  (PLUGIN_UPDATE_FAILED)"
+`;
+
+exports[`each code, as a command ends with it > PLUGIN_UPDATE_LABS_STILL_REQUIRED 1`] = `
+"✗ @nextly-labs/notes can't move to @nextlyhq/plugin-notes yet: @acme/reports (^0.3.0) requires @nextly-labs/notes.
+  Why:  The update takes @nextly-labs/notes out, and a plugin that requires it would stop your site from starting. Nothing was changed.
+  Next: Update or remove that plugin so nothing requires @nextly-labs/notes, then run \`nextly plugins update @nextly-labs/notes\` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-update-labs-still-required  (PLUGIN_UPDATE_LABS_STILL_REQUIRED)"
+`;
+
+exports[`each code, as a command ends with it > PLUGIN_UPDATE_NEEDS_APPROVAL 1`] = `
+"✗ The plan to update @acme/notes was not applied: nobody approved it.
+  Why:  There is no terminal to ask at. Updating a plugin installs new code and changes the project, so it needs \`--yes\` to go on without a question. Nothing was changed.
+  Next: Read the plan, then run \`nextly plugins update @acme/notes@2.0.0 --yes\` to apply it.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-update-needs-approval  (PLUGIN_UPDATE_NEEDS_APPROVAL)"
+`;
+
+exports[`each code, as a command ends with it > PLUGIN_UPDATE_NEW_ACCESS 1`] = `
+"✗ @acme/notes 2.0.0 asks for access that was not approved before: it calls api.notes.example.
+  Why:  There is no terminal to ask at. An update never widens what a plugin may do without the person approving it again, and \`--yes\` does not approve access. Nothing was changed.
+  Next: Run \`nextly plugins update @acme/notes\` at a terminal and answer the question, or stay on the version you have.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-update-new-access  (PLUGIN_UPDATE_NEW_ACCESS)"
+`;
+
+exports[`each code, as a command ends with it > PLUGIN_UPDATE_NEXT_CONFIG_IMPORTS_LABS 1`] = `
+"✗ @nextly-labs/notes can't move to @nextlyhq/plugin-notes yet: next.config.mjs imports from @nextly-labs/notes.
+  Why:  The update takes @nextly-labs/notes out and moves only the plugin's import in nextly.config.ts, so the Next.js build would no longer find what next.config.mjs imports. Nothing was changed.
+  Next: Change next.config.mjs to import from @nextlyhq/plugin-notes instead of @nextly-labs/notes, then run \`nextly plugins update @nextly-labs/notes\` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-update-next-config-imports-labs  (PLUGIN_UPDATE_NEXT_CONFIG_IMPORTS_LABS)"
+`;
+
+exports[`each code, as a command ends with it > PLUGIN_UPDATE_OPTION_NOT_SET 1`] = `
+"✗ @acme/notes 2.0.0 needs color, which the notesPlugin(...) entry in nextly.config.ts does not set.
+  Why:  An update keeps the plugin's entry in your configuration as you wrote it and never adds to it, and the newer version can't run without it. Nothing was changed.
+  Next: Add \`color\` to the notesPlugin(...) entry in nextly.config.ts, then run \`nextly plugins update @acme/notes\` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-update-option-not-set  (PLUGIN_UPDATE_OPTION_NOT_SET)"
+`;
+
+exports[`each code, as a command ends with it > PLUGIN_UPDATE_TARGET_UNCLEAR 1`] = `
+"✗ \`nextly plugins update\` was not told which plugin to update.
+  Why:  It updates one named plugin, or every plugin the project has added with \`--all\`, never both. Nothing was changed.
+  Next: Name one plugin to update, or pass --all to update every plugin: "nextly plugins update <name>" or "nextly plugins update --all".
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-update-target-unclear  (PLUGIN_UPDATE_TARGET_UNCLEAR)"
 `;
 
 exports[`each code, as a command ends with it > PLUGIN_WIDGET_SOURCE_COLLISION 1`] = `
