@@ -122,14 +122,16 @@ export function resolveDeclaredIndexName<
 ): DeclaredIndexTarget<F> {
   const field = fields.find(f => f.name === fieldName);
   if (field !== undefined) {
-    // A localized field's column lives in the migration-owned `_locales`
-    // table, so an index on it here would name a column this table lacks.
-    // Every text field is kept per language by default, so a key that is
-    // never translated is named with the fix: keeping it on this table.
+    // A field kept per language has its column in the migration-owned
+    // `_locales` table, so an index on it here would name a column this table
+    // lacks. Every site keeps its text fields per language, a collection that
+    // is not translated included, which surprises an author who translates
+    // nothing: the message says so, and names the fix for a key that is never
+    // translated (keeping it on this table).
     if (localizedNames.has(fieldName)) {
       return {
         kind: "refused",
-        message: `Index names the localized field "${fieldName}", whose column lives in the companion "_locales" table. Mark "${fieldName}" localized: false if it is a key that is never translated, which keeps its column on this table.`,
+        message: `Index names "${fieldName}", a field kept per language, so its column is in the companion "_locales" table, not this one. Every site keeps its text fields (text, textarea, rich text, email, code) per language, a collection that is not translated included. If "${fieldName}" is a key that is never translated, add localized: false to "${fieldName}": its column then stays on this table, where the index can use it.`,
       };
     }
     if (!fieldProducesColumn(field)) {

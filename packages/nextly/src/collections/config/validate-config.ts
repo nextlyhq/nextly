@@ -32,6 +32,7 @@ import {
   COLLECTION_SLUG_LETTERS,
 } from "../../domains/collections/services/collection-db-options";
 import { resolveLocalizedFieldNames } from "../../domains/i18n/classify-fields";
+import { storesPerLanguage } from "../../domains/i18n/per-language-storage";
 import {
   publicAddressErrors,
   publicAddressFieldProblem,
@@ -306,7 +307,7 @@ function optionValue(option: unknown): string {
 function validateIndexes(
   indexes: unknown,
   fields: unknown[],
-  collectionLocalized: boolean,
+  textKeptPerLanguage: boolean,
   errors: ValidationError[]
 ): void {
   if (!indexes) {
@@ -333,7 +334,7 @@ function validateIndexes(
       typeof (field as { type?: unknown }).type === "string"
   );
   const localizedNames = new Set(
-    collectionLocalized ? resolveLocalizedFieldNames(namedFields, true) : []
+    textKeptPerLanguage ? resolveLocalizedFieldNames(namedFields, true) : []
   );
 
   indexes.forEach((index, idx) => {
@@ -969,10 +970,14 @@ export function validateCollectionConfig(
     errsBase
   );
 
+  // Where the collection's text fields are stored, as the schema build reads it
+  // (`storesPerLanguage`): per language on every site, a collection that is not
+  // translated included. Reading `localized` alone accepted an index the build
+  // then refused on every migrate:create, db:sync and start.
   validateIndexes(
     config.indexes,
     config.fields,
-    config.localized === true,
+    storesPerLanguage(config),
     errors
   );
 

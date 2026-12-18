@@ -105,7 +105,7 @@ A field's type decides whether it is translated when it sets no `localized` of i
 | A `component` reference                         | Decided by the component's own fields, whatever `localized` says on the reference     |
 | A `repeater` or `group`                         | One structure for every language, the fields inside translated row by row (below)     |
 
-Set `localized: true` to translate a field of another type, or `localized: false` to share a text field, as `externalId` does above. On a collection or Single that is not localized, the flag does nothing.
+Set `localized: true` to translate a field of another type, or `localized: false` to share a text field, as `externalId` does above. On a collection or Single that is not localized, nothing is translated, but the flag still decides where a value is stored: a text field is kept in the `<table>_locales` table unless it says `localized: false`. Mark a key that is never translated (an id, a code, an email used for lookups) `localized: false`, so its column stays on the entity's own table and an index can name it.
 
 ### Repeaters, groups and components keep one structure
 
