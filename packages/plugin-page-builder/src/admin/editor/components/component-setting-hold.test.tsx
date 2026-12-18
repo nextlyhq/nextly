@@ -69,6 +69,7 @@ import {
   leavingWithHeldSettings,
   liveSettingHolds,
   useComponentSettingHold,
+  useHeldComponentSettings,
   useLeavingWithHeldSettings,
 } from "./component-setting-hold";
 
@@ -800,10 +801,54 @@ describe("the page's Save", () => {
     const { hook, editor } = mount(storing({ ghost: "New" }), pageWith());
     let closes: boolean | undefined;
     await act(async () => {
-      closes = await hook.result.current.writeHeldSettings();
+      closes = await hook.result.current.writeHeldBeforeLeaving();
     });
     expect(closes).toBe(true);
     expect(editor.document.nodes[0]?.props).toEqual({ componentId: "card" });
+  });
+
+  it("refuses a save holding its own copy of the document once, as that copy still has the value taken off", async () => {
+    // A header's Save, a section saved and a new component each store the
+    // document as it was when asked: going on would store the value this
+    // took off. Saved again, they store the document without it.
+    const { hook, editor } = mount(storing({ ghost: "New" }), pageWith());
+    let goesOn: boolean | undefined;
+    await act(async () => {
+      goesOn = await hook.result.current.writeHeldSettings();
+    });
+    expect(goesOn).toBe(false);
+    expect(editor.document.nodes[0]?.props).toEqual({ componentId: "card" });
+    const [words] = toastWarning.mock.calls[0] as [string];
+    expect(words).toContain("was taken off. Save again");
+
+    hook.rerender({ doc: editor.document });
+    expect(hook.result.current.writeHeldSettings()).toBe(true);
+  });
+
+  it("keeps a value the header edited in place was stored with, which the page never held", async () => {
+    // The component's draft dropped "old" and its live version still has it:
+    // the header's own stored value of it is judged by the header, not by
+    // the page around it.
+    const header = storing({ old: "Kept" });
+    const applyAll = vi.fn();
+    const hook = renderHook(() =>
+      useHeldComponentSettings({
+        editor: { document: header, applyAll },
+        componentLibrary: {
+          definitions: new Map([["card", CARD]]),
+          components: [],
+          titleOf: () => "Card",
+          truncated: false,
+          state: "ready",
+          retry: vi.fn(),
+        } as unknown as ComponentLibraryRead,
+        stored: pageWith(),
+        editing: { target: { kind: "region", document: header } as never },
+      })
+    );
+    expect(hook.result.current.writeHeldSettings()).toBe(true);
+    expect(applyAll).not.toHaveBeenCalled();
+    expect(toastWarning).not.toHaveBeenCalled();
   });
 
   it("writes the setting to the component's draft with a page's Publish too", async () => {

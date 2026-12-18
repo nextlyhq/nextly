@@ -39,7 +39,7 @@ import type {
   ComponentSettingAsk,
   DefinitionAction,
 } from "@nextlyhq/builder/ops";
-import type { EditorState } from "@nextlyhq/builder/shell";
+import type { EditingTargetState, EditorState } from "@nextlyhq/builder/shell";
 import {
   useBeforeDocumentAction,
   useDocumentActions,
@@ -179,7 +179,8 @@ function refusedHold(
 /**
  * Take off each placement's use, a binding or a value of its own, of a
  * property its component doesn't have, which no hold here will make and the
- * page was not stored with, as one edit, and say so. Whether it took any off.
+ * page was not stored with, as one edit, and say so, with what happens `next`.
+ * Whether it took any off.
  */
 function takeOffUnmadeUses(
   now: {
@@ -188,7 +189,8 @@ function takeOffUnmadeUses(
     readonly library: ComponentLibraryRead;
     readonly stored: BlockDocument | undefined;
   },
-  written: ReadonlySet<string>
+  written: ReadonlySet<string>,
+  next: "goes on" | "save again"
 ): boolean {
   const { editor: at, held: holds, library: read } = now;
   const unmade = unmadeSettingUses(at.document, read, holds, {
@@ -205,7 +207,7 @@ function takeOffUnmadeUses(
     ? "connection to it"
     : "value of it";
   toast.warning(
-    `This page used a property that ${titles.join(" and ")} doesn't have, which was never made, so this page's ${what} was taken off before saving.`,
+    `This page used a property that ${titles.join(" and ")} doesn't have, which was never made, so this page's ${what} was taken off${next === "goes on" ? " before saving." : ". Save again to store it without it."}`,
     { duration: REFUSED_TOAST_MS }
   );
   return true;
@@ -547,6 +549,49 @@ async function writeHeld(
 const REFUSED_TOAST_MS = 15_000;
 
 /**
+ * The two writes of the held settings asked outside the page's own Save: the
+ * one before a store of a copy of the document, and the one before leaving
+ * for the form. What each answers is said where the hold hands them out.
+ */
+function useHeldWrites(
+  now: {
+    readonly current: Parameters<typeof takeOffUnmadeUses>[0];
+  },
+  written: ReadonlySet<string>,
+  drain: () => ReturnType<typeof writeEachLive>
+): {
+  readonly writeHeldSettings: () => true | Promise<boolean>;
+  readonly writeHeldBeforeLeaving: () => true | Promise<boolean>;
+} {
+  const writeLive = useCallback((): true | Promise<boolean> => {
+    const { editor: shown, held: holds } = now.current;
+    if (liveSettingHolds(shown.document, holds).length === 0) return true;
+    return drain().then(refused => {
+      if (refused === undefined) return true;
+      toast.error(refused.words, { duration: REFUSED_TOAST_MS });
+      return false;
+    });
+  }, [now, drain]);
+
+  const writeHeldSettings = useCallback(
+    (): true | Promise<boolean> =>
+      takeOffUnmadeUses(now.current, written, "save again")
+        ? Promise.resolve(false)
+        : writeLive(),
+    [now, written, writeLive]
+  );
+
+  const writeHeldBeforeLeaving = useCallback((): true | Promise<boolean> => {
+    // The form saves the page with nothing left to take these off. Answered
+    // later where some were, so the leave commits the page without them.
+    const takenOff = takeOffUnmadeUses(now.current, written, "goes on");
+    const closes = writeLive();
+    return takenOff ? Promise.resolve(closes) : closes;
+  }, [now, written, writeLive]);
+  return { writeHeldSettings, writeHeldBeforeLeaving };
+}
+
+/**
  * The held settings of an editor: the library it draws with, each live hold
  * over the stored component, and the host service that plans one.
  *
@@ -555,7 +600,10 @@ const REFUSED_TOAST_MS = 15_000;
 export function useComponentSettingHold(
   editor: Pick<EditorState, "document" | "applyAll">,
   library: ComponentLibraryRead,
-  /** The page as last stored, whose uses are never taken for unmade. */
+  /**
+   * The document edited as last stored, whose uses are never taken for
+   * unmade.
+   */
   stored?: BlockDocument
 ): {
   readonly library: ComponentLibraryRead;
@@ -563,12 +611,23 @@ export function useComponentSettingHold(
     ask: ComponentSettingAsk
   ) => Promise<ComponentSettingAnswer>;
   /**
-   * Write each held setting before the editor closes for the form, where
-   * nothing holds it: `false` when one was refused and its binding taken
-   * off, so the editor stays open showing that. `true` at once when none
-   * is held, so an ordinary leave stays synchronous.
+   * Write each held setting before a store of a COPY of the document, taken
+   * when the author asked: a header edited in place, a section saved, a new
+   * component. `false` when something was taken off the document instead, a
+   * refused setting's use or one never made, which the copy still holds: the
+   * store is refused, and one asked again takes the document as it is then.
+   * `true` at once when none is held.
    */
   readonly writeHeldSettings: () => true | Promise<boolean>;
+  /**
+   * The same before the editor closes for the form, where nothing holds a
+   * setting. The leave takes the document as it is when this answers, so a
+   * use never made comes off and the leave goes on; `false` only when a
+   * setting was refused, so the editor stays open showing that. `true` at
+   * once when there was nothing to do, so an ordinary leave stays
+   * synchronous.
+   */
+  readonly writeHeldBeforeLeaving: () => true | Promise<boolean>;
 } {
   const [held, setHeld] = useState<Holds>(() => new Map());
   // Read when an answer or the Save arrives, never from the render that
@@ -663,26 +722,17 @@ export function useComponentSettingHold(
     return started;
   }, [drop]);
 
-  const writeHeldSettings = useCallback((): true | Promise<boolean> => {
-    // The form saves the page with nothing left to take these off. Answered
-    // later where some were, so the leave commits the page without them.
-    const takenOff = takeOffUnmadeUses(now.current, kept.current.written);
-    const { editor: shown, held: holds } = now.current;
-    if (liveSettingHolds(shown.document, holds).length === 0) {
-      return takenOff ? Promise.resolve(true) : true;
-    }
-    return drain().then(refused => {
-      if (refused === undefined) return true;
-      toast.error(refused.words, { duration: REFUSED_TOAST_MS });
-      return false;
-    });
-  }, [drain]);
+  const { writeHeldSettings, writeHeldBeforeLeaving } = useHeldWrites(
+    now,
+    kept.current.written,
+    drain
+  );
 
   useBeforeDocumentAction(async (action, store) => {
     // A binding or a value of a setting its component doesn't have, which no
     // hold here will make, as a page recovered after a reload holds, goes
     // first.
-    takeOffUnmadeUses(now.current, kept.current.written);
+    takeOffUnmadeUses(now.current, kept.current.written, "goes on");
     const { editor: shown, held: holds } = now.current;
     if (liveSettingHolds(shown.document, holds).length === 0) return;
     // A tracked write that failed refuses the Save anyway; the component is
@@ -691,7 +741,12 @@ export function useComponentSettingHold(
     refuseSave(await drain(), () => void at.current.run?.(action));
   });
 
-  return { library: drawn, makeComponentSetting, writeHeldSettings };
+  return {
+    library: drawn,
+    makeComponentSetting,
+    writeHeldSettings,
+    writeHeldBeforeLeaving,
+  };
 }
 
 /**
@@ -706,6 +761,7 @@ export function useHeldComponentSettings<
     readonly editor: Pick<EditorState, "document" | "applyAll">;
     readonly componentLibrary: ComponentLibraryRead;
     readonly stored?: BlockDocument;
+    readonly editing?: Pick<EditingTargetState, "target">;
   },
 >(
   mount: M
@@ -716,17 +772,25 @@ export function useHeldComponentSettings<
   readonly writeHeldSettings: ReturnType<
     typeof useComponentSettingHold
   >["writeHeldSettings"];
+  readonly writeHeldBeforeLeaving: ReturnType<
+    typeof useComponentSettingHold
+  >["writeHeldBeforeLeaving"];
 } {
+  // `editor` edits a header or footer while one is edited in place, and what
+  // that was stored with is the version its editing started from, not the
+  // page's. A setting written since is known as written.
+  const target = mount.editing?.target;
   const held = useComponentSettingHold(
     mount.editor,
     mount.componentLibrary,
-    mount.stored
+    target?.kind === "region" ? target.document : mount.stored
   );
   return {
     ...mount,
     componentLibrary: held.library,
     makeComponentSetting: held.makeComponentSetting,
     writeHeldSettings: held.writeHeldSettings,
+    writeHeldBeforeLeaving: held.writeHeldBeforeLeaving,
   };
 }
 
