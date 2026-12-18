@@ -1224,8 +1224,12 @@ export class CollectionMetadataService extends BaseService {
       // Dynamic collections: source is "ui", undefined, or null
       // Code-first collections: source is "code" or "built-in"
 
-      this.logger.info(
-        `[NEXTLY DEBUG] getCollection - raw DB record for "${params.collectionName}"`,
+      // At the debug level, as are the two lines below: a command or a build
+      // reads every collection, often many times, so these are written only
+      // when asked for (`--verbose` on the command line, `DEBUG=1` for the
+      // fallback console logger).
+      this.logger.debug(
+        `getCollection - raw DB record for "${params.collectionName}"`,
         {
           id: collection.id,
           slug: collection.slug,
@@ -1250,8 +1254,8 @@ export class CollectionMetadataService extends BaseService {
       // Parse labels from JSON string if needed (SQLite stores JSON as strings)
       const parsedLabels = parseLabels(collection.labels);
 
-      this.logger.info(
-        `[NEXTLY DEBUG] getCollection - parsed labels for "${params.collectionName}"`,
+      this.logger.debug(
+        `getCollection - parsed labels for "${params.collectionName}"`,
         {
           parsedLabels,
           finalName: collection.slug,
@@ -1281,8 +1285,8 @@ export class CollectionMetadataService extends BaseService {
             : "any",
       };
 
-      this.logger.info(
-        `[NEXTLY DEBUG] getCollection - final transformed for "${params.collectionName}"`,
+      this.logger.debug(
+        `getCollection - final transformed for "${params.collectionName}"`,
         {
           name: transformedCollection.name,
           label: transformedCollection.label,

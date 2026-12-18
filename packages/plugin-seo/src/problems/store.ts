@@ -297,6 +297,14 @@ async function writeRow(
         slug,
         {
           rowKey: key,
+          // The row's own slug is its key, given rather than left to Nextly
+          // to make from the page's title. A made slug is unique only by a
+          // check before the insert, so pages titled alike, checked at once,
+          // were each given the same slug and all but one refused; the key
+          // is one per page and language, so only two writes for one row
+          // ever meet, and the one that loses changes the row the other
+          // made, below.
+          slug: key,
           ...fields,
         },
         { as: "system" }

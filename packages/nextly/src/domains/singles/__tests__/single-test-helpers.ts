@@ -78,6 +78,9 @@ export function createMockAdapter(overrides: MockRecord = {}): MockRecord {
     // The update takes the row lock before its prior-state read; the real
     // adapter no-ops where locking is unsupported, so a resolved stub matches.
     lockRow: vi.fn().mockResolvedValue(undefined),
+    // A read's creation of a Single's default document asks whether it joins
+    // a caller's transaction; none is open here, as for a plain request.
+    inTransaction: vi.fn(() => false),
     // No enclosing transaction holds anything here, so an after-commit effect
     // runs at once, as on PostgreSQL and MySQL.
     afterCommit: vi.fn().mockImplementation(async (effect: () => unknown) => {

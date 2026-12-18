@@ -8,7 +8,7 @@
  * mount first. These tests pin the ordering rules that replace mount order, and the blocking
  * rule that lets a drag hold the keyboard.
  */
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { resetDevWarnings } from "../dev-warn";
 import { createShortcutManager, type ShortcutBinding } from "./manager";
@@ -2743,5 +2743,189 @@ describe("an event the manager cannot read as a keystroke", () => {
 
     manager.handle(press("g"));
     expect(run).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a field taken away while the user types in it", () => {
+  /** What each case attached and added, taken down after it whatever its outcome. */
+  const cleanUps: Array<() => void> = [];
+  afterEach(() => {
+    for (const cleanUp of cleanUps.splice(0)) cleanUp();
+  });
+
+  /**
+   * A manager listening on `document`, its clock in the test's hands, with a bare `n`
+   * bound: the kind of single-key command a word typed into the page would run.
+   */
+  function setUp() {
+    let time = 1_000;
+    const manager = managerFor(false, () => time);
+    const run = vi.fn();
+    const save = vi.fn();
+    const remove = vi.fn();
+    manager.register(
+      [
+        binding("n", run),
+        binding("mod+s", save),
+        // As the page builder binds it: delete the selected block.
+        binding("Backspace", remove, { whenTyping: false }),
+      ],
+      { name: "editor", depth: 0 }
+    );
+    const detach = manager.attach(document);
+    const field = document.createElement("input");
+    document.body.append(field);
+    cleanUps.push(() => {
+      field.remove();
+      detach();
+    });
+    return {
+      manager,
+      run,
+      save,
+      remove,
+      field,
+      advance: (ms: number) => {
+        time += ms;
+      },
+      /** A key typed into the field. */
+      typeInto: (key: string) => field.dispatchEvent(press(key)),
+      /** A key that lands on the page itself, where focus falls once the field is gone. */
+      typeOnPage: (key: string, init: KeyboardEventInit = {}) =>
+        document.body.dispatchEvent(press(key, init)),
+    };
+  }
+
+  it("does not run a single-key shortcut with the rest of the word", () => {
+    // A popover's field removed mid-word, by something other than the person: focus falls to
+    // the page, and the next letters are still the word, not commands.
+    const t = setUp();
+    t.typeInto("a");
+    t.field.remove();
+    t.advance(200);
+    t.typeOnPage("n");
+    expect(t.run).not.toHaveBeenCalled();
+  });
+
+  it("keeps counting as typing for as long as the keys keep coming", () => {
+    const t = setUp();
+    t.typeInto("a");
+    t.field.remove();
+    for (let i = 0; i < 4; i += 1) {
+      t.advance(800);
+      t.typeOnPage("n");
+    }
+    expect(t.run).not.toHaveBeenCalled();
+  });
+
+  it("hands the keys back to the shortcuts once the person pauses", () => {
+    const t = setUp();
+    t.typeInto("a");
+    t.field.remove();
+    t.advance(1_500);
+    t.typeOnPage("n");
+    expect(t.run).toHaveBeenCalledTimes(1);
+  });
+
+  it("still runs a modifier shortcut, as it does in a field", () => {
+    const t = setUp();
+    t.typeInto("a");
+    t.field.remove();
+    t.typeOnPage("s", { ctrlKey: true });
+    expect(t.save).toHaveBeenCalledTimes(1);
+  });
+
+  it("forgets the field once the person leaves it on purpose", () => {
+    // Escape closes the popover the field was in: the next key is a command.
+    const t = setUp();
+    t.typeInto("a");
+    t.typeInto("Escape");
+    t.field.remove();
+    t.typeOnPage("n");
+    expect(t.run).toHaveBeenCalledTimes(1);
+  });
+
+  it("forgets the field once the person presses the pointer elsewhere", () => {
+    const t = setUp();
+    t.typeInto("a");
+    t.field.remove();
+    document.body.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    t.typeOnPage("n");
+    expect(t.run).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a Backspace meant for a typo out of the editor's own Backspace", () => {
+    const t = setUp();
+    t.typeInto("a");
+    t.field.remove();
+    t.typeOnPage("Backspace");
+    expect(t.remove).not.toHaveBeenCalled();
+  });
+
+  it("counts editing keys typed before the field went as typing too", () => {
+    // A typo fixed, then the field taken away: the next letter is still the word's.
+    const t = setUp();
+    t.typeInto("a");
+    t.typeInto("Backspace");
+    t.field.remove();
+    t.typeOnPage("n");
+    expect(t.run).not.toHaveBeenCalled();
+  });
+
+  it("remembers the field when another target the manager listens on goes away", () => {
+    // The page builder's canvas frame is a second target; it is torn down as the screen is
+    // drawn again, which is exactly when the field was taken away.
+    const t = setUp();
+    const frameTarget = new EventTarget();
+    const detachFrame = t.manager.attach(frameTarget);
+    t.typeInto("a");
+    t.field.remove();
+    detachFrame();
+    t.typeOnPage("n");
+    expect(t.run).not.toHaveBeenCalled();
+  });
+
+  it("treats a field in a frame that was removed as gone", () => {
+    // A removed iframe's document keeps its elements connected to it, and loses its window.
+    // Modelled structurally, as a document from another realm reaches the manager: jsdom
+    // disconnects the frame's elements on removal, which a browser does not.
+    const t = setUp();
+    const frameDocument: { defaultView: unknown } = { defaultView: window };
+    const inFrame = {
+      nodeType: 1,
+      tagName: "INPUT",
+      type: "text",
+      isContentEditable: false,
+      isConnected: true,
+      ownerDocument: frameDocument,
+      getAttribute: () => null,
+    };
+    const typed = press("a");
+    Object.defineProperty(typed, "composedPath", { value: () => [inFrame] });
+    t.manager.handle(typed);
+    frameDocument.defaultView = null;
+    t.typeOnPage("n");
+    expect(t.run).not.toHaveBeenCalled();
+  });
+
+  it("forgets the field on a pointer press that something stops on its way up", () => {
+    const t = setUp();
+    t.typeInto("a");
+    t.field.remove();
+    const handle = document.createElement("div");
+    document.body.append(handle);
+    cleanUps.push(() => handle.remove());
+    handle.addEventListener("pointerdown", event => event.stopPropagation());
+    handle.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    t.typeOnPage("n");
+    expect(t.run).toHaveBeenCalledTimes(1);
+  });
+
+  it("runs the shortcut where the field is still on the page, merely not focused", () => {
+    // The person's own move out of a field that stays: nothing was taken away.
+    const t = setUp();
+    t.typeInto("a");
+    t.typeOnPage("n");
+    expect(t.run).toHaveBeenCalledTimes(1);
   });
 });

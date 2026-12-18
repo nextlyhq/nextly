@@ -576,6 +576,11 @@ nothing is created: no row, no version and no event. Use it where a read must
 not write, such as rendering a page from settings that may never have been
 saved.
 
+Where the database login may only read, the default `createIfMissing: true`
+cannot store the document. The read then answers the single's default values,
+built and not stored, as `whenAbsent: "default"` does below, and logs once per
+single that it could not store them.
+
 ```typescript
 const saved = await nextly.findSingle({
   slug: "site-settings",
