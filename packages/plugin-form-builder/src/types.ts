@@ -1052,11 +1052,33 @@ export interface TimeFormField extends Omit<BaseFormField, "type"> {
 }
 
 /**
+ * Where a hidden field's value is filled from, on the page the form is sent
+ * from:
+ * - `query`: the page address's parameter named `param` (`utm_source`);
+ * - `path`: the page's path (`/pricing`);
+ * - `title`: the page's title;
+ * - `url`: the page's whole address, without its fragment;
+ * - `referrer`: the address of the page that sent the visitor there, as the
+ *   browser gives it (often only the other site's origin).
+ */
+export type HiddenFieldPrefill =
+  | { readonly source: "query"; readonly param: string }
+  | { readonly source: "path" | "title" | "url" | "referrer" };
+
+/**
  * Hidden field.
  */
 export interface HiddenFormField extends Omit<BaseFormField, "type"> {
   type: "hidden";
+  /** Sent when no prefill applies, or its source gives nothing. */
   defaultValue?: string;
+  /**
+   * Where the value is filled from on the page the form is sent from: a
+   * parameter of its address, its path, title, address or the page before
+   * it. Filled by the plugin's page script; {@link defaultValue} is sent
+   * where the source gives nothing or no script runs.
+   */
+  prefill?: HiddenFieldPrefill;
 }
 
 /**

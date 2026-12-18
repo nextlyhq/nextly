@@ -242,7 +242,7 @@ All 14 field types are enabled by default. Set any to `false` in the `fields` op
 | `file`     | File upload                          | `accept`, `multiple`, `maxFileSize`      |
 | `date`     | Date picker                          | `min`, `max`                             |
 | `time`     | Time picker                          | `defaultValue` (HH:mm format)            |
-| `hidden`   | Hidden value (not shown to users)    | `defaultValue`                           |
+| `hidden`   | Hidden value (not shown to users)    | `defaultValue`, `prefill`                |
 | `consent`  | Required box agreeing to a text      | `agreementText`                          |
 
 Every field supports these common properties: `name`, `label`, `placeholder`, `helpText`, `defaultValue`, `required`, `validation`, `conditionalLogic`, and `admin.width` (25% to 100%).
@@ -372,6 +372,47 @@ const contactFields = [
 The `option()` helper converts labels to slug values automatically (`'General Inquiry'` becomes `'general_inquiry'`). Pass a second argument for an explicit value: `option('United States', 'us')`.
 
 Additional field helpers: `number()`, `phone()`, `url()`, `radio()`, `file()`, `date()`, `time()`, `hidden()`, `consent()`.
+
+### Hidden fields filled from the page
+
+A hidden field sends its `defaultValue` with every submission. Give it a `prefill` to fill it
+from the page the form is sent from instead, such as a campaign's `utm_source` for
+attribution. In the builder, a Hidden field's **Value from** offers the same choices, and its
+value becomes the **Fallback value**:
+
+| `prefill`                                   | Builder           | Filled with                                                                         |
+| ------------------------------------------- | ----------------- | ----------------------------------------------------------------------------------- |
+| `{ source: "query", param: "utm_source" }`  | Address parameter | the parameter of the page's address (`newsletter` in `?utm_source=newsletter`)      |
+| `{ source: "path" }`                        | Page path         | the page's path (`/pricing`)                                                        |
+| `{ source: "title" }`                       | Page title        | the page's title                                                                    |
+| `{ source: "url" }`                         | Page address      | the page's whole address, without its `#` part                                      |
+| `{ source: "referrer" }`                    | Previous page     | the page that sent the visitor here, as the browser gives it (often only its site) |
+
+```typescript
+import { hidden } from "@nextlyhq/plugin-form-builder";
+
+hidden({
+  name: "utm_campaign",
+  label: "Campaign",
+  defaultValue: "direct", // sent when the address has no utm_campaign
+  prefill: { source: "query", param: "utm_campaign" },
+});
+```
+
+- On a page builder page the plugin's page script fills the field as the page loads and again
+  as the form is sent, so the value is the page's as it is then. Where the source gives
+  nothing (no such parameter), or the visitor's browser runs no JavaScript, the field's
+  `defaultValue` is sent.
+- A filled value keeps at most 2,000 characters.
+- The value is read from the address of the page the form is on. A visitor who lands on one
+  page with `?utm_source=…` and then moves to the page with the form arrives without it: carry
+  the parameters on your own links, or place the form on the landing page.
+- A hidden field with no `prefill` always sends its own value: on a page builder page, a value
+  posted for it is ignored, so a visitor can't change it.
+- A parameter's name holds 1 to 100 letters, digits or `_ - . [ ]`; another name, or a
+  `source` not listed here, is refused when the form is saved.
+- On a page of your own code, the public read of the form (`GET /api/forms/:slug`) returns
+  each field's `prefill`: fill the field yourself before you send it.
 
 ### Consent fields
 
@@ -1035,7 +1076,9 @@ same validation, storage, emails, honeypot, rate limit, bot check and one-respon
 - A **closed** form shows its closed message on the page; a deleted one shows nothing.
 - Each field starts as its author set it: a dropdown or radio list on its `defaultValue`,
   checkboxes ticked, a text field filled. A consent box is never ticked for the visitor, and
-  a hidden field's value is read from the stored form when it is sent. A dropdown's empty
+  a hidden field's value is read from the stored form when it is sent, or filled from the
+  page where it has a `prefill` (see
+  [Hidden fields filled from the page](#hidden-fields-filled-from-the-page)). A dropdown's empty
   first choice reads its `placeholder`, and `startEmpty: false` leaves it out. An option's
   `description` is drawn under its label, in quieter text, and read by a screen reader as
   the choice's description. Its style parts are `choice-label` and `choice-description`.

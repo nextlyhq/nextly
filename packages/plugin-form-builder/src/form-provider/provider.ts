@@ -30,6 +30,10 @@ import type {
 } from "@nextlyhq/plugin-sdk/blocks";
 import { formAvailability, trustedClientIp, type PluginContext } from "nextly";
 
+import {
+  hiddenPrefillOf,
+  PREFILL_MOST_CHARACTERS,
+} from "../config/hidden-prefill";
 import { publicBotCheck } from "../handlers/bot-check";
 import { publicOneResponse } from "../handlers/one-response";
 import { submitForm } from "../handlers/submit-form";
@@ -286,6 +290,22 @@ function describedFields(
   const fields = stored.flatMap(field => {
     const described = describeField(field, parts.config.uploads, words);
     if (described === undefined) return [];
+    // Read by the script alone, which fills the field from the page.
+    const prefill = hiddenPrefillOf(field);
+    if (prefill !== undefined) {
+      return [
+        {
+          ...described,
+          provider: {
+            ...described.provider,
+            "forms-prefill": prefill.source,
+            ...(prefill.source === "query"
+              ? { "forms-prefill-param": prefill.param }
+              : {}),
+          },
+        },
+      ];
+    }
     // Read by the script alone: without it the file is posted with the form.
     // The field's limits too, so a file larger than it takes, or one too
     // many, is refused before it is sent.
@@ -310,6 +330,10 @@ function describedFields(
   const uploads = fields.some(
     field => field.provider?.["forms-upload"] !== undefined
   );
+  // Hidden fields it fills from the page need it too.
+  const prefills = fields.some(
+    field => field.provider?.["forms-prefill"] !== undefined
+  );
   // Choices the script orders or holds to a number of picks need it too.
   const choices = fields.some(
     field =>
@@ -329,7 +353,7 @@ function describedFields(
   if (check === undefined || check === null) {
     return {
       fields,
-      script: oneResponse !== undefined || uploads || choices,
+      script: oneResponse !== undefined || uploads || choices || prefills,
     };
   }
   // The answer the bot check's widget fills in, posted with the form. The
@@ -390,23 +414,32 @@ async function everyForm(
 }
 
 /**
- * The values of the stored form's hidden fields, by name: what the form
- * itself sends there, read from the stored form, never from the post.
+ * The stored form's hidden fields: the value each sends where the post gives
+ * none, read from the stored form; and those whose value is fixed, which a
+ * post never changes. Only a field filled from the page
+ * (`hiddenPrefillOf`) takes what the page sent for it.
  */
-function hiddenValuesOf(row: FormRow | undefined): Map<string, string> {
+interface StoredHidden {
+  readonly values: ReadonlyMap<string, string>;
+  readonly fixed: ReadonlySet<string>;
+}
+
+/** {@link StoredHidden} for `row`. */
+function storedHiddenOf(row: FormRow | undefined): StoredHidden {
   const stored = Array.isArray(row?.fields) ? row.fields : [];
   const values = new Map<string, string>();
+  const fixed = new Set<string>();
   for (const field of stored as Record<string, unknown>[]) {
+    if (field?.type !== "hidden" || typeof field.name !== "string") continue;
+    if (hiddenPrefillOf(field) === undefined) fixed.add(field.name);
     if (
-      field?.type === "hidden" &&
-      typeof field.name === "string" &&
-      (typeof field.defaultValue === "string" ||
-        typeof field.defaultValue === "number")
+      typeof field.defaultValue === "string" ||
+      typeof field.defaultValue === "number"
     ) {
       values.set(field.name, String(field.defaultValue));
     }
   }
-  return values;
+  return { values, fixed };
 }
 
 /**
@@ -428,12 +461,22 @@ function postedValues(
 function submittedData(
   fields: readonly FormFieldDescription[],
   answers: FormPost["answers"],
-  hidden: ReadonlyMap<string, string>
+  hidden: StoredHidden
 ): Record<string, unknown> {
-  const data: Record<string, unknown> = Object.fromEntries(hidden);
+  const data: Record<string, unknown> = Object.fromEntries(hidden.values);
   for (const field of fields) {
+    // A fixed hidden field sends the stored form's value, never the post's.
+    if (hidden.fixed.has(field.name)) continue;
     const values = postedValues(field, answers);
     if (values.length === 0) continue;
+    if (field.provider?.["forms-prefill"] !== undefined) {
+      // Filled from the page: kept to the most a filled value holds.
+      data[field.name] = values[values.length - 1]?.slice(
+        0,
+        PREFILL_MOST_CHARACTERS
+      );
+      continue;
+    }
     if (field.kind === "checkbox" && field.options === undefined) {
       // A ticked box, as the plugin reads one.
       data[field.name] = "on";
@@ -503,7 +546,7 @@ function fieldsShown(
   const answers = submittedData(
     described.fields,
     post.answers,
-    hiddenValuesOf(row)
+    storedHiddenOf(row)
   );
   for (const [name, files] of post.files ?? []) {
     if (files.length > 0) answers[name] = files.map(file => file.name);
@@ -533,7 +576,7 @@ async function submitPost(
     {
       formSlug: slug,
       data: {
-        ...submittedData(described.fields, post.answers, hiddenValuesOf(row)),
+        ...submittedData(described.fields, post.answers, storedHiddenOf(row)),
         ...files.answers,
       },
       request,
@@ -639,7 +682,7 @@ export function formsProvider(parts: FormsProviderParts): FormProvider {
             script: {
               module: `${API_MOUNT}/plugins/${PLUGIN_NAME}${BOT_CHECK_SCRIPT_PATH}`,
               reason:
-                "Draws the form's bot check and its browser token, uploads its files as they are picked, and orders and counts its choices.",
+                "Draws the form's bot check and its browser token, uploads its files as they are picked, orders and counts its choices, and fills hidden fields from the page.",
             },
           }
         : {}),

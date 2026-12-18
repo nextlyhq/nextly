@@ -450,7 +450,7 @@ describe("the forms plugin as a provider", () => {
     expect(described.script).toEqual({
       module: `/admin/api/plugins/@nextlyhq/plugin-form-builder${BOT_CHECK_SCRIPT_PATH}`,
       reason:
-        "Draws the form's bot check and its browser token, uploads its files as they are picked, and orders and counts its choices.",
+        "Draws the form's bot check and its browser token, uploads its files as they are picked, orders and counts its choices, and fills hidden fields from the page.",
     });
     expect(described.fields.at(-1)).toEqual({
       name: "cf-turnstile-response",
@@ -656,6 +656,116 @@ describe("a native post, accepted", () => {
     expect(submitForm.mock.calls[0]?.[0].data).toMatchObject({
       email: "a@b.co",
       source: "website",
+    });
+  });
+
+  it("keeps a fixed hidden field's own value, whatever a post sends for it", async () => {
+    submitForm.mockResolvedValue({ success: true, outcome: "accepted" });
+    const { forms } = provider([
+      {
+        ...CONTACT,
+        fields: [
+          ...CONTACT.fields,
+          {
+            type: "hidden",
+            name: "source",
+            label: "Source",
+            defaultValue: "website",
+          },
+        ],
+      },
+    ]);
+    await forms.accept(
+      "f1",
+      post([
+        ["email", ["a@b.co"]],
+        ["source", ["forged"]],
+      ])
+    );
+    expect(submitForm.mock.calls[0]?.[0].data).toMatchObject({
+      source: "website",
+    });
+  });
+
+  it("takes what the page filled into a hidden field filled from the page, its own value where it filled none", async () => {
+    submitForm.mockResolvedValue({ success: true, outcome: "accepted" });
+    const { forms } = provider([
+      {
+        ...CONTACT,
+        fields: [
+          ...CONTACT.fields,
+          {
+            type: "hidden",
+            name: "campaign",
+            label: "Campaign",
+            defaultValue: "none",
+            prefill: { source: "query", param: "utm_campaign" },
+          },
+        ],
+      },
+    ]);
+    await forms.accept(
+      "f1",
+      post([
+        ["email", ["a@b.co"]],
+        ["campaign", ["spring-sale"]],
+      ])
+    );
+    await forms.accept("f1", post([["email", ["a@b.co"]]]));
+    // A value past the most a filled field keeps is cut to it.
+    await forms.accept(
+      "f1",
+      post([
+        ["email", ["a@b.co"]],
+        ["campaign", ["x".repeat(5000)]],
+      ])
+    );
+    expect(submitForm.mock.calls[0]?.[0].data).toMatchObject({
+      campaign: "spring-sale",
+    });
+    expect(submitForm.mock.calls[1]?.[0].data).toMatchObject({
+      campaign: "none",
+    });
+    expect(submitForm.mock.calls[2]?.[0].data.campaign).toBe("x".repeat(2000));
+  });
+
+  it("describes a hidden field filled from the page, with the script that fills it", async () => {
+    const { forms } = provider([
+      {
+        ...CONTACT,
+        fields: [
+          ...CONTACT.fields,
+          {
+            type: "hidden",
+            name: "campaign",
+            label: "Campaign",
+            prefill: { source: "query", param: "utm_campaign" },
+          },
+          {
+            type: "hidden",
+            name: "page",
+            label: "Page",
+            prefill: { source: "path" },
+          },
+        ],
+      },
+    ]);
+    const described = await forms.describe("f1", PUBLIC);
+    if (!("fields" in described)) throw new Error("the form is described");
+    expect(described.script?.module).toBe(
+      `/admin/api/plugins/@nextlyhq/plugin-form-builder${BOT_CHECK_SCRIPT_PATH}`
+    );
+    expect(described.fields.find(f => f.name === "campaign")).toEqual({
+      name: "campaign",
+      label: "Campaign",
+      kind: "hidden",
+      provider: {
+        "forms-prefill": "query",
+        "forms-prefill-param": "utm_campaign",
+      },
+    });
+    expect(described.fields.find(f => f.name === "page")?.provider).toEqual({
+      "forms-prefill": "path",
     });
   });
 
