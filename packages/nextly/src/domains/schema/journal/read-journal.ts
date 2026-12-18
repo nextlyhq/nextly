@@ -25,6 +25,7 @@ import {
   type SQLWrapper,
 } from "drizzle-orm";
 
+import { NextlyError } from "../../../errors/nextly-error";
 import { schemaEventsTables } from "../../../schemas/schema-events";
 import { STORAGE_FORMAT } from "../../../schemas/storage-format";
 import { SCHEMA_CHANGE_STALE_MS } from "../events/schema-problems";
@@ -76,13 +77,14 @@ export interface ReadJournalArgs {
   dialect: Dialect;
   // Caller-requested page size. Clamped to [1, 100] before use.
   limit: number;
-  // Optional ISO 8601 cursor: when set, only rows strictly older than
-  // this timestamp are returned. Used for "load more" pagination.
+  // Optional ISO 8601 cursor, the last row shown's time. Alone, it places
+  // the page: only rows strictly older than it are returned, as older
+  // callers expect. With `beforeId` it places the page only when that row
+  // is gone; otherwise the row's own stored time does (see `startedBefore`).
   before?: string;
   // The id of the last row shown, sent with its time as `before`: the page
   // is then the rows after that row in (started_at, id) order, so the rows
-  // sharing its millisecond are not skipped. Without it, `before` alone
-  // answers by time, as older callers expect.
+  // sharing its millisecond are not skipped. Never without `before`.
   beforeId?: string;
   // When an open change is judged from; now, unless a test says.
   now?: Date;
@@ -119,6 +121,19 @@ export async function readJournal(
   const table = schemaEventsTables(args.dialect).nextlySchemaEvents;
   const limit = clamp(args.limit, MIN_LIMIT, MAX_LIMIT);
   const beforeDate = args.before ? new Date(args.before) : undefined;
+  // An id without its time would read as no cursor and answer the first
+  // page again, so a "Load more" loop built on it would never end.
+  if (args.beforeId !== undefined && beforeDate === undefined) {
+    throw NextlyError.validation({
+      errors: [
+        {
+          path: "beforeId",
+          code: "invalid_cursor",
+          message: "beforeId must be sent with before",
+        },
+      ],
+    });
+  }
 
   // Drizzle's typed db is dialect-specific; accept a structural shape on the
   // caller's `db` arg to avoid leaking dialect types up.

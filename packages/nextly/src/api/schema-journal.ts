@@ -162,8 +162,10 @@ async function getAdapter(): Promise<AdapterLike> {
  *
  * Query params:
  *   - limit: number (default 20, clamped to [1, 100]); page size.
- *   - before: ISO 8601 timestamp; returns rows whose `startedAt` is
- *     strictly older than this value. Used for "load more".
+ *   - before: ISO 8601 timestamp, the last row shown's time. Alone, it
+ *     returns rows whose `startedAt` is strictly older than this value
+ *     ("load more" for an older caller); with `beforeId`, it places the
+ *     page only when that row is gone.
  *   - beforeId: the id of the last row shown, sent with its time as
  *     `before`; the page is then the rows after that row, by time then id,
  *     so rows sharing its millisecond are not skipped. Optional: a caller

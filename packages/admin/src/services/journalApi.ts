@@ -55,7 +55,10 @@ export interface JournalListResponse {
 
 interface ListJournalParams {
   limit?: number;
-  /** Only changes started before this instant (ISO 8601): the next page. */
+  /**
+   * The last change shown's time (ISO 8601). Alone, the next page is the
+   * changes started before it; with `beforeId`, the changes after that one.
+   */
   before?: string;
   /**
    * The id of the last change shown, sent with its time as `before`: the
