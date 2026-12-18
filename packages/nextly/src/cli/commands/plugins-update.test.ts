@@ -66,6 +66,8 @@ const asked = vi.hoisted(() => ({
   ownStopped: false,
   /** The exit code the package manager ends with, by its arguments. */
   installCode: undefined as ((args: readonly string[]) => number) | undefined,
+  /** Each run of the package manager: which one, and its arguments. */
+  installRuns: [] as { pm: string; args: readonly string[] }[],
 }));
 
 vi.mock("@clack/prompts", async () => ({
@@ -95,7 +97,8 @@ vi.mock("./plugins-add/run-install", async () => ({
   ...(await vi.importActual<typeof import("./plugins-add/run-install")>(
     "./plugins-add/run-install"
   )),
-  runInstall: async (_pm: string, args: readonly string[]) => {
+  runInstall: async (pm: string, args: readonly string[]) => {
+    asked.installRuns.push({ pm, args });
     await asked.installs?.();
     return { code: asked.installCode?.(args) ?? 0, stopped: false };
   },
@@ -299,6 +302,7 @@ beforeEach(async () => {
   asked.ownInputs = [];
   asked.ownStopped = false;
   asked.installCode = undefined;
+  asked.installRuns = [];
 });
 
 afterEach(async () => {
@@ -853,6 +857,35 @@ describe("a plugin listed under optionalDependencies", () => {
   });
 });
 
+describe("the version an update installs", () => {
+  // Each package manager, by the lockfile that names it, and its flag for
+  // recording a dependency at exactly the version installed.
+  const MANAGERS = [
+    ["npm", "package-lock.json", "--save-exact"],
+    ["pnpm", "pnpm-lock.yaml", "--save-exact"],
+    ["yarn", "yarn.lock", "--exact"],
+    ["bun", "bun.lock", "--exact"],
+  ] as const;
+
+  for (const [pm, lockfile, flag] of MANAGERS) {
+    it(`is recorded exactly as the plan approved it, with ${pm}`, async () => {
+      await project(SAME_V1);
+      await writeFile(join(cwd, lockfile), "");
+      const outcome = await update(
+        "@acme/same",
+        { yes: true },
+        { "@acme/same": "1.0.0" }
+      ).run;
+      expect(outcome.error).toBeUndefined();
+      const install = asked.installRuns.find(each =>
+        each.args.includes("@acme/same@1.1.0")
+      );
+      expect(install?.pm).toBe(pm);
+      expect(install?.args).toContain(flag);
+    });
+  }
+});
+
 describe("an update stopped part-way that can't install node_modules again", () => {
   it("says to run the package manager's install, and ends as stopped", async () => {
     await project(SAME_V1);
@@ -1002,6 +1035,46 @@ describe("a Labs plugin that graduated", () => {
       expect(await readFile(join(cwd, name), "utf8")).toBe(nextConfig);
     });
   }
+});
+
+describe("a graduation and next.config's own files imported as .js", () => {
+  /** A TypeScript next.config that imports `./next-settings.js`, backed by `next-settings.ts`. */
+  async function withSettings(settings: string): Promise<void> {
+    await project(LABS);
+    await writeFile(
+      join(cwd, "next.config.ts"),
+      `import settings from "./next-settings.js";\n\nexport default settings;\n`
+    );
+    await writeFile(join(cwd, "next-settings.ts"), settings);
+  }
+
+  it("goes ahead where the .ts file behind the .js path loads nothing of the Labs package", async () => {
+    await withSettings("export default {};\n");
+    const { run } = update(
+      "@nextly-labs/notes",
+      { plan: true },
+      { "@nextly-labs/notes": "0.3.0" },
+      { catalogue: GRADUATED }
+    );
+    expect(planOf((await run).result.plugins).update.kind).toBe("graduation");
+  });
+
+  it("is refused where the .ts file behind the .js path loads the Labs package", async () => {
+    await withSettings(
+      `import { withNotes } from "@nextly-labs/notes/next";\n\nexport default withNotes({});\n`
+    );
+    const { run } = update(
+      "@nextly-labs/notes",
+      { plan: true },
+      { "@nextly-labs/notes": "0.3.0" },
+      { catalogue: GRADUATED }
+    );
+    await expect(run).rejects.toMatchObject({
+      code: "PLUGIN_UPDATE_NEXT_CONFIG_IMPORTS_LABS",
+      // Found in the file, not refused as a file it could not read.
+      what: "@nextly-labs/notes can't move to @nextlyhq/plugin-notes yet: next.config.ts imports from @nextly-labs/notes.",
+    });
+  });
 });
 
 describe("a graduation and the project's other files", () => {

@@ -1163,7 +1163,13 @@ export async function installStep(
   const pm = detectPackageManager(cwd).manager;
   // One run, or two where Nextly's own packages and others are installed
   // together: only Nextly's are recorded at exactly the version installed.
-  for (const { specs, args } of installRuns(pm, packages, options.dev)) {
+  // An update records the version its plan approved exactly, whoever made it.
+  for (const { specs, args } of installRuns(
+    pm,
+    packages,
+    options.dev,
+    update
+  )) {
     context.logger.info(
       `Installing ${pc.cyan(specs.join(" "))} with ${pc.yellow(pm)}…`
     );

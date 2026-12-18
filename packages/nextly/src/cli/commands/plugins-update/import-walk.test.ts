@@ -145,6 +145,40 @@ describe("the project's own files", () => {
     expect(walk?.unread).toEqual([]);
   });
 
+  it("follows a .js, .mjs, .cjs or .jsx path to the TypeScript file behind it, as the config build does", async () => {
+    const entry = await project({
+      "entry.ts": [
+        `import "./a.js";`,
+        `import "./b.mjs";`,
+        `import "./c.cjs";`,
+        `import "./d.jsx";`,
+      ].join("\n"),
+      "a.ts": `import "from-ts";\n`,
+      "b.mts": `import "from-mts";\n`,
+      "c.cts": `import "from-cts";\n`,
+      "d.tsx": `import "from-tsx";\n`,
+    });
+    const walk = await walkImports(entry);
+    expect(walk?.unread).toEqual([]);
+    expect([...(walk?.packages ?? [])].sort()).toEqual([
+      "from-cts",
+      "from-mts",
+      "from-ts",
+      "from-tsx",
+    ]);
+  });
+
+  it("reads the .js file itself first, where it is there", async () => {
+    const entry = await project({
+      "entry.ts": `import "./both.js";\n`,
+      "both.js": `import "from-js";\n`,
+      "both.ts": `import "from-ts";\n`,
+    });
+    expect([...((await walkImports(entry))?.packages ?? [])]).toEqual([
+      "from-js",
+    ]);
+  });
+
   it("reads each file of a cycle once", async () => {
     const entry = await project({
       "entry.ts": `import "./a";\n`,

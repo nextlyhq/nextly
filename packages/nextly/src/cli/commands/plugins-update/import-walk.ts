@@ -9,7 +9,7 @@
  * @module cli/commands/plugins-update/import-walk
  */
 import { readFile, stat } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { dirname, extname, join, resolve } from "node:path";
 
 import { compiledIntoBundle } from "../../utils/config-bundler";
 import { readProgram } from "../generate-widget/config-edit";
@@ -35,16 +35,35 @@ const EXTENSIONS = [
   ".cjs",
 ];
 
-/** The file a relative import names, as a bundler finds it; nothing where none is there. */
+/**
+ * The TypeScript files a JavaScript path may name, in the order esbuild,
+ * which builds the config, tries them: TypeScript's ESM imports name the
+ * `.js` file a `.ts` one compiles to.
+ */
+const TYPESCRIPT_FOR: Readonly<Record<string, readonly string[]>> = {
+  ".js": [".ts", ".tsx"],
+  ".jsx": [".ts", ".tsx"],
+  ".mjs": [".mts"],
+  ".cjs": [".cts"],
+};
+
+/**
+ * The file a relative import names, as the config build finds it: the path
+ * itself, then the TypeScript file behind a JavaScript path, then the path
+ * with each extension, then its folder's index; nothing where none is there.
+ */
 async function localFile(
   from: string,
   source: string
 ): Promise<string | undefined> {
   const base = resolve(dirname(from), source);
+  const extension = extname(base);
+  const stem = base.slice(0, base.length - extension.length);
   const candidates = [
     base,
-    ...EXTENSIONS.map(extension => `${base}${extension}`),
-    ...EXTENSIONS.map(extension => join(base, `index${extension}`)),
+    ...(TYPESCRIPT_FOR[extension] ?? []).map(each => `${stem}${each}`),
+    ...EXTENSIONS.map(each => `${base}${each}`),
+    ...EXTENSIONS.map(each => join(base, `index${each}`)),
   ];
   for (const candidate of candidates) {
     const found = await stat(candidate).catch(() => undefined);
