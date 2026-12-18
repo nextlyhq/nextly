@@ -19,9 +19,10 @@
  * warmer) carries none and is left out.
  *
  * What varies from run to run is replaced per scenario, by first appearance, so one value keeps
- * one name and a swapped or extra value still shows: ids as `<id#k>`, hashes taken over text that
- * holds one (a cache tag's key) as `<hash#k>`, connections as `<conn#k>`, savepoint names as
- * `<sp#k>`, times as `<time>`. Statement text, placeholders, values and their order are kept.
+ * one name and a swapped or extra value still shows: ids as `<id#k>`, hashes taken over text
+ * that changes from run to run (a cache tag's key, MySQL's named lock) as `<hash#k>`,
+ * connections as `<conn#k>`, savepoint names as `<sp#k>`, times as `<time>`. Statement text,
+ * placeholders, values and their order are kept.
  *
  * Three statements are left out, each matched exactly (its whole text and values) and named with
  * why (`LEFT_OUT`), because whether a run sends them depends on something other than the write:
@@ -127,8 +128,11 @@ const BOUNDARY =
   /^(BEGIN|START TRANSACTION|COMMIT|ROLLBACK|SAVEPOINT|RELEASE)\b/i;
 
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
-/** A SHA-256 in hex, such as a cache tag's key, taken over text that holds an id. */
-const HASH = /\b[0-9a-f]{64}\b/gi;
+/**
+ * A SHA-256 or SHA-1 in hex, taken over text that changes from run to run: a cache tag's key
+ * (over an id) and MySQL's named lock for a collection (over its database's name).
+ */
+const HASH = /\b(?:[0-9a-f]{64}|[0-9a-f]{40})\b/gi;
 const TIME =
   /\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:?\d{2})?/g;
 const SAVEPOINT =
