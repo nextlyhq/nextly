@@ -2138,6 +2138,8 @@ export function SingleForm({
           fields={allFields}
           // So a field recording its own state stays quiet where this does.
           keepsRecoveryPoints={keepsRecoveryPoints}
+          // And records the version its edits began from, as this does.
+          recordingVersion={version.startedFrom}
           // The share link's document, for a view's own share.
           share={sharedDocument}
         >
