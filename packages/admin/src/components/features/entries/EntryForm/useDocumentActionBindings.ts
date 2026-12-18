@@ -1025,7 +1025,9 @@ function failedActionOf(
   keepRefusal: KeepRefusal | null
 ): string | null {
   if (saveState.kind !== "failed") return null;
-  if (keepRefusal === null && lastStore.kind === "failed") {
+  // On offer again, a refusal is no failure (see `deriveSaveState`).
+  const keepFailed = keepRefusal !== null && keepRefusal.reoffered !== true;
+  if (!keepFailed && lastStore.kind === "failed") {
     return lastStore.action;
   }
   return "save";

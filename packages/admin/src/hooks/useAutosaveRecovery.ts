@@ -660,9 +660,16 @@ export function useStartRecoveryPointRead(scope: VersionScope | null): void {
   // In render, as `usePrefetchQuery` starts its read; an answer kept, or a
   // read on its way, is left alone, as the offer keeps its answer for good.
   // Not one an editor that closed marked old (see `useForgetAnswerOnClose`):
-  // the next editor asks again, so it is read again here too.
+  // the next editor asks again, so it is read again here too. A read that
+  // failed is marked old as well, but is left alone, as before: asked again
+  // on every render of the page, an answer could arrive mid-edit.
   const state = queryClient.getQueryState(queryKey);
-  if (state !== undefined && !state.isInvalidated) return;
+  if (
+    state !== undefined &&
+    !(state.isInvalidated && state.status === "success")
+  ) {
+    return;
+  }
   void queryClient.prefetchQuery({
     queryKey,
     queryFn: () => versionApi.getAutosave(scope),
@@ -672,7 +679,9 @@ export function useStartRecoveryPointRead(scope: VersionScope | null): void {
 
 /**
  * Marks the editor's answer old when it closes, or moves to another document,
- * so the next editor to open on that document asks the server again.
+ * so the next editor to open on that document asks the server again. Not
+ * while another editor of the same document still reads it (an entry's
+ * quick edit of itself, say): that editor keeps the answer it opened with.
  *
  * The answer is read once per open and kept with no expiry, which is right
  * while the editor stays open (see the read in `useAutosaveRecovery`); but the
@@ -692,6 +701,11 @@ function useForgetAnswerOnClose(queryKey: readonly unknown[]): void {
   const queryClient = useQueryClient();
   useEffect(
     () => () => {
+      // Run after this editor's own read has let go of the answer: this
+      // hook is called after the read, and an unmount's cleanups run in that
+      // order. An editor opening in the same commit has not taken it yet.
+      const query = queryClient.getQueryCache().find({ queryKey, exact: true });
+      if (query === undefined || query.getObserversCount() > 0) return;
       void queryClient.invalidateQueries({
         queryKey,
         exact: true,

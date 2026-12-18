@@ -955,6 +955,12 @@ describe("EntryForm with a document view", () => {
       // Drawn again, open, with the newest copy and why nothing was saved.
       const popover = await offerPopover();
       expect(within(popover).getByText("just now")).toBeInTheDocument();
+      // Said to a screen reader too, as the popover says it.
+      expect(
+        screen.getByTestId("document-save-publish-status").textContent
+      ).toBe(
+        "Nothing was saved: these changes were updated after they were offered. This is the newest copy."
+      );
       expect(
         within(popover).getByText(
           "Nothing was saved: these changes were updated after they were offered. This is the newest copy."
@@ -1035,7 +1041,7 @@ describe("EntryForm with a document view", () => {
 
       expect(
         await screen.findByText(
-          "Nothing was saved: your earlier changes were already saved or discarded, in another tab or window."
+          "Nothing was saved: your earlier changes are no longer waiting here. They were saved, discarded or replaced in another tab or window."
         )
       ).toBeInTheDocument();
       expect(screen.getByText("Not saved")).toBeInTheDocument();
@@ -1252,7 +1258,7 @@ describe("EntryForm with a document view", () => {
       };
       const view = renderView(props);
       const message =
-        "Nothing was saved: your earlier changes were already saved or discarded, in another tab or window.";
+        "Nothing was saved: your earlier changes are no longer waiting here. They were saved, discarded or replaced in another tab or window.";
 
       pressSave(document.body);
       expect(await screen.findByText(message)).toBeInTheDocument();

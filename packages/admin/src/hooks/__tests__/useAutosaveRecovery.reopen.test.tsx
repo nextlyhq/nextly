@@ -148,4 +148,42 @@ describe("an editor opened again on the same document", () => {
     );
     expect(getSpy).toHaveBeenCalledTimes(2);
   });
+
+  it("keeps the answer of another editor of the same document that is still open", async () => {
+    // An entry's quick edit of itself: a second editor of the same document
+    // opens and closes while the first stays open.
+    const { wrapper } = setup();
+    getSpy.mockResolvedValue(EARLIER);
+    const page = renderHook(() => useOffer(SCOPE), { wrapper });
+    await waitFor(() => expect(page.result.current.offer).not.toBeNull());
+    const quickEdit = renderHook(() => useOffer(SCOPE), { wrapper });
+    await waitFor(() => expect(quickEdit.result.current.offer).not.toBeNull());
+
+    quickEdit.unmount();
+    page.rerender();
+
+    // Still offered, still the answer it opened with, and nothing read again.
+    expect(page.result.current.offer?.snapshot).toEqual(EARLIER.snapshot);
+    expect(page.result.current.isResolved).toBe(true);
+    expect(getSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("is not read again on every render of the page after the read failed", async () => {
+    const { client, wrapper } = setup();
+    getSpy.mockRejectedValue(new Error("network"));
+    const page = renderHook(() => useStartRecoveryPointRead(SCOPE), {
+      wrapper,
+    });
+    await waitFor(() =>
+      expect(
+        client.getQueryState(["autosave-recovery", "collection", "posts", "e1"])
+          ?.status
+      ).toBe("error")
+    );
+
+    page.rerender();
+    page.rerender();
+
+    expect(getSpy).toHaveBeenCalledTimes(1);
+  });
 });

@@ -31,7 +31,7 @@ export interface KeepRefusal {
 
 /** What a refusal that leaves nothing on offer says, in the save chip. */
 const NOTHING_ON_OFFER: Record<"gone" | "unchecked", string> = {
-  gone: "Nothing was saved: your earlier changes were already saved or discarded, in another tab or window.",
+  gone: "Nothing was saved: your earlier changes are no longer waiting here. They were saved, discarded or replaced in another tab or window.",
   unchecked:
     "Couldn't check your earlier changes, so nothing was saved. Try again.",
 };
@@ -46,8 +46,13 @@ export function keepRefusalOf(
   retry: RetrySave
 ): KeepRefusal {
   if (outcome === "changed") {
-    // The offer says it, from the answer it is drawn from.
-    return { message: reofferedNotice(false), reoffered: true };
+    // The offer drawn again says why, from the answer it is drawn from;
+    // this is what the Save's own outcome says, to a caller of `run`.
+    return {
+      message:
+        "Nothing was saved: your earlier changes changed after they were offered, and are offered again.",
+      reoffered: true,
+    };
   }
   if (outcome === "unchecked") {
     return { message: NOTHING_ON_OFFER.unchecked, retry };
