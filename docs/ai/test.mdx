@@ -1,0 +1,83 @@
+---
+title: Test my key
+description: Check that AI works on your site with nextly ai test or the AI settings' Test my key, which tries each provider's key and each role's model and says in plain words what to fix.
+---
+
+> **Alpha (`0.x`) — `@experimental`.** The command, the route and the report's shape may change between alpha releases. There is no admin screen for the route yet.
+
+Test my key checks, in plain words, whether AI works on your site: for each provider you configured, whether its key is accepted, and for each role you mapped, whether its model answers as the role needs. Run it after you add a provider, change a key or map a role.
+
+```bash
+nextly ai test
+```
+
+It needs "Manage AI settings": at first, only Admin holds it.
+
+## What it checks
+
+Each role's model gets the smallest request that proves it works, sent once, with a 20-second limit:
+
+| Role        | Asked                                                     |
+| ----------- | --------------------------------------------------------- |
+| `fast`      | a tiny structured reply, `{"ok": true}`                   |
+| `writer`    | a tiny structured reply, `{"ok": true}`                   |
+| `vision`    | the main colour of a tiny bundled image (16 by 16 pixels) |
+| `embedding` | a vector for a short text                                 |
+| `image`     | nothing: checked against the provider's list of models    |
+
+A role's fallback model gets a line of its own, so the second provider's key is checked too. The `image` role is never asked to make an image, which costs real money: a model the package's list of the provider's models names as making images passes, and any other (an Azure deployment, an OpenAI-compatible service, a model newer than the list) is shown as **not tested**.
+
+Each provider's line comes from its roles' lines: its key is accepted once any of its models answered, even with a failure of the model's own, and refused when a model was refused for the key. A provider no role uses is not tested, unless its saved key can't be read or it has no key at all.
+
+Each line is **passed**, **failed** or **not tested**, with the model, the time it took and its estimated cost. Only a failed line fails the test. A model the list didn't know loses its "untested" mark in the AI settings once it passes.
+
+## When a check fails
+
+A failed line says why and what to do, with an error code and its page. The key itself is never shown, nor anything the provider answered:
+
+| Code                                                                                    | Says                                                                 |
+| --------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| [`AI_KEY_REFUSED`](/docs/cli/errors/ai-key-refused)                                     | The key was refused. Check `OPENAI_API_KEY`.                         |
+| [`AI_KEY_MISSING`](/docs/cli/errors/ai-key-missing)                                     | No key is set for the provider.                                      |
+| [`AI_KEY_UNREADABLE`](/docs/cli/errors/ai-key-unreadable)                               | The stored key can't be read since the site secret changed.          |
+| [`AI_MODEL_UNKNOWN`](/docs/cli/errors/ai-model-unknown)                                 | The provider doesn't know the model the role names.                  |
+| [`AI_MODEL_NO_ACCESS`](/docs/cli/errors/ai-model-no-access)                             | The key may not use the model.                                       |
+| [`AI_RATE_LIMITED`](/docs/cli/errors/ai-rate-limited)                                   | The provider is limiting requests from the key.                      |
+| [`AI_PROVIDER_QUOTA_USED_UP`](/docs/cli/errors/ai-provider-quota-used-up)               | The provider says the account has no credit left. Check its billing. |
+| [`AI_STRUCTURED_OUTPUT_UNSUPPORTED`](/docs/cli/errors/ai-structured-output-unsupported) | The model didn't answer in the shape asked.                          |
+| [`AI_PROVIDER_UNREACHABLE`](/docs/cli/errors/ai-provider-unreachable)                   | The provider's address couldn't be reached.                          |
+| [`AI_PROVIDER_TIMED_OUT`](/docs/cli/errors/ai-provider-timed-out)                       | The provider didn't answer within 20 seconds.                        |
+| [`AI_BUDGET_USED_UP`](/docs/cli/errors/ai-budget-used-up)                               | A monthly budget has no room for the check.                          |
+| [`AI_MODEL_NOT_PRICED`](/docs/cli/errors/ai-model-not-priced)                           | A budget applies and the model has no price.                         |
+
+## Budgets and the usage ledger
+
+Test my key is held to your [monthly budgets](/docs/ai/usage) like any AI run. A check a budget has no room for fails with `AI_BUDGET_USED_UP`, in plain words, and sends nothing; raise the budget, or wait for it to start again, to test. Each check that sent something is recorded in the usage ledger as the package's task `@nextlyhq/plugin-ai/test`, with its role, model, tokens and cost, so a task budget for that name applies to the test alone. The `image` role's check sends nothing and has no row.
+
+## `nextly ai test`
+
+Run it in your project, against a database on your machine. It acts as the person the command line acts as there ([`nextly whoami`](/docs/cli/whoami)), who must hold "Manage AI settings"; for a site that is deployed, use the AI settings' route.
+
+```text
+✓ openai key: The key was accepted.
+✓ fast · openai · gpt-6-luna (412 ms, $0.000018): The model answered as the role needs.
+✗ writer · openai · gpt-6.2-sool (231 ms): "openai" doesn't know the model "gpt-6.2-sool" the "writer" role names. Check the model's name in Settings › AI or in ai({ roles }).
+✗   AI_MODEL_UNKNOWN · https://nextlyhq.com/docs/cli/errors/ai-model-unknown
+⚠ image · openai · gpt-image-9: Not tested: "openai"'s list of models doesn't name "gpt-image-9", and only making an image, which costs money, would test it.
+✗ 1 of 4 checks failed.
+```
+
+| Exit code | Means                                                                                                                                        |
+| --------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `0`       | no check failed                                                                                                                              |
+| `2`       | a check failed, or the run was refused (the person may not manage AI's settings, or the database isn't on this machine)                      |
+| `1`       | it couldn't run: no config, AI not set up ([`AI_NOT_CONFIGURED`](/docs/cli/errors/ai-not-configured)), or an AI package too old to test keys |
+
+`--json` writes the same report as one document on standard output, in the envelope every command's `--json` uses, under `nextly.ai.test/1`: `result.checks` holds one line per provider and role, each with `kind`, `provider`, `role`, `fallback`, `model`, `result`, `message`, `code`, `docs`, `ms` and `costMicroUsd`.
+
+Without `@nextlyhq/plugin-ai`, it ends with exit 1 and the command that adds it: `nextly plugins add @nextlyhq/plugin-ai`.
+
+## From your code and the admin API
+
+- `POST /admin/api/plugins/@nextlyhq/plugin-ai/test` runs it for the signed-in person or API key, and answers `{ message, report }`, with a failed check part of the report rather than an error. It asks for "Manage AI settings" in the route itself.
+- `nextly.ai.test({ user })` runs it from server code as that person, refused with `FORBIDDEN` for one without "Manage AI settings". Trusted server code (`overrideAccess: true`) runs it as every trusted AI call runs.
