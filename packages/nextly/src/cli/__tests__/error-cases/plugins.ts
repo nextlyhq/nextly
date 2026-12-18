@@ -51,6 +51,16 @@ import {
   pluginDeclarationDisagrees,
   pluginAddFailed,
 } from "../../errors/areas/plugins";
+import {
+  pluginNotAdded,
+  pluginUpdateFailed,
+  pluginUpdateLabsStillRequired,
+  pluginUpdateNextConfigImportsLabs,
+  pluginUpdateOptionNotSet,
+  pluginUpdateNeedsApproval,
+  pluginUpdateNewAccess,
+  updateTargetUnclear,
+} from "../../errors/areas/plugins-update";
 import { CliError } from "../../errors/cli-error";
 
 import type { CliErrorCode } from "../../errors";
@@ -233,6 +243,50 @@ export const PLUGIN_CASES = {
       reason: "It ended with exit code 1, after the error printed above.",
       restored: ["nextly.config.ts", "package.json", "pnpm-lock.yaml"],
       reinstalled: true,
+    }),
+  PLUGIN_NOT_ADDED: () => pluginNotAdded("@acme/notes"),
+  PLUGIN_UPDATE_TARGET_UNCLEAR: () => updateTargetUnclear(undefined),
+  PLUGIN_UPDATE_NEEDS_APPROVAL: () =>
+    pluginUpdateNeedsApproval(
+      "@acme/notes",
+      "nextly plugins update @acme/notes@2.0.0 --yes",
+      "no-terminal"
+    ),
+  PLUGIN_UPDATE_NEW_ACCESS: () =>
+    pluginUpdateNewAccess(
+      "@acme/notes",
+      "2.0.0",
+      ["calls api.notes.example"],
+      "no-terminal"
+    ),
+  PLUGIN_UPDATE_FAILED: () =>
+    pluginUpdateFailed({
+      name: "@acme/notes",
+      from: "1.0.0",
+      step: "database",
+      reason: 'relation "missing" does not exist',
+      restored: ["nextly.config.ts", "package.json", "pnpm-lock.yaml"],
+      packages: "reinstalled",
+    }),
+  PLUGIN_UPDATE_LABS_STILL_REQUIRED: () =>
+    pluginUpdateLabsStillRequired({
+      from: "@nextly-labs/notes",
+      to: "@nextlyhq/plugin-notes",
+      by: ["@acme/reports (^0.3.0)"],
+    }),
+  PLUGIN_UPDATE_NEXT_CONFIG_IMPORTS_LABS: () =>
+    pluginUpdateNextConfigImportsLabs({
+      file: "next.config.mjs",
+      from: "@nextly-labs/notes",
+      to: "@nextlyhq/plugin-notes",
+    }),
+  PLUGIN_UPDATE_OPTION_NOT_SET: () =>
+    pluginUpdateOptionNotSet({
+      name: "@acme/notes",
+      version: "2.0.0",
+      file: "nextly.config.ts",
+      local: "notesPlugin",
+      options: ["color"],
     }),
   PLUGIN_DECLARATION_MALFORMED: () =>
     pluginDeclarationMalformed(PLUGIN, [

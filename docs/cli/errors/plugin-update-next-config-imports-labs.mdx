@@ -1,0 +1,24 @@
+---
+title: PLUGIN_UPDATE_NEXT_CONFIG_IMPORTS_LABS
+description: "`nextly plugins update` found that a `next.config` file imports the Labs package a graduation takes out, so it changed nothing."
+---
+
+## Cause
+
+`nextly plugins update` found that a `next.config` file imports the Labs package a graduation takes out, so it changed nothing.
+
+When a Labs plugin graduates, the update moves your site to its Official package: it installs the Official package, moves the plugin's import in `nextly.config.ts`, and takes the Labs package out. It changes no other file. Your `next.config.ts` (or `.mjs`, `.js`, `.mts`, `.cjs`), or a file of your project it loads, such as `./next-wrappers.mjs`, still loads the Labs package, often a wrapper the plugin added, such as `withNotes` from `@nextly-labs/notes/next`. The update reads those files without running them. Where one of them can't be read or parsed, or loads a module whose name is only known when it runs, the update can't tell, and stops too: a doubt is safer than a broken build. Once the Labs package is gone, the Next.js build couldn't find it, so the update stops before it reads the registry or changes anything.
+
+## Fix
+
+- In the `next.config` file the message names, or the file of your project it loads, import from the Official package instead of the Labs one. Where the message says a file can't be read, fix that file first. The Official plugin's documentation names its exports, which may differ.
+- Run `nextly plugins update <name>` again.
+
+## Example
+
+```text
+✗ @nextly-labs/notes can't move to @nextlyhq/plugin-notes yet: next.config.mjs imports from @nextly-labs/notes.
+  Why:  The update takes @nextly-labs/notes out and moves only the plugin's import in nextly.config.ts, so the Next.js build would no longer find what next.config.mjs imports. Nothing was changed.
+  Next: Change next.config.mjs to import from @nextlyhq/plugin-notes instead of @nextly-labs/notes, then run `nextly plugins update @nextly-labs/notes` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-update-next-config-imports-labs  (PLUGIN_UPDATE_NEXT_CONFIG_IMPORTS_LABS)
+```

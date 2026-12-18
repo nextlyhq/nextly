@@ -158,6 +158,8 @@ Each route asks for "Manage AI settings", and answers under `/admin/api/plugins/
 | `GET /never-send`        | the [never-send list](/docs/ai/runs#what-is-never-sent): fields of your collections never sent to a model                                                          |
 | `PUT /never-send`        | replaces the never-send list, sent as `{ "fields": [{ "collection": "...", "field": "..." }] }`                                                                    |
 
+The usage ledger, monthly budgets and model prices have routes of their own, under the same prefix: [AI usage, budgets and prices](/docs/ai/usage).
+
 ## Who may use AI
 
 The package adds three permissions:
