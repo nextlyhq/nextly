@@ -1,6 +1,7 @@
 import { createRequire } from "node:module";
 
 import type { PluginRoutePermissionScope } from "@nextlyhq/plugin-sdk";
+import { iconsTheAdminCannotDraw } from "@nextlyhq/plugin-sdk/testing/admin";
 import {
   fieldGroup,
   password,
@@ -1097,10 +1098,15 @@ describe("the SEO plugin's place in the admin rail", () => {
   it("draws a globe, not the magnifier the rail's Search button wears", () => {
     // The rail's Search button, which opens the command palette, draws Lucide
     // `Search`; SEO drawing it too put two magnifiers on the rail, and the SEO
-    // one read as a second search. The admin's icon test holds `Globe` in the
-    // icon set the admin can draw (first-party-plugin-icons.test.ts).
+    // one read as a second search.
     const appearance = seoPlugin({ collections: ["pages"] }).admin?.appearance;
     expect(appearance?.icon).not.toBe("Search");
     expect(appearance?.icon).toBe("Globe");
+  });
+
+  it("names only icons the admin draws, for the rail and every menu item", () => {
+    expect(
+      iconsTheAdminCannotDraw(seoPlugin({ collections: ["pages"] }))
+    ).toEqual([]);
   });
 });

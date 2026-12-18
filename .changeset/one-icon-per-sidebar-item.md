@@ -29,4 +29,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-Each place in the admin sidebar now has an icon of its own. SEO draws a globe, so the rail no longer shows two magnifiers beside Search; Builders draws a pencil and ruler instead of the Roles shield; Background Jobs no longer shares the Activity log icon; the Accounts menu item draws its address card instead of a generic fallback; and the MCP plugin shows a bot in the plugins list.
+Each place in the admin sidebar now has an icon of its own. SEO draws a globe, so the rail no longer shows two magnifiers beside Search; Builders draws a pencil and ruler instead of the Roles shield; Background Jobs no longer shares the Activity log icon; the Accounts menu item draws its address card instead of a generic fallback; and the MCP plugin shows a bot in the plugins list. A plugin's tests can check its icon names with `iconsTheAdminCannotDraw` from `@nextlyhq/plugin-sdk/testing/admin` (experimental), which lists any name the admin would draw as its generic fallback.

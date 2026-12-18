@@ -2,6 +2,8 @@ import { createRequire } from "node:module";
 
 import { describe, expect, it } from "vitest";
 
+import { iconsTheAdminCannotDraw } from "@nextlyhq/plugin-sdk/testing/admin";
+
 import { mcpPlugin } from "../plugin";
 
 const require = createRequire(import.meta.url);
@@ -210,8 +212,8 @@ describe("the plugin's face in the admin", () => {
   it("declares its own icon, so the admin draws it rather than a generic package", () => {
     // Without a declared icon the plugins list and the plugin's page fall back
     // to a generic glyph. `Bot` is the glyph the admin already draws for an
-    // agent; the admin's icon test holds it in the icon set the admin can draw
-    // (first-party-plugin-icons.test.ts).
+    // agent.
     expect(mcpPlugin().admin?.appearance?.icon).toBe("Bot");
+    expect(iconsTheAdminCannotDraw(mcpPlugin())).toEqual([]);
   });
 });

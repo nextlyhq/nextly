@@ -83,6 +83,20 @@ Without it nothing is listed, and the refusal (`PLUGIN_RESOLUTION_ERROR`,
     expect(undeclaredPluginRoutes(myPlugin())).toEqual([]);
   });
   ```
+- **Icons:** every icon your plugin names for the admin's sidebar and menus (its own
+  `appearance.icon`, its menu items', its person's-menu item's) is one the admin draws.
+  The admin carries a curated set of Lucide icons, and a name outside it is drawn as a
+  generic fallback without a warning:
+
+  ```ts
+  import { iconsTheAdminCannotDraw } from "@nextlyhq/plugin-sdk/testing/admin";
+  import { expect, it } from "vitest";
+  import { myPlugin } from "../src";
+
+  it("names only icons the admin draws", () => {
+    expect(iconsTheAdminCannotDraw(myPlugin())).toEqual([]);
+  });
+  ```
 - **Uninstall:** removing the plugin orphans its tables and `nextly prune` would drop
   only `plugin:*` provenance (see [Schema & data lifecycle](/docs/plugins/schema)).
 

@@ -12,9 +12,11 @@ vi.mock("@nextlyhq/admin/testing", () => ({
     drawn.push(options);
     return null;
   },
+  // The admin's answer is its own test's; here every name but these is drawn.
+  adminDrawsIcon: (name: string) => !["Missing", "AlsoMissing"].includes(name),
 }));
 
-import { renderWidgetCard } from "./admin";
+import { iconsTheAdminCannotDraw, renderWidgetCard } from "./admin";
 
 const openOrders = defineWidget({
   id: "acme/open-orders",
@@ -56,5 +58,62 @@ describe("a widget's card for a test", () => {
     renderWidgetCard(openOrders, { result: { state: "unavailable" } });
     expect(last().slot).toEqual(handMade);
     expect(handMade).toMatchObject({ ok: false, code: "unavailable" });
+  });
+});
+
+describe("the icons a plugin names that the admin cannot draw", () => {
+  const plugin = (shape: object) =>
+    ({ name: "@acme/reports", version: "1.0.0", ...shape }) as Parameters<
+      typeof iconsTheAdminCannotDraw
+    >[0];
+
+  it("reads the plugin's own icon, its menu items' and its person's-menu item's", () => {
+    expect(
+      iconsTheAdminCannotDraw(
+        plugin({
+          admin: { appearance: { icon: "Missing" } },
+          contributes: {
+            admin: {
+              menu: [
+                {
+                  label: "Reports",
+                  to: "/admin/plugins/reports",
+                  icon: "Globe",
+                },
+                {
+                  label: "Export",
+                  to: "/admin/plugins/export",
+                  icon: "AlsoMissing",
+                },
+              ],
+              header: {
+                place: "menu",
+                item: {
+                  label: "Help",
+                  icon: "Missing",
+                  to: "/admin/plugins/help",
+                },
+              },
+            },
+          },
+        })
+      )
+    ).toEqual(["Missing", "AlsoMissing", "Missing"]);
+  });
+
+  it("answers nothing when every name is drawn, or none is named", () => {
+    expect(
+      iconsTheAdminCannotDraw(
+        plugin({
+          admin: { appearance: { icon: "Globe" } },
+          contributes: {
+            admin: {
+              menu: [{ label: "Reports", to: "/admin/plugins/reports" }],
+            },
+          },
+        })
+      )
+    ).toEqual([]);
+    expect(iconsTheAdminCannotDraw(plugin({}))).toEqual([]);
   });
 });
