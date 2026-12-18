@@ -137,6 +137,35 @@ describe.each(getConfiguredTestDialects())(
     );
 
     it(
+      "asks the model the run was checked against, though the role is saved again before the call",
+      async () => {
+        const runtime = t.runtime();
+        const real = runtime.role.bind(runtime);
+        let asked = 0;
+        // From the second look on, the role names another model, as a save
+        // between the run's budget check and its call would leave it.
+        const role = vi
+          .spyOn(runtime, "role")
+          .mockImplementation(async name => {
+            asked += 1;
+            const resolved = await real(name);
+            return asked === 1 ? resolved : { ...resolved, model: "unchecked" };
+          });
+        const sentBefore = t.models.requests.length;
+        try {
+          expect((await t.run("describe")).code).toBeNull();
+        } finally {
+          role.mockRestore();
+        }
+        expect(
+          t.models.requests.slice(sentBefore).map(each => each.body.model)
+        ).toEqual(["small"]);
+        expect((await t.rows()).map(row => row.model)).toEqual(["small"]);
+      },
+      SLOW
+    );
+
+    it(
       "gives core's usage event the cost the run's row was given",
       async () => {
         const events: AIUsageEvent[] = [];

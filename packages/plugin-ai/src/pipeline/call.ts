@@ -397,8 +397,12 @@ export async function callModel(
 ): Promise<ModelAnswer> {
   const clock: CallClock = { deadline: run.startedAt + limits.runMs };
   try {
-    const { result, answeredBy } = await runtime.call(run.role.role, target =>
-      tries(run, target, request, limits, clock, tracer, span)
+    // The role as the run resolved it, the one its budget was checked
+    // against: a role saved again since doesn't send the run elsewhere.
+    const { result, answeredBy } = await runtime.call(
+      run.role.role,
+      target => tries(run, target, request, limits, clock, tracer, span),
+      run.role
     );
     return {
       answer: result.answer,
