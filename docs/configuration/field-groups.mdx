@@ -15,9 +15,9 @@ Key characteristics:
 - **Own database table.** Each field group gets a table derived from its slug and prefixed with `comp_` (e.g. `comp_seo`). The name is always derived; it cannot be overridden.
 - **Nesting.** A field group's fields can include `component` fields referencing other field groups, to any depth. A field group cannot be placed inside itself, directly or through other field groups.
 - **Slug uniqueness.** Field group slugs must be unique across field groups, collections, **and** singles.
-- **Dual creation.** Define in code with `defineFieldGroup()` or visually in the Visual Schema Builder.
+- **Dual creation.** Define in code with `defineFieldGroup()` or visually in the Schema Builder.
 
-<Tabs items={["Code-first", "Visual Schema Builder"]}>
+<Tabs items={["Code-first", "Schema Builder"]}>
 <Tab value="Code-first">
 
 Use `defineFieldGroup()` from `nextly` to create field groups in TypeScript:
@@ -52,13 +52,13 @@ export default defineFieldGroup({
 ```
 
 </Tab>
-<Tab value="Visual Schema Builder">
+<Tab value="Schema Builder">
 
 Field groups can also be created visually in the admin UI:
 
 1. Navigate to **Field Groups** in the sidebar.
 2. Click **Create Field Group**.
-3. Name it and add fields using the drag-and-drop Schema Builder.
+3. Name it and add fields with **Add field**; drag them to reorder.
 4. Save — the field group is immediately available for use.
 
 Builder-created field groups work identically to code-defined ones; both produce the same database schema and API behavior.
@@ -193,7 +193,7 @@ export default defineFieldGroup({
 
 A `group` with no `name` only lays a field group's form out. The data fields inside it are stored on the instance's own row, as columns of the field group's table, exactly as the fields beside the group are. A field group placed inside such a group keeps its instances in its own table, as one placed beside it does.
 
-Field groups made with an earlier Nextly release stored nothing for a data field inside a group with no name, and their tables have no column for it. The next save of the field group in the Visual Schema Builder, or the next `nextly migrate:create`, writes a migration that adds each missing column as a nullable column, and changes no column that already exists. When the table was made before Builder saves wrote migrations, the save's review lists each added column for you to confirm. Until that migration is applied, the field group is read and written as before, and the values of those fields are not stored. Reconcile keeps those fields in the definition and lists each column still to be added.
+Field groups made with an earlier Nextly release stored nothing for a data field inside a group with no name, and their tables have no column for it. The next save of the field group in the Schema Builder, or the next `nextly migrate:create`, writes a migration that adds each missing column as a nullable column, and changes no column that already exists. When the table was made before Builder saves wrote migrations, the save's review lists each added column for you to confirm. Until that migration is applied, the field group is read and written as before, and the values of those fields are not stored. Reconcile keeps those fields in the definition and lists each column still to be added.
 
 ## Field group nesting
 

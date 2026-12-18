@@ -38,7 +38,6 @@ import {
   type AppMigrationInputsArgs,
 } from "../migrate-create/app-migration-inputs";
 import {
-  declaredPermissionsOf,
   permissionChanges,
   type OwnerPermissions,
   type PermissionChange,
@@ -460,6 +459,7 @@ export type UnwrittenChangesArgs = Pick<
   | "dialect"
   | "logger"
   | "firstFieldGroupNaming"
+  | "entityProvenance"
 > & {
   /**
    * What the database records, asked only where the newest snapshot predates
@@ -502,6 +502,11 @@ export async function unwrittenChangesOf(
     ...(args.firstFieldGroupNaming === undefined
       ? {}
       : { firstFieldGroupNaming: args.firstFieldGroupNaming }),
+    // Which plugin each recorded entity belongs to, where the caller reads the database: a
+    // departed plugin's entities are carried as recorded, never read as removed.
+    ...(args.entityProvenance === undefined
+      ? {}
+      : { entityProvenance: args.entityProvenance }),
   });
   const entities: DeclaredEntities = {
     collections: inputs.collections,
@@ -519,10 +524,8 @@ export async function unwrittenChangesOf(
     (latest.template !== true &&
       (latest.data.entities === undefined ||
         latest.data.permissions === undefined));
-  const permissions = declaredPermissionsOf(args.config, {
-    collections: inputs.collections,
-    singles: inputs.singles,
-  });
+  // With a departed plugin's own permissions kept as recorded (`appMigrationInputs`).
+  const { permissions } = inputs;
   // The table changes as `migrate:create` plans them from these inputs, so this refusal names
   // what that run would write, and nothing it would not.
   const pending = await pendingChanges({

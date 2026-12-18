@@ -1520,6 +1520,10 @@ who declared what rather than holding a value whose author it cannot name.
 ### Lifecycle
 
 `onReady` runs after every plugin has initialised and routes are registered.
+In development it runs after the start has applied any schema changes, so it
+can read a field added since the last start. Read and write through `ctx` in
+`onReady`, never the module-level `nextly` object: that object waits for the
+start, and the start waits for `onReady`, so awaiting it there never resolves.
 `onInstall` and `onUninstall` (`@experimental`) never run at boot: `nextly
 plugins install` calls `onInstall` after the plugin's migrations, and `nextly
 plugins uninstall` calls `onUninstall` before its DOWN migrations, with

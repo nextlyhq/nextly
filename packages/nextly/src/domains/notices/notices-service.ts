@@ -654,6 +654,43 @@ export class NoticesService {
   }
 
   /**
+   * Take away every For-you item of `kind` about `subjectId`, read or not, for
+   * an area whose item asks something of its reader that is over now (an
+   * approval request decided, withdrawn or expired): a record of something
+   * that happened stays, and an item that only asked for an answer goes.
+   * Nothing while the table does not exist yet.
+   *
+   * @returns how many items this call took away
+   * @experimental
+   */
+  // Reached through an area's own handle on the service (`domains/agent-access/approvals`).
+  // fallow-ignore-next-line unused-class-member
+  async remove<TData>(input: {
+    kind: NoticeKind<TData>;
+    subjectId: string;
+  }): Promise<number> {
+    // An alert is fixed, never taken away: it is a record of the problem.
+    const intent: string = input.kind.intent;
+    if (intent !== "activity") {
+      throw NextlyError.internal({
+        logContext: {
+          detail: `Notice kind "${input.kind.key}" is an alert, so it is fixed rather than taken away.`,
+          reason: "notice-remove-alert",
+          kind: input.kind.key,
+        },
+      });
+    }
+    if (!(await this.tablePresent())) return 0;
+    return this.deps.db.delete(NOTICES_TABLE, {
+      and: [
+        { column: "kind", op: "=", value: input.kind.key },
+        { column: "subjectType", op: "=", value: input.kind.subjectType },
+        { column: "subjectId", op: "=", value: input.subjectId },
+      ],
+    });
+  }
+
+  /**
    * Mark the items of an activity kind about these subjects read for everyone
    * who has them, of one occurrence: for an area whose item is over once its
    * subject is, such as a translation brought up to date, which nobody has to

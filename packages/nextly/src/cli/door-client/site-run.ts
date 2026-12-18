@@ -279,6 +279,21 @@ async function credentialFor(
   };
 }
 
+/**
+ * The access token of the person's own sign-in to `saved`, renewed when due: for a call made
+ * long after the run reached the site, such as following a held run's request for up to its
+ * hour, past the token's own life.
+ *
+ * @experimental
+ */
+export async function personTokenFor(
+  saved: SavedSite,
+  deps: SiteDoorDeps
+): Promise<string> {
+  const { store } = await deps.openStore();
+  return (await signedInTo(saved, store, deps)).accessToken;
+}
+
 /** The person's sign-in to `saved`, renewed when due, or the refusal saying why there is none. */
 async function signedInTo(
   saved: SavedSite,
@@ -323,8 +338,10 @@ function errorCodeOf(answer: SiteAnswer): string | null {
  * site's with its own code and message. A 404 here is the site's own (an
  * entry the operation could not find): only the discovery document's 404
  * says the door is shut (`readDiscovery`).
+ *
+ * @internal
  */
-function doorRefusal(saved: SavedSite, answer: SiteAnswer): CliError {
+export function doorRefusal(saved: SavedSite, answer: SiteAnswer): CliError {
   if (answer.status === 401) {
     return siteNotSignedIn(saved.name, saved.url, true);
   }
@@ -524,6 +541,13 @@ const RunAnswerSchema = z
         link: z.string().max(2048),
         expiresAt: z.string().max(64),
         state: z.literal("waiting"),
+        // What it asks in one line; a site before it sent one sends none. A long one is cut to
+        // show, never a reason to lose the request it names.
+        summary: z
+          .string()
+          .max(20_000)
+          .transform(text => text.slice(0, 500))
+          .optional(),
       })
       .optional(),
     job: SiteJobSchema.optional(),

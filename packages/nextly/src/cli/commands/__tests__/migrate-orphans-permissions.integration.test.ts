@@ -663,8 +663,10 @@ describe.each(getConfiguredTestDialects())(
       await migrate(older);
       const folder = new Set(readdirSync(join(dir, "migrations")));
 
-      // A newer build drops both permissions through a recorded migration.
-      const newer = config({});
+      // A newer build drops both permissions through a recorded migration: the app's own, and the
+      // one the plugin's next release no longer declares. The plugin stays listed, since a plugin
+      // taken out of the config keeps its permissions.
+      const newer = config({ plugins: [plugin("@test/mop-forms")] });
       await migrateCreate(newer);
       await migrate(newer);
       const migrated = await marks();

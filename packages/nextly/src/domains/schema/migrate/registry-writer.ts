@@ -620,14 +620,23 @@ function recordedOptions<TRecord>(
  * would say it: a code-first entity a plugin contributes is that plugin's
  * (`plugin`), any other code-first one the app's, a Builder one the
  * Builder's. Used only for a row the writer creates.
+ *
+ * A plugin no longer in the configuration supplies no `plugin`, so the
+ * plugin the migration recorded for the entity (`recorded.plugin`) names it
+ * instead: a history applied after the plugin left still creates the row as
+ * the plugin's, never as the app's own, which `db:sync --remove-orphaned`
+ * would take for an entity the app removed.
  */
 function originOf(
   recorded: RecordedEntitySettings,
   plugin: PluginSource | undefined
 ): { source: "code" | "ui" | PluginSource; locked: boolean } {
-  return recorded.source === "code"
-    ? { source: plugin ?? "code", locked: true }
-    : { source: "ui", locked: false };
+  if (recorded.source !== "code") return { source: "ui", locked: false };
+  const carried: PluginSource | undefined =
+    recorded.plugin === undefined || recorded.plugin.length === 0
+      ? undefined
+      : `plugin:${recorded.plugin}`;
+  return { source: plugin ?? carried ?? "code", locked: true };
 }
 
 /** A recorded Single, as the code-first sync's payload (`recordedCollection`). */
