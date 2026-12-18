@@ -94,7 +94,7 @@ describe("refusals", () => {
       })
     );
     expect(message).toMatch(/_locales/);
-    expect(message).toContain('Mark "country" localized: false');
+    expect(message).toContain('add localized: false to "country"');
   });
 
   it("refuses a JSON column, which MySQL cannot index", () => {

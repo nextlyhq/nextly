@@ -224,6 +224,62 @@ describe("where a click on Content lands", () => {
   });
 });
 
+describe("a screen that belongs to another menu", () => {
+  /** Every address but those of the named collections opens inside Content. */
+  const elsewhere =
+    (...slugs: string[]) =>
+    (href: string) =>
+      !slugs.some(slug => href === `/admin/collections/${slug}`);
+
+  it("passes over the panel's first item for the next one that stays in Content", () => {
+    expect(land(null, { staysInContent: elsewhere("pages") })).toEqual({
+      kind: "open",
+      href: "/admin/collections/posts",
+    });
+    // Both collections: the Single after them.
+    expect(land(null, { staysInContent: elsewhere("pages", "posts") })).toEqual(
+      { kind: "open", href: "/admin/singles/homepage" }
+    );
+  });
+
+  it("passes over a kept last list, however it came to be kept", () => {
+    expect(
+      land("collection:posts", { staysInContent: elsewhere("posts") })
+    ).toEqual({ kind: "open", href: "/admin/collections/pages" });
+  });
+
+  it("passes over a pinned row, a collection removed from code and a plugin's item", () => {
+    expect(
+      land(null, {
+        isPinned: item => item.slug === "posts",
+        staysInContent: elsewhere("posts"),
+      })
+    ).toEqual({ kind: "open", href: "/admin/collections/pages" });
+    expect(
+      land(null, {
+        groups: [],
+        lists: { collections: [collection("archive", true)], singles: [] },
+        pluginItemHrefs: ["/admin/settings", "/admin/plugins/shop/orders"],
+        staysInContent: href =>
+          href !== "/admin/collections/archive" && href !== "/admin/settings",
+      })
+    ).toEqual({ kind: "open", href: "/admin/plugins/shop/orders" });
+  });
+
+  it("asks the reader to choose where everything opens in another menu", () => {
+    const onlyPages = {
+      lists: { collections: [collection("pages")], singles: [] },
+      staysInContent: elsewhere("pages"),
+    };
+    expect(land(null, onlyPages)).toEqual({ kind: "choose" });
+    expect(land("collection:pages", onlyPages)).toEqual({ kind: "choose" });
+    // The control: with nothing listed at all, there is nothing to choose.
+    expect(
+      land(null, { ...onlyPages, lists: { collections: [], singles: [] } })
+    ).toEqual({ kind: "nothing-to-open" });
+  });
+});
+
 describe("Content's first item is the row the panel draws first", () => {
   // Pages, then the Homepage, then Posts: three runs, as the panel draws them,
   // each its own kind's list. The Homepage and Posts are pinned: a pin lifts a
