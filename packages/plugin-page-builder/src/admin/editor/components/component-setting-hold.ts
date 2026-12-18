@@ -549,6 +549,31 @@ async function writeHeld(
 const REFUSED_TOAST_MS = 15_000;
 
 /**
+ * One drain of the held settings at a time, shared by every leave and Save
+ * asked while it is out: a second would write a hold the first is writing,
+ * and its refusal, against the fingerprint the first moved, would take off
+ * the binding the first just wrote.
+ */
+function useOneDrain(
+  now: Parameters<typeof writeEachLive>[0],
+  drop: (hold: HeldComponentSetting) => void,
+  written: Set<string>
+): () => ReturnType<typeof writeEachLive> {
+  const draining = useRef<ReturnType<typeof writeEachLive> | undefined>(
+    undefined
+  );
+  return useCallback(() => {
+    const running = draining.current;
+    if (running !== undefined) return running;
+    const started = writeEachLive(now, drop, written).finally(() => {
+      if (draining.current === started) draining.current = undefined;
+    });
+    draining.current = started;
+    return started;
+  }, [now, drop, written]);
+}
+
+/**
  * Waits, right after an edit made here, until the editor has drawn it.
  *
  * Everything that stores the document reads the one last drawn, and React
@@ -574,9 +599,10 @@ function useEditDrawn(document: BlockDocument): () => Promise<void> {
 }
 
 /**
- * The two writes of the held settings asked outside the page's own Save: the
- * one before a store of a copy of the document, and the one before leaving
- * for the form. What each answers is said where the hold hands them out.
+ * What a store of the page does first with the settings held and those never
+ * made: before the page's own Save, before a store of a copy of the document,
+ * and before leaving for the form. What the last two answer is said where the
+ * hold hands them out.
  */
 function useHeldWrites(
   now: {
@@ -588,6 +614,11 @@ function useHeldWrites(
 ): {
   readonly writeHeldSettings: () => true | Promise<boolean>;
   readonly writeHeldBeforeLeaving: () => true | Promise<boolean>;
+  /**
+   * Each use of a setting never made taken off, and the page drawn without
+   * it, before the page's own Save commits what is drawn.
+   */
+  readonly withoutUnmadeUses: () => Promise<void>;
 } {
   const writeLive = useCallback((): true | Promise<boolean> => {
     const { editor: shown, held: holds } = now.current;
@@ -614,7 +645,10 @@ function useHeldWrites(
       ? editDrawn().then(writeLive)
       : writeLive();
   }, [now, written, writeLive, editDrawn]);
-  return { writeHeldSettings, writeHeldBeforeLeaving };
+  const withoutUnmadeUses = useCallback(async (): Promise<void> => {
+    if (takeOffUnmadeUses(now.current, written, "goes on")) await editDrawn();
+  }, [now, written, editDrawn]);
+  return { writeHeldSettings, writeHeldBeforeLeaving, withoutUnmadeUses };
 }
 
 /**
@@ -729,40 +763,16 @@ export function useComponentSettingHold(
     []
   );
 
-  // One drain of the held settings at a time, shared by every leave and
-  // Save asked while it is out: a second would write a hold the first is
-  // writing, and its refusal, against the fingerprint the first moved,
-  // would take off the binding the first just wrote.
-  const draining = useRef<ReturnType<typeof writeEachLive> | undefined>(
-    undefined
-  );
-  const drain = useCallback((): ReturnType<typeof writeEachLive> => {
-    const running = draining.current;
-    if (running !== undefined) return running;
-    const started = writeEachLive(now, drop, kept.current.written).finally(
-      () => {
-        if (draining.current === started) draining.current = undefined;
-      }
-    );
-    draining.current = started;
-    return started;
-  }, [drop]);
-
+  const drain = useOneDrain(now, drop, kept.current.written);
   const editDrawn = useEditDrawn(editor.document);
-  const { writeHeldSettings, writeHeldBeforeLeaving } = useHeldWrites(
-    now,
-    kept.current.written,
-    drain,
-    editDrawn
-  );
+  const { writeHeldSettings, writeHeldBeforeLeaving, withoutUnmadeUses } =
+    useHeldWrites(now, kept.current.written, drain, editDrawn);
 
   useBeforeDocumentAction(async (action, store) => {
     // A binding or a value of a setting its component doesn't have, which no
     // hold here will make, as a page recovered after a reload holds, goes
-    // first, and the page is drawn without it before the editor commits it.
-    if (takeOffUnmadeUses(now.current, kept.current.written, "goes on")) {
-      await editDrawn();
-    }
+    // first.
+    await withoutUnmadeUses();
     const { editor: shown, held: holds } = now.current;
     if (liveSettingHolds(shown.document, holds).length === 0) return;
     // A tracked write that failed refuses the Save anyway; the component is
