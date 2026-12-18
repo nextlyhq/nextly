@@ -269,10 +269,18 @@ before and never saw it, the next dev push or `migrate:create` will add it.
 ```ts
 defineCollection({
   slug: "places",
-  fields: [text({ name: "country" }), text({ name: "city" })],
+  fields: [
+    text({ name: "country", localized: false }),
+    text({ name: "city", localized: false }),
+  ],
   indexes: [{ fields: ["country", "city"], unique: true }],
 });
 ```
+
+Text fields are kept per language, in the collection's `_locales` table, so a text
+field an index names says `localized: false`, which keeps it on the collection's own
+table. See [`indexes`](/docs/configuration/collections#indexes). On a field that already holds
+values, see [When a field stops being translated](/docs/localization#when-a-field-stops-being-translated).
 
 <Callout type="warn">
 A unique index over columns that already contain duplicate rows will fail to
