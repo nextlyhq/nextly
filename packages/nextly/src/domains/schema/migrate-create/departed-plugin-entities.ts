@@ -41,6 +41,7 @@ import type {
   SettingsEntityKind,
 } from "./entity-settings";
 import type { MinimalConfigEntity } from "./generate";
+import { loadLatestSnapshot } from "./snapshot-io";
 
 /** The entities a migration is generated from, by kind, as `appMigrationInputs` holds them. */
 export interface EntitiesByKind {
@@ -48,6 +49,11 @@ export interface EntitiesByKind {
   singles: MinimalConfigEntity[];
   components: MinimalConfigEntity[];
 }
+
+/** The entities the configuration declares, by kind, as far as `departedPluginEntities` reads them: their slugs. */
+export type DeclaredSlugs = {
+  [K in keyof EntitiesByKind]: readonly Pick<MinimalConfigEntity, "slug">[];
+};
 
 /** Which plugin each entity the database records belongs to, keyed `kind:slug`. */
 export type EntityProvenance = ReadonlyMap<string, string>;
@@ -130,7 +136,7 @@ export function withPluginProvenance<T extends EntitiesByKind>(
 export async function departedPluginEntities(args: {
   recorded: EntitySettingsRecord | undefined;
   permissions: PermissionRecord | undefined;
-  declared: EntitiesByKind;
+  declared: DeclaredSlugs;
   configured: ReadonlySet<string>;
   fromDatabase?: () => Promise<EntityProvenance | undefined>;
 }): Promise<DepartedPluginEntities> {
@@ -163,6 +169,38 @@ export async function departedPluginEntities(args: {
     out[kind.list].push(carried(entry, kind.table, plugin));
   }
   return out;
+}
+
+/**
+ * The collections the app's migration history carries for plugins `configured` no longer lists, by
+ * slug, each with its plugin: those `departedPluginEntities` carries from the newest snapshot in
+ * `metaDir`, the question `migrate:create` and `migrate:check` ask. Every later migration describes
+ * them whatever the plugin's lifecycle state, so their tables are part of the history. `undefined`
+ * where the folder holds no snapshot, as on a site that keeps no migration files.
+ */
+export async function collectionsCarriedForPlugins(args: {
+  metaDir: string;
+  declared: DeclaredSlugs;
+  configured: ReadonlySet<string>;
+  fromDatabase?: () => Promise<EntityProvenance | undefined>;
+}): Promise<Map<string, string> | undefined> {
+  const latest = await loadLatestSnapshot(args.metaDir);
+  if (latest === null) return undefined;
+  const departed = await departedPluginEntities({
+    recorded: latest.data.entities,
+    permissions: undefined,
+    declared: args.declared,
+    configured: args.configured,
+    ...(args.fromDatabase === undefined
+      ? {}
+      : { fromDatabase: args.fromDatabase }),
+  });
+  const carried = new Map<string, string>();
+  for (const collection of departed.collections) {
+    const plugin = collection.settings?.plugin;
+    if (plugin !== undefined) carried.set(collection.slug, plugin);
+  }
+  return carried;
 }
 
 /**

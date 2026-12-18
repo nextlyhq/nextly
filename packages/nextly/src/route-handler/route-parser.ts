@@ -12,6 +12,7 @@
 import { parseActivityLogRoutes } from "./routes/activity-log";
 import { parseAIRoutes } from "./routes/ai";
 import { parseApiKeyRoutes, parseCliSignInRoutes } from "./routes/api-access";
+import { parseApprovalPageRoutes } from "./routes/approvals";
 import { parseCollectionRoutes } from "./routes/collections";
 import { parseComponentRoutes } from "./routes/components";
 import { parseDashboardRoutes } from "./routes/dashboard";
@@ -494,6 +495,12 @@ export function parseRestRoute(
   // The command line's sign-in, and a person's list of their sign-ins.
   if (resource === "cli-sign-in" || resource === "cli-sign-ins") {
     const result = parseCliSignInRoutes(params, httpMethod, routeParams);
+    if (result) return result;
+  }
+
+  // The approval page's read and decision, for the person a request is for.
+  if (resource === "approvals") {
+    const result = parseApprovalPageRoutes(params, httpMethod, routeParams);
     if (result) return result;
   }
 

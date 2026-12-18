@@ -1,7 +1,8 @@
 /**
  * `@nextlyhq/admin/testing`: a widget's card drawn as the dashboard draws it,
- * and the board of every widget's preview cases the browser tests check for
- * accessibility. For tests; never imported by the admin itself.
+ * the board of every widget's preview cases the browser tests check for
+ * accessibility, and whether the admin draws an icon a plugin names. For
+ * tests; never imported by the admin itself.
  *
  * The card is resolved from the widget's published definition by the admin's
  * own `resolveDashboardWidgets` and drawn by its own `WidgetRenderer` inside
@@ -16,6 +17,7 @@ import type { ComponentType, JSX } from "react";
 
 import { resolveDashboardWidgets } from "./components/features/widgets/resolve-widgets";
 import { WidgetRenderer } from "./components/features/widgets/WidgetRenderer";
+import { iconByName } from "./components/icons/icon-by-name";
 import { registerComponent } from "./lib/plugins/component-registry";
 // The admin's one name for a widget as the registry publishes it.
 import type { RegisteredWidgetMeta } from "./types/branding";
@@ -84,3 +86,15 @@ export function widgetCardElement(
  * @experimental For tests; its markup is what the browser tests read.
  */
 export { WidgetPreviewBoard } from "./components/features/widgets/preview/WidgetPreviewBoard";
+
+/**
+ * Whether this admin draws the icon `name`, by the same lookup the rail, the
+ * plugin menus and the plugin tiles use. A name it does not carry is drawn as
+ * a generic fallback, without a word, so a plugin's test asks here rather
+ * than finding out from a screenshot.
+ *
+ * @experimental Until the plugin SDK's test helpers settle.
+ */
+export function adminDrawsIcon(name: string): boolean {
+  return iconByName(name) !== undefined;
+}

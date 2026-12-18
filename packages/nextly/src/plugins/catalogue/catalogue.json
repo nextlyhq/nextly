@@ -60,7 +60,7 @@
           "main": "overview",
           "settings": "settings",
           "setup": "overview",
-          "icon": "Search",
+          "icon": "Globe",
           "tint": "blue"
         }
       }
@@ -163,7 +163,7 @@
         "core": ">=0.0.2-alpha.65",
         "databases": ["postgresql", "mysql", "sqlite"],
         "plugin": { "export": "mcpPlugin", "call": true },
-        "admin": { "tint": "teal" }
+        "admin": { "icon": "Bot", "tint": "teal" }
       }
     },
     {
@@ -192,7 +192,8 @@
           "usage_monthly",
           "suggestions",
           "cache",
-          "keys"
+          "keys",
+          "spend"
         ],
         "env": [
           {

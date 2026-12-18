@@ -27,6 +27,7 @@ import {
   type FieldGroupNaming,
   type FieldGroupStorageNames,
 } from "../../field-groups/services/field-group-storage-names";
+import { configuredPluginNames } from "../extension/active-schema";
 import { refuseForkedHistory } from "../migrate/history-line";
 import {
   judgeBuilderDefinitions,
@@ -253,7 +254,7 @@ export async function appMigrationInputs(
     recorded: latest?.data.entities,
     permissions: latest?.data.permissions,
     declared: definitions.merged,
-    configured: new Set((config.plugins ?? []).map(plugin => plugin.name)),
+    configured: configuredPluginNames(config.plugins ?? []),
     ...(input.entityProvenance === undefined
       ? {}
       : { fromDatabase: input.entityProvenance }),

@@ -3,8 +3,8 @@
 import type React from "react";
 import { useCallback, useState, useMemo } from "react";
 
-import * as Icons from "@admin/components/icons";
 import { Database } from "@admin/components/icons";
+import { iconByName } from "@admin/components/icons/icon-by-name";
 import { RailSearchButton } from "@admin/components/shared/command-palette/PaletteSearchButton";
 import { SIDEBAR_NAVIGATION } from "@admin/constants/navigation";
 import {
@@ -27,6 +27,7 @@ import {
 import { useCurrentUserPermissions } from "@admin/hooks/useCurrentUserPermissions";
 import { useRouter } from "@admin/hooks/useRouter";
 import { useSidebarNavigation } from "@admin/hooks/useSidebarNavigation";
+import { contentAddressFrom } from "@admin/lib/content-address";
 import {
   isMultilingual,
   type LocalizationConfig,
@@ -248,7 +249,6 @@ export function DualSidebar({
   // its entry shows: the rail then knows where an entry would go before the
   // answer that decides it arrives, so it can hold the entries after it back.
   const filteredMenuItems = useMemo(() => {
-    const iconMap = Icons as unknown as Record<string, React.ElementType>;
     return placeStandalonePlugins(baseMenuItems, standalonePlugins, {
       slugOf: pluginSlug,
       iconFor: plugin => {
@@ -260,7 +260,7 @@ export function DualSidebar({
           fallback: "Database",
           allowAsset: false,
         });
-        return iconMap[resolved.name] || Database;
+        return iconByName(resolved.name) ?? Database;
       },
     });
   }, [baseMenuItems, standalonePlugins]);
@@ -481,9 +481,6 @@ export function DualSidebar({
   // content kind once the lists settle.
   const shownMain = sectionShown(selectedMain, contentAvailable);
 
-  // One search for both content kinds: it carries over when the Content panel
-  // switches between Collections and Singles.
-  const [contentSearch, setContentSearch] = useState("");
   const [pluginSearch, setPluginSearch] = useState("");
 
   /**
@@ -536,6 +533,10 @@ export function DualSidebar({
           canAccessApiKeys: apiKeysReachable,
           canAccessWebhooks: webhooksReachable,
         });
+
+  // The panel's title, on a Single's page, names that Single as the one being
+  // left: Content may otherwise open that same Single, its reader's last list.
+  const contentTitleHref = contentAddressFrom(pathname);
 
   const resolveItemHref = (item: MainMenuItem): string =>
     resolveItemHrefHelper(
@@ -631,6 +632,8 @@ export function DualSidebar({
       <SubSidebarPanel
         isMobile={Boolean(isMobile)}
         selectedMain={shownMain}
+        contentAnswered={content.hasAnswer}
+        contentTitleHref={contentTitleHref}
         visibleMenuItemIds={panelSectionIds(
           visibleMenuItems.map(item => item.id),
           contentAvailable
@@ -640,8 +643,6 @@ export function DualSidebar({
         content={{
           selectedMain: shownMain,
           standaloneLabel,
-          contentSearch,
-          onContentSearchChange: setContentSearch,
           hasCollectionsSection,
           hasSinglesSection,
           pluginSearch,
