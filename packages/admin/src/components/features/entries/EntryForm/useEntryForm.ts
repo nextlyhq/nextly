@@ -53,6 +53,14 @@ import { readsHeldDraft } from "@admin/lib/held-draft";
 import type { Entry, EntryValue } from "@admin/types/collection";
 import type { RemovedFromCodeMark } from "@admin/types/removed-from-code";
 
+import {
+  entryIdentity,
+  ownChangeEnds,
+  resetDecision,
+  type EntryIdentity,
+  type OwnWrites,
+  type ResetDecision,
+} from "./entry-reset";
 import { recordPublishRules } from "./publish-holds";
 import { submitDocument } from "./submit-document";
 import {
@@ -448,8 +456,12 @@ export interface UseEntryFormReturn {
    * unsaved edits over it, as after the form's own save. A read of the same
    * or an older version (one that started before the change) leaves it
    * expected; the expectation ends with that newer copy, or with the entry.
+   *
+   * `made` is the version the change made, where its maker knows it (a
+   * restore does): then only the copy at that version is the author's,
+   * whatever any copy's `updatedAt` says.
    */
-  expectOwnChange: () => void;
+  expectOwnChange: (made?: string) => void;
 }
 
 // ============================================================================
@@ -506,89 +518,6 @@ function getSingularLabel(collection: EntryFormCollection): string {
  * });
  * ```
  */
-/** What makes an entry a different one for the form: see `useEntryForm`. */
-interface EntryIdentity {
-  id: unknown;
-  version: string | null;
-  /** The language and read it was loaded for, and a working draft's overlay. */
-  place: string;
-  /** The entry and language, which a refused save's conflict is about. */
-  scope: string;
-}
-
-function entryIdentity(
-  entry: EntryData,
-  locale: string | undefined,
-  readDraft: boolean | undefined
-): EntryIdentity {
-  return {
-    id: entry.id,
-    version: typeof entry.updatedAt === "string" ? entry.updatedAt : null,
-    place: JSON.stringify([
-      locale ?? null,
-      readDraft ?? null,
-      entry._isWorkingDraft === true,
-    ]),
-    scope: JSON.stringify([entry.id, locale ?? null]),
-  };
-}
-
-/**
- * How far an arriving entry resets the form. A different entry, language, read
- * or working-draft overlay starts it again; so does a new version, unless it is
- * this author's own save coming back (while the save is in flight, or matching
- * the version it stored). The same identity again — a save's own optimistic
- * copy or rollback, or newer content a working-draft save left the version of
- * unchanged — and this author's own echo both keep what is unsaved.
- */
-function resetDecision(
-  last: EntryIdentity | undefined,
-  next: EntryIdentity,
-  ownSave: OwnWrites
-): "keep-unsaved" | "own-change" | "full" {
-  if (last === undefined) return "full";
-  if (last.id !== next.id || last.place !== next.place) return "full";
-  if (last.version === next.version) return "keep-unsaved";
-  const ownEcho =
-    ownSave.inFlight ||
-    (next.version !== null && next.version === ownSave.storedVersion);
-  if (ownEcho) return "keep-unsaved";
-  // A version newer than the one on screen when the author's own plugin
-  // surface changed the entry: unsaved edits stay over it, as over their own
-  // save, and the copy starts from it. A read that started before the change
-  // brings no newer version and is judged as it always was.
-  return newerThan(next.version, ownSave.ownChange) ? "own-change" : "full";
-}
-
-/**
- * Whether `version` is newer than the one an expected own change was made
- * over. Versions are the entry's `updatedAt`, so newer is later in time; a
- * change made over a copy with no version is passed by any version.
- */
-function newerThan(
-  version: string | null,
-  ownChange: OwnWrites["ownChange"]
-): boolean {
-  if (ownChange === undefined || version === null) return false;
-  if (ownChange.over === null) return true;
-  return Date.parse(version) > Date.parse(ownChange.over);
-}
-
-/**
- * What the form knows of its own writes, which decides how a newer copy of
- * the entry is taken in: a save in flight, the version the last save stored,
- * and whether the author's own plugin surface has just changed the entry.
- */
-interface OwnWrites {
-  inFlight: boolean;
-  storedVersion?: string;
-  /**
-   * A change the author's own plugin surface made, being read back: the
-   * entry it was made on and the version on screen when it was made.
-   */
-  ownChange?: { id: EntryIdentity["id"]; over: string | null };
-}
-
 /**
  * A reset that keeps what is unsaved: the fields the author changed keep their
  * values and every other field takes the arriving one, and the form keeps the
@@ -704,10 +633,7 @@ function useConflictHold(
   /** The author keeps editing after all: no read is awaited to replace the form. */
   stopAwaiting: () => void;
   /** The form was reset from `read`, as far as `decision` says. */
-  resetBy: (
-    read: EntryData,
-    decision: ReturnType<typeof resetDecision>
-  ) => void;
+  resetBy: (read: EntryData, decision: ResetDecision) => void;
 } {
   const { pinned, refusedFrom, release, adoptRead } = version;
   // Set when the author chose to load the current version before the read
@@ -751,7 +677,7 @@ function useConflictHold(
   // A read replaces the copy: its version is what the copy starts from. An
   // echo of this author's own save keeps the version that save answered.
   const resetBy = useCallback(
-    (read: EntryData, decision: ReturnType<typeof resetDecision>) => {
+    (read: EntryData, decision: ResetDecision) => {
       // A plugin's own change is a read too: its version is what the copy
       // starts from, though the unsaved edits stay over it.
       if (decision !== "keep-unsaved") adoptRead(read);
@@ -1090,12 +1016,7 @@ export function useEntryForm({
     if (holdsRead(entry, next)) return;
     const decision = resetDecision(resetKey.current, next, ownSave.current);
     // Taken in once: a later newer version is someone else's again.
-    // Taken in once: a later newer version is someone else's again. And
-    // another entry ends it, since it was about the one it was made on.
-    if (
-      decision === "own-change" ||
-      ownSave.current.ownChange?.id !== next.id
-    ) {
+    if (ownChangeEnds(ownSave.current.ownChange, next, decision)) {
       ownSave.current.ownChange = undefined;
     }
     resetKey.current = next;
@@ -1463,11 +1384,11 @@ export function useEntryForm({
 
   // The author's own plugin surface changed the entry: the copy read back is
   // theirs, so it keeps their unsaved edits over it. Until released.
-  const expectOwnChange = useCallback((): void => {
+  const expectOwnChange = useCallback((made?: string): void => {
     const shown = resetKey.current;
     if (shown === undefined) return;
     // Made over the version on screen now; only a newer one is its copy.
-    ownSave.current.ownChange = { id: shown.id, over: shown.version };
+    ownSave.current.ownChange = { id: shown.id, over: shown.version, made };
   }, []);
 
   // Cancel handler
