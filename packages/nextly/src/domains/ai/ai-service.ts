@@ -312,6 +312,12 @@ export interface AIRunArgs {
    * Attribution only, never authority: core decides nothing on it.
    */
   jobId?: string | null;
+  /**
+   * @experimental Ask for a new result rather than a reused one. Optional,
+   * false when left out. Core passes it to the provider as it is and decides
+   * nothing on it; whether a provider reuses results at all is its own.
+   */
+  fresh?: boolean;
 }
 
 /** What an embedding is asked to do. */
@@ -844,6 +850,8 @@ function providerRequest(
     // Derived by core at admission, never the caller's claim as given.
     startedBy: admitted.attribution.startedBy,
     jobId: admitted.attribution.jobId,
+    // Passed on as asked, and only when asked: core acts on it nowhere.
+    ...(args.fresh === true ? { fresh: true } : {}),
     ...(shapes === undefined
       ? {}
       : { declaration: shapes.providerDeclaration }),
