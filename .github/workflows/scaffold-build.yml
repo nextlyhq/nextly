@@ -753,17 +753,18 @@ jobs:
           cd /tmp/first-deploy/scaffolded-app
           NEXTLY_TELEMETRY_DISABLED=1 env -u NODE_ENV npm run build
 
-      # Each check names what it found. A Website project registers plugins and a Blank one none,
-      # so a start that lost its features, or gained some, fails rather than checking less.
+      # Each check names what it found. The plugins each start must register are named here,
+      # apart from the scaffold under test: Website's default features (Page Builder, SEO and
+      # Forms), and none for Blank. A start that lost one feature, or gained one, fails.
       - name: Check what the first deploy built
         shell: bash
         run: |
           cd /tmp/first-deploy/scaffolded-app
           case "${{ matrix.start }}" in
-            website) plugins=--with-plugins ;;
-            *) plugins=--without-plugins ;;
+            website) plugins=@nextlyhq/plugin-page-builder,@nextlyhq/plugin-seo,@nextlyhq/plugin-form-builder ;;
+            *) plugins=none ;;
           esac
-          NEXTLY_TELEMETRY_DISABLED=1 node "$GITHUB_WORKSPACE/scripts/scaffold-first-deploy-check.mjs" "$plugins"
+          NEXTLY_TELEMETRY_DISABLED=1 node "$GITHUB_WORKSPACE/scripts/scaffold-first-deploy-check.mjs" --plugins "$plugins"
 
   # The same first deploy on Windows, where npm runs a package's scripts through cmd.exe, so
   # the build script's `&&` chain and each step's `--mode production` are read by cmd rather

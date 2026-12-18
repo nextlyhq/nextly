@@ -15,22 +15,24 @@
  * - "the live schema equals the declared schema": `migrate:status --schema --check` compares
  *   every table the project, its plugins and Nextly declare with the production database,
  *   element by element, and exits 0 only when nothing differs; each difference it names in its
- *   `--json` document is listed (`schemaProblems`).
- * - "every registered plugin is ready": each plugin the configuration registers has no module
- *   pending, failed or unfinished, and a production boot, which refuses a plugin that
- *   `nextly plugins install` has not recorded, completes.
+ *   `--json` document is listed (`statusProblems`).
+ * - "every registered plugin is ready": the configuration registers exactly the expected
+ *   plugins; `migrate:status --plugin <name> --check` exits 0 for each, so none of its modules
+ *   is pending, failed, unfinished or edited since it was applied; and a production boot,
+ *   which refuses a plugin that `nextly plugins install` has not recorded, completes.
  * - "each collection and Single takes a write and reads it back": through the Direct API, on
- *   that production boot. A collection marked `internal` is written only by its plugin's own
+ *   that production boot, comparing every field written with the value read back. A collection marked `internal` is written only by its plugin's own
  *   code, inside the work it records, so it is left to the schema comparison above.
  * - "the search index was built last": only where the project ships
  *   `scripts/build-search-index.mjs`, which no start does today.
  *
  * Usage, from the scaffolded project's folder:
- *   node scripts/scaffold-first-deploy-check.mjs --with-plugins | --without-plugins
+ *   node scripts/scaffold-first-deploy-check.mjs --plugins <name,name,...> | --plugins none
  *
- * `--with-plugins` is for a start whose configuration registers plugins (Website), and
- * `--without-plugins` for one that registers none (Blank), so a start that silently lost its
- * features, or gained some, fails rather than passing with less to check.
+ * `--plugins` names exactly the plugins the start's configuration must register (Website's
+ * default features), or `none` (Blank). The expectation is the caller's, kept apart from the
+ * scaffold it judges, so a start that silently lost one feature, or gained one, fails rather
+ * than passing with less to check.
  */
 
 import { spawnSync } from "node:child_process";
@@ -393,13 +395,14 @@ function commandProblems(projectDir, args) {
 }
 
 /**
- * What `migrate:status --check --schema` found, read from its `--json` document rather than its
- * log: each table that differs from the declared schema, as `+`, `-` or `?` and what differs,
- * and each migration out of step. The log can bury those lines (on SQLite the core upgrade's
- * plan warns about every table it leaves alone), and the document names them alone. Where the
- * command exits 0 nothing is wrong; where it prints no document, its exit and last lines say why.
+ * What a `migrate:status --check --json` run found, read from its document rather than its log:
+ * with `--schema`, each table that differs from the declared schema, as `+`, `-` or `?` and what
+ * differs; and each migration, or plugin module, out of step. The log can bury those lines (on
+ * SQLite the core upgrade's plan warns about every table it leaves alone), and the document names
+ * them alone. Where the command exits 0 nothing is wrong; where it prints no document, its exit
+ * and last lines say why.
  */
-export function schemaProblems(run) {
+export function statusProblems(run) {
   if (run.status === 0) return [];
   let document;
   try {
@@ -421,34 +424,32 @@ export function schemaProblems(run) {
     : [`exited ${run.status}`, "and named nothing that differs", ...tail(run)];
 }
 
-/** Whether the start registers plugins as expected, and each one's modules are all applied. */
-function pluginProblems(projectDir, plugins, withPlugins) {
-  const problems = [];
-  if (withPlugins && plugins.length === 0)
-    problems.push(
-      "this start should register plugins, and the configuration registers none"
-    );
-  if (!withPlugins && plugins.length > 0)
-    problems.push(
-      `this start should register no plugin, and the configuration registers ${plugins.join(", ")}`
-    );
+/**
+ * Where the plugins the configuration registers are not exactly the ones expected: each
+ * expected one missing, and each registered one not expected, by name.
+ */
+export function pluginSetProblems(expected, registered) {
+  const missing = expected.filter(name => !registered.includes(name));
+  const extra = registered.filter(name => !expected.includes(name));
+  return [
+    ...missing.map(name => `${name} is expected and not registered`),
+    ...extra.map(name => `${name} is registered and not expected`),
+  ];
+}
+
+/**
+ * Whether the start registers exactly the expected plugins, and each registered one's modules
+ * stand as `migrate:status --plugin <name> --check` judges them: none pending, failed,
+ * unfinished, or edited since it was applied.
+ */
+function pluginProblems(projectDir, plugins, expected) {
+  const problems = pluginSetProblems(expected, plugins);
   for (const name of plugins) {
     const run = nextly(projectDir, [
-      "migrate:status",
-      ...["--plugin", name, "--json", "--mode", "production"],
+      ...["migrate:status", "--plugin", name, "--check", "--json"],
+      ...["--mode", "production"],
     ]);
-    let summary;
-    try {
-      summary = JSON.parse(run.stdout).summary;
-    } catch {
-      problems.push(
-        `${name}: migrate:status --plugin gave no report (exit ${run.status})`
-      );
-      continue;
-    }
-    for (const key of ["pending", "failed", "unfinished"])
-      if (summary[key] !== 0)
-        problems.push(`${name}: ${summary[key]} ${key} modules`);
+    problems.push(...statusProblems(run).map(problem => `${name}: ${problem}`));
   }
   return problems;
 }
@@ -484,6 +485,23 @@ async function collectionRoundTrip(runtime, collection, data, made) {
 }
 
 /**
+ * What differs between a Single's default document as its first read wrote it and as a second
+ * read finds it: that it was stored at all, that it is the same document, and each of the
+ * Single's own fields the first read returned, compared as a collection's read-back is.
+ */
+export function singleDifferences(single, written, read) {
+  if (read === null)
+    return [`${single.slug}: its default document was not stored`];
+  if (read.id !== written.id)
+    return [`${single.slug}: wrote ${written.id}, read ${read.id}`];
+  const names = new Set((single.fields ?? []).map(field => field.name));
+  const fields = Object.fromEntries(
+    Object.entries(written).filter(([name]) => names.has(name))
+  );
+  return readBackDifferences(fields, read).map(d => `${single.slug}: ${d}`);
+}
+
+/**
  * A Single's first read writes its default document; the second reads that one back without
  * writing. Updating a Single's fields is refused by plugins whose Singles are changed only from
  * their own screens, so the default document is the write every Single takes.
@@ -498,15 +516,11 @@ async function singleRoundTrip(runtime, single) {
     overrideAccess: true,
     createIfMissing: false,
   });
-  if (read === null)
-    return [`${single.slug}: its default document was not stored`];
-  if (read.id !== written.id)
-    return [`${single.slug}: wrote ${written.id}, read ${read.id}`];
-  return [];
+  return singleDifferences(single, written, read);
 }
 
 /** Each collection and Single written through the Direct API and read back. */
-async function directApiProblems(runtime, loaded, withPlugins) {
+async function directApiProblems(runtime, loaded, expected) {
   const collections = loaded.config.collections ?? [];
   const writable = collections.filter(c => c.internal !== true);
   const singles = loaded.config.singles ?? [];
@@ -514,7 +528,7 @@ async function directApiProblems(runtime, loaded, withPlugins) {
     (loaded.config.plugins ?? []).map(p => p.name),
     collections
   );
-  if (withPlugins && writable.length === 0)
+  if (expected.length > 0 && writable.length === 0)
     problems.push("this start declares no collection to write");
   const made = {};
   for (const collection of writeOrder(writable)) {
@@ -547,7 +561,7 @@ async function directApiProblems(runtime, loaded, withPlugins) {
 }
 
 /** Each check by its name, in order; a failure is the list of what it found. */
-async function runChecks(projectDir, { withPlugins }) {
+async function runChecks(projectDir, { expected }) {
   const results = [
     record(
       "production mode targets the production database",
@@ -560,7 +574,7 @@ async function runChecks(projectDir, { withPlugins }) {
     ),
     record(
       "the live schema equals the declared schema",
-      schemaProblems(
+      statusProblems(
         nextly(projectDir, [
           ...["migrate:status", "--schema", "--check", "--json"],
           ...["--mode", "production"],
@@ -577,7 +591,7 @@ async function runChecks(projectDir, { withPlugins }) {
     `configuration: ${plugins.length} plugins, ${loaded.config.collections?.length ?? 0} collections, ${loaded.config.singles?.length ?? 0} Singles`
   );
 
-  const ready = pluginProblems(projectDir, plugins, withPlugins);
+  const ready = pluginProblems(projectDir, plugins, expected);
   const previous = process.cwd();
   process.chdir(projectDir);
   let runtime;
@@ -591,7 +605,7 @@ async function runChecks(projectDir, { withPlugins }) {
     record(
       "each collection and Single takes a write and reads it back",
       runtime
-        ? await directApiProblems(runtime, loaded, withPlugins)
+        ? await directApiProblems(runtime, loaded, expected)
         : ["no production boot to write through"]
     )
   );
@@ -618,16 +632,24 @@ function messageOf(error) {
   return `${error?.code ? `${error.code}: ` : ""}${error?.message ?? String(error)}${data}`;
 }
 
+/** The expected plugins from `--plugins <name,name,...>`, `[]` for `none`, or null for neither. */
+export function expectedPlugins(argv) {
+  const at = argv.indexOf("--plugins");
+  const value = at === -1 ? undefined : argv[at + 1];
+  if (value === undefined || value === "") return null;
+  if (value === "none") return [];
+  return value.split(",").filter(Boolean);
+}
+
 async function main(argv) {
-  const withPlugins = argv.includes("--with-plugins");
-  const withoutPlugins = argv.includes("--without-plugins");
-  if (withPlugins === withoutPlugins) {
+  const expected = expectedPlugins(argv);
+  if (expected === null) {
     console.error(
-      "usage: scaffold-first-deploy-check.mjs --with-plugins | --without-plugins"
+      "usage: scaffold-first-deploy-check.mjs --plugins <name,name,...> | --plugins none"
     );
     return 2;
   }
-  const results = await runChecks(process.cwd(), { withPlugins });
+  const results = await runChecks(process.cwd(), { expected });
   const failed = results.filter(r => r.problems.length > 0);
   console.log(
     failed.length === 0

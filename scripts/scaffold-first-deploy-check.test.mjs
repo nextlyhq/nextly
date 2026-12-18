@@ -12,9 +12,12 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   entryFor,
   missingRuleCollections,
+  expectedPlugins,
+  pluginSetProblems,
   readBackDifferences,
-  schemaProblems,
   searchIndexProblems,
+  singleDifferences,
+  statusProblems,
   valueForField,
   writeOrder,
 } from "./scaffold-first-deploy-check.mjs";
@@ -247,11 +250,11 @@ describe("the search index", () => {
   });
 });
 
-describe("the schema comparison's verdict", () => {
+describe("a migrate:status --check verdict", () => {
   const document = body => JSON.stringify(body);
 
   it("is clean only where the command exits 0", () => {
-    expect(schemaProblems({ status: 0, stdout: "", stderr: "" })).toEqual([]);
+    expect(statusProblems({ status: 0, stdout: "", stderr: "" })).toEqual([]);
   });
 
   it("names each difference and each migration out of step from the document, not the log", () => {
@@ -281,7 +284,7 @@ describe("the schema comparison's verdict", () => {
       stderr: "[WARN] a line the planner logs about a table it leaves alone",
     };
 
-    expect(schemaProblems(run)).toEqual([
+    expect(statusProblems(run)).toEqual([
       "exited 2",
       "- dc_pages.title absent from DB",
       "- index 'idx_dc_pages_layout' on 'dc_pages' absent from DB",
@@ -291,18 +294,113 @@ describe("the schema comparison's verdict", () => {
 
   it("names the error of a run that could not tell, and the log of one with no document", () => {
     expect(
-      schemaProblems({
+      statusProblems({
         status: 1,
         stdout: document({ error: "A migration is in progress." }),
         stderr: "",
       })
     ).toEqual(["exited 1", "A migration is in progress."]);
     expect(
-      schemaProblems({
+      statusProblems({
         status: 1,
         stdout: "not json",
         stderr: "the database could not be read",
       })
     ).toEqual(["exited 1", "not json", "the database could not be read"]);
+  });
+});
+
+describe("an edited plugin module", () => {
+  it("is named from the plugin's own --check document", () => {
+    const run = {
+      status: 2,
+      stdout: JSON.stringify({
+        outOfStep: [
+          {
+            filename: "plugin:@nextlyhq/plugin-seo/20261201_000000_init",
+            reason: "edited since it was applied (checksum differs)",
+          },
+        ],
+      }),
+      stderr: "",
+    };
+
+    expect(statusProblems(run)).toEqual([
+      "exited 2",
+      "plugin:@nextlyhq/plugin-seo/20261201_000000_init: edited since it was applied (checksum differs)",
+    ]);
+  });
+});
+
+describe("the plugins a start registers", () => {
+  const website = [
+    "@nextlyhq/plugin-page-builder",
+    "@nextlyhq/plugin-seo",
+    "@nextlyhq/plugin-form-builder",
+  ];
+
+  it("pass only as exactly the expected set, in any order", () => {
+    expect(pluginSetProblems(website, [...website].reverse())).toEqual([]);
+    expect(pluginSetProblems([], [])).toEqual([]);
+  });
+
+  it("name one expected feature the start lost, and one it gained", () => {
+    expect(
+      pluginSetProblems(website, [
+        "@nextlyhq/plugin-page-builder",
+        "@nextlyhq/plugin-form-builder",
+      ])
+    ).toEqual(["@nextlyhq/plugin-seo is expected and not registered"]);
+    expect(pluginSetProblems([], ["@nextlyhq/plugin-seo"])).toEqual([
+      "@nextlyhq/plugin-seo is registered and not expected",
+    ]);
+  });
+
+  it("are read from --plugins, a list or none", () => {
+    expect(expectedPlugins(["--plugins", website.join(",")])).toEqual(website);
+    expect(expectedPlugins(["--plugins", "none"])).toEqual([]);
+    expect(expectedPlugins([])).toBeNull();
+    expect(expectedPlugins(["--plugins"])).toBeNull();
+  });
+});
+
+describe("a Single's round trip", () => {
+  const single = {
+    slug: "site",
+    fields: [
+      { name: "title", type: "text" },
+      { name: "links", type: "repeater" },
+    ],
+  };
+
+  it("is clean when the same document reads back with every field as written", () => {
+    const written = {
+      id: "s1",
+      title: "Hello",
+      links: [{ label: "a" }],
+      updatedAt: "x",
+    };
+    expect(
+      singleDifferences(single, written, { ...written, updatedAt: "y" })
+    ).toEqual([]);
+  });
+
+  it("names a field that reads back different in the same document", () => {
+    expect(
+      singleDifferences(
+        single,
+        { id: "s1", title: "expected" },
+        { id: "s1", title: "corrupted" }
+      )
+    ).toEqual(['site: title: wrote "expected", read "corrupted"']);
+  });
+
+  it("names a document not stored, or another document", () => {
+    expect(singleDifferences(single, { id: "s1" }, null)).toEqual([
+      "site: its default document was not stored",
+    ]);
+    expect(singleDifferences(single, { id: "s1" }, { id: "s2" })).toEqual([
+      "site: wrote s1, read s2",
+    ]);
   });
 });
