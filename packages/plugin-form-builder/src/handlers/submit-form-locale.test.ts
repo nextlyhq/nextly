@@ -27,7 +27,7 @@ function context(listEntries: ReturnType<typeof vi.fn>) {
 
 describe("a submission in a language", () => {
   it("reads the form in the visitor's language", async () => {
-    const listEntries = vi.fn(async () => ({ data: [] }));
+    const listEntries = vi.fn(async (..._args: unknown[]) => ({ data: [] }));
     await submitForm(
       {
         formSlug: "quote",
@@ -45,7 +45,7 @@ describe("a submission in a language", () => {
   });
 
   it("reads the form in the default language when none is named", async () => {
-    const listEntries = vi.fn(async () => ({ data: [] }));
+    const listEntries = vi.fn(async (..._args: unknown[]) => ({ data: [] }));
     await submitForm(
       { formSlug: "quote", data: {}, access: { as: "public" } },
       context(listEntries)
