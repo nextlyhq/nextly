@@ -15,7 +15,7 @@
 import { walkNodes, type BlockNode } from "@nextlyhq/blocks-engine";
 import { menuLinksOf, type MenuLink } from "@nextlyhq/blocks-react";
 
-import { refKey } from "../inspector/content/menu-link-edits";
+import { drawsNoWords, refKey } from "../inspector/content/menu-link-edits";
 
 import type {
   PageCheck,
@@ -107,10 +107,8 @@ function linkFinding(
     };
   }
   // A picked page's title stands in for an empty label; where it has none,
-  // or the link is typed, nothing does.
-  const title = picked?.title.trim() ?? "";
-  const pickedUnread = link.entryId !== undefined && picked === undefined;
-  if (link.label === "" && title === "" && !pickedUnread) {
+  // or the link is typed, nothing does. One answer with the Links row's.
+  if (drawsNoWords(link, picked)) {
     return {
       ...at,
       part: `link:${link.id}:unlabelled`,
