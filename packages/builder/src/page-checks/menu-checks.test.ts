@@ -123,6 +123,33 @@ describe("a menu's links", () => {
     ]);
   });
 
+  it("lists a link with nowhere to go, a sub-link too, but not a top link that opens its sub-links", () => {
+    expect(
+      found(
+        [
+          menu("m", [
+            { id: "nowhere", label: "Contact" },
+            { id: "unsafe", label: "Run", href: "javascript:alert(1)" },
+            {
+              id: "opener",
+              label: "Services",
+              children: [{ id: "child", label: "Repairs" }],
+            },
+            { id: "typed", label: "Shop", href: "/shop" },
+          ]),
+        ],
+        { linkedPages: SITE }
+      )
+    ).toEqual(
+      ["nowhere", "unsafe", "child"].map(item => ({
+        nodeId: "m",
+        what: "Menu link has no address",
+        todo: "Pick a page or paste a link for it in Links.",
+        fix: { tab: "content", id: "links", item },
+      }))
+    );
+  });
+
   it("lists a picked page with no title of its own and a link with no label, whatever the list calls the page", () => {
     // The site's pages read with no title of their own as an empty one.
     const untitled = facts({ nameless: { title: "", published: true } });

@@ -363,6 +363,33 @@ describe("the rows", () => {
     ).toBeTruthy();
   });
 
+  it("says a link with nowhere to go is left out of the menu, and Add a link opens its row", async () => {
+    render(
+      <Host
+        initial={[
+          { id: "nowhere", label: "Contact" },
+          {
+            id: "opener",
+            label: "Services",
+            children: [{ id: "shop", label: "Shop", href: "/shop" }],
+          },
+        ]}
+      />
+    );
+    const nowhere = row("Contact");
+    expect(
+      within(nowhere).getByText(/No link · left out of the menu on the site/)
+    ).toBeTruthy();
+    // A top link with sub-links opens them by its label: it is drawn.
+    expect(
+      row("Services").querySelector(":scope > .nx-menu-links__standing")
+    ).toBeNull();
+    fireEvent.click(
+      within(nowhere).getByRole("button", { name: "Add a link" })
+    );
+    expect(await within(nowhere).findByLabelText("Label")).toBeTruthy();
+  });
+
   it("says nothing of a picked page's label until the page is read", async () => {
     const findSitePages = vi.fn(
       () => new Promise<{ pages: SitePage[] }>(() => undefined)

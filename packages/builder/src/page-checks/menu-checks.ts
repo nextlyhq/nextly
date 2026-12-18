@@ -15,7 +15,11 @@
 import { walkNodes, type BlockNode } from "@nextlyhq/blocks-engine";
 import { menuLinksOf, type MenuLink } from "@nextlyhq/blocks-react";
 
-import { drawsNoWords, refKey } from "../inspector/content/menu-link-edits";
+import {
+  drawsNoWords,
+  goesNowhere,
+  refKey,
+} from "../inspector/content/menu-link-edits";
 
 import type {
   PageCheck,
@@ -80,7 +84,8 @@ function whereOf(menu: PlacedMenu): string {
 function linkFinding(
   menu: PlacedMenu,
   link: MenuLink,
-  page: ResolvedPage
+  page: ResolvedPage,
+  top: boolean
 ): PageCheckResult | undefined {
   const at = pointAt(menu, { tab: "content", id: "links", item: link.id });
   const where = whereOf(menu);
@@ -106,6 +111,17 @@ function linkFinding(
       todo: "Publish the page, or pick another one in Links.",
     };
   }
+  // Nowhere to go is said first: a label written for it would not bring it
+  // back. One answer with the Links row's.
+  if (goesNowhere(link, top)) {
+    return {
+      ...at,
+      part: `link:${link.id}:unlinked`,
+      what: `Menu link has no address${where}`,
+      why: "There is nowhere for it to go, so it is left out of the menu on the site.",
+      todo: "Pick a page or paste a link for it in Links.",
+    };
+  }
   // A picked page's title stands in for an empty label; where it has none,
   // or the link is typed, nothing does. One answer with the Links row's.
   if (drawsNoWords(link, picked)) {
@@ -127,9 +143,12 @@ export const MENU_LINKS_CHECK: PageCheck = {
   run: page =>
     menusOf(page).flatMap(menu =>
       menuLinksOf(menu.node.props.links)
-        .flatMap(link => [link, ...link.children])
-        .flatMap(link => {
-          const found = linkFinding(menu, link, page);
+        .flatMap(link => [
+          { link, top: true },
+          ...link.children.map(child => ({ link: child, top: false })),
+        ])
+        .flatMap(({ link, top }) => {
+          const found = linkFinding(menu, link, page, top);
           return found === undefined ? [] : [found];
         })
     ),

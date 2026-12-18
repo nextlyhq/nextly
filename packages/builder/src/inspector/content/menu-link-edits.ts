@@ -17,6 +17,7 @@
  *
  * @module menu-link-edits
  */
+import { isLinkableUrl } from "@nextlyhq/blocks-engine";
 import { menuLinksOf, type MenuLink } from "@nextlyhq/blocks-react";
 
 import { moved } from "./form-fields-control";
@@ -379,6 +380,22 @@ export function refKey(collection: string, id: string): string {
  * may have a title, so nothing is said of it. The one answer the Links row
  * and the page check both give, so the two never disagree.
  */
+/**
+ * Whether a link has nowhere to go, so the page leaves it out of the menu
+ * whatever its label: no picked page and no address the Menu block follows
+ * (none, or one it refuses, such as `javascript:`). A top link with sub-links
+ * is drawn as their dropdown's opener without one, so it is never said to.
+ * `top` is whether the link is a top link. The one answer the Links row and
+ * the page check both give.
+ */
+export function goesNowhere(link: MenuLink, top: boolean): boolean {
+  // A top link with sub-links opens them by its label, address or not.
+  if (top && link.children.length > 0) return false;
+  // A picked page goes to its address; one that is gone is said apart.
+  if (link.entryId !== undefined) return false;
+  return !isLinkableUrl(link.href);
+}
+
 export function drawsNoWords(
   link: MenuLink,
   picked: { readonly title: string } | null | undefined
