@@ -4,12 +4,19 @@
  *
  * @module domains/schema/journal/__tests__/migration-journal
  */
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, vi } from "vitest";
 
 import { createTestDb, type TestDb } from "../../../../__tests__/fixtures/db";
 import { runWithRequestCaller } from "../../../../auth/caller-scope";
 import { SchemaEventsRepository } from "../../events/schema-events-repository";
 import { DrizzleMigrationJournal } from "../migration-journal";
+import { afterSchemaChangeApplied } from "../schema-change-notice";
+
+// The super admins' item is the recorder's own, tested beside it: here only
+// whether the journal asks for it, and when.
+vi.mock("../schema-change-notice", () => ({
+  afterSchemaChangeApplied: vi.fn(() => Promise.resolve()),
+}));
 
 describe("DrizzleMigrationJournal → nextly_schema_events", () => {
   let testDb: TestDb;
@@ -24,6 +31,7 @@ describe("DrizzleMigrationJournal → nextly_schema_events", () => {
       logger: {},
     });
     repo = new SchemaEventsRepository(testDb.db, "sqlite");
+    vi.mocked(afterSchemaChangeApplied).mockClear();
   });
 
   it("recordStart writes an in_progress dev_push event for source=code", async () => {
@@ -132,6 +140,46 @@ describe("DrizzleMigrationJournal → nextly_schema_events", () => {
     );
     const row = await repo.findById(id);
     expect(row?.appliedBy).toBeNull();
+  });
+
+  it("asks for the super admins' item once a change is applied, after the row says so", async () => {
+    const id = await journal.recordStart({
+      source: "code",
+      statementsPlanned: 1,
+    });
+    vi.mocked(afterSchemaChangeApplied).mockImplementationOnce(async () => {
+      // The recorder reads the journal, so the row must be applied by then.
+      expect((await repo.findById(id))?.status).toBe("applied");
+    });
+    await journal.recordEnd(id, { success: true, statementsExecuted: 1 });
+    expect(afterSchemaChangeApplied).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks for no item when the apply failed", async () => {
+    const id = await journal.recordStart({
+      source: "code",
+      statementsPlanned: 1,
+    });
+    await journal.recordEnd(id, {
+      success: false,
+      statementsExecuted: 0,
+      error: new Error("boom"),
+    });
+    expect(afterSchemaChangeApplied).not.toHaveBeenCalled();
+  });
+
+  it("leaves the change applied when asking for the item fails", async () => {
+    vi.mocked(afterSchemaChangeApplied).mockRejectedValueOnce(
+      new Error("notices are down")
+    );
+    const id = await journal.recordStart({
+      source: "code",
+      statementsPlanned: 1,
+    });
+    await expect(
+      journal.recordEnd(id, { success: true, statementsExecuted: 1 })
+    ).resolves.toBeUndefined();
+    expect((await repo.findById(id))?.status).toBe("applied");
   });
 
   it("recordEnd on a failed-sentinel id is a no-op (does not throw)", async () => {

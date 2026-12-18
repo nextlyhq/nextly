@@ -1,0 +1,574 @@
+/**
+ * Super admins hear once an hour when a schema change is applied to a live
+ * site's database, on every configured dialect.
+ *
+ * Whether a database is a live site's is its own environment stamp, the one
+ * a site's first start or a deploy's first `nextly migrate` writes, read the
+ * way a command reads it: production's, and nothing else, counts. So the
+ * deploy step's `nextly migrate`, run where `NODE_ENV` says nothing, still
+ * reaches the super admins.
+ *
+ * Changes reach the journal through its real writers: the push pipeline's
+ * journal, as a database sync and a schema save write it on a running site,
+ * and `nextly migrate` itself, run for real against a database of the test's
+ * own. The clock is set so the changes fall in the hours each case names.
+ *
+ * - On a production database: one item each for the two super admins, none
+ *   for an editor; "by a deploy" where no person applied the change.
+ * - Within an hour, a later change updates that hour's item in place and
+ *   makes it unread again for the person who had read it; the next hour is
+ *   an item of its own.
+ * - The person who applied a change is not told of it: their item for the
+ *   hour counts only the changes others made.
+ * - On a development (local) database, nothing is recorded, whatever wrote
+ *   the change.
+ * - `nextly migrate` with `NODE_ENV` unset: the super admins hear of a
+ *   migration on a production database, and of none on a local one.
+ *
+ * What separates a correct recorder from a plausible broken one: an item per
+ * change rather than per hour (the hourly case finds two, not four), a read
+ * item left read after a later change, the applier told of their own change,
+ * an editor reached, the process's `NODE_ENV` taken for the database's
+ * environment (the migrate cases run with it unset), and a recorder that
+ * never ran (every case asserts the items that must be there, not only the
+ * ones that must not).
+ */
+process.env.NEXTLY_SECRET =
+  process.env.NEXTLY_SECRET ??
+  "test-secret-must-be-at-least-32-characters-long!!";
+
+import { randomUUID } from "node:crypto";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { createScratchDatabase } from "../../../../__tests__/helpers/fresh-database";
+import { runWithRequestCaller } from "../../../../auth/caller-scope";
+import { makeSuperAdmin } from "../../../../cli/__tests__/helpers/local-people";
+import { runMigrate } from "../../../../cli/commands/migrate";
+import { runMigrateCreate } from "../../../../cli/commands/migrate-create";
+import type { CommandContext } from "../../../../cli/program";
+import type { mergeSetupResultIntoConfig as MergeSetupResultIntoConfig } from "../../../../cli/utils/config-loader";
+import { createLogger } from "../../../../cli/utils/logger";
+import { defineCollection, defineConfig, text } from "../../../../config";
+import { createAdapter } from "../../../../database/factory";
+import { getDialectTables } from "../../../../database/index";
+import { container } from "../../../../di/container";
+import { shutdownServices } from "../../../../di/register";
+import { shutdownNextly } from "../../../../init";
+import {
+  createTestNextly,
+  getConfiguredTestDialects,
+  type TestDialect,
+  type TestNextly,
+} from "../../../../plugins/test-nextly";
+import { ServiceContainer } from "../../../../services";
+import { isSuperAdmin } from "../../../../services/lib/permissions";
+import { _resetEnvCache } from "../../../../shared/lib/env";
+import { consoleLogger } from "../../../../shared/types";
+import type { SiteEnvironment } from "../../../environments/environments";
+import type { SiteStamp } from "../../../environments/stamp/shape";
+import { writeFirstStamp } from "../../../environments/stamp/store";
+import { readThisDatabaseEnvironment } from "../../../environments/this-database";
+import { MetaService } from "../../../meta/services/meta-service";
+import type {
+  NoticesService,
+  NoticeView,
+} from "../../../notices/notices-service";
+import { setNonInteractive } from "../../migrate/can-prompt";
+import { DrizzleMigrationJournal } from "../migration-journal";
+
+type LoadedConfig = Parameters<typeof MergeSetupResultIntoConfig>[0];
+
+/** The config `nextly migrate` loads, and the folder it runs in. */
+const state = vi.hoisted(() => ({ config: undefined as unknown, dir: "" }));
+
+vi.mock("../../../../cli/utils/config-loader", async importOriginal => {
+  const original =
+    await importOriginal<
+      typeof import("../../../../cli/utils/config-loader")
+    >();
+  return {
+    ...original,
+    loadConfig: async () => {
+      const config = state.config as LoadedConfig;
+      const merged = original.mergeSetupResultIntoConfig(
+        config,
+        config,
+        config.plugins ?? []
+      );
+      return {
+        config: merged,
+        appConfig: config,
+        pluginConsent: undefined,
+        projectRoot: state.dir,
+        dependencies: [],
+      };
+    },
+  };
+});
+
+const POSTS = defineCollection({
+  slug: "scn-posts",
+  labels: { singular: "Post", plural: "Posts" },
+  fields: [text({ name: "title" })],
+});
+const PAGES = defineCollection({
+  slug: "scn-pages",
+  labels: { singular: "Page", plural: "Pages" },
+  fields: [text({ name: "title" })],
+});
+const AUTHORS = defineCollection({
+  slug: "scn-authors",
+  labels: { singular: "Author", plural: "Authors" },
+  fields: [text({ name: "title" })],
+});
+/** Posts with a field added: the change a deploy's migration applies. */
+const POSTS_WITH_TAGS = defineCollection({
+  slug: "scn-posts",
+  labels: { singular: "Post", plural: "Posts" },
+  fields: [text({ name: "title" }), text({ name: "tags" })],
+});
+
+/** The key the site's stamp is kept under in `nextly_meta`. */
+const SITE_STAMP_KEY = "site.stamp";
+
+/** A stamp of `environment`, as a first start writes one. */
+function stampOf(environment: SiteEnvironment): SiteStamp {
+  return {
+    environment,
+    environmentSource: "config",
+    siteId: null,
+    stampedAt: "2026-12-01T00:00:00.000Z",
+    stampedBy: "start",
+    hostProject: null,
+    storageFingerprint: null,
+    databaseFingerprint: null,
+    adoptedFrom: null,
+  };
+}
+
+/** Make `environment` the database's stamp, and check it reads back so. */
+async function stampAs(
+  adapter: DrizzleAdapter,
+  environment: SiteEnvironment
+): Promise<void> {
+  const meta = new MetaService(adapter, consoleLogger);
+  await meta.delete(SITE_STAMP_KEY);
+  await writeFirstStamp(meta, stampOf(environment));
+  // Positive control: the database is the environment the case says.
+  expect(
+    (await readThisDatabaseEnvironment(adapter, consoleLogger)).environment
+  ).toBe(environment);
+}
+
+/** 18 December 2026 at `hour`:`minute`, UTC. */
+function at(hour: number, minute = 0): Date {
+  return new Date(Date.UTC(2026, 11, 18, hour, minute, 0, 0));
+}
+
+/** A snapshot as a dialect hands it back: parsed, or as stored text. */
+function parsed(value: unknown): Record<string, unknown> {
+  return (typeof value === "string" ? JSON.parse(value) : value) as Record<
+    string,
+    unknown
+  >;
+}
+
+describe.each(getConfiguredTestDialects())(
+  "super admins hear of schema changes on a live site (%s)",
+  (dialect: TestDialect) => {
+    let current: TestNextly | undefined;
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(at(5, 0));
+    });
+
+    afterEach(async () => {
+      await current?.destroy();
+      current = undefined;
+      vi.useRealTimers();
+    }, 60_000);
+
+    /** A running site: two super admins, Sara and Omar, and an editor, Eve. */
+    async function site(environment: SiteEnvironment) {
+      current = await createTestNextly({
+        dialect,
+        collections: [POSTS, PAGES, AUTHORS],
+      });
+      const nextly = current.nextly as unknown as {
+        users: {
+          create: (a: { data: Record<string, unknown> }) => Promise<{
+            item: { id: string };
+          }>;
+        };
+      };
+      const person = async (name: string): Promise<string> =>
+        (
+          await nextly.users.create({
+            data: {
+              email: `${name.toLowerCase()}@example.com`,
+              password: "Password123!",
+              name,
+              isActive: true,
+            },
+          })
+        ).item.id;
+      // The site's first account is its super admin.
+      const sara = await person("Sara");
+      const omar = await person("Omar");
+      const eve = await person("Eve");
+      await makeSuperAdmin(current, omar);
+      // Positive control: the people are who the cases say.
+      expect(await isSuperAdmin(sara)).toBe(true);
+      expect(await isSuperAdmin(omar)).toBe(true);
+      expect(await isSuperAdmin(eve)).toBe(false);
+      await stampAs(current.adapter as unknown as DrizzleAdapter, environment);
+      return { sara, omar, eve };
+    }
+
+    /** The push pipeline's journal, as the running site writes it. */
+    function journal(): DrizzleMigrationJournal {
+      const adapter = current!.adapter as unknown as {
+        getDrizzle(): unknown;
+      };
+      return new DrizzleMigrationJournal({
+        db: adapter.getDrizzle(),
+        dialect,
+        logger: consoleLogger,
+      });
+    }
+
+    /**
+     * One change applied at `when` to the collection `slug`: a schema save by
+     * `by`, or with no one named, a push from code (a database sync, a config
+     * reload).
+     */
+    async function change(
+      when: Date,
+      slug: string,
+      by?: string
+    ): Promise<void> {
+      vi.setSystemTime(when);
+      const writer = journal();
+      const start = () =>
+        writer.recordStart({
+          source: by === undefined ? "code" : "ui",
+          statementsPlanned: 1,
+          scope: { kind: "collection", slug },
+        });
+      const id =
+        by === undefined
+          ? await start()
+          : await runWithRequestCaller(
+              { userId: by, actor: { type: "user", id: by } },
+              start
+            );
+      await writer.recordEnd(id, { success: true, statementsExecuted: 1 });
+    }
+
+    function notices(): NoticesService {
+      return container.get<NoticesService>("noticesService");
+    }
+
+    /** `userId`'s schema-change items, newest first. */
+    async function items(userId: string): Promise<NoticeView[]> {
+      const page = await notices().find({ userId });
+      return page.rows.filter(row => row.kind === "schema.changed");
+    }
+
+    it("gives each super admin one item for a sync, and the editor none", async () => {
+      const { sara, omar, eve } = await site("production");
+      await change(at(5, 10), "scn-posts");
+      for (const admin of [sara, omar]) {
+        const mine = await items(admin);
+        expect(mine.map(item => [item.title, item.body])).toEqual([
+          ["Schema changed by a deploy", "Posts"],
+        ]);
+      }
+      expect(await items(eve)).toEqual([]);
+    });
+
+    it("updates the hour's item in place, unread again, and starts a new one the next hour", async () => {
+      const { sara, omar } = await site("production");
+      await change(at(5, 5), "scn-posts", sara);
+      await change(at(5, 10), "scn-pages");
+      const [first] = await items(omar);
+      expect(first?.title).toBe(
+        "Schema changed by Sara and 1 other · 2 changes"
+      );
+      await notices().markRead({ userId: omar, ids: [first!.id] });
+      expect((await items(omar))[0]?.readAt).not.toBeNull();
+
+      await change(at(5, 20), "scn-authors", sara);
+      const sameHour = await items(omar);
+      expect(sameHour).toHaveLength(1);
+      expect(sameHour[0]?.id).toBe(first!.id);
+      expect(sameHour[0]?.title).toBe(
+        "Schema changed by Sara and 1 other · 3 changes"
+      );
+      expect(sameHour[0]?.body).toBe("Posts, and 2 more");
+      // A later change of the hour reports it anew.
+      expect(sameHour[0]?.readAt).toBeNull();
+
+      await change(at(6, 5), "scn-posts");
+      const twoHours = await items(omar);
+      expect(twoHours.map(item => [item.title, item.body])).toEqual([
+        ["Schema changed by a deploy", "Posts"],
+        ["Schema changed by Sara and 1 other · 3 changes", "Posts, and 2 more"],
+      ]);
+    });
+
+    it("never tells the person who applied a change of it", async () => {
+      const { sara, omar } = await site("production");
+      await change(at(5, 5), "scn-posts", sara);
+      expect(await items(sara)).toEqual([]);
+      expect((await items(omar)).map(item => [item.title, item.body])).toEqual([
+        ["Schema changed by Sara", "Posts"],
+      ]);
+
+      // Her item for the hour counts only what others changed.
+      await change(at(5, 10), "scn-pages");
+      expect((await items(sara)).map(item => [item.title, item.body])).toEqual([
+        ["Schema changed by a deploy", "Pages"],
+      ]);
+    });
+
+    it("records nothing on a development database, whatever wrote the change", async () => {
+      const { sara, omar, eve } = await site("local");
+      // A push from code, a schema save and a config reload's push.
+      await change(at(5, 5), "scn-posts");
+      await change(at(5, 10), "scn-pages", sara);
+      await change(at(5, 15), "scn-authors");
+      for (const person of [sara, omar, eve]) {
+        expect(await items(person)).toEqual([]);
+      }
+    });
+  }
+);
+
+describe.each(getConfiguredTestDialects())(
+  "nextly migrate on a live site's database, NODE_ENV unset (%s)",
+  (dialect: TestDialect) => {
+    let url: string;
+    let drop: () => Promise<void>;
+
+    beforeEach(async () => {
+      state.dir = mkdtempSync(join(tmpdir(), "nextly-schema-notice-"));
+      mkdirSync(join(state.dir, "migrations"));
+      if (dialect === "sqlite") {
+        url = `file:${join(state.dir, "site.db")}`;
+        drop = async () => {};
+      } else {
+        const scratch = await createScratchDatabase(
+          dialect,
+          "nextly_schema_notice"
+        );
+        url = scratch.url;
+        drop = scratch.drop;
+      }
+      vi.stubEnv("DB_DIALECT", dialect);
+      vi.stubEnv("DATABASE_URL", url);
+      vi.stubEnv("NEXT_PUBLIC_APP_URL", "http://localhost:3000");
+      // A deploy step's shell, which says nothing of production.
+      vi.stubEnv("NODE_ENV", undefined);
+      _resetEnvCache();
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(at(2, 0));
+    }, 60_000);
+
+    afterEach(async () => {
+      await shutdownNextly();
+      await shutdownServices();
+      vi.useRealTimers();
+      vi.unstubAllEnvs();
+      _resetEnvCache();
+      await drop();
+      rmSync(state.dir, { recursive: true, force: true });
+    }, 60_000);
+
+    function command(): { context: CommandContext; said: string[] } {
+      const said: string[] = [];
+      const base = createLogger({ quiet: true });
+      const capture = (message: string) => {
+        said.push(message);
+      };
+      return {
+        context: {
+          logger: {
+            ...base,
+            info: capture,
+            warn: capture,
+            success: capture,
+            error: capture,
+          },
+          options: {},
+          cwd: state.dir,
+        } as CommandContext,
+        said,
+      };
+    }
+
+    async function exiting(
+      fn: () => Promise<void>
+    ): Promise<number | undefined> {
+      const exit = vi.spyOn(process, "exit").mockImplementation(code => {
+        throw new Error(`exit ${String(code)}`);
+      });
+      try {
+        await fn();
+        return undefined;
+      } catch (error) {
+        const match = /^exit (\d+)$/.exec((error as Error).message);
+        if (match) return Number(match[1]);
+        throw error;
+      } finally {
+        exit.mockRestore();
+      }
+    }
+
+    /** `nextly migrate:create` then `nextly migrate`, both of which must succeed. */
+    async function deploy(name: string, config: unknown): Promise<void> {
+      state.config = config;
+      const created = command();
+      setNonInteractive(true);
+      const createCode = await exiting(() =>
+        runMigrateCreate(name, { cwd: state.dir }, created.context)
+      ).finally(() => setNonInteractive(false));
+      expect(createCode, created.said.join("\n")).toBeUndefined();
+      const migrated = command();
+      const code = await exiting(() =>
+        runMigrate({ cwd: state.dir }, migrated.context)
+      );
+      expect(code, migrated.said.join("\n")).toBeUndefined();
+    }
+
+    async function open(): Promise<DrizzleAdapter> {
+      return (await createAdapter({ type: dialect, url } as Parameters<
+        typeof createAdapter
+      >[0])) as unknown as DrizzleAdapter;
+    }
+
+    /**
+     * The site set up by a first deploy, stamped `environment`, with two
+     * super admins and an editor: their ids.
+     */
+    async function liveSite(environment: SiteEnvironment) {
+      await deploy("init", defineConfig({ collections: [POSTS] }));
+      const adapter = await open();
+      try {
+        await stampAs(adapter, environment);
+        const tables = getDialectTables(dialect);
+        const writes = adapter.getDrizzle() as unknown as {
+          insert(table: unknown): { values(row: unknown): Promise<unknown> };
+        };
+        const role = (
+          await new ServiceContainer(adapter).roles.ensureSuperAdminRole()
+        ).id;
+        const ids: Record<string, string> = {};
+        for (const name of ["sara", "omar", "eve"]) {
+          ids[name] = randomUUID();
+          await writes.insert(tables.users).values({
+            id: ids[name],
+            email: `${name}@example.com`,
+            name,
+            isActive: true,
+            createdAt: at(2, 0),
+            updatedAt: at(2, 0),
+          });
+        }
+        for (const admin of [ids.sara!, ids.omar!]) {
+          await writes.insert(tables.userRoles).values({
+            id: randomUUID(),
+            userId: admin,
+            roleId: role,
+            createdAt: at(2, 0),
+          });
+        }
+        return ids;
+      } finally {
+        await adapter.disconnect().catch(() => undefined);
+      }
+    }
+
+    /** The schema-change items stored, by person. */
+    async function stored(): Promise<
+      { userId: string; data: Record<string, unknown> }[]
+    > {
+      const adapter = await open();
+      try {
+        const rows = await adapter.select<{
+          userId: string;
+          kind: string;
+          data: unknown;
+        }>("nextly_notices", { columns: ["userId", "kind", "data"] });
+        return rows
+          .filter(row => row.kind === "schema.changed")
+          .map(row => ({ userId: row.userId, data: parsed(row.data) }));
+      } finally {
+        await adapter.disconnect().catch(() => undefined);
+      }
+    }
+
+    /** The file name of the migration applied last, as the ledger keeps it. */
+    async function lastApplied(): Promise<string> {
+      const adapter = await open();
+      try {
+        const rows = await adapter.select<{
+          filename: string | null;
+          eventType: string;
+          status: string;
+          startedAt: unknown;
+        }>("nextly_schema_events", {
+          columns: ["filename", "eventType", "status", "startedAt"],
+        });
+        const applied = rows
+          .filter(
+            row => row.eventType === "file_apply" && row.status === "applied"
+          )
+          .sort(
+            (a, b) =>
+              new Date(String(b.startedAt)).getTime() -
+              new Date(String(a.startedAt)).getTime()
+          );
+        return String(applied[0]?.filename);
+      } finally {
+        await adapter.disconnect().catch(() => undefined);
+      }
+    }
+
+    it("tells the super admins of a deploy's migration on production's database", async () => {
+      const { sara, omar, eve } = await liveSite("production");
+      vi.setSystemTime(at(5, 0));
+      await deploy(
+        "add_tags",
+        defineConfig({ collections: [POSTS_WITH_TAGS] })
+      );
+      const file = await lastApplied();
+      const items = await stored();
+      for (const admin of [sara!, omar!]) {
+        expect(items.filter(item => item.userId === admin)).toEqual([
+          {
+            userId: admin,
+            data: { people: [], byDeploy: true, changed: [file], changes: 1 },
+          },
+        ]);
+      }
+      expect(items.filter(item => item.userId === eve)).toEqual([]);
+    });
+
+    it("tells no one of a migration on a local database", async () => {
+      await liveSite("local");
+      vi.setSystemTime(at(5, 0));
+      await deploy(
+        "add_tags",
+        defineConfig({ collections: [POSTS_WITH_TAGS] })
+      );
+      expect(await stored()).toEqual([]);
+    });
+  }
+);

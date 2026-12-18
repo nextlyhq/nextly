@@ -1,0 +1,163 @@
+/**
+ * The schema-change item's kind and its recorder, without a database.
+ *
+ * - The kind is a For-you item, for super admins only: a person who stops
+ *   being one stops seeing it. Its email is off by default and a person may
+ *   turn it on (not a kind that is never emailed).
+ * - Its text names who applied the hour's changes, or a deploy, how many,
+ *   and what they touched.
+ * - The recorder never throws into the apply it reports: when the notices
+ *   service fails, it still resolves, and says so once in a warning. It did
+ *   try to record, so the test fails for a recorder that never reached the
+ *   write as well as for one that let the failure through.
+ */
+import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import type { NoticesService } from "../../../notices/notices-service";
+import {
+  recordSchemaChangeNotices,
+  SCHEMA_CHANGED_NOTICE,
+  type SchemaChangedData,
+} from "../schema-change-notice";
+
+const SUPER_ADMINS = new Set(["admin-a", "admin-b"]);
+
+vi.mock("../../../../services/lib/permissions", async original => ({
+  ...(await original<typeof import("../../../../services/lib/permissions")>()),
+  isSuperAdmin: (userId: string) => Promise.resolve(SUPER_ADMINS.has(userId)),
+}));
+vi.mock("../../../auth/api-key-expiry-alerts", async original => ({
+  ...(await original<typeof import("../../../auth/api-key-expiry-alerts")>()),
+  superAdmins: () => Promise.resolve([...SUPER_ADMINS]),
+}));
+vi.mock("../../../environments/this-database", () => ({
+  readThisDatabaseEnvironment: () =>
+    Promise.resolve({
+      environment: "production",
+      held: false,
+      stampUnreadable: false,
+    }),
+}));
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+function text(data: SchemaChangedData) {
+  return SCHEMA_CHANGED_NOTICE.render(data, { subjectGone: false });
+}
+
+describe("the schema-change kind", () => {
+  it("is a For-you item that no one is emailed by default, and may be", () => {
+    expect(SCHEMA_CHANGED_NOTICE.key).toBe("schema.changed");
+    expect(SCHEMA_CHANGED_NOTICE.intent).toBe("activity");
+    // Off, and a choice: `"never"` would lock the switch off for everyone.
+    expect(SCHEMA_CHANGED_NOTICE.channels?.email).toBe(false);
+    expect(SCHEMA_CHANGED_NOTICE.channels?.inApp).not.toBe(false);
+  });
+
+  it("is seen by super admins only, so one who stops being one stops seeing it", async () => {
+    const visible = SCHEMA_CHANGED_NOTICE.visible;
+    expect(visible).toBeDefined();
+    expect(await visible?.("admin-a")).toBe(true);
+    expect(await visible?.("editor")).toBe(false);
+  });
+});
+
+describe("what the item says", () => {
+  it("names the one person and what they changed", () => {
+    expect(
+      text({
+        people: ["Sara"],
+        byDeploy: false,
+        changed: ["Posts"],
+        changes: 1,
+      })
+    ).toEqual({ title: "Schema changed by Sara", body: "Posts" });
+  });
+
+  it("names a deploy where no person applied the change", () => {
+    expect(
+      text({
+        people: [],
+        byDeploy: true,
+        changed: ["20261218_add_tags"],
+        changes: 1,
+      })
+    ).toEqual({
+      title: "Schema changed by a deploy",
+      body: "20261218_add_tags",
+    });
+  });
+
+  it("counts the others and the changes, and the rest of what changed", () => {
+    expect(
+      text({
+        people: ["Sara", "Omar"],
+        byDeploy: false,
+        changed: ["Posts", "Pages", "Authors"],
+        changes: 4,
+      })
+    ).toEqual({
+      title: "Schema changed by Sara and 1 other · 4 changes",
+      body: "Posts, and 2 more",
+    });
+  });
+
+  it("counts a deploy among the others, and says others for more than one", () => {
+    expect(
+      text({
+        people: ["Sara", "Omar"],
+        byDeploy: true,
+        changed: ["Posts"],
+        changes: 3,
+      }).title
+    ).toBe("Schema changed by Sara and 2 others · 3 changes");
+    expect(
+      text({
+        people: ["Sara"],
+        byDeploy: false,
+        changed: ["Posts"],
+        changes: 2,
+      }).title
+    ).toBe("Schema changed by Sara · 2 changes");
+  });
+});
+
+describe("recording never fails the apply it reports", () => {
+  it("resolves, and warns once, when the notices service throws", async () => {
+    const at = new Date("2026-12-18T05:30:00.000Z");
+    // One migration applied this hour, by no one: a deploy.
+    const appliedRow = {
+      id: "event-1",
+      eventType: "file_apply",
+      status: "applied",
+      filename: "20261218_add_tags.sql",
+      scopeKind: null,
+      scopeSlug: null,
+      appliedBy: null,
+      startedAt: new Date("2026-12-18T05:20:00.000Z"),
+      endedAt: new Date("2026-12-18T05:20:01.000Z"),
+    };
+    const adapter = {
+      tableExists: () => Promise.resolve(true),
+      select: (table: string) =>
+        Promise.resolve(table === "nextly_schema_events" ? [appliedRow] : []),
+    } as unknown as DrizzleAdapter;
+    const record = vi.fn().mockRejectedValue(new Error("notices are down"));
+    const notices = {
+      record,
+      ready: () => Promise.resolve(true),
+    } as unknown as NoticesService;
+    const warn = vi.fn();
+    const logger = { warn, info: vi.fn(), error: vi.fn(), debug: vi.fn() };
+
+    await expect(
+      recordSchemaChangeNotices({ adapter, logger, notices, at })
+    ).resolves.toBeUndefined();
+    // It reached the write, so the failure it survived was the service's.
+    expect(record).toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+});
