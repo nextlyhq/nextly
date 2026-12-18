@@ -85,9 +85,15 @@ import {
   addableRows,
   arrangeCssProperties,
   CSS_PROPERTIES_SECTION,
+  offersArrange,
   writtenCss,
   type CssPropertyRow,
 } from "./style-inspector/css-properties";
+import {
+  ARRANGE_WORDS,
+  ARRANGED_PROPERTIES,
+  arrangesLayout,
+} from "./style-inspector/plain-layout-controls";
 import {
   ALIGN_WORDS,
   axisChoiceWords,
@@ -560,6 +566,40 @@ function optionsOf(property: StyleSection["properties"][number]): string[] {
 }
 
 /**
+ * Arrange, at the top of a container's Layout, by the words it is drawn
+ * with: its name, its ways, and its Align and Spread rows with Spread's
+ * choices, found by the CSS it writes too, and set where the block stores
+ * any of it. Drawn above the section's rows rather than as one, so without
+ * this entry a search for "Arrange" or "Align" hid the Layout it is in. None
+ * where Layout isn't Arrange's (a Columns row lays out by its tiles).
+ */
+function arrangeRows(
+  section: StyleSection,
+  blockType: string | undefined
+): IndexedRow[] {
+  if (!offersArrange(section) || !arrangesLayout(blockType)) return [];
+  return [
+    {
+      id: ARRANGE_ID,
+      label: ARRANGE_WORDS.name,
+      options: [
+        ...Object.values(ARRANGE_WORDS.modes),
+        ARRANGE_WORDS.align,
+        ARRANGE_WORDS.spread,
+        ...Object.values(ARRANGE_WORDS.spreads),
+      ],
+      css: cssNamesOf([...ARRANGED_PROPERTIES]),
+      set: section.properties.some(
+        property => property.set && ARRANGED_PROPERTIES.has(property.property)
+      ),
+    },
+  ];
+}
+
+/** The id Arrange's entry is listed by. */
+const ARRANGE_ID = "arrange";
+
+/**
  * "CSS properties"' settings: those holding a value, drawn as its rows, and
  * those the block can use but doesn't show, which a search offers to add. By
  * their plain names, found by their CSS names too.
@@ -630,6 +670,11 @@ export function styleEntries(
     ...arranged.sections.flatMap(section => {
       const own = props.find(each => each.key === section.key)?.rows ?? [];
       return sectionEntries("style", section, [
+        // Arrange reads the whole section, its arranged-away rows included.
+        ...arrangeRows(
+          sections.find(each => each.key === section.key) ?? section,
+          shortcuts?.node?.type
+        ),
         ...childSizeRows(parent, sections, flow, heightOffered, family).filter(
           row => CHILD_ROW_SECTIONS[row.id] === section.key
         ),

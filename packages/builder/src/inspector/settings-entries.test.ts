@@ -226,3 +226,86 @@ describe("a container's search snippets switch", () => {
     }
   );
 });
+
+describe("a container's Arrange, as the canvas reads the block", () => {
+  /** A Box's Style entries, its rows folded as the canvas draws a div. */
+  const boxEntries = async () => {
+    const { styleEntries } = await import("./settings-entries");
+    const { inspectStyle } = await import("./style-inspector/style-inspector");
+    const document = pageWith({
+      type: "core/box",
+      props: { as: "div" },
+      slots: { children: [] },
+    } as never);
+    const sections =
+      inspectStyle(document, "a", {
+        cascade: { trace: [], subject: { nodeId: "a", tag: "div" } },
+      } as never)?.sections ?? [];
+    return styleEntries(sections, inspectSelection(document, "a"), {
+      node: findNode(document.nodes, "a"),
+      at: { state: "base", breakpoint: "base" },
+    } as never);
+  };
+
+  it("is found in Layout by its name, its ways and its rows' names", async () => {
+    const entries = await boxEntries();
+    for (const word of ["arrange", "row", "grid", "align", "spread"]) {
+      const found = entries.filter(entry => entryMatches(entry, word));
+      expect(
+        found.some(
+          entry => entry.id === "arrange" && entry.section === "layout"
+        ),
+        word
+      ).toBe(true);
+    }
+  });
+
+  it("is not offered where Arrange isn't drawn: a Columns row lays out by its tiles", async () => {
+    const { styleEntries } = await import("./settings-entries");
+    const { inspectStyle } = await import("./style-inspector/style-inspector");
+    const document = pageWith({
+      type: "core/columns",
+      props: { as: "div" },
+      slots: { children: [] },
+    } as never);
+    const entries = styleEntries(
+      inspectStyle(document, "a")?.sections ?? [],
+      inspectSelection(document, "a"),
+      {
+        node: findNode(document.nodes, "a"),
+        at: { state: "base", breakpoint: "base" },
+      } as never
+    );
+    expect(entries.some(entry => entry.id === "arrange")).toBe(false);
+  });
+
+  it("counts as set where the block stores a way of its own", async () => {
+    const { styleEntries } = await import("./settings-entries");
+    const { inspectStyle } = await import("./style-inspector/style-inspector");
+    const document = pageWith({
+      type: "core/box",
+      props: { as: "div" },
+      styles: { base: { base: { display: "flex", flexDirection: "row" } } },
+      slots: { children: [] },
+    } as never);
+    const arrange = (doc: BlockDocument) =>
+      styleEntries(
+        inspectStyle(doc, "a")?.sections ?? [],
+        inspectSelection(doc, "a"),
+        {
+          node: findNode(doc.nodes, "a"),
+          at: { state: "base", breakpoint: "base" },
+        } as never
+      ).find(entry => entry.id === "arrange");
+    expect(arrange(document)?.set).toBe(true);
+    expect(
+      arrange(
+        pageWith({
+          type: "core/box",
+          props: { as: "div" },
+          slots: { children: [] },
+        } as never)
+      )?.set
+    ).toBe(false);
+  });
+});

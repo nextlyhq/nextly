@@ -143,6 +143,7 @@ import { blockStyleEntries } from "./style-inspector/look-tiles-view";
 import { stateLabel } from "./style-inspector/state-switcher";
 import { inspectStyle } from "./style-inspector/style-inspector";
 import { breakpointLabel } from "./style-inspector/style-provenance-indicators";
+import { textStyleEntries } from "./style-inspector/text-style-picker";
 import { placedDefinition } from "./variant-picker";
 
 // What the panel takes, the style state it edits, the Content and Style tabs,
@@ -1045,27 +1046,42 @@ function blockEntries(
 ): SettingEntry[] {
   const { sections, parent, family } = styleOfBlock(document, block, at);
   const node = findNode(document.nodes, block.nodeId);
+  const style = styleEntries(
+    sections,
+    block,
+    shortcutsAt(node, at),
+    parent,
+    at.flow,
+    // Whether Arrange owns the space rows, as the open Style tab reads it.
+    at.reported?.arranges,
+    // What the author added there, and what stays where it was drawn.
+    { added: at.reported?.added, kept: at.reported?.kept },
+    // Where the open Style tab draws the Width field.
+    at.reported?.widthPlace,
+    family
+  );
+  // The Text section as the Style tab draws it, which the picker leads.
+  const text = style.find(entry => entry.section === TEXT_SECTION);
   return [
     ...contentEntries(block, node, at.breakpoints),
-    ...styleEntries(
-      sections,
-      block,
-      shortcutsAt(node, at),
-      parent,
-      at.flow,
-      // Whether Arrange owns the space rows, as the open Style tab reads it.
-      at.reported?.arranges,
-      // What the author added there, and what stays where it was drawn.
-      { added: at.reported?.added, kept: at.reported?.kept },
-      // Where the open Style tab draws the Width field.
-      at.reported?.widthPlace,
-      family
+    ...style,
+    // The Text section's "Text style", drawn above its rows.
+    ...textStyleEntries(
+      node,
+      at.library,
+      text === undefined
+        ? undefined
+        : { key: text.section, label: text.sectionLabel },
+      at.reported?.shared === true
     ),
     ...advancedEntries(block, node, at.offersCustomCss),
     // The Block style section, drawn above the Style tab's bar.
     ...blockStyleEntries(at.editor, at.library),
   ];
 }
+
+/** The Style tab's Text section, whose lead is the Text style picker. */
+const TEXT_SECTION = "typography";
 
 /** Where the selected block is edited, for what the filter keeps of it. */
 /** What the panel holds that a block's settings are read against. */
