@@ -76,17 +76,30 @@ export function recentItemHref(
 }
 
 /**
+ * Read the person's recent items again: after an open is recorded, after an
+ * entry is deleted (the server leaves deleted items out, so the read drops
+ * it), and as the admin moves to another page. The one way every path asks
+ * for them again.
+ */
+export function refreshRecentItems(queryClient: QueryClient): void {
+  // The page-load answer no longer holds: taken and dropped here, so a read
+  // that comes after (⌘K opened for the first time, say) asks the server
+  // rather than answering with the list from before.
+  void takeStartupResponse(RECENT_PATH);
+  void queryClient.invalidateQueries({ queryKey: RECENT_ITEMS_KEY });
+}
+
+/**
  * Record that the person opened `target`, then read their recent items
  * again. A failed record is not the person's concern: whatever opened the
  * item goes on, and it is recorded on its next open.
  */
 function recordOpen(queryClient: QueryClient, target: RecentTarget): void {
-  // The page-load answer no longer holds once an open is recorded: taken and
-  // dropped here, so a read that comes after (⌘K opened for the first time,
-  // say) asks the server rather than answering with the list from before.
+  // Dropped before the record as well, so no read made while it is on its
+  // way is answered from the page load.
   void takeStartupResponse(RECENT_PATH);
   void protectedApi.post(RECENT_PATH, target).then(
-    () => queryClient.invalidateQueries({ queryKey: RECENT_ITEMS_KEY }),
+    () => refreshRecentItems(queryClient),
     () => {
       // Recorded on the next open instead; nothing to tell the person.
     }
@@ -108,10 +121,21 @@ function useSession(): number {
  * after another (a sign-out, or a switch with none between) is never drawn
  * the last one's.
  */
-export function useRecentItems({ enabled = true }: { enabled?: boolean } = {}) {
+export function useRecentItems({
+  enabled = true,
+  readOnMount = false,
+}: {
+  enabled?: boolean;
+  /**
+   * Ask the server again each time the caller is drawn, whatever the cache
+   * holds: ⌘K is drawn as it opens, so it lists what is true then.
+   */
+  readOnMount?: boolean;
+} = {}) {
   const session = useSession();
   return useQuery({
     queryKey: [...RECENT_ITEMS_KEY, session],
+    ...(readOnMount ? { refetchOnMount: "always" as const } : {}),
     queryFn: async (): Promise<RecentItem[]> => {
       const answer = await protectedApi.get<{ items: RecentItem[] }>(
         RECENT_PATH

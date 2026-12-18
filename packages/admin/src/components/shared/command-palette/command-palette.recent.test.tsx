@@ -146,6 +146,31 @@ afterEach(() => {
 });
 
 describe("⌘K's Recently visited", () => {
+  it("asks the server again each time it opens, whatever the admin's cache holds", async () => {
+    // The admin's own defaults: an answer kept fresh for five minutes and
+    // kept after the palette closes, so only a read made on opening brings
+    // an item deleted or retitled since.
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: 5 * 60 * 1000 } },
+    });
+    render(<CommandPalette />, {
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    });
+    act(() => setPaletteOpen(true));
+    await waitFor(() => expect(headings()[0]).toBe("Recently visited"));
+    act(() => setPaletteOpen(false));
+    api.get.mockResolvedValue({ items: [entry("e1", "First")] });
+
+    act(() => setPaletteOpen(true));
+
+    await waitFor(() =>
+      expect(rowsUnder("Recently visited")).toEqual(["FirstPosts"])
+    );
+    expect(api.get).toHaveBeenCalledTimes(2);
+  });
+
   it("leads the empty box with the person's last five, in the server's order, each with where it lives", async () => {
     openPalette();
 

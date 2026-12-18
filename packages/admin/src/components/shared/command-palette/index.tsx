@@ -300,9 +300,11 @@ function PaletteResultsList({
 }): JSX.Element {
   const results = usePaletteResults();
   const { hasPermission } = useCurrentUserPermissions();
-  // The person's recently visited items, for the empty box: read while the
-  // palette is open, and drawn only while nothing is typed.
-  const recent = useRecentItems();
+  // The person's recently visited items, for the empty box: read again each
+  // time the palette opens (this is drawn only while it is open), so an item
+  // deleted or retitled since shows as it is now; drawn only while nothing
+  // is typed.
+  const recent = useRecentItems({ readOnMount: true });
   const addressOf = useDocumentAddress();
   const recordPick = useRecordPick();
   const recentItems =

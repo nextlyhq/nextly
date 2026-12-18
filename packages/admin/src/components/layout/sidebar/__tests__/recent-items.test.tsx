@@ -4,9 +4,17 @@
  * where every other link to its document opens; and nothing at all when the
  * person has no items.
  */
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import React from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { RecentItem } from "@admin/hooks/queries/useRecentItems";
 
@@ -19,6 +27,13 @@ const addressOf = vi.hoisted(() =>
 );
 vi.mock("@admin/lib/navigation/useDocumentAddress", () => ({
   useDocumentAddress: () => addressOf,
+}));
+const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
+vi.mock("@admin/lib/api/protectedApi", () => ({ protectedApi: api }));
+/** The page the admin is on, moved by a test as navigation moves it. */
+const router = vi.hoisted(() => ({ pathname: "/admin/collections/posts" }));
+vi.mock("@admin/hooks/useRouter", () => ({
+  useRouter: () => ({ pathname: router.pathname }),
 }));
 vi.mock("@admin/components/ui/link", () => ({
   Link: ({
@@ -43,7 +58,25 @@ vi.mock("../index", () => ({
   ),
 }));
 
-import { RecentItems } from "../RecentItems";
+import { RecentItems as Drawn } from "../RecentItems";
+
+let client: QueryClient;
+
+/** The block as the panel draws it, inside the admin's query client. */
+function RecentItems(props: React.ComponentProps<typeof Drawn>) {
+  return (
+    <QueryClientProvider client={client}>
+      <Drawn {...props} />
+    </QueryClientProvider>
+  );
+}
+
+beforeEach(() => {
+  client = new QueryClient();
+  router.pathname = "/admin/collections/posts";
+  api.post.mockReset();
+  api.post.mockResolvedValue({ message: "Recorded.", recorded: true });
+});
 
 const AT = "2026-12-18T09:00:00.000Z";
 
@@ -74,6 +107,7 @@ const items: RecentItem[] = [
 afterEach(() => {
   cleanup();
   addressOf.mockClear();
+  vi.restoreAllMocks();
 });
 
 describe("Recent in the Content panel", () => {
@@ -128,5 +162,34 @@ describe("Recent in the Content panel", () => {
 
     expect(container).toBeEmptyDOMElement();
     expect(screen.queryByRole("navigation", { name: "Recent" })).toBeNull();
+  });
+
+  it("records the item a click opens, wherever it opens", () => {
+    render(<RecentItems items={items} isActive={() => false} />);
+
+    fireEvent.click(screen.getByRole("link", { name: "Homepage" }));
+
+    expect(api.post).toHaveBeenCalledTimes(1);
+    expect(api.post).toHaveBeenCalledWith("/me/recent", {
+      targetType: "single",
+      targetSlug: "homepage",
+    });
+  });
+
+  it("reads the person's items again when the admin moves to another page, not on its first draw", () => {
+    const asked = vi.spyOn(client, "invalidateQueries");
+    const { rerender } = render(
+      <RecentItems items={items} isActive={() => false} />
+    );
+    expect(asked).not.toHaveBeenCalled();
+
+    // A delete from the editor goes back to its list.
+    router.pathname = "/admin/collections/posts/list";
+    act(() => {
+      rerender(<RecentItems items={items} isActive={() => false} />);
+    });
+
+    expect(asked).toHaveBeenCalledTimes(1);
+    expect(asked).toHaveBeenCalledWith({ queryKey: ["me", "recent"] });
   });
 });

@@ -4,14 +4,19 @@
  * it. Hidden when there are none. The server leaves out what the person may
  * no longer read and what was deleted, titles included.
  */
-import { type JSX, useId } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { type JSX, useEffect, useId, useRef } from "react";
 
 import { Clock } from "@admin/components/icons";
 import { Link } from "@admin/components/ui/link";
 import {
   type RecentItem,
   recentItemHref,
+  recentTargetOf,
+  refreshRecentItems,
+  useRecordPick,
 } from "@admin/hooks/queries/useRecentItems";
+import { useRouter } from "@admin/hooks/useRouter";
 import { useDocumentAddress } from "@admin/lib/navigation/useDocumentAddress";
 import { cn } from "@admin/lib/utils";
 
@@ -30,6 +35,8 @@ export function RecentItems({
 }): JSX.Element | null {
   const labelId = useId();
   const addressOf = useDocumentAddress();
+  const recordPick = useRecordPick();
+  useReadAgainOnNavigation();
   if (items.length === 0) return null;
   return (
     <nav aria-labelledby={labelId} className="space-y-1">
@@ -54,7 +61,13 @@ export function RecentItems({
                 tooltip={item.title}
                 isActive={current}
               >
-                <Link href={href} aria-current={current ? "page" : undefined}>
+                <Link
+                  href={href}
+                  aria-current={current ? "page" : undefined}
+                  // Recorded here as well as by the editor: what it opens in
+                  // (a plugin's document view, say) may record nothing.
+                  onClick={() => recordPick(recentTargetOf(item))}
+                >
                   <Clock
                     aria-hidden="true"
                     className={cn(
@@ -71,4 +84,21 @@ export function RecentItems({
       </SidebarMenu>
     </nav>
   );
+}
+
+/**
+ * Read the person's recent items again as the admin moves to another page:
+ * a delete made from the editor goes back to its list, and a title edited
+ * elsewhere shows on the next page. Not on the first draw, which the startup
+ * request has just answered.
+ */
+function useReadAgainOnNavigation(): void {
+  const queryClient = useQueryClient();
+  const { pathname } = useRouter();
+  const shownAt = useRef(pathname);
+  useEffect(() => {
+    if (shownAt.current === pathname) return;
+    shownAt.current = pathname;
+    refreshRecentItems(queryClient);
+  }, [pathname, queryClient]);
 }
