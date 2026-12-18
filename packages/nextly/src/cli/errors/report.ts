@@ -41,6 +41,23 @@ function finishWritesBeforeExit(stream: NodeJS.WriteStream): void {
   handle?.setBlocking?.(true);
 }
 
+/**
+ * Who hears of each error as it is printed. A caller that runs another command's code inside its
+ * own, as `nextly plugins add` runs type generation, learns from this which error that code ended
+ * on, since the code itself only prints it and exits.
+ */
+const reportListeners = new Set<(error: CliError) => void>();
+
+/** Be told of each error {@link reportCliError} prints, as read; returns the unsubscribe. */
+export function onCliErrorReported(
+  listener: (error: CliError) => void
+): () => void {
+  reportListeners.add(listener);
+  return () => {
+    reportListeners.delete(listener);
+  };
+}
+
 export interface ReportOptions {
   verbose?: boolean;
   noColor?: boolean;
@@ -58,6 +75,7 @@ export function reportCliError(
   const cliError = toCliError(error);
   // The code, and only the code, goes with the run's usage data when it ends.
   recordRunErrorCode(cliError.code);
+  for (const listener of reportListeners) listener(cliError);
   // Every caller exits right after, or ends soon: the lines must not be left pending.
   finishWritesBeforeExit(process.stderr);
   const debug = process.env.DEBUG === "true" || process.env.DEBUG === "1";

@@ -130,6 +130,7 @@ import {
   runDatabaseStep,
   runEnvStep,
   runFilesStep,
+  wasPrintedByStep,
   type StepDone,
 } from "./plugins-add/apply";
 import { buildScriptEdit } from "./plugins-add/build-script";
@@ -1684,6 +1685,12 @@ export async function addAction(
       exitWithError(context.logger, error, exitCodeOf(error));
     }
     if (outcome?.error !== undefined) {
+      // The error a step printed as it ended is in the result above already:
+      // the run ends on it with its code, and prints it once.
+      if (wasPrintedByStep(outcome.error)) {
+        await exitRun(exitCodeOf(outcome.error));
+        return;
+      }
       exitWithError(context.logger, outcome.error, exitCodeOf(outcome.error));
     }
     // A run stopped part-way has put its files back and said so; it ends as interrupted.
