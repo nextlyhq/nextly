@@ -30,3 +30,5 @@
 ---
 
 Saving after you restore a version from History no longer replaces a colleague's newer change without asking. The editor took the next newer copy it read for your own restore, so when someone else saved the page after you restored, your unsaved edits moved onto their version and your save went over it. Only the copy at the version your restore made is now taken as yours; a save over anyone else's is refused, and you choose what to do. The opposite mistake is gone too: your next save after a restore is no longer refused as if someone else had changed the page, which happened when the restore landed in the same second as the save before it.
+
+After a refused save, choosing "Save anyway" or "Load current version" now clears "Retry save" from the page builder's top bar. It used to stay there over a page with nothing left to save.

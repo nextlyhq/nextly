@@ -1906,6 +1906,7 @@ export function SingleForm({
     // Includes work a field holds, so Save is offered for it — and Mod+S,
     // which runs Save — while the page builder holds the change.
     isDirty: hasUnsavedWork,
+    conflictSettled: version.settled,
     entry: entryLike,
     collectionSlug: schema.slug,
     /* The active language, whose row's status the save actions act on — a

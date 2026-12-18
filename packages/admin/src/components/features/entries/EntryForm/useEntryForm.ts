@@ -74,6 +74,7 @@ import type { DocumentActionOutcome } from "./useDocumentActionBindings";
 import { useRefusedForm } from "./useRefusedForm";
 import {
   useVersionConflict,
+  type ConflictSettled,
   type VersionConflict,
   type VersionConflictState,
 } from "./useVersionConflict";
@@ -421,6 +422,8 @@ export interface UseEntryFormReturn {
    * started, while the author has not chosen what to do; null otherwise.
    */
   versionConflict: VersionConflict | null;
+  /** How the last refused save was settled; see `useVersionConflict`. */
+  conflictSettled: ConflictSettled | null;
   /**
    * Save the refused edits over the newer version, on purpose. Rejects, with
    * the conflict left open and saying why, when the save does not go through.
@@ -1416,6 +1419,7 @@ export function useEntryForm({
     entry,
     singularLabel,
     versionConflict: version.conflict,
+    conflictSettled: version.settled,
     saveAnyway,
     loadCurrentVersion,
     versionStartedFrom: version.startedFrom,
