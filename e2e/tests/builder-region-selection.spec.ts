@@ -498,7 +498,6 @@ test.describe("for an author who may not edit components", () => {
       "update-pages",
       ...PAGE_EDITOR_PERMISSIONS,
       "read-components",
-      "read-layouts",
     ]);
   });
 
