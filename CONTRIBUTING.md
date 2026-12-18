@@ -170,6 +170,10 @@ nextly/
 └── docs/                    # Documentation
 ```
 
+Each published package's `README.md` is its npm page. Write it from
+[`.github/package-readme-template.md`](./.github/package-readme-template.md): one line on what
+the package does, the alpha note, install, one example, then links to the docs.
+
 ---
 
 ## Testing

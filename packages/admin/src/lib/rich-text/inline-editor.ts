@@ -59,7 +59,10 @@
  * a paste from elsewhere: headings, lists, quotes, links, line breaks, and
  * bold and italic words stay; fonts, sizes, colours, highlights, underlines,
  * alignment, indents and spacing go, so pasted words take the page's own
- * styles. Images and other embedded media go too (the passage holds words);
+ * styles. Only what the host names as its own in a run's style stays
+ * ({@link InlineStyleForms.keepPasted}), so words copied within one editor keep
+ * a colour the site defines. Images and other embedded media go too (the
+ * passage holds words);
  * a table, a code block or any other container keeps its words as
  * paragraphs. A direction the source wrote down goes as well: each block's
  * own words decide it, as they do for typed words.
@@ -75,7 +78,26 @@
  * @module lib/rich-text/inline-editor
  */
 
-import type { EditorState, ElementNode, LexicalNode } from "lexical";
+import type {
+  EditorState,
+  ElementNode,
+  LexicalNode,
+  RangeSelection,
+} from "lexical";
+
+import {
+  drawnJson,
+  rewriteStyles,
+  type InlineStyleForms,
+  type InlineStyleProperty,
+  type InlineStyleValue,
+} from "./inline-styles";
+
+export type {
+  InlineStyleForms,
+  InlineStyleProperty,
+  InlineStyleValue,
+} from "./inline-styles";
 
 /** One consumer's hold on the shared editor, for as long as it owns it. */
 export interface InlineRichTextSession {
@@ -146,6 +168,16 @@ export interface InlineRichTextSession {
    */
   clearFormatting(): void;
   /**
+   * Give the selected words a value for one property of their own style, as the
+   * passage stores it ({@link InlineStyleForms}), or take it off with `null`.
+   *
+   * Applied to the selection the author last made, as {@link link} is. The
+   * runs are split at its edges, so the words either side keep theirs, and
+   * runs left with equal styles join again. With only a caret, what is typed
+   * next takes it.
+   */
+  setStyle(property: InlineStyleProperty, value: string | null): void;
+  /**
    * Make the selection a link to `url`, or take the link off it with `null`.
    *
    * Applied to the selection the author last made in the passage, so a field
@@ -196,6 +228,8 @@ export interface InlineSelectionState {
   readonly italic: boolean;
   /** The link the selection is in, if any. */
   readonly link: { readonly url: string; readonly newTab: boolean } | null;
+  /** What the selected words hold of each property a toolbar sets. */
+  readonly styles: Readonly<Record<InlineStyleProperty, InlineStyleValue>>;
   /**
    * The block the caret is in, so a toolbar says which of its blocks is on;
    * `other` for one it offers no button for (an H1, a checklist, a table).
@@ -244,6 +278,8 @@ export interface InlineParagraphMode {
 
 /** How a passage is attached. */
 export interface InlineAttachOptions {
+  /** How a run's style is stored and drawn; see {@link InlineStyleForms}. */
+  readonly styles?: InlineStyleForms;
   /** Restrict the passage to one paragraph; see {@link InlineParagraphMode}. */
   readonly paragraph?: InlineParagraphMode;
   /**
@@ -379,6 +415,9 @@ function loadable(value: unknown): string | null {
  * the words, an edit finished by the next click) already holds it.
  */
 const DISCRETE = { discrete: true } as const;
+
+/** Asked of Lexical for a style property no run sets; no style holds it. */
+const UNSET = "(unset)";
 
 /** What a registration the passage does not need returns, to stop nothing. */
 const noop = (): void => {};
@@ -827,11 +866,64 @@ async function build(): Promise<InlineRichTextEditor> {
    */
   let held = false;
 
+  /** How the live passage's styles are stored and drawn, where its host says. */
+  let forms: InlineStyleForms | undefined;
+
   const detachCurrent = (): void => {
     release?.();
     release = null;
     owner = null;
     held = false;
+    forms = undefined;
+  };
+
+  /**
+   * A state in the shape the passage is stored in.
+   *
+   * Through JSON, because that is the stored shape. Lexical exports a node
+   * stored without some of its fields (no `direction`, no `indent`, a text
+   * node with only its format) with those fields `undefined`, which JSON drops
+   * — and a document op refuses a value JSON would not carry unchanged, so the
+   * edit was lost on leaving.
+   */
+  const storedValue = (state: EditorState): unknown => {
+    const value = JSON.parse(JSON.stringify(state.toJSON())) as unknown;
+    if (forms !== undefined) rewriteStyles(value, forms.store);
+    return value;
+  };
+
+  /** One property's value in the form the editor holds, or the stored one. */
+  const styleValueAs = (
+    rewrite: ((style: string) => string) | undefined,
+    property: InlineStyleProperty,
+    value: string
+  ): string =>
+    rewrite === undefined
+      ? value
+      : (lexical.getStyleObjectFromCSS(rewrite(`${property}: ${value}`))[
+          property
+        ] ?? value);
+
+  /**
+   * Inside a read: what the selection holds of one style property, as stored.
+   * A caret says what the next typed words take, as Bold's button does.
+   */
+  const $styleOf = (
+    selection: RangeSelection,
+    property: InlineStyleProperty
+  ): InlineStyleValue => {
+    const drawn = selection.isCollapsed()
+      ? (lexical.getStyleObjectFromCSS(selection.style)[property] ?? UNSET)
+      : blocks.$getSelectionStyleValueForProperty(selection, property, UNSET);
+    if (drawn === UNSET) return null;
+    // Lexical's own answer for runs that differ.
+    if (drawn === "") return "mixed";
+    // Its value alone: a stored priority ranks it among declarations and is
+    // no part of the colour a toolbar compares and shows.
+    return styleValueAs(forms?.store, property, drawn).replace(
+      /\s*!\s*important$/i,
+      ""
+    );
   };
 
   /**
@@ -862,6 +954,7 @@ async function build(): Promise<InlineRichTextEditor> {
           bold: false,
           italic: false,
           link: null,
+          styles: { color: null, "background-color": null },
           block: "paragraph",
         };
       }
@@ -876,6 +969,10 @@ async function build(): Promise<InlineRichTextEditor> {
         link: links.$isLinkNode(found)
           ? { url: found.getURL(), newTab: found.getTarget() === "_blank" }
           : null,
+        styles: {
+          color: $styleOf(selection, "color"),
+          "background-color": $styleOf(selection, "background-color"),
+        },
         block: $blockKindAt(anchor),
       };
     });
@@ -969,8 +1066,9 @@ async function build(): Promise<InlineRichTextEditor> {
 
   /**
    * Inside an update: a pasted text node as words alone, keeping only bold
-   * and italic, its style (font, size, colour) and every other mark gone. A
-   * code token or a tab is its words too.
+   * and italic, and of its style (font, size, colour) only what the host says
+   * a paste keeps. Every other mark goes. A code token or a tab is its words
+   * too.
    */
   const $keptWords = (node: ReturnType<typeof lexical.$createTextNode>) => {
     if (lexical.$isTabNode(node)) return [lexical.$createTabNode()];
@@ -979,6 +1077,10 @@ async function build(): Promise<InlineRichTextEditor> {
     const kept = lexical.$createTextNode(text);
     if (node.hasFormat("bold")) kept.toggleFormat("bold");
     if (node.hasFormat("italic")) kept.toggleFormat("italic");
+    // Judged in its stored form, then drawn again, so what came from a copy of
+    // another passage is drawn as this one draws it.
+    const style = forms?.keepPasted?.(forms.store(node.getStyle())) ?? "";
+    if (forms !== undefined && style !== "") kept.setStyle(forms.draw(style));
     return [kept];
   };
 
@@ -1231,7 +1333,11 @@ async function build(): Promise<InlineRichTextEditor> {
    */
   const replaceWith = (value: unknown): void => {
     const caret = caretOffset();
-    const blocks = (value as { root?: { children?: unknown[] } }).root
+    // A copy, since the host's own answer is not this editor's to rewrite.
+    const drawn = JSON.parse(
+      drawnJson(JSON.stringify(value), forms)
+    ) as unknown;
+    const blocks = (drawn as { root?: { children?: unknown[] } }).root
       ?.children;
     editor.update(
       () => {
@@ -1299,9 +1405,7 @@ async function build(): Promise<InlineRichTextEditor> {
             mode.onSelection?.(selectionState());
             return;
           }
-          const whole = JSON.parse(
-            JSON.stringify(editorState.toJSON())
-          ) as unknown;
+          const whole = storedValue(editorState);
           const restricted = mode.restrict(whole);
           if (restricted.dropped) {
             // A host that takes the whole passage is moving it to where it
@@ -1370,7 +1474,7 @@ async function build(): Promise<InlineRichTextEditor> {
       const json = loadable(value);
       if (json === null) return { status: "refused", reason: "unsupported" };
       reportedError = false;
-      const parsed = editor.parseEditorState(json);
+      const parsed = editor.parseEditorState(drawnJson(json, options?.styles));
       if (reportedError || holdsDecorator(parsed))
         return { status: "refused", reason: "unsupported" };
 
@@ -1388,6 +1492,7 @@ async function build(): Promise<InlineRichTextEditor> {
 
       const token = {};
       owner = token;
+      forms = options?.styles;
       const marks = markRoot(element);
       editor.setEditorState(parsed);
       editor.setRootElement(element);
@@ -1500,17 +1605,7 @@ async function build(): Promise<InlineRichTextEditor> {
         read() {
           // Nothing rather than another passage's state. A superseded session
           // reading the live editor is how one block's words reach another.
-          //
-          // Through JSON, because that is the stored shape. Lexical exports a
-          // node stored without some of its fields (no `direction`, no
-          // `indent`, a text node with only its format) with those fields
-          // `undefined`, which JSON drops — and a document op refuses a value
-          // JSON would not carry unchanged, so the edit was lost on leaving.
-          return owns()
-            ? (JSON.parse(
-                JSON.stringify(editor.getEditorState().toJSON())
-              ) as unknown)
-            : undefined;
+          return owns() ? storedValue(editor.getEditorState()) : undefined;
         },
         detach() {
           if (owns()) detachCurrent();
@@ -1534,6 +1629,17 @@ async function build(): Promise<InlineRichTextEditor> {
           editor.update(() => {
             $restoreRange();
             $clearWordFormats();
+          }, DISCRETE);
+        },
+        setStyle(property, value) {
+          if (!owns()) return;
+          const drawn =
+            value === null ? null : styleValueAs(forms?.draw, property, value);
+          editor.update(() => {
+            $restoreRange();
+            const selection = lexical.$getSelection();
+            if (lexical.$isRangeSelection(selection))
+              blocks.$patchStyleText(selection, { [property]: drawn });
           }, DISCRETE);
         },
         link(url, linkOptions) {

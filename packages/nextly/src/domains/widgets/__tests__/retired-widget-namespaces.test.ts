@@ -53,6 +53,12 @@ describe("what a retired card is told", () => {
     );
   });
 
+  it("tells the retired Content card where collections and Singles are listed now", () => {
+    expect(retiredWidgetReplacement("core/content-table")).toBe(
+      "is a retired card: every collection and Single is listed in the Content menu."
+    );
+  });
+
   it("answers nothing for an id in no retired namespace", () => {
     expect(retiredWidgetReplacement("acme/x-count")).toBeUndefined();
   });

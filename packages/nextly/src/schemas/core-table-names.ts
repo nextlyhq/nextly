@@ -9,6 +9,7 @@
  * from its table's own name module, and `core-schema.ts` re-exports the list.
  */
 
+import { APPROVAL_REQUESTS_TABLE } from "./approval-requests/table-name";
 import { CACHE_TAG_EXPIRIES_TABLE } from "./cache-tag-expiries/table-name";
 import { CLI_CREDENTIALS_TABLE } from "./cli-credentials/table-name";
 import { CLI_SIGN_IN_REQUESTS_TABLE } from "./cli-sign-in-requests/table-name";
@@ -67,6 +68,7 @@ export const CORE_TABLE_NAMES: readonly string[] = [
   CLI_SIGN_IN_REQUESTS_TABLE,
   DATA_RUNS_TABLE,
   HELD_WRITES_TABLE,
+  APPROVAL_REQUESTS_TABLE,
   CACHE_TAG_EXPIRIES_TABLE,
   SPENT_CHALLENGES_TABLE,
   SCHEMA_OWNERS_TABLE,

@@ -21,7 +21,6 @@ const goodTopics = [
   "headless-cms",
   "page-builder",
   "nextjs",
-  "content-platform",
   "typescript",
 ];
 
@@ -117,9 +116,9 @@ describe("topics", () => {
       expectedDescription: GOOD_DESCRIPTION,
     });
     const missing = findings.filter(f => f.check === "topic-missing");
-    expect(missing).toHaveLength(3);
+    expect(missing).toHaveLength(2);
     expect(missing.map(f => f.message).join(" ")).toContain("page-builder");
-    expect(missing.map(f => f.message).join(" ")).toContain("content-platform");
+    expect(missing.map(f => f.message).join(" ")).toContain("headless-cms");
   });
 
   it("passes clean metadata with nothing to report", () => {
@@ -531,6 +530,7 @@ describe("the live repository's current state", () => {
     expect(checks).toContain("about-retired-category");
     expect(checks).toContain("about-matches-package");
     expect(checks.filter(c => c === "topic-forbidden")).toHaveLength(2);
-    expect(checks.filter(c => c === "topic-missing")).toHaveLength(2);
+    // Of the required topics, only `page-builder` is absent from that list.
+    expect(checks.filter(c => c === "topic-missing")).toHaveLength(1);
   });
 });

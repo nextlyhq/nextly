@@ -23,7 +23,7 @@ one-line description.
 | **Change words, images and links**              | `edit-page-builder-content`       | What a block says, shows or links to, and every setting on its Content tab; a placed component's chosen properties; the page's search settings; picking one of the site's block styles; picking one of the site's named values, a spacing step included |
 | **Build with approved sections and components** | `edit-page-builder-structure`     | Adding, moving, duplicating and removing blocks; placing the site's sections and components; renaming or locking a block in Layers; binding a block to data                                                                                             |
 | **Change layout and spacing**                   | `edit-page-builder-layout`        | A block's spacing, layout, size, position and container settings other than picking a named value; settings on its Style tab; hiding it on a device                                                                                                     |
-| **Use custom values**                           | `use-page-builder-custom-values`  | A value typed in place of a named one, where the setting offers named values (a color, a size). A keyword such as `auto` is not a custom value                                                                                                          |
+| **Use custom values**                           | `use-page-builder-custom-values`  | A value typed in place of a named one, where the setting offers named values (a color, a size), a custom color on words among them. A keyword such as `auto` is not a custom value                                                                      |
 | **Edit the design system**                      | `edit-page-builder-design-system` | The Design panel: the site's colors, fonts, spacing scale and shared styles. Also needs **Site style: Can edit**                                                                                                                                        |
 | **Edit code**                                   | `edit-page-builder-code`          | Custom CSS on blocks and pages, a page's code, and a block's HTML id, classes and attributes. Custom CSS and page code also need **Manage page builder site settings**                                                                                  |
 
@@ -59,8 +59,16 @@ before.
 
 On the first start, or `nextly migrate`, after upgrading, every existing role that may create or
 update a collection with a Page Builder field gets all six, so nobody can do less, or more, than
-before. Admin, Editor and Author hold them as part of their presets; Viewer holds none. Take
-one away from a role and it stays away: the grant happens once.
+before. Admin and Editor hold all six as part of their presets, so either can change the site's
+design and publish a design change; a new Author holds five — **Edit the design system** is not
+among its presets, so a new Author reads Design read-only and cannot publish a design change;
+Viewer holds none. An Author role from before this change keeps the design system it had: a
+preset role that holds **Edit the design system** keeps it when the presets are re-applied, and
+taking it away by hand keeps it away. The grant to whoever may change the site's design happens
+once, on the boot that first creates the permission. A role that should hold the design system
+and doesn't gets it granted by an administrator, or starts from a copy of Author — and a copy
+made from Author starts without **Edit the design system**, so enable it on the copy before
+saving.
 
 ## Roles you make afterwards
 

@@ -6,6 +6,9 @@
  *   in no collection or Single: settings, so it travels. Its header row also
  *   says who saved it last (`by`, a person): an export that carries no
  *   people leaves that out and keeps the rest of the header;
+ * - whether words may have a colour that is not the site's
+ *   (`custom-word-colours`), a choice made in Settings: settings, so it
+ *   travels;
  * - the starter header and footer the seed made (`starter`) and the marks
  *   that an author's first header or footer filled the default
  *   (`filled-header`, `filled-footer`): they name this site's components, its
@@ -28,6 +31,7 @@ import type {
 import { eq } from "@nextlyhq/plugin-sdk/db";
 import { z } from "nextly/zod";
 
+import { CUSTOM_WORD_COLOURS_OPTION } from "../custom-word-colours";
 import { decodeFillMark, encodeFillMark } from "../default-layout/fill-mark";
 import {
   decodeStarterRecord,
@@ -85,7 +89,9 @@ function isSiteCss(name: string): boolean {
 /** A row's label, by its name. */
 export function siteOptionLabel(name: unknown): PluginArchiveRowLabel {
   if (typeof name !== "string") return "runtime";
-  if (isSiteCss(name)) return "settings";
+  if (isSiteCss(name) || name === CUSTOM_WORD_COLOURS_OPTION) {
+    return "settings";
+  }
   if (name === STARTER_OPTION || FILL_MARK_OPTIONS.has(name)) {
     return BACKUP_ONLY;
   }

@@ -13,6 +13,8 @@
  * ```
  */
 
+import type { EmailProviderDescriptor as CoreEmailProviderDescriptor } from "nextly/api/email-provider-descriptor-types";
+
 import { fetcher } from "../lib/api/fetcher";
 import type {
   ActionResponse,
@@ -35,88 +37,36 @@ import type {
 export type EmailProviderType = "smtp" | "resend" | "sendlayer" | (string & {});
 
 /**
- * How one configuration value is entered, as the server describes it.
- *
- * Mirrors `EmailProviderConfigField` in core. It is a wire shape rather than a
- * shared import because the admin is built independently of the core package
- * and consumes it as JSON.
+ * How a provider's config fields and availability are described:
+ * core's own types, which the catalog route builds each descriptor from, so a
+ * field added on the server reaches this form's types instead of drifting
+ * beside them. Type-only, so no server code reaches the admin bundle.
  */
-export interface EmailProviderConfigField {
-  /** Dotted path within `configuration`, e.g. `auth.pass`. */
-  name: string;
-  label: string;
-  kind: "text" | "password" | "number" | "boolean" | "select";
-  required?: boolean;
-  default?: string | number | boolean;
-  help?: string;
-  placeholder?: string;
-  options?: Array<{ value: string; label: string }>;
-  /** Credential. Never carries a value; read back masked. */
-  secret?: boolean;
-  constraints?: { min?: number; max?: number; maxLength?: number };
-  /**
-   * What a blank value means for this optional field.
-   *
-   * `"omit"` (the default) drops the key, which is what a parser written as
-   * `z.string().min(1).optional()` accepts. `"empty"` sends `""`, for a key
-   * nested inside a required object whose parser demands it exist.
-   */
-  blankAs?: "omit" | "empty";
-}
-
-/** What a provider can do, so the UI never offers what it cannot honour. */
-export interface EmailProviderCapabilities {
-  attachments?: boolean;
-  connectionTest?: boolean;
-  replyTo?: boolean;
-  /** Only accepts a sender on a domain verified with the provider. */
-  requiresVerifiedSender?: boolean;
-}
+export type {
+  EmailProviderConfigField,
+  ProviderAvailability,
+} from "nextly/api/email-provider-descriptor-types";
 
 /**
- * Whether the server can actually run this provider right now.
+ * The browser-safe half of a provider definition, as the catalog sends it.
  *
- * A provider can be offered by the catalog and still be unusable, because the
- * transport library it needs is an optional peer dependency the host has not
- * installed. Mirrors `ProviderAvailability` in core: this is a wire contract
- * parsed from JSON rather than an imported type, so the two move together and
- * a change to one is a change to both.
+ * Core's descriptor, with two fields read differently on this side:
+ * - `type` keeps the built-in literals so editors complete them; core types it
+ *   as a plain string, because the registry can hold any provider;
+ * - `availability` is optional, although the server always sends it. Core
+ *   populates it for every descriptor, so a matched server guarantees it, but
+ *   the admin cannot guarantee the server it talks to is matched, and the
+ *   notice that reads it treats absence as "nothing to report". Requiring it
+ *   here would have the type promise what the code deliberately does not rely
+ *   on.
  */
-export type ProviderAvailability =
-  | { status: "ready" }
-  | {
-      status: "needs-dependency";
-      packageName: string;
-      installCommand: string;
-      docsUrl?: string;
-    };
-
-/**
- * The browser-safe half of a provider definition.
- *
- * Everything the form needs to render a provider the admin was never compiled
- * against, and nothing else: no stored values, no credentials.
- */
-export interface EmailProviderDescriptor {
+export type EmailProviderDescriptor = Omit<
+  CoreEmailProviderDescriptor,
+  "type" | "availability"
+> & {
   type: EmailProviderType;
-  label: string;
-  description?: string;
-  docsUrl?: string;
-  /** One line about which sender addresses this provider accepts. */
-  senderGuidance?: string;
-  capabilities: EmailProviderCapabilities;
-  configFields: EmailProviderConfigField[];
-  /**
-   * Optional on the CONSUMER side even though the server always sends it.
-   *
-   * Core populates this for every descriptor, so a matched server guarantees
-   * it. The admin cannot guarantee the server it is talking to is matched, and
-   * the notice that reads this already treats absence as "nothing to report" --
-   * so declaring it required here would have the type promise something the
-   * code deliberately does not rely on.
-   */
-  availability?: ProviderAvailability;
-}
+  availability?: CoreEmailProviderDescriptor["availability"];
+};
 
 export interface EmailProviderRecord {
   id: string;

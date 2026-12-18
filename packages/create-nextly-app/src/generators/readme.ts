@@ -38,11 +38,14 @@ export function generateProjectReadme({
           "string, and make sure the server is running before you start the site.",
         ];
 
+  // Every line is about this project: how to run it, where its content model
+  // and database are, and what is left to do. The page builder line applies
+  // only when the project has the plugin, so it says so rather than assuming.
   return [
     `# ${projectName}`,
     "",
-    "A site built with [Nextly](https://nextlyhq.com), the CMS that runs inside",
-    "your Next.js app and keeps your content in your own database.",
+    "A Next.js site with [Nextly](https://nextlyhq.com), an open-source Next.js",
+    "CMS that runs inside this app and keeps its content in your own database.",
     "",
     "## Start",
     "",
@@ -53,6 +56,16 @@ export function generateProjectReadme({
     "Open http://localhost:3000/admin/setup to create your admin account. Your",
     "site is at http://localhost:3000.",
     "",
+    "## Where things are",
+    "",
+    "- `nextly.config.ts` defines the content types. You can also create them in",
+    "  the admin while you develop.",
+    "- `.env` holds the database connection and the generated secret. Keep it out",
+    "  of git.",
+    "- If this project has the page builder (the Website start adds it), add one",
+    "  route file to show its pages on your site:",
+    "  https://nextlyhq.com/docs/page-builder#render-the-pages",
+    "",
     "## Database",
     "",
     ...databaseLines,
@@ -60,6 +73,7 @@ export function generateProjectReadme({
     "## Learn more",
     "",
     "- [Nextly docs](https://nextlyhq.com/docs)",
+    "- [Deploy your site](https://nextlyhq.com/docs/guides/deployment)",
     "- `AGENTS.md` tells coding agents how this project is set up.",
     "",
   ].join("\n");

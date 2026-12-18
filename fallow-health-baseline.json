@@ -1556,12 +1556,14 @@
     "packages/create-nextly-app/src/utils/template.ts": {
       "complexity_high": {
         "count": 1
-      },
+      }
+    },
+    "packages/create-nextly-app/src/utils/template/shipped-names.ts": {
       "complexity_moderate": {
         "count": 2
       },
       "crap_moderate": {
-        "count": 2
+        "count": 1
       }
     },
     "packages/create-nextly-app/tsdown.config.ts": {
@@ -1980,24 +1982,57 @@
         "count": 1
       }
     },
-    "packages/nextly/src/di/register.ts": {
-      "complexity_critical": {
-        "count": 2
-      },
-      "complexity_high": {
-        "count": 2
-      },
+    "packages/nextly/src/di/boot/boot-schema.ts": {
+      "complexity_moderate": {
+        "count": 1
+      }
+    },
+    "packages/nextly/src/di/boot/builder-targets.ts": {
       "complexity_moderate": {
         "count": 1
       },
-      "crap_critical": {
-        "count": 2
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "packages/nextly/src/di/boot/code-first-collections.ts": {
+      "complexity_critical": {
+        "count": 1
       },
-      "crap_high": {
-        "count": 2
+      "crap_critical": {
+        "count": 1
       },
       "crap_moderate": {
-        "count": 4
+        "count": 1
+      }
+    },
+    "packages/nextly/src/di/boot/code-first-components.ts": {
+      "complexity_moderate": {
+        "count": 1
+      },
+      "crap_high": {
+        "count": 1
+      }
+    },
+    "packages/nextly/src/di/boot/code-first-table-work.ts": {
+      "complexity_moderate": {
+        "count": 1
+      }
+    },
+    "packages/nextly/src/di/boot/plugin-init.ts": {
+      "complexity_high": {
+        "count": 1
+      },
+      "crap_high": {
+        "count": 1
+      }
+    },
+    "packages/nextly/src/di/boot/register-services-once.ts": {
+      "complexity_moderate": {
+        "count": 1
+      },
+      "crap_high": {
+        "count": 1
       }
     },
     "packages/nextly/src/direct-api/namespaces/email.ts": {
@@ -2305,18 +2340,27 @@
         "count": 1
       }
     },
-    "packages/nextly/src/domains/email/provider-definition.ts": {
-      "complexity_critical": {
-        "count": 1
-      },
-      "crap_critical": {
-        "count": 1
-      },
+    "packages/nextly/src/domains/email/provider-definition/config-field-checks.ts": {
       "crap_high": {
         "count": 1
       },
       "crap_moderate": {
-        "count": 3
+        "count": 1
+      }
+    },
+    "packages/nextly/src/domains/email/provider-definition/descriptor.ts": {
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "packages/nextly/src/domains/email/provider-definition/provider-checks.ts": {
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "packages/nextly/src/domains/email/provider-definition/secrets.ts": {
+      "complexity_high": {
+        "count": 1
       }
     },
     "packages/nextly/src/domains/email/services/attachment-resolver.ts": {
@@ -2517,6 +2561,35 @@
         "count": 1
       }
     },
+    "packages/nextly/src/domains/i18n/companion-join/component-languages.ts": {
+      "complexity_high": {
+        "count": 1
+      },
+      "complexity_moderate": {
+        "count": 1
+      }
+    },
+    "packages/nextly/src/domains/i18n/companion-join/populate.ts": {
+      "complexity_high": {
+        "count": 1
+      },
+      "complexity_moderate": {
+        "count": 1
+      }
+    },
+    "packages/nextly/src/domains/i18n/companion-join/status-filter.ts": {
+      "complexity_high": {
+        "count": 1
+      },
+      "crap_high": {
+        "count": 1
+      }
+    },
+    "packages/nextly/src/domains/i18n/companion-join/translation-status.ts": {
+      "crap_high": {
+        "count": 1
+      }
+    },
     "packages/nextly/src/domains/i18n/config/validate.ts": {
       "complexity_moderate": {
         "count": 1
@@ -2583,6 +2656,29 @@
       }
     },
     "packages/nextly/src/domains/schema/migrate/core-reconcile.ts": {
+      "complexity_moderate": {
+        "count": 1
+      },
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "packages/nextly/src/domains/schema/migrate/file-deletions/column-types.ts": {
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "packages/nextly/src/domains/schema/migrate/file-deletions/fact-reading.ts": {
+      "crap_moderate": {
+        "count": 3
+      }
+    },
+    "packages/nextly/src/domains/schema/migrate/file-deletions/file-walk.ts": {
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "packages/nextly/src/domains/schema/migrate/file-deletions/walk.ts": {
       "complexity_moderate": {
         "count": 1
       },
@@ -3286,26 +3382,101 @@
     },
     "packages/nextly/src/route-handler/route-parser.ts": {
       "complexity_critical": {
-        "count": 10
+        "count": 1
       },
       "crap_critical": {
-        "count": 10
+        "count": 1
+      }
+    },
+    "packages/nextly/src/route-handler/routes/collections.ts": {
+      "complexity_critical": {
+        "count": 1
+      },
+      "crap_critical": {
+        "count": 1
       },
       "crap_high": {
+        "count": 1
+      }
+    },
+    "packages/nextly/src/route-handler/routes/email.ts": {
+      "complexity_moderate": {
         "count": 2
       },
       "crap_moderate": {
-        "count": 3
+        "count": 1
+      }
+    },
+    "packages/nextly/src/route-handler/routes/roles.ts": {
+      "complexity_high": {
+        "count": 1
+      },
+      "crap_high": {
+        "count": 1
+      }
+    },
+    "packages/nextly/src/route-handler/routes/singles.ts": {
+      "complexity_high": {
+        "count": 1
+      },
+      "crap_high": {
+        "count": 1
+      }
+    },
+    "packages/nextly/src/route-handler/routes/users.ts": {
+      "complexity_moderate": {
+        "count": 1
+      },
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "packages/nextly/src/route-handler/routes/versions.ts": {
+      "complexity_high": {
+        "count": 1
+      },
+      "complexity_moderate": {
+        "count": 1
+      },
+      "crap_high": {
+        "count": 1
+      }
+    },
+    "packages/nextly/src/route-handler/routes/webhooks.ts": {
+      "complexity_critical": {
+        "count": 1
+      },
+      "crap_critical": {
+        "count": 1
+      }
+    },
+    "packages/nextly/src/route-handler/request/admin-meta.ts": {
+      "complexity_critical": {
+        "count": 1
+      },
+      "crap_critical": {
+        "count": 1
+      }
+    },
+    "packages/nextly/src/route-handler/request/authorization.ts": {
+      "complexity_critical": {
+        "count": 1
+      },
+      "crap_critical": {
+        "count": 1
+      },
+      "crap_moderate": {
+        "count": 1
       }
     },
     "packages/nextly/src/routeHandler.ts": {
       "complexity_critical": {
-        "count": 3
+        "count": 1
       },
       "crap_critical": {
-        "count": 4
+        "count": 1
       },
-      "crap_moderate": {
+      "crap_high": {
         "count": 1
       }
     },
