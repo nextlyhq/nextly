@@ -170,10 +170,17 @@ export const ApiKeyTable: React.FC<ApiKeyTableProps> = ({
               {hasWarning && (
                 <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
               )}
-              <Badge variant="default">{label}</Badge>
+              {/* Each badge keeps its words on one line, so two of them in
+                  the narrow column stack as badges rather than as broken
+                  words. */}
+              <Badge variant="default" className="whitespace-nowrap">
+                {label}
+              </Badge>
               {/* A key marked as an agent's says so beside its type. */}
               {row.forAgent && (
-                <Badge variant="outline">{AGENT_KEY_LABEL}</Badge>
+                <Badge variant="outline" className="whitespace-nowrap">
+                  {AGENT_KEY_LABEL}
+                </Badge>
               )}
             </div>
           );
