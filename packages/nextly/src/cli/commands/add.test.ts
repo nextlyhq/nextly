@@ -434,7 +434,9 @@ describe("nextly plugins add", () => {
 
     expect(printed.join("")).toContain("Checking @acme/p 1.0.0");
     // The exact version the plan shows is the one installed.
-    expect(install.runs).toEqual([["pnpm", "add", "@acme/p@1.0.0"]]);
+    expect(install.runs).toEqual([
+      ["pnpm", "add", "--save-exact", "@acme/p@1.0.0"],
+    ]);
     expect(install.steps).toEqual([
       "install @acme/p@1.0.0",
       "generate:types",
@@ -456,7 +458,7 @@ describe("nextly plugins add", () => {
     expect(await add()).toBeUndefined();
 
     // At the exact version the plan showed, as with every package manager.
-    expect(install.runs).toEqual([["bun", "add", "@acme/p@1.0.0"]]);
+    expect(install.runs).toEqual([["bun", "add", "--exact", "@acme/p@1.0.0"]]);
   });
 
   it("run again, changes no file, and installs the schema again", async () => {
@@ -614,6 +616,22 @@ export default defineConfig({ plugins: [made.plugin] });
     );
   });
 
+  it("leaves a config whose plugin list comes from another file as it is, where that list registers the plugin", async () => {
+    await installed(PLAIN);
+    const imported = `import { defineConfig } from "nextly/config";
+import { plugins } from "./plugins";
+
+export default defineConfig({ plugins });
+`;
+    await writeFile(join(project, "nextly.config.ts"), imported);
+    install.configured = ["@acme/p"];
+    expect(await add({ skipInstall: true })).toBeUndefined();
+    expect(await config()).toBe(imported);
+    expect(printed.join("")).toMatch(
+      /· config {7}nextly\.config\.ts registers it already/
+    );
+  });
+
   it("puts every file back when the loader refuses the config with the plugin, and stops before the database", async () => {
     await installed(PLAIN);
     install.refuses = true;
@@ -750,7 +768,9 @@ export default defineConfig({ plugins: [made.plugin] });
 
       registry = holding("1.0.0", "1.0.1");
       expect(await add({}, "@acme/p@1.0.0")).toBeUndefined();
-      expect(install.runs).toEqual([["pnpm", "add", "@acme/p@1.0.0"]]);
+      expect(install.runs).toEqual([
+        ["pnpm", "add", "--save-exact", "@acme/p@1.0.0"],
+      ]);
     });
 
     it("refuses, rather than installs another, when that version can't be had", async () => {
@@ -866,7 +886,7 @@ export default defineConfig({ plugins: [made.plugin] });
       expect(await manifest()).toBe(MANIFEST);
       expect(await lockfile()).toBe("");
       expect(install.runs).toEqual([
-        ["pnpm", "add", "@acme/p@1.0.0"],
+        ["pnpm", "add", "--save-exact", "@acme/p@1.0.0"],
         ["pnpm", "install", "--no-frozen-lockfile"],
       ]);
       expect(printed.join("")).toMatch(
@@ -1523,7 +1543,8 @@ export default defineConfig({ plugins });
       await installed(PLAIN);
       expect(await add()).toBeUndefined();
       expect(install.runs).toEqual([
-        ["pnpm", "add", "@acme/p@1.0.0", "@acme/helper@^1.0.0"],
+        ["pnpm", "add", "@acme/helper@^1.0.0"],
+        ["pnpm", "add", "--save-exact", "@acme/p@1.0.0"],
       ]);
     });
 
@@ -1588,18 +1609,22 @@ export default defineConfig({ plugins });
       }
     );
 
+    // A third-party plugin read from the registry is recorded at the exact
+    // version its plan shows, as a first-party one is: the package manager's
+    // default caret would let a later install move past the version the fit
+    // and access checks approved. Yarn 1 and Yarn Berry both take `--exact`.
     it.each([
-      ["pnpm", "pnpm-lock.yaml", "add"],
-      ["npm", "package-lock.json", "install"],
-      ["bun", "bun.lock", "add"],
-      ["yarn", "yarn.lock", "add"],
+      ["pnpm", "pnpm-lock.yaml", ["add", "--save-exact"]],
+      ["npm", "package-lock.json", ["install", "--save-exact"]],
+      ["bun", "bun.lock", ["add", "--exact"]],
+      ["yarn", "yarn.lock", ["add", "--exact"]],
     ])(
-      "installs a third-party plugin as before, with no exact flag, with %s",
+      "records a third-party plugin at exactly the version its plan shows, with %s",
       async (pm, lockfile, command) => {
         if (lockfile !== "pnpm-lock.yaml") await lockedWith(lockfile);
         await installed(PLAIN);
         expect(await add()).toBeUndefined();
-        expect(install.runs).toEqual([[pm, command, "@acme/p@1.0.0"]]);
+        expect(install.runs).toEqual([[pm, ...command, "@acme/p@1.0.0"]]);
       }
     );
 
@@ -1622,7 +1647,7 @@ export default defineConfig({ plugins });
       ]);
     });
 
-    it("records a third-party plugin's first-party companion exactly, and the plugin as before", async () => {
+    it("records a third-party plugin and its first-party companion exactly, in one run", async () => {
       registry = fixtureRegistry({
         packages: {
           "@acme/p": {
@@ -1655,11 +1680,11 @@ export default defineConfig({ plugins });
       await installed(PLAIN);
       expect(await add()).toBeUndefined();
       expect(install.runs).toEqual([
-        ["pnpm", "add", "@acme/p@1.0.0"],
         [
           "pnpm",
           "add",
           "--save-exact",
+          "@acme/p@1.0.0",
           "@nextlyhq/blocks-react@0.0.2-alpha.91",
         ],
       ]);
