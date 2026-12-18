@@ -33,7 +33,7 @@ import type {
 
 vi.mock("@nextlyhq/plugin-sdk", async importOriginal => ({
   ...(await importOriginal<typeof import("@nextlyhq/plugin-sdk")>()),
-  publicAddressOf: async () => ({ status: "resolved", path: "/shop/mower" }),
+  publicAddressOf: async () => ({ status: "resolved", path: "/shop/kettle" }),
   languageAddressOf: async (path: string) => ({ status: "resolved", path }),
   // Nothing saved in the SEO settings, so the plugin's options answer.
   getCachedNextly: async () => ({ findSingle: async () => ({}) }),
@@ -64,21 +64,21 @@ const ctx = {
 } as unknown as PluginContext;
 
 const input: PageMetadataInput = {
-  path: "/shop/mower",
+  path: "/shop/kettle",
   source: {
     kind: "entry",
     collection: "pages",
-    entry: { id: "p1", title: "Mower" },
+    entry: { id: "p1", title: "Kettle" },
   },
   code: {},
   derived: {},
 };
 
 const head: PageMetadataResolver = {
-  resolve: () => ({ title: "Mower", canonical: "/shop/mower" }),
+  resolve: () => ({ title: "Kettle", canonical: "/shop/kettle" }),
 };
 
-const PAGE_ID = "https://example.com/shop/mower#webpage";
+const PAGE_ID = "https://example.com/shop/kettle#webpage";
 const ORGANIZATION_ID = "https://example.com/#organization";
 const WEBSITE_ID = "https://example.com/#website";
 
@@ -96,7 +96,7 @@ function resolverWith(nodes: SiteStructuredDataNodes): PageMetadataResolver {
 const productOf = (page: StructuredDataPage) => ({
   "@type": "Product",
   "@id": `${page.url}#product`,
-  name: "Mower",
+  name: "Kettle",
   mainEntityOfPage: { "@id": page.ids.page },
   brand: { "@id": page.ids.owner },
   offers: { "@type": "Offer", price: 249, priceCurrency: "USD" },
@@ -111,8 +111,8 @@ describe("structuredData.nodes", () => {
     }).resolve(input);
 
     expect(asked).toMatchObject({
-      path: "/shop/mower",
-      url: "https://example.com/shop/mower",
+      path: "/shop/kettle",
+      url: "https://example.com/shop/kettle",
       source: input.source,
       ids: { page: PAGE_ID, website: WEBSITE_ID, owner: ORGANIZATION_ID },
     });
@@ -126,8 +126,8 @@ describe("structuredData.nodes", () => {
     const product = nodes.at(-1);
     expect(product).toEqual({
       "@type": "Product",
-      "@id": "https://example.com/shop/mower#product",
-      name: "Mower",
+      "@id": "https://example.com/shop/kettle#product",
+      name: "Kettle",
       mainEntityOfPage: { "@id": PAGE_ID },
       brand: { "@id": ORGANIZATION_ID },
       offers: { "@type": "Offer", price: 249, priceCurrency: "USD" },
@@ -171,9 +171,9 @@ describe("structuredData.nodes", () => {
     expect(organization).toHaveLength(1);
     expect(organization[0]?.name).toBe("Example");
     const products = nodes.filter(
-      each => each["@id"] === "https://example.com/shop/mower#product"
+      each => each["@id"] === "https://example.com/shop/kettle#product"
     );
-    expect(products.map(each => each.name)).toEqual(["Mower"]);
+    expect(products.map(each => each.name)).toEqual(["Kettle"]);
     expect(nodes.map(each => each["@type"])).not.toContain("Service");
     expect(logger.warn).toHaveBeenCalledTimes(3);
   });
