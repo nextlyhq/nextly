@@ -83,8 +83,10 @@ import {
 } from "../ownership/kept-elements";
 import {
   deletionsOfOperations,
-  removedElementsSourcesOn,
+  describeGoingWith,
   refuseRemovingOthersElements,
+  removedElementsSourcesOn,
+  type GoingWithColumn,
 } from "../ownership/removed-elements";
 import { generateRuntimeSchema } from "../services/runtime-schema-generator";
 
@@ -1421,21 +1423,25 @@ export class PushSchemaPipeline {
         // Judged on the answered plan, so a table or column the answers renamed keeps what it
         // carries rather than reading as dropped; refused here, before anything runs
         // (`removed-elements.ts`).
-        await refuseRemovingOthersElements({
-          deletions: deletionsOfOperations(resolvedOps),
-          exactNames: true,
-          dialect,
-          entity: "The schema change",
-          sources: removedElementsSourcesOn({
-            db,
+        // An index of a plugin no longer in the configuration that stands only on a removed column
+        // goes with it, and is named (`nameIndexesGoingWith`).
+        nameIndexesGoingWith(
+          await refuseRemovingOthersElements({
+            deletions: deletionsOfOperations(resolvedOps),
+            exactNames: true,
             dialect,
-            extensions,
-            configuredPlugins,
-            rows: elementOwners?.rows,
-          }),
-          // A push has the fields' columns, not their definitions: each column names its field.
-          fieldOf: (_table, column) => column,
-        });
+            entity: "The schema change",
+            sources: removedElementsSourcesOn({
+              db,
+              dialect,
+              extensions,
+              configuredPlugins,
+              rows: elementOwners?.rows,
+            }),
+            // A push has the fields' columns, not their definitions: each column names its field.
+            fieldOf: (_table, column) => column,
+          })
+        );
 
         // A column made NOT NULL over rows no answer fills is refused here, before anything runs:
         // every column the answered plan makes NOT NULL, not only those the classifier raised.
@@ -3518,4 +3524,13 @@ async function boundSqliteWait(
         `PRAGMA busy_timeout = ${String(Number.isFinite(previous) ? previous : 0)}`
       )
       .catch(() => undefined);
+}
+
+/**
+ * Names, in the push's output, each index of a plugin no longer in the configuration that the
+ * push takes with the columns it removes (`refuseRemovingOthersElements`).
+ */
+function nameIndexesGoingWith(going: readonly GoingWithColumn[]): void {
+  if (going.length === 0) return;
+  consoleLogger.info(`[Nextly schema] The change ${describeGoingWith(going)}.`);
 }

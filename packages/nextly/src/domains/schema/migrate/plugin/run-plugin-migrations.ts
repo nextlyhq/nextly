@@ -275,7 +275,7 @@ export async function pluginMigrationArgs(
 ): Promise<{
   pluginMigrationSets: PluginMigrationSet[];
   pluginsWithMigrations: Set<string>;
-  declaredPlugins: Set<string>;
+  declaredPlugins: ReadonlySet<string>;
   entitySources: PluginEntitySources;
 }> {
   const sets = await pluginMigrationSetsFrom(plugins);

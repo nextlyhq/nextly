@@ -112,6 +112,7 @@ import { type BusyTableRun, runUnitInTries } from "../busy-table/run-unit";
 import { boundedStopRecord } from "../busy-table/stopped-record";
 import { unresolvedAttempts } from "../events/migration-state";
 import { SchemaEventsRepository } from "../events/schema-events-repository";
+import { getActiveConfiguredPlugins } from "../extension/active-schema";
 import type { FieldMoveRequest, MoveEntity } from "../field-moves/check-move";
 import { movesFileFacts, planMovingEntity } from "../field-moves/entity-moves";
 import { keptValuesOf, type KeptValues } from "../field-moves/kept-values";
@@ -2653,6 +2654,10 @@ async function writeFiles(
     await onWritten(convert);
     offset += 1;
   }
+  const moves = await movesOf(deps, save, plan.table);
+  // An adopted table's history holds no other owner's index, so one that goes with a column the
+  // change removes is dropped first, before that column.
+  const going = await goingIndexDrops(deps, save, plan.table, adopt);
   const change = await generateFor(deps, {
     ...held,
     manifest: plan.next,
@@ -2661,7 +2666,14 @@ async function writeFiles(
     name: `${migrationSlug(save.slug)}_${save.change}`,
     table: plan.table,
     now: new Date(now.getTime() + offset),
-    ...(await movesOf(deps, save, plan.table)),
+    ...moves,
+    appended: {
+      ...moves.appended,
+      up: {
+        ...moves.appended.up,
+        first: [...going, ...moves.appended.up.first],
+      },
+    },
     ...fileResolutions(deps, save, plan.table),
     ...(save.keys === undefined
       ? {}
@@ -3564,14 +3576,18 @@ async function generateFor(
       Promise.resolve(renamesOf(candidates, args.save.renamedFields ?? [])),
     // Every file's deletions, in run order, judged before any is written: a column or table the
     // save removes takes with it no element another owner built there (`removed-elements.ts`).
-    judgeDeletions: deletions =>
-      refuseRemovingOthersElements({
+    // An index of a plugin no longer in the configuration that stands only on a removed column goes
+    // with it (`removed-elements.ts`), dropped first where the history does not hold it
+    // (`goingIndexDrops`); the save's own review asked about the column.
+    judgeDeletions: async deletions => {
+      await refuseRemovingOthersElements({
         deletions,
         dialect,
         entity: entityLabel(kindOf(args.save).kind, args.save.slug),
         sources: databaseRemovedElementsSources(deps.adapter, dialect),
         fieldOf: fieldOfRemoval(args.save, args.table, dialect),
-      }),
+      });
+    },
     now: args.now,
   });
   let result: Awaited<typeof generated>;
@@ -3686,6 +3702,70 @@ async function moveSentencesOf(
     for (const [column, sentence] of read) sentences.set(column, sentence);
   }
   return sentences;
+}
+
+/**
+ * The statements that drop, first, each index a plugin no longer in the configuration added to
+ * the collection's table that stands only on columns the save removes, where the save adopts its
+ * table. Such an index goes with them (`removed-elements.ts`), and an adopted table's history does
+ * not hold it, so no generated statement drops it: SQLite refuses to drop a column an index is on.
+ */
+async function goingIndexDrops(
+  deps: CollectionSaveDeps,
+  save: CollectionSave,
+  table: string,
+  /** The adoption file the save wrote, where it adopts its table; none otherwise. */
+  adopt: string | undefined
+): Promise<string[]> {
+  const removed = columnsTheSaveRemoves(save);
+  if (adopt === undefined || removed.size === 0) return [];
+  const dialect = deps.adapter.getCapabilities().dialect;
+  const configured = getActiveConfiguredPlugins();
+  const recorded = await readingOthersElements(`The save of ${table}`, () =>
+    readRecordedElementsOn(deps.adapter, [table])
+  );
+  const departed = new Set(
+    recorded.flatMap(element =>
+      element.kind === "index" &&
+      element.owner.kind === "plugin" &&
+      !configured.has(element.owner.id)
+        ? [element.name.toLowerCase()]
+        : []
+    )
+  );
+  if (departed.size === 0) return [];
+  const live = (
+    await introspectLiveSnapshot(deps.adapter.getDrizzle(), dialect, [table])
+  ).tables.find(t => t.name === table);
+  const ops: Operation[] = (live?.indexes ?? [])
+    .filter(
+      index =>
+        departed.has(index.name.toLowerCase()) &&
+        index.columns.length > 0 &&
+        index.columns.every(column => removed.has(column.toLowerCase()))
+    )
+    .map(index => ({ type: "drop_index", tableName: table, index }));
+  return ops.length === 0 || live === undefined
+    ? []
+    : generateStatements(ops, dialect, [live]);
+}
+
+/**
+ * The columns of the entity's own table that the save takes away, lower-cased: those of the fields
+ * its previous definition stores on the row that the new one no longer has, by name.
+ */
+function columnsTheSaveRemoves(save: CollectionSave): Set<string> {
+  if (save.previous === null) return new Set();
+  const kept = new Set(
+    fieldsStoredOnRow(
+      (save.entity?.fields ?? []) as unknown as FieldDefinition[]
+    ).map(field => field.name)
+  );
+  return new Set(
+    fieldsStoredOnRow(save.previous.fields as unknown as FieldDefinition[])
+      .filter(field => !kept.has(field.name))
+      .map(field => toSnakeCase(field.name).toLowerCase())
+  );
 }
 
 /**
