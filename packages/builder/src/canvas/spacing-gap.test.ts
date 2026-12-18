@@ -176,8 +176,18 @@ describe("whose space a block's top margin is", () => {
   it("is the container's gap, or the block's own margin that overrides it, in block flow", () => {
     const [first, second, third] = boxDrawn("block");
     expect(gapReadingOf(first)).toEqual({ kind: "none" });
-    expect(gapReadingOf(second)).toEqual({ kind: "gap", ownerId: "box" });
-    expect(gapReadingOf(third)).toEqual({ kind: "own", ownerId: "box" });
+    // With the gap's size, the length the block sits apart by, or would
+    // without its own margin.
+    expect(gapReadingOf(second)).toEqual({
+      kind: "gap",
+      ownerId: "box",
+      size: "16px",
+    });
+    expect(gapReadingOf(third)).toEqual({
+      kind: "own",
+      ownerId: "box",
+      size: "16px",
+    });
     // The marker is put back after each reading.
     expect(
       document
@@ -188,11 +198,11 @@ describe("whose space a block's top margin is", () => {
 
   it("is the gap for a block whose margin has a transition, which is left as it was", () => {
     const [, second] = boxDrawn("block", { transition: true });
-    expect(gapReadingOf(second)).toEqual({ kind: "gap", ownerId: "box" });
+    expect(gapReadingOf(second)).toMatchObject({ kind: "gap", ownerId: "box" });
     expect(second.hasAttribute("style")).toBe(false);
 
     second.setAttribute("style", "color: red");
-    expect(gapReadingOf(second)).toEqual({ kind: "gap", ownerId: "box" });
+    expect(gapReadingOf(second)).toMatchObject({ kind: "gap", ownerId: "box" });
     expect(second.getAttribute("style")).toBe("color: red");
   });
 
@@ -221,7 +231,11 @@ describe("whose space a block's top margin is", () => {
 
   it("is the block's own where the gap is a small length, not zero", () => {
     const [, , third] = boxDrawn("block", { gap: "0.5%" });
-    expect(gapReadingOf(third)).toEqual({ kind: "own", ownerId: "box" });
+    expect(gapReadingOf(third)).toEqual({
+      kind: "own",
+      ownerId: "box",
+      size: "0.5%",
+    });
   });
 
   it("overrides nothing once the container lays its blocks out flex", () => {

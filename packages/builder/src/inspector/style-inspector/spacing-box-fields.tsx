@@ -46,6 +46,12 @@ import { valuesForField } from "../../styles/style-variables";
 import { withSectionFold } from "../panel-folds";
 import { usePanelFolds } from "../panel-folds-context";
 
+import {
+  gapStartingNumber,
+  MarginGapLine,
+  useMarginGap,
+  type MarginGap,
+} from "./margin-gap";
 import { SectionHeld } from "./section-held";
 import {
   heldPreset,
@@ -56,6 +62,7 @@ import {
   type SectionAxis,
 } from "./section-padding";
 import {
+  lengthWords,
   linkingKeeps,
   rowShown,
   sideOfControl,
@@ -121,12 +128,6 @@ function isRecord(value: unknown): value is Record<string, StyleValue> {
 
 /** A zero length as it may be stored or written: "0", "0px", "0rem". */
 const ZERO = /^[+-]?0*(?:\.0*)?(?:[a-z%]+)?$/i;
-
-/** A length as a row says it: "24 px", "1.5 rem", "10%". */
-function lengthWords(text: string): string {
-  const match = /^(-?[\d.]+)([a-z]+)$/i.exec(text.trim());
-  return match === null ? text.trim() : `${match[1]} ${match[2]}`;
-}
 
 /**
  * CSS a row cannot say as written: a function (`var()`, `calc()`,
@@ -405,6 +406,9 @@ function SpacingGroup({
   const width = useCanvasWidth();
   const group = useGroupReading(property, surroundings);
   const edits = useGroupEdits(group, surroundings);
+  // The gap of the container holding the block, which its top margin meets:
+  // read for the Margin alone.
+  const gap = useMarginGap(surroundings, property.property === "margin");
   const rows = spacingRows(group.sides, surroundings.orientation, edits.linked)
     .map(row => readRow(row, group))
     .filter(each => each.control !== undefined);
@@ -455,10 +459,12 @@ function SpacingGroup({
           group={group}
           width={width}
           tokens={surroundings.tokens}
+          gap={gap}
           onPick={value => edits.pick(each.row, value)}
           onReset={() => edits.reset(each.row)}
         />
       ))}
+      <MarginGapLine gap={gap} />
       <GrowthLine named={growing?.named} width={width} />
       {group.writes.issue === null ? null : (
         <p className="nx-inspector__error" role="alert" id={issueId}>
@@ -772,6 +778,7 @@ function GroupRow({
   group,
   width,
   tokens,
+  gap,
   onPick,
   onReset,
 }: {
@@ -783,6 +790,8 @@ function GroupRow({
   group: GroupReading;
   width: number;
   tokens: SiteTokenSet | undefined;
+  /** The gap the block's top margin meets, for a Margin row writing it. */
+  gap: MarginGap | undefined;
   onPick: (value: StyleValue) => CommitOutcome;
   onReset: () => void;
 }): React.JSX.Element | null {
@@ -808,7 +817,14 @@ function GroupRow({
       )}
       control={control}
       custom={custom}
-      inForce={inForceHint(shown, named, width)}
+      // Where nothing else is in force on a row writing the block's top, the
+      // container's gap is: "Custom…" starts from it.
+      inForce={
+        inForceHint(shown, named, width) ??
+        (row.controls.some(each => sideOfControl(each) === "blockStart")
+          ? gapStartingNumber(gap)
+          : undefined)
+      }
       tokens={tokens}
       readOnly={group.readOnly}
       resetWords={SPACING_ROW_WORDS.backToDefault}

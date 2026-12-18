@@ -87,11 +87,17 @@ function spacesWithGap(display: string): boolean {
  *   margin outranks it, so the gap does not reach this block.
  *
  * `ownerId` is the node whose gap it is: the container, or the loop around
- * the entry wrapper that holds the rule.
+ * the entry wrapper that holds the rule. `size` is the gap's computed length
+ * ("24px"), read where the compiler writes it, on the element holding the
+ * rule: the length the block sits apart by, or would without its own margin.
  */
 export type GapReading =
   | { readonly kind: "none" }
-  | { readonly kind: "gap" | "own"; readonly ownerId: string };
+  | {
+      readonly kind: "gap" | "own";
+      readonly ownerId: string;
+      readonly size: string;
+    };
 
 const NO_GAP: GapReading = { kind: "none" };
 
@@ -133,11 +139,15 @@ export function gapReadingOf(block: Element): GapReading {
   // is taken off; a margin there is the child's own.
   const held = view.getComputedStyle(holder);
   if (spacesWithGap(held.display)) return NO_GAP;
-  if (gapDecidesMargin(view, block, holder)) return { kind: "gap", ownerId };
+  // The compiler writes the container type's gap as `gap` on the container
+  // too, so its size is read there.
+  const size = held.rowGap;
+  if (gapDecidesMargin(view, block, holder)) {
+    return { kind: "gap", ownerId, size };
+  }
   // Taking out a gap of zero moves no margin either, and there is no gap for
-  // the block's own to override. The compiler writes the container type's
-  // gap as `gap` on the container too, so its size is read there.
-  return isZeroLength(held.rowGap) ? NO_GAP : { kind: "own", ownerId };
+  // the block's own to override.
+  return isZeroLength(size) ? NO_GAP : { kind: "own", ownerId, size };
 }
 
 /**
