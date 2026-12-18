@@ -312,6 +312,7 @@
     "resolve-schema-mismatch",
     "run-refused-ai-access-off",
     "safety-copy-not-available",
+    "schema-comparison-failed",
     "schema-drift",
     "schema-lock-lost",
     "schema-lock-unavailable",
