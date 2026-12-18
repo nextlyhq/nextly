@@ -103,7 +103,23 @@ export interface SchemaChangeNoticeDeps {
   notices?: NoticesService;
   /** When the change was applied; now where not given. */
   at?: Date;
+  /**
+   * How many hours back the journal is read, the hour of `at` included: 2
+   * where not given, for a writer recording the change it just applied (the
+   * hour before too, for a change that ended just before the hour turned).
+   * A site catching up on changes applied while it was not running reads
+   * {@link CATCH_UP_HOURS}.
+   */
+  lookbackHours?: number;
 }
+
+/**
+ * How far back a site looks, at its start or when it finds the stored schema
+ * version moved, for changes applied without it to journal them (a deploy's
+ * `nextly migrate`): a day, so a deploy that migrates hours before the site
+ * restarts still reaches the super admins, in the hour it was applied.
+ */
+export const CATCH_UP_HOURS = 24;
 
 /** The journal's table. */
 const SCHEMA_EVENTS_TABLE = "nextly_schema_events";
@@ -162,15 +178,16 @@ function occurrenceOf(hour: Date): string {
 }
 
 /**
- * The changes applied in the hour `at` falls in and the hour before it, by
- * hour. The hour before is read too, so a change that ended just before the
- * hour turned, recorded just after, still reaches its own hour's item.
+ * The changes applied in the `hours` hours up to and including the one `at`
+ * falls in, by hour: each reaches its own hour's item, however late it is
+ * recorded within the window.
  */
 async function changesByHour(
   adapter: DrizzleAdapter,
-  at: Date
+  at: Date,
+  hours: number
 ): Promise<Map<string, AppliedChange[]>> {
-  const from = new Date(hourOf(at).getTime() - HOUR_MS);
+  const from = new Date(hourOf(at).getTime() - (hours - 1) * HOUR_MS);
   const until = new Date(hourOf(at).getTime() + HOUR_MS);
   // Read on the started-at index: a change ending in the window started at
   // most an hour before it, for any apply that takes under an hour.
@@ -366,7 +383,11 @@ export async function recordSchemaChangeNotices(
 ): Promise<void> {
   try {
     if (!(await onProductionDatabase(deps))) return;
-    const byHour = await changesByHour(deps.adapter, deps.at ?? new Date());
+    const byHour = await changesByHour(
+      deps.adapter,
+      deps.at ?? new Date(),
+      Math.max(1, deps.lookbackHours ?? 2)
+    );
     if (byHour.size === 0) return;
     const admins = await superAdmins(deps.adapter);
     if (admins.length === 0) return;
@@ -404,10 +425,12 @@ export async function recordSchemaChangeNotices(
 
 /**
  * The same, for a writer that holds no adapter of its own (the push
- * pipeline's journal): on the running site's adapter, where it has one.
- * Never throws.
+ * pipeline's journal, the site's own start): on the running site's adapter,
+ * where it has one. Never throws.
  */
-export async function afterSchemaChangeApplied(at?: Date): Promise<void> {
+export async function afterSchemaChangeApplied(
+  options: { at?: Date; lookbackHours?: number } = {}
+): Promise<void> {
   if (!container.has("adapter")) return;
   const logger = container.has("logger")
     ? container.get<Logger>("logger")
@@ -418,6 +441,40 @@ export async function afterSchemaChangeApplied(at?: Date): Promise<void> {
     ...(container.has("noticesService")
       ? { notices: container.get<NoticesService>("noticesService") }
       : {}),
-    ...(at === undefined ? {} : { at }),
+    ...options,
   });
+}
+
+// The adapters a start has already caught up for, kept on `globalThis` so the
+// several copies of this module a Next.js server holds share it. A WeakSet:
+// a process that connects again to another database catches up again.
+const globalForCatchUp = globalThis as unknown as {
+  __nextly_schemaChangeCaughtUp_v1?: WeakSet<object>;
+};
+
+/**
+ * Catch the super admins up on schema changes applied while this site was
+ * not running to journal them, such as a deploy's `nextly migrate`: the
+ * journal's last {@link CATCH_UP_HOURS} hours, each change in its own hour's
+ * item. Recording the same snapshot again changes nothing, so a repeat, or
+ * two instances at once, adds no item and marks none unread twice.
+ *
+ * `"start"` runs once per process and database, from whichever comes first
+ * of the start's background work and the first read of the stored schema
+ * version; `"version-moved"` runs each time the site finds that version moved
+ * under it. On a database that is not production's it costs one stamp read.
+ * Never throws; callers do not wait for it.
+ */
+export async function catchUpSchemaChangeNotices(
+  reason: "start" | "version-moved"
+): Promise<void> {
+  if (!container.has("adapter")) return;
+  if (reason === "start") {
+    const adapter = container.get<object>("adapter");
+    globalForCatchUp.__nextly_schemaChangeCaughtUp_v1 ??= new WeakSet();
+    const caughtUp = globalForCatchUp.__nextly_schemaChangeCaughtUp_v1;
+    if (caughtUp.has(adapter)) return;
+    caughtUp.add(adapter);
+  }
+  await afterSchemaChangeApplied({ lookbackHours: CATCH_UP_HOURS });
 }

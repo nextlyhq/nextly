@@ -58,7 +58,7 @@ import { createAdapter } from "../../../../database/factory";
 import { getDialectTables } from "../../../../database/index";
 import { container } from "../../../../di/container";
 import { shutdownServices } from "../../../../di/register";
-import { shutdownNextly } from "../../../../init";
+import { getNextly, shutdownNextly, startSettled } from "../../../../init";
 import {
   createTestNextly,
   getConfiguredTestDialects,
@@ -68,6 +68,7 @@ import {
 import { ServiceContainer } from "../../../../services";
 import { isSuperAdmin } from "../../../../services/lib/permissions";
 import { _resetEnvCache } from "../../../../shared/lib/env";
+import { sanitizeConfig } from "../../../../shared/types/config";
 import { consoleLogger } from "../../../../shared/types";
 import type { SiteEnvironment } from "../../../environments/environments";
 import type { SiteStamp } from "../../../environments/stamp/shape";
@@ -80,6 +81,7 @@ import type {
 } from "../../../notices/notices-service";
 import { setNonInteractive } from "../../migrate/can-prompt";
 import { DrizzleMigrationJournal } from "../migration-journal";
+import { recordSchemaChangeNotices } from "../schema-change-notice";
 
 type LoadedConfig = Parameters<typeof MergeSetupResultIntoConfig>[0];
 
@@ -165,6 +167,12 @@ async function stampAs(
   ).toBe(environment);
 }
 
+/**
+ * When each case's site is set up: two days before its changes, so its own
+ * first push and first migration fall outside the day a site looks back on.
+ */
+const SET_UP_AT = new Date(Date.UTC(2026, 11, 16, 2, 0, 0, 0));
+
 /** 18 December 2026 at `hour`:`minute`, UTC. */
 function at(hour: number, minute = 0): Date {
   return new Date(Date.UTC(2026, 11, 18, hour, minute, 0, 0));
@@ -185,9 +193,9 @@ describe.each(getConfiguredTestDialects())(
 
     beforeEach(() => {
       vi.useFakeTimers({ toFake: ["Date"] });
-      // The site starts hours before the changes: its own first push is
+      // The site starts days before the changes: its own first push is
       // journaled at its start, outside every hour a case reads.
-      vi.setSystemTime(at(2, 0));
+      vi.setSystemTime(SET_UP_AT);
     });
 
     afterEach(async () => {
@@ -340,6 +348,42 @@ describe.each(getConfiguredTestDialects())(
       ]);
     });
 
+    it("gives one item, counted right, when two instances catch up on the same hour at once", async () => {
+      // The changes journaled while the database reads as local, so nothing
+      // records them yet; then production's, and two catch-ups run at once,
+      // as two instances starting together do.
+      const { sara, omar } = await site("local");
+      await change(at(5, 5), "scn-posts", sara);
+      await change(at(5, 10), "scn-pages");
+      expect(await items(omar)).toEqual([]);
+      const adapter = current!.adapter as unknown as DrizzleAdapter;
+      await stampAs(adapter, "production");
+      vi.setSystemTime(at(5, 20));
+      const catchUp = () =>
+        recordSchemaChangeNotices({
+          adapter,
+          logger: consoleLogger,
+          notices: notices(),
+          lookbackHours: 24,
+        });
+      await Promise.all([catchUp(), catchUp()]);
+      const mine = await items(omar);
+      expect(mine.map(item => [item.title, item.body, item.readAt])).toEqual([
+        [
+          "Schema changed by Sara and 1 other · 2 changes",
+          "Posts, and 1 more",
+          null,
+        ],
+      ]);
+      // Read once, a third catch-up of the same hour leaves it read: the
+      // same snapshot again is no repeat to report.
+      await notices().markRead({ userId: omar, ids: [mine[0]!.id] });
+      await catchUp();
+      const after = await items(omar);
+      expect(after).toHaveLength(1);
+      expect(after[0]?.readAt).not.toBeNull();
+    });
+
     it("records nothing on a development database, whatever wrote the change", async () => {
       const { sara, omar, eve } = await site("local");
       // A push from code, a schema save and a config reload's push.
@@ -380,7 +424,7 @@ describe.each(getConfiguredTestDialects())(
       vi.stubEnv("NODE_ENV", undefined);
       _resetEnvCache();
       vi.useFakeTimers({ toFake: ["Date"] });
-      vi.setSystemTime(at(2, 0));
+      vi.setSystemTime(SET_UP_AT);
     }, 60_000);
 
     afterEach(async () => {
@@ -479,8 +523,8 @@ describe.each(getConfiguredTestDialects())(
             email: `${name}@example.com`,
             name,
             isActive: true,
-            createdAt: at(2, 0),
-            updatedAt: at(2, 0),
+            createdAt: SET_UP_AT,
+            updatedAt: SET_UP_AT,
           });
         }
         for (const admin of [ids.sara!, ids.omar!]) {
@@ -488,7 +532,7 @@ describe.each(getConfiguredTestDialects())(
             id: randomUUID(),
             userId: admin,
             roleId: role,
-            createdAt: at(2, 0),
+            createdAt: SET_UP_AT,
           });
         }
         return ids;
@@ -539,33 +583,67 @@ describe.each(getConfiguredTestDialects())(
       }
     }
 
-    it("tells the super admins of a deploy's migration on production's database", async () => {
+    /**
+     * A production start of `config` once the deploy has migrated, as the
+     * site restarting after a deploy is: each person's schema-change items,
+     * by their title and body, once the start's background work settled.
+     */
+    async function afterProductionStart(
+      config: unknown,
+      people: readonly string[]
+    ): Promise<string[][][]> {
+      vi.stubEnv("NODE_ENV", "production");
+      _resetEnvCache();
+      try {
+        await getNextly({ config: sanitizeConfig(config as never) as never });
+        await startSettled();
+        const notices = container.get<NoticesService>("noticesService");
+        const each: string[][][] = [];
+        for (const userId of people) {
+          const page = await notices.find({ userId });
+          each.push(
+            page.rows
+              .filter(row => row.kind === "schema.changed")
+              .map(row => [row.title, row.body ?? ""])
+          );
+        }
+        return each;
+      } finally {
+        await shutdownNextly();
+        await shutdownServices();
+        vi.stubEnv("NODE_ENV", undefined);
+        _resetEnvCache();
+      }
+    }
+
+    it("tells the super admins of a deploy's migration once production's site starts", async () => {
       const { sara, omar, eve } = await liveSite("production");
       vi.setSystemTime(at(5, 0));
-      await deploy(
-        "add_tags",
-        defineConfig({ collections: [POSTS_WITH_TAGS] })
-      );
+      const config = defineConfig({ collections: [POSTS_WITH_TAGS] });
+      await deploy("add_tags", config);
       const file = await lastApplied();
-      const items = await stored();
-      for (const admin of [sara!, omar!]) {
-        expect(items.filter(item => item.userId === admin)).toEqual([
-          {
-            userId: admin,
-            data: { people: [], byDeploy: true, changed: [file], changes: 1 },
-          },
-        ]);
-      }
-      expect(items.filter(item => item.userId === eve)).toEqual([]);
+      // The command itself records nothing: it starts no site, so who is a
+      // super admin cannot be decided there.
+      expect(await stored()).toEqual([]);
+      vi.setSystemTime(at(5, 20));
+      expect(await afterProductionStart(config, [sara!, omar!, eve!])).toEqual([
+        [["Schema changed by a deploy", file]],
+        [["Schema changed by a deploy", file]],
+        [],
+      ]);
     });
 
-    it("tells no one of a migration on a local database", async () => {
-      await liveSite("local");
+    it("tells no one of a migration on a local database, whatever starts after it", async () => {
+      const { sara, omar, eve } = await liveSite("local");
       vi.setSystemTime(at(5, 0));
-      await deploy(
-        "add_tags",
-        defineConfig({ collections: [POSTS_WITH_TAGS] })
-      );
+      const config = defineConfig({ collections: [POSTS_WITH_TAGS] });
+      await deploy("add_tags", config);
+      vi.setSystemTime(at(5, 20));
+      expect(await afterProductionStart(config, [sara!, omar!, eve!])).toEqual([
+        [],
+        [],
+        [],
+      ]);
       expect(await stored()).toEqual([]);
     });
   }
