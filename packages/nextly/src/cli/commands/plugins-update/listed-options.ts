@@ -205,6 +205,14 @@ export async function importedPackages(
   return { packages: walk.packages, complete: walk.complete };
 }
 
+/** The package an import names: `@acme/notes` for `@acme/notes/server`, `seo` for `seo/admin`. */
+function packageOf(source: string): string {
+  const parts = source.split("/");
+  return (source.startsWith("@") ? parts.slice(0, 2) : parts.slice(0, 1)).join(
+    "/"
+  );
+}
+
 /** What reading a config through its own files has found so far. */
 interface Walk {
   packages: Set<string>;
@@ -221,7 +229,7 @@ interface Walk {
  */
 async function follow(walk: Walk, from: string, source: string): Promise<void> {
   if (!source.startsWith(".")) {
-    walk.packages.add(source);
+    walk.packages.add(packageOf(source));
     return;
   }
   const local =

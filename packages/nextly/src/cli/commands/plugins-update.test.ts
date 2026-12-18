@@ -765,6 +765,15 @@ describe("a plugin another plugin of the site needs", () => {
     expect(planOf((await run).result.plugins).update.to.version).toBe("1.1.0");
   });
 
+  it("refuses a tag asked for that points to a version the other plugin does not accept", async () => {
+    await withUser();
+    const { run } = update("@acme/dep@latest", { plan: true }, plugins);
+    await expect(run).rejects.toMatchObject({
+      code: "PLUGIN_DOES_NOT_FIT",
+      why: expect.stringContaining("this would be 2.0.0"),
+    });
+  });
+
   it("refuses a version asked for that the other plugin does not accept, before anything changes", async () => {
     await withUser();
     const before = await files();
@@ -1143,6 +1152,24 @@ describe("--all", () => {
       }
     );
     expect(asked.sort()).toEqual(["@acme/declared-only", "@acme/notes"]);
+  });
+
+  it("counts a plugin the config imports through one of its package's subpaths", async () => {
+    await project(V1);
+    await writeFile(
+      join(cwd, "nextly.config.ts"),
+      `import { defineConfig } from "nextly/config";\nimport { notesPlugin } from "@acme/notes/server";\n\nexport default defineConfig({ plugins: [notesPlugin] });\n`
+    );
+    const asked: string[] = [];
+    await runUpdateAll(
+      { cwd },
+      createContext({ noColor: true, quiet: true }),
+      async name => {
+        asked.push(name);
+        return { result: { plugins: [] }, exitCode: 0 };
+      }
+    );
+    expect(asked).toEqual(["@acme/notes"]);
   });
 
   it("passes no question on to each plugin's run where this one may ask none", async () => {

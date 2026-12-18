@@ -7,7 +7,6 @@
  * @module cli/commands/plugins-update/choose-version
  */
 import gt from "semver/functions/gt.js";
-import valid from "semver/functions/valid.js";
 
 import {
   pluginFitsSite,
@@ -20,6 +19,7 @@ import { addWouldTake, sameTrack } from "../plugins-add/fit-check";
 import { findInstalledPackage } from "../plugins-add/installed-package";
 import {
   versionsNewestFirst,
+  versionToInstall,
   type RegistryPackage,
 } from "../plugins-add/registry-read";
 
@@ -91,9 +91,12 @@ export function chooseVersion(input: {
   // one that is not published or does not fit; one another plugin refuses
   // is refused here, before anything is installed.
   if (wanted !== undefined) {
-    const reasons = valid(wanted) === null ? [] : refusedBy(wanted);
+    // A tag or a range as the add resolves it, so the version checked is
+    // the one it would install.
+    const resolved = versionToInstall(found, wanted, undefined);
+    const reasons = resolved === undefined ? [] : refusedBy(resolved);
     if (reasons.length > 0) {
-      throw pluginDoesNotFit({ name: found.name, version: wanted, reasons });
+      throw pluginDoesNotFit({ name: found.name, version: resolved, reasons });
     }
     return { kind: "to", version: wanted };
   }
