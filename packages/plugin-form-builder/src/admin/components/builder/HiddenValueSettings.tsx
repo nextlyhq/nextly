@@ -24,9 +24,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@nextlyhq/ui";
-import type { JSX } from "react";
+import { type JSX, useState } from "react";
 
-import { HIDDEN_PREFILL_SOURCES } from "../../../config/hidden-prefill";
+import {
+  HIDDEN_PREFILL_SOURCES,
+  isPrefillParam,
+} from "../../../config/hidden-prefill";
 import type { HiddenFieldPrefill, HiddenFormField } from "../../../types";
 
 import { fromPanelField, withFormOnly } from "./panel-field";
@@ -77,7 +80,12 @@ export function HiddenValueSettings(
   // Read as stored, so a parameter still being typed stays in its box.
   const stored = form.prefill;
   const source: ValueSource = stored?.source ?? "fixed";
-  const param = stored?.source === "query" ? stored.param : "";
+  // The last name typed, kept while another source is chosen, so coming
+  // back to Address parameter brings it back.
+  const [lastParam, setLastParam] = useState(
+    stored?.source === "query" ? stored.param : ""
+  );
+  const param = stored?.source === "query" ? stored.param : lastParam;
   const update = (changes: Partial<HiddenFormField>) =>
     onChange(withFormOnly(field, changes));
   const sourceId = `${field.id}-hidden-source`;
@@ -133,10 +141,12 @@ export function HiddenValueSettings(
             placeholder="utm_source"
             disabled={readOnly}
             value={param}
-            aria-invalid={param === "" ? true : undefined}
-            onChange={e =>
-              update({ prefill: { source: "query", param: e.target.value } })
-            }
+            // Said at once rather than when the save is refused.
+            aria-invalid={isPrefillParam(param) ? undefined : true}
+            onChange={e => {
+              setLastParam(e.target.value);
+              update({ prefill: { source: "query", param: e.target.value } });
+            }}
           />
         </div>
       ) : null}

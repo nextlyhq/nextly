@@ -30,10 +30,7 @@ import type {
 } from "@nextlyhq/plugin-sdk/blocks";
 import { formAvailability, trustedClientIp, type PluginContext } from "nextly";
 
-import {
-  hiddenPrefillOf,
-  PREFILL_MOST_CHARACTERS,
-} from "../config/hidden-prefill";
+import { cutPrefillValue, hiddenPrefillOf } from "../config/hidden-prefill";
 import { publicBotCheck } from "../handlers/bot-check";
 import { publicOneResponse } from "../handlers/one-response";
 import { submitForm } from "../handlers/submit-form";
@@ -415,13 +412,14 @@ async function everyForm(
 
 /**
  * The stored form's hidden fields: the value each sends where the post gives
- * none, read from the stored form; and those whose value is fixed, which a
- * post never changes. Only a field filled from the page
- * (`hiddenPrefillOf`) takes what the page sent for it.
+ * none, read from the stored form; those whose value is fixed, which a post
+ * never changes; and those filled from the page (`hiddenPrefillOf`), which
+ * take what the page sent for them.
  */
 interface StoredHidden {
   readonly values: ReadonlyMap<string, string>;
   readonly fixed: ReadonlySet<string>;
+  readonly filled: ReadonlySet<string>;
 }
 
 /** {@link StoredHidden} for `row`. */
@@ -429,9 +427,10 @@ function storedHiddenOf(row: FormRow | undefined): StoredHidden {
   const stored = Array.isArray(row?.fields) ? row.fields : [];
   const values = new Map<string, string>();
   const fixed = new Set<string>();
+  const filled = new Set<string>();
   for (const field of stored as Record<string, unknown>[]) {
     if (field?.type !== "hidden" || typeof field.name !== "string") continue;
-    if (hiddenPrefillOf(field) === undefined) fixed.add(field.name);
+    (hiddenPrefillOf(field) === undefined ? fixed : filled).add(field.name);
     if (
       typeof field.defaultValue === "string" ||
       typeof field.defaultValue === "number"
@@ -439,7 +438,7 @@ function storedHiddenOf(row: FormRow | undefined): StoredHidden {
       values.set(field.name, String(field.defaultValue));
     }
   }
-  return { values, fixed };
+  return { values, fixed, filled };
 }
 
 /**
@@ -469,12 +468,9 @@ function submittedData(
     if (hidden.fixed.has(field.name)) continue;
     const values = postedValues(field, answers);
     if (values.length === 0) continue;
-    if (field.provider?.["forms-prefill"] !== undefined) {
+    if (hidden.filled.has(field.name)) {
       // Filled from the page: kept to the most a filled value holds.
-      data[field.name] = values[values.length - 1]?.slice(
-        0,
-        PREFILL_MOST_CHARACTERS
-      );
+      data[field.name] = cutPrefillValue(values[values.length - 1] ?? "");
       continue;
     }
     if (field.kind === "checkbox" && field.options === undefined) {

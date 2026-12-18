@@ -103,6 +103,17 @@ describe("a hidden field filled from the page", () => {
     expect(filled.value).toBe("x".repeat(2000));
   });
 
+  it("cuts a value at whole characters, never inside one", async () => {
+    window.history.replaceState(
+      null,
+      "",
+      `/p?ref=${"x".repeat(1999)}${encodeURIComponent("😀".repeat(3))}`
+    );
+    const filled = formFilledFrom("query", "ref");
+    new Function(await servedModule())();
+    expect(filled.value).toBe(`${"x".repeat(1999)}😀`);
+  });
+
   it("fills a form that arrives after the module runs", async () => {
     window.history.replaceState(null, "", "/pricing?utm_source=ad");
     new Function(await servedModule())();

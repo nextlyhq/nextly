@@ -172,6 +172,29 @@ describe("a hidden field's value", () => {
     expect(saved()[0]).toStrictEqual(CAMPAIGN);
   });
 
+  it("keeps the parameter typed while another source is chosen, and marks a name it can't read", async () => {
+    const { user, saved } = view([CAMPAIGN]);
+    await open(user, "Campaign");
+    await valueFrom(user, "Address parameter");
+    const name = screen.getByRole("textbox", { name: "Parameter name" });
+    await user.type(name, "utm source");
+    expect(name).toHaveAttribute("aria-invalid", "true");
+    await user.clear(name);
+    await user.type(name, "utm_source");
+    expect(name).not.toHaveAttribute("aria-invalid");
+
+    await valueFrom(user, "Page title");
+    await valueFrom(user, "Address parameter");
+    expect(screen.getByRole("textbox", { name: "Parameter name" })).toHaveValue(
+      "utm_source"
+    );
+    await save(user);
+    expect(saved()[0]).toStrictEqual({
+      ...CAMPAIGN,
+      prefill: { source: "query", param: "utm_source" },
+    });
+  });
+
   it("reads a stored prefill back into its settings", async () => {
     const { user } = view([
       {

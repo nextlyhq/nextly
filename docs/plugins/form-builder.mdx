@@ -375,8 +375,8 @@ Additional field helpers: `number()`, `phone()`, `url()`, `radio()`, `file()`, `
 
 ### Hidden fields filled from the page
 
-A hidden field sends its `defaultValue` with every submission. Give it a `prefill` to fill it
-from the page the form is sent from instead, such as a campaign's `utm_source` for
+On a page builder page, a hidden field sends its `defaultValue` with every submission. Give it
+a `prefill` to fill it from the page the form is sent from instead, such as a campaign's `utm_source` for
 attribution. In the builder, a Hidden field's **Value from** offers the same choices, and its
 value becomes the **Fallback value**:
 
@@ -399,10 +399,9 @@ hidden({
 });
 ```
 
-- On a page builder page the plugin's page script fills the field as the page loads and again
-  as the form is sent, so the value is the page's as it is then. Where the source gives
-  nothing (no such parameter), or the visitor's browser runs no JavaScript, the field's
-  `defaultValue` is sent.
+- On a page builder page the plugin's page script fills the field as the form is sent, so the
+  value is the page's as it is then. Where the source gives nothing (no such parameter), or
+  the visitor's browser runs no JavaScript, the field's `defaultValue` is sent.
 - A filled value keeps at most 2,000 characters.
 - The value is read from the address of the page the form is on. A visitor who lands on one
   page with `?utm_source=…` and then moves to the page with the form arrives without it: carry
@@ -411,8 +410,14 @@ hidden({
   posted for it is ignored, so a visitor can't change it.
 - A parameter's name holds 1 to 100 letters, digits or `_ - . [ ]`; another name, or a
   `source` not listed here, is refused when the form is saved.
-- On a page of your own code, the public read of the form (`GET /api/forms/:slug`) returns
-  each field's `prefill`: fill the field yourself before you send it.
+- **Page address** and **Previous page** keep whatever those addresses hold, which can
+  include a token or someone's details in a query (a sign-in link, say). Prefer an
+  **Address parameter** naming exactly what you need.
+- The JSON route, `POST /api/forms/:slug/submit`, takes the hidden values your code sends as
+  they are: it fills no `defaultValue`, applies no `prefill` and keeps no value fixed. On a
+  page of your own code, read each field's `defaultValue` and `prefill` from the public read
+  of the form (`GET /api/forms/:slug`) and send the value yourself; a fixed value there is
+  one a visitor could change.
 
 ### Consent fields
 

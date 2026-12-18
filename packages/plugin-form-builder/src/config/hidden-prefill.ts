@@ -37,6 +37,22 @@ export const PREFILL_MOST_CHARACTERS = 2000;
  */
 const PARAM_NAME = /^[A-Za-z0-9_.[\]-]{1,100}$/;
 
+/** Whether `name` is a parameter name a hidden field may read. */
+export function isPrefillParam(name: string): boolean {
+  return PARAM_NAME.test(name);
+}
+
+/**
+ * `value` kept to {@link PREFILL_MOST_CHARACTERS}, cut between whole
+ * characters: an emoji is never split into half of one.
+ */
+export function cutPrefillValue(value: string): string {
+  const characters = Array.from(value);
+  return characters.length <= PREFILL_MOST_CHARACTERS
+    ? value
+    : characters.slice(0, PREFILL_MOST_CHARACTERS).join("");
+}
+
 /**
  * The prefill a stored field sets, read as the page and the builder read it;
  * `undefined` for a field that isn't hidden, sets none, or sets one that
@@ -52,16 +68,11 @@ export function hiddenPrefillOf(
     return undefined;
   }
   const { source, param } = prefill as { source?: unknown; param?: unknown };
-  if (source === "query") {
-    return typeof param === "string" && PARAM_NAME.test(param)
-      ? { source, param }
-      : undefined;
-  }
-  return source === "path" ||
-    source === "title" ||
-    source === "url" ||
-    source === "referrer"
-    ? { source }
+  const known = HIDDEN_PREFILL_SOURCES.find(each => each === source);
+  if (known === undefined) return undefined;
+  if (known !== "query") return { source: known };
+  return typeof param === "string" && isPrefillParam(param)
+    ? { source: known, param }
     : undefined;
 }
 

@@ -234,7 +234,8 @@ field's `prefill`, and send it to the plugin's JSON route, `POST /api/forms/:slu
 (see [the Forms plugin](/docs/plugins/form-builder)). Load the bot check's script when the
 dialog first opens, not with the page, and count the conversion when the JSON route answers
 with success. The same validation, storage, emails and spam checks apply as on a page
-builder page.
+builder page; hidden fields are the exception, sent as your code fills them (see
+[Hidden fields filled from the page](/docs/plugins/form-builder#hidden-fields-filled-from-the-page)).
 
 ### Known limits
 

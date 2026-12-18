@@ -687,6 +687,56 @@ describe("a native post, accepted", () => {
     });
   });
 
+  it("sends nothing for a fixed hidden field with no value, whatever a post sends for it", async () => {
+    submitForm.mockResolvedValue({ success: true, outcome: "accepted" });
+    const { forms } = provider([
+      {
+        ...CONTACT,
+        fields: [
+          ...CONTACT.fields,
+          { type: "hidden", name: "source", label: "Source" },
+        ],
+      },
+    ]);
+    await forms.accept(
+      "f1",
+      post([
+        ["email", ["a@b.co"]],
+        ["source", ["forged"]],
+      ])
+    );
+    expect(submitForm.mock.calls[0]?.[0].data).not.toHaveProperty("source");
+  });
+
+  it("cuts a filled value at whole characters, never inside one", async () => {
+    submitForm.mockResolvedValue({ success: true, outcome: "accepted" });
+    const { forms } = provider([
+      {
+        ...CONTACT,
+        fields: [
+          ...CONTACT.fields,
+          {
+            type: "hidden",
+            name: "campaign",
+            label: "Campaign",
+            prefill: { source: "query", param: "utm_campaign" },
+          },
+        ],
+      },
+    ]);
+    // 1,999 letters, then emoji: each is two UTF-16 units, one character.
+    await forms.accept(
+      "f1",
+      post([
+        ["email", ["a@b.co"]],
+        ["campaign", [`${"x".repeat(1999)}${"😀".repeat(3)}`]],
+      ])
+    );
+    expect(submitForm.mock.calls[0]?.[0].data.campaign).toBe(
+      `${"x".repeat(1999)}😀`
+    );
+  });
+
   it("takes what the page filled into a hidden field filled from the page, its own value where it filled none", async () => {
     submitForm.mockResolvedValue({ success: true, outcome: "accepted" });
     const { forms } = provider([
