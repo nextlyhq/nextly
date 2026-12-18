@@ -153,7 +153,7 @@ export async function documentColumnTables(
  * content tables (`documentColumnTables`), and the descriptors which columns
  * they need.
  */
-export async function missingDocumentColumns(
+async function missingDocumentColumns(
   args: Omit<DocumentColumnsArgs, "logger">
 ): Promise<{ table: string; column: ColumnDescriptor }[]> {
   const { db, dialect } = args;

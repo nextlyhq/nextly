@@ -1058,16 +1058,21 @@ each with its `kind` (`+`, `-` or `?`), `table` and `detail`, beside `schema.tab
 declared tables compared.
 
 The per-document columns `nextly migrate` adds to every collection and Single table itself
-(`_revision` and the `_changed_*` columns) are compared too: each one a content table lacks is
-listed, and so is one on a plugin's or the app's own table that its declaration doesn't name.
+(`_revision` and the `_changed_*` columns) are compared too, whole: each one a content table lacks,
+or holds with another type, default or nullability than that step creates it with, is listed, and
+so is one on a plugin's or the app's own table that its declaration doesn't name.
+
+A primary key is compared on the app's and the plugins' tables: one dropped, or over other columns,
+is listed. Nextly's own tables are judged by the core upgrade's plan, as above.
 
 A collection a removed plugin contributed is still compared: the migrations keep its table, so a
 missing one is listed.
 
 A unique index someone added by hand under a name Nextly doesn't use (not `idx_` or `uq_`) is
-listed, since it refuses rows the declaration accepts, unless it enforces a declared unique index:
-the same columns in the same order, unique, and with the same condition where the index has one.
-Such an index meets the declaration, as an earlier release's inline `UNIQUE` does.
+listed, on Nextly's own tables as on the app's and the plugins', since it refuses rows the
+declaration accepts, unless it enforces a declared unique index: the same columns in the same
+order, unique, and with the same condition where the index has one. Such an index meets the
+declaration, as an earlier release's inline `UNIQUE` does.
 
 Some things are not compared, on purpose:
 
