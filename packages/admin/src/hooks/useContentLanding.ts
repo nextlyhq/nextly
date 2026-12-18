@@ -22,10 +22,7 @@
  */
 
 import { isExternalHref } from "@admin/components/ui/link";
-import {
-  useBranding,
-  useBrandingStatus,
-} from "@admin/context/providers/BrandingProvider";
+import { useBranding } from "@admin/context/providers/BrandingProvider";
 import { useContentMenuGroups } from "@admin/hooks/queries/useContentMenu";
 import {
   useChangeAwaitingAnswer,
@@ -39,6 +36,7 @@ import {
   useSidebarCollectionPins,
   useSidebarSingleList,
 } from "@admin/hooks/useSidebarContentLists";
+import { useStaysInContent } from "@admin/hooks/useStaysInContent";
 import { useDocumentAddress } from "@admin/lib/navigation/useDocumentAddress";
 import { menuLinks, resolveVisibleMenuItems } from "@admin/lib/plugins/menu";
 import {
@@ -133,7 +131,7 @@ function stillAsking(answers: {
   preferences: ReadState;
   waiting: ReadState;
   changeAwaitingAnswer: boolean;
-  metadataPending: boolean;
+  menusPending: boolean;
 }): boolean {
   return (
     answers.collections.isLoading ||
@@ -150,8 +148,10 @@ function stillAsking(answers: {
     // brought one, Content opens the first item.
     answers.changeAwaitingAnswer ||
     onItsWay(answers.waiting) ||
-    // A refused metadata read ends its wait, as a failed read does above.
-    answers.metadataPending
+    // The admin's metadata, and which menu an address opens in: settled
+    // without them, a builder Single would land on its form, or Content would
+    // open a screen of another menu. A failed read ends its wait, as above.
+    answers.menusPending
   );
 }
 
@@ -285,10 +285,8 @@ export function useContentLanding({
   const preferences = useMyPreferences();
   const answerDrawn = useHasDrawnAnAnswer();
   const changeAwaitingAnswer = useChangeAwaitingAnswer();
-  // Where a Single opens and a plugin's menu items both come from the admin's
-  // metadata: settled without it, a builder Single would land on its form.
-  const metadata = useBrandingStatus();
   const waiting = useWaitingScope();
+  const menus = useStaysInContent();
 
   const failure = failureOf({ content, retry, collections, singles });
   if (failure !== null) return { status: "failed", failure };
@@ -300,7 +298,7 @@ export function useContentLanding({
     preferences,
     waiting,
     changeAwaitingAnswer,
-    metadataPending: metadata.isPending,
+    menusPending: menus.isPending,
   });
   if (asking) return { status: "pending" };
 
@@ -319,6 +317,7 @@ export function useContentLanding({
       pluginItemHrefs: pluginMenuHrefs(branding?.plugins, hasPermission),
       pluginItemsKnown: permissionsAnswered,
       pinsKnown: pinsRead(collectionPins, singles),
+      staysInContent: menus.staysInContent,
     }),
     { retrying, error },
     retry
