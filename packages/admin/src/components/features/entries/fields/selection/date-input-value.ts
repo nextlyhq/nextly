@@ -26,7 +26,13 @@ export function toInputValue(
     if (Number.isNaN(date.getTime())) return "";
 
     const local = format === "datetime";
-    const Y = local ? date.getFullYear() : date.getUTCFullYear();
+    // At least four digits, as the input's own value writes it. A year is
+    // typed one digit at a time, and the browser reports the "2" of 2026 as
+    // the year 0002; written back as "2", the value is not one a date input
+    // takes, and the browser empties the field under the person typing.
+    const Y = String(
+      local ? date.getFullYear() : date.getUTCFullYear()
+    ).padStart(4, "0");
     const M = String(
       (local ? date.getMonth() : date.getUTCMonth()) + 1
     ).padStart(2, "0");

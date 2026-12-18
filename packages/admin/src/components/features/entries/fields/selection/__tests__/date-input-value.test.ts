@@ -44,6 +44,26 @@ describe("toInputValue", () => {
     expect(toInputValue(MOMENT, "time")).toBe("05:06");
   });
 
+  it("writes the year with at least four digits, as an input reads it", () => {
+    // A browser reports a year being typed digit by digit: "2" arrives as the
+    // year 0002. Written back as "2-12-01", that is not a value a date input
+    // takes, and the browser empties the field under the person typing.
+    const typing = "0002-12-01T00:00:00.000Z";
+    expect(toInputValue(typing, "date")).toBe("0002-12-01");
+    expect(toInputValue(typing, "month")).toBe("0002-12");
+    expect(toInputValue("0020-12-01T00:00:00.000Z", "date")).toBe("0020-12-01");
+    expect(toInputValue("0202-12-01T00:00:00.000Z", "date")).toBe("0202-12-01");
+    // Read in the reader's zone, from a moment made in that zone, as the
+    // date-and-time input's own value is.
+    expect(toInputValue(new Date("0002-12-01T10:30"), "datetime")).toBe(
+      "0002-12-01T10:30"
+    );
+    // A year past four digits is written whole.
+    expect(toInputValue("+010000-01-02T00:00:00.000Z", "date")).toBe(
+      "10000-01-02"
+    );
+  });
+
   it("writes a date and time in the reader's own zone", () => {
     expect(toInputValue(MOMENT, "datetime")).toBe("2025-03-03T21:06");
   });
