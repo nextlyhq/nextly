@@ -2663,6 +2663,29 @@
         "count": 1
       }
     },
+    "packages/nextly/src/domains/schema/migrate/file-deletions/column-types.ts": {
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "packages/nextly/src/domains/schema/migrate/file-deletions/fact-reading.ts": {
+      "crap_moderate": {
+        "count": 3
+      }
+    },
+    "packages/nextly/src/domains/schema/migrate/file-deletions/file-walk.ts": {
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "packages/nextly/src/domains/schema/migrate/file-deletions/walk.ts": {
+      "complexity_moderate": {
+        "count": 1
+      },
+      "crap_moderate": {
+        "count": 1
+      }
+    },
     "packages/nextly/src/domains/schema/pipeline/__tests__/pushschema-pipeline.test.ts": {
       "crap_moderate": {
         "count": 1
