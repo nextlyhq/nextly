@@ -2464,17 +2464,20 @@ async function recordEntityElementOwners(
   const live = await introspectLiveSnapshot(db, dialect, [
     ...new Set(judged.onEntities.map(element => element.table)),
   ]);
+  // Names compared as each database compares them. PostgreSQL keeps a quoted name's case, so
+  // `idx_stamp` and `idx_Stamp` are two indexes: compared exactly. MySQL compares index and column
+  // names without case, and SQLite compares identifiers without ASCII case: compared folded.
+  const sameName =
+    dialect === "postgresql"
+      ? (a: string, b: string) => a === b
+      : (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
   const holds = (element: ContributedElement): boolean => {
-    const table = live.tables.find(
-      each => each.name.toLowerCase() === element.table.toLowerCase()
-    );
+    const table = live.tables.find(each => sameName(each.name, element.table));
     const named = table?.[LIVE_DIMENSION[element.elementKind]] as
       | readonly { name: string }[]
       | undefined;
     return (
-      named?.some(
-        each => each.name.toLowerCase() === element.elementName.toLowerCase()
-      ) ?? false
+      named?.some(each => sameName(each.name, element.elementName)) ?? false
     );
   };
   await owners.upsert(
@@ -2541,19 +2544,30 @@ async function refuseEntityOwnerHandoffs(deps: MigrateCoreDeps): Promise<void> {
 }
 
 /**
- * The owner rows of what a run's committed files made, written once a later file has failed
- * (`syncElementOwners`, which records only what the database holds). Without them, a plugin
- * taken out of the configuration before the next run that goes through would have no record of
- * its parts, and a push would plan their drop. A failure to write them is said, never put in the
- * place of the run's own failure; a run that lost its lock or was stopped at a point writes none.
+ * The owner rows of what a run's committed files made to entity and core tables, written once a
+ * later file has failed (`recordEntityElementOwners`, which records only what the database holds).
+ * Without them, a plugin taken out of the configuration before the next run that goes through
+ * would have no record of those parts, and a push would plan their drop. The rows of elements on
+ * extension tables are left to a run that goes through: they are written from the configuration
+ * alone, and a failed module may not have made its own. A failure to write is said, never put in
+ * the place of the run's own failure; a run that lost its lock or was stopped at a point writes none.
  */
 async function recordOwnersAfter(
   deps: MigrateCoreDeps,
   failure: unknown
 ): Promise<void> {
-  if (endsTheRun(failure)) return;
+  const schema = deps.extensionSchema;
+  if (schema === undefined || endsTheRun(failure)) return;
   try {
-    await (deps.syncElementOwnersFn ?? syncElementOwners)(deps);
+    const { SchemaOwnersRepository: OwnersRepo } = await import(
+      "../../domains/schema/ownership/schema-owners-repository"
+    );
+    await recordEntityElementOwners(
+      schema,
+      deps.db,
+      deps.dialect,
+      new OwnersRepo(deps.db, deps.dialect)
+    );
   } catch (error) {
     if (endsTheRun(error)) throw error;
     deps.logger.warn(

@@ -1541,6 +1541,65 @@ describe.each(getConfiguredTestDialects())(
       ).toEqual([PLUGIN]);
     });
 
+    it.runIf(dialect === "postgresql")(
+      "records no row on PostgreSQL for a plugin's index whose name differs only in case from one the database holds",
+      async () => {
+        const CASED = "idx_Mko_Cased";
+        const cased = definePlugin({
+          name: PLUGIN,
+          version: "1.0.0",
+          nextly: ">=0.0.0",
+          contributes: {
+            schema: {
+              extend: [
+                ({ schema }) => {
+                  schema.extendTable(TABLE, {
+                    indexes: [{ columns: ["code"], name: CASED }],
+                  });
+                },
+              ],
+            },
+          },
+        });
+        const withCased = { ...pluggedWith(false, true), plugins: [cased] };
+        const url = await emptyDatabase();
+        use(url);
+        wentThrough(await migrateCreate("add_posts", pluggedWith(false, true)));
+        wentThrough(await migrate(pluggedWith(false, true)));
+        // An index whose name differs from the plugin's only in case, which PostgreSQL keeps apart.
+        await on(url, adapter =>
+          adapter.executeQuery(
+            `CREATE INDEX "idx_mko_cased" ON "${TABLE}" ("code")`
+          )
+        );
+        // The plugin's index in a file of its own, which fails before it makes the index.
+        const written = new Set(files());
+        wentThrough(await migrateCreate("add_cased", withCased));
+        const name = files().find(each => !written.has(each))!;
+        const path = join(state.dir, "migrations", name);
+        const content = readFileSync(path, "utf-8");
+        expect(content).toContain(CASED);
+        writeFileSync(
+          path,
+          content.replace(
+            "CREATE INDEX",
+            "SELECT * FROM mko_no_such_table;\n--> statement-breakpoint\nCREATE INDEX"
+          )
+        );
+
+        const ran = await migrate(withCased);
+
+        // The control: the run failed before the plugin's index was made; the other one stands.
+        expect(ran.code, ran.said).not.toBe(undefined);
+        const indexes = (await shapeOf(url, TABLE)).indexes;
+        expect(indexes).toContain("idx_mko_cased");
+        expect(indexes).not.toContain(CASED);
+        expect(
+          (await pluginRows(url)).filter(row => row.elementName === CASED)
+        ).toEqual([]);
+      }
+    );
+
     it("nextly migrate records no row for a plugin's index whose file a --step run has not reached", async () => {
       const url = await emptyDatabase();
       use(url);
