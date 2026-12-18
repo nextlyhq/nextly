@@ -59,6 +59,7 @@ import { toast } from "@admin/components/ui";
 import { Link } from "@admin/components/ui/link";
 import { ROUTES, buildRoute } from "@admin/constants/routes";
 import { usePlaceStartupReads } from "@admin/hooks/queries/usePluginRoute";
+import { useRecordOpen } from "@admin/hooks/queries/useRecentItems";
 import { useSingleEditorDocument } from "@admin/hooks/queries/useSingleEditorDocument";
 import {
   singleDocumentKeys,
@@ -223,6 +224,11 @@ export default function SingleEditPage({
    */
   // The reader's own pin of this Single, offered beside "Schedule…".
   const pin = usePinAction(
+    document && slug ? { targetType: "single", targetSlug: slug } : null
+  );
+  // Recorded as the person's most recent item once the Single is on screen,
+  // so Recent and ⌘K bring them back to it.
+  useRecordOpen(
     document && slug ? { targetType: "single", targetSlug: slug } : null
   );
   // Schedule…, on the Publish split: on its own at a time, with a release or

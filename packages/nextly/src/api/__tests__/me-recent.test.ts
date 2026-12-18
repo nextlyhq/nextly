@@ -90,7 +90,7 @@ describe("reading /api/me/recent", () => {
 
   it("refuses whoever the sign-in refuses, an API key among them", async () => {
     signedInPerson.mockRejectedValue(
-      NextlyError.personOnly({ logContext: { doing: "have recent items" } })
+      NextlyError.personOnly({ doing: "have recent items" })
     );
 
     const res = await getMyRecentItems(new Request(URL_BASE));
@@ -157,7 +157,7 @@ describe("recording an open at /api/me/recent", () => {
 
   it("refuses whoever the sign-in refuses, an API key among them", async () => {
     signedInPerson.mockRejectedValue(
-      NextlyError.personOnly({ logContext: { doing: "have recent items" } })
+      NextlyError.personOnly({ doing: "have recent items" })
     );
 
     const res = await postMyRecentItem(
