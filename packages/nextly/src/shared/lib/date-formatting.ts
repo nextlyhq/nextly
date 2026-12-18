@@ -18,20 +18,28 @@ export const HAS_EXPLICIT_TIMEZONE_REGEX = /(?:Z|[+-]\d{2}:\d{2})$/i;
 /**
  * Response header opting a JSON body out of server-side timezone normalization.
  *
- * `withTimezoneFormatting` rewrites any string that looks like a date, by value,
- * not just known timestamp fields. Set this on a response whose body carries
- * opaque captured text that must survive verbatim — a webhook delivery's raw
- * response snippet, for example, which is a debugging record and could itself be
- * a bare date string. Timestamps in such a response are returned in UTC for the
- * client to localize. The header is internal and stripped before the response
- * leaves the formatter.
+ * `withTimezoneFormatting` re-renders the values under the keys its
+ * timestamp-key pattern recognises, and nothing else. Set this on a response
+ * whose body carries opaque captured text that must survive verbatim — a
+ * webhook delivery's raw response snippet, for example, which is a debugging
+ * record and could itself be a bare date string. Timestamps in such a response
+ * are returned in UTC for the client to localize. The header is internal and
+ * stripped before the response leaves the formatter.
  */
 export const SKIP_TIMEZONE_FORMAT_HEADER = "x-nextly-skip-timezone-format";
 
 // Restrict normalization to known timestamp-like keys to avoid mutating
-// user content fields that merely look like dates.
+// user content fields that merely look like dates. A key is a timestamp when
+// a listed word sits at its start or after a `_` (the snake_case names),
+// or when the key is camelCase ending in "At" — the way the system names
+// an instant wherever no separator does (`uploadedAt`, `exportedAt`).
 export const TIMESTAMP_KEY_REGEX =
   /(?:^|_)(createdAt|updatedAt|created_at|updated_at|publishedAt|published_at|deletedAt|deleted_at|lastLoginAt|last_login_at|expires|expiresAt|expires_at|date|time|timestamp|at|on)$/i;
+
+// The camelCase arm of the same rule: a key whose name ends in "At" with the
+// letter before it lowercase. Judged exactly, so a word that merely ends in
+// "at" (`format`, `cat`) and an uppercase one (`UPLOADAT`) stay out.
+const CAMEL_CASE_AT_KEY_REGEX = /[a-z]At$/;
 
 // ============================================================================
 // Utility Functions
@@ -51,7 +59,7 @@ export function debugTimezone(
 
 export function isTimestampFieldKey(key: string | undefined): boolean {
   if (!key) return false;
-  return TIMESTAMP_KEY_REGEX.test(key);
+  return TIMESTAMP_KEY_REGEX.test(key) || CAMEL_CASE_AT_KEY_REGEX.test(key);
 }
 
 /**
@@ -231,20 +239,22 @@ export function normalizeTimestampsInPayload(
   timezone: string | null,
   currentKey?: string
 ): unknown {
-  // Normalize if either the key matches our timestamp pattern OR the value itself
-  // looks like a date string (ISO or MySQL format).
-  if (typeof value === "string") {
-    const isKnownDateKey = isTimestampFieldKey(currentKey);
-    const looksLikeDateValue =
-      ISO_DATE_TIME_REGEX.test(value) || MYSQL_DATE_TIME_REGEX.test(value);
-
-    if (isKnownDateKey || looksLikeDateValue) {
-      return normalizeTimestampString(value, timezone);
-    }
+  // Re-render a value only when its KEY is one the timestamp pattern
+  // recognises. The pattern exists to avoid mutating user content fields that
+  // merely look like dates, so a string under any other key — opaque text,
+  // an ISO-shaped version token — is returned as it was stored, however
+  // date-like the value itself looks.
+  if (typeof value === "string" && isTimestampFieldKey(currentKey)) {
+    return normalizeTimestampString(value, timezone);
   }
 
   if (Array.isArray(value)) {
-    return value.map(item => normalizeTimestampsInPayload(item, timezone));
+    // An array's members have no keys of their own: the key the array was
+    // read under decides for them, the same rule as a value at any other
+    // position.
+    return value.map(item =>
+      normalizeTimestampsInPayload(item, timezone, currentKey)
+    );
   }
 
   if (value && typeof value === "object") {

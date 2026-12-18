@@ -55,6 +55,7 @@ import {
   disconnectKeeping,
   settingConnectedTo,
 } from "../glossary/words";
+import { OPEN_ITEM_EVENT } from "../inspector/asked-setting";
 import type { ContentServices } from "../inspector/content/content-controls";
 import { propLabel, type EditableProp } from "../inspector/inspector";
 import { BlockPopoverContent } from "../popups/block-popover";
@@ -87,6 +88,32 @@ import type { ItemSource } from "./item-binding-source";
 // live in modules of their own beside the controls; every name this module
 // exported still is.
 export { useBoundFieldOf } from "./binding-bound-names";
+
+/**
+ * The item a prop's binding controls answer to when an ask names it (see
+ * `asked-setting`): the field picker, the bind button's or, once the prop is
+ * bound, the chip's "Change field". An address naming a setting to pick a
+ * field for asks for it, so the author lands in the list of fields.
+ */
+export const FIELD_PICKER_ITEM = "field-picker";
+
+/**
+ * Open the field picker when an ask names {@link FIELD_PICKER_ITEM}: the
+ * event the ask sends `target`. Only while `enabled`, so a control that
+ * could not open its picker by hand is not opened by an ask either.
+ */
+function useOpensOnAsk(
+  target: React.RefObject<HTMLElement | null>,
+  open: () => void,
+  enabled: boolean
+): void {
+  React.useEffect(() => {
+    const element = target.current;
+    if (element === null || !enabled) return;
+    element.addEventListener(OPEN_ITEM_EVENT, open);
+    return () => element.removeEventListener(OPEN_ITEM_EVENT, open);
+  }, [target, open, enabled]);
+}
 
 /** The binding with `fallback` as its fallback; none when it is empty. */
 function withFallback(binding: Binding, fallback: string): Binding {
@@ -200,6 +227,10 @@ function BindButton({
   // link's entry, not this prop.
   const pickedIn = React.useRef<Element | null>(null);
   const boundProp = React.useRef(prop.name);
+  const held = disabled || clearHeld(document, nodeId, clearsLocked);
+  const openPicker = React.useCallback(() => setOpen(true), []);
+  // An ask for this prop's field picker opens it, as a press would.
+  useOpensOnAsk(trigger, openPicker, !held);
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
@@ -209,8 +240,9 @@ function BindButton({
           className="nx-binding-row__bind"
           aria-label={connectToAField(name)}
           title={connectToAField(name)}
-          disabled={disabled || clearHeld(document, nodeId, clearsLocked)}
+          disabled={held}
           data-open={open ? "" : undefined}
+          data-setting-item={FIELD_PICKER_ITEM}
         >
           <Database aria-hidden="true" size={14} />
         </button>
@@ -715,6 +747,10 @@ function ChipWithMenu({
 }): React.JSX.Element {
   const chipRef = React.useRef<HTMLButtonElement>(null);
   const [changing, setChanging] = React.useState(false);
+  const openPicker = React.useCallback(() => setChanging(true), []);
+  // An ask for this prop's field picker opens "Change field"'s picker
+  // directly, with no menu first; only where the field can be changed.
+  useOpensOnAsk(chipRef, openPicker, canChange && !chip.disabled);
   if (!canChange && !canUnbind && source === undefined) {
     return <BoundChip {...chip} menu={false} />;
   }
@@ -726,7 +762,15 @@ function ChipWithMenu({
       <DropdownMenu modal={false}>
         <PopoverAnchor asChild>
           <DropdownMenuTrigger asChild>
-            <BoundChip ref={chipRef} {...chip} menu />
+            <BoundChip
+              ref={chipRef}
+              {...chip}
+              menu
+              // Marked only where an ask can open it, as its listener above.
+              data-setting-item={
+                canChange && !chip.disabled ? FIELD_PICKER_ITEM : undefined
+              }
+            />
           </DropdownMenuTrigger>
         </PopoverAnchor>
         <DropdownMenuContent align="end" className="nx-binding-menu">

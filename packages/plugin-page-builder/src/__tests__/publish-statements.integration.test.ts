@@ -123,11 +123,18 @@ type Route = "direct" | "rest";
  * table. The Direct API publish sends no slug and reads neither. Each
  * change measured on SQLite at the commit before it and at it; the pins
  * measured on each dialect.
+ *
+ * Two more on the REST save (from 88, 95 and 98) since nextlyhq/nextly#5831:
+ * after a publish commits, two reads decide which translators are now behind
+ * (their standing notices, and the provenance rows without current text).
+ * The REST save sends the page's per-language title and slug, which those
+ * reads follow; the Direct API publish sends neither. Measured on SQLite
+ * with that change taken out and put back, and the pins on each dialect.
  */
 const PINS: Readonly<Record<TestDialect, Readonly<Record<Route, number>>>> = {
-  sqlite: { direct: 79, rest: 88 },
-  postgresql: { direct: 85, rest: 95 },
-  mysql: { direct: 89, rest: 98 },
+  sqlite: { direct: 79, rest: 90 },
+  postgresql: { direct: 85, rest: 97 },
+  mysql: { direct: 89, rest: 100 },
 };
 
 /**

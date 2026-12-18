@@ -152,7 +152,9 @@ describe("a restore into the editor", () => {
       names: ["title", "views"],
       versionNo: 3,
     });
-    expect(announced()).toBe("2 fields restored from version 3");
+    expect(announced()).toBe(
+      "2 fields restored from version 3. Not saved yet."
+    );
 
     const options = toastSuccess.mock.calls[0]?.[1] as {
       action: { onClick: () => void };

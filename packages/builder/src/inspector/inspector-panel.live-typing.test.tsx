@@ -509,7 +509,9 @@ describe("the Style tab's typed fields", () => {
   it("writes a line height as it is typed, a number or a length", () => {
     mount();
     openStyle();
-    const field = screen.getByLabelText("Line height") as HTMLInputElement;
+    const field = row("lineHeight").getByLabelText(
+      "Line height"
+    ) as HTMLInputElement;
     typeInto(field, "1.8");
     expect(styleOf("lineHeight")).toBe(1.8);
     typeInto(field, "p", "1.8");
@@ -609,7 +611,9 @@ describe("the Style tab's drags", () => {
   it("moves the canvas as the line height's label is dragged", () => {
     mount();
     openStyle();
-    const field = screen.getByLabelText("Line height") as HTMLInputElement;
+    const field = row("lineHeight").getByLabelText(
+      "Line height"
+    ) as HTMLInputElement;
     typeInto(field, "1.5");
     fireEvent.blur(field);
     const label = document.querySelector(`label[for="${field.id}"]`);

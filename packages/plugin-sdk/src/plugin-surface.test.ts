@@ -199,6 +199,38 @@ describe("plugin-sdk public export surface", () => {
     `);
   });
 
+  it("publishes a document view's Details body as experimental", () => {
+    // The form's own body beside a document view, its address and the
+    // view's unsaved value, widened to the admin surface for the page editor
+    // and held experimental until the second view settles. Pinned with the
+    // tag their block carries, as the snapshot above records names and kinds
+    // only.
+    const source = readFileSync(path.join(SRC, "admin.ts"), "utf8");
+    const declared = [
+      ...source.matchAll(
+        /\/\*\*((?:(?!\*\/)[\s\S])*)\*\/\s*export\s*\{([^}]*)\}/g
+      ),
+    ].find(([, , names]) => /\buseDocumentDetails\b/.test(names ?? ""));
+    expect(declared).toBeDefined();
+    const [, doc = "", names = ""] = declared ?? [];
+    expect(doc).toContain("(@experimental)");
+    expect(
+      names
+        .split(",")
+        .map(name => name.trim().replace(/^type\s+/, ""))
+        .filter(Boolean)
+        .map(name => `${name} (experimental)`)
+    ).toMatchInlineSnapshot(`
+      [
+        "DocumentDetailsBody (experimental)",
+        "useDocumentDetails (experimental)",
+        "useDocumentViewUnsaved (experimental)",
+        "DocumentDetails (experimental)",
+        "DocumentViewUnsaved (experimental)",
+      ]
+    `);
+  });
+
   it("publishes the starter page contract as experimental", () => {
     // New published surface, held experimental until the page builder's
     // starter pages settle. The snapshot above records names and kinds only,

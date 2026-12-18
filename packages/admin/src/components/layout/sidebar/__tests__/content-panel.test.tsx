@@ -1,14 +1,15 @@
 /**
  * The Content panel is one list: collections under a Collections heading,
- * then Singles under a Singles heading, each with its count, under one
- * search. These pin what a person relies on: the order and the counts, the
- * Content menu group sub-headings, the search across both headings and its empty
- * line, folds kept for the person on the server, the icons, and that a kind
- * the reader may not read has no heading.
+ * then Singles under a Singles heading, each with its count, under one box
+ * that opens the command palette. These pin what a person relies on: the
+ * panel's order top to bottom, the counts, the Content menu group
+ * sub-headings, a box that never filters the list, folds kept for the person
+ * on the server, the icons, and that a kind the reader may not read has no
+ * heading.
  *
  * The lists are the real ones, fed from mocked data through the real filter
- * and sort, so a list that stopped applying the search the heading counts
- * with, or the group order the panel draws, fails here.
+ * and sort, so a list that stopped drawing what its heading counts, or the
+ * group order the panel draws, fails here.
  *
  * The person's preferences are read from the server (`GET /me/preferences`),
  * stood in here and answering the defaults unless a test says otherwise. The
@@ -98,6 +99,7 @@ function preferences(change: Partial<MyPreferences> = {}): MyPreferences {
     contentFolds: [],
     contentLastList: null,
     editorPanel: "open",
+    mediaView: "grid",
     ...change,
   };
 }
@@ -321,13 +323,17 @@ vi.mock("../index", () => ({
   useSidebar: () => ({ state: "expanded", isMobile: false }),
 }));
 
+import {
+  isPaletteOpen,
+  setPaletteOpen,
+} from "@admin/components/shared/command-palette/palette-store";
+
 import { ContentPanel } from "../ContentPanel";
 
-/** The panel with its search held as the sidebar holds it. */
+/** The panel as the sidebar draws it. */
 function Panel(
   props: Partial<React.ComponentProps<typeof ContentPanel>>
 ): React.JSX.Element {
-  const [search, setSearch] = React.useState(props.search ?? "");
   return (
     <QueryClientProvider client={client}>
       <TooltipProvider>
@@ -336,8 +342,6 @@ function Panel(
           hasSingles
           isActive={() => false}
           {...props}
-          search={search}
-          onSearchChange={setSearch}
         />
       </TooltipProvider>
     </QueryClientProvider>
@@ -437,7 +441,11 @@ beforeEach(() => {
   api.patch.mockReturnValue(new Promise(() => {}));
 });
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  // The box opens the palette, held outside React: closed for the next test.
+  setPaletteOpen(false);
+});
 
 describe("ContentPanel — Waiting for my review", () => {
   it("leads with Waiting for my review where anything can wait for the reader, opening the waiting view", async () => {
@@ -606,8 +614,9 @@ describe("ContentPanel", () => {
       "Orders",
     ]);
     // A plugin's group starts folded, so opening it is what differs from its
-    // default, and that is what is sent.
-    expect(api.patch).toHaveBeenCalledTimes(1);
+    // default, and that is what is sent. Waited for: the change is sent once
+    // what sends changes has loaded, which it does with the first change.
+    await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(1));
     expect(api.patch).toHaveBeenCalledWith(MY_PREFERENCES_PATH, {
       contentFolds: { "plugin:@acme/shop:open": true },
     });
@@ -653,38 +662,40 @@ describe("ContentPanel", () => {
     expect(outline()).toEqual(["Collections 1", "Posts"]);
   });
 
-  it("filters both headings with the one search, and counts what each lists", async () => {
-    const user = userEvent.setup();
+  it("draws, top to bottom, the box, then the Views' place, then the headings", async () => {
+    scope.reviews = true;
     await renderPanel();
 
-    // "ho" is in Authors and in Homepage, and in neither Posts nor Footer.
-    await user.type(
-      screen.getByRole("textbox", { name: "Search content" }),
-      "ho"
-    );
-
+    const box = screen.getByRole("button", { name: /^Search or jump to…/ });
+    // The box sits above the panel's navigation, which it is not part of.
+    expect(
+      box.compareDocumentPosition(contentNav()) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+    // The Views' place leads the navigation, the headings after it.
     expect(outline()).toEqual([
-      "Collections 1",
+      "Waiting for my review",
+      "Collections 2",
       "Authors",
-      "Singles 1",
+      "Posts",
+      "Singles 2",
+      "Footer Single",
       "Homepage Single",
     ]);
-    expect(screen.getByRole("status")).toBeEmptyDOMElement();
   });
 
-  it("says so in one line when nothing matches under either heading", async () => {
+  it("never filters the panel: typing into its box leaves every heading and row as it was", async () => {
     const user = userEvent.setup();
     await renderPanel();
+    const before = outline();
 
-    await user.type(
-      screen.getByRole("textbox", { name: "Search content" }),
-      "pricing"
-    );
+    screen.getByRole("button", { name: /^Search or jump to…/ }).focus();
+    await user.keyboard("ho");
 
-    expect(screen.getByRole("status")).toHaveTextContent(
-      "Nothing matches “pricing”."
-    );
-    expect(outline()).toEqual(["Collections 0", "Singles 0"]);
+    // What was typed went to the palette, which opened; the panel is unchanged.
+    expect(isPaletteOpen()).toBe(true);
+    expect(outline()).toEqual(before);
+    expect(screen.queryByRole("textbox")).toBeNull();
   });
 
   // Label in Name: the heading draws its label and its count in two spans,
@@ -730,20 +741,6 @@ describe("ContentPanel", () => {
     await renderPanel();
     expect(heading("Singles")).toHaveAccessibleName("Singles, 2");
     expect(heading("Collections")).toHaveAccessibleName("Collections, 2");
-  });
-
-  it("doesn't say nothing matched while Singles are still arriving", async () => {
-    lists.singlesComplete = false;
-    const first = await renderPanel({ search: "pricing" });
-
-    expect(screen.getByRole("status")).toBeEmptyDOMElement();
-    // POPULATION CONTROL: once every page is in, it does say so.
-    first.unmount();
-    lists.singlesComplete = true;
-    await renderPanel({ search: "pricing" });
-    expect(screen.getByRole("status")).toHaveTextContent(
-      "Nothing matches “pricing”."
-    );
   });
 
   it("folds a heading by click, Enter or Space, and names what it folds", async () => {

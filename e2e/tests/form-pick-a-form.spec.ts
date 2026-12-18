@@ -21,6 +21,7 @@ import { expect, type Page } from "@playwright/test";
 
 import { clickBlock, pressSave } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
+import { openPanelSection } from "./support/builder-chrome";
 import { canvasFrame } from "./support/canvas-frame";
 import { storedPageNodes } from "./support/stored-page";
 import { test } from "./support/test";
@@ -157,6 +158,7 @@ test.describe("picking a Forms form in the Form block", () => {
     await expect(
       canvasFrame(page).getByLabel(`Your name ${run}`, { exact: true })
     ).toHaveCount(0);
+    await openPanelSection(page, "Content", "Fields");
     await expect(content.getByRole("list", { name: "Fields" })).toBeVisible();
 
     await pressSave(page);

@@ -65,6 +65,16 @@ definePlugin({
 });
 ```
 
+A permission whose `presets` stop naming a role takes what that role had away at the next
+seeding. Where it should not — the Page Builder's design-system switch, dropped from Author
+so a new Author reads Design read-only — set `keepWhenPresetsDropIt: true` (`@experimental`):
+a preset role that holds the permission keeps it, and taking it away by hand keeps it away.
+A new install starts without it, since keeping is not granting. Where the permission sits on
+a collection and its `presets` name the role, the collection's opening decides for a
+plugin's permission: a closure takes a held grant back, and the keep never reopens what it
+closed. The app's own declaration consults no closure: it keeps the presets it names. A
+declaration that names no `presets` consults neither: the flag alone keeps a held grant.
+
 A collection your plugin contributes reaches no preset role until it is opened to one by
 name, by its own `grants.presets` or by the app's `presetGrants` (see
 [Roles and Permissions](/docs/permissions#the-preset-roles-reach-a-collection-only-once-it-is-opened-to-them)).
@@ -109,7 +119,43 @@ as that. A plugin cannot name whom a write is attributed to.
 ## Gate the admin UI (client UX)
 
 `requiredPermission` on a menu item, page, or widget hides it for users who lack the
-permission. For finer-grained, in-component checks use `useCan` / `<Can>` from
+permission.
+
+A menu item or page that is for several kinds of user takes a list, and holding any one of
+them is enough:
+
+```ts
+contributes: {
+  admin: {
+    menu: [
+      {
+        label: "Settings",
+        to: "/admin/plugins/acme-nextly-plugin-reports/settings",
+        requiredPermission: ["manage-reports", "update-report-style"],
+      },
+    ],
+    pages: [
+      {
+        path: "settings",
+        component: "@acme/nextly-plugin-reports/admin#ReportsSettings",
+        requiredPermission: ["manage-reports", "update-report-style"],
+      },
+    ],
+  },
+}
+```
+
+Give the item and its page the same list. On the page, show each part to the people it is
+for with `useCan`, and let each route ask its own one permission. A route takes one
+permission, never a list. A widget takes one, or `{ anyOf: [...] }` or `{ allOf: [...] }`,
+never a bare list.
+
+An empty list, or anything that isn't a permission slug, alone or in a list, stops the app
+from starting. For something every signed-in user may see, leave `requiredPermission` out.
+In a config written in JavaScript, a misspelled constant is `undefined`, which can't be told
+apart from leaving it out: the app starts, and every signed-in user sees the item or page.
+
+For finer-grained, in-component checks use `useCan` / `<Can>` from
 `@nextlyhq/plugin-sdk/client`:
 
 ```tsx

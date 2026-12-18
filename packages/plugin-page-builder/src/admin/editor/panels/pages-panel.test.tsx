@@ -50,6 +50,8 @@ vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
     return answer(read);
   },
   useDocumentIdentity: () => identity,
+  // The open page's own actions, which its Delete runs through.
+  useDocumentActions: () => documentActions,
   useDocumentStatus: () => liveStatus,
   useDocumentField: (path: string) =>
     path === "title" && formTitle !== undefined
@@ -264,6 +266,11 @@ let editingPage = true;
 let unsavedWork = false;
 /** The editor's status for the page it has open. */
 let liveStatus: { status: string; hasWorkingDraft: boolean } | null = null;
+/** The editor's document actions, where a case gives the open page some. */
+let documentActions: {
+  actions: { id: string; label: string; disabledReason?: string }[];
+  run: (id: string) => Promise<unknown>;
+} | null = null;
 
 /** The editor's mount of the panel, and what it asks of Settings. */
 function Harness() {
@@ -311,6 +318,7 @@ const address = (id: string, collection = "pages") =>
   `/admin/collections/${collection}/${id}/builder?field=content`;
 
 beforeEach(() => {
+  documentActions = null;
   homeRead = { state: "ready", page: null, mode: "pages", pages: "pages" };
   setHomePage.mockReset();
   toastSuccess.mockReset();
@@ -724,6 +732,7 @@ describe("each group's own count", () => {
           hasNext: false,
         },
       ]);
+    newPage.opened.length = 0;
     render(<Harness />);
     await screen.findByText("No pages yet.");
     // Only groups with something in them, as the agreed design draws them;
@@ -731,7 +740,14 @@ describe("each group's own count", () => {
     expect(groupHeadings()).toEqual(["Pages, 0", "Collection templates, 1"]);
     expect(screen.queryByRole("region", { name: "Posts" })).toBeNull();
     expect(screen.queryByRole("link")).toBeNull();
-    expect(screen.getByRole("button", { name: "New page" })).toBeTruthy();
+    // The empty group teaches its first step with the same New page.
+    const empty = document.querySelector<HTMLElement>('[data-empty="pages"]');
+    expect(empty).not.toBeNull();
+    await userEvent.click(
+      within(empty as HTMLElement).getByRole("button", { name: "New page" })
+    );
+    expect(newPage.opened).toEqual(["pages"]);
+    expect(screen.getAllByRole("button", { name: "New page" })).toHaveLength(2);
   });
 
   it("leaves out a collection whose entries this author may not open", async () => {
@@ -1388,6 +1404,53 @@ describe("a row's actions", () => {
     await userEvent.click(remove);
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(client.deletePage).not.toHaveBeenCalled();
+  });
+
+  it("deletes the page being edited through the editor's own Delete, once asked", async () => {
+    identity = { kind: "collection", slug: "pages", documentId: "a" };
+    const run = vi.fn(() => Promise.resolve({ ok: true }));
+    documentActions = { actions: [{ id: "delete", label: "Delete" }], run };
+    await mount([item("a", "Home"), item("b", "About")]);
+
+    await choose("Home", "Delete…");
+    const confirm = await screen.findByRole("alertdialog", {
+      name: "Delete “Home”?",
+    });
+    expect(run).not.toHaveBeenCalled();
+    await userEvent.click(
+      within(confirm).getByRole("button", { name: "Delete page" })
+    );
+    await waitFor(() => expect(run).toHaveBeenCalledWith("delete"));
+    // The editor's Delete, with its holds and its way back to the list; not
+    // the row's own delete.
+    expect(client.deletePage).not.toHaveBeenCalled();
+  });
+
+  it("holds the page being edited's Delete for the editor's own reason", async () => {
+    identity = { kind: "collection", slug: "pages", documentId: "a" };
+    const run = vi.fn(() => Promise.resolve({ ok: true }));
+    documentActions = {
+      actions: [
+        {
+          id: "delete",
+          label: "Delete",
+          disabledReason: "This document is being edited elsewhere",
+        },
+      ],
+      run,
+    };
+    await mount([item("a", "Home"), item("b", "About")]);
+    await userEvent.click(
+      screen.getByRole("button", { name: "More for Home" })
+    );
+    const remove = await screen.findByRole("menuitem", { name: "Delete…" });
+    expect(remove.getAttribute("aria-disabled")).toBe("true");
+    expect(
+      within(remove).getByText("This document is being edited elsewhere")
+    ).toBeTruthy();
+    await userEvent.click(remove);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(run).not.toHaveBeenCalled();
   });
 
   it("says plainly when an action is refused", async () => {

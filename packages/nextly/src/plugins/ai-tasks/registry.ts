@@ -255,6 +255,41 @@ function describedTask(
 }
 
 /**
+ * The most characters an AI task's name may have. The AI usage ledger keeps
+ * each run's task name in a column of 100 characters, which MySQL enforces:
+ * a longer name couldn't be written, and its runs would go uncounted.
+ * Counted in code points, as MySQL and PostgreSQL count a column's
+ * characters, so a name of 100 emoji fits though JavaScript's `length`
+ * reads 200.
+ */
+const AI_TASK_NAME_MAX = 100;
+
+/**
+ * Refuses a task whose name can't be its identity: none (a plain-JavaScript
+ * plugin, past the type), before a key is made from it, or one longer than
+ * {@link AI_TASK_NAME_MAX}. A name past the limit is refused, never
+ * shortened: shortened, two tasks could become one, and the plugin would run
+ * under a name it never declared.
+ */
+function checkedName(owner: string, task: AITaskDeclaration): void {
+  if (typeof task.name !== "string" || task.name.trim() === "") {
+    throw resolutionError(
+      "ai-task-no-name",
+      `Plugin "${owner}" declares an AI task with no name.`,
+      { plugin: owner }
+    );
+  }
+  const length = [...task.name].length;
+  if (length > AI_TASK_NAME_MAX) {
+    throw resolutionError(
+      "ai-task-name-too-long",
+      `Plugin "${owner}" declares the AI task "${task.name}" with a name of ${length} characters; an AI task's name may have at most ${AI_TASK_NAME_MAX}.`,
+      { plugin: owner, task: task.name, limit: AI_TASK_NAME_MAX }
+    );
+  }
+}
+
+/**
  * Every AI task the started plugins declare, in plugin order, each with its
  * owner. A turned-off plugin's tasks are not read.
  *
@@ -272,15 +307,7 @@ export function collectAITasks(
   for (const plugin of plugins) {
     if (plugin.enabled === false) continue;
     for (const task of plugin.contributes?.aiTasks ?? []) {
-      // A task is known by its name, so one with none (a plain-JavaScript
-      // plugin, past the type) is refused before a key is made from it.
-      if (typeof task.name !== "string" || task.name.trim() === "") {
-        throw resolutionError(
-          "ai-task-no-name",
-          `Plugin "${plugin.name}" declares an AI task with no name.`,
-          { plugin: plugin.name }
-        );
-      }
+      checkedName(plugin.name, task);
       const key = qualified(plugin.name, task.name);
       if (taken.has(key)) {
         throw resolutionError(

@@ -232,11 +232,11 @@ describe("Rich text → Text", () => {
     expect(plan.dropped).toBeUndefined();
   });
 
-  it("says what a Text cannot hold is removed: only bold, italic and links are kept", () => {
+  it("says what a Text cannot hold is removed: only bold, italic, links and colors are kept", () => {
     const content = root(para(words("Under", TEXT_FORMAT.UNDERLINE)));
     const plan = turn(block(RICH_TEXT_BLOCK, { content }), TEXT_BLOCK);
     expect(plan.op.node.props).toEqual({ text: root(para(words("Under"))) });
-    expect(plan.dropped).toBe("Only bold, italic and links are kept");
+    expect(plan.dropped).toBe("Only bold, italic, links and colors are kept");
   });
 
   it("is not offered for two paragraphs or a list, and says why", () => {

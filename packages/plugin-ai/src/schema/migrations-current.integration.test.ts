@@ -25,6 +25,12 @@ describe("the AI package's migration modules against its tables", () => {
         filter: source => !source.includes("node_modules"),
       });
       cpSync(join(packageRoot, "src/name.ts"), join(scratch, "src/name.ts"));
+      // The tables take a task name's length from the package's one rule
+      // for it, so the copy carries that module too.
+      cpSync(
+        join(packageRoot, "src/task-name.ts"),
+        join(scratch, "src/task-name.ts")
+      );
       cpSync(join(packageRoot, "package.json"), join(scratch, "package.json"));
       symlinkSync(
         join(packageRoot, "node_modules"),

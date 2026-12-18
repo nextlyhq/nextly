@@ -10,7 +10,10 @@
  * migrations and a backup first, the install step the plugin runs on the
  * database, the commands and agent tools it adds, what it may access, and the
  * step in the build that applies it. Every section is laid out from the
- * declaration as data; nothing in it runs the plugin's code.
+ * declaration as data; nothing in it runs the plugin's code. Beside what it
+ * may access, the plan names each line the person adds to `nextly.config.ts`
+ * before the plugin may reach the database directly or decide who is signed
+ * in: the command never adds those, and does not apply a plan that needs one.
  *
  * @experimental The plan document's shape may change before plugin installs
  *   are stable; a change a reader would misread is a new version of
@@ -35,12 +38,23 @@ import type {
 } from "../../../plugins/declaration/fits-site";
 import {
   PLUGIN_DATABASE_KINDS,
-  type PluginContentTarget,
   type PluginDatabaseKind,
   type PluginPackageDeclaration,
 } from "../../../plugins/declaration/format";
 import type { PluginPackageDeclarationReading } from "../../../plugins/declaration/read";
+import {
+  NO_PLUGIN_CONSENT,
+  type PluginConsent,
+} from "../../../plugins/plugin-consent";
 
+import {
+  accessWords,
+  allOf,
+  CONSENT_KINDS,
+  consentLines,
+  consentNeeded,
+  targetText,
+} from "./access";
 import {
   EXAMPLE_ENV_FILE,
   SECRET_DEPLOY_NOTE,
@@ -65,9 +79,11 @@ const CONFIG = z.object({
    * `add`: the plugin goes in as `diff` shows; `listed`: the file lists it
    * already; `by-hand`: the file can't be edited safely, so `byHand` gives the
    * lines to add; `from-entry`: the package declares no registration, so it is
-   * registered by the plugin its entry exports, read once it is installed.
+   * registered by the plugin its entry exports, read once it is installed;
+   * `move`: an update moves the entry's import to another package, as `diff`
+   * shows.
    */
-  change: z.enum(["add", "listed", "by-hand", "from-entry"]),
+  change: z.enum(["add", "listed", "by-hand", "from-entry", "move"]),
   /** The entry `plugins` gets, such as `seoPlugin()`. */
   entry: z.string().nullable(),
   /** The change as a diff: each line `+ ` added or `- ` removed. */
@@ -159,8 +175,9 @@ const BUILD = z.object({
 /**
  * The steps of the apply, in the order it takes them: the install, the
  * declaration checked against the installed plugin, the config, the env vars,
- * the project files, the build step, the types, the config loaded with the
- * plugin in it, the database, and the health check.
+ * the project files, the record of the access approved, the build step, the
+ * types, the config loaded with the plugin in it, the database, and the
+ * health check.
  */
 export const PLUGIN_ADD_APPLY_STEPS = [
   "install",
@@ -168,6 +185,7 @@ export const PLUGIN_ADD_APPLY_STEPS = [
   "config",
   "env",
   "files",
+  "access",
   "build",
   "types",
   "load",
@@ -279,6 +297,13 @@ export const PLUGIN_ADD_PLAN_SCHEMA = z.object({
   agentTools: z.array(z.string()),
   /** What it may access, one plain phrase each. */
   access: z.array(z.string()),
+  /**
+   * Each line the person adds to `nextly.config.ts` before the plugin may
+   * reach the database directly (`rawSql`) or decide who is signed in
+   * (`login`): the app lists no such access for it yet. Nextly never adds
+   * one, and a plan that needs one is not applied.
+   */
+  consent: z.array(z.object({ kind: z.enum(CONSENT_KINDS), line: z.string() })),
   build: BUILD,
   /** Which of the backup, the files and the env vars Nextly does itself, and which the person does. */
   byNextly: BY_NEXTLY,
@@ -310,56 +335,8 @@ const DATABASE_NAMES: Readonly<Record<PluginDatabaseKind, string>> = {
   sqlite: "SQLite",
 };
 
-/** `"a"`, `"a and b"`, `"a, b and c"`. */
-export function allOf(values: readonly string[]): string {
-  if (values.length <= 1) return values.join("");
-  return `${values.slice(0, -1).join(", ")} and ${values[values.length - 1]}`;
-}
-
-/** A content target in words: a slug as it is, or "every collection and single, except …". */
-function targetText(target: PluginContentTarget): string {
-  if (typeof target === "string") return target;
-  const kinds = target.every.map(kind =>
-    kind === "collection" ? "collection" : "single"
-  );
-  const except =
-    target.except === undefined || target.except.length === 0
-      ? ""
-      : `, except ${allOf(target.except)}`;
-  return `every ${allOf(kinds)}${except}`;
-}
-
-/**
- * What the declaration says the plugin may access, one plain phrase each: the
- * content it reads and writes, the public addresses it adds, the hosts it
- * calls, the secrets it keeps, and whether it reaches the database directly or
- * decides who is signed in.
- */
-export function accessPhrases(
-  access: PluginPackageDeclaration["access"]
-): string[] {
-  if (access === undefined) return ["declares no access beyond its own data"];
-  const phrases = [
-    ...(access.content?.reads?.length
-      ? [`reads ${allOf(access.content.reads.map(targetText))}`]
-      : []),
-    ...(access.content?.writes?.length
-      ? [`writes ${allOf(access.content.writes.map(targetText))}`]
-      : []),
-    ...(access.publicAddresses?.length
-      ? [`adds ${allOf(access.publicAddresses)}`]
-      : []),
-    ...(access.outbound?.length ? [`calls ${allOf(access.outbound)}`] : []),
-    ...(access.secrets?.length
-      ? [`keeps secrets: ${allOf(access.secrets)}`]
-      : []),
-    ...(access.rawSql === true ? ["reaches the database directly"] : []),
-    ...(access.login === true ? ["decides who is signed in"] : []),
-  ];
-  return phrases.length === 0
-    ? ["declares no access beyond its own data"]
-    : phrases;
-}
+// Kept importable from here, where the apply's steps read it.
+export { allOf };
 
 /**
  * The lines of `before` and `after` as a diff: each line `+ ` added or `- `
@@ -421,6 +398,11 @@ export interface PluginAddPlanInput {
   env: readonly PlannedEnvVar[];
   /** Each project file the declaration names, as the project stands now. */
   files: readonly PlannedFile[];
+  /**
+   * What the app lists plugins for in `nextly.config.ts`, as it stands now:
+   * none where left out.
+   */
+  consent?: PluginConsent;
   build: PluginAddPlanBuild;
   alreadyAdded: string | undefined;
   newerVersion: string | undefined;
@@ -470,6 +452,23 @@ function envOf(planned: readonly PlannedEnvVar[]): PluginAddPlan["env"] {
   }));
 }
 
+/**
+ * The consent section: each kind of access the declaration asks for that the
+ * app does not list the plugin for yet, with the line to add. The package's
+ * name stands for the plugin's, the name a plugin is published and listed
+ * under; a plugin named otherwise meets the same refusal from the config's
+ * loader once it is installed, naming its own name, and is put back.
+ */
+function consentOf(
+  declaration: PluginPackageDeclaration | undefined,
+  name: string,
+  consent: PluginConsent
+): PluginAddPlan["consent"] {
+  const kinds = consentNeeded(declaration, name, consent);
+  const lines = consentLines(kinds, name, consent);
+  return kinds.map((kind, at) => ({ kind, line: lines[at] }));
+}
+
 /** What the plugin adds and runs, read from its declaration: none of it for a package without one. */
 function declaredOf(
   declaration: PluginPackageDeclaration | undefined
@@ -485,7 +484,7 @@ function declaredOf(
     },
     commands: declaration?.commands ?? [],
     agentTools: declaration?.agentTools ?? [],
-    access: declaration === undefined ? [] : accessPhrases(declaration.access),
+    access: accessWords(declaration),
   };
 }
 
@@ -529,6 +528,11 @@ export function pluginAddPlan(
     env: envOf(input.env),
     files: input.files.map(file => ({ ...file, byHand: [...file.byHand] })),
     ...declaredOf(declaration),
+    consent: consentOf(
+      declaration,
+      input.package,
+      input.consent ?? NO_PLUGIN_CONSENT
+    ),
     build: input.build,
     byNextly: { ...BY_NEXTLY_TODAY },
     notes: [...input.notes],
@@ -563,11 +567,15 @@ export function envAndFileNextSteps(plan: PluginAddPlan): string[] {
 const LABEL_WIDTH = 13;
 
 /**
- * One plan line: its mark (`+` adds, `~` changes, `!` needs the person, blank
+ * One plan line: its mark (`+` adds, `-` takes out, `~` changes, `!` needs the person, blank
  * for a fact), label and value. A label wider than the column, such as
  * `nextly.config.ts`, keeps two spaces before its value.
  */
-function planLine(mark: "+" | "~" | " " | "!", label: string, value: string) {
+function planLine(
+  mark: "+" | "-" | "~" | " " | "!",
+  label: string,
+  value: string
+) {
   const gap = " ".repeat(Math.max(2, LABEL_WIDTH - label.length));
   return `  ${mark} ${label}${gap}${value}`;
 }
@@ -624,6 +632,11 @@ function configLines(config: PluginAddPlanConfig): string[] {
       ];
     case "listed":
       return [planLine(" ", file, "lists it already; left as it is")];
+    case "move":
+      return [
+        planLine("~", file, "the plugin's import moves to the new package"),
+        ...config.diff.map(line => `      ${line}`),
+      ];
     case "from-entry":
       return [
         planLine(
@@ -817,6 +830,7 @@ export function pluginAddPlanText(plan: PluginAddPlan): string[] {
     ...(plan.access.length > 0
       ? [planLine(" ", "access", plan.access.join("; "))]
       : []),
+    ...consentPlanLines(plan.consent),
     buildLine(plan.build),
     ...plan.notes,
     ...(plan.applyCommand === null
@@ -826,6 +840,35 @@ export function pluginAddPlanText(plan: PluginAddPlan): string[] {
   ];
 }
 
+/**
+ * The consent section's lines: each line the person adds to
+ * `nextly.config.ts`, then that Nextly never adds it and applies the plan
+ * once it is there.
+ */
+function consentPlanLines(consent: PluginAddPlan["consent"]): string[] {
+  if (consent.length === 0) return [];
+  return [
+    ...consent.map(each =>
+      planLine("!", "your line", `add to nextly.config.ts: ${each.line}`)
+    ),
+    consent.length === 1
+      ? "      Nextly never adds this line itself. Add it, then run the add again."
+      : "      Nextly never adds these lines itself. Add them, then run the add again.",
+  ];
+}
+
+/**
+ * The question that approves the plan, access included: for an Official
+ * plugin, "Apply this plan?"; for a Labs or Community plugin the question
+ * names its tier, then what it may access again, beside "Apply".
+ */
+export function pluginAddApprovalQuestion(plan: PluginAddPlan): string {
+  if (plan.tier === "official") return "Apply this plan?";
+  // The tier by its first word, as its label in the plan's heading starts.
+  const tier = plan.tierLabel.split(" · ")[0];
+  return `Apply this plan? This ${tier} plugin ${plan.access.join("; ")}.`;
+}
+
 /** Each step of the apply by the word its line starts with. */
 const STEP_LABELS: Readonly<Record<PluginAddApplyStep, string>> = {
   install: "install",
@@ -833,6 +876,7 @@ const STEP_LABELS: Readonly<Record<PluginAddApplyStep, string>> = {
   config: "config",
   env: "env",
   files: "files",
+  access: "access",
   build: "build",
   types: "types",
   load: "load",
@@ -952,5 +996,289 @@ export function pluginAddResultText(applied: PluginAddApplied): string[] {
     ...(applied.reinstalled
       ? ["node_modules was installed again from the restored lockfile."]
       : []),
+  ];
+}
+
+// ── The update: what changes between the version a site has and a newer one ──
+
+/** Names one version has that the other does not. */
+const NAMES_CHANGE = z.object({
+  added: z.array(z.string()),
+  removed: z.array(z.string()),
+});
+
+/**
+ * What an update changes, read from the two versions' declarations: the
+ * package and version it moves from and to, and each name the newer one adds
+ * or no longer has.
+ */
+const UPDATE = z.object({
+  /** `version`: a newer version of the same package; `graduation`: a Labs plugin's Official package. */
+  kind: z.enum(["version", "graduation"]),
+  from: z.object({ package: z.string(), version: z.string() }),
+  to: z.object({ package: z.string(), version: z.string().nullable() }),
+  tables: NAMES_CHANGE,
+  collections: NAMES_CHANGE,
+  singles: NAMES_CHANGE,
+  extends: NAMES_CHANGE,
+  commands: NAMES_CHANGE,
+  agentTools: NAMES_CHANGE,
+  /**
+   * What it may access, one plain phrase each, as the plan words it: `added`
+   * is what the approved record does not hold, which the update asks for
+   * again; `removed` what the older version declared and the newer does not.
+   */
+  access: NAMES_CHANGE,
+  /** The env vars the newer version reads that the older one did not. */
+  env: z.array(z.string()),
+  /** The project files the newer version declares that the older one did not. */
+  files: z.array(z.string()),
+});
+
+/** @experimental What an update changes. */
+export type PluginUpdateChanges = z.infer<typeof UPDATE>;
+
+/**
+ * @experimental The plan document of `nextly plugins update`: the plan for the
+ * newer version, as `nextly plugins add` makes it, with its env vars and files
+ * narrowed to the ones the update adds, and `update`, what changes. `--json`
+ * gives it inside the result of `nextly.plugins.update/1`.
+ */
+export const PLUGIN_UPDATE_PLAN_SCHEMA = PLUGIN_ADD_PLAN_SCHEMA.extend({
+  update: UPDATE,
+});
+
+/** @experimental The plan document of an update. */
+export type PluginUpdatePlan = z.infer<typeof PLUGIN_UPDATE_PLAN_SCHEMA>;
+
+/** What `after` has that `before` does not, and the other way round, each in order. */
+function namesChange(
+  before: readonly string[],
+  after: readonly string[]
+): PluginUpdateChanges["tables"] {
+  return {
+    added: after.filter(name => !before.includes(name)),
+    removed: before.filter(name => !after.includes(name)),
+  };
+}
+
+/**
+ * @experimental What changes from the declaration a site has (`before`) to
+ * the newer one (`after`), with `newAccess`, the newer one's access the
+ * approved record does not hold; a package that declares nothing counts as
+ * declaring nothing.
+ */
+export function pluginUpdateChanges(input: {
+  kind: PluginUpdateChanges["kind"];
+  from: PluginUpdateChanges["from"];
+  to: PluginUpdateChanges["to"];
+  before: PluginPackageDeclaration | undefined;
+  after: PluginPackageDeclaration | undefined;
+  newAccess: readonly string[];
+}): PluginUpdateChanges {
+  const was = declaredOf(input.before);
+  const now = declaredOf(input.after);
+  const envOf = (declaration: PluginPackageDeclaration | undefined) =>
+    (declaration?.env ?? []).map(variable => variable.name);
+  const filesOf = (declaration: PluginPackageDeclaration | undefined) =>
+    (declaration?.files ?? []).map(file => file.to);
+  return {
+    kind: input.kind,
+    from: input.from,
+    to: input.to,
+    tables: namesChange(was.schema.tables, now.schema.tables),
+    collections: namesChange(was.schema.collections, now.schema.collections),
+    singles: namesChange(was.schema.singles, now.schema.singles),
+    extends: namesChange(was.schema.extends, now.schema.extends),
+    commands: namesChange(was.commands, now.commands),
+    agentTools: namesChange(was.agentTools, now.agentTools),
+    access: {
+      added: [...input.newAccess],
+      removed:
+        input.before === undefined || input.after === undefined
+          ? []
+          : namesChange(was.access, now.access).removed,
+    },
+    env: namesChange(envOf(input.before), envOf(input.after)).added,
+    files: namesChange(filesOf(input.before), filesOf(input.after)).added,
+  };
+}
+
+/**
+ * The file changes an update shows whatever version declared the file: the
+ * ones the apply makes (a copy or a wrap) and the ones left to the person.
+ * A file found as the older version left it (`kept`, `wrapped`) is shown only
+ * where the newer version declares it anew.
+ */
+const FILE_CHANGES_ALWAYS_SHOWN: ReadonlySet<PlannedFile["change"]> = new Set([
+  "add",
+  "wrap",
+  "by-hand",
+  "conflict",
+]);
+
+/**
+ * The env var changes an update shows whatever version declared the
+ * variable, by the same rule: one the apply adds and one left to the person.
+ * One with a value already (`set`) is shown only where it is new.
+ */
+const ENV_CHANGES_ALWAYS_SHOWN: ReadonlySet<
+  PluginAddPlan["env"][number]["change"]
+> = new Set(["add", "by-hand"]);
+
+/**
+ * @experimental The plan of an update: `plan`, made for the newer version as
+ * `nextly plugins add` makes it, with its env vars and files narrowed to the
+ * ones the apply writes or leaves to the person, and `changes`. A
+ * file is kept by the path the add resolved for it, which may differ from
+ * the one declared (`next.config.mjs` for `next.config.ts`), so every file
+ * the apply writes is in the plan and in the copy it puts back.
+ */
+export function pluginUpdatePlan(
+  plan: PluginAddPlan,
+  changes: PluginUpdateChanges
+): PluginUpdatePlan {
+  return {
+    ...plan,
+    env: plan.env.filter(
+      variable =>
+        ENV_CHANGES_ALWAYS_SHOWN.has(variable.change) ||
+        changes.env.includes(variable.name)
+    ),
+    files: plan.files.filter(
+      file =>
+        FILE_CHANGES_ALWAYS_SHOWN.has(file.change) ||
+        changes.files.includes(file.path)
+    ),
+    update: changes,
+  };
+}
+
+/** The lines of one kind of name the update adds (`+`) or no longer declares (`-`, with `gone` said of it). */
+function changeLines(
+  label: string,
+  change: PluginUpdateChanges["tables"],
+  gone: string
+): string[] {
+  return [
+    ...(change.added.length > 0
+      ? [planLine("+", label, change.added.join(", "))]
+      : []),
+    ...(change.removed.length > 0
+      ? [planLine("-", label, `${change.removed.join(", ")}: ${gone}`)]
+      : []),
+  ];
+}
+
+/**
+ * The schema lines of an update: what it adds, with the migrations and the
+ * backup on the first; what it no longer declares, kept with its data. A
+ * plugin with a schema and nothing new in its names may still bring
+ * migrations that change its own tables, so that is said too.
+ */
+function updateSchemaLines(plan: PluginUpdatePlan): string[] {
+  const { update } = plan;
+  const kept = "no longer declared; kept with its data";
+  const added = [
+    ...changeLines("tables", { ...update.tables, removed: [] }, kept),
+    ...changeLines("collections", { ...update.collections, removed: [] }, kept),
+    ...changeLines("singles", { ...update.singles, removed: [] }, kept),
+    ...(update.extends.added.length > 0
+      ? [planLine("~", "extends", update.extends.added.join("; "))]
+      : []),
+  ];
+  const backup = plan.byNextly.backup
+    ? "a backup first"
+    : "back up your database first";
+  if (added.length > 0) {
+    added[0] = `${added[0]} → migrations; ${backup}`;
+  } else if (plan.schema.migrations) {
+    added.push(
+      planLine(
+        "~",
+        "database",
+        `applies any migrations the new version brings; ${backup}`
+      )
+    );
+  }
+  return [
+    ...added,
+    ...changeLines("tables", { ...update.tables, added: [] }, kept),
+    ...changeLines("collections", { ...update.collections, added: [] }, kept),
+    ...changeLines("singles", { ...update.singles, added: [] }, kept),
+  ];
+}
+
+/** The package lines of an update: the version it moves from and to, or the package it moves to. */
+function updatePackageLines(plan: PluginUpdatePlan): string[] {
+  const { from, to } = plan.update;
+  const moved =
+    plan.update.kind === "graduation"
+      ? [
+          planLine("-", "package", `${from.package}@${from.version}`),
+          planLine("+", "package", `${to.package}@${to.version ?? ""} (exact)`),
+        ]
+      : [
+          planLine(
+            "~",
+            "package",
+            `${to.package} ${from.version} → ${to.version ?? ""} (exact)`
+          ),
+        ];
+  const companions = plan.packages
+    .filter(each => each.name !== to.package)
+    .map(each =>
+      planLine(
+        "+",
+        "package",
+        `${each.name}@${each.version}${each.exact ? " (exact)" : ""}`
+      )
+    );
+  return [...moved, ...companions];
+}
+
+/**
+ * @experimental The plan of an update as a person reads it: the tier, a
+ * graduation named first, the fit of the newer version, then only what
+ * changes, in the order of the add's plan: packages, config, env vars, files,
+ * tables with their migrations and the backup, commands and agent tools, and
+ * the access the newer version asks for that the older one did not.
+ */
+export function pluginUpdatePlanText(plan: PluginUpdatePlan): string[] {
+  const { update } = plan;
+  const heading =
+    plan.plugin.displayName === null
+      ? plan.tierLabel
+      : `${plan.tierLabel} · ${plan.plugin.displayName}`;
+  const graduated =
+    update.kind === "graduation"
+      ? [
+          `${update.from.package} has graduated: it is now the Official plugin ${update.to.package}. This update moves the site to it, keeping the plugin's data.`,
+        ]
+      : [];
+  const newAccess = update.access.added;
+  return [
+    heading,
+    ...graduated,
+    ...communityLines(plan),
+    checkingLine(plan),
+    `Updating ${update.from.package} ${update.from.version} → ${update.to.package} ${update.to.version ?? ""}`,
+    "Plan",
+    ...updatePackageLines(plan),
+    ...(plan.config.change === "listed" ? [] : configLines(plan.config)),
+    ...plan.env.map(envLine),
+    ...plan.files.flatMap(fileLines),
+    ...updateSchemaLines(plan),
+    ...changeLines("commands", update.commands, "no longer added"),
+    ...changeLines("agent tools", update.agentTools, "no longer added"),
+    newAccess.length > 0
+      ? planLine("+", "access", `new: ${newAccess.join("; ")}`)
+      : planLine(" ", "access", "nothing new"),
+    ...(plan.build.change === "present" ? [] : [buildLine(plan.build)]),
+    ...plan.notes,
+    ...(plan.applyCommand === null
+      ? []
+      : [`Agents: ${plan.applyCommand} applies exactly this plan.`]),
+    PLAN_CLOSING_LINE,
   ];
 }

@@ -9,10 +9,10 @@
 //
 // Drives all five outcomes:
 //   - clean state -> exit 0, success log
-//   - CHECKSUM_MISMATCH -> exit 1
-//   - MISSING_SNAPSHOT -> exit 1
-//   - MISSING_MIGRATION -> exit 1
-//   - SCHEMA_DRIFT -> exit 1
+//   - CHECKSUM_MISMATCH -> exit 2
+//   - MISSING_SNAPSHOT -> exit 2
+//   - MISSING_MIGRATION -> exit 2
+//   - SCHEMA_DRIFT -> exit 2
 //
 // Plus assertion that the runChecks helper does NOT call createAdapter
 // (verified at the top of this file via the absence of any adapter
@@ -41,8 +41,6 @@ import { unwrittenOver } from "../../domains/schema/pending/__tests__/helpers/un
 import type { NextlySchemaSnapshot } from "../../domains/schema/pipeline/diff/types";
 
 import type { UnwrittenChanges } from "../../domains/schema/migrate/unwritten-changes";
-import { toCliError } from "../errors/from-thrown";
-import { formatCliError } from "../errors/render";
 
 import { runChecks } from "./migrate-check";
 
@@ -385,7 +383,7 @@ describe("runChecks (F11 PR 4)", () => {
   });
 
   describe("a new address the rule refuses", () => {
-    it("names it, then exits 1 through the error shape", async () => {
+    it("names it, then exits 2 through the error shape", async () => {
       const logger = makeLogger();
       await runChecks({
         migrationsDir,
@@ -410,17 +408,17 @@ describe("runChecks (F11 PR 4)", () => {
         )
       );
       // Then it ends as every other failed check does: the error shape, here
-      // the code migrate:create ends the same refusal with, and exit 1.
+      // the code migrate:create ends the same refusal with, and exit 2.
       expect(printed).toHaveBeenCalledWith(
         expect.stringContaining("(CONFIG_INVALID)")
       );
-      expect(exitSpy).toHaveBeenCalledWith(1);
+      expect(exitSpy).toHaveBeenCalledWith(2);
       expect(logger.success).not.toHaveBeenCalled();
     });
   });
 
   describe("CHECKSUM_MISMATCH", () => {
-    it("exits 1 when a .sql file is edited after generation", async () => {
+    it("exits 2 when a .sql file is edited after generation", async () => {
       const original = "CREATE TABLE foo (id text);";
       await writeFile(
         join(migrationsDir, "20260101_120000_001_initial.sql"),
@@ -451,7 +449,7 @@ describe("runChecks (F11 PR 4)", () => {
         logger: logger as unknown as Parameters<typeof runChecks>[0]["logger"],
       });
 
-      expect(exitSpy).toHaveBeenCalledWith(1);
+      expect(exitSpy).toHaveBeenCalledWith(2);
       expect(printed).toHaveBeenCalledWith(
         expect.stringContaining("(CHECKSUM_MISMATCH)")
       );
@@ -459,7 +457,7 @@ describe("runChecks (F11 PR 4)", () => {
   });
 
   describe("MISSING_SNAPSHOT", () => {
-    it("exits 1 when a .sql file has no paired snapshot", async () => {
+    it("exits 2 when a .sql file has no paired snapshot", async () => {
       // SQL exists, but no snapshot in meta/.
       await writeFile(
         join(migrationsDir, "20260101_120000_001_orphan.sql"),
@@ -474,7 +472,7 @@ describe("runChecks (F11 PR 4)", () => {
         logger: logger as unknown as Parameters<typeof runChecks>[0]["logger"],
       });
 
-      expect(exitSpy).toHaveBeenCalledWith(1);
+      expect(exitSpy).toHaveBeenCalledWith(2);
       expect(printed).toHaveBeenCalledWith(
         expect.stringContaining("(MISSING_SNAPSHOT)")
       );
@@ -598,7 +596,7 @@ describe("runChecks (F11 PR 4)", () => {
         logger: logger as unknown as Parameters<typeof runChecks>[0]["logger"],
       });
 
-      expect(exitSpy).toHaveBeenCalledWith(1);
+      expect(exitSpy).toHaveBeenCalledWith(2);
       const message = String(printed.mock.calls[0]?.[0]);
       expect(message).toContain("(MISSING_SNAPSHOT)");
       expect(message).toContain("nextly migrate:create --blank");
@@ -632,7 +630,7 @@ describe("runChecks (F11 PR 4)", () => {
         logger: logger as unknown as Parameters<typeof runChecks>[0]["logger"],
       });
 
-      expect(exitSpy).toHaveBeenCalledWith(1);
+      expect(exitSpy).toHaveBeenCalledWith(2);
       expect(printed).toHaveBeenCalledWith(
         expect.stringContaining("(CHECKSUM_MISMATCH)")
       );
@@ -658,7 +656,7 @@ describe("runChecks (F11 PR 4)", () => {
           >[0]["logger"],
         });
 
-        expect(exitSpy).toHaveBeenCalledWith(1);
+        expect(exitSpy).toHaveBeenCalledWith(2);
         expect(printed).toHaveBeenCalledWith(
           expect.stringContaining("(MISSING_SNAPSHOT)")
         );
@@ -764,7 +762,7 @@ describe("runChecks (F11 PR 4)", () => {
         logger: logger as unknown as Parameters<typeof runChecks>[0]["logger"],
       });
 
-      expect(exitSpy).toHaveBeenCalledWith(1);
+      expect(exitSpy).toHaveBeenCalledWith(2);
       expect(printed).toHaveBeenCalledWith(
         expect.stringContaining(
           "`20260102_120000_001_add_posts.sql` has no paired snapshot"
@@ -885,17 +883,16 @@ describe("runChecks (F11 PR 4)", () => {
       }
 
       // Both pass their pairing (a blank migration); the line's reading refuses, as `nextly
-      // migrate` refuses it, and the command's catch ends it in its own code.
-      const refusal = toCliError(
-        await check().then(
-          () => undefined,
-          (error: unknown) => error
-        )
+      // migrate` refuses it: a finding, reported with the others in its own code, exit 2.
+      await check();
+      expect(exitSpy).toHaveBeenCalledWith(2);
+      expect(printed).toHaveBeenCalledWith(
+        expect.stringContaining("(MIGRATION_PLACE_STATED_TWICE)")
       );
-      expect(printed).not.toHaveBeenCalled();
-      expect(refusal.code).toBe("MIGRATION_PLACE_STATED_TWICE");
-      expect(formatCliError(refusal)).toContain(
-        `\`${tune}.sql\` states \`-- Parent: ${seed}\`, and \`${tune}.mysql.sql\` states \`-- Parent: none\`.`
+      expect(printed).toHaveBeenCalledWith(
+        expect.stringContaining(
+          `\`${tune}.sql\` states \`-- Parent: ${seed}\`, and \`${tune}.mysql.sql\` states \`-- Parent: none\`.`
+        )
       );
     });
 
@@ -929,7 +926,7 @@ describe("runChecks (F11 PR 4)", () => {
   });
 
   describe("INVALID_SNAPSHOT (F11 PR 4 review fix #3)", () => {
-    it("exits 1 with INVALID_SNAPSHOT when a paired snapshot is malformed JSON", async () => {
+    it("exits 2 with INVALID_SNAPSHOT when a paired snapshot is malformed JSON", async () => {
       // .sql exists; paired snapshot exists but is invalid JSON.
       await writeFile(
         join(migrationsDir, "20260101_120000_001_initial.sql"),
@@ -953,7 +950,7 @@ describe("runChecks (F11 PR 4)", () => {
         logger: logger as unknown as Parameters<typeof runChecks>[0]["logger"],
       });
 
-      expect(exitSpy).toHaveBeenCalledWith(1);
+      expect(exitSpy).toHaveBeenCalledWith(2);
       expect(printed).toHaveBeenCalledWith(
         expect.stringContaining("(INVALID_SNAPSHOT)")
       );
@@ -962,7 +959,7 @@ describe("runChecks (F11 PR 4)", () => {
       );
     });
 
-    it("exits 1 with INVALID_SNAPSHOT when a snapshot has wrong version", async () => {
+    it("exits 2 with INVALID_SNAPSHOT when a snapshot has wrong version", async () => {
       // .sql exists; paired snapshot has version 2 (future format).
       await writeFile(
         join(migrationsDir, "20260101_120000_001_initial.sql"),
@@ -990,7 +987,7 @@ describe("runChecks (F11 PR 4)", () => {
         logger: logger as unknown as Parameters<typeof runChecks>[0]["logger"],
       });
 
-      expect(exitSpy).toHaveBeenCalledWith(1);
+      expect(exitSpy).toHaveBeenCalledWith(2);
       expect(printed).toHaveBeenCalledWith(
         expect.stringContaining("(INVALID_SNAPSHOT)")
       );
@@ -1001,7 +998,7 @@ describe("runChecks (F11 PR 4)", () => {
   });
 
   describe("MISSING_MIGRATION", () => {
-    it("exits 1 when a snapshot has no paired .sql", async () => {
+    it("exits 2 when a snapshot has no paired .sql", async () => {
       await writeSnapshot(
         join(migrationsDir, "meta"),
         "20260101_120000_001_orphan_snapshot",
@@ -1019,7 +1016,7 @@ describe("runChecks (F11 PR 4)", () => {
         logger: logger as unknown as Parameters<typeof runChecks>[0]["logger"],
       });
 
-      expect(exitSpy).toHaveBeenCalledWith(1);
+      expect(exitSpy).toHaveBeenCalledWith(2);
       expect(printed).toHaveBeenCalledWith(
         expect.stringContaining("(MISSING_MIGRATION)")
       );
@@ -1027,7 +1024,7 @@ describe("runChecks (F11 PR 4)", () => {
   });
 
   describe("SCHEMA_DRIFT", () => {
-    it("exits 1 when config has uncommitted changes (no snapshots at all)", async () => {
+    it("exits 2 when config has uncommitted changes (no snapshots at all)", async () => {
       // Empty migrations + meta, and a comparison naming the posts table added.
       const logger = makeLogger();
       await runChecks({
@@ -1039,7 +1036,7 @@ describe("runChecks (F11 PR 4)", () => {
         logger: logger as unknown as Parameters<typeof runChecks>[0]["logger"],
       });
 
-      expect(exitSpy).toHaveBeenCalledWith(1);
+      expect(exitSpy).toHaveBeenCalledWith(2);
       expect(printed).toHaveBeenCalledWith(
         expect.stringContaining("(SCHEMA_DRIFT)")
       );
@@ -1048,7 +1045,7 @@ describe("runChecks (F11 PR 4)", () => {
       );
     });
 
-    it("exits 1 when config diverges from the latest snapshot", async () => {
+    it("exits 2 when config diverges from the latest snapshot", async () => {
       // Seed a snapshot with EMPTY tables; the comparison names posts added.
       const sqlContent = "-- placeholder";
       await writeFile(
@@ -1073,12 +1070,14 @@ describe("runChecks (F11 PR 4)", () => {
         logger: logger as unknown as Parameters<typeof runChecks>[0]["logger"],
       });
 
-      expect(exitSpy).toHaveBeenCalledWith(1);
+      expect(exitSpy).toHaveBeenCalledWith(2);
       expect(printed).toHaveBeenCalledWith(
         expect.stringContaining("(SCHEMA_DRIFT)")
       );
       expect(printed).toHaveBeenCalledWith(
-        expect.stringContaining("Run `nextly migrate:create")
+        expect.stringContaining(
+          "Create a migration for them: `nextly migrate:create`."
+        )
       );
     });
 
@@ -1109,9 +1108,9 @@ describe("runChecks (F11 PR 4)", () => {
         logger: logger as unknown as Parameters<typeof runChecks>[0]["logger"],
       });
 
-      expect(exitSpy).toHaveBeenCalledWith(1);
+      expect(exitSpy).toHaveBeenCalledWith(2);
       expect(printed).toHaveBeenCalledWith(
-        expect.stringContaining("15 pending schema change(s) detected.")
+        expect.stringContaining("15 schema changes are not in a migration yet:")
       );
       // Each of them, and nothing else: one line per table, in the diff's order.
       expect(
@@ -1191,7 +1190,7 @@ describe("runChecks (F11 PR 4)", () => {
       it("counts one change in the singular", async () => {
         const text = await said([ofOwner("@acme/reports", "export")]);
 
-        expect(exitSpy).toHaveBeenCalledWith(1);
+        expect(exitSpy).toHaveBeenCalledWith(2);
         expect(text).toContain("(SCHEMA_DRIFT)");
         expect(text).toContain("1 pending permission change detected.");
         expect(listed(text)).toEqual([
@@ -1238,7 +1237,7 @@ describe("runChecks (F11 PR 4)", () => {
           [{ kind: "collection", slug: "posts", changes: ["description"] }]
         );
 
-        expect(text).toContain("2 pending schema change(s) detected.");
+        expect(text).toContain("2 schema changes are not in a migration yet:");
         expect(text).not.toContain("pending permission change");
       });
     });
@@ -1266,7 +1265,7 @@ describe("runChecks (F11 PR 4)", () => {
 
       const said = printed.mock.calls.flat().join("\n");
       expect(said).toContain("(SCHEMA_DRIFT)");
-      expect(said).toContain("2 pending schema change(s) detected.");
+      expect(said).toContain("2 schema changes are not in a migration yet:");
       expect(said).toContain("~ translations column types dc_posts");
       expect(said).toContain("~ settings posts: fields.price.type");
     });
@@ -1388,7 +1387,7 @@ describe("runChecks (F11 PR 4)", () => {
         logger: logger as unknown as Parameters<typeof runChecks>[0]["logger"],
       });
 
-      expect(exitSpy).toHaveBeenCalledWith(1);
+      expect(exitSpy).toHaveBeenCalledWith(2);
       expect(logger.error.mock.calls[0]?.[0]).toMatch(
         /^SLUG_SQL_KEYWORD: Collection address 'cascade' is a reserved SQL word/
       );
@@ -1480,7 +1479,7 @@ describe("runChecks (F11 PR 4)", () => {
       expect(printed).toHaveBeenCalledWith(
         expect.stringContaining("(CONFIG_INVALID)")
       );
-      expect(exitSpy).toHaveBeenCalledWith(1);
+      expect(exitSpy).toHaveBeenCalledWith(2);
       expect(logger.warn).not.toHaveBeenCalled();
       expect(logger.success).not.toHaveBeenCalled();
     });
@@ -1504,7 +1503,7 @@ describe("runChecks (F11 PR 4)", () => {
       expect(printed).toHaveBeenCalledWith(
         expect.stringContaining("(CONFIG_INVALID)")
       );
-      expect(exitSpy).toHaveBeenCalledWith(1);
+      expect(exitSpy).toHaveBeenCalledWith(2);
       expect(logger.warn).not.toHaveBeenCalled();
       expect(logger.success).not.toHaveBeenCalled();
     });

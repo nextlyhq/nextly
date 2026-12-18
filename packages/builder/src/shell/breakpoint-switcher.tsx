@@ -9,12 +9,19 @@
  * out at the device's preview width (`previewWidth` in `canvas-width.ts`), so
  * what the author sees is the layout of the breakpoint they are editing.
  *
+ * **A preview width is a sample, not a limit.** Each device is previewed at a
+ * typical screen of its kind inside the widths it styles (Tablet at 820 and
+ * Mobile at 390 with the built-in sizes), never at the edge of its range: a
+ * phone previewed at 640, the widest phone there is, hides what a real phone
+ * shows. Where the layout switches is still the site's own screen sizes.
+ *
  * The base breakpoint is named Desktop. Each device is an icon whose
  * accessible name and tooltip describe it the one way every surface does,
  * its name and the widths it styles ("Desktop · 1025px and wider", "Tablet ·
- * up to 1024px"), and the width the canvas draws it at is always shown as
- * text beside the buttons ("1280px"): a rounded number that differs from the
- * real one misleads exactly where an author checks a boundary.
+ * up to 1024px"), then the width it is previewed at ("· previewed at
+ * 820px"), and the width the canvas draws it at is always shown as text
+ * beside the buttons ("820px"): a rounded number that differs from the real
+ * one misleads exactly where an author checks a boundary.
  *
  * **Three buttons at most.** The base and the two widest breakpoints are
  * buttons; the rest are in a menu beside them, its own button rather than part
@@ -33,6 +40,7 @@ import {
   BASE_BREAKPOINT,
   type BreakpointId,
   type BreakpointSet,
+  deviceKind,
 } from "@nextlyhq/blocks-engine";
 import {
   DropdownMenu,
@@ -53,6 +61,7 @@ import {
   previewWidthRange,
 } from "../canvas/canvas-width";
 import {
+  describeDevicePreview,
   describeScreenSize,
   SCREEN_SIZE_WORDS,
   screenSizeFrom,
@@ -95,22 +104,34 @@ export interface BreakpointSwitcherProps {
 
 /**
  * The glyph for a device, chosen by the width it applies at rather than by
- * its name, which is whatever the site called it.
+ * its name, which is whatever the site called it: the same kind of screen
+ * its preview width is chosen by (the engine's `deviceKind`), so a device
+ * drawn as a phone is previewed as one.
  */
 export function tierIcon(
   bound: number | undefined
 ): React.ComponentType<{ className?: string }> {
   if (bound === undefined) return Monitor;
-  if (bound <= 640) return Smartphone;
-  if (bound <= 1024) return Tablet;
-  return Laptop;
+  const glyphs = { phone: Smartphone, tablet: Tablet, computer: Laptop };
+  return glyphs[deviceKind(bound)];
 }
 
 export interface DeviceOption {
   id: BreakpointId;
   label: string;
-  /** The width the canvas lays this device out at. */
+  /**
+   * The one width that stands for this device where a surface draws one per
+   * device: Desktop's preview width, else the widest width the device
+   * styles, its own bound. Its glyph is chosen by it, and a size set for it
+   * is sampled at it.
+   */
   preview: number | undefined;
+  /**
+   * The width the canvas previews this device at, unless the author types or
+   * drags another: a typical screen of its kind inside the widths it styles
+   * (`previewWidth`), Tablet at 820 and Mobile at 390 with the built-in sizes.
+   */
+  previewAt: number | undefined;
   /**
    * The widths it styles, in the one wording every surface uses: "1025px
    * and wider" for Desktop, "up to 1024px" for the others.
@@ -135,6 +156,7 @@ export function deviceOptions(
       id: BASE_BREAKPOINT,
       label: BASE_DEVICE_LABEL,
       preview: previewWidth(breakpoints, BASE_BREAKPOINT),
+      previewAt: previewWidth(breakpoints, BASE_BREAKPOINT),
       range:
         from === undefined
           ? SCREEN_SIZE_WORDS.everyWidth
@@ -149,6 +171,7 @@ export function deviceOptions(
           def => def.id === tier.id && def.maxWidth === tier.maxWidth
         )?.label ?? tier.id,
       preview: tier.maxWidth,
+      previewAt: previewWidth(breakpoints, tier.id),
       range: screenSizeUpTo(tier.maxWidth),
     })),
   ];
@@ -183,6 +206,18 @@ const FOCUS_RING =
  */
 export function deviceName(option: DeviceOption): string {
   return describeScreenSize(option.label, option.range);
+}
+
+/**
+ * A device button's own name and tooltip, and its item in the menu: its
+ * screen size, then the width the canvas previews it at, "Tablet · up to
+ * 1024px · previewed at 820px". The surfaces that list screen sizes rather
+ * than preview them (Settings) use {@link deviceName}.
+ */
+function deviceTip(option: DeviceOption): string {
+  return option.previewAt === undefined
+    ? deviceName(option)
+    : describeDevicePreview(deviceName(option), option.previewAt);
 }
 
 /** Why the devices cannot be chosen yet, for a gate that is not open. */
@@ -227,7 +262,7 @@ function DeviceButton({
   buttonRef: (element: HTMLButtonElement | null) => void;
   onSelect: (breakpoint: BreakpointId) => void;
 }): React.JSX.Element {
-  const name = deviceName(option);
+  const name = deviceTip(option);
   return (
     <ChromeTooltip content={name} disabled={!ready}>
       <button
@@ -272,8 +307,8 @@ function moreDevicesTrigger(chosen: DeviceOption | undefined): {
     };
   }
   return {
-    name: `More devices, styling ${deviceName(chosen)}`,
-    tip: deviceName(chosen),
+    name: `More devices, styling ${deviceTip(chosen)}`,
+    tip: deviceTip(chosen),
     tone: "bg-accent text-accent-foreground",
   };
 }
@@ -330,7 +365,7 @@ function MoreDevices({
         >
           {devices.map(device => (
             <DropdownMenuRadioItem key={device.id} value={device.id}>
-              {deviceName(device)}
+              {deviceTip(device)}
             </DropdownMenuRadioItem>
           ))}
         </DropdownMenuRadioGroup>
@@ -492,7 +527,7 @@ export function BreakpointSwitcher({
         {/* Says which device is being styled when the choice changes, for an
           author who cannot see the buttons. */}
         <span className="sr-only" aria-live="polite">
-          {ready && active !== undefined ? `Styling ${deviceName(active)}` : ""}
+          {ready && active !== undefined ? `Styling ${deviceTip(active)}` : ""}
         </span>
       </div>
       {overflow.length === 0 ? null : (
@@ -503,9 +538,9 @@ export function BreakpointSwitcher({
           onSelect={onSelect}
         />
       )}
-      {ready && active?.preview !== undefined ? (
+      {ready && active?.previewAt !== undefined ? (
         <ActiveWidth
-          deviceWidth={active.preview}
+          deviceWidth={active.previewAt}
           breakpoints={breakpoints}
           previewed={previewed}
           onPreviewWidth={onPreviewWidth}

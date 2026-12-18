@@ -195,7 +195,7 @@ export function ImportColours({
 }
 
 /** One group of new variables: its name, how many, and their names. */
-function GroupCard({
+export function GroupCard({
   title,
   names,
   swatches,

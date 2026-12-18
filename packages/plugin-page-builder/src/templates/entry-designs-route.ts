@@ -54,6 +54,7 @@
  * @experimental Settles when collection templates ship.
  * @module templates/entry-designs-route
  */
+import type { BlockDocument, DocumentLimits } from "@nextlyhq/blocks-engine";
 import {
   getCachedNextly,
   mayWriteEntry,
@@ -80,6 +81,7 @@ import {
 import { claimLocales } from "../address-claims/page-claims";
 import { labelOf, pluralLabelOf } from "../collection-labels";
 import { ADDRESS_CLAIMS_SLUG } from "../collections/address-claims";
+import { COMPONENTS_SLUG } from "../collections/components";
 import {
   entryDesignKey,
   TEMPLATE_ALTERNATE_OF_FIELD,
@@ -89,7 +91,9 @@ import {
   TEMPLATE_ENTRY_ID_FIELD,
 } from "../collections/templates";
 import { readOrNull } from "../composition-route-kit";
-import { readingAsUser } from "../library-route";
+import { readingAsUser, type ComponentStore } from "../library-route";
+import type { PageBuilderContentDirectApi } from "../page-content";
+import { publishedDefinitionsOf } from "../published-definitions";
 import { parseRouteQuery } from "../route-query";
 
 import {
@@ -106,9 +110,12 @@ import {
   ENTRY_DESIGNS_ROUTE_PATH,
   type CollectionTemplate,
   type EntryDesignItem,
+  type EntryFrame,
   type EntryDesignsResponse,
   type TemplateState,
 } from "./entry-designs-contract";
+import { frameDocumentOf } from "./entry-frame";
+import { readEntryFrame } from "./entry-frame-read";
 import { addressSegments } from "./template-addresses";
 import {
   COLLECTION_TEMPLATES_PAGE,
@@ -174,6 +181,10 @@ export interface EntryDesignsQuery {
   readonly entry?: string;
   readonly entries?: string[];
   readonly template?: string;
+  /** `"1"`: answer the entry's frame too (`meta.frame`). */
+  readonly frame?: "1";
+  /** The language the frame is read in; only with `frame`. */
+  readonly locale?: string;
 }
 
 const ENTRY_DESIGNS_QUERY: z.ZodType<
@@ -185,6 +196,8 @@ const ENTRY_DESIGNS_QUERY: z.ZodType<
     [ENTRY_DESIGNS_PARAMS.entry]: QUERY_ID.optional(),
     [ENTRY_DESIGNS_PARAMS.entries]: QUERY_IDS.optional(),
     [ENTRY_DESIGNS_PARAMS.template]: QUERY_ID.optional(),
+    [ENTRY_DESIGNS_PARAMS.frame]: z.literal("1").optional(),
+    [ENTRY_DESIGNS_PARAMS.locale]: QUERY_ID.optional(),
   })
   .refine(
     query =>
@@ -204,6 +217,18 @@ const ENTRY_DESIGNS_QUERY: z.ZodType<
       (query[ENTRY_DESIGNS_PARAMS.collection] !== undefined &&
         query[ENTRY_DESIGNS_PARAMS.entry] === undefined),
     { message: "Name entries only with their collection, and not an entry." }
+  )
+  .refine(
+    query =>
+      query[ENTRY_DESIGNS_PARAMS.frame] === undefined ||
+      query[ENTRY_DESIGNS_PARAMS.entry] !== undefined,
+    { message: "Ask for a frame only with one entry." }
+  )
+  .refine(
+    query =>
+      query[ENTRY_DESIGNS_PARAMS.locale] === undefined ||
+      query[ENTRY_DESIGNS_PARAMS.frame] !== undefined,
+    { message: "Name a language only with a frame." }
   );
 
 /** The route's query, read from `url`, or a validation error naming it. */
@@ -219,6 +244,15 @@ export function parseEntryDesignsQuery(url: string | URL): EntryDesignsQuery {
 /** What the read is built with: the template guard's own lookups. */
 export interface EntryDesignsSetup {
   readonly guard: () => TemplateGuardSetup;
+  /**
+   * Where component definitions are stored, and the bounds the published
+   * renderer discovers them under: what an entry's frame's placements are
+   * drawn with. Absent, a frame is answered without them.
+   */
+  readonly components?: {
+    readonly store: ComponentStore;
+    readonly limits: () => DocumentLimits;
+  };
 }
 
 /** The slice of the route context the read uses. */
@@ -237,6 +271,13 @@ export interface EntryDesignsAsk {
    * never beside `entry`. The collection's list when absent.
    */
   readonly entries?: readonly string[];
+  /**
+   * Answer `entry`'s frame too: the published design the site draws it
+   * with (`meta.frame`). Only with `entry`.
+   */
+  readonly frame?: boolean;
+  /** The language the frame is read in, the site's default where absent. */
+  readonly locale?: string;
 }
 
 /** What the read needs to find templates, injected so it is tested alone. */
@@ -301,6 +342,16 @@ export interface EntryDesignsReads {
    * from the address store the content route serves by, or null for none.
    */
   addressHolder(path: string): Promise<Holder | null>;
+  /**
+   * The published design the site draws `entry` of `collection` with, read
+   * as a visitor reads it (`readEntryFrame`), or null for none. Asked only
+   * once the caller is known to read the entry. Absent, no frame is read.
+   */
+  frame?(
+    collection: string,
+    entry: string,
+    locale: string | undefined
+  ): Promise<EntryFrame | null>;
 }
 
 /** A row's id as text, or undefined. */
@@ -686,6 +737,45 @@ async function readableDesigns(
   }
 }
 
+/**
+ * {@link readEntryDesigns}, with the asked entry's frame (`meta.frame`) where
+ * `ask.frame` asks for it: what the route answers.
+ */
+export async function readEntryDesignsWithFrame(
+  ask: EntryDesignsAsk,
+  guard: TemplateGuardSetup,
+  reads: EntryDesignsReads
+): Promise<EntryDesignsResponse> {
+  const answer = await readEntryDesigns(ask, guard, reads);
+  if (ask.frame !== true) return answer;
+  // Asked after the rest, behind the same first gate: nothing of the frame
+  // is read for a caller the read withheld the collection from.
+  const frame =
+    answer.meta.collection === "" || ask.entry === undefined
+      ? null
+      : await frameFor(ask.collection, ask.entry, ask.locale, reads);
+  return { ...answer, meta: { ...answer.meta, frame } };
+}
+
+/**
+ * The frame of `entry`, for a caller who may read that entry, its row filter
+ * included, and null for anyone else, so the answer says nothing of which
+ * design draws an entry the caller cannot open. The frame itself is the
+ * published design, which the site shows to anyone.
+ */
+async function frameFor(
+  collection: string,
+  entry: string,
+  locale: string | undefined,
+  reads: EntryDesignsReads
+): Promise<EntryFrame | null> {
+  if (reads.frame === undefined) return null;
+  if (!(await reads.can("read", collection))) return null;
+  const readable = await reads.readableEntries(collection, [entry]);
+  if (!readable.has(entry)) return null;
+  return reads.frame(collection, entry, locale);
+}
+
 /** Answer one read for `ask`, as the module docblock describes. */
 export async function readEntryDesigns(
   ask: EntryDesignsAsk,
@@ -886,7 +976,8 @@ function rowsOf(found: unknown): {
 function directEntryDesignsReads(
   ctx: EntryDesignsContext,
   templates: string,
-  picks: string
+  picks: string,
+  components?: EntryDesignsSetup["components"]
 ): EntryDesignsReads {
   // One entry as the caller reads it: their read rule decides, a filter
   // included, and anything they may not read is no row.
@@ -1043,6 +1134,36 @@ function directEntryDesignsReads(
       );
       return rows[0]?.holder ?? null;
     },
+    // The design the site draws the entry with, read as the site reads it.
+    // The design the site draws the entry with, read as the site reads it,
+    // with the PUBLISHED definitions of what it places, as the caller reads
+    // them, by the discovery a layout's regions are drawn with.
+    frame: async (collection, entry, locale) => {
+      const nextly = await getCachedNextly();
+      const found = await readEntryFrame(
+        nextly as unknown as PageBuilderContentDirectApi,
+        { templates, picks },
+        { collection, id: entry },
+        locale
+      );
+      if (found === null || components === undefined) return found;
+      const definitions = await publishedDefinitionsOf(
+        nextly as never,
+        {
+          collection:
+            components.store.collection ??
+            ctx.self.collections[COMPONENTS_SLUG] ??
+            COMPONENTS_SLUG,
+          field: components.store.field,
+          locale,
+        },
+        [frameDocumentOf(found.document)].filter(
+          (document): document is BlockDocument => document !== null
+        ),
+        { reading: await readingAsUser(ctx), limits: components.limits() }
+      );
+      return { ...found, definitions };
+    },
   };
 }
 
@@ -1067,23 +1188,28 @@ export function entryDesignsRoute(setup: EntryDesignsSetup): {
       const reads = directEntryDesignsReads(
         ctx,
         guard.templatesCollection,
-        guard.picks.picks
+        guard.picks.picks,
+        setup.components
       );
       const collection = query[ENTRY_DESIGNS_PARAMS.collection];
       const entry = query[ENTRY_DESIGNS_PARAMS.entry];
       const entries = query[ENTRY_DESIGNS_PARAMS.entries];
       const template = query[ENTRY_DESIGNS_PARAMS.template];
+      const frame = query[ENTRY_DESIGNS_PARAMS.frame] === "1";
+      const locale = query[ENTRY_DESIGNS_PARAMS.locale];
       const ask: EntryDesignsAsk =
         collection !== undefined
           ? {
               collection,
               ...(entry === undefined ? {} : { entry }),
               ...(entries === undefined ? {} : { entries }),
+              ...(frame ? { frame } : {}),
+              ...(locale === undefined ? {} : { locale }),
             }
           : template === undefined
             ? { collection: "" }
             : await askOfTemplate(template, reads);
-      const answer = await readEntryDesigns(ask, guard, reads);
+      const answer = await readEntryDesignsWithFrame(ask, guard, reads);
       return respondList([...answer.items], answer.meta);
     },
   };

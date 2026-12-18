@@ -48,6 +48,8 @@ describe("versionChangesOf", () => {
 
     expect([...changes.byField.keys()]).toEqual(["title", "body", "note"]);
     expect(changes.total).toBe(4);
+    // The membership the total counts, changed or not.
+    expect(changes.readable).toEqual(["title", "excerpt", "body", "note"]);
     expect(changes.incomplete).toBe(false);
   });
 
@@ -72,6 +74,7 @@ describe("versionChangesOf", () => {
     expect([...changes.byField.keys()]).toEqual(["title"]);
     // Counted among the fields this reader can read: the hidden one is not.
     expect(changes.total).toBe(1);
+    expect(changes.readable).toEqual(["title"]);
     expect(changes.incomplete).toBe(true);
   });
 

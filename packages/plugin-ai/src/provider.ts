@@ -9,12 +9,16 @@ import {
 import {
   AI_MODEL_ROLES,
   type AIProvider,
+  type AIProviderEmbedOutcome,
+  type AIProviderEmbedRequest,
   type AIProviderRunRequest,
   type AIProviderStatus,
   type AIRunUsage,
 } from "nextly/ai-contract";
 
 import { AI_PERMISSION_REFS } from "./permissions";
+import { SDK_TELEMETRY_OFF } from "./providers/sdk-telemetry";
+import type { ResolvedRole } from "./roles/resolve";
 import type { AIRunner, AIRuntime, RoleTarget } from "./runtime";
 
 /** Retries a provider call gets after its first attempt fails. */
@@ -132,6 +136,48 @@ async function* streamedFrom(
 }
 
 /**
+ * An embedding of `request`'s texts by the embedding role's model, or its
+ * fallback where the first provider failed, with the provider and model
+ * that answered: core is handed only the outcome, and the ledger needs to
+ * know which of the two to price it at, as both may name one model.
+ */
+export async function embedAnswered(
+  runtime: AIRuntime,
+  request: AIProviderEmbedRequest,
+  // The embedding role as the caller resolved and checked it, when it did.
+  role?: ResolvedRole
+): Promise<{
+  outcome: AIProviderEmbedOutcome;
+  answeredBy: { readonly provider: string; readonly model: string };
+}> {
+  const { result, answeredBy } = await runtime.call(
+    "embedding",
+    target =>
+      calling(target, () =>
+        embedMany({
+          model: target.source.embeddingModel(target.model),
+          values: [...request.texts],
+          maxRetries: MAX_RETRIES,
+          telemetry: SDK_TELEMETRY_OFF,
+        })
+      ),
+    role
+  );
+  return {
+    outcome: {
+      vectors: result.embeddings,
+      usage: {
+        model: answeredBy.model,
+        tokensIn: result.usage.tokens,
+        tokensOut: 0,
+        estimatedCostMicroUsd: null,
+      },
+    },
+    answeredBy: { provider: answeredBy.provider, model: answeredBy.model },
+  };
+}
+
+/**
  * The model call a run pipeline builds on: it sends a run's input, as JSON, to
  * the model the task's role is mapped to, and hands back the answer and its
  * usage. It knows nothing of the task's instructions, abilities or where its
@@ -151,6 +197,7 @@ export function directRunner(runtime: AIRuntime): AIRunner {
               model: target.source.languageModel(target.model),
               prompt: JSON.stringify(request.input),
               maxRetries: MAX_RETRIES,
+              telemetry: SDK_TELEMETRY_OFF,
             })
           )
       );
@@ -170,6 +217,7 @@ export function directRunner(runtime: AIRuntime): AIRunner {
           model: target.source.languageModel(target.model),
           prompt: JSON.stringify(request.input),
           maxRetries: MAX_RETRIES,
+          telemetry: SDK_TELEMETRY_OFF,
           // Given no handler, the SDK writes a failed stream's error to the
           // console, the body the provider answered (which can echo the key)
           // and the request it sent (the run's content) with it. The failure
@@ -187,46 +235,30 @@ export function directRunner(runtime: AIRuntime): AIRunner {
           ),
         };
       }),
-    embed: async request => {
-      const { result, answeredBy } = await runtime.call("embedding", target =>
-        calling(target, () =>
-          embedMany({
-            model: target.source.embeddingModel(target.model),
-            values: [...request.texts],
-            maxRetries: MAX_RETRIES,
-          })
-        )
-      );
-      return {
-        vectors: result.embeddings,
-        usage: {
-          model: answeredBy.model,
-          tokensIn: result.usage.tokens,
-          tokensOut: 0,
-          estimatedCostMicroUsd: null,
-        },
-      };
-    },
+    embed: async request => (await embedAnswered(runtime, request)).outcome,
   };
 }
 
-/** The refusal a task's run or stream gets until the run pipeline is in place. */
+/**
+ * The refusal a task's run or stream gets where the run pipeline doesn't
+ * take it: a stream, which the pipeline doesn't run yet, or any run of a
+ * runtime given this runner alone.
+ */
 function pipelineMissing(request: AIProviderRunRequest): NextlyError {
   const task = `${request.task.owner}/${request.task.name}`;
   return NextlyError.serviceUnavailable({
     publicMessage:
-      "AI tasks can't run yet: this version of @nextlyhq/plugin-ai has no task pipeline.",
-    logMessage: `@nextlyhq/plugin-ai: the task "${task}" was refused, since no run pipeline is in place to give the model its instructions and handle its result.`,
+      "This AI task can't be run this way yet: this version of @nextlyhq/plugin-ai runs a task for its whole answer, and doesn't stream its text.",
+    logMessage: `@nextlyhq/plugin-ai: the task "${task}" was refused, since no run pipeline takes it to give the model its instructions and handle its result.`,
     logContext: { reason: "ai-task-pipeline-missing", task },
   });
 }
 
 /**
- * The runner the package starts with. A declared task needs its instructions,
- * abilities and result handling, which the run pipeline supplies through
- * `useRunner`; until it does, a task's run or stream is refused, naming the
- * missing pipeline, and no model is asked. Embedding runs no task, so it goes
- * straight to the embedding role's model.
+ * A runner that refuses every task, naming the missing pipeline, and asks no
+ * model: what the run pipeline answers a stream with, since it runs a task
+ * for its whole answer only. Embedding runs no task, so it goes straight to
+ * the embedding role's model.
  */
 export function pipelinePendingRunner(runtime: AIRuntime): AIRunner {
   return {

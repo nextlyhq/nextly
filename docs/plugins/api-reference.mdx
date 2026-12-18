@@ -73,8 +73,8 @@ interface PluginContributions {
   hookPoints?: PluginHookPointDeclaration[]; // your slug and a dot, never core's prefixes, or boot fails
   dashboard?: DashboardContribution; // @experimental: { widgets?, suggest?, alternatives?, attention? } — see Dashboard widgets below
   admin?: {
-    menu?: PluginMenuItem[]; // { label, to, icon?, order?, requiredPermission?, children? }
-    pages?: PluginAdminPage[]; // { path, component, requiredPermission?, startupReads? }
+    menu?: PluginMenuItem[]; // { label, to, icon?, order?, requiredPermission? (one, or a list: any one is enough), children? }
+    pages?: PluginAdminPage[]; // { path, component, requiredPermission? (one, or a list: any one is enough), startupReads? }
     settings?: { component: ComponentPath };
     views?: Record<string, PluginCollectionView>; // list/edit/before*/after*, and @experimental documentViews, documentActions, panelSections and foldedPanel, by collection slug
     documentViews?: PluginFieldTypeDocumentView[]; // @experimental: views on every collection or Single with a field of one of this plugin's field types, at the top level, inside named groups, or in a repeater's rows
@@ -1262,10 +1262,22 @@ is for with `singles`, as one on a collection's page names its `collections`:
 
 ```tsx
 import { useEffect } from "react";
-import { useWatch } from "react-hook-form";
+import { useWatch, type Control, type FieldValues } from "react-hook-form";
 import type { DocumentTabProps } from "@nextlyhq/plugin-sdk/admin";
 
-export function TitleCheckTab({ control, setBadge }: DocumentTabProps) {
+export function TitleCheckTab(props: DocumentTabProps) {
+  // A past version on screen has no form to read: there is nothing live to check.
+  if ("pastVersion" in props) return <p>Showing a past version.</p>;
+  return <LiveTitleCheck control={props.control} setBadge={props.setBadge} />;
+}
+
+function LiveTitleCheck({
+  control,
+  setBadge,
+}: {
+  control: Control<FieldValues>;
+  setBadge: DocumentTabProps["setBadge"];
+}) {
   // What the author has typed, saved or not.
   const title = useWatch({ control, name: "title" });
   const tooLong = typeof title === "string" && title.length > 60;
@@ -1508,6 +1520,10 @@ who declared what rather than holding a value whose author it cannot name.
 ### Lifecycle
 
 `onReady` runs after every plugin has initialised and routes are registered.
+In development it runs after the start has applied any schema changes, so it
+can read a field added since the last start. Read and write through `ctx` in
+`onReady`, never the module-level `nextly` object: that object waits for the
+start, and the start waits for `onReady`, so awaiting it there never resolves.
 `onInstall` and `onUninstall` (`@experimental`) never run at boot: `nextly
 plugins install` calls `onInstall` after the plugin's migrations, and `nextly
 plugins uninstall` calls `onUninstall` before its DOWN migrations, with

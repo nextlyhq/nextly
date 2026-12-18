@@ -19,7 +19,10 @@ import {
 
 import { gotoAdmin } from "./support/admin";
 import { canvasFrame, CANVAS_FRAME } from "./support/canvas-frame";
-import { signInAsLimitedUser } from "./support/limited-user";
+import {
+  PAGE_EDITOR_PERMISSIONS,
+  signInAsLimitedUser,
+} from "./support/limited-user";
 import { LOCK } from "./support/locks";
 import { olderPreviewToken } from "./support/preview-links";
 import { openSiteSettings } from "./support/settings-doors";
@@ -253,6 +256,7 @@ test("refuses site code to a role that may not manage the site's settings", asyn
   const author = await signInAsLimitedUser(browser, page.request, baseURL, [
     "read-pages",
     "update-pages",
+    ...PAGE_EDITOR_PERMISSIONS,
   ]);
   try {
     const request = author.context.request;

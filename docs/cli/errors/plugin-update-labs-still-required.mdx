@@ -1,0 +1,24 @@
+---
+title: PLUGIN_UPDATE_LABS_STILL_REQUIRED
+description: "`nextly plugins update` found that another plugin of the site requires the Labs package a graduation takes out, so it changed nothing."
+---
+
+## Cause
+
+`nextly plugins update` found that another plugin of the site requires the Labs package a graduation takes out, so it changed nothing.
+
+When a Labs plugin graduates, the update moves your site to its Official package and takes the Labs package out. Another plugin your site has added declares that it requires the Labs package (`plugins.requires` in its `package.json`). Without it, that plugin would stop your site from starting, so the update stops before it reads the registry or changes anything. The message names each plugin that requires it, with the range it asks for.
+
+## Fix
+
+- Update the plugin the message names to a version that works with the Official package, or remove it.
+- Run `nextly plugins update <name>` again.
+
+## Example
+
+```text
+✗ @nextly-labs/notes can't move to @nextlyhq/plugin-notes yet: @acme/reports (^0.3.0) requires @nextly-labs/notes.
+  Why:  The update takes @nextly-labs/notes out, and a plugin that requires it would stop your site from starting. Nothing was changed.
+  Next: Update or remove that plugin so nothing requires @nextly-labs/notes, then run `nextly plugins update @nextly-labs/notes` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-update-labs-still-required  (PLUGIN_UPDATE_LABS_STILL_REQUIRED)
+```

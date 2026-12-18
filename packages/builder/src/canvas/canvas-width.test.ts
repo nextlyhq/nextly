@@ -376,9 +376,9 @@ describe("the width a device is previewed at", () => {
     expect(previewWidth(site(), BASE_BREAKPOINT)).toBe(1280);
   });
 
-  it("shows a bounded breakpoint at its own bound, not a device's width", () => {
-    expect(previewWidth(site(), "tablet")).toBe(991);
-    expect(previewWidth(site(), "mobile")).toBe(575);
+  it("shows a bounded breakpoint at a typical screen of its kind, not at its bound", () => {
+    expect(previewWidth(site(), "tablet")).toBe(820);
+    expect(previewWidth(site(), "mobile")).toBe(390);
   });
 
   it("keeps the base outside the widest breakpoint on a site with a wide one", () => {
@@ -551,8 +551,10 @@ describe("the height a device is previewed at", () => {
     const phablet = previewWidth(custom, "phablet");
     const small = previewWidth(custom, "small");
     const base = previewWidth(custom, BASE_BREAKPOINT);
+    // A tablet-sized 700 can't hold 820, so it is shown at its bound; a phone
+    // up to 480 holds the typical 390.
     expect(phablet).toBe(700);
-    expect(small).toBe(480);
+    expect(small).toBe(390);
     expect(base).toBe(1280);
     expect(previewHeight(phablet ?? 0)).toBe(1024);
     expect(previewHeight(small ?? 0)).toBe(844);

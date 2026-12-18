@@ -517,8 +517,10 @@ function isCredentialName(key: string): boolean {
  * Whether a field holds a credential, judged by its name. A flag never is
  * (`hasPassword: true`), and a number is kept only under a token count; a
  * number under any other credential name (`password: 123456`, an OTP) is not.
+ * Exported so the command line hides the same fields when it shows a run's
+ * input before asking about it: one rule for what a log and a terminal hide.
  */
-function isCredentialField(key: string, value: unknown): boolean {
+export function isCredentialField(key: string, value: unknown): boolean {
   if (typeof value === "boolean") return false;
   if (typeof value === "number" && TOKEN_COUNT_NAME.test(normalisedName(key))) {
     return false;

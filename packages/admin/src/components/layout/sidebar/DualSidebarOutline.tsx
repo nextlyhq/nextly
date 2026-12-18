@@ -16,6 +16,7 @@ import { useState, type JSX } from "react";
 import { useBranding } from "@admin/context/providers/BrandingProvider";
 import { useMediaContext } from "@admin/context/providers/MediaProvider";
 import { useRoutedPathname } from "@admin/context/RoutedPathnameContext";
+import { contentAddressFrom } from "@admin/lib/content-address";
 import { recallMenu } from "@admin/lib/device-memory/device-memory";
 
 import { railItemOf, sectionShown } from "./lib/content-rail";
@@ -78,6 +79,7 @@ export function DualSidebarOutline({
         visibleMenuItemIds={[]}
         isFolderTreeVisible={isFolderTreeVisible}
         standaloneLabel=""
+        contentTitleHref={contentAddressFrom(pathname)}
         outlineBody={
           remembersContent(menu, shown) ? (
             <RememberedContentBody menu={menu} pathname={pathname} />

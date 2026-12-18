@@ -3,10 +3,11 @@
  * may put back, the language it goes into, and whether the history is offered.
  */
 import type { FieldConfig } from "nextly/config";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { useForm, type UseFormReturn } from "react-hook-form";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { act, renderHook } from "@admin/__tests__/utils";
+import { act, createTestQueryClient, renderHook } from "@admin/__tests__/utils";
 import type { EditorRestoreSurface } from "@admin/components/features/versions/document-history-context";
 import {
   useEditorRestoreSurface,
@@ -152,9 +153,15 @@ function usePage({
   return { form, history, editor, own };
 }
 
-/** The page as a hook, which can be given another input. */
+/** The page as a hook, which can be given another input. The host keeps the comparison's reads, so the page runs on the client they ask on. */
 function page(input: Input = {}) {
-  return renderHook((props: Input) => usePage(props), { initialProps: input });
+  const client = createTestQueryClient();
+  return renderHook((props: Input) => usePage(props), {
+    initialProps: input,
+    wrapper: ({ children }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    ),
+  });
 }
 
 beforeEach(() => {
@@ -350,7 +357,12 @@ describe("whether a translation page offers its document's history", () => {
   });
 
   it("offers it where the type does not say whether it keeps versions", () => {
-    const { result } = renderHook(() => usePageWithUnknownVersions());
+    const client = createTestQueryClient();
+    const { result } = renderHook(() => usePageWithUnknownVersions(), {
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    });
     expect(result.current.history.offered).toBe(true);
   });
 

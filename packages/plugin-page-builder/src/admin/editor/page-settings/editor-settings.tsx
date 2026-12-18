@@ -20,6 +20,7 @@ import {
 import {
   useDocumentIdentity,
   usePluginRoute,
+  type DocumentDetails,
 } from "@nextlyhq/plugin-sdk/admin";
 import { useMemo, useRef, type JSX } from "react";
 import {
@@ -54,6 +55,7 @@ import { SettingsDialog } from "./settings-dialog";
 import { SettingsDoor, type SettingsDialogState } from "./settings-door";
 import { HeaderFooterMenu } from "./settings-general";
 import type { SettingsPlace } from "./settings-place";
+import { OpenInDetails } from "./settings-tab-request";
 import {
   sharePreview,
   type SharePreview,
@@ -193,6 +195,11 @@ export interface SettingsFor {
   control: Control<FieldValues>;
   /** Opens the document's form, as the ⋯ menu's "Open as form" does. */
   openAsForm?: (() => void) | undefined;
+  /**
+   * The page's Details, where the editor shows the page's fields as its
+   * second view: Page settings' doors open it instead of the dialog.
+   */
+  details?: DocumentDetails | null;
 }
 
 /**
@@ -266,6 +273,9 @@ export function useEditorSettings(
   const settingsKey = pages.settingsRequest?.count ?? 0;
   const { title, seo, address: savedAddress } = page;
   const { kind, fieldName, control } = of;
+  // A page with Details opens it in Page settings' place; anything else
+  // keeps its dialog.
+  const details = kind === "page" ? (of.details ?? null) : null;
   // Read when pressed, so the function below need not change with them.
   const saveBreakpoints = useLatestCallback(view.saveBreakpoints);
   const refreshSiteStyle = useLatestCallback(view.refreshSiteStyle);
@@ -284,8 +294,8 @@ export function useEditorSettings(
       // replayed; kept through a discard of design changes, which touches
       // no screen size, so its drafts survive one made from inside it (its
       // Fonts tab, which does show design values, remounts on its own).
-      // Drawn afresh for each request to open it (the right
-      // panel's "All page settings…", a Pages row's "Settings"), so it opens
+      // Drawn afresh for each request to open it (the right panel's way to
+      // the fields it doesn't draw, a Pages row's "Settings"), so it opens
       // on the page's own first tab, whichever tab it was left on.
       dialog => (
         <SettingsDoor
@@ -305,38 +315,48 @@ export function useEditorSettings(
               />
             </RemountOnStyleReplay>
           )}
-          page={open => (
-            <RemountOnStyleReplay keepOnRewrite>
-              <SettingsDialog
-                key={settingsKey}
-                {...dialog}
+          page={open =>
+            details !== null ? (
+              <OpenInDetails
                 open={open}
-                kind={kind}
-                pageTitle={title}
-                fieldName={fieldName}
-                // Other plugins' tabs, in the same row as the page's own.
-                place={place}
-                // The page's header & footer, where its form has one.
-                headerFooter={
-                  hasPageLayout ? <HeaderFooterMenu control={control} /> : null
-                }
-                openAsForm={openAsForm}
-                // Built only while the dialog is drawn, from the page on screen.
-                share={
-                  // Prepared only while Settings is open: the shell asks for
-                  // the dialog again each time it opens or closes.
-                  open
-                    ? pagePreview(
-                        document,
-                        { styleContext, definitions, limits },
-                        { seo, title }
-                      )
-                    : { title: title ?? "" }
-                }
-                address={address}
+                close={() => dialog.onOpenChange(false)}
+                details={details}
               />
-            </RemountOnStyleReplay>
-          )}
+            ) : (
+              <RemountOnStyleReplay keepOnRewrite>
+                <SettingsDialog
+                  key={settingsKey}
+                  {...dialog}
+                  open={open}
+                  kind={kind}
+                  pageTitle={title}
+                  fieldName={fieldName}
+                  // Other plugins' tabs, in the same row as the page's own.
+                  place={place}
+                  // The page's header & footer, where its form has one.
+                  headerFooter={
+                    hasPageLayout ? (
+                      <HeaderFooterMenu control={control} />
+                    ) : null
+                  }
+                  openAsForm={openAsForm}
+                  // Built only while the dialog is drawn, from the page on screen.
+                  share={
+                    // Prepared only while Settings is open: the shell asks for
+                    // the dialog again each time it opens or closes.
+                    open
+                      ? pagePreview(
+                          document,
+                          { styleContext, definitions, limits },
+                          { seo, title }
+                        )
+                      : { title: title ?? "" }
+                  }
+                  address={address}
+                />
+              </RemountOnStyleReplay>
+            )
+          }
         />
       ),
     [
@@ -359,6 +379,7 @@ export function useEditorSettings(
       siteStylePending,
       siteStyleError,
       refreshSiteStyle,
+      details,
     ]
   );
 }

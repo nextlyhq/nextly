@@ -3,9 +3,10 @@
 /**
  * Which Settings the shell's one dialog is: the site's Settings for the left
  * bar's gear and for an ask for it, on the tab asked for (the command
- * search's "Screen sizes", a font picker's "Manage fonts…"); Page settings for the editor's own requests (the right panel's
- * "All page settings…", a Pages row's "Settings", a page check's fix) and
- * for a field "Show me" reveals.
+ * search's "Screen sizes", a font picker's "Manage fonts…"); Page settings for
+ * the editor's own requests (the right panel's way to the fields it doesn't
+ * draw, a Pages row's "Settings", a page check's fix) and for a field
+ * "Show me" reveals.
  *
  * Decided as the dialog opens and kept while it closes, so it closes as what
  * it was. An ask made while it is already open moves it to what was asked.
