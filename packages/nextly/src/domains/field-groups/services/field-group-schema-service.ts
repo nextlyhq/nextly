@@ -274,11 +274,15 @@ export class FieldGroupSchemaService {
     const types = STRUCTURAL_COLUMN_TYPES[this.dialect];
     const structuralDefaults = this.structuralColumnDefaults();
     // i18n: a localized component omits its translatable columns from the main comp_ CREATE
-    // (they live in the companion `comp_<slug>_locales` table, provisioned out-of-band).
+    // (they live in the companion `comp_<slug>_locales` table, provisioned out-of-band). The
+    // names are read off the fields a row holds (`fieldsStoredOnRow`), as the runtime table
+    // reads them: a translated field inside a group with no name is companion-owned too —
+    // classified at the top level alone, it stayed here as a NOT NULL column no insert could
+    // fill.
     const localizedNames = options.localized
       ? new Set(
           resolveLocalizedFieldNames(
-            fields as unknown as Parameters<
+            fieldsStoredOnRow(fields) as unknown as Parameters<
               typeof resolveLocalizedFieldNames
             >[0],
             true
