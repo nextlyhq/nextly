@@ -6,7 +6,7 @@
  * @packageDocumentation
  */
 
-import type { CollectionConfig, FieldDefinition, RequestContext } from "nextly";
+import type { CollectionConfig, FieldConfig, RequestContext } from "nextly";
 import type { ComponentType } from "react";
 
 import type { RedirectRelationships } from "./utils/redirect-target";
@@ -258,20 +258,26 @@ export interface FormFieldToggles {
 }
 
 /** What a host may override on a collection this plugin contributes. */
-export type CollectionOverrides = Partial<CollectionConfig> & {
+export type CollectionOverrides = Omit<Partial<CollectionConfig>, "fields"> & {
   slug?: string;
   labels?: { singular?: string; plural?: string };
-  /** Fields can be an array or a function receiving defaultFields */
+  /**
+   * Fields can be an array or a function receiving defaultFields: field
+   * configs, as the field helpers (`text()`, `select()`, `group()`) make
+   * them and the collection's own fields are. In place of the collection
+   * config's `fields`, not beside it: intersected with it, this refused the
+   * function, and the helpers' results with it.
+   */
   fields?:
-    | FieldDefinition[]
-    | ((args: { defaultFields: FieldDefinition[] }) => FieldDefinition[]);
+    | FieldConfig[]
+    | ((args: { defaultFields: FieldConfig[] }) => FieldConfig[]);
 };
 
 /** The same, once the plugin's defaults have filled in what a host omitted. */
 export type ResolvedCollectionOverrides = {
   slug: string;
   labels: { singular: string; plural: string };
-} & Partial<CollectionConfig>;
+} & Omit<CollectionOverrides, "slug" | "labels">;
 
 export interface FormBuilderPluginOptions {
   /**
