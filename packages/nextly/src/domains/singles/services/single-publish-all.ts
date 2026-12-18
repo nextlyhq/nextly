@@ -138,6 +138,7 @@ import {
   resolveCompanionColumn,
 } from "../../i18n/runtime/companion-readiness";
 import { withComponentShapesOf } from "../../i18n/runtime/component-shapes";
+import { fieldsStoredOnRow } from "../../schema/services/field-column-descriptor";
 import { captureInTx } from "../../versions/capture-in-tx";
 import { partsTogether, type ChangedParts } from "../../versions/changed-parts";
 import {
@@ -1540,7 +1541,10 @@ export class SinglePublishAllService extends BaseService {
     const translated = new Set(
       (plan.companion?.localizedFields ?? []).map(field => field.name)
     );
-    return plan.fieldConfigs.some(config => {
+    // Over the fields a row holds (`fieldsStoredOnRow`): a group with no name's required unique
+    // translated child gates a publish exactly as a top-level one does — the plan's own list
+    // carries the group at the top level, whose unnamed self no entry names.
+    return fieldsStoredOnRow(plan.fieldConfigs).some(config => {
       // Read as declared: not every kind of field carries each of these.
       const field = config as {
         name?: unknown;
@@ -1617,26 +1621,32 @@ export class SinglePublishAllService extends BaseService {
     const translated = new Set(
       (companion?.localizedFields ?? []).map(field => field.name)
     );
-    const fields: PartsField[] = plan.fieldConfigs.flatMap(config => {
-      // Read as declared: not every kind of field carries each of these.
-      const field = config as {
-        name?: unknown;
-        label?: unknown;
-        required?: unknown;
-        unique?: unknown;
-      };
-      return typeof field.name === "string"
-        ? [
-            {
-              name: field.name,
-              label: typeof field.label === "string" ? field.label : field.name,
-              required: field.required === true,
-              unique: field.unique === true,
-              translatable: translated.has(field.name),
-            },
-          ]
-        : [];
-    });
+    // Over the fields a row holds (`fieldsStoredOnRow`), as the translated set was: a group with
+    // no name's translated child is one of the language's own fields, whose value a publish of
+    // the language promotes and whose absence the value rules refuse.
+    const fields: PartsField[] = fieldsStoredOnRow(plan.fieldConfigs).flatMap(
+      config => {
+        // Read as declared: not every kind of field carries each of these.
+        const field = config as {
+          name?: unknown;
+          label?: unknown;
+          required?: unknown;
+          unique?: unknown;
+        };
+        return typeof field.name === "string"
+          ? [
+              {
+                name: field.name,
+                label:
+                  typeof field.label === "string" ? field.label : field.name,
+                required: field.required === true,
+                unique: field.unique === true,
+                translatable: translated.has(field.name),
+              },
+            ]
+          : [];
+      }
+    );
     const languages = new Map<string, PartsLanguage>(
       [...statuses].map(([locale, status]) => [
         locale,

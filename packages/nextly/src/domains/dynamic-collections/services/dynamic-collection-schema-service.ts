@@ -1384,9 +1384,11 @@ export class DynamicCollectionSchemaService {
 
     // i18n: drop translatable fields from the main table when localized (they go to
     // the companion). Uses the shared classifier so main/companion agree on the split, over the
-    // declared list as the companion reads it: a field inside a group with no name stays here.
+    // fields a row holds (`fieldsStoredOnRow`): a translated field inside a group with no name
+    // is companion-owned as the runtime table reads it — classified at the top level alone, it
+    // stayed here as a NOT NULL column no insert could fill.
     const translated = _options?.localized
-      ? new Set(resolveLocalizedFieldNames(fields, true))
+      ? new Set(resolveLocalizedFieldNames(fieldsStoredOnRow(fields), true))
       : new Set<string>();
     const mainFields = stored.filter(f => !translated.has(f.name));
 

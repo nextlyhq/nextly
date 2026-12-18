@@ -140,6 +140,20 @@ export async function companionHasColumn(
   companionTableName: string,
   column: string
 ): Promise<boolean> {
+  return (await companionColumnNames(adapter, companionTableName)).includes(
+    column
+  );
+}
+
+/**
+ * Every column the companion physically carries, in one read of its column list. Empty for a
+ * table that is not there. Not caught, as `companionHasColumn` is not: a list that cannot be read
+ * is a failure, not an answer about the schema.
+ */
+export async function companionColumnNames(
+  adapter: CompanionIntrospectAdapter,
+  companionTableName: string
+): Promise<string[]> {
   const { introspectLiveSnapshot } = await import(
     "../../schema/pipeline/diff/introspect-live"
   );
@@ -151,7 +165,7 @@ export async function companionHasColumn(
   return (
     snapshot.tables
       .find(t => t.name === companionTableName)
-      ?.columns.some(c => c.name === column) ?? false
+      ?.columns.map(c => c.name) ?? []
   );
 }
 

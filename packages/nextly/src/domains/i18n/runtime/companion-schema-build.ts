@@ -18,6 +18,7 @@ import { getColumns, isTable } from "drizzle-orm";
 import type { FieldDefinition } from "../../../schemas/dynamic-collections";
 import {
   classifyFieldKind,
+  fieldsStoredOnRow,
   toSnakeCase as toCanonicalSnakeCase,
 } from "../../schema/services/field-column-descriptor";
 import type { LocalizedFieldRef } from "../companion-join";
@@ -88,10 +89,17 @@ export function toColumn(name: string): string {
  * marked where it is unique, so a read never fills it from another language
  * (`LocalizedFieldRef.unique`). The one mapping every companion schema is
  * built with.
+ *
+ * Read from the fields a row holds (`fieldsStoredOnRow`), not the top-level
+ * list alone: a field inside a group with no name is stored on the row as the
+ * document's own, so it needs its own translation column too. Without one it
+ * was kept once on the main row, and a save in a second language overwrote
+ * the first language's value.
  */
 export function localizedFieldRefs(
-  fields: readonly CompanionFieldLike[]
+  given: readonly CompanionFieldLike[]
 ): LocalizedFieldRef[] {
+  const fields = fieldsStoredOnRow(given);
   const unique = new Set(
     fields.filter(field => field.unique === true).map(field => field.name)
   );

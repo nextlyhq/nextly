@@ -2777,6 +2777,9 @@ export class SingleMetadataService {
     const { moveValuesOfFieldsJoiningTranslation } = await import(
       "../../i18n/runtime/move-joining-values"
     );
+    const { resolveTransitionStore } = await import(
+      "../../i18n/migration/transition-recorder"
+    );
     return moveValuesOfFieldsJoiningTranslation(adapter, {
       slug: input.slug,
       tableName: input.existing.tableName,
@@ -2790,6 +2793,10 @@ export class SingleMetadataService {
       // The companion's own `_status`, before and after.
       wasStatus: input.layout?.wasPublishedPerLanguage ?? input.wasStatus,
       status: input.layout?.isPublishedPerLanguage ?? input.hasStatus,
+      // A column the boot already copied keeps the companion's values — a deliberate `null`
+      // included.
+      kind: "single",
+      transitionStore: await resolveTransitionStore(adapter),
     });
   }
 

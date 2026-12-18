@@ -22,6 +22,8 @@ import {
 } from "../../plugins/test-nextly";
 
 import { buildLocalizationDownStatements } from "./migration/generate-down";
+import { resolveTransitionStore } from "./migration/transition-recorder";
+import { recordI18nSeedPending } from "./migration/transition-state";
 import {
   ensureCompanionTable,
   localizedColumnsOnMain,
@@ -375,6 +377,66 @@ describe.each(getConfiguredTestDialects())(
       expect(errors).toHaveLength(1);
       expect(await reconcileCompanionColumns(real, args)).toBe(true);
       expect(await defaultOverlay(adapter)).toEqual([STORED]);
+    });
+
+    // The recovery reads what was owed before it seeds; a read that fails must end the run as a
+    // failure. Left to the outer catch, which takes the columns' presence as success, the run
+    // would report success over a seed it never even looked for.
+    it("fails the run when a crashed pass's pending record cannot be read", async () => {
+      const t = await bootUnlocalized([text({ name: "title" }), SLIDES]);
+      const adapter = await withSlides(t);
+      await ensureCompanionTable(
+        t.adapter as Parameters<typeof ensureCompanionTable>[0],
+        {
+          builtBy: "codeFirst" as const,
+          slug: "seedsrc",
+          tableName: "dc_seedsrc",
+          fields: [{ name: "title", type: "text", localized: true }],
+          dialect,
+          sourceLocale: "en",
+        }
+      );
+      // A record a crashed pass left behind, on a store this run cannot read.
+      const store = await resolveTransitionStore(
+        t.adapter as unknown as Parameters<typeof resolveTransitionStore>[0]
+      );
+      await recordI18nSeedPending(
+        store,
+        "collection",
+        "seedsrc",
+        ["slides"],
+        "en"
+      );
+      const brokenStore = {
+        ...store,
+        getEntry: async () => {
+          throw new Error("connection lost");
+        },
+      };
+      const errors: unknown[] = [];
+
+      const first = await reconcileCompanionColumns(
+        t.adapter as Parameters<typeof reconcileCompanionColumns>[0],
+        {
+          builtBy: "codeFirst" as const,
+          slug: "seedsrc",
+          tableName: "dc_seedsrc",
+          fields: [
+            { name: "title", type: "text", localized: true },
+            SLIDES_FIELD,
+          ],
+          dialect,
+          defaultLocale: "en",
+          kind: "collection",
+          transitionStore: brokenStore as Parameters<
+            typeof reconcileCompanionColumns
+          >[1]["transitionStore"],
+        },
+        error => errors.push(error)
+      );
+
+      expect(first).toBe(false);
+      expect(errors).toHaveLength(1);
     });
   }
 );

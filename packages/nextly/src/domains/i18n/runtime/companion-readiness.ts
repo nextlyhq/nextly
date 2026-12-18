@@ -173,7 +173,14 @@ export async function resolveCompanionReadiness(
     localizedColumns: readonly string[];
   }
 ): Promise<CompanionReadiness> {
-  if (await isCompanionReady(adapter, args.companionTableName)) return "ready";
+  if (await isCompanionReady(adapter, args.companionTableName)) {
+    await refuseMissingCompanionColumns(
+      adapter,
+      args.companionTableName,
+      args.localizedColumns
+    );
+    return "ready";
+  }
   // Deliberately not remembered. The companion may be created by another process at any moment,
   // and remembering this would keep serving the pre-migration answer until the next reload.
   const { mainTableHasColumns } = await import("./companion-probes");
@@ -184,6 +191,71 @@ export async function resolveCompanionReadiness(
   ))
     ? "pre-migration"
     : "broken";
+}
+
+/**
+ * The refusal for a companion that is there but lacks a column the entity's translated fields
+ * are stored in: a release that stores a field in the companion, deployed before the migration
+ * that adds its column has run. A read or a write naming the column would fail at the driver as
+ * an opaque error, and a read that skipped the companion would serve every translated field
+ * empty, so both are refused, saying how to add the columns. The values are where the earlier
+ * release left them until then, and the migration moves them.
+ */
+function companionColumnsMissingMessage(): string {
+  const remedy =
+    process.env.NODE_ENV === "production"
+      ? "Run `nextly migrate` to add them."
+      : "Restart the app (or re-run `nextly db:sync`) to add them, then try again.";
+  return `Translations are not ready yet: the translation table is missing columns this version keeps translations in. ${remedy}`;
+}
+
+/**
+ * Refuses (`companionColumnsMissingMessage`) a companion missing any of `columns`. Each column is
+ * remembered once seen, as {@link resolveCompanionColumn} remembers it, so a companion in step
+ * costs nothing on a later resolve; one read of the column list answers every column not
+ * remembered yet.
+ */
+async function refuseMissingCompanionColumns(
+  adapter: CompanionIntrospectAdapter,
+  companionTableName: string,
+  columns: readonly string[]
+): Promise<void> {
+  const unseen = columns.filter(
+    column => !cachedCompanionColumn(adapter, companionTableName, column)
+  );
+  if (unseen.length === 0) return;
+  const { companionColumnNames } = await import("./companion-probes");
+  const present = new Set(
+    await companionColumnNames(adapter, companionTableName)
+  );
+  let seen = columnVerdicts(adapter).get(companionTableName);
+  if (!seen) {
+    seen = new Map<string, number>();
+    columnVerdicts(adapter).set(companionTableName, seen);
+  }
+  for (const column of present) seen.set(column, Date.now());
+  const missing = unseen.filter(column => !present.has(column));
+  if (missing.length === 0) return;
+  const { NextlyError } = await import("../../../errors/nextly-error");
+  const refusal = NextlyError.conflict({
+    reason: "state",
+    message: companionColumnsMissingMessage(),
+    logContext: { companionTable: companionTableName, missing },
+  });
+  columnsMissingRefusals.add(refusal);
+  throw refusal;
+}
+
+/** The refusals `refuseMissingCompanionColumns` threw, so a read that contains failures passes them on. */
+const columnsMissingRefusals = new WeakSet<object>();
+
+/**
+ * Throws `error` again where it is a companion's missing-columns refusal. A read that turns a
+ * failure into a default (a field group read as empty) calls it first: the refusal says how to
+ * bring the translations back, and a default in its place would serve the values as gone.
+ */
+export function rethrowIfCompanionColumnsMissing(error: unknown): void {
+  if (error instanceof Error && columnsMissingRefusals.has(error)) throw error;
 }
 
 /**

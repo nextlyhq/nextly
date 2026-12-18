@@ -14,7 +14,10 @@ import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 
 import type { ColumnSpec, TableSpec } from "../../schema/pipeline/diff/types";
 import type { ColumnMovedToCompanion } from "../../schema/pipeline/moved-to-companion";
-import type { ColumnOrigin } from "../../schema/services/field-column-descriptor";
+import {
+  type ColumnOrigin,
+  fieldsStoredOnRow,
+} from "../../schema/services/field-column-descriptor";
 import { isFieldLocalized } from "../classify-fields";
 import {
   publishesPerLanguage,
@@ -50,10 +53,13 @@ export function fieldsJoiningTranslation(
   oldFields: readonly CompanionFieldLike[],
   newFields: readonly CompanionFieldLike[]
 ): string[] {
+  // A group with no name is layout only: the fields it holds are stored on the row.
   const nowTranslated = new Set(
-    newFields.filter(f => isFieldLocalized(f, true)).map(f => f.name)
+    fieldsStoredOnRow(newFields)
+      .filter(f => isFieldLocalized(f, true))
+      .map(f => f.name)
   );
-  return oldFields
+  return fieldsStoredOnRow(oldFields)
     .filter(f => !isFieldLocalized(f, true) && nowTranslated.has(f.name))
     .map(f => f.name);
 }
@@ -115,6 +121,14 @@ export function buildFieldsJoiningTranslationStatements(args: {
    * move into it.
    */
   companionExists: boolean;
+  /**
+   * Columns whose copy an earlier pass already made — an unattended boot seeded them from the
+   * main table and marked them so in the pending record. Their companion values are
+   * authoritative now: the copy skips them, so a value the author cleared after that seed stays
+   * cleared instead of being replaced by the stale main value the record's absence cannot tell
+   * apart from an unseeded one.
+   */
+  alreadySeeded?: ReadonlySet<string>;
   /** The companion's columns as they are now, when the caller has asked; omitted, every column is added. */
   companionColumns?: ReadonlySet<string>;
   /**
@@ -124,9 +138,10 @@ export function buildFieldsJoiningTranslationStatements(args: {
    */
   liveMain?: readonly ColumnSpec[];
 }): FieldsJoiningTranslationPlan {
-  const joining = new Set(
-    fieldsJoiningTranslation(args.oldFields, args.newFields)
-  );
+  // Every walk below reads the fields a row holds, a group with no name's among them.
+  const oldFields = fieldsStoredOnRow(args.oldFields);
+  const newFields = fieldsStoredOnRow(args.newFields);
+  const joining = new Set(fieldsJoiningTranslation(oldFields, newFields));
   const none = {
     fields: [],
     columns: [],
@@ -144,7 +159,7 @@ export function buildFieldsJoiningTranslationStatements(args: {
     );
     return carried ? { ...column, carried } : column;
   };
-  const columns = args.newFields
+  const columns = newFields
     .filter(f => joining.has(f.name))
     .flatMap(f => {
       const column = fieldToLocalizedColumnSpec(f, args.dialect, args.builtBy);
@@ -159,19 +174,33 @@ export function buildFieldsJoiningTranslationStatements(args: {
     defaultLocale: args.defaultLocale,
   };
   const names = columns.map(c => c.name);
-  const copy = [
-    buildMissingDefaultRowsInsert(ref, names, {
-      status: args.status && (args.companionStatus ?? args.status),
-    }),
-    // Existing rows keep their own publishing state: only the values move.
-    ...buildDefaultLocaleRefreshStatements(ref, names),
-  ];
+  // A column an earlier pass already seeded has had its copy: the companion is authoritative for
+  // it, a deliberate `null` included — the refresh's COALESCE cannot tell that from an unseeded
+  // cell, so such columns stay out of the copy entirely.
+  const copying = names.filter(name => !args.alreadySeeded?.has(name));
+  const copy =
+    copying.length > 0
+      ? [
+          buildMissingDefaultRowsInsert(ref, copying, {
+            status: args.status && (args.companionStatus ?? args.status),
+          }),
+          // Existing rows keep their own publishing state: only the values move. And they keep
+          // their own VALUES too (`keepWritten`): the companion column may already hold values
+          // written after an unattended boot seeded it from main — the default language's edit,
+          // made while the main column stood stale beside it. Copying main over it
+          // unconditionally would replace that edit with the stale value; a column born in this
+          // plan holds nothing, and is filled as before.
+          ...buildDefaultLocaleRefreshStatements(ref, copying, {
+            keepWritten: true,
+          }),
+        ]
+      : [];
 
   if (!args.companionExists) {
     const spec = deriveCompanionSpec({
       slug: args.slug,
       dbName: args.tableName,
-      fields: [...args.newFields],
+      fields: [...newFields],
       dialect: args.dialect,
       defaultLocale: args.defaultLocale,
       collectionLocalized: true,
@@ -180,9 +209,7 @@ export function buildFieldsJoiningTranslationStatements(args: {
     });
     if (!spec) return none;
     return {
-      fields: args.newFields
-        .filter(f => isFieldLocalized(f, true))
-        .map(f => f.name),
+      fields: newFields.filter(f => isFieldLocalized(f, true)).map(f => f.name),
       columns: names,
       createsCompanion: true,
       statements: [
@@ -352,7 +379,9 @@ export async function planJoiningMovesForApply(args: {
   ];
   const result: JoiningMovesForApply = { moved: [], statements: [] };
   for (const entry of entities) {
-    const { e, builtBy } = entry;
+    const { builtBy } = entry;
+    // The fields a row holds: a group with no name's are stored there as the entity's own.
+    const e = { ...entry.e, fields: fieldsStoredOnRow(entry.e.fields) };
     // Every entity whose translatable values live in its companion, as the desired main table that
     // drops their columns is laid out (`storesPerLanguage`): a translated one, or every one on a
     // site that keeps every translatable field per language.

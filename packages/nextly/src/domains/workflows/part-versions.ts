@@ -23,9 +23,10 @@ import {
   type LiveFieldGroupReadPass,
 } from "../field-groups/live-read-access";
 import type { FieldGroupDataService } from "../field-groups/services/field-group-data-service";
-import { resolveLocalizedFieldNames } from "../i18n/classify-fields";
+import { isFieldLocalized } from "../i18n/classify-fields";
 import { appLocalization } from "../i18n/configured-locales";
 import { liveColumnNames } from "../schema/pipeline/diff/introspect-live";
+import { fieldsStoredOnRow } from "../schema/services/field-column-descriptor";
 import type { SingleRegistryService } from "../singles/services/single-registry-service";
 import type { VersionsDbApi } from "../versions/db-api";
 import { documentVersionOn } from "../versions/document-revision";
@@ -94,15 +95,25 @@ export async function documentTableOn(
     fields: record.fields ?? [],
     // Named as the collection's own writes name them, so a step reads a language's shared
     // values exactly as a save in place wrote them. A presentational group has no name of its own,
-    // so nothing is translated under it and it is left out of the names.
+    // so nothing is translated under it and it is left out of the names. Read over the fields a
+    // row holds (`fieldsStoredOnRow`) — and flattened BEFORE the name filter, or the group with
+    // no name itself (unnamed, so filtered) would be flattened away with its child in it.
     translated: localized
-      ? resolveLocalizedFieldNames(
-          (record.fields ?? []).filter(
-            (field): field is FieldConfig & { name: string } =>
-              typeof field.name === "string"
-          ),
-          true
-        )
+      ? [
+          ...fieldsStoredOnRow(record.fields ?? [])
+            .filter(
+              (field): field is FieldConfig & { name: string } =>
+                typeof field.name === "string"
+            )
+            .flatMap(field =>
+              isFieldLocalized(
+                field as Parameters<typeof isFieldLocalized>[0],
+                true
+              )
+                ? [field.name]
+                : []
+            ),
+        ]
       : null,
   };
 }

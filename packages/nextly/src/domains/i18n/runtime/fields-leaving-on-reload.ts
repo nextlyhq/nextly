@@ -17,6 +17,7 @@ import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { NextlyError } from "../../../errors/nextly-error";
 import type { FieldDefinition } from "../../../schemas/dynamic-collections";
 import type { DesiredSchema } from "../../schema/pipeline/types";
+import { fieldsStoredOnRow } from "../../schema/services/field-column-descriptor";
 import { resolveLocalizedFieldNames } from "../classify-fields";
 import { appLanguageOrder } from "../configured-locales";
 import { companionUniqueIndexName } from "../migration/companion-unique-indexes";
@@ -232,7 +233,11 @@ async function renamedWhileLeaving(
   before: RecordedEntity | null | undefined
 ): Promise<{ slug: string; message: string } | undefined> {
   if (before?.localized !== true) return undefined;
-  const fields: readonly LeavingFieldLike[] = e.entity.fields ?? [];
+  // The fields a row holds: a group with no name's are stored there as the entity's own.
+  const fields: readonly LeavingFieldLike[] = fieldsStoredOnRow(
+    e.entity.fields ?? []
+  );
+  const beforeFields = fieldsStoredOnRow(before.fields);
   const { DynamicCollectionSchemaService } = await import(
     "../../dynamic-collections/services/dynamic-collection-schema-service"
   );
@@ -240,12 +245,12 @@ async function renamedWhileLeaving(
     undefined,
     adapter.getCapabilities().dialect
   ).detectFieldRename(
-    before.fields as unknown as FieldDefinition[],
+    beforeFields as unknown as FieldDefinition[],
     fields as unknown as FieldDefinition[]
   );
   if (!detected) return goneWhileSharedAppear(e, before, fields, adapter);
   const translatedBefore = new Set(
-    resolveLocalizedFieldNames([...before.fields], true)
+    resolveLocalizedFieldNames([...beforeFields], true)
   );
   const translatedNow = new Set(resolveLocalizedFieldNames([...fields], true));
   if (
@@ -276,18 +281,19 @@ function goneWhileSharedAppear(
   fields: readonly LeavingFieldLike[],
   adapter: DrizzleAdapter
 ): { slug: string; message: string } | undefined {
+  const beforeFields = fieldsStoredOnRow(before.fields);
   const dialect = adapter.getCapabilities().dialect;
   const stores = (f: LeavingFieldLike) => {
     const column = fieldToLocalizedColumnSpec(f, dialect, "codeFirst");
     return column !== null && column !== undefined;
   };
   const namesNow = new Set(fields.map(f => f.name));
-  const namesBefore = new Set(before.fields.map(f => f.name));
+  const namesBefore = new Set(beforeFields.map(f => f.name));
   const translatedBefore = new Set(
-    resolveLocalizedFieldNames([...before.fields], true)
+    resolveLocalizedFieldNames([...beforeFields], true)
   );
   const translatedNow = new Set(resolveLocalizedFieldNames([...fields], true));
-  const gone = before.fields
+  const gone = beforeFields
     .filter(f => translatedBefore.has(f.name) && !namesNow.has(f.name))
     .filter(stores)
     .map(f => `\`${f.name}\``);
@@ -321,12 +327,16 @@ async function leavingIn(
   if (before?.localized !== true) return undefined;
   if (!(await adapter.tableExists(`${e.tableName}_locales`))) return undefined;
   const live = new Set(await companionColumnNames(adapter, e.tableName));
-  const fields: readonly LeavingFieldLike[] = e.entity.fields ?? [];
+  // The fields a row holds: a group with no name's are stored there as the entity's own.
+  const fields: readonly LeavingFieldLike[] = fieldsStoredOnRow(
+    e.entity.fields ?? []
+  );
+  const beforeFields = fieldsStoredOnRow(before.fields);
   const translatedNow = new Set(resolveLocalizedFieldNames([...fields], true));
   const translatedBefore = new Set(
-    resolveLocalizedFieldNames([...before.fields], true)
+    resolveLocalizedFieldNames([...beforeFields], true)
   );
-  const recordedField = new Map(before.fields.map(f => [f.name, f]));
+  const recordedField = new Map(beforeFields.map(f => [f.name, f]));
   const dialect = adapter.getCapabilities().dialect;
   const leaving = new Set(
     fields
@@ -618,12 +628,31 @@ export function configWithLeavingFieldsTranslated<C extends ReloadConfig>(
   entries: readonly FieldsLeavingOnReload[]
 ): C {
   return withLeavingEntities(config, entries, (_kind, entity, entry) => {
-    const recorded = new Map(entry.oldFields.map(f => [f.name, f]));
+    // The fields a row holds, recorded ones among them: a group with no name's child is restored
+    // where it sits, not at the top level.
+    const recorded = new Map(
+      fieldsStoredOnRow(entry.oldFields).map(f => [f.name, f])
+    );
     return {
       ...entity,
-      fields: entity.fields.map(f =>
-        entry.leaving.has(f.name) ? (recorded.get(f.name) ?? f) : f
-      ),
+      fields: entity.fields.map(f => {
+        if (entry.leaving.has(f.name)) return recorded.get(f.name) ?? f;
+        // A group with no name is layout only: a leaving child of its is put back translated
+        // in place, inside the group, so the retry finds it leaving again.
+        const children = (f as { fields?: unknown }).fields;
+        if (
+          (f as { name?: unknown }).name !== undefined ||
+          !Array.isArray(children)
+        ) {
+          return f;
+        }
+        const restored = (children as LeavingFieldLike[]).map(c =>
+          entry.leaving.has(c.name) ? (recorded.get(c.name) ?? c) : c
+        );
+        return restored.some((c, i) => c !== children[i])
+          ? ({ ...f, fields: restored } as typeof f)
+          : f;
+      }),
     };
   });
 }

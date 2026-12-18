@@ -45,7 +45,10 @@ import {
   companionHistoryKey,
   readCompanionHistory,
 } from "../../i18n/migration/companion-history";
-import { uniqueTranslatedColumns } from "../../i18n/migration/companion-unique-indexes";
+import {
+  type UniqueFieldLike,
+  uniqueTranslatedColumns,
+} from "../../i18n/migration/companion-unique-indexes";
 import {
   companionSpecShell,
   deriveCompanionSpec,
@@ -160,6 +163,7 @@ import { sqliteTableRebuildStatements } from "../pipeline/sql-templates/sqlite-r
 import { schemaVersionStoreSql } from "../schema-version";
 import {
   columnsDeclaredBy,
+  fieldsStoredOnRow,
   toSnakeCase,
   type ColumnOrigin,
 } from "../services/field-column-descriptor";
@@ -2914,8 +2918,13 @@ function planTranslatedTypeChanges(
     const builtBy = columnOriginOf(c, kind);
     const fields = fieldsTranslatedThrough({
       previousTable: previousSnapshot.tables.find(t => t.name === c.tableName),
-      recorded: previousEntities[SETTINGS_KEY[kind]][c.slug]?.settings.fields,
-      next: c.fields,
+      // Both sides read the fields a row holds: a translated field inside a group with no name
+      // is retyped like a top-level one, its translations column widened by the file.
+      recorded: fieldsStoredOnRow(
+        (previousEntities[SETTINGS_KEY[kind]][c.slug]?.settings.fields ??
+          []) as unknown as UniqueFieldLike[]
+      ),
+      next: fieldsStoredOnRow(c.fields),
       translatedAfter: to => isFieldLocalized(to, true),
       dialect,
       builtBy,
@@ -3353,7 +3362,9 @@ function addsEntryFor(
     ...joining,
     ...renamed.map(r => r.to),
   ]);
-  const translated = c.fields.filter(f => isFieldLocalized(f, true));
+  const translated = fieldsStoredOnRow(c.fields).filter(f =>
+    isFieldLocalized(f, true)
+  );
   const isAdded = (f: (typeof translated)[number]) => {
     const column = fieldToLocalizedColumnSpec(
       f,
@@ -3501,7 +3512,10 @@ function containerColumnsDeclared(
 ): string[] {
   const fields = recordedSettingsOf(record, kind, slug)?.settings.fields;
   if (!Array.isArray(fields)) return [];
-  return fields.flatMap(field => {
+  // Read through the fields a row holds: a group with no name lays its fields out on the row, so
+  // a container inside it is declared there too, and its column is no text rename's candidate any
+  // more than one declared at the top is.
+  return fieldsStoredOnRow(fields).flatMap(field => {
     if (field === null || typeof field !== "object" || Array.isArray(field)) {
       return [];
     }
@@ -3576,9 +3590,11 @@ async function companionRenameDecisions(
       column =>
         translated || (!containersKnown.has(column) && !onMain.has(column))
     );
-    // Each translated field's column as the config now describes it, by name.
+    // Each translated field's column as the config now describes it, by name. Read from the
+    // fields a row holds, so a translated field inside a group with no name is renamed rather
+    // than added anew — an add would strand every saved value under the old column.
     const described = new Map(
-      entity.fields
+      fieldsStoredOnRow(entity.fields)
         .filter(f => isFieldLocalized(f, true))
         .flatMap(f => {
           const column = fieldToLocalizedColumnSpec(
@@ -3589,7 +3605,10 @@ async function companionRenameDecisions(
           return column == null ? [] : [[column.name, { field: f, column }]];
         })
     );
-    const now = [...described.keys()];
+    // A column the main table held is a field JOINING translation, whose column the join adds:
+    // its name is no rename's target, or a removed companion column is renamed onto it and the
+    // two statements create one column twice.
+    const now = [...described.keys()].filter(column => !onMain.has(column));
     // The overlay columns, apart: one is paired only with another, never with a text's column.
     const recordedOverlays = previousTable.overlayColumns ?? [];
     const overlaysNow = containers;
@@ -3954,7 +3973,9 @@ function fieldsLeavingTranslationIn(
   const previous = previousTranslation(c, kind, previousSnapshot, history);
   if (!previous || previous.columns.size === 0) return [];
   const overlays = new Set(overlayContainersOf(c));
-  return c.fields.flatMap(field => {
+  // The fields a row holds: a translated field inside a group with no name leaves translation as
+  // a top-level one does, and its values come home to the main column it gets.
+  return fieldsStoredOnRow(c.fields).flatMap(field => {
     if (isFieldLocalized(field, true)) return [];
     // A repeater or group translated whole before keeps its column there as its overlay: it keeps
     // one structure in every language now, and the upgrade converts what it holds. It never leaves.
@@ -4054,7 +4075,11 @@ function fieldsJoiningTranslationIn(
   const previous = previousTranslation(c, kind, previousSnapshot, history);
   if (!prevMain || !previous?.companion) return [];
   const onMain = new Set(prevMain.columns.map(col => col.name));
-  return c.fields.flatMap(field => {
+  // The fields a row holds, a group with no name's among them: its translated field is stored
+  // on the row as the entity's own, so a companion column added for it must be seeded from the
+  // main value the older snapshot carries — left unseeded, the column lands empty and the main
+  // column's drop loses the text.
+  return fieldsStoredOnRow(c.fields).flatMap(field => {
     if (!isFieldLocalized(field, true)) return [];
     const column = fieldToLocalizedColumnSpec(
       field,
@@ -4091,8 +4116,10 @@ function planFieldsJoiningTranslation(
     );
     if (joining.length === 0) return [];
     const names = new Set(joining.map(j => j.field.name));
-    // The fields as they were: the joining ones shared.
-    const oldFields = c.fields.map(f =>
+    // The fields as they were: the joining ones shared. Read from the fields a row holds, so a
+    // joining field inside a group with no name is shared too, and the main table it had is the
+    // one its type is judged against.
+    const oldFields = fieldsStoredOnRow(c.fields).map(f =>
       names.has(f.name) ? { ...f, localized: false } : f
     );
     const prevMain = previousSnapshot.tables.find(t => t.name === c.tableName);
@@ -4357,10 +4384,10 @@ function warnOfRenamesIntoShared(
   const recorded = [...previous.columns];
   const columnOf = (field: MinimalConfigField) =>
     fieldToLocalizedColumnSpec(field, dialect, columnOriginOf(c, kind))?.name;
-  const current = new Set(c.fields.map(columnOf));
+  const current = new Set(fieldsStoredOnRow(c.fields).map(columnOf));
   const gone = recorded.filter(name => !current.has(name));
   const onMain = new Set(prevMain.columns.map(col => col.name));
-  const added = c.fields.filter(field => {
+  const added = fieldsStoredOnRow(c.fields).filter(field => {
     const name = columnOf(field);
     return (
       !isFieldLocalized(field, true) &&
@@ -4412,7 +4439,9 @@ function assertFieldsMayLeaveTranslation(
 ): void {
   const refusals = refusalsForFieldsLeavingTranslation({
     leaving: new Set(leaving.map(l => l.field.name)),
-    newFields: c.fields,
+    // The fields a row holds: a group with no name's child is judged like a top-level one, so a
+    // child narrowed as it leaves translation is refused and sent down the two-step way too.
+    newFields: fieldsStoredOnRow(c.fields),
     ...(previousColumns ? { previousColumns } : {}),
     dialect,
     builtBy: columnOriginOf(c, kind),
@@ -4577,7 +4606,7 @@ function withLocalizedMarker(
 function overlayContainersOf(
   entity: MinimalConfigEntity
 ): MinimalConfigEntity["fields"] {
-  return entity.fields.filter(field =>
+  return fieldsStoredOnRow(entity.fields).filter(field =>
     keepsTranslationsInside(field as StructuredField, true)
   );
 }
@@ -4644,7 +4673,9 @@ function overlaysEntryFor(
     dialect,
     defaultLocale,
     status: publishesPerLanguage(entity),
-    recorded: entity.fields.filter(f => isFieldLocalized(f, true)),
+    recorded: fieldsStoredOnRow(entity.fields).filter(f =>
+      isFieldLocalized(f, true)
+    ),
     added,
     builtBy,
   });

@@ -1588,6 +1588,10 @@ async function ensureLocalizedCompanionsForReload(
           recordedBefore: recordedBeforeOf(recordedBefore, kind, entity.slug),
           // A container's overlay column added now is seeded as the default language's text.
           defaultLocale: transitions?.defaultLocale,
+          // The columns added here are recorded seed-pending before they run, and a record a
+          // crashed run left behind is seeded here — the same as the dev start's paths.
+          kind,
+          transitionStore,
         },
         error => {
           companionRefused = true;

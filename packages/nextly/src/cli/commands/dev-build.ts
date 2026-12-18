@@ -1603,6 +1603,10 @@ export async function ensureLocalizedCompanions(
           ),
           // A container's overlay column added now is seeded as the default language's text.
           defaultLocale: transitions?.defaultLocale,
+          // The columns added here are recorded seed-pending before they run, and a record a
+          // crashed run left behind is seeded here.
+          kind,
+          transitionStore,
         },
         reportCompanionFailure(
           "update",
@@ -1674,6 +1678,8 @@ export async function ensureLocalizedCompanions(
           status: publishesPerLanguage(entity),
           versionScope: versionScopeForEntityKind(kind),
           defaultLocale: transitions?.defaultLocale,
+          kind,
+          transitionStore,
         },
         error => {
           logger.error(

@@ -5,6 +5,7 @@ import type { VersionScopeKind } from "../../../schemas/versions/types";
 import { VERSIONS_TABLE } from "../../../schemas/versions/types";
 import type { ColumnSpec } from "../../schema/pipeline/diff/types";
 import type { ColumnOrigin } from "../../schema/services/field-column-descriptor";
+import { fieldsStoredOnRow } from "../../schema/services/field-column-descriptor";
 import { isFieldLocalized } from "../classify-fields";
 import { keepsTranslationsInside } from "../shared-structure";
 
@@ -81,16 +82,20 @@ export function disableDroppingOverlays(args: {
     args.liveCompanionColumns === undefined
       ? undefined
       : new Set(args.liveCompanionColumns);
-  const containers = args.oldFields.filter(keepsOverlay).flatMap(field => {
-    const column = fieldToLocalizedColumnSpec(
-      field,
-      args.dialect,
-      args.builtBy
-    );
-    return column && (live === undefined || live.has(column.name))
-      ? [column.name]
-      : [];
-  });
+  // Read from the fields a row holds, a group with no name's among them: its overlay is the
+  // row's too, and a disable must refuse to drop it like a top-level overlay.
+  const containers = fieldsStoredOnRow(args.oldFields)
+    .filter(keepsOverlay)
+    .flatMap(field => {
+      const column = fieldToLocalizedColumnSpec(
+        field,
+        args.dialect,
+        args.builtBy
+      );
+      return column && (live === undefined || live.has(column.name))
+        ? [column.name]
+        : [];
+    });
   return disableKeepingOverlaysRefusal(
     { kind: args.kind, slug: args.slug },
     containers
@@ -120,19 +125,24 @@ export function overlaysLeftBehind(args: {
     args.liveCompanionColumns === undefined
       ? undefined
       : new Set(args.liveCompanionColumns);
-  const after = new Map(args.newFields.map(field => [field.name, field]));
-  const containers = args.oldFields.filter(keepsOverlay).flatMap(field => {
-    const now = after.get(field.name);
-    if (now === undefined || keepsOverlay(now)) return [];
-    const column = fieldToLocalizedColumnSpec(
-      field,
-      args.dialect,
-      args.builtBy
-    );
-    return column && (live === undefined || live.has(column.name))
-      ? [column.name]
-      : [];
-  });
+  const rowNew = fieldsStoredOnRow(args.newFields);
+  const after = new Map(rowNew.map(field => [field.name, field]));
+  // Read from the fields a row holds, a group with no name's among them: its overlay is the
+  // row's too, and a disable must refuse to drop it like a top-level overlay.
+  const containers = fieldsStoredOnRow(args.oldFields)
+    .filter(keepsOverlay)
+    .flatMap(field => {
+      const now = after.get(field.name);
+      if (now === undefined || keepsOverlay(now)) return [];
+      const column = fieldToLocalizedColumnSpec(
+        field,
+        args.dialect,
+        args.builtBy
+      );
+      return column && (live === undefined || live.has(column.name))
+        ? [column.name]
+        : [];
+    });
   return overlayLeftBehindRefusal(
     { kind: args.kind, slug: args.slug },
     containers
@@ -148,7 +158,11 @@ export function overlaysLeftBehind(args: {
 function companionFieldsOf<F extends CompanionFieldLike>(
   fields: readonly F[]
 ): F[] {
-  return fields.filter(f => isFieldLocalized(f, true) || keepsOverlay(f));
+  // Read from the fields a row holds: a group with no name lays its translated field out on the
+  // row, so the companion judges it there, as the row's own.
+  return fieldsStoredOnRow(fields).filter(
+    f => isFieldLocalized(f, true) || keepsOverlay(f)
+  );
 }
 
 export interface ReconcileCompanionArgs {
@@ -282,10 +296,14 @@ export function fieldsLeavingTranslation(
   oldFields: readonly CompanionFieldLike[],
   newFields: readonly CompanionFieldLike[]
 ): string[] {
+  // Read from the fields a row holds: a group with no name lays its fields out on the row, so a
+  // child that stops being translated leaves translation exactly as a top-level field does.
+  const oldRow = fieldsStoredOnRow(oldFields);
+  const newRow = fieldsStoredOnRow(newFields);
   const nowShared = new Set(
-    newFields.filter(f => !isFieldLocalized(f, true)).map(f => f.name)
+    newRow.filter(f => !isFieldLocalized(f, true)).map(f => f.name)
   );
-  return oldFields
+  return oldRow
     .filter(f => isFieldLocalized(f, true) && nowShared.has(f.name))
     .map(f => f.name);
 }
@@ -978,8 +996,15 @@ export function buildLeavingFieldsArchiveStatements(args: {
  *  - No transition (stayed non-localized): nothing.
  */
 export function buildCompanionTransitionStatements(
-  args: CompanionTransitionArgs
+  given: CompanionTransitionArgs
 ): CompanionTransitionPlan {
+  // A group with no name is layout only: its fields are stored on the row as the entity's own, so
+  // every walk below, and every helper given `args`, reads the fields a row holds.
+  const args: CompanionTransitionArgs = {
+    ...given,
+    oldFields: fieldsStoredOnRow(given.oldFields),
+    newFields: fieldsStoredOnRow(given.newFields),
+  };
   const {
     slug,
     kind,
@@ -1122,7 +1147,13 @@ export function buildCompanionTransitionStatements(
       });
       if (refusal) throw refusal;
     }
-    const localizedOld = oldFields.filter(f => isFieldLocalized(f, true));
+    // Read from the fields a row holds, a group with no name's among them: its translated field
+    // is stored on the row as the entity's own, so a disable restores it from the companion like
+    // any top-level translated field. Without the walk the restore dropped it, and its value in
+    // every language was lost.
+    const localizedOld = fieldsStoredOnRow(oldFields).filter(f =>
+      isFieldLocalized(f, true)
+    );
     const spec = deriveCompanionSpec({
       slug,
       kind,

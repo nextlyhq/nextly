@@ -274,11 +274,15 @@ export class FieldGroupSchemaService {
     const types = STRUCTURAL_COLUMN_TYPES[this.dialect];
     const structuralDefaults = this.structuralColumnDefaults();
     // i18n: a localized component omits its translatable columns from the main comp_ CREATE
-    // (they live in the companion `comp_<slug>_locales` table, provisioned out-of-band).
+    // (they live in the companion `comp_<slug>_locales` table, provisioned out-of-band). The
+    // names are read off the fields a row holds (`fieldsStoredOnRow`), as the runtime table
+    // reads them: a translated field inside a group with no name is companion-owned too —
+    // classified at the top level alone, it stayed here as a NOT NULL column no insert could
+    // fill.
     const localizedNames = options.localized
       ? new Set(
           resolveLocalizedFieldNames(
-            fields as unknown as Parameters<
+            fieldsStoredOnRow(fields) as unknown as Parameters<
               typeof resolveLocalizedFieldNames
             >[0],
             true
@@ -504,10 +508,15 @@ export class FieldGroupSchemaService {
     // companion `comp_<slug>_locales` table and are omitted from the main runtime
     // table — kept in lockstep with buildDesiredTableFromComponentFields' `localized`
     // option so the diff and the DDL agree.
+    // The names are read off the fields a row holds (`fieldsStoredOnRow`), as the row's
+    // columns below are: a field inside a group with no name is on the row too, so a
+    // translated one is companion-owned as well — naming it here would put a column on
+    // this table that the reconcile moved to the companion, and every read of the table
+    // would fail on it.
     const localizedNames = options.localized
       ? new Set(
           resolveLocalizedFieldNames(
-            fields as unknown as Parameters<
+            fieldsStoredOnRow(fields) as unknown as Parameters<
               typeof resolveLocalizedFieldNames
             >[0],
             true
@@ -515,10 +524,8 @@ export class FieldGroupSchemaService {
         )
       : new Set<string>();
     const mainFields = this.heldRowFields(
-      fields.filter(f => {
-        const name = "name" in f ? (f as { name?: string }).name : undefined;
-        return !name || !localizedNames.has(name);
-      }),
+      fields,
+      localizedNames,
       options.heldColumns
     );
     const typeColumn = options.typeColumn;
@@ -1174,18 +1181,29 @@ export class FieldGroupSchemaService {
   }
 
   /**
-   * `fields` without each field inside a group with no name whose column `heldColumns` does not
-   * list; see `RuntimeSchemaOptions.heldColumns`. Flattened through `fieldsStoredOnRow`, which
-   * `columnFields` reads again unchanged, so the runtime table still lists the row's fields once.
+   * The fields whose columns the component's main runtime table holds: the fields a row holds
+   * (`fieldsStoredOnRow`, which `columnFields` reads again unchanged, so the table lists them
+   * once), less the translated ones in `localizedNames`, which the companion `_locales` table
+   * holds — a field inside a group with no name is on the row too, so a translated one is
+   * companion-owned as well, judged in the same walk rather than only at the top level, where a
+   * nameless group would carry it past the filter. Then, when `heldColumns` is given, each field
+   * inside a group with no name whose column it does not list is left out too; see
+   * `RuntimeSchemaOptions.heldColumns`.
    */
   private heldRowFields(
     fields: FieldConfig[],
+    localizedNames: ReadonlySet<string>,
     heldColumns: readonly string[] | undefined
   ): FieldConfig[] {
-    if (heldColumns === undefined) return fields;
-    const held = new Set(heldColumns.map(column => column.toLowerCase()));
     const topLevel = new Set<FieldConfig>(fields);
-    return fieldsStoredOnRow(fields).filter(field => {
+    const rowFields = fieldsStoredOnRow(fields).filter(field => {
+      const name =
+        "name" in field ? (field as { name?: string }).name : undefined;
+      return !name || !localizedNames.has(name);
+    });
+    if (heldColumns === undefined) return rowFields;
+    const held = new Set(heldColumns.map(column => column.toLowerCase()));
+    return rowFields.filter(field => {
       if (topLevel.has(field)) return true;
       const name = (field as { name?: unknown }).name;
       return (

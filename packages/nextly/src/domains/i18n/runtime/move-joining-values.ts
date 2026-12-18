@@ -14,6 +14,11 @@
 import type { ColumnOrigin } from "../../schema/services/field-column-descriptor";
 import { buildFieldsJoiningTranslationStatements } from "../migration/field-joins-translation";
 import type { CompanionFieldLike } from "../migration/reconcile-companion";
+import type {
+  I18nTransitionKind,
+  TransitionStateStore,
+} from "../migration/transition-state";
+import { readI18nSeedPending } from "../migration/transition-state";
 
 import {
   companionHasColumn,
@@ -47,6 +52,15 @@ export async function moveValuesOfFieldsJoiningTranslation(
     wasStatus: boolean;
     /** Whether it has Draft/Published after it. */
     status: boolean;
+    /**
+     * The entity's transition store, with its kind: the two name the seed-pending record. Given
+     * them, a column an earlier pass already copied (the record marks it seeded) is left to the
+     * companion's own values — a deliberate `null` the author saved after that copy is kept,
+     * where the copy's COALESCE would otherwise read it as unseeded and bring the stale main
+     * value back.
+     */
+    kind?: I18nTransitionKind;
+    transitionStore?: TransitionStateStore;
   }
 ): Promise<string[]> {
   if (!args.wasLocalized || !args.isLocalized) return [];
@@ -86,9 +100,33 @@ export async function moveValuesOfFieldsJoiningTranslation(
     ...planArgs,
     liveMain: await liveColumnsOf(adapter, args.tableName),
     ...(present.size > 0 ? { companionColumns: present } : {}),
+    ...(args.transitionStore && args.kind
+      ? {
+          alreadySeeded: await alreadySeededColumns(args),
+        }
+      : {}),
   });
   for (const statement of plan.statements) {
     await adapter.executeQuery(statement);
   }
   return plan.fields;
+}
+
+/**
+ * The columns of `args`' entity that an earlier pass already copied and marked seeded: the
+ * companion is authoritative for them, a deliberate `null` the author saved included, so the
+ * move's copy leaves them alone.
+ */
+async function alreadySeededColumns(args: {
+  transitionStore?: TransitionStateStore;
+  kind?: I18nTransitionKind;
+  slug: string;
+}): Promise<Set<string>> {
+  if (!args.transitionStore || !args.kind) return new Set();
+  const pending = await readI18nSeedPending(
+    args.transitionStore,
+    args.kind,
+    args.slug
+  );
+  return pending?.seeded === true ? new Set(pending.columns) : new Set();
 }

@@ -30,7 +30,10 @@ import {
 } from "../../schema/pipeline/live-table-facts";
 import { quoteIdent } from "../../schema/pipeline/sql-templates/identifier-quoting";
 import { restatedColumn } from "../../schema/pipeline/sql-templates/mysql-live-restate";
-import type { ColumnOrigin } from "../../schema/services/field-column-descriptor";
+import {
+  fieldsStoredOnRow,
+  type ColumnOrigin,
+} from "../../schema/services/field-column-descriptor";
 import { languageRevisionTable } from "../../schema/services/runtime-schema-generator";
 import {
   CHANGED_AT_COLUMN,
@@ -54,8 +57,15 @@ import {
   type RecordedEntities,
   type RecordedEntity,
 } from "../migration/recorded-before";
-import { claimGuardCondition } from "../migration/transition-state";
+import {
+  claimGuardCondition,
+  clearI18nSeedPending,
+  markI18nSeedPendingSeeded,
+  readI18nSeedPending,
+  recordI18nSeedPending,
+} from "../migration/transition-state";
 import type {
+  I18nSeedPending,
   I18nTransitionKind,
   TransitionStateStore,
 } from "../migration/transition-state";
@@ -753,9 +763,11 @@ export async function survivingCompanionRefusal(
   if (args.recordedBefore?.localized === true) return undefined;
   const live = await liveCompanionColumns(adapter, args.tableName);
   if (live.length === 0) return undefined;
-  const translated = new Set(resolveLocalizedFieldNames(args.fields, true));
+  // The fields a row holds, a group with no name's among them.
+  const fields = fieldsStoredOnRow(args.fields);
+  const translated = new Set(resolveLocalizedFieldNames(fields, true));
   const cannotHold = companionColumnsThatCannotHold({
-    fields: args.fields.filter(f => translated.has(f.name)),
+    fields: fields.filter(f => translated.has(f.name)),
     live,
     dialect: args.dialect,
     builtBy: args.builtBy,
@@ -800,7 +812,8 @@ export async function refuseCompanionColumnsThatCannotHold(
       const tableName = resolveTableName(entity);
       const live = await liveCompanionColumns(adapter, tableName);
       if (live.length === 0) continue;
-      const fields = entity.fields ?? [];
+      // The fields a row holds, a group with no name's among them.
+      const fields = fieldsStoredOnRow(entity.fields ?? []);
       const translated = new Set(resolveLocalizedFieldNames(fields, true));
       const { refused } = judgeCompanionColumns({
         fields: fields.filter(f => translated.has(f.name)),
@@ -971,6 +984,14 @@ export async function reconcileCompanionColumns(
      * (`buildOverlaySeedStatements`). Left out, nothing is seeded.
      */
     defaultLocale?: string;
+    /**
+     * Which kind of entity this is, with the store below: the two name the seed-pending record
+     * (`recordI18nSeedPending`). Given both and a default locale, the columns the reconcile adds
+     * are recorded before any statement runs and cleared once their seed lands, and a record a
+     * crashed run left behind re-seeds here.
+     */
+    kind?: I18nTransitionKind;
+    transitionStore?: TransitionStateStore;
   },
   onError?: (error: unknown) => void,
   /** Told of a column left as it is that cannot hold its field, which fails nothing. */
@@ -980,7 +1001,10 @@ export async function reconcileCompanionColumns(
   // Every column the companion holds: translated fields', and the overlay columns of repeaters and
   // groups keeping translations inside, added like any other missing column. Hoisted so the
   // concurrency recheck in the catch can reuse it.
-  const desired = args.fields.filter(f => hasTranslationColumn(f, true));
+  // Read from the fields a row holds, a group with no name's among them, as the spec is built.
+  const desired = fieldsStoredOnRow(args.fields).filter(f =>
+    hasTranslationColumn(f, true)
+  );
   // Whether the companion's columns are left in step: false once a failure is reported, so the
   // caller builds nothing more on them, such as a unique index over a column this run refused.
   let failed = false;
@@ -1099,6 +1123,128 @@ export async function reconcileCompanionColumns(
     // version scope emits no back-fill at all, so for it this stays a plain early return.
     const columnsInStep =
       hasUpdatedAt && desired.every(f => present.has(toColumn(f.name)));
+
+    // A copy a crash interrupted is finished here, ahead of the in-step check below: a column
+    // whose ADD landed and whose seed never ran is present, so the check would otherwise leave
+    // it unseeded for good. The seed is re-issued with `keepWritten`, the same guard the
+    // original seed had — a value written since the add is kept, and only what the interrupted
+    // copy still owed is filled. The locale comes from the record, never from today's
+    // configuration.
+    //
+    // A record marked `seeded` is the copy that RAN and whose clearing a crash cut short. Its
+    // values are already in place, so it is only cleared: re-issuing the seed over it would read
+    // a later deliberate `null` save as an unfilled copy and copy main's stale value back over
+    // it. A record without the mark is the copy still owed, and is seeded.
+    // The record's read and the main columns' read are the recovery's own inputs, and a failure
+    // of either is reported rather than left to the catch below: that catch takes the columns'
+    // presence as success, so a run whose recovery could not even see what was owed would end
+    // reporting success over a seed it never ran.
+    let pending: I18nSeedPending | undefined;
+    let liveMain: readonly ColumnSpec[] = [];
+    try {
+      pending =
+        args.transitionStore && args.kind
+          ? await readI18nSeedPending(
+              args.transitionStore,
+              args.kind,
+              args.slug
+            )
+          : undefined;
+      liveMain = await liveColumnsOf(adapter, args.tableName);
+    } catch (error) {
+      fail(error);
+      return !failed;
+    }
+    if (
+      (pending?.columns ?? []).length > 0 &&
+      args.defaultLocale !== undefined
+    ) {
+      if (pending?.seeded === true) {
+        if (args.transitionStore && args.kind) {
+          await clearI18nSeedPending(
+            args.transitionStore,
+            args.kind,
+            args.slug,
+            pending.columns
+          );
+        }
+        return !failed;
+      }
+      const onMainNow = new Set(liveMain.map(c => c.name));
+      // A pending column the main table no longer holds was moved by the apply's own join step,
+      // which copies the value as it drops the column: nothing is owed for it, and a record that
+      // names only such columns is cleared rather than left to linger.
+      const moved = (pending?.columns ?? []).filter(
+        column =>
+          present.has(column) &&
+          !onMainNow.has(column) &&
+          desired.some(f => toColumn(f.name) === column)
+      );
+      if (
+        moved.length > 0 &&
+        args.transitionStore &&
+        args.kind &&
+        moved.length === (pending?.columns ?? []).length
+      ) {
+        await clearI18nSeedPending(
+          args.transitionStore,
+          args.kind,
+          args.slug,
+          moved
+        );
+        return !failed;
+      }
+      const interrupted = (pending?.columns ?? []).filter(
+        column =>
+          present.has(column) &&
+          onMainNow.has(column) &&
+          desired.some(f => toColumn(f.name) === column)
+      );
+      if (interrupted.length > 0) {
+        try {
+          const { buildOverlaySeedStatements } = await import(
+            "../migration/generate-up"
+          );
+          for (const stmt of buildOverlaySeedStatements(
+            {
+              dialect: args.dialect,
+              mainTable: args.tableName,
+              companionTable: companionTableName,
+              defaultLocale:
+                pending?.sourceLocale !== "" && pending?.sourceLocale
+                  ? pending.sourceLocale
+                  : (args.defaultLocale ?? ""),
+            },
+            interrupted,
+            { status: hasStatus && onMainNow.has("status") }
+          )) {
+            await adapter.executeQuery(stmt);
+          }
+          if (args.transitionStore && args.kind) {
+            // The copy has run; the record now says so, and the next boot only clears it. A
+            // crash before this write leaves the record unmarked, and the next boot re-issues
+            // the seed — which keeps what was written in between.
+            await markI18nSeedPendingSeeded(
+              args.transitionStore,
+              args.kind,
+              args.slug
+            );
+            await clearI18nSeedPending(
+              args.transitionStore,
+              args.kind,
+              args.slug,
+              interrupted
+            );
+          }
+        } catch (error) {
+          // These columns were not born here, so they cannot be taken back out: the run fails
+          // and the next one re-issues the seed again.
+          fail(error);
+          return !failed;
+        }
+      }
+    }
+
     if (columnsInStep && args.versionScope === undefined) return !failed;
 
     // Feed the canonical builder the columns that already exist as `oldLocalized`, so what it
@@ -1125,6 +1271,19 @@ export async function reconcileCompanionColumns(
       versionScope: args.versionScope,
       companionExists: true,
     });
+    // The columns the statements below add are recorded as seed-pending before any of them runs:
+    // MySQL commits DDL implicitly, so an add and its seed cannot be made atomic, and a process
+    // that dies between them leaves the column present and unseeded — which every later run
+    // would read as in step, and never copy the default language's value into.
+    if (args.transitionStore && args.kind && args.defaultLocale !== undefined) {
+      await recordI18nSeedPending(
+        args.transitionStore,
+        args.kind,
+        args.slug,
+        desired.map(f => toColumn(f.name)).filter(c => !present.has(c)),
+        args.defaultLocale
+      );
+    }
     for (const stmt of statements) {
       await adapter.executeQuery(stmt);
     }
@@ -1136,18 +1295,22 @@ export async function reconcileCompanionColumns(
     // that fails takes its columns back out (`withdrawUnseededOverlays`) and fails the run, and
     // the next run finds them missing, adds them again and seeds them.
     if (args.defaultLocale !== undefined) {
+      // Every newly added translated column, not only a container's overlay: a plain translated
+      // field that the fix moved off the row (one inside a group with no name) has its value
+      // still on the main column at this point, and seeding the default language's companion row
+      // from it keeps that text readable. Left out, the column is empty and the stored text is
+      // gone from every read.
       const added = desired
-        .filter(f => keepsTranslationsInside(f, true))
         .map(f => toColumn(f.name))
         .filter(column => !present.has(column));
+      const onMain = new Set(
+        (await liveColumnsOf(adapter, args.tableName)).map(c => c.name)
+      );
+      const seeded = added.filter(column => onMain.has(column));
+      const { buildOverlaySeedStatements } = await import(
+        "../migration/generate-up"
+      );
       if (added.length > 0) {
-        const onMain = new Set(
-          (await liveColumnsOf(adapter, args.tableName)).map(c => c.name)
-        );
-        const seeded = added.filter(column => onMain.has(column));
-        const { buildOverlaySeedStatements } = await import(
-          "../migration/generate-up"
-        );
         try {
           for (const stmt of buildOverlaySeedStatements(
             {
@@ -1161,9 +1324,25 @@ export async function reconcileCompanionColumns(
           )) {
             await adapter.executeQuery(stmt);
           }
+          if (args.transitionStore && args.kind) {
+            // The copy has run; the record says so before it is cleared, so a crash in between
+            // leaves a record the next boot clears without re-copying.
+            await markI18nSeedPendingSeeded(
+              args.transitionStore,
+              args.kind,
+              args.slug
+            );
+            await clearI18nSeedPending(
+              args.transitionStore,
+              args.kind,
+              args.slug,
+              seeded
+            );
+          }
         } catch (error) {
           // Not left to the catch below, which takes the columns' presence as success: here the
-          // columns are present and the seed they were added for is not done.
+          // columns are present and the seed they were added for is not done. The pending record
+          // stays, so the next run seeds them again after taking them out.
           fail(
             await withdrawUnseededOverlays(
               adapter,
@@ -1415,8 +1594,10 @@ export async function translatedColumnsOnCompanion(
   const { fieldToLocalizedColumnSpec } = await import(
     "../migration/field-to-column-spec"
   );
-  return resolveLocalizedFieldNames([...args.fields], true).flatMap(name => {
-    const field = args.fields.find(f => f.name === name);
+  // The fields a row holds, a group with no name's among them.
+  const fields = fieldsStoredOnRow(args.fields);
+  return resolveLocalizedFieldNames([...fields], true).flatMap(name => {
+    const field = fields.find(f => f.name === name);
     const column = field
       ? fieldToLocalizedColumnSpec(field, adapter.dialect, args.builtBy)?.name
       : undefined;
@@ -1472,7 +1653,9 @@ export async function localizedColumnsOnMain(
       c => [c.name, c.nullable !== false] as const
     )
   );
-  return localized
+  // The fields a row holds: a group with no name has no column of its own, and the fields it
+  // lays out are the row's, so they are read in its place.
+  return fieldsStoredOnRow(localized)
     .map(f => toColumn(f.name))
     .filter(column => present.has(column))
     .map(name => ({ name, nullable: present.get(name) === true }));
@@ -1530,7 +1713,8 @@ export async function localizedColumnsOnBothTables(
     // companion is there at all cannot get that answer from a different moment than the columns
     // it then acts on.
     companionExists: companionColumns !== undefined,
-    columns: fields
+    // The fields a row holds: a group with no name's are columns of both tables too.
+    columns: fieldsStoredOnRow(fields)
       .map(
         f => fieldToLocalizedColumnSpec(f, adapter.dialect, "codeFirst")?.name
       )
@@ -2173,11 +2357,13 @@ async function createOrCompleteCompanionTable(
   // Declared out here so the catch can tell whether this run holds the transition. Losing the
   // CREATE race after claiming is not the same as losing it before.
   let claimToken: string | undefined;
-  const localizedNames = new Set(resolveLocalizedFieldNames(args.fields, true));
-  const newLocalized = args.fields.filter(f => localizedNames.has(f.name));
+  // The fields a row holds, a group with no name's among them, as the companion's spec reads.
+  const onRow = fieldsStoredOnRow(args.fields);
+  const localizedNames = new Set(resolveLocalizedFieldNames(onRow, true));
+  const newLocalized = onRow.filter(f => localizedNames.has(f.name));
   // Created with the companion, never seeded: an overlay column holds translations kept apart
   // from a structure that stays on the main table, so nothing on main is copied into it.
-  const overlays = args.fields.filter(f => keepsTranslationsInside(f, true));
+  const overlays = onRow.filter(f => keepsTranslationsInside(f, true));
   try {
     if (await companionTableExists(adapter, companionTableName)) {
       // An existing companion normally means there is nothing to do. It means the opposite when a
