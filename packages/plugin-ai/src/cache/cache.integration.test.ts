@@ -1,0 +1,301 @@
+/**
+ * The cache on a started site, on each dialect, counting the model's calls:
+ * a repeat of a cacheable task answered from the cache at no cost, a run
+ * that asks for a new result, the clean-up of answers unused for 90 days,
+ * clearing one task or the whole site by those who manage the AI settings
+ * only, two plugins' tasks of one name kept apart, an answer kept for its
+ * person only and never past what they may read or what the site never
+ * sends, and what is never kept.
+ */
+import { eq } from "@nextlyhq/plugin-sdk/db";
+import {
+  getConfiguredTestDialects,
+  type TestDialect,
+} from "@nextlyhq/plugin-sdk/testing";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+
+import { cache } from "../schema/tables";
+
+import {
+  HUGE,
+  OWNER,
+  RUN_COST,
+  startCacheSite,
+  type CacheTestSite,
+} from "./__tests__/site";
+import { cleanupPass } from "./cleanup";
+
+const SLOW = 180_000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+describe.each(getConfiguredTestDialects())(
+  "the AI cache on %s",
+  (dialect: TestDialect) => {
+    let t: CacheTestSite;
+
+    beforeAll(async () => {
+      t = await startCacheSite(dialect);
+    }, SLOW);
+
+    afterAll(async () => {
+      await t?.destroy();
+    });
+
+    beforeEach(async () => {
+      await t.clear();
+    });
+
+    /** The `alt` a run answered. */
+    const altOf = (output: unknown) => (output as { alt?: unknown }).alt;
+
+    it("answers a repeat from the cache, calling the model once, and records it as cached at no cost", async () => {
+      const calls = t.models.calls();
+      const first = await t.run("describe");
+      expect(first.code).toBeNull();
+      const second = await t.run("describe");
+      expect(second.code).toBeNull();
+      expect(t.models.calls()).toBe(calls + 1);
+      expect(altOf(second.output)).toBe(altOf(first.output));
+
+      const rows = await t.ledgerRows();
+      expect(rows.map(row => row.result).sort()).toEqual(["cached", "kept"]);
+      const cached = rows.find(row => row.result === "cached");
+      expect(cached).toMatchObject({
+        taskOwner: OWNER,
+        taskName: "describe",
+        provider: "stub",
+        model: "small",
+      });
+      expect(Number(cached?.costMicroUsd)).toBe(0);
+      expect(Number(cached?.tokensIn)).toBe(0);
+      expect(Number(cached?.tokensOut)).toBe(0);
+      // The budget is charged for the one call only.
+      expect(await t.siteSpend()).toBe(RUN_COST);
+    });
+
+    it("calls the model every time for a task that may not be cached", async () => {
+      const calls = t.models.calls();
+      expect((await t.run("uncached")).code).toBeNull();
+      expect((await t.run("uncached")).code).toBeNull();
+      expect(t.models.calls()).toBe(calls + 2);
+      expect(await t.entries()).toEqual([]);
+    });
+
+    it("calls the model again for another input", async () => {
+      const calls = t.models.calls();
+      await t.run("describe", { hint: "for the gallery" });
+      await t.run("describe", { hint: "for the archive" });
+      expect(t.models.calls()).toBe(calls + 2);
+    });
+
+    it("asks the model again for a run that asks for a new result, and keeps the new answer", async () => {
+      const calls = t.models.calls();
+      const first = await t.run("describe");
+      const fresh = await t.run("describe", { fresh: true });
+      expect(fresh.code).toBeNull();
+      expect(t.models.calls()).toBe(calls + 2);
+      expect(altOf(fresh.output)).not.toBe(altOf(first.output));
+      // The next run finds the new answer, not the first.
+      const after = await t.run("describe");
+      expect(t.models.calls()).toBe(calls + 2);
+      expect(altOf(after.output)).toBe(altOf(fresh.output));
+      expect(await t.entries()).toHaveLength(1);
+    });
+
+    it("removes answers unused for 90 days, and a run that uses one keeps it", async () => {
+      await t.run("describe");
+      await t.run("alt-text", { owner: "@test/media" });
+      const db = t.cacheSite().db;
+      const columns = db.table(cache);
+      const kept = await t.entries();
+      const old = kept.find(entry => entry.taskName === "describe");
+      const recent = kept.find(entry => entry.taskName === "alt-text");
+      if (old === undefined || recent === undefined) {
+        throw new Error("two answers were not kept");
+      }
+      const now = new Date();
+      await db
+        .update(cache, { lastUsedAt: new Date(now.getTime() - 91 * DAY_MS) })
+        .where(eq(columns.id, old.id));
+      await db
+        .update(cache, { lastUsedAt: new Date(now.getTime() - 89 * DAY_MS) })
+        .where(eq(columns.id, recent.id));
+      expect(await cleanupPass(db, now, new Date(now.getTime() + 60_000))).toBe(
+        "done"
+      );
+      expect((await t.entries()).map(entry => entry.id)).toEqual([recent.id]);
+
+      // A run that finds the answer marks it used now, so it stays another
+      // 90 days.
+      const calls = t.models.calls();
+      expect(
+        (await t.run("alt-text", { owner: "@test/media" })).code
+      ).toBeNull();
+      expect(t.models.calls()).toBe(calls);
+      const touched = (await t.entries())[0];
+      expect(new Date(touched?.lastUsedAt ?? 0).getTime()).toBeGreaterThan(
+        now.getTime() - 60_000
+      );
+    });
+
+    it("clears one task's answers and then the site's, for those who manage the AI settings only", async () => {
+      await t.run("alt-text", { owner: "@test/media" });
+      await t.run("alt-text", { owner: "@test/seo" });
+      await t.run("describe");
+      expect(await t.entries()).toHaveLength(3);
+
+      // Refused to a key that may use AI but not manage its settings.
+      for (const body of [
+        { task: { owner: "@test/media", name: "alt-text" } },
+        {},
+      ]) {
+        const refused = await t.route("POST", "cache/clear", t.userKey, body);
+        expect(refused.status).toBe(403);
+      }
+      expect(await t.entries()).toHaveLength(3);
+
+      const one = await t.route("POST", "cache/clear", t.ownerKey, {
+        task: { owner: "@test/media", name: "alt-text" },
+      });
+      expect(one.status).toBe(200);
+      expect(await one.json()).toMatchObject({ item: { entries: 1 } });
+      expect(
+        (await t.entries())
+          .map(entry => `${entry.taskOwner}/${entry.taskName}`)
+          .sort()
+      ).toEqual([`${OWNER}/describe`, "@test/seo/alt-text"]);
+
+      const all = await t.route("POST", "cache/clear", t.ownerKey, {});
+      expect(all.status).toBe(200);
+      expect(await all.json()).toMatchObject({ item: { entries: 2 } });
+      expect(await t.entries()).toEqual([]);
+    });
+
+    it("keeps two plugins' tasks of one name apart: one call each, each its own answer, and clearing one leaves the other", async () => {
+      const calls = t.models.calls();
+      const media = await t.run("alt-text", { owner: "@test/media" });
+      const seo = await t.run("alt-text", { owner: "@test/seo" });
+      expect(t.models.calls()).toBe(calls + 2);
+      expect(altOf(media.output)).not.toBe(altOf(seo.output));
+      // Each repeat finds its own task's answer.
+      expect(
+        altOf((await t.run("alt-text", { owner: "@test/media" })).output)
+      ).toBe(altOf(media.output));
+      expect(
+        altOf((await t.run("alt-text", { owner: "@test/seo" })).output)
+      ).toBe(altOf(seo.output));
+      expect(t.models.calls()).toBe(calls + 2);
+
+      const cleared = await t.route("POST", "cache/clear", t.ownerKey, {
+        task: { owner: "@test/media", name: "alt-text" },
+      });
+      expect(cleared.status).toBe(200);
+      expect(
+        altOf((await t.run("alt-text", { owner: "@test/seo" })).output)
+      ).toBe(altOf(seo.output));
+      expect(t.models.calls()).toBe(calls + 2);
+      await t.run("alt-text", { owner: "@test/media" });
+      expect(t.models.calls()).toBe(calls + 3);
+    });
+
+    it("keeps an answer for its own person: another, who may read the same, asks the model", async () => {
+      const calls = t.models.calls();
+      await t.run("describe");
+      await t.run("describe", { as: t.readerId });
+      expect(t.models.calls()).toBe(calls + 2);
+      await t.run("describe", { as: t.readerId });
+      expect(t.models.calls()).toBe(calls + 2);
+    });
+
+    it("never answers from the cache once the person's read no longer finds the entry", async () => {
+      const made = await t.site.nextly.create({
+        collection: "posts",
+        data: { title: "A heron that flew away" },
+        overrideAccess: true,
+      });
+      const post = String((made.item as { id: string | number }).id);
+      expect((await t.run("describe", { post })).code).toBeNull();
+      expect(await t.entries()).toHaveLength(1);
+      await t.site.nextly.delete({
+        collection: "posts",
+        id: post,
+        overrideAccess: true,
+      });
+      const calls = t.models.calls();
+      const refused = await t.run("describe", { post });
+      expect(refused.code).not.toBeNull();
+      expect(refused.output).toBeNull();
+      expect(t.models.calls()).toBe(calls);
+    });
+
+    it("leaves a field the site starts never sending out of the request, and asks the model again", async () => {
+      const calls = t.models.calls();
+      await t.run("describe");
+      expect(t.models.sent.at(-1)).toContain("A heron at dusk");
+      const saved = await t.route("PUT", "never-send", t.ownerKey, {
+        fields: [{ collection: "posts", field: "title" }],
+      });
+      expect(saved.status).toBe(200);
+      await t.run("describe");
+      expect(t.models.calls()).toBe(calls + 2);
+      expect(t.models.sent.at(-1)).not.toContain("A heron at dusk");
+    });
+
+    it("asks the model again once the entry changes", async () => {
+      const calls = t.models.calls();
+      await t.run("describe");
+      await t.site.nextly.update({
+        collection: "posts",
+        id: t.postId,
+        data: { title: "A heron at dawn", _overwrite: true },
+        overrideAccess: true,
+      });
+      try {
+        await t.run("describe");
+        expect(t.models.calls()).toBe(calls + 2);
+      } finally {
+        await t.site.nextly.update({
+          collection: "posts",
+          id: t.postId,
+          data: { title: "A heron at dusk", _overwrite: true },
+          overrideAccess: true,
+        });
+      }
+    });
+
+    it("never keeps an answer the role's fallback gave", async () => {
+      const calls = t.backup.calls();
+      expect((await t.run("fallback")).code).toBeNull();
+      expect((await t.run("fallback")).code).toBeNull();
+      expect(t.backup.calls()).toBe(calls + 2);
+      expect(await t.entries()).toEqual([]);
+    });
+
+    it("keeps no answer larger than the cache takes, and the run still has it", async () => {
+      const calls = t.models.calls();
+      const first = await t.run("describe", { hint: HUGE });
+      expect(first.code).toBeNull();
+      expect(String(altOf(first.output))).toHaveLength(80 * 1024);
+      await t.run("describe", { hint: HUGE });
+      expect(t.models.calls()).toBe(calls + 2);
+      expect(await t.entries()).toEqual([]);
+    });
+
+    it("drops a kept answer core's check refuses, so the next run asks the model", async () => {
+      await t.run("describe");
+      const db = t.cacheSite().db;
+      await db
+        .update(cache, { output: { answer: { caption: "not this shape" } } })
+        .where(eq(db.table(cache).taskName, "describe"));
+      const calls = t.models.calls();
+      const refused = await t.run("describe");
+      // Core fails the run, as for a new answer that doesn't fit.
+      expect(refused.code).not.toBeNull();
+      expect(refused.output).toBeNull();
+      expect(t.models.calls()).toBe(calls);
+      expect(await t.entries()).toEqual([]);
+      expect((await t.run("describe")).code).toBeNull();
+      expect(t.models.calls()).toBe(calls + 1);
+    });
+  }
+);
