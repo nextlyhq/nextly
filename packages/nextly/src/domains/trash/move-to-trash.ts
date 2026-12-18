@@ -120,16 +120,23 @@ export interface TakenEntry {
  * one would stay taken), its unpublished versions (working drafts and
  * recovery points, which no prune of durable versions reaches), its version
  * pins and markers, readers' dashboard pins
- * of it, its record of the media it used (`sweepDeletedDocument`), and its
- * review state, so no list, count, stage or unique value holds an entry that
- * is gone. Each is kept in the record and put back by a restore. Called once
- * the delete's own row is gone, beside the entry's own sweep, so a delete
- * refused after the copy leaves them all.
+ * of it, its record of the media it used (`sweepDeletedDocument`), its
+ * review state, and its translation records (`forgetTranslations`), so no
+ * list, count, stage or unique value holds an entry that is gone, and no
+ * deleted text outlives the trash record. Each is kept in the record and put
+ * back by a restore, but for translation suggestions, which the delete of an
+ * entry forgets too. Called once the delete's own row is gone, beside the
+ * entry's own sweep, so a delete refused after the copy leaves them all.
  */
 export async function sweepTaken(
   tx: TransactionContext,
   taken: readonly TakenEntry[],
-  tables: DashboardTables
+  tables: DashboardTables,
+  /**
+   * Removes what is recorded of an entry's translations on `tx`: the delete's
+   * own teardown of the entry, handed in so the two are one.
+   */
+  forgetTranslations: (collection: string, entryId: string) => Promise<void>
 ): Promise<void> {
   for (const each of taken) {
     // Exactly the rows kept for it, by id.
@@ -151,6 +158,7 @@ export async function sweepTaken(
     await versions.deleteAutosaves(ref);
     await sweepDeletedDocument(tx, ref, tables);
     await removeDeletedDocumentReviewStates(tx, ref);
+    await forgetTranslations(each.collection, each.entryId);
   }
 }
 

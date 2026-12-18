@@ -30,6 +30,8 @@ import { DASHBOARD_PINS_TABLE } from "../../schemas/dashboard-pins/table-name";
 import { MEDIA_USAGE_TABLE } from "../../schemas/media-usage/table-name";
 import { REVIEW_STATES_TABLE } from "../../schemas/review-states";
 import { STORAGE_FORMAT } from "../../schemas/storage-format";
+import { TRANSLATION_PROVENANCE_TABLE } from "../../schemas/translation-provenance/table-name";
+import { TRANSLATION_SOURCES_TABLE } from "../../schemas/translation-sources/table-name";
 import type { DeletedWithMember } from "../../schemas/trash";
 import { VERSION_VIEWS_TABLE } from "../../schemas/version-views";
 import { VERSIONS_TABLE } from "../../schemas/versions/types";
@@ -147,12 +149,12 @@ async function rowsPointingAt(
 
 /**
  * The member `entryId` of `child`'s table, kept whole as the trashed entry is:
- * only the rows the delete removes with it (its own row, its rows per
- * language, its links, and its review state, which the delete removes in
- * code). Its field-group rows and its other records in core tables (media
- * usage, pins, version marks) have no key, stay where they are, and are not
- * put back; whether it held unpublished edits is noted instead.
- * Undefined where its row cannot be read.
+ * only the rows the delete removes with it, through their keys (its own row,
+ * its rows per language, its links) or in code as it removes the entry's
+ * (`sweepTaken`: its field-group rows, its unpublished versions, its records
+ * in core tables, and its translation records), so a restore puts back
+ * exactly what the delete took. Whether it held unpublished edits is noted
+ * too. Undefined where its row cannot be read.
  */
 async function captureMember(
   reads: TransactionContext,
@@ -172,7 +174,9 @@ async function captureMember(
   // through their keys, and what it removes in code as it does the entry's
   // (`sweepTaken`): its field-group rows (a unique value in one would stay
   // taken), its version pins and markers, readers' dashboard pins of it, its
-  // record of the media it used, and its review state.
+  // record of the media it used, its review state, and where its translated
+  // values came from with the source text they were made from (emptying the
+  // trash removes only the record, so text left outside it would outlive it).
   const removed = new Set([
     child.tableName,
     `${child.tableName}${STORAGE_FORMAT.companionSuffix}`,
@@ -190,6 +194,8 @@ async function captureMember(
     DASHBOARD_PINS_TABLE,
     MEDIA_USAGE_TABLE,
     REVIEW_STATES_TABLE,
+    TRANSLATION_PROVENANCE_TABLE,
+    TRANSLATION_SOURCES_TABLE,
   ]);
   return {
     collection: child.slug,

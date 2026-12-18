@@ -46,6 +46,9 @@ import { NextlyError } from "../../../errors/nextly-error";
 import type { CacheRevalidator } from "../../../revalidation/types";
 import { MEDIA_USAGE_TABLE } from "../../../schemas/media-usage/table-name";
 import { REVIEW_STATES_TABLE } from "../../../schemas/review-states";
+import { TRANSLATION_PROVENANCE_TABLE } from "../../../schemas/translation-provenance/table-name";
+import { TRANSLATION_SOURCES_TABLE } from "../../../schemas/translation-sources/table-name";
+import { TRANSLATION_SUGGESTIONS_TABLE } from "../../../schemas/translation-suggestions/table-name";
 import { VERSIONS_TABLE } from "../../../schemas/versions/types";
 import type { ServiceContainer } from "../../../services";
 import type { Logger } from "../../../shared/types";
@@ -1199,6 +1202,87 @@ describe.each(getConfiguredTestDialects())(
 
       await t.nextly.trash.restore({ id: author });
       expect(await points()).toBe(1);
+    });
+
+    it("sweeps the translation records of an entry it takes, and puts back its provenance and source text with it", async () => {
+      const t = await boot(dialect);
+      const { author, book } = await authorWithBook(t);
+      const ofBook = {
+        scopeKind: "collection",
+        scopeSlug: BOOKS,
+        entryId: book,
+      };
+      await t.adapter.insert(TRANSLATION_PROVENANCE_TABLE, {
+        id: randomUUID(),
+        ...ofBook,
+        locale: "es",
+        partState: "live",
+        fieldPath: "title",
+        valueFingerprint: "f",
+        origin: "person",
+        writtenAt: new Date("2026-01-01T00:00:00Z"),
+      });
+      await t.adapter.insert(TRANSLATION_SOURCES_TABLE, {
+        id: randomUUID(),
+        ...ofBook,
+        sourceLocale: "en",
+        fieldPath: "title",
+        fingerprint: "f",
+        content: { value: "Kept source text" },
+        recordedAt: new Date("2026-01-01T00:00:00Z"),
+      });
+      await t.adapter.insert(TRANSLATION_SUGGESTIONS_TABLE, {
+        id: randomUUID(),
+        ...ofBook,
+        targetLocale: "es",
+        sourceLocale: "en",
+        fieldPath: "title",
+        unitKey: "k",
+        unitAddress: [{ field: "title" }],
+        value: { value: "Sugerido" },
+        origin: "machine",
+        sourceFingerprint: "f",
+        createdAt: new Date("2026-01-01T00:00:00Z"),
+      });
+      const held = async (table: string) =>
+        (
+          await t.adapter.select(table, {
+            where: {
+              and: [
+                { column: "scopeSlug", op: "=", value: BOOKS },
+                { column: "entryId", op: "=", value: book },
+              ],
+            },
+          })
+        ).length;
+      const counts = async () => ({
+        provenance: await held(TRANSLATION_PROVENANCE_TABLE),
+        sources: await held(TRANSLATION_SOURCES_TABLE),
+        suggestions: await held(TRANSLATION_SUGGESTIONS_TABLE),
+      });
+      expect(await counts()).toEqual({
+        provenance: 1,
+        sources: 1,
+        suggestions: 1,
+      });
+
+      // Gone with the book, as a delete of the book itself removes them: no
+      // emptying of the trash could reach rows left outside its record.
+      await t.nextly.delete({ collection: AUTHORS, id: author });
+      expect(await counts()).toEqual({
+        provenance: 0,
+        sources: 0,
+        suggestions: 0,
+      });
+
+      // Back with it, as the deleted entry's own come back; a suggestion is
+      // not kept, for the deleted entry as for a member.
+      await t.nextly.trash.restore({ id: author });
+      expect(await counts()).toEqual({
+        provenance: 1,
+        sources: 1,
+        suggestions: 0,
+      });
     });
 
     it("restores an entry of a collection renamed since the delete", async () => {
