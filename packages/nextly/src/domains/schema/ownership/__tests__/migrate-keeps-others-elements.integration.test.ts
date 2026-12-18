@@ -67,6 +67,7 @@ import { setPerLanguageStorage } from "../../../i18n/per-language-storage";
 import { col } from "../../extension/dsl";
 import { fieldGroupTableNameFor } from "../../../field-groups/services/field-group-storage-names";
 import { setNonInteractive } from "../../migrate/can-prompt";
+import { withStopPoints } from "../../migrate/stop-points";
 import { ownerRowsToRecord } from "../kept-elements";
 import type { OwnerRecord } from "../owner-registry";
 import { SchemaOwnersRepository } from "../schema-owners-repository";
@@ -1516,6 +1517,44 @@ describe.each(getConfiguredTestDialects())(
           .filter(row => row.elementName === DECLARED_INDEX)
           .map(row => row.ownerId)
       ).toEqual([PLUGIN]);
+    });
+
+    it("nextly migrate refuses, before the first file runs, an owner another run recorded while it waited for the lock", async () => {
+      const url = await emptyDatabase();
+      use(url);
+      wentThrough(await migrateCreate("add_posts", pluggedWith(false, true)));
+      wentThrough(await migrate(pluggedWith(false, true)));
+      // The plugin's index in a file of its own, not applied yet.
+      wentThrough(await migrateCreate("add_index", pluggedWith(true, true)));
+
+      // While the run waits for the lock, another run records the index as another plugin's.
+      const ran = await withStopPoints(
+        async point => {
+          if (point !== "schema lock held") return;
+          await on(url, adapter =>
+            new SchemaOwnersRepository(adapter.getDrizzle(), dialect).upsert(
+              ownerRowsToRecord(
+                [
+                  {
+                    table: TABLE,
+                    elementKind: "index",
+                    elementName: DECLARED_INDEX,
+                    owner: { kind: "plugin", id: "@test/mko-first" },
+                  },
+                ],
+                new Set(),
+                []
+              )
+            )
+          );
+        },
+        () => migrate(pluggedWith(true, true))
+      );
+
+      expect(ran.code, ran.said).toBe(1);
+      expect(ran.said).toContain("cannot take it over");
+      // No statement of the file ran: the index is not there.
+      expect((await shapeOf(url, TABLE)).indexes).not.toContain(DECLARED_INDEX);
     });
 
     it("nextly migrate refuses, before the first file runs, a plugin taking over an index another plugin recorded on the app's table", async () => {

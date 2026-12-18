@@ -3754,6 +3754,8 @@ export async function migrateCore(
     deps.adapter as unknown as DrizzleAdapter,
     deps.dialect,
     async () => {
+      // Where a test stops or changes the run as it takes the lock.
+      await reachStopPoint("schema lock held");
       // A Builder save left part-way first, on the records as they stand now that no other run
       // changes them: a save that started while this run waited for the lock refuses it.
       await deps.recheckSaveRecords?.();
@@ -3795,6 +3797,9 @@ export async function migrateCore(
           ...retirementSteps(metadataArgs),
         }
       );
+      // The takeover refusal once more, on the owner record no other run changes now: a run that
+      // recorded a conflicting owner while this one waited is seen before any file runs.
+      await refuseEntityOwnerHandoffs(deps);
       // A file that deletes data runs only with consent covering each
       // deletion, judged from the database this run holds the lock on. The
       // files run only as they were judged here (`assertRunsAsJudged`).
