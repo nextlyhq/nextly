@@ -604,8 +604,10 @@ describe("a step ended by the command it reuses says why", () => {
 
       expect(run.status, said).toBe(1);
       expect(run.stdout).toContain("Failed at types");
-      // The refusal itself, not only that the step ended with a code.
+      // The refusal itself, not only that the step ended with a code: in the result on
+      // standard output too, which a reader of that alone (a log, a pipe) is left with.
       expect(said).toContain("(WORKFLOW_CANNOT_ATTACH)");
+      expect(run.stdout).toContain("(WORKFLOW_CANNOT_ATTACH)");
       expect(run.stdout).toContain("acme_reviewed_notes");
       expect(run.stdout).not.toContain("after the error printed above");
       expect(everyFile(site.cwd)).toEqual(before);

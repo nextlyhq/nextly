@@ -90,7 +90,7 @@ import {
   type GlobalOptions,
 } from "../context";
 import { projectPath } from "../dry-run";
-import { exitWithError } from "../errors";
+import { endingStatusOf, exitWithError } from "../errors";
 import { packageInstallFailed } from "../errors/areas/commands";
 import {
   pluginAddFailed,
@@ -1688,7 +1688,7 @@ export async function addAction(
       // The error a step printed as it ended is in the result above already:
       // the run ends on it with its code, and prints it once.
       if (wasPrintedByStep(outcome.error)) {
-        await exitRun(exitCodeOf(outcome.error));
+        await exitRun(endingStatusOf(outcome.error, exitCodeOf(outcome.error)));
         return;
       }
       exitWithError(context.logger, outcome.error, exitCodeOf(outcome.error));

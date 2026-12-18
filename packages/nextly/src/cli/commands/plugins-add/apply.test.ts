@@ -170,6 +170,8 @@ describe("applyPlan", () => {
     );
     expect(exitCode).toBe(1);
     expect(applied.failedStep).toBe("types");
+    // The code, so a reader of the result alone can look the error up.
+    expect(applied.reason).toMatch(/\(UNEXPECTED_ERROR\)$/);
     expect(applied.reason).toContain("postgres://[redacted]@db.internal");
     expect(applied.reason).toContain(join("~", "sites", "demo"));
     expect(applied.reason).not.toContain("hunter2");

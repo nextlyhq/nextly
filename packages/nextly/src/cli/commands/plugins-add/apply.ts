@@ -326,7 +326,12 @@ function failureOf(
   if (reported !== undefined) printedByStep.add(reported);
   return {
     step,
-    reason: forTerminal(reasonOf(reported ?? error)),
+    // With its code, so a reader of the result alone can look it up.
+    reason: forTerminal(
+      reported === undefined
+        ? reasonOf(error)
+        : `${reasonOf(reported)} (${reported.code})`
+    ),
     exitCode: ended ? error.code : 1,
     error: reported ?? error,
   };

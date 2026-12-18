@@ -119,6 +119,19 @@ export function exitWithError(
 }
 
 /**
+ * The status a run that failed with `error` ends with, as {@link exitWithError} ends it: the
+ * run's refusal's or a refused consent's first, else `status`. For a run whose error a command it
+ * reused printed already (`nextly plugins add` running type generation), which ends without
+ * printing it a second time.
+ */
+export function endingStatusOf(
+  error: unknown,
+  status: 1 | 2 | 3 = 1
+): 1 | 2 | 3 {
+  return endingOf(error, status).status;
+}
+
+/**
  * What a run that failed with `error` ends with: the refusal of a consent to delete data where
  * the run met one (`runConsentRefusal`), or the run's own refusal (`runRefusal`, database settings
  * that name two databases), whatever wrapped it on the way out (a pipeline that reports a failure

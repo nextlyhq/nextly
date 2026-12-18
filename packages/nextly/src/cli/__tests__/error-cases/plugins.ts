@@ -239,9 +239,9 @@ export const PLUGIN_CASES = {
   PLUGIN_ADD_FAILED: () =>
     pluginAddFailed({
       name: "@acme/seo",
-      step: "config",
-      reason: "EACCES: permission denied, open 'nextly.config.ts'",
-      restored: ["package.json", "pnpm-lock.yaml"],
+      step: "database",
+      reason: "connect ECONNREFUSED 127.0.0.1:5432",
+      restored: ["nextly.config.ts", "package.json", "pnpm-lock.yaml"],
       reinstalled: true,
     }),
   PLUGIN_NOT_ADDED: () => pluginNotAdded("@acme/notes"),
