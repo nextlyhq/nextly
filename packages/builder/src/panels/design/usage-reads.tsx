@@ -12,17 +12,11 @@
  * screen is asked again each {@link USAGE_RECOUNT_MS}, until the counts are
  * whole or {@link USAGE_RECOUNT_IDLE_MAX} recounts in a row changed nothing.
  *
- * ## Count now
- *
- * Where the host can count the site's pages now and the author may, the
- * reads offer it ({@link CountNow}); its answer reads the rows again.
- *
  * @module usage-reads
  */
 import * as React from "react";
 
 import { BACKGROUND_JOBS_DOCS_HREF } from "../../shell/docs-links";
-import type { SharedStylesCount } from "../../styles/shared-style-library";
 
 /** The most ids one usage read asks about. */
 const USAGE_READ_SIZE = 50;
@@ -54,19 +48,16 @@ export interface UsageRead<R> {
    * unknown, asked again as while counting.
    */
   readonly counting?: boolean;
-  /** Whether this author may ask for the pages to be counted now. Absent: no. */
-  readonly mayCount?: boolean;
   /** Each id asked about. */
   readonly values: ReadonlyMap<string, R>;
 }
 
-/** Where the reads come from: the host's usage read, and its count. */
+/** Where the reads come from: the host's usage read. */
 export interface UsageSource<R, Read extends UsageRead<R> = UsageRead<R>> {
   readonly usage: (
     ids: readonly string[],
     signal: AbortSignal
   ) => Promise<Read>;
-  readonly count?: () => Promise<SharedStylesCount>;
 }
 
 /**
@@ -87,31 +78,11 @@ export function idsOf(key: string): string[] {
 }
 
 /**
- * Counting the pages now, offered when the host can and this author may:
- * the way out for a site whose background jobs no scheduler runs.
+ * Who counts the pages, under a note that some are still being checked. One
+ * of the site's background jobs counts them, which nothing runs on a site
+ * with no scheduler, so there the counts never finish; this says so, and
+ * links to how the jobs are run, rather than promising a wait.
  */
-export interface CountNow {
-  readonly busy: boolean;
-  /** What the last count found, when it found something to say. */
-  readonly said: string | undefined;
-  /** Whether a count left pages to count, so the next one goes on. */
-  readonly again: boolean;
-  /**
-   * Whether the last count said no further count can get anywhere: what is
-   * left cannot be counted, so none is offered until the counts are read
-   * again and say otherwise.
-   */
-  readonly final: boolean;
-  readonly run: () => void;
-}
-
-/** The count button's words: what it will do, or that it is doing it. */
-export function countNowWords(counter: CountNow): string {
-  if (counter.busy) return "Counting…";
-  return counter.again ? "Count again" : "Count now";
-}
-
-/** Where a count is offered nowhere: what counts the pages, and a link to how. */
 export function CountedByJobs(): React.JSX.Element {
   return (
     <p className="nx-vars__note">
@@ -122,7 +93,7 @@ export function CountedByJobs(): React.JSX.Element {
 }
 
 /** The link to how the site's background jobs are run. */
-export function BackgroundJobsLink(): React.JSX.Element {
+function BackgroundJobsLink(): React.JSX.Element {
   return (
     <a
       className="nx-vars__link"
@@ -133,111 +104,6 @@ export function BackgroundJobsLink(): React.JSX.Element {
       How background jobs run
     </a>
   );
-}
-
-/** What a count says when what is left cannot be counted at all. */
-const CANNOT_COUNT_MORE = "The pages left can't be counted.";
-
-/** What a count that failed with no words of its own says. */
-const COUNT_FAILED = "The pages could not be counted.";
-
-/** What a count leaves to say when the pages are not all counted yet. */
-const STILL_TO_COUNT = "Some pages are still to count.";
-
-/** What a count found to say, and whether no further count can help. */
-interface CountFound {
-  readonly said: string;
-  readonly again: boolean;
-  readonly final?: true;
-}
-
-/** What the row says after a count: nothing once every page is counted. */
-function countFound(answer: {
-  readonly whole: boolean;
-  readonly counting: boolean;
-}): CountFound | undefined {
-  if (answer.whole) return undefined;
-  return answer.counting
-    ? { said: STILL_TO_COUNT, again: true }
-    : { said: CANNOT_COUNT_MORE, again: false, final: true };
-}
-
-/**
- * The count, run once at a time: on an answer the rows on screen are read
- * again, so their counts and the notes follow; a refusal says why, and a
- * count that left pages says so and offers the next.
- */
-function useCountNow(
-  count: (() => Promise<SharedStylesCount>) | undefined,
-  mayCount: boolean,
-  recountNow: () => void,
-  /** The reads so far, and whether the latest say the site is counting. */
-  reads: {
-    readonly answered: number;
-    readonly counting: "yes" | "unknown" | "no";
-  }
-): CountNow | undefined {
-  const [busy, setBusy] = React.useState(false);
-  const [found, setFound] = React.useState<
-    | (CountFound & {
-        /** How many reads had answered when it was said. */
-        readonly at: number;
-      })
-    | undefined
-  >(undefined);
-  // A final word gives way to a later read that says the site is counting
-  // again: something new to count has turned up since the count.
-  const stale =
-    found?.final === true &&
-    reads.answered > found.at &&
-    reads.counting === "yes";
-  React.useEffect(() => {
-    if (stale) setFound(undefined);
-  }, [stale]);
-  const answeredNow = React.useRef(reads.answered);
-  answeredNow.current = reads.answered;
-  const run = React.useCallback(() => {
-    if (count === undefined || busy) return;
-    setBusy(true);
-    setFound(undefined);
-    count()
-      .then(answer => {
-        setBusy(false);
-        if (answer.kind === "refused") {
-          setFound({
-            said: answer.reason,
-            again: false,
-            at: answeredNow.current,
-          });
-          return;
-        }
-        recountNow();
-        // Another count is offered only when the answer says one would get
-        // further: pages left that cannot be counted are not "still to
-        // count", whatever the panel last read.
-        const said = countFound(answer);
-        // Stamped with the reads answered so far. The read the count sets
-        // off is not counted as answered, since it can tell this answer
-        // nothing newer than itself, so the first other read moves past it.
-        setFound(
-          said === undefined ? undefined : { ...said, at: answeredNow.current }
-        );
-      })
-      // A host that throws rather than answering a refusal: said all the
-      // same, so the button is not left saying it is counting.
-      .catch(() => {
-        setBusy(false);
-        setFound({ said: COUNT_FAILED, again: false, at: answeredNow.current });
-      });
-  }, [count, busy, recountNow]);
-  if (count === undefined || !mayCount) return undefined;
-  return {
-    busy,
-    said: found?.said,
-    again: found?.again === true,
-    final: found?.final === true,
-    run,
-  };
 }
 
 /** The health an id's usage was read under: its read's `whole` and `counting`. */
@@ -303,10 +169,7 @@ interface KeptReads<R, Read> {
   readonly readings: ReadonlyMap<string, Reading>;
   /** The latest read that answered, for what a tab reads beside the counts. */
   readonly latest: Read | undefined;
-  readonly mayCount: boolean;
   readonly failed: boolean;
-  /** How many reads have answered, so a later one can be told from an earlier. */
-  readonly answered: number;
 }
 
 /**
@@ -347,8 +210,7 @@ async function readUsage<R, Read extends UsageRead<R>>(
 /** One read's answer folded into what the reads kept. */
 function mergedReads<R, Read extends UsageRead<R>>(
   current: KeptReads<R, Read>,
-  read: Read,
-  ownCount = false
+  read: Read
 ): KeptReads<R, Read> {
   return {
     values: new Map([...current.values, ...read.values]),
@@ -359,13 +221,7 @@ function mergedReads<R, Read extends UsageRead<R>>(
       ),
     ]),
     latest: read,
-    // Absent from a host written before it existed: no.
-    mayCount: read.mayCount === true,
     failed: false,
-    // Not a later word for a count when it is the count's own read: a final
-    // word is stamped with the reads answered before it, and only another
-    // read may move past it, whether or not the count's own ever answers.
-    answered: ownCount ? current.answered : current.answered + 1,
   };
 }
 
@@ -376,13 +232,11 @@ function mergedReads<R, Read extends UsageRead<R>>(
 function readInto<R, Read extends UsageRead<R>>(
   source: UsageSource<R, Read>,
   ids: readonly string[],
-  setState: React.Dispatch<React.SetStateAction<KeptReads<R, Read>>>,
-  /** The read a count sets off, which tells the count nothing newer. */
-  ownCount = false
+  setState: React.Dispatch<React.SetStateAction<KeptReads<R, Read>>>
 ): () => void {
   const controller = new AbortController();
   readUsage(source, ids, controller.signal, read =>
-    setState(current => mergedReads(current, read, ownCount))
+    setState(current => mergedReads(current, read))
   ).catch(() => {
     if (!controller.signal.aborted) {
       setState(current => ({ ...current, failed: true }));
@@ -404,8 +258,6 @@ export interface UsageReads<R, Read> {
   readonly counting: "yes" | "unknown" | "no";
   /** The latest read that answered, for what a tab reads beside the counts. */
   readonly latest: Read | undefined;
-  /** Whether this author may ask for the pages to be counted now. */
-  readonly mayCount: boolean;
   readonly failed: boolean;
   /** Ask about these ids again, as after a write the server refused. */
   readonly reread: (ids: readonly string[]) => void;
@@ -415,18 +267,12 @@ export interface UsageReads<R, Read> {
    * earlier. Rejects when a read fails, the counts kept as they were.
    */
   readonly readAgain: (ids: readonly string[]) => Promise<void>;
-  /**
-   * Counting the pages now, when this author may and the host can; its
-   * answer reads the rows on screen again.
-   */
-  readonly counter: CountNow | undefined;
 }
 
 /**
  * The recount timer: while the counts of `ids` are floors and the site may
  * still be counting, a recount each {@link USAGE_RECOUNT_MS}, its budget
- * renewed whenever the counts move. Answers the recount number and a
- * recount now, with the recount a count set off.
+ * renewed whenever the counts move. Answers the recount number.
  */
 function useRecounts<R, Read>(
   readable: boolean,
@@ -436,14 +282,10 @@ function useRecounts<R, Read>(
   counting: "yes" | "unknown" | "no"
 ): {
   recount: number;
-  recountNow: () => void;
   /** Where the budget runs from, renewed when ids not read before are read. */
   budgetFrom: React.RefObject<number>;
-  /** The recount a count set off, so its read is told from every other. */
-  countRead: React.RefObject<number | undefined>;
 } {
   const [recount, setRecount] = React.useState(0);
-  const countRead = React.useRef<number | undefined>(undefined);
   // The recount the budget runs from: renewed whenever ids not read before
   // are read, so an id made after the budget was spent is still asked about
   // again, not only once, and whenever the counts change, so a site still
@@ -475,17 +317,7 @@ function useRecounts<R, Read>(
     );
     return () => clearTimeout(timer);
   }, [readable, whole, counting, state, recount]);
-  // A recount now, its budget renewed: the author just asked for the pages
-  // to be counted, so what follows is worth following again.
-  const latest = React.useRef(recount);
-  latest.current = recount;
-  const recountNow = React.useCallback(() => {
-    const next = latest.current + 1;
-    countRead.current = next;
-    budgetFrom.current = next;
-    setRecount(next);
-  }, []);
-  return { recount, recountNow, budgetFrom, countRead };
+  return { recount, budgetFrom };
 }
 
 /**
@@ -506,16 +338,14 @@ export function useUsageReads<R, Read extends UsageRead<R>>(
     values: new Map(),
     readings: new Map(),
     latest: undefined,
-    mayCount: false,
     failed: false,
-    answered: 0,
   });
   const known = React.useRef(state.values);
   known.current = state.values;
   const key = idsKey(ids);
   const whole = wholeOf(state.readings, ids);
   const counting = countingOf(state.readings, ids);
-  const { recount, recountNow, budgetFrom, countRead } = useRecounts(
+  const { recount, budgetFrom } = useRecounts(
     source !== undefined,
     state,
     ids,
@@ -535,13 +365,8 @@ export function useUsageReads<R, Read extends UsageRead<R>>(
     );
     if (unread.length === 0) return;
     if (!again) budgetFrom.current = recount;
-    return readInto(
-      source,
-      unread,
-      setState,
-      again && recount === countRead.current
-    );
-  }, [source, key, recount, budgetFrom, countRead]);
+    return readInto(source, unread, setState);
+  }, [source, key, recount, budgetFrom]);
   // Ids asked about again on their own, after a write the server refused.
   const [asked, reread] = React.useState<readonly string[]>([]);
   React.useEffect(() => {
@@ -558,19 +383,13 @@ export function useUsageReads<R, Read extends UsageRead<R>>(
     },
     [source]
   );
-  const counter = useCountNow(source?.count, state.mayCount, recountNow, {
-    answered: state.answered,
-    counting,
-  });
   return {
     values: state.values,
     whole,
     counting,
     latest: state.latest,
-    mayCount: state.mayCount,
     failed: state.failed,
     reread,
     readAgain,
-    counter,
   };
 }

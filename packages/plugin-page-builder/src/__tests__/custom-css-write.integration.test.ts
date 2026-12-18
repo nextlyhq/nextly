@@ -23,6 +23,8 @@ import { pageBuilder } from "../plugin";
 import { customCssPolicy } from "../site-code/css-check";
 import { DOCUMENT_CSS_SAVED_AUDIT } from "../site-code/page-code-audit";
 
+import { PAGE_EDITOR_PERMISSIONS } from "./page-editor-permissions";
+
 const SITE_CSS = ".site-mark { color: olive; }";
 const PAGE_CSS = "h1 { color: rebeccapurple; }";
 const BLOCK_CSS = "selector { border: 4px solid blue; }";
@@ -59,6 +61,7 @@ const EDIT_PAGES = [
   "create-pages",
   "read-pages",
   "update-pages",
+  ...PAGE_EDITOR_PERMISSIONS,
   "publish-pages",
 ];
 

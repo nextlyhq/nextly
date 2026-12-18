@@ -3,7 +3,8 @@
  * dashboard card's row. A collection opens its entries where it says
  * (`admin.opensIn`); else in a view asking to open first for its field type,
  * on the one such field it has or the one it names (`admin.mainField`),
- * wherever that field sits; else in the form. A reader who may not update the entry gets the form; an
+ * wherever that field sits; else in the form. A reader who may not update the entry gets the form,
+ * unless that view draws a document read-only for them (`opensForReaders`); an
  * entry asked for in a language other than the default gets its translation
  * page, or the form where it keeps no text per language that is known.
  */
@@ -321,6 +322,78 @@ describe("the two ways back to the form", () => {
     expect(
       open({ fields: [title, excerpt] }, { canUpdate: true, locale: "fr" })
     ).toBe("/admin/collections/pages/42?locale=fr");
+  });
+});
+
+describe("a reader who may not update the document", () => {
+  // In no language: the document is read-only for them wherever it opens.
+  const reader = { canUpdate: false, readsOnly: true, defaultLocale: "en" };
+  const page = { fields: [title, blocks("content")] };
+  // The same view, drawing a document read-only for readers.
+  const READ_BUILDER: RegisteredDocumentView = {
+    ...BUILDER,
+    opensForReaders: true,
+  };
+
+  it("opens the view the rule names where it draws a document read-only for them", () => {
+    views = [READ_BUILDER, REVIEW];
+    expect(open(page, reader)).toBe(
+      "/admin/collections/pages/42/builder?field=content"
+    );
+  });
+
+  it("opens a Single there too", () => {
+    views = [READ_BUILDER, REVIEW];
+    expect(
+      documentAddress({ kind: "single", slug: "homepage" }, page, reader, views)
+    ).toBe("/admin/singles/homepage/builder?field=content");
+  });
+
+  it("still opens the form for a collection without such a field", () => {
+    views = [READ_BUILDER, REVIEW];
+    expect(open({ fields: [title, excerpt] }, reader)).toBe(
+      "/admin/collections/pages/42"
+    );
+  });
+
+  it("opens the form where the view does not say it opens for readers", () => {
+    // The rule names the builder, which edits only: the form, as before.
+    expect(open(page, reader)).toBe("/admin/collections/pages/42");
+  });
+
+  it("opens the form where the collection says so, whatever the view says", () => {
+    views = [READ_BUILDER, REVIEW];
+    expect(open({ ...page, admin: { opensIn: "form" } }, reader)).toBe(
+      "/admin/collections/pages/42"
+    );
+  });
+
+  it("is judged on the view the rule names, not on another that opens for readers", () => {
+    // The collection opens in its review view, which edits; the builder
+    // opening for readers does not make the rule pick it instead.
+    views = [READ_BUILDER, REVIEW];
+    expect(
+      open({ ...page, admin: { opensIn: "review" } }, reader, "posts")
+    ).toBe("/admin/collections/posts/42");
+  });
+
+  it("keeps the form for someone who may update only other languages", () => {
+    // Not a reader: the view would open editable for them, and edit the
+    // default language they may not change.
+    views = [READ_BUILDER, REVIEW];
+    expect(open(page, { canUpdate: false, defaultLocale: "en" })).toBe(
+      "/admin/collections/pages/42"
+    );
+    expect(
+      open(page, { canUpdate: false, readsOnly: false, defaultLocale: "en" })
+    ).toBe("/admin/collections/pages/42");
+  });
+
+  it("still opens the translation page in a language other than the default", () => {
+    views = [READ_BUILDER, REVIEW];
+    expect(
+      open({ ...page, localized: true }, { ...reader, locale: "ar" })
+    ).toBe("/admin/translations/collections/pages/42?locale=ar");
   });
 });
 

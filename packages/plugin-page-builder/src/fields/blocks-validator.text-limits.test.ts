@@ -286,6 +286,8 @@ function update(stored: BlockDocument): PluginFieldWrite {
     slug: "pages",
     id: "p1",
     inTransaction: false,
+    // Trusted code, so the role's Page Builder switches are not what is judged here.
+    caller: { kind: "system", can: () => Promise.resolve(true) },
     readStored: async () => ({ kind: "value", value: stored }),
   };
 }
@@ -296,7 +298,7 @@ async function save(value: unknown, write?: PluginFieldWrite) {
   const verdict = await field.validate?.(value, {
     path: "content",
     field: { name: "content", type: "blocks", label: "Content" },
-    ...(write === undefined ? {} : { write }),
+    ...(write === undefined ? { notAnEntryWrite: true } : { write }),
     data: {},
   } as never);
   return Array.isArray(verdict)

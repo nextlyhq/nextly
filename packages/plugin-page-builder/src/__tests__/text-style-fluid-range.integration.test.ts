@@ -51,10 +51,16 @@ import { SITE_STYLE_SLUG } from "../site-style-storage";
 
 import { post } from "./transfer-harness";
 
+import { PAGE_EDITOR_PERMISSIONS } from "./page-editor-permissions";
+
 const ORIGIN = "http://localhost";
 const CSRF = "c".repeat(64);
 const SINGLE = `singles/${SITE_STYLE_SLUG}`;
-const DESIGN = ["read-site-style", "update-site-style"];
+const DESIGN = [
+  "read-site-style",
+  "update-site-style",
+  ...PAGE_EDITOR_PERMISSIONS,
+];
 
 const OLD = { min: 360, max: 1280 };
 const NEW = { min: 400, max: 800 };

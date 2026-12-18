@@ -4,12 +4,14 @@
  * One row of Padding or Margin: its name, a picker showing what the row's
  * sides hold, and Reset beside it while they hold a value of their own.
  *
- * The picker lists the site's named spacing steps, smallest first, each with
- * its size, then "Custom…", kept in view at the list's foot, which turns the
- * picker into a number with its unit. Shown in it: the step's name and a dot for a value set here
- * ("Roomy"), "Custom · 24 px" for a number set here, and, greyed, the value
- * in force with where it comes from ("Normal · site default"). Units show
- * only for a custom value; the CSS names only while "Show CSS names" is on.
+ * The picker lists the site's named spacing steps, each with its size, then
+ * "Show all spacing values…" where some are for another kind of spacing,
+ * which adds them to the open list, then "Custom…", kept in view at the
+ * list's foot, which turns the picker into a number with its unit. Shown in
+ * it: the step's name and a dot for a value set here ("Roomy"), "Custom ·
+ * 24 px" for a number set here, and, greyed, the value in force with where it
+ * comes from ("Normal · site default"). Units show only for a custom value;
+ * the CSS names only while "Show CSS names" is on.
  *
  * @module spacing-side
  */
@@ -26,7 +28,7 @@ import { RotateCcw } from "lucide-react";
 import * as React from "react";
 
 import { isElement, isInput } from "../../canvas/dom-kind";
-import { SPACING_ROW_WORDS } from "../../glossary/editor-words";
+import { PURPOSE_WORDS, SPACING_ROW_WORDS } from "../../glossary/editor-words";
 import { ChromeTooltip } from "../../shared/chrome-tooltip";
 import { escapeFieldEdit } from "../../store/field-edit";
 import type { StyleControl } from "../../styles/style-controls";
@@ -51,11 +53,17 @@ export interface SpacingStep {
 /** A row's list: the steps first, then the site's other values after a line. */
 export interface SpacingSteps {
   readonly lead: readonly SpacingStep[];
-  readonly rest: readonly SpacingStep[];
+  /** None where the site's values are the steps themselves, with no line. */
+  readonly rest: readonly SpacingStep[] | undefined;
+  /** Those for another kind of spacing, added by "Show all spacing values…". */
+  readonly more: readonly SpacingStep[];
 }
 
 /** The list item that turns the picker into a number, and a row holding one. */
 export const CUSTOM = "custom";
+
+/** The list item that adds the values left out to the open list. */
+const SHOW_ALL = "show-all";
 
 /** What a row is given. */
 export interface SpacingRowProps {
@@ -168,7 +176,9 @@ export function SpacingRow(props: SpacingRowProps): React.JSX.Element {
 
 /**
  * The row's picker: what the row shows, with the dot for a value set here,
- * opening the list of steps and "Custom…".
+ * opening the list of steps and "Custom…". The list opens short each time;
+ * "Show all spacing values…" is an item of it, so the arrow keys reach it as
+ * they do "Custom…", and choosing it lengthens the list rather than closing it.
  */
 function StepPicker(
   props: SpacingRowProps & { labelId: string; onCustom: () => void }
@@ -176,12 +186,31 @@ function StepPicker(
   const { id, own, steps } = props;
   // Described by the CSS names only while they are shown under the row.
   const { shown: cssShown } = useCssNames();
+  const [open, setOpen] = React.useState(false);
+  const [all, setAll] = React.useState(false);
+  // Set by the choice that must not close the list, for the close that the
+  // select asks for straight after any choice.
+  const staysOpen = React.useRef(false);
+  const onOpenChange = (next: boolean) => {
+    const kept = staysOpen.current;
+    staysOpen.current = false;
+    if (kept) return;
+    setOpen(next);
+    setAll(false);
+  };
   const pick = (key: string) => {
+    if (key === SHOW_ALL) {
+      staysOpen.current = true;
+      setAll(true);
+      return;
+    }
     if (key === CUSTOM) {
       props.onCustom();
       return;
     }
-    const step = [...steps.lead, ...steps.rest].find(each => each.key === key);
+    const step = [...steps.lead, ...(steps.rest ?? []), ...steps.more].find(
+      each => each.key === key
+    );
     if (step !== undefined) props.onPick(step.value);
   };
   return (
@@ -191,6 +220,8 @@ function StepPicker(
       // whose sides differ holds no step.
       value={props.chosen === CUSTOM ? "" : (props.chosen ?? "")}
       onValueChange={pick}
+      open={open}
+      onOpenChange={onOpenChange}
       disabled={props.readOnly}
     >
       <SelectTrigger
@@ -233,23 +264,47 @@ function StepPicker(
         }
       >
         <StepItems steps={steps.lead} />
-        {steps.rest.length === 0 ? null : <SelectSeparator />}
-        <StepItems steps={steps.rest} />
+        {steps.rest === undefined ||
+        steps.rest.length + steps.more.length === 0 ? null : (
+          <SelectSeparator />
+        )}
+        <StepItems steps={steps.rest ?? []} />
+        {all ? <StepItems steps={steps.more} takesFocus /> : null}
+        {/* Only in an open list: a closed picker takes a typed letter as the
+            item it starts, and this one is no value to take. */}
+        {open && !all && steps.more.length > 0 ? (
+          <SelectItem value={SHOW_ALL}>{PURPOSE_WORDS.showAll}</SelectItem>
+        ) : null}
       </SelectContent>
     </Select>
   );
 }
 
+/** Focus an item as it is drawn. One function, so a redraw is not a new one. */
+function focusDrawn(item: HTMLElement | null): void {
+  item?.focus();
+}
+
 /** A part of the row's list: each step's name, then its size, quieter. */
 function StepItems({
   steps,
+  takesFocus = false,
 }: {
   steps: readonly SpacingStep[];
+  /**
+   * Whether the first takes the focus as it is drawn: added in place of the
+   * item that was focused, so the keyboard goes on from there.
+   */
+  takesFocus?: boolean;
 }): React.JSX.Element {
   return (
     <>
-      {steps.map(step => (
-        <SelectItem key={step.key} value={step.key}>
+      {steps.map((step, index) => (
+        <SelectItem
+          key={step.key}
+          value={step.key}
+          ref={takesFocus && index === 0 ? focusDrawn : undefined}
+        >
           {step.label}
           {step.size === undefined ? null : (
             <span className="nx-spacing-row__size">{step.size}</span>

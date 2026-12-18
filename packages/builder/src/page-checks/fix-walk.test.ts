@@ -16,6 +16,7 @@ function finding(key: string): PageFinding {
     what: "Wrong",
     why: "It matters.",
     todo: "Fix it.",
+    holds: false,
   };
 }
 

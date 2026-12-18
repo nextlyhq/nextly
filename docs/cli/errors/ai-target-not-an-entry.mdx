@@ -1,0 +1,23 @@
+---
+title: AI_TARGET_NOT_AN_ENTRY
+description: "An AI task that reads the fields of one entry was run on a whole collection, or with no target at all, naming no entry or Single, so there was nothing to read and nothing was sent to a model."
+---
+
+## Cause
+
+An AI task that reads the fields of one entry was run on a whole collection, or with no target at all, naming no entry or Single, so there was nothing to read and nothing was sent to a model.
+
+An AI task declares the fields it reads, and `@nextlyhq/plugin-ai` reads them from the one entry, or the Single, a run names, as the run's caller. A run on a collection with no entry named, or with no target at all, gives it none to read, so the run is refused before anything is read or sent, rather than sending the task's input alone.
+
+## Fix
+
+- Run the task on one entry: give the entry's `id` with its `collection` as the run's target, or name a Single.
+
+## Example
+
+```text
+✗ The AI task "@acme/seo/meta-description" reads the fields of one entry, and this run names "pages" without one, so there was nothing to read. Run it on one entry, or on a Single. Nothing was sent to a model.
+  Why:  The task declares the fields it reads, and the AI package reads them from the one entry, or the Single, a run names. A run that names a collection without an entry, or names nothing, gives it none to read.
+  Next: Run the task on one entry: name the entry's id with its collection, or name a Single.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-target-not-an-entry  (AI_TARGET_NOT_AN_ENTRY)
+```

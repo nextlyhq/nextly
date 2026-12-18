@@ -172,11 +172,12 @@ export function pendingChangesRoundTrip(loaded: Loaded, layout: string) {
         // description.
         const checked = await check(after);
         const refused = await migrate(after);
-        for (const [surface, ran] of [
-          ["migrate:check", checked],
-          ["nextly migrate", refused],
+        // A finding of the check (exit 2); a refusal of the command that applies (exit 1).
+        for (const [surface, ran, code] of [
+          ["migrate:check", checked, 2],
+          ["nextly migrate", refused, 1],
         ] as const) {
-          expect(ran.code, `${surface}: ${ran.said}`).toBe(1);
+          expect(ran.code, `${surface}: ${ran.said}`).toBe(code);
           expect(ran.said, surface).toContain(`add_column dc_${SLUG}.views`);
           expect(ran.said, surface).toMatch(
             new RegExp(

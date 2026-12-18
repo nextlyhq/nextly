@@ -21,17 +21,16 @@ The admin uses a dual-sidebar layout on desktop. A narrow icon strip on the far 
 
 The top-level sections (in order) are:
 
-| Section       | Route                        | What it contains                                                                                                                                      |
-| ------------- | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Dashboard     | `/admin`                     | Landing page after login                                                                                                                              |
-| Builder       | `/admin/builder/collections` | Schema management for Collections / Singles / Components — the [Visual Schema Builder](/docs/schema-builder)                                          |
-| Collections   | `/admin/collections/[slug]`  | Per-collection content surface; the icon appears in the sidebar once at least one collection exists and lands on the most-recently-created collection |
-| Singles       | `/admin/singles/[slug]`      | Per-single content surface; same dynamic visibility rule as Collections                                                                               |
-| Media Library | `/admin/media`               | Upload, browse, and edit files referenced by `upload` fields                                                                                          |
-| Plugins       | `/admin/plugins`             | Only visible when at least one plugin is installed and registers admin pages                                                                          |
-| Settings      | `/admin/settings`            | Site (General, Email), People (Users, Roles), Developers (API keys, Webhooks, Background jobs), then any plugin's settings                            |
+| Section       | Route                        | What it contains                                                                                                                                                                                                         |
+| ------------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Dashboard     | `/admin`                     | Landing page after login                                                                                                                                                                                                 |
+| Builder       | `/admin/builder/collections` | Schema management for Collections / Singles / Components — the [Schema Builder](/docs/schema-builder)                                                                                                                    |
+| Content       | `/admin/content`             | The Content panel: every collection and Single you may read, under the site's groups, and one box that opens the command palette (⌘K). Opens the list or Single you last opened from the panel, or the panel's first one |
+| Media Library | `/admin/media`               | Upload, browse, and edit files referenced by `upload` fields                                                                                                                                                             |
+| Plugins       | `/admin/plugins`             | Only visible when at least one plugin is installed and registers admin pages                                                                                                                                             |
+| Settings      | `/admin/settings`            | Site (General, Email), People (Users, Roles), Developers (API keys, Webhooks, Background jobs), then any plugin's settings                                                                                               |
 
-Collection and Single icons are added to the primary sidebar dynamically as you register collections / singles in `nextly.config.ts` (or create them via the Visual Schema Builder). The Builder icon is present outside production unless `admin.branding.showBuilder` is `false`, and never in production, where schema arrives through migrations; see [Schema Builder visibility](/docs/admin/branding#schema-builder-visibility).
+The Content icon appears once you may read at least one collection or Single, registered in `nextly.config.ts` or created in the Schema Builder. A click on it opens the list or Single you last opened from the Content panel, kept for you on the server so another device opens the same one, or the panel's first collection or Single when there is none or you may no longer read it. `/admin/content`, `/admin/collections` and `/admin/singles` lead to the same place; with no collection or Single you may open, they say so. The Builder icon is present outside production unless `admin.branding.showBuilder` is `false`, and never in production, where schema arrives through migrations; see [Schema Builder visibility](/docs/admin/branding#schema-builder-visibility).
 
 ## What you can do in each section
 
@@ -45,9 +44,9 @@ Singles render a single editing form at `/admin/singles/[slug]` instead of a lis
 
 A central media library at `/admin/media` supports drag-and-drop uploads, thumbnails, and file metadata editing. `upload` fields across all collections reference this library; uploading from inside an `upload` field writes to the same store. The default backend writes to `./.nextly/uploads/` on local disk; configure a different storage adapter in `nextly.config.ts` to use S3 or Vercel Blob.
 
-### Visual Schema Builder
+### Schema Builder
 
-The Visual Schema Builder lets you create and edit Collections, Singles, and Field Groups without writing TypeScript. It generates the same artifacts the code-first approach produces. See [Visual Schema Builder](/docs/schema-builder) for the full reference.
+The Schema Builder lets you create and edit Collections, Singles, and Field Groups without writing TypeScript. It generates the same artifacts the code-first approach produces. See [Schema Builder](/docs/schema-builder) for the full reference.
 
 ### Settings
 
@@ -67,6 +66,7 @@ Some of how you leave the admin is kept for you on the server, so it is the same
 
 - **Folds in the Content panel.** Folding or opening a group or a heading is kept for you, and the panel is drawn that way from the first paint on any device.
 - **The panel on editors.** On an entry or Single editor, the panel toggle at the left of the top bar folds the Content panel away so the fields get its width. Your choice is kept for every editor. A collection whose plugin starts its document screens with the panel folded keeps doing so.
+- **Media's grid or list.** Switching Media between its grid and its list is kept for you, and Media opens in that view on any device, never drawing the other one first. If you never chose, it opens in the grid.
 
 These are yours alone: nobody else can read or change them, and an API key has none. Other interface choices, such as a plugin page's folded panel, are still kept on the device.
 
@@ -74,6 +74,8 @@ These are yours alone: nobody else can read or change them, and an API key has n
 
 - About 12 to 15 folds that differ from their default are kept. Folding past that lets go of the oldest: its heading returns to how it starts, open for most headings and folded for those that start folded, such as a plugin's group.
 - Folds made before the server kept them, which the admin kept on each device, are not carried over: fold a group again once and it is kept.
+- Media's view made before the server kept it, which the admin kept on each device, is not carried over: choose it once more and it is kept.
+- A choice made on another device shows the next time the admin loads (a reload or the next sign-in), not in a tab that is already open.
 
 ## Permissions
 
@@ -110,7 +112,7 @@ A plugin can register sidebar entries via its `admin.placement` setting. Until a
 
 ## Next steps
 
-- [Visual Schema Builder](/docs/schema-builder) — design content types without writing code
+- [Schema Builder](/docs/schema-builder) — design content types without writing code
 - [Customization](/docs/admin/customization) — sidebar config, navigation permissions, plugin overrides
 - [Branding](/docs/admin/branding) — logo, favicon, color scheme, Builder visibility
 - [Collections](/docs/configuration/collections) — code-first collection definitions

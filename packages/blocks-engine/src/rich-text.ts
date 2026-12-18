@@ -51,6 +51,7 @@
  */
 import { authoredText } from "./authored-text";
 import { isFollowedLink } from "./rich-text-link";
+import { wordColoursOnly } from "./style/site-colour";
 import { isLinkableUrl } from "./url-policy";
 
 export const RICH_TEXT_PROP_TYPE = "richText";
@@ -500,7 +501,13 @@ const MAX_ONE_PARAGRAPH_VISITS = 50_000;
 
 /** One piece of a restricted paragraph, before adjacent runs are joined. */
 type ParagraphPiece =
-  | { readonly kind: "text"; readonly text: string; readonly format: number }
+  | {
+      readonly kind: "text";
+      readonly text: string;
+      readonly format: number;
+      /** The colours the words keep, as a style; `""` for none. */
+      readonly style: string;
+    }
   | { readonly kind: "break" }
   | {
       readonly kind: "link";
@@ -517,11 +524,12 @@ export interface OneParagraph {
   /**
    * Whether anything beyond the words was left out: a second paragraph, a
    * heading, a list, a quote, a mark other than bold or italic, an inline
-   * style, a link this format cannot hold, or anything else.
+   * style other than a colour or a highlight on the words, a link this format
+   * cannot hold, or anything else.
    *
    * False for words alone, a string with line breaks, and a value that was
-   * already one paragraph of the three marks. An editor reads it to tell the
-   * author that a paste lost its formatting.
+   * already one paragraph of the three marks and its words' colours. An editor
+   * reads it to tell the author that a paste lost its formatting.
    */
   readonly dropped: boolean;
 }
@@ -552,12 +560,16 @@ export function textLines(text: string): string[] {
 }
 
 /** A text leaf's words as pieces: its runs, with `\n` read as line breaks. */
-function textPieces(text: string, format: number): ParagraphPiece[] {
+function textPieces(
+  text: string,
+  format: number,
+  style = ""
+): ParagraphPiece[] {
   const pieces: ParagraphPiece[] = [];
   const lines = textLines(text);
   lines.forEach((line, index) => {
     if (index > 0) pieces.push({ kind: "break" });
-    if (line !== "") pieces.push({ kind: "text", text: line, format });
+    if (line !== "") pieces.push({ kind: "text", text: line, format, style });
   });
   return pieces;
 }
@@ -586,16 +598,19 @@ function spent(walk: RestrictWalk): boolean {
   return true;
 }
 
-/** A text leaf's pieces: its words, with only bold and italic kept. */
+/**
+ * A text leaf's pieces: its words, with only bold, italic and the colours they
+ * take kept. A font or a size is left out, and said so.
+ */
 function textLeafPieces(
   node: RichTextNode,
   walk: RestrictWalk
 ): ParagraphPiece[] {
   const format = typeof node.format === "number" ? node.format : 0;
   const kept = format & ONE_PARAGRAPH_FORMATS;
-  const styled = typeof node.style === "string" && node.style.trim() !== "";
-  if (kept !== format || styled) walk.dropped = true;
-  return textPieces(node.text as string, kept);
+  const colours = wordColoursOnly(node.style);
+  if (kept !== format || !colours.whole) walk.dropped = true;
+  return textPieces(node.text as string, kept, colours.style);
 }
 
 /**
@@ -800,22 +815,36 @@ function linkNode(
   };
 }
 
-/** Adds words to a run of nodes, joined to the last when it has their format. */
+/**
+ * Adds words to a run of nodes, joined to the last when it has their format and
+ * their colours. Words in no colour carry no `style` at all, so a value
+ * stored before words could take one keeps its stored form.
+ */
 function appendWords(
   nodes: RichTextNode[],
   piece: Extract<ParagraphPiece, { kind: "text" }>
 ): void {
   const last = nodes.at(-1);
-  if (last?.type === "text" && last.format === piece.format) {
+  if (
+    last?.type === "text" &&
+    last.format === piece.format &&
+    (last.style ?? "") === piece.style
+  ) {
     last.text = `${String(last.text)}${piece.text}`;
     return;
   }
-  nodes.push({ type: "text", text: piece.text, format: piece.format });
+  nodes.push({
+    type: "text",
+    text: piece.text,
+    format: piece.format,
+    ...(piece.style === "" ? {} : { style: piece.style }),
+  });
 }
 
 /**
- * The stored nodes for a run of pieces, with adjacent words of one format
- * joined, so one value has one stored form whichever editor produced it.
+ * The stored nodes for a run of pieces, with adjacent words of one format and
+ * one set of colours joined, so one value has one stored form whichever editor
+ * produced it.
  */
 function paragraphNodes(pieces: readonly ParagraphPiece[]): RichTextNode[] {
   const nodes: RichTextNode[] = [];
@@ -839,8 +868,12 @@ function paragraphValue(children: RichTextNode[]): RichTextValue {
 }
 
 /**
- * A stored value as ONE paragraph of words with bold, italic, links and line
- * breaks, and whether anything else was left out.
+ * A stored value as ONE paragraph of words with bold, italic, links, line
+ * breaks and its words' colours, and whether anything else was left out.
+ *
+ * A colour is kept as it is stored, the site's as a reference and any other as
+ * itself. Draw it through `readInlineStyle`, which turns the first into CSS
+ * and passes only a real colour of the second.
  *
  * The one restriction for every reader and writer of such a value: the editor
  * restricts what it writes, the renderer restricts what it draws, and the

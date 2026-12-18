@@ -53,7 +53,7 @@ export function translatedPendingCases(loaded: Loaded, dir: () => string) {
     const before = sqlFiles();
 
     const pending = await check(asNumber);
-    expect(pending.code).toBe(1);
+    expect(pending.code).toBe(2);
     expect(saidBy(pending)).toContain("translations column types dc_posts");
 
     // The column's values are converted, which `migrate:create` writes only with consent.

@@ -505,7 +505,10 @@ describe.each(getConfiguredTestDialects())(
       await boot(dialect);
       const created = await handler().createEntry(
         { collectionName: "cu_seo_only", overrideAccess: true, locale: "en" },
-        { seo: { metaTitle: "Meta" }, status: "published" }
+        // A title too: the collection declares none, so publishing is refused
+        // by the title's required rule since an untitled draft stays
+        // untitled (#6010).
+        { title: "A page", seo: { metaTitle: "Meta" }, status: "published" }
       );
       expect(created.success, JSON.stringify(created)).toBe(true);
       const document: TranslatedDocument = {
@@ -588,7 +591,12 @@ describe.each(getConfiguredTestDialects())(
           overrideAccess: true,
           locale: "en",
         },
-        { seo: { metaTitle: "Meta", locked: "kept" }, status: "published" }
+        // A title too, as above.
+        {
+          title: "A page",
+          seo: { metaTitle: "Meta", locked: "kept" },
+          status: "published",
+        }
       );
       expect(created.success, JSON.stringify(created)).toBe(true);
       const document: TranslatedDocument = {

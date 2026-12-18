@@ -51,6 +51,8 @@ import {
 } from "./site-database-harness";
 import { call, grant, person, sessionOf } from "./transfer-harness";
 
+import { PAGE_EDITOR_PERMISSIONS } from "./page-editor-permissions";
+
 /** Each stored claim and wait, with its row id: a rewrite changes the id. */
 async function storedClaims(t: TestNextly): Promise<string[]> {
   return (await claimRows(t))
@@ -134,7 +136,12 @@ describe.each(getConfiguredTestDialects())(
       // And reported, naming the page in its way.
       await person(t, "owner");
       const author = await person(t, "author");
-      await grant(t, author, ["read-pages", "update-pages", `read-${POSTS}`]);
+      await grant(t, author, [
+        "read-pages",
+        "update-pages",
+        `read-${POSTS}`,
+        ...PAGE_EDITOR_PERMISSIONS,
+      ]);
       const report = await call(
         "GET",
         await sessionOf(t, author),

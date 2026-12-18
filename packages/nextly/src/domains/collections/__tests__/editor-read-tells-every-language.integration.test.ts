@@ -87,7 +87,10 @@ describe.each(getConfiguredTestDialects())(
       });
       const created = await entries.createEntry(
         { collectionName: ARTICLES, overrideAccess: true, locale: "en" },
-        { headline: "Hello", status: "published" }
+        // A title too: the collection declares none, so publishing is refused
+        // by the title's required rule since an untitled draft stays
+        // untitled (#6010).
+        { title: "Hello", headline: "Hello", status: "published" }
       );
       const id = (created.data as { id: string }).id;
       const german = await entries.updateEntry(at(id, "de"), {

@@ -535,20 +535,36 @@ function SelectControl({
             const written = shownCode(prop.schema, option, labels[index]);
             return (
               <SelectItem key={option} value={option}>
-                {labels[index]}
-                {/* What the choice writes, muted, where the block says: an
-                    HTML tag reads as words, with the tag still there. The
-                    closed menu draws the chosen item's text, so it reads the
-                    same. */}
-                {written === undefined ? null : (
-                  <code className="nx-inspector__option-value">{written}</code>
-                )}
+                <OptionText words={labels[index]} written={written} />
               </SelectItem>
             );
           })}
         </SelectContent>
       </Select>
     </FieldRow>
+  );
+}
+
+/**
+ * An option's words in a select, and what the choice writes, muted, where the
+ * block says: an HTML tag reads as words, with the tag still there. The
+ * closed menu draws the chosen item's text, so it reads the same. The words
+ * and the tag are two boxes, so a narrow field cuts the words and keeps the
+ * tag inside it (`inspector-fields.css`).
+ */
+function OptionText({
+  words,
+  written,
+}: {
+  words: string | undefined;
+  written: string | undefined;
+}): React.ReactNode {
+  if (written === undefined) return words;
+  return (
+    <span className="nx-inspector__option">
+      <span className="nx-inspector__option-words">{words}</span>
+      <code className="nx-inspector__option-value">{written}</code>
+    </span>
   );
 }
 

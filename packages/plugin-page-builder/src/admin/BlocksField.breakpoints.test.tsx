@@ -272,6 +272,12 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async () => ({
   // No history offered here: the editor draws no History.
   useDocumentViewHistory: () => null,
   DocumentHistoryPanel: () => null,
+  // No share, no publish holds and no rows for the page's menu here: each
+  // has its own component's tests.
+  DocumentSharePreview: ({ children }: { children: unknown }) => children,
+  useCanSharePreview: () => false,
+  useDocumentPublishHolds: () => null,
+  useDocumentMenuActions: () => null,
   // The site's environment in the editor's bar: the admin's own, tested
   // beside it, and nothing here.
   EnvironmentBarMark: () => null,
@@ -586,10 +592,7 @@ describe("where the breakpoints are edited", () => {
     settingsOpenedBy = "rail";
     siteSettingsRead = {
       mayManageSite: true,
-      mayChooseDefaultLayout: false,
-      defaultLayout: null,
       breakpoints: null,
-      layouts: [],
     };
     openEditor();
 
@@ -610,10 +613,7 @@ describe("the doors into Settings", () => {
     settingsOpen = true;
     siteSettingsRead = {
       mayManageSite: true,
-      mayChooseDefaultLayout: false,
-      defaultLayout: null,
       breakpoints: null,
-      layouts: [],
     };
     settingsOpenedBy = "rail";
     openEditor();
@@ -996,10 +996,7 @@ describe("a block's own custom CSS", () => {
   /** The Site tab's read, answering for a person who may or may not manage. */
   const siteRead = (mayManageSite: boolean) => ({
     mayManageSite,
-    mayChooseDefaultLayout: false,
-    defaultLayout: null,
     breakpoints: null,
-    layouts: [],
   });
 
   it("reaches the inspector for a person who may change the site", () => {

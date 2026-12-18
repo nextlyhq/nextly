@@ -31,6 +31,7 @@ import type { BusyTableStop, HolderReport } from "../busy-table/types";
 import { watchTry } from "../busy-table/watched-try";
 import { executeTransaction } from "../migrate/migration-transaction";
 import { querySqlRows } from "../pipeline/classifier/count-helpers";
+import { pgRelationOf } from "../pipeline/pg-visible-relation";
 import {
   assertSchemaLockHeld,
   schemaLockConfirmedUntil,
@@ -534,10 +535,11 @@ export class TableWaits {
             `SET LOCAL lock_timeout = '${String(Math.round(tryMs) + 500)}ms'`
           );
           // A table that does not exist has nothing to wait for, and LOCK TABLE would refuse it.
+          // Resolved by its stored name, quoted as the lock quotes it (`pgRelationOf`).
           const [found] = await querySqlRows<{ present: unknown }>(
             tx.db,
             dialect,
-            sql`SELECT to_regclass(${quoteIdent(table, dialect)}) IS NOT NULL AS ${sql.identifier("present")}`
+            sql`SELECT ${pgRelationOf(table)} IS NOT NULL AS ${sql.identifier("present")}`
           );
           if (found?.present === true) {
             await tx.execute(

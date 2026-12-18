@@ -5,8 +5,8 @@
  * names its own types and leaves the Page Builder's Pages out. So a Page has
  * no SEO tab in either place, and the right panel says SEO is turned off for
  * Pages. An SEO page, which the plugin edits and which the builder can open,
- * has the tab: what is typed in Details is the right panel's search result,
- * and one Save stores it.
+ * has the tab: the right panel says in one line what it has and opens it,
+ * and one Save stores what is typed there.
  *
  * @module tests/builder-seo-tab.spec
  */
@@ -87,16 +87,35 @@ test("where the SEO plugin edits the page's type, Details has one SEO tab, the e
   const details = await openDetails(page);
   // One SEO tab: the form's own, and not a second copy from the builder.
   await expect(seoTab(details)).toHaveCount(1);
+  // And the plugin's section in the form's side panel, once too.
+  await expect(
+    details
+      .getByRole("complementary", { name: "Document panel" })
+      .getByRole("region", { name: "Search", exact: true })
+  ).toHaveCount(1);
   await seoTab(details).click();
   await details.getByLabel("Title on Google").fill(typed);
   await expect(details.getByTestId("seo-search-title")).toHaveText(typed);
   await showPage(page);
 
-  // The right panel's search result is the tab's own answer.
+  // The right panel says in one line what the tab's own answer has, and
+  // names the page's fields that are in Details.
   await clearSelection(page);
-  await expect(pagePanel(page).getByTestId("seo-search-title")).toHaveText(
-    typed
+  const search = pagePanel(page).getByRole("region", {
+    name: "Search results",
+  });
+  await expect(search.getByTestId("seo-search-line")).toHaveText(
+    "Title and description set"
   );
+  await expect(pagePanel(page)).toContainText(
+    "Excerpt, Author, Published at and 1 more field are in Details."
+  );
+
+  // Open SEO goes back to Details, on the SEO tab.
+  await search.getByRole("button", { name: "Open SEO" }).click();
+  await expect(seoTab(details)).toHaveAttribute("aria-selected", "true");
+  await expect(details.getByLabel("Title on Google")).toHaveValue(typed);
+  await showPage(page);
 
   // One Save stores it.
   await pressSave(page);

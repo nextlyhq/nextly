@@ -28,11 +28,6 @@ export const BUILDER_FIELD_TYPES = describeFieldTypes<string>(
   )
 );
 
-/** Every built-in field type, whether the Builder offers it or not. */
-export const BUILT_IN_FIELD_TYPES: ReadonlySet<string> = new Set(
-  FIELD_TYPE_CATALOG.map(entry => entry.type)
-);
-
 /**
  * The types a kind's picker offers, by the picker's own rule
  * (`offeredFieldTypes`): the Builder's own and the installed plugins' entries

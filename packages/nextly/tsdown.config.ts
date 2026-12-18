@@ -76,6 +76,7 @@ const serverEntries = [
   "src/api/versions-diff.ts",
   "src/api/email-providers.ts",
   "src/api/email-provider-types.ts",
+  "src/api/email-provider-descriptor-types.ts",
   "src/api/email-template-preview-types.ts",
   "src/api/dashboard-summary-types.ts",
   "src/api/jobs-list-types.ts",

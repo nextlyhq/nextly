@@ -2,8 +2,12 @@
  * `nextly migrate:check`.
  *
  * CI-friendly integrity verification for migration files. Does NOT
- * connect to a database. Six checks run in order; first failure
- * exits non-zero with a specific error code:
+ * connect to a database, with one exception: on a history whose newest
+ * snapshot predates recording each entity's plugin, it asks the database
+ * `DATABASE_URL` reaches, read-only, which plugin a collection, Single or
+ * field group the configuration no longer declares belongs to, as
+ * `migrate:create` does. Every check runs, and every finding is reported
+ * with its own error code, so one CI run shows all that needs fixing:
  *
  *   1. CHECKSUM_MISMATCH  - A `.sql` file's content differs from the
  *      hash recorded in its paired `.snapshot.json` (someone edited
@@ -35,9 +39,12 @@
  * a file already applied is never run again, and failing CI over one would
  * leave the operator nothing to fix.
  *
- * Exit codes:
- *   0 - All checks passed.
- *   1 - Any check failed; see printed reason.
+ * Exit codes, which a CI job reads alone:
+ *   0 - Every check passed and nothing is pending.
+ *   1 - The check could not run: no configuration, an invalid one, or a
+ *       migrations folder it could not read.
+ *   2 - The project is out of step: changes not yet in a migration, or any
+ *       other check's finding.
  *
  * @module cli/commands/migrate-check
  * @since 1.0.0
@@ -64,6 +71,7 @@ import type { Command } from "commander";
 import { storageNamesFor } from "../../domains/field-groups/services/field-group-storage-names";
 import { LOCALIZATION_MIGRATION_MARKER } from "../../domains/i18n/migration/write-migration-file";
 import { refuseWhileSaveLeftPartWay } from "../../domains/schema/builder-save/save-in-progress";
+import { configuredPluginNames } from "../../domains/schema/extension/active-schema";
 import {
   describeDeletion,
   type Deletion,
@@ -99,6 +107,10 @@ import {
 } from "../../domains/schema/migrate/unwritten-changes";
 import { reportMigrationAddresses } from "../../domains/schema/migrate-create/addresses";
 import { withFieldGroupTables } from "../../domains/schema/migrate-create/app-migration-inputs";
+import {
+  departedPluginEntities,
+  type EntityProvenance,
+} from "../../domains/schema/migrate-create/departed-plugin-entities";
 import { describeSettingsChange } from "../../domains/schema/migrate-create/entity-settings";
 import type { MinimalConfigEntity } from "../../domains/schema/migrate-create/generate";
 import { reportMigrationSiblingFields } from "../../domains/schema/migrate-create/sibling-fields";
@@ -106,6 +118,7 @@ import {
   EMPTY_SNAPSHOT,
   isOlderFormatSnapshot,
   loadLatestSnapshot,
+  newestSnapshotName,
   parseSnapshotFile,
   SnapshotFileError,
   type TemplateStart,
@@ -123,16 +136,20 @@ import {
   judgeBuilderDefinitions,
   readBuilderDefinitions,
 } from "../../domains/schema/ui-schema/builder-definitions";
+import { describeError } from "../../errors/index";
 import { addressRefusalsError } from "../../shared/address-rule";
 import { createContext, type CommandContext } from "../context";
 import {
   type CliError,
   configDeclarationError,
   exitWithError,
+  printCliError,
+  toCliError,
 } from "../errors";
 import {
   builderDefinitionIgnored,
   migrationFileEdited,
+  migrationsFolderUnreadable,
   migrationSnapshotInvalid,
   migrationSnapshotMissing,
   permissionChangeWithoutMigration,
@@ -140,6 +157,7 @@ import {
   settingsChangeWithoutMigration,
   snapshotWithoutMigration,
 } from "../errors/areas/migrations";
+import type { CliErrorCode } from "../errors/registry";
 import type { SupportedDialect } from "../utils/adapter";
 import { loadDeclaredConfigOrExit } from "../utils/command-prerequisites";
 import type { LoadConfigResult } from "../utils/config-loader";
@@ -158,10 +176,8 @@ import { readWithoutDatabase } from "../utils/project-dialect";
 // Types
 // ============================================================================
 
-// F11 PR 4: no command-specific options today. Global options
-// (--config, --cwd, --verbose, --quiet) are inherited from the program.
-// `Record<string, never>` is the idiomatic "intentionally empty" shape;
-// avoids the `_placeholder?: never` workaround the first draft used.
+// The check's own options; the global ones (--config, --cwd, --verbose,
+// --quiet) are inherited from the program.
 export interface MigrateCheckCommandOptions {
   /** The dialect the migrations are for, where nothing else says (`projectDialect`). */
   dialect?: SupportedDialect;
@@ -173,6 +189,20 @@ interface ResolvedMigrateCheckOptions {
   verbose?: boolean;
   quiet?: boolean;
   cwd?: string;
+}
+
+/**
+ * One thing a check found out of step. Each is reported and the check goes on, so a run reports
+ * every finding, not only the first, and ends with exit 2 when there is any.
+ */
+interface CheckFinding {
+  error: unknown;
+  /**
+   * Set where the finding leaves the changes not yet in a migration unknowable: they are then not
+   * computed, and this line says why, rather than a list read from inputs the finding says cannot
+   * be trusted.
+   */
+  withholdsPending?: string;
 }
 
 // ============================================================================
@@ -222,6 +252,10 @@ export async function runMigrateCheck(
 
   const cwd = options.cwd ?? process.cwd();
   const migrationsDir = resolve(cwd, configResult.config.db.migrationsDir);
+  // A folder that cannot be read ends the check before anything reads it: could not run (exit 1),
+  // never an empty history whose every table would read as pending.
+  await folderEntries(migrationsDir, logger);
+  await folderEntries(resolve(migrationsDir, "meta"), logger);
 
   // The check reads no database: the dialect comes from `--dialect`, the migration history or the
   // environment, without connecting. The changes are computed from what the project commits, so a
@@ -235,14 +269,22 @@ export async function runMigrateCheck(
     definitionFile,
     logger,
   });
-  if (definitionIgnored) {
-    return exitWithError(logger, builderDefinitionIgnored(definitionFile));
-  }
+  // An ignored definition file is a finding; the checks of the files still run, and the changes
+  // not yet in a migration are withheld, since this checkout's file is not what the project commits.
+  const earlier: CheckFinding[] = definitionIgnored
+    ? [
+        {
+          error: builderDefinitionIgnored(definitionFile),
+          withholdsPending:
+            "The changes not yet in a migration are not listed: the Schema Builder's definition file is ignored by git, so what this checkout holds is not what the project commits.",
+        },
+      ]
+    : [];
 
   // A Builder save this machine left part-way against this database refuses the check: the
   // migrations it reads do not describe the database until the save is settled. Asked before the
-  // check reads anything, and again before it reports a pass, so a save that started while it read
-  // the folder refuses it too. Another machine's or another database's is named only.
+  // check reads anything, and again before it reports, so a save that started while it read the
+  // folder refuses it too. Another machine's or another database's is named only.
   const refuseLeftSave = async (notice: (line: string) => void) =>
     refuseWhileSaveLeftPartWay({
       projectRoot: cwd,
@@ -303,6 +345,10 @@ export async function runMigrateCheck(
     // The changes not yet in a migration, as `migrate:create` plans them from the inputs it reads:
     // the configuration, the plugins, the Builder's definitions and the app's extension tables.
     // This check reads no database, so settings an earlier snapshot never recorded are a notice.
+    // One exception: where the newest snapshot predates recording each entity's plugin, which
+    // plugin an entity belongs to is read from the database `DATABASE_URL` reaches, read-only, as
+    // `migrate:create` reads it (`databaseEntityProvenance`). Asked only then; with no database
+    // reachable, the history's own record is all the check has.
     unwritten: () =>
       unwrittenChangesOf({
         config: configResult.config,
@@ -313,6 +359,7 @@ export async function runMigrateCheck(
         migrationsDir,
         dialect,
         logger,
+        entityProvenance: () => checkEntityProvenance(dialect),
       }),
     dialect,
     declared,
@@ -328,25 +375,121 @@ export async function runMigrateCheck(
       dialect,
     }),
     definitions,
+    configuredPlugins: configuredPluginNames(configResult.config.plugins ?? []),
+    earlier,
     // Asked again, its notices already given once.
-    beforePass: () => refuseLeftSave(() => undefined),
+    beforeVerdict: () => refuseLeftSave(() => undefined),
     logger,
   });
 }
 
 /**
- * Ends the check, in the CLI's error shape, where the folder's history holds
- * migrations written without each other that no migration records together
- * (`history-line.ts`).
+ * The names in `folder`, or none where nothing is there yet: a project that has written no
+ * migration has no folder. Any other failure to list it (no permission to, a file where the folder
+ * should be) ends the check as could-not-run, exit 1.
  */
-async function failOnUnrecordedMerge(
+async function folderEntries(
+  folder: string,
+  logger: CommandContext["logger"]
+): Promise<string[]> {
+  try {
+    return await readdir(folder);
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+      return [];
+    }
+    return exitWithError(
+      logger,
+      migrationsFolderUnreadable(folder, describeError(error))
+    );
+  }
+}
+
+/**
+ * The codes of an error thrown while the check reads the project that are findings: each names a
+ * mistake in the configuration, the Builder's definitions or the migration history, which a change
+ * to the project's files puts right. A code not listed here ends the check as could-not-run, so an
+ * error of another kind, or a code added later, is never read as the project being out of step.
+ */
+const FINDING_CODES: ReadonlySet<CliErrorCode> = new Set<CliErrorCode>([
+  // The configuration and the plugins it names.
+  "CONFIG_INVALID",
+  "INPUT_REFUSED",
+  "WORKFLOW_CANNOT_ATTACH",
+  "PLUGIN_RESOLUTION_ERROR",
+  "NEXTLY_SCHEMA_SLUG_COLLISION",
+  "NEXTLY_SCHEMA_EXTEND_TARGET_UNKNOWN",
+  "NEXTLY_SCHEMA_EXTEND_FIELD_DUPLICATE",
+  "NEXTLY_SCHEMA_RELATION_TARGET_MISSING",
+  "NEXTLY_SCHEMA_RENAME_UNKNOWN_TARGET",
+  "NEXTLY_SCHEMA_CROSS_PLUGIN_RELATION",
+  // The Schema Builder's definitions.
+  "UI_SCHEMA_NOT_JSON",
+  "UI_SCHEMA_INVALID",
+  "BUILDER_SLUG_COLLISION",
+  "BUILDER_RELATION_TARGET_UNKNOWN",
+  "BUILDER_DEFINITION_MISSING",
+  // The migrations and their snapshots.
+  "INVALID_SNAPSHOT",
+  "MIGRATION_HISTORY_FORKED",
+  "MIGRATION_PLACE_STATED_TWICE",
+  "TRANSLATIONS_UNRECORDED",
+  "FIELD_GROUP_NAMES_DIFFER_FROM_HISTORY",
+  "FIELD_GROUP_HISTORY_NAMES_UNRECORDED",
+]);
+
+/**
+ * An error a check met, as a finding where its code is one (`FINDING_CODES`), or the check ended
+ * as could-not-run.
+ */
+function findingOrExit(
+  error: unknown,
+  logger: CommandContext["logger"]
+): CheckFinding {
+  if (!FINDING_CODES.has(toCliError(error).code)) {
+    return exitWithError(logger, error);
+  }
+  return { error };
+}
+
+/**
+ * Ends the check on its findings: each printed in the error shape, once, then exit 2. Two checks
+ * may meet the same broken file (a snapshot read for its hash and again as the newest), and it is
+ * named once.
+ */
+function endWithFindings(
+  findings: readonly CheckFinding[],
+  logger: CommandContext["logger"]
+): never {
+  const said = new Set<string>();
+  for (const { error } of findings) {
+    const cliError = toCliError(error);
+    const key = `${cliError.code}\n${cliError.what}\n${cliError.why}`;
+    if (said.has(key)) continue;
+    said.add(key);
+    printCliError(logger, cliError);
+  }
+  return process.exit(2);
+}
+
+/**
+ * The finding, where the folder's history holds migrations written without each other that no
+ * migration records together (`history-line.ts`).
+ */
+async function unrecordedMergeFinding(
   migrationsDir: string,
   logger: CommandContext["logger"]
-): Promise<void> {
+): Promise<CheckFinding | undefined> {
   // A history whose line cannot be read (a migration whose files state different places) is
-  // refused by a throw, ended in the error shape by the command's own catch.
-  const forked = forkedHistoryError(await unrecordedMerges(migrationsDir));
-  if (forked !== undefined) exitWithError(logger, forked);
+  // refused by a throw: a finding too, reported with the others, as `nextly migrate` refuses it.
+  let merges: Awaited<ReturnType<typeof unrecordedMerges>>;
+  try {
+    merges = await unrecordedMerges(migrationsDir);
+  } catch (error) {
+    return findingOrExit(error, logger);
+  }
+  const forked = forkedHistoryError(merges);
+  return forked === undefined ? undefined : { error: forked };
 }
 
 /**
@@ -412,6 +555,26 @@ function pairingOutcome(
 }
 
 /**
+ * The finding for `sqlName`'s failed pairing. A migration with no snapshot that is newer than the
+ * newest recorded one (`newestRecorded`, its migration's name) also withholds the pending
+ * changes: they are planned against that older snapshot, so the changes this migration already
+ * holds would be listed as not yet in one. Names order as the snapshots do, by their timestamp.
+ */
+function pairingFinding(
+  error: CliError,
+  sqlName: string,
+  newestRecorded: string | undefined
+): CheckFinding {
+  const name = migrationNameOf(sqlName);
+  const newer = newestRecorded === undefined || name > newestRecorded;
+  if (error.code !== "MISSING_SNAPSHOT" || !newer) return { error };
+  return {
+    error,
+    withholdsPending: `The changes not yet in a migration are not listed: the newest migration, \`${name}\`, has no snapshot, so the configuration would be compared with an older one and the changes that migration holds listed as not yet in one.`,
+  };
+}
+
+/**
  * The `.sql` name of the migration `sqlName` is a file of: a dialect's variant (`<base>.mysql.sql`)
  * is its group's (`<base>.sql`), as the runner groups the folder, so its snapshot is the group's
  * `meta/<base>.snapshot.json`; any other file is its own. `migrate:create` writes no snapshot per
@@ -422,13 +585,14 @@ function groupFileOf(sqlName: string): string {
 }
 
 /**
- * F11 PR 4: pure-input check pipeline. Extracted so unit tests can call
- * it with a tmp `migrationsDir` + a hand-built desired snapshot, without
- * spinning up the loadConfig + validateDatabaseEnv plumbing.
+ * The check pipeline over its inputs alone, so a test can call it with a
+ * temporary `migrationsDir` and a hand-built desired snapshot, without
+ * loading a configuration or a database environment.
  *
  * The CLI entry point (`runMigrateCheck`) loads config + dialect, builds
- * the desired snapshot, then delegates here. All `process.exit(1)` calls
- * happen inside this function — callers don't need to handle exit codes.
+ * the desired snapshot, then delegates here. Every exit happens inside this
+ * function: 2 for findings, 1 where the check could not run, so callers
+ * don't need to handle exit codes.
  */
 export async function runChecks(args: {
   migrationsDir: string;
@@ -468,37 +632,36 @@ export async function runChecks(args: {
    */
   definitions?: BuilderDefinitions;
   /**
-   * Asked once every check has read what it reads, before the check reports a pass: a Builder save
-   * that started while the check read the folder refuses it then. Omitted, nothing is asked.
+   * Every plugin the configuration lists, by name: a collection the newest snapshot records for a
+   * plugin no longer among them is kept (`departedPluginEntities`), so a Builder relationship to it
+   * is judged as `migrate:create` judges it. Omitted, none is taken for kept.
    */
-  beforePass?: () => Promise<void>;
+  configuredPlugins?: ReadonlySet<string>;
+  /** What the command found before these checks ran, reported with theirs. */
+  earlier?: readonly CheckFinding[];
+  /**
+   * Asked once every check has read what it reads, before the check reports: a Builder save that
+   * started while the check read the folder refuses it then. Omitted, nothing is asked.
+   */
+  beforeVerdict?: () => Promise<void>;
   logger: CommandContext["logger"];
 }): Promise<void> {
   const { migrationsDir, logger } = args;
   const metaDir = resolve(migrationsDir, "meta");
+  const findings: CheckFinding[] = [...(args.earlier ?? [])];
 
-  let sqlFiles: string[];
-  try {
-    sqlFiles = (await readdir(migrationsDir)).filter(f => f.endsWith(".sql"));
-  } catch {
-    sqlFiles = [];
-  }
-  sqlFiles = await withoutOldBuilderFiles(
-    sqlFiles,
+  const sqlFiles = await withoutOldBuilderFiles(
+    (await folderEntries(migrationsDir, logger)).filter(f =>
+      f.endsWith(".sql")
+    ),
     migrationsDir,
     args.dialect,
     args.declared,
     logger
   );
-
-  let snapshotFiles: string[];
-  try {
-    snapshotFiles = (await readdir(metaDir)).filter(f =>
-      f.endsWith(".snapshot.json")
-    );
-  } catch {
-    snapshotFiles = [];
-  }
+  const snapshotFiles = (await folderEntries(metaDir, logger)).filter(f =>
+    f.endsWith(".snapshot.json")
+  );
 
   logger.debug(
     `Inspecting ${sqlFiles.length} .sql file(s) and ${snapshotFiles.length} snapshot file(s).`
@@ -513,15 +676,30 @@ export async function runChecks(args: {
     migrationsDir,
     new Set(snapshotFiles.map(name => name.replace(/\.snapshot\.json$/, "")))
   );
+  // The migration the newest recorded snapshot belongs to, which the pending changes are planned
+  // against (`loadLatestSnapshot` reads the same one).
+  const newestRecorded = (await newestSnapshotName(metaDir))?.replace(
+    /\.snapshot\.json$/,
+    ""
+  );
   for (const sqlName of sqlFiles) {
     if (templateFiles.has(sqlName)) continue;
-    const unpaired = await snapshotPairingError(
-      migrationsDir,
-      metaDir,
-      sqlName,
-      blankNames.has(migrationNameOf(sqlName))
-    );
-    if (unpaired !== undefined) return exitWithError(logger, unpaired);
+    // A file or snapshot that is there and cannot be read is no finding: the check could not run.
+    let unpaired: CliError | undefined;
+    try {
+      unpaired = await snapshotPairingError(
+        migrationsDir,
+        metaDir,
+        sqlName,
+        blankNames.has(migrationNameOf(sqlName))
+      );
+    } catch (error) {
+      findings.push(findingOrExit(error, logger));
+      continue;
+    }
+    if (unpaired !== undefined) {
+      findings.push(pairingFinding(unpaired, sqlName, newestRecorded));
+    }
   }
 
   // Check 3: missing migration per snapshot. A dialect's variant is a file of
@@ -531,10 +709,7 @@ export async function runChecks(args: {
   for (const snapName of snapshotFiles) {
     const baseName = snapName.replace(/\.snapshot\.json$/, "");
     if (!sqlBaseNames.has(baseName)) {
-      return exitWithError(
-        logger,
-        snapshotWithoutMigration(snapName, baseName)
-      );
+      findings.push({ error: snapshotWithoutMigration(snapName, baseName) });
     }
   }
 
@@ -542,7 +717,8 @@ export async function runChecks(args: {
   // writers at once or on two branches merged since, fail the check with
   // each named until a migration records the merge, as `nextly migrate`
   // refuses them.
-  await failOnUnrecordedMerge(migrationsDir, logger);
+  const forked = await unrecordedMergeFinding(migrationsDir, logger);
+  if (forked !== undefined) findings.push(forked);
 
   // Statements a run would refuse, judged by the check the run makes, so CI
   // shows them before a deploy meets them. Warned rather than failed: this
@@ -558,40 +734,112 @@ export async function runChecks(args: {
   // Check 4: the changes not yet in a migration. The newest snapshot is read here for the checks
   // of the definitions and the addresses; the changes themselves are `migrate:create`'s own plan
   // (`unwritten`), so a change it has written is never reported here as pending.
-  let latest: Awaited<ReturnType<typeof loadLatestSnapshot>>;
+  // Null where there is no snapshot yet; left undefined where the newest could not be read.
+  let latest: Awaited<ReturnType<typeof loadLatestSnapshot>> | undefined;
   try {
     latest = await loadLatestSnapshot(metaDir, args.templateStart);
   } catch (err) {
-    // F11 PR 4 review fix #3: see INVALID_SNAPSHOT comment above.
-    if (err instanceof SnapshotFileError) {
-      return exitWithError(logger, migrationSnapshotInvalid(err.message));
-    }
-    throw err;
+    // An unreadable newest snapshot is a finding (INVALID_SNAPSHOT, above). The checks below
+    // compare against the newest snapshot, so with none readable they have nothing to compare with.
+    if (!(err instanceof SnapshotFileError)) throw err;
+    findings.push({
+      error: migrationSnapshotInvalid(err.message),
+      withholdsPending:
+        "The changes not yet in a migration are not listed: the newest snapshot could not be read, so there is nothing to compare the configuration with.",
+    });
+  }
+  if (latest !== undefined) {
+    findings.push(...(await againstLatest(args, latest, logger)));
   }
 
+  const withheld = findings.find(
+    f => f.withholdsPending !== undefined
+  )?.withholdsPending;
+  if (withheld === undefined) {
+    findings.push(...(await pendingFindings(args.unwritten, logger)));
+  } else {
+    logger.warn(withheld);
+  }
+
+  try {
+    await args.beforeVerdict?.();
+  } catch (error) {
+    return exitWithError(logger, error);
+  }
+
+  if (findings.length > 0) return endWithFindings(findings, logger);
+
+  logger.success(
+    `migrate:check OK — ${sqlFiles.length} migration file(s), no drift.`
+  );
+}
+
+/**
+ * Which plugin each entity the reachable database records belongs to, read-only, through the one
+ * reader `migrate:create` asks (`databaseEntityProvenance`). Asked only on a history whose newest
+ * snapshot does not name an entity's plugin; undefined where no database can be read.
+ */
+async function checkEntityProvenance(
+  dialect: SupportedDialect
+): Promise<EntityProvenance | undefined> {
+  const { databaseEntityProvenance } = await import("./migrate-create");
+  return databaseEntityProvenance(dialect);
+}
+
+/**
+ * What the checks against the newest snapshot find: the Builder's definitions, the addresses and
+ * the sibling fields, each judged as `migrate:create` judges them.
+ */
+async function againstLatest(
+  args: Pick<
+    Parameters<typeof runChecks>[0],
+    "definitions" | "entities" | "configuredPlugins" | "dialect"
+  >,
+  latest: Awaited<ReturnType<typeof loadLatestSnapshot>>,
+  logger: CommandContext["logger"]
+): Promise<CheckFinding[]> {
+  const findings: CheckFinding[] = [];
   // The Builder's definitions, judged before the drift that would show a lost
   // entity as a drop: `migrate:create` refuses each of these with this message.
   if (args.definitions !== undefined) {
     try {
+      // The collections a departed plugin keeps, as `migrate:create` carries them: a relationship
+      // to one still has its table. On a history older than the plugin record, the plugin is read
+      // from the reachable database, as the unwritten-changes check reads it.
+      const { dialect } = args;
+      const kept =
+        args.configuredPlugins === undefined
+          ? []
+          : (
+              await departedPluginEntities({
+                recorded: latest?.data.entities,
+                permissions: undefined,
+                declared: args.definitions.merged,
+                configured: args.configuredPlugins,
+                ...(dialect === undefined
+                  ? {}
+                  : { fromDatabase: () => checkEntityProvenance(dialect) }),
+              })
+            ).collections.map(collection => collection.slug);
       judgeBuilderDefinitions({
         definitions: args.definitions,
         recorded: latest?.data.entities,
+        keptCollections: kept,
       });
     } catch (error) {
-      return exitWithError(logger, error);
+      findings.push(findingOrExit(error, logger));
     }
   }
 
   // Addresses, by the one address rule, before the drift a new entity also
-  // shows. A new one the rule refuses fails the check; one an entity already
+  // shows. A new one the rule refuses is a finding; one an entity already
   // has (its table is in the latest snapshot) keeps working, and is reported
-  // once as a warning naming the address and the reason. A refusal ends in the
-  // CLI's error shape, as every other failed check here does.
+  // once as a warning naming the address and the reason.
   const refused = reportMigrationAddresses(args.entities, latest, logger);
   if (refused.length > 0) {
-    return exitWithError(logger, addressRefusalsError(refused));
+    findings.push({ error: addressRefusalsError(refused) });
   }
-  // Sibling fields, by the one sibling rule: a new pair fails the check; one an entity already
+  // Sibling fields, by the one sibling rule: a new pair is a finding; one an entity already
   // holds (the latest snapshot records it) keeps working and is warned about once.
   const refusedSiblings = reportMigrationSiblingFields(
     args.entities,
@@ -599,35 +847,36 @@ export async function runChecks(args: {
     logger
   );
   if (refusedSiblings.length > 0) {
-    return exitWithError(logger, siblingClashesErrorFor(refusedSiblings));
+    findings.push({ error: siblingClashesErrorFor(refusedSiblings) });
   }
+  return findings;
+}
 
+/**
+ * The changes not yet in a migration, as a finding listing every one of them, or none where
+ * nothing is pending. A declaration `migrate:create` would refuse is a finding with its message.
+ */
+async function pendingFindings(
+  unwritten: () => Promise<UnwrittenChanges>,
+  logger: CommandContext["logger"]
+): Promise<CheckFinding[]> {
   let changes: UnwrittenChanges;
   try {
-    changes = await args.unwritten();
+    changes = await unwritten();
   } catch (error) {
-    // A declaration `migrate:create` would refuse ends the check with its message.
-    return exitWithError(logger, error);
+    return [findingOrExit(error, logger)];
   }
   const drift = checkDriftError(changes);
-  if (drift !== undefined) return exitWithError(logger, drift);
-  // Settings an earlier snapshot never recorded: a notice, as `migrate:create` gives it.
+  if (drift !== undefined) return [{ error: drift }];
+  // What an earlier snapshot never recorded: a notice, as `migrate:create` gives it, where nothing
+  // else is pending. Beside a drift list it would read as one more pending change.
   if (changes.settingsNotRecorded === true) {
     logger.warn(SETTINGS_NOT_RECORDED_NOTICE);
   }
   if (changes.besideNotRecorded !== undefined) {
     logger.warn(translationsNotRecordedNotice(changes.besideNotRecorded));
   }
-
-  try {
-    await args.beforePass?.();
-  } catch (error) {
-    exitWithError(logger, error);
-  }
-
-  logger.success(
-    `migrate:check OK — ${sqlFiles.length} migration file(s), no drift.`
-  );
+  return [];
 }
 
 /**

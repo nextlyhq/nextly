@@ -27,12 +27,17 @@ import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createScratchDatabase } from "../../../../__tests__/helpers/fresh-database";
+import { demoteCollection } from "../../../../cli/commands/db-sync-demote";
+import { runFileMigrations } from "../../../../cli/commands/migrate";
+import { createLogger } from "../../../../cli/utils/logger";
+import { defineCollection, number, text } from "../../../../config";
 import { createAdapter } from "../../../../database/factory";
 import { dispatchCollections } from "../../../../dispatcher/handlers/collection-dispatcher";
 import { dispatchComponents } from "../../../../dispatcher/handlers/component-dispatcher";
 import { NextlyError } from "../../../../errors/nextly-error";
 import {
   createTestNextly,
+  type CreateTestNextlyOptions,
   getConfiguredTestDialects,
   type TestDialect,
   type TestNextly,
@@ -45,6 +50,9 @@ import {
   readIndexNames,
 } from "../../pipeline/live-table-facts";
 import { junctionTableNameFor } from "../../services/field-column-descriptor";
+import { col } from "../../extension/dsl";
+import { CollectionRegistryService } from "../../../collections/services/collection-registry-service";
+import { definePlugin } from "../../../../plugins/plugin-context";
 import { fieldGroupTableNameFor } from "../../../field-groups/services/field-group-storage-names";
 import { ownerRowsToRecord } from "../kept-elements";
 import { SchemaOwnersRepository } from "../schema-owners-repository";
@@ -124,7 +132,13 @@ afterEach(async () => {
   }
 });
 
-/** A database of the test's own: a SQLite file in its folder, or a scratch database. */
+/** Stops the running instance, where one runs, so a case can start another. */
+async function stopInstance(): Promise<void> {
+  await instance?.destroy();
+  instance = undefined;
+}
+
+/** A database both starts reach: a SQLite file in the test's folder, or a scratch database. */
 async function databaseFor(dialect: TestDialect): Promise<string> {
   if (dialect === "sqlite") return `file:${join(basePath, "app.db")}`;
   const scratch = await createScratchDatabase(dialect, "fco");
@@ -145,6 +159,27 @@ async function start(dialect: TestDialect, url: string): Promise<TestNextly> {
     basePath,
     db: DB,
     localization: LOCALIZATION,
+  });
+  return instance;
+}
+
+/** An app with `collections` and `plugins` declared, on a database its later starts reach. */
+async function startWith(
+  dialect: TestDialect,
+  url: string,
+  declared: Pick<CreateTestNextlyOptions, "collections" | "plugins">
+): Promise<TestNextly> {
+  vi.stubEnv("DB_DIALECT", dialect);
+  vi.stubEnv("DATABASE_URL", url);
+  _resetEnvCache();
+  const adapter = await createAdapter({ type: dialect, url } as Parameters<
+    typeof createAdapter
+  >[0]);
+  instance = await createTestNextly({
+    adapter: adapter as never,
+    basePath,
+    db: DB,
+    ...declared,
   });
   return instance;
 }
@@ -925,6 +960,323 @@ describe.each(getConfiguredTestDialects())(
         "could not be read"
       );
       expect(await stateOf(t, POSTS_TABLE)).toEqual(before);
+    });
+
+    // The one road found by which another owner's part comes onto a table the Builder owns: a
+    // collection declared in code, a plugin's hook indexing its column, recorded by the push, then
+    // handed to the Builder (`nextly db:sync --demote`), its entry and the plugin removed from the
+    // configuration. The row is the push's, not the test's.
+    /**
+     * A collection declared in code with `note` and `code`, pushed with a plugin's index on `code`,
+     * handed to the Builder, and started again with the plugin taken out of the configuration.
+     */
+    async function handedWithRemovedPluginsIndex(slug: string) {
+      const table = `dc_${slug}`;
+      const index = `idx_${slug}_code`;
+      const url = await databaseFor(dialect);
+      const coded = defineCollection({
+        slug,
+        fields: [text({ name: "note" }), number({ name: "code" })],
+      });
+      const declaring = definePlugin({
+        name: PLUGIN,
+        version: "1.0.0",
+        nextly: ">=0.0.0",
+        contributes: {
+          schema: {
+            extend: [
+              ({ schema }) => {
+                schema.extendTable(table, {
+                  indexes: [{ columns: ["code"], name: index }],
+                });
+              },
+            ],
+          },
+        },
+      });
+      const pushed = await startWith(dialect, url, {
+        collections: [coded],
+        plugins: [declaring],
+      });
+      const owners = new SchemaOwnersRepository(
+        (pushed.adapter as unknown as DrizzleAdapter).getDrizzle(),
+        dialect
+      );
+      // The controls: the index is there, and the row names the plugin's.
+      expect(await indexesOf(pushed, table)).toContain(index);
+      expect(
+        (await owners.read([table])).map(
+          row => `${row.ownerId}:${row.elementName}`
+        )
+      ).toContain(`${PLUGIN}:${index}`);
+      expect(
+        await demoteCollection({
+          collection: coded as never,
+          logger: createLogger({ quiet: true }),
+          registry: new CollectionRegistryService(
+            pushed.adapter as unknown as DrizzleAdapter,
+            createLogger({ quiet: true }) as never
+          ),
+          adapter: pushed.adapter as unknown as DrizzleAdapter,
+          confirm: async () => true,
+        })
+      ).toBe("demoted");
+      await pushed.destroy();
+
+      const t = await start(dialect, url);
+      clearRegistryRowCache();
+      const registered = await t
+        .getService("collectionRegistryService")
+        .getCollectionBySlug(slug);
+      /** The Builder's save of `fields`, with `answers`: what it refused with, or undefined. */
+      const save = async (fields: Field[], answers: Record<string, unknown>) =>
+        dispatchCollections(
+          {} as ServiceContainer,
+          "applySchemaChanges",
+          { collectionName: slug },
+          {
+            fields,
+            confirmed: true,
+            schemaVersion: await schemaVersionOf(
+              t,
+              "dynamic_collections",
+              slug
+            ),
+            // MySQL's push made the text fields `varchar(255)`, which the Builder brings to `text`.
+            acknowledgedConversions: ["title", "note"],
+            ...answers,
+          }
+        ).then(
+          () => undefined,
+          (error: unknown) => error
+        );
+      const fields = (registered?.fields ?? []).map(
+        field => ({ ...field }) as Field
+      );
+      return { t, table, index, save, fields, coded, declaring };
+    }
+
+    it("refuses removing a field a removed plugin's index stands on, once its collection is handed to the Builder", async () => {
+      const { t, table, index, save, fields } =
+        await handedWithRemovedPluginsIndex("fco_handed");
+
+      const refused = await save(
+        fields.filter(field => field.name !== "code"),
+        dropping("code")
+      );
+
+      expectNamesTheElement(refused, { field: "code", kind: "index", table });
+      expect((refused as NextlyError).publicMessage).toContain(index);
+      expect(await indexesOf(t, table)).toContain(index);
+      expect(await columnsOf(t, table)).toContain("code");
+    });
+
+    it("nextly migrate applies the Builder's adopting files on a second database that holds the same plugin index", async () => {
+      const { table, index, save, fields, coded, declaring } =
+        await handedWithRemovedPluginsIndex("fco_second");
+      // The history begins with a collection the Builder makes, so a second database applies it
+      // first and then meets the adopted table as one it already has.
+      await dispatchCollections(
+        {} as ServiceContainer,
+        "createCollection",
+        {},
+        {
+          name: "fco_first",
+          label: "fco_first",
+          fields: [{ name: "name", type: "text" }],
+        }
+      );
+      clearRegistryRowCache();
+      // The Builder adopts the table, without the plugin's index, and adds a field.
+      expect(
+        await save([...fields, { name: "extra", type: "text" } as Field], {})
+      ).toBeUndefined();
+      await stopInstance();
+
+      // A second copy of the site: it applied the history's first file, then a development start
+      // pushed the same collection with the same plugin's index, handed to the Builder the same way.
+      let second: string;
+      let dropSecond: (() => Promise<void>) | undefined;
+      if (dialect === "sqlite") {
+        second = `file:${join(basePath, "second.db")}`;
+      } else {
+        const scratch = await createScratchDatabase(dialect, "fco2");
+        second = scratch.url;
+        dropSecond = scratch.drop;
+      }
+      const migrateOn = (adapter: DrizzleAdapter, step?: number) =>
+        runFileMigrations({
+          adapter: adapter as never,
+          db: adapter.getDrizzle(),
+          dialect,
+          migrationsDir: join(basePath, "migrations"),
+          logger: createLogger({ quiet: true }),
+          ...(step === undefined ? {} : { step }),
+        });
+      try {
+        const bare = await startWith(dialect, second, {});
+        await migrateOn(bare.adapter as unknown as DrizzleAdapter, 1);
+        await stopInstance();
+        const pushed = await startWith(dialect, second, {
+          collections: [coded],
+          plugins: [declaring],
+        });
+        expect(await indexesOf(pushed, table)).toContain(index);
+        expect(
+          await demoteCollection({
+            collection: coded as never,
+            logger: createLogger({ quiet: true }),
+            registry: new CollectionRegistryService(
+              pushed.adapter as unknown as DrizzleAdapter,
+              createLogger({ quiet: true }) as never
+            ),
+            adapter: pushed.adapter as unknown as DrizzleAdapter,
+            confirm: async () => true,
+          })
+        ).toBe("demoted");
+
+        await migrateOn(pushed.adapter as unknown as DrizzleAdapter);
+
+        // The adopting file is taken as applied though the plugin's index is there, and the change
+        // runs: the field is added, and the plugin's index stays.
+        expect(await columnsOf(pushed, table)).toContain("extra");
+        expect(await indexesOf(pushed, table)).toContain(index);
+      } finally {
+        await stopInstance();
+        await dropSecond?.();
+      }
+    });
+
+    // A collection pushed with a plugin's hidden column and its index, handed to the Builder, the
+    // plugin then removed. With no migration history the Builder brings the table up to date as one
+    // an earlier version made. The column and its index are the plugin's, not the app's: the save
+    // neither offers them for removal nor removes them, and goes through, keeping them and the value.
+    it("keeps a removed plugin's column and index when the Builder brings a table no history records up to date", async () => {
+      const slug = "fco_converted";
+      const table = `dc_${slug}`;
+      const index = "idx_fco_converted_marker";
+      const url = await databaseFor(dialect);
+      const coded = defineCollection({
+        slug,
+        fields: [number({ name: "code" })],
+      });
+      const adding = definePlugin({
+        name: PLUGIN,
+        version: "1.0.0",
+        nextly: ">=0.0.0",
+        contributes: {
+          schema: {
+            extend: [
+              ({ schema }) => {
+                // Only while the table is there, as a hook over another owner's table does.
+                if (schema.getTable(table) === undefined) return;
+                schema.extendTable(table, {
+                  columns: { [MARKER]: col.shortText({ nullable: true }) },
+                  indexes: [{ columns: [MARKER], name: index }],
+                });
+              },
+            ],
+          },
+        },
+      });
+      const pushed = await startWith(dialect, url, {
+        collections: [coded],
+        plugins: [adding],
+      });
+      await pushed.nextly.create({ collection: slug, data: { code: 1 } });
+      await pushed.adapter.executeQuery(
+        `UPDATE ${q(table)} SET ${q(MARKER)} = 'kept by the plugin'`
+      );
+      const markerOf = async (t: TestNextly) => ({
+        columns: await columnsOf(t, table),
+        indexes: await indexesOf(t, table),
+        values: (
+          await t.adapter.executeQuery<{ v: unknown }>(
+            `SELECT ${q(MARKER)} AS v FROM ${q(table)}`
+          )
+        ).map(row => row.v),
+        files: await filesWritten(),
+      });
+      const before = await markerOf(pushed);
+      // The controls: the push made both, and recorded them as the plugin's.
+      expect(before.columns).toContain(MARKER);
+      expect(before.indexes).toContain(index);
+      expect(before.values).toEqual(["kept by the plugin"]);
+      expect(
+        (
+          await new SchemaOwnersRepository(
+            (pushed.adapter as unknown as DrizzleAdapter).getDrizzle(),
+            dialect
+          ).read([table])
+        )
+          .map(row => `${row.ownerId}:${row.elementKind}:${row.elementName}`)
+          .sort()
+      ).toEqual([`${PLUGIN}:column:${MARKER}`, `${PLUGIN}:index:${index}`]);
+      expect(
+        await demoteCollection({
+          collection: coded as never,
+          logger: createLogger({ quiet: true }),
+          registry: new CollectionRegistryService(
+            pushed.adapter as unknown as DrizzleAdapter,
+            createLogger({ quiet: true }) as never
+          ),
+          adapter: pushed.adapter as unknown as DrizzleAdapter,
+          confirm: async () => true,
+        })
+      ).toBe("demoted");
+      await pushed.destroy();
+
+      const t = await start(dialect, url);
+      clearRegistryRowCache();
+      const fields = [
+        ...(
+          (
+            await t
+              .getService("collectionRegistryService")
+              .getCollectionBySlug(slug)
+          )?.fields ?? []
+        ).map(field => ({ ...field }) as Field),
+        { name: "rank", type: "number" },
+      ];
+      const save = async (extra: Record<string, unknown>) =>
+        dispatchCollections(
+          {} as ServiceContainer,
+          "applySchemaChanges",
+          { collectionName: slug },
+          {
+            fields,
+            confirmed: true,
+            schemaVersion: await schemaVersionOf(
+              t,
+              "dynamic_collections",
+              slug
+            ),
+            ...extra,
+          }
+        ).then(
+          () => undefined,
+          (error: unknown) => error
+        );
+
+      // MySQL's push made the text field `varchar(255)`, which the Builder brings to `text`.
+      const saved = await save({ acknowledgedConversions: ["title"] });
+
+      expect(saved, String(saved)).toBeUndefined();
+      const after = await markerOf(t);
+      expect(after.columns).toContain("rank");
+      expect(after.columns).toContain(MARKER);
+      expect(after.indexes).toContain(index);
+      expect(after.values).toEqual(before.values);
+      // No file the save wrote takes either away.
+      const written = after.files.filter(
+        ([name]) => !before.files.some(([was]) => was === name)
+      );
+      expect(written.length).toBeGreaterThan(0);
+      for (const [, content] of written) {
+        const up = content.split("-- DOWN")[0] ?? "";
+        expect(up).not.toMatch(new RegExp(`DROP[^;]*${MARKER}`, "i"));
+        expect(up).not.toContain(index);
+      }
     });
   }
 );

@@ -10,6 +10,7 @@ import { Popover, PopoverTrigger } from "@nextlyhq/ui";
 import * as React from "react";
 
 import { EDITOR_WORDS } from "../../glossary/editor-words";
+import { PANEL_HELP_WORDS } from "../../glossary/panel-help-words";
 import {
   isUnused,
   SHARED_STYLE_NOT_WHOLE_REMOVAL,
@@ -20,6 +21,7 @@ import {
   type BlocksOnThisPage,
   type SharedStyleRow,
 } from "../../styles/shared-style-library";
+import { PanelInfo } from "../panel-help";
 
 import { KeepOrRemove, Refusal, useRefusableWrite } from "./panel-actions";
 import { HoldReason, removeSharedStylesThrough } from "./shared-style-details";
@@ -52,7 +54,7 @@ type UnusedRead =
  * The group's heading, with "Remove unused…": it reads the usage of every
  * style that could be removed, lists the unused ones by name, and removes
  * them only once the author confirms. Withheld while some pages are still
- * being counted, saying so in the route's words.
+ * being counted, and says so.
  */
 export function RemoveUnusedHead({
   rows,
@@ -92,9 +94,13 @@ export function RemoveUnusedHead({
           every Design editor does. */}
       <BesidePanelAnchor row={head} />
       <div className="nx-vars__group-head" ref={head}>
-        <h3 className="nx-vars__group-name" id="nx-shared-styles-all">
-          {EDITOR_WORDS.sharedStyles}
-        </h3>
+        {/* The heading and its ⓘ, which says what a shared style is. */}
+        <div className="nx-panel-head">
+          <h3 className="nx-vars__group-name" id="nx-shared-styles-all">
+            {EDITOR_WORDS.sharedStyles}
+          </h3>
+          <PanelInfo help={PANEL_HELP_WORDS.sharedStyles} />
+        </div>
         {shown ? (
           <PopoverTrigger asChild>
             <button
@@ -139,8 +145,7 @@ export function RemoveUnusedHead({
 
 /**
  * The styles nothing uses, from the usage of every candidate read fifty at a
- * time; a refusal in the route's words while some pages are still being
- * counted.
+ * time; a refusal while some pages are still being counted.
  */
 async function findUnused(
   access: SharedStylesAccess,
