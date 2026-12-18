@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { BOT_CHECK_SCRIPT, botCheckScriptRoute } from "./bot-check-script";
 import { CHOICE_SCRIPT } from "./choice-script";
+import { PREFILL_SCRIPT } from "./prefill-script";
 import { UPLOAD_SCRIPT } from "./upload-script";
 
 // A browser runs the module once per page; these tests run it once per test
@@ -431,12 +432,12 @@ describe("the provider's script", () => {
 });
 
 describe("the module the plugin serves", () => {
-  it("is the bot check, the file uploads and the choices, in one module", async () => {
+  it("is the bot check, the file uploads, the choices and the filled fields, in one module", async () => {
     const route = botCheckScriptRoute();
     const answer = await (route.handler as () => Response)();
     expect(answer.headers.get("content-type")).toContain("javascript");
     expect(await answer.text()).toBe(
-      `${BOT_CHECK_SCRIPT}${UPLOAD_SCRIPT}${CHOICE_SCRIPT}`
+      `${BOT_CHECK_SCRIPT}${UPLOAD_SCRIPT}${CHOICE_SCRIPT}${PREFILL_SCRIPT}`
     );
   });
 });
