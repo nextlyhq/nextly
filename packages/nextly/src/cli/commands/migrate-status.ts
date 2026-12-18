@@ -88,7 +88,7 @@ import {
   type SchemaLockReading,
 } from "../../domains/schema/pipeline/schema-lock";
 import { reportedSchemaVersion } from "../../domains/schema/schema-version";
-import { describeError } from "../../errors/index";
+import { describeError, NextlyError } from "../../errors/index";
 import type { PluginDefinition } from "../../plugins/plugin-context";
 import type {
   MigrationErrorJson,
@@ -100,6 +100,7 @@ import { connectionFailure } from "../errors/areas/database";
 import {
   migrationInProgress,
   migrationLockUnreadable,
+  schemaComparisonFailed,
 } from "../errors/areas/migrations";
 import { pluginNotListedForCheck } from "../errors/areas/plugins";
 import { setRefusalStatus } from "../errors/run-refusal";
@@ -122,10 +123,6 @@ import { installRegistryResolver } from "../utils/registry-resolver";
 
 import { commandRun } from "./command-run";
 import {
-  compareWithDeclaredSchema,
-  type SchemaComparison,
-} from "./migrate-status-schema";
-import {
   printReport,
   type CollectionPendingChange,
   type FailedRollback,
@@ -133,6 +130,10 @@ import {
   type MigrationStatus,
   type OutOfStep,
 } from "./migrate-status-report";
+import {
+  compareWithDeclaredSchema,
+  type SchemaComparison,
+} from "./migrate-status-schema";
 import {
   NO_TRANSACTION_ROLLBACK_NOTE,
   PARTIAL_ROLLBACK_NOTE,
@@ -465,7 +466,7 @@ export async function runMigrateStatus(
 
     // Read before the lock is read again, so a run that takes it while the tables are read
     // ends a `--check` as could-not-tell, as it does for the ledger.
-    const schema = await readSchemaComparison({
+    const compared = await readSchemaComparison({
       database,
       dialect,
       options,
@@ -517,15 +518,11 @@ export async function runMigrateStatus(
       ignoredOldBuilderFiles,
       schemaVersion,
       ...(options.check === true ? { outOfStep } : {}),
-      ...(schema !== undefined ? { schema } : {}),
+      ...compared,
       summary: summaryOf(migrationStatuses, pendingCollections),
     });
-    // The gate's verdict, once the report is printed: out of step, or a table that differs from
-    // the declared schema, is 2; in step leaves 0. Without `--check` the listing always ends 0.
-    if (
-      options.check === true &&
-      (outOfStep.length > 0 || (schema?.differences.length ?? 0) > 0)
-    ) {
+    // The gate's verdict, once the report is printed: out of step is 2, in step leaves 0.
+    if (endsOutOfStep(options, outOfStep, compared.schema)) {
       process.exitCode = 2;
     }
   } finally {
@@ -534,8 +531,21 @@ export async function runMigrateStatus(
 }
 
 /**
+ * Whether a `--check` run ends 2, out of step: a migration out of step here, or with `--schema` a
+ * table that differs from the declared schema. Without `--check` the listing always ends 0.
+ */
+function endsOutOfStep(
+  options: ResolvedMigrateStatusOptions,
+  outOfStep: readonly OutOfStep[],
+  schema: SchemaComparison | undefined
+): boolean {
+  if (options.check !== true) return false;
+  return outOfStep.length > 0 || (schema?.differences.length ?? 0) > 0;
+}
+
+/**
  * With `--schema`, each difference between the database's tables and the declared schema
- * (`compareWithDeclaredSchema`); undefined without it. A declaration that cannot be compiled, or a
+ * (`compareWithDeclaredSchema`), as the document's `schema`; nothing without it. A declaration that cannot be compiled, or a
  * database whose catalog cannot be read, ends the run as could-not-tell (1): no difference found
  * is then no answer.
  */
@@ -547,29 +557,35 @@ async function readSchemaComparison(args: {
   configResult: LoadConfigResult;
   cwd: string;
   migrationsDir: string;
-}): Promise<SchemaComparison | undefined> {
+}): Promise<Pick<MigrateStatusResult, "schema">> {
   const { options, logger, configResult } = args;
-  if (options.schema !== true) return undefined;
+  if (options.schema !== true) return {};
   logger.debug("Comparing the tables with the declared schema...");
   const notice = (line: string) => statusNotice(options, logger, line);
   try {
-    return await compareWithDeclaredSchema({
-      db: args.database.getDrizzle(),
-      dialect: args.dialect,
-      config: configResult.config,
-      ...(configResult.deferredExtends === undefined
-        ? {}
-        : { deferredExtends: configResult.deferredExtends }),
-      projectRoot: args.cwd,
-      migrationsDir: args.migrationsDir,
-      logger: { warn: notice, error: notice },
-    });
+    return {
+      schema: await compareWithDeclaredSchema({
+        db: args.database.getDrizzle(),
+        dialect: args.dialect,
+        config: configResult.config,
+        ...(configResult.deferredExtends === undefined
+          ? {}
+          : { deferredExtends: configResult.deferredExtends }),
+        projectRoot: args.cwd,
+        migrationsDir: args.migrationsDir,
+        logger: { warn: notice, error: notice },
+      }),
+    };
   } catch (error) {
+    // An error that names its own cause (a configuration the compile refuses, a database that
+    // could not be opened) keeps its code; any other is the comparison's own failure to read.
     endWithError(
       options,
       logger,
       `Could not compare the database with the declared schema: ${describeError(error)}`,
-      error
+      NextlyError.is(error)
+        ? error
+        : schemaComparisonFailed(describeError(error))
     );
   }
 }

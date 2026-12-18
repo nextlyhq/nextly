@@ -1455,6 +1455,10 @@ export const MIGRATION_CODES = defineCodes({
     cause:
       "`migrate:check` could not read the migrations folder: it may not list it, or a file stands where the folder should be.",
   },
+  SCHEMA_COMPARISON_FAILED: {
+    cause:
+      "`migrate:status --schema` could not compare the database's tables with the declared schema: the database could not be read part-way, or the declared schema could not be compiled from the configuration.",
+  },
   SCHEMA_DRIFT: {
     cause:
       "The configuration has schema changes that no migration file holds yet.",
@@ -1679,6 +1683,20 @@ export function migrationLockUnreadable(reason: string): CliError {
     what: "Could not tell whether a migration is in progress.",
     why: `The lock's state could not be read: ${reason}. A run this check cannot see may be writing the ledger.`,
     next: "Check that the database user can read `nextly_schema_lock`, then run this check again; `--verbose` shows the details.",
+  });
+}
+
+/**
+ * `migrate:status --schema` could not compare the tables with the declared schema: reading the
+ * catalog failed part-way, or the declared schema could not be compiled. With `--check` the run
+ * ends as could-not-tell (1), since no difference found is then no answer. `reason` is the
+ * failure's own words.
+ */
+export function schemaComparisonFailed(reason: string): CliError {
+  return new CliError("SCHEMA_COMPARISON_FAILED", {
+    what: "Could not compare the database's tables with the declared schema.",
+    why: reason,
+    next: "Check that `DATABASE_URL` reaches the database and that the database user can read its catalog, then run the command again; `--verbose` shows the details.",
   });
 }
 

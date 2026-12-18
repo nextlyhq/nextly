@@ -294,6 +294,7 @@
   "RESOLVE_NOT_APPLIED": "`nextly migrate:resolve --rolled-back` was given a migration with no applied run to roll back.",
   "RESOLVE_PLUGIN_MODULE": "`nextly migrate:resolve --applied` was given a plugin module, which `nextly migrate` records itself.",
   "RESOLVE_SCHEMA_MISMATCH": "`nextly migrate:resolve --applied` found the live schema does not match the migration's snapshot.",
+  "SCHEMA_COMPARISON_FAILED": "`migrate:status --schema` could not compare the database's tables with the declared schema: the database could not be read part-way, or the declared schema could not be compiled from the configuration.",
   "SCHEMA_DRIFT": "The configuration has schema changes that no migration file holds yet.",
   "SCHEMA_LOCK_LOST": "Another run took the schema lock while the command still held it, so the two may have changed the schema at once.",
   "SCHEMA_LOCK_UNAVAILABLE": "The schema lock's row could not be established, so the command refused to run without it.",

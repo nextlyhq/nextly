@@ -1028,27 +1028,32 @@ nextly migrate:status --schema --check
 
 The declared schema is read from the same sources the migrations are written from:
 
-- Nextly's own tables, as the release you run declares them, with what the app and the plugins add
-  to them;
 - every table a plugin or the app declares in its schema (`contributes.schema`, `db.schema`);
 - the app's collections, Singles and field groups, from `nextly.config.ts`, the Schema Builder's
-  definition file and the migrations folder, as `nextly migrate:create` would record them next.
+  definition file and the migrations folder, as `nextly migrate:create` would record them next,
+  with what plugins add to them;
+- Nextly's own tables, as the release you run declares them. These are judged as `nextly migrate`
+  upgrades them: each statement it would run on them is listed, and each column or table the
+  database holds that the release no longer declares. What the app and the plugins add to them is
+  compared like the app's own tables.
 
-Each difference is named as `nextly migrate` names drift: `-` for what is declared and missing from
-the database, `+` for what the database has and the project does not declare, `?` for what both
-have and differ on.
+Each difference in the app's and the plugins' tables is named as `nextly migrate` names drift: `-`
+for what is declared and missing from the database, `+` for what the database has and the project
+does not declare, `?` for what both have and differ on.
 
 ```text
-- mss__items.label absent from DB
-- index 'mss_items_label' on 'mss__items' absent from DB
-? mss__items.score defaults to 4 in DB, not 3
-- foreign key 'mss_items_list' on 'mss__items' absent from DB
+- dc_posts.summary absent from DB
+- index 'idx_acme_items_label' on 'acme__items' absent from DB
+? acme__items.score defaults to 4 in DB, not 3
+- foreign key 'fk_acme_items_list' on 'acme__items' absent from DB
+? `nextly migrate` would run on Nextly's own tables: CREATE INDEX "media_folder_id_idx" ON "media" ("folder_id");
 ```
 
 Without `--check` the command lists the differences and exits 0. With `--check` it exits 0 when
 every declared table matches, 2 when one differs or a migration is out of step, and 1 when it could
-not tell: a migration is in progress, the lock cannot be read, the database cannot be read, or the
-configuration cannot be compiled. Under `--json` the differences are under `schema.differences`,
+not tell: a migration is in progress, the lock cannot be read, the database cannot be read
+([`SCHEMA_COMPARISON_FAILED`](/docs/cli/errors/schema-comparison-failed)), or the configuration
+cannot be compiled. Under `--json` the differences are under `schema.differences`,
 each with its `kind` (`+`, `-` or `?`), `table` and `detail`, beside `schema.tables`, the number of
 declared tables compared.
 

@@ -2622,6 +2622,13 @@ exports[`each code, as a command ends with it > SAFETY_COPY_NOT_AVAILABLE 1`] = 
   Docs: https://nextlyhq.com/docs/cli/errors/safety-copy-not-available  (SAFETY_COPY_NOT_AVAILABLE)"
 `;
 
+exports[`each code, as a command ends with it > SCHEMA_COMPARISON_FAILED 1`] = `
+"✗ Could not compare the database's tables with the declared schema.
+  Why:  Connection terminated unexpectedly
+  Next: Check that \`DATABASE_URL\` reaches the database and that the database user can read its catalog, then run the command again; \`--verbose\` shows the details.
+  Docs: https://nextlyhq.com/docs/cli/errors/schema-comparison-failed  (SCHEMA_COMPARISON_FAILED)"
+`;
+
 exports[`each code, as a command ends with it > SCHEMA_DRIFT 1`] = `
 "✗ 2 schema changes are not in a migration yet:
   Why:  + add_column dc_posts.subtitle (text)

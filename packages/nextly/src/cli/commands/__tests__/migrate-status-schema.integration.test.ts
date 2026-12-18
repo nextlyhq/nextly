@@ -5,7 +5,8 @@
  *
  * The project is real: an app collection and Single, written by `migrate:create`, and a plugin
  * whose two tables (one with a default, an index and a foreign key to the other) ship in a module
- * the real generator wrote, all applied by `nextly migrate`. A database the migrations just built
+ * the real generator wrote, and a column the plugin adds to Nextly's own `users` table, all applied
+ * by `nextly migrate`. A database the migrations just built
  * must compare clean, Nextly's own tables included; each case then changes one element behind the
  * migrations' back, as a hand-run statement or a failed deploy would: a column dropped from the
  * app's table, an index dropped, a default changed and a foreign key dropped on the plugin's.
@@ -171,6 +172,14 @@ function siteConfig(module: PluginMigration) {
             prefix: PREFIX,
             tables: [lists, items],
             migrations: [module],
+            // A column on one of Nextly's own tables, which rides the app's migrations.
+            extend: [
+              ({ schema }) => {
+                schema.extendTable("users", {
+                  columns: { mssHint: col.text({ nullable: true }) },
+                });
+              },
+            ],
           },
         },
       }),
@@ -481,6 +490,17 @@ describe.each(getConfiguredTestDialects())(
       ]);
       expect(listed.code, listed.said).toBe(0);
       expect(listed.said).toContain("- dc_mss_posts.summary absent from DB");
+    }, 240_000);
+
+    it("a column the plugin added to a core table, dropped: exit 2 naming it, and nothing else of Nextly's own", async () => {
+      await run(`ALTER TABLE ${q("users")} DROP COLUMN ${q("mss_hint")}`);
+
+      const checked = await status({ json: true });
+
+      expect(checked.code, checked.said).toBe(2);
+      expect(checked.differences).toEqual([
+        { kind: "-", table: "users", detail: "users.mss_hint absent from DB" },
+      ]);
     }, 240_000);
 
     it("an index dropped from the plugin's table: exit 2 naming it", async () => {
