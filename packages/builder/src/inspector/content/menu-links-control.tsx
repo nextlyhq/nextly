@@ -65,6 +65,7 @@ import {
   addSubPages,
   canHoldSubLinks,
   canMoveIntoDropdownAbove,
+  drawnOnPage,
   drawsNoWords,
   duplicateLink,
   goesNowhere,
@@ -149,11 +150,12 @@ function standingOf(
   const page = pickedOf(link, pages);
   if (page === null) return "missing";
   if (page !== undefined && !page.published) return "unpublished";
-  // A top link opens its dropdown where a sub-link of it is drawn: one the
-  // row says nothing of.
+  // A top link opens its dropdown where a sub-link of it is drawn, as the
+  // block draws it (a typed address standing in for a page that's gone
+  // included).
   const opensDropdown =
     top &&
-    link.children.some(child => standingOf(child, pages, false) === undefined);
+    link.children.some(child => drawnOnPage(child, pickedOf(child, pages)));
   if (goesNowhere(link, opensDropdown)) return "unlinked";
   return drawsNoWords(link, page) ? "unlabelled" : undefined;
 }

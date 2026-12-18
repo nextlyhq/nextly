@@ -180,6 +180,23 @@ describe("a menu's links", () => {
     ]);
   });
 
+  it("keeps a top link that opens a dropdown whose sub-link stands in by its typed address for a page that's gone", () => {
+    expect(
+      found(
+        [
+          menu("m", [
+            {
+              id: "opener",
+              label: "Services",
+              children: [page("gone", { label: "Repairs", href: "/repairs" })],
+            },
+          ]),
+        ],
+        { linkedPages: SITE }
+      ).map(each => [each.what, each.fix?.item])
+    ).toEqual([["Menu link goes to a page that isn’t there", "l-gone"]]);
+  });
+
   it("lists a picked page with no title of its own and a link with no label, whatever the list calls the page", () => {
     // The site's pages read with no title of their own as an empty one.
     const untitled = facts({ nameless: { title: "", published: true } });

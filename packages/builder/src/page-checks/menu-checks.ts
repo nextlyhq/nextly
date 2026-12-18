@@ -16,6 +16,7 @@ import { walkNodes, type BlockNode } from "@nextlyhq/blocks-engine";
 import { menuLinksOf, type MenuLink } from "@nextlyhq/blocks-react";
 
 import {
+  drawnOnPage,
   drawsNoWords,
   goesNowhere,
   refKey,
@@ -113,13 +114,11 @@ function linkFinding(
   }
   // Nowhere to go is said first: a label written for it would not bring it
   // back. One answer with the Links row's.
-  // A top link opens its dropdown where one of its sub-links is drawn: one
-  // this check says nothing of (an unread page counts as drawn).
+  // A top link opens its dropdown where one of its sub-links is drawn, as
+  // the block draws it (a typed address standing in for a page that's gone
+  // included).
   const opensDropdown =
-    top &&
-    link.children.some(
-      child => linkFinding(menu, child, page, false) === undefined
-    );
+    top && link.children.some(child => mayDraw(child, page));
   if (goesNowhere(link, opensDropdown)) {
     return {
       ...at,
@@ -162,23 +161,15 @@ export const MENU_LINKS_CHECK: PageCheck = {
 };
 
 /**
- * Whether a link may be drawn on the published page, as the block decides:
- * it needs somewhere to go and words to show. A picked page visitors can
- * read goes to its address and lends its title to an empty label; one that
- * is gone or not published goes nowhere, so only a typed address and label
- * stand in. A picked page whose standing wasn't read counts as drawn.
+ * Whether a link may be drawn on the published page ({@link drawnOnPage}),
+ * by where its picked page stands in the one read made for the page.
  */
 function mayDraw(link: MenuLink, page: ResolvedPage): boolean {
-  const typed = link.href !== undefined && link.label !== "";
-  if (link.entryCollection === undefined || link.entryId === undefined) {
-    return typed;
-  }
-  const picked = page.facts.linkedPages?.get(
-    refKey(link.entryCollection, link.entryId)
-  );
-  if (picked === undefined) return true;
-  if (picked === null || !picked.published) return typed;
-  return link.label !== "" || picked.title.trim() !== "";
+  const picked =
+    link.entryCollection === undefined || link.entryId === undefined
+      ? undefined
+      : page.facts.linkedPages?.get(refKey(link.entryCollection, link.entryId));
+  return drawnOnPage(link, picked);
 }
 
 /** The name screen readers call a menu by, as the block draws it. */
