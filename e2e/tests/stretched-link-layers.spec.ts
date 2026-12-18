@@ -64,6 +64,46 @@ const PICTURE =
 const picture = (id: string, alt: string, styles?: Styles, props = {}) =>
   node(id, "image", { mediaId: "photo", alt, ...props }, styles);
 
+/**
+ * Every style that draws a block on a layer of its own, over the link of the
+ * card around it: the effects, and a Position with an overlap order.
+ */
+const LAYERS: Readonly<Record<string, Styles>> = {
+  faded: { opacity: 0.6 },
+  tilted: { transform: "rotate(3deg)" },
+  "in perspective": { transform: "perspective(4000px) rotateY(20deg)" },
+  blurred: { filter: "blur(1px)" },
+  blended: { mixBlendMode: "multiply" },
+  sticky: at("sticky", 2),
+  absolute: {
+    position: {
+      type: "absolute",
+      zIndex: 99,
+      inset: { blockStart: "8px", inlineStart: "8px" },
+    },
+  },
+  raised: at("relative", 99),
+};
+
+/** A linked card of each layer's own: words and a button in a block on it. */
+const LAYER_CARDS = Object.entries(LAYERS).map(([name, styles], index) =>
+  node(
+    `layer-${index}`,
+    "box",
+    { link: `#card-${index}` },
+    { minHeight: "120px" },
+    [
+      node(`layer-in-${index}`, "box", {}, styles, [
+        node(`layer-words-${index}`, "text", { text: `Words ${name}` }),
+        node(`layer-button-${index}`, "button", {
+          label: `Button ${name}`,
+          href: `#button-${index}`,
+        }),
+      ]),
+    ]
+  )
+);
+
 const DOCUMENT = {
   formatVersion: 1,
   kind: "page",
@@ -93,6 +133,7 @@ const DOCUMENT = {
       node("dim", "box", {}, { opacity: 0.9 }, [
         node("dim-words", "text", { text: "Dimmed words" }),
       ]),
+      node("under", "text", { text: "Lowered words" }, at("relative", -1)),
       node("raised", "box", {}, at("relative", 3), [
         node("raised-words", "text", { text: "Raised words" }),
         node("go", "button", { label: "Its own button", href: "#button" }),
@@ -112,6 +153,7 @@ const DOCUMENT = {
         ]),
       ]),
     ]),
+    ...LAYER_CARDS,
   ],
 };
 
@@ -232,11 +274,26 @@ for (const engine of ENGINES) {
         page.getByRole("img", { name: "A positioned picture" }),
         raised,
         page.getByText("Dimmed words"),
+        page.getByText("Lowered words"),
         page.getByText("Raised words"),
       ]) {
         expect(await leadsTo(page, target), String(target)).toBe("#card");
       }
     });
+
+    for (const [index, name] of Object.keys(LAYERS).entries()) {
+      test(`opens from a ${name} block, and leaves the button in it its own press`, async () => {
+        expect(await leadsTo(page, page.getByText(`Words ${name}`))).toBe(
+          `#card-${index}`
+        );
+        expect(
+          await leadsTo(
+            page,
+            page.getByRole("link", { name: `Button ${name}`, exact: true })
+          )
+        ).toBe(`#button-${index}`);
+      });
+    }
 
     test("leaves each control inside its own press", async () => {
       expect(

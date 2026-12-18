@@ -29,4 +29,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-A linked Box, Card or Column opens its link from anywhere on it, also where a picture, a title or any other block inside has a position, an overlap order, an opacity or a transform. Those blocks were drawn over the link and took the click, so on such a card only the empty areas followed it. Buttons, links, form fields, enlarging pictures and linked boxes inside keep their own clicks.
+A linked Box, Card or Column opens its link from anywhere on it, also where a picture, a title or any other block inside has a position, an overlap order, an opacity, a filter, a blend mode or a transform. Those blocks were drawn over the link and took the click, so on such a card only the empty areas followed it. Buttons, links, form fields, enlarging pictures and linked boxes inside keep their own clicks. The note under a card's Link saying that an effect makes only part of it clickable is gone, as it no longer does.

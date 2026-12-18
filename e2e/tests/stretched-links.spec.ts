@@ -700,13 +700,13 @@ for (const scheme of ["light", "dark"] as const) {
       expect(page.url()).toBe(builder);
     });
 
-    test("says an effect inside makes only part of the card clickable, and that its Default is drawn as Relative", async ({
+    test("says under Position that its Default is drawn as Relative", async ({
       page,
     }) => {
       await page.setViewportSize({ width: 1440, height: 900 });
       const { id } = await seedPage(
         page,
-        `effect-${scheme}`,
+        `position-${scheme}`,
         [
           {
             ...node(
@@ -718,12 +718,6 @@ for (const scheme of ["light", "dark"] as const) {
                   text: "Pricing plans",
                   level: "h2",
                 }),
-                {
-                  ...node("fx-tilted", "core/box", {}, [
-                    node("fx-words", "core/text", { text: "Tilted words." }),
-                  ]),
-                  styles: { base: { base: { transform: "rotate(2deg)" } } },
-                },
               ]
             ),
             styles: { base: { base: { position: { type: "static" } } } },
@@ -736,26 +730,6 @@ for (const scheme of ["light", "dark"] as const) {
       await layerRow(page, "fx-card").click();
       await expect.poll(() => selection(page)).toEqual(["fx-card"]);
 
-      const content = page.getByRole("tabpanel", { name: "Content" });
-      const effect = content.getByText(
-        "An effect on Box makes only part of this card clickable."
-      );
-      if (!(await effect.isVisible())) {
-        await content
-          .getByRole("button", { name: /^Link\b/ })
-          .first()
-          .click();
-      }
-      await expect(effect).toBeVisible();
-      await effect.scrollIntoViewIfNeeded();
-      await page.screenshot({
-        path: test.info().outputPath(`builder-effect-${scheme}-1440.png`),
-      });
-      await content.getByRole("button", { name: "Show me" }).click();
-      await expect.poll(() => selection(page)).toEqual(["fx-tilted"]);
-
-      await layerRow(page, "fx-card").click();
-      await expect.poll(() => selection(page)).toEqual(["fx-card"]);
       await page.getByRole("tab", { name: "Style" }).click();
       const position = page.locator(
         '.nx-style-inspector [data-section="position"]'
