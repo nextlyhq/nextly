@@ -13,7 +13,11 @@
 
 import type { NavigationItem } from "../../constants/navigation";
 import { SYSTEM_RESOURCE_SET } from "../../constants/permissions";
+import { ROUTES } from "../../constants/routes";
+import { capabilitiesAllow } from "../../hooks/useCurrentUserPermissions";
+import { routeConfig } from "../../pages/registry";
 import type { AdminCapabilities } from "../../types/permissions";
+import { isMultilingual, type LocalizationConfig } from "../localization";
 
 /**
  * Minimal collection shape for authorization filtering.
@@ -211,4 +215,66 @@ function hasCapabilityForPermission(
       }
     }
   }
+}
+
+/**
+ * Whether the reader may use the Builders: the server shows the builder, and
+ * says this reader may change the schema. `mayChangeSchema` is the server's
+ * own answer, judged by the check its definition routes make, so the admin
+ * offers the Builders exactly where a save there would be allowed. Only an
+ * explicit `true` counts: absent means the answer has not arrived, not that
+ * the reader may.
+ */
+export function mayUseBuilders(workspace: {
+  showBuilder?: boolean;
+  mayChangeSchema?: boolean;
+}): boolean {
+  return workspace.showBuilder !== false && workspace.mayChangeSchema === true;
+}
+
+/**
+ * The grant the user fields pages ask besides their route's own: their guard
+ * (`UserFieldsGuard`) opens them only to a reader who may also read users.
+ */
+const USER_FIELDS_ALSO_REQUIRE = "read-users";
+
+/**
+ * Whether the reader may open the user-field screens, as their route admits a
+ * reader: where the Builder is, if the route asks for it, and to whoever holds
+ * its grant and the users read its guard asks. The Builders panel offers them
+ * by it, and the rail shows Builders by it too, beside `mayUseBuilders`: the
+ * user-field screens ask a settings permission of their own, not every one a
+ * schema change asks.
+ */
+export function userFieldsOpenTo(
+  hasPermission: (permission: string) => boolean,
+  showBuilder: boolean
+): boolean {
+  const userFieldsRoute = routeConfig[ROUTES.USERS_FIELDS];
+  const grants = userFieldsRoute?.requiredPermission ?? [];
+  return (
+    userFieldsRoute !== undefined &&
+    (userFieldsRoute.requiresBuilder !== true || showBuilder) &&
+    (Array.isArray(grants) ? grants : [grants]).every(hasPermission) &&
+    hasPermission(USER_FIELDS_ALSO_REQUIRE)
+  );
+}
+
+/**
+ * Whether Translations is for the reader: the site has two or more languages,
+ * and the reader may update at least one collection or Single with translated
+ * fields (`translatableEntities`, the server's list of those the reader may
+ * read). Someone who may only read cannot act on the page's work, so it is not
+ * offered to them. Collections and Singles share one namespace of slugs, and
+ * the capability map holds both, so one ask covers either kind.
+ */
+export function mayUseTranslations(
+  locales: LocalizationConfig,
+  translatableEntities: readonly string[] | undefined,
+  capabilities: AdminCapabilities
+): boolean {
+  if (!isMultilingual(locales)) return false;
+  return (translatableEntities ?? []).some(slug =>
+    capabilitiesAllow(capabilities, slug, "update")
+  );
 }

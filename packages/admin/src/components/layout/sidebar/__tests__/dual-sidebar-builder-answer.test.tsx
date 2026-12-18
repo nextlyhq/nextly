@@ -1,20 +1,31 @@
 /**
- * The desktop rail offers the schema builder exactly as the server answers, with every other
- * answer in.
+ * The desktop rail offers the schema builder and Translations exactly as the server answers, with
+ * every other answer in.
  *
  * The server answers `false` in production, whatever the app's configuration says, and the admin
  * cannot tell production for itself (its copy of `NODE_ENV` was folded at package build), so this
  * covers what a production admin is drawn: no Builders entry, and the Content entry that leads to
  * the entries still there. Entry editing is unaffected.
+ *
+ * With the builder on, Builders is drawn only for a reader the server lets change the schema
+ * (`mayChangeSchema`). Translations is drawn on a site with two or more languages, for a reader
+ * who may update at least one collection or Single with translated fields.
  */
 import { render } from "@testing-library/react";
 import type React from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AdminCapabilities } from "@admin/types/permissions";
 
-/** The server's answer for this render. */
+/** The server's answers for this render. */
 let showBuilder: boolean;
+let mayChangeSchema: boolean | undefined;
+let locales: { locales: { code: string }[] } | undefined;
+let translatableEntities: string[] | undefined;
+/** What the content answer says the reader may do with each collection and Single. */
+let contentAnswer: Record<string, { canRead?: boolean; canUpdate?: boolean }>;
+/** The permissions the reader holds, or every one. */
+let held: ReadonlySet<string> | "every";
 
 /** Every answer in, as the settled-rail test's last state has them. */
 const answers = {
@@ -34,6 +45,8 @@ const EVERYTHING: Partial<AdminCapabilities> = {
 
 /** What the content answer says once in: the reader may read Posts. */
 const CONTENT_ANSWER = { posts: { canRead: true } };
+
+const TWO_LANGUAGES = { locales: [{ code: "en" }, { code: "fr" }] };
 
 vi.mock("@nextlyhq/ui", () => ({
   Tooltip: ({ children }: { children: React.ReactNode }) => <>{children}</>,
@@ -74,7 +87,13 @@ vi.mock("@admin/context/providers/MediaProvider", () => ({
   useMediaContext: () => ({ isFolderTreeVisible: false }),
 }));
 vi.mock("@admin/context/providers/BrandingProvider", () => ({
-  useBranding: () => ({ plugins: [], showBuilder }),
+  useBranding: () => ({
+    plugins: [],
+    showBuilder,
+    mayChangeSchema,
+    locales,
+    translatableEntities,
+  }),
   useBrandingStatus: () => ({
     isPending: false,
     isUnavailable: false,
@@ -86,10 +105,11 @@ vi.mock("@admin/hooks/useCurrentUserPermissions", () => ({
     capabilities: {
       ...(answers.permissionsLoading ? {} : EVERYTHING),
       canViewCollections: !answers.contentLoading,
-      collections: answers.contentLoading ? {} : CONTENT_ANSWER,
+      collections: answers.contentLoading ? {} : contentAnswer,
     },
     permissions: answers.permissionsLoading ? [] : ["read-media"],
-    hasPermission: () => !answers.permissionsLoading,
+    hasPermission: (slug: string) =>
+      !answers.permissionsLoading && (held === "every" || held.has(slug)),
     isLoading: answers.permissionsLoading,
     error: null,
     content: { isLoading: answers.contentLoading },
@@ -145,6 +165,15 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
+beforeEach(() => {
+  showBuilder = true;
+  mayChangeSchema = true;
+  locales = undefined;
+  translatableEntities = [];
+  contentAnswer = CONTENT_ANSWER;
+  held = "every";
+});
+
 describe("DualSidebar's rail and the server's builder answer", () => {
   // The positive control: the rail does draw Builders, so its absence below is the rail's
   // decision and not a selector that finds nothing.
@@ -162,5 +191,93 @@ describe("DualSidebar's rail and the server's builder answer", () => {
     const labels = railLabels();
     expect(labels).toContain("Content");
     expect(labels).not.toContain("Builders");
+  });
+});
+
+describe("DualSidebar's rail and who may use the Builders", () => {
+  it("draws no Builders entry for an author the server does not let change the schema", () => {
+    mayChangeSchema = false;
+    held = new Set(["read-posts", "update-posts"]);
+    render(<DualSidebar />);
+    const labels = railLabels();
+    expect(labels).toContain("Content");
+    expect(labels).not.toContain("Builders");
+  });
+
+  it("draws no Builders entry while the server has not said the reader may change the schema", () => {
+    mayChangeSchema = undefined;
+    held = new Set(["read-posts", "update-posts"]);
+    render(<DualSidebar />);
+    expect(railLabels()).not.toContain("Builders");
+  });
+});
+
+describe("DualSidebar's rail and the user-field screens", () => {
+  // Someone who manages the user fields but may not change the schema: the
+  // user-field screens ask settings permissions of their own.
+  it("draws Builders for a reader who may open the user-field screens, though not change the schema", () => {
+    mayChangeSchema = false;
+    held = new Set(["read-settings", "update-settings", "read-users"]);
+    render(<DualSidebar />);
+    expect(railLabels()).toContain("Builders");
+  });
+
+  it("draws no Builders entry for that reader where the builder is off", () => {
+    showBuilder = false;
+    mayChangeSchema = false;
+    held = new Set(["read-settings", "update-settings", "read-users"]);
+    render(<DualSidebar />);
+    expect(railLabels()).not.toContain("Builders");
+  });
+});
+
+describe("DualSidebar's rail and who Translations is for", () => {
+  it("draws Translations for a translator who may update a translated collection", () => {
+    locales = TWO_LANGUAGES;
+    translatableEntities = ["posts"];
+    contentAnswer = { posts: { canRead: true, canUpdate: true } };
+    render(<DualSidebar />);
+    expect(railLabels()).toContain("Translations");
+  });
+
+  it("draws Translations for a translator who may update only a translated Single", () => {
+    locales = TWO_LANGUAGES;
+    translatableEntities = ["notice"];
+    contentAnswer = {
+      posts: { canRead: true },
+      notice: { canRead: true, canUpdate: true },
+    };
+    render(<DualSidebar />);
+    expect(railLabels()).toContain("Translations");
+  });
+
+  it("draws no Translations for a reader of three collections who may update none of them", () => {
+    locales = TWO_LANGUAGES;
+    translatableEntities = ["posts", "pages", "events"];
+    contentAnswer = {
+      posts: { canRead: true },
+      pages: { canRead: true },
+      events: { canRead: true },
+    };
+    render(<DualSidebar />);
+    const labels = railLabels();
+    expect(labels).toContain("Content");
+    expect(labels).not.toContain("Translations");
+  });
+
+  it("draws no Translations for a reader with no grants", () => {
+    locales = TWO_LANGUAGES;
+    translatableEntities = [];
+    contentAnswer = {};
+    render(<DualSidebar />);
+    expect(railLabels()).not.toContain("Translations");
+  });
+
+  it("draws no Translations on a one-language site, even for a translator", () => {
+    locales = { locales: [{ code: "en" }] };
+    translatableEntities = ["posts"];
+    contentAnswer = { posts: { canRead: true, canUpdate: true } };
+    render(<DualSidebar />);
+    expect(railLabels()).not.toContain("Translations");
   });
 });

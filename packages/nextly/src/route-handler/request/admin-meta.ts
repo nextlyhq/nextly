@@ -4,6 +4,7 @@
  */
 
 import {
+  requireAllPermissions,
   requireAuthentication,
   createJsonErrorResponse,
   isErrorResponse,
@@ -20,6 +21,9 @@ import {
   respondData,
   respondMutation,
 } from "../../api/response-shapes";
+import { localizedCollections, localizedSingles } from "../../api/translations";
+import { COLLECTION_DEFINITION_PERMISSIONS } from "../../auth/collection-definition-policy";
+import { readableEntities } from "../../auth/entity-read-access";
 import { requireListRead } from "../../auth/list-read-gates";
 import { container } from "../../di/container";
 import { SYSTEM_WRITE_POLICY } from "../../domains/auth/system-write-policy";
@@ -485,7 +489,32 @@ export async function handleAdminMetaWorkspaceRequest(
   workspace.workflowEntities = [
     ...(await readableAttachedEntities(caller)),
   ].sort();
+  // Whether this reader may change the schema, asked by the very check the definition routes
+  // make (every permission a definition change needs, `COLLECTION_DEFINITION_PERMISSIONS`), so
+  // the admin offers the Builders exactly where the server would let them be used.
+  workspace.mayChangeSchema = !isErrorResponse(
+    await requireAllPermissions(req, COLLECTION_DEFINITION_PERMISSIONS)
+  );
+  workspace.translatableEntities = await translatableEntitiesOf(caller);
   return withSessionCacheHeaders(respondAdminMeta(workspace));
+}
+
+/**
+ * The collections and Singles with translated fields this reader may read, by slug: those the
+ * Translations page lists work for (`localizedCollections`, `localizedSingles`). The admin shows
+ * Translations to a reader who may update at least one of them. Collections and Singles share one
+ * namespace of slugs, so one read decision covers both, and nothing is named the reader may not
+ * read.
+ */
+async function translatableEntitiesOf(
+  caller: Parameters<typeof readableEntities>[1]
+): Promise<string[]> {
+  const slugs = [
+    ...(await localizedCollections()).map(collection => collection.slug),
+    ...(await localizedSingles()).map(single => single.slug),
+  ];
+  if (slugs.length === 0) return [];
+  return [...(await readableEntities(slugs, caller))].sort();
 }
 
 /**

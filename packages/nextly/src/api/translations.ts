@@ -264,6 +264,19 @@ export async function localizedCollections(): Promise<
 }
 
 /**
+ * Every Single that can answer a translation question: localized, with at least one translatable
+ * field, by the same test as {@link localizedCollections}. Read from the registry's row cache, as
+ * a read that decides no write.
+ */
+export async function localizedSingles() {
+  const registry = getService("singleRegistryService");
+  return (await registry.getAllSinglesForRead()).filter(
+    single =>
+      single.localized === true && hasTranslatableFields(single.fields ?? [])
+  );
+}
+
+/**
  * How many capability probes run at once.
  *
  * Each probe is a live-schema introspection — several catalogue queries per table — and this runs
@@ -669,12 +682,8 @@ async function singleWork(
   failed: string[];
   unanswerable: string[];
 }> {
-  const registry = getService("singleRegistryService");
   const singleEntries = getService("singleEntryService");
-  const localized = (await registry.getAllSinglesForRead()).filter(
-    single =>
-      single.localized === true && hasTranslatableFields(single.fields ?? [])
-  );
+  const localized = await localizedSingles();
   const isDefault = configuredLocalization()?.defaultLocale === locale;
   const failed: string[] = [];
   const unanswerable: string[] = [];

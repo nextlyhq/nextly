@@ -76,9 +76,18 @@ vi.mock("@admin/lib/navigation/useDocumentAddress", () => ({
     (document: { slug: string }): string =>
       `/admin/singles/${document.slug}`,
 }));
-/** The site's branding answer; `showBuilder` absent while it is unknown. */
-let branding: { showBuilder?: boolean; plugins?: unknown[] } = {
+/**
+ * The site's branding answer; `showBuilder` absent while it is unknown, and
+ * `mayChangeSchema` the server's answer whether this reader may change the
+ * schema.
+ */
+let branding: {
+  showBuilder?: boolean;
+  mayChangeSchema?: boolean;
+  plugins?: unknown[];
+} = {
   showBuilder: true,
+  mayChangeSchema: true,
 };
 /** The runner the person's menu runs plugins' actions through, watched. */
 const runner = vi.hoisted(() => ({
@@ -150,7 +159,7 @@ beforeEach(() => {
   retrySingles.mockClear();
   navigateTo.mockClear();
   listedSingles = [{ slug: "homepage", label: "Homepage" }];
-  branding = { showBuilder: true };
+  branding = { showBuilder: true, mayChangeSchema: true };
 });
 afterEach(() => {
   cleanup();
@@ -304,10 +313,22 @@ describe("the Builders pages in the palette", () => {
   const builderRows = () =>
     rowsUnder("Pages").filter(row => /Field Groups/.test(row));
 
-  it("offers them once the site says the builder is on", () => {
-    branding = { showBuilder: true };
+  it("offers them once the site says the builder is on, to a reader who may change the schema", () => {
+    branding = { showBuilder: true, mayChangeSchema: true };
     openPalette();
     expect(builderRows()).not.toEqual([]);
+  });
+
+  // The server's answer for the reader: an author holding none of the
+  // schema-change permissions is not offered pages whose saves it refuses.
+  it("offers none to an author the server does not let change the schema", () => {
+    branding = { showBuilder: true, mayChangeSchema: false };
+    openPalette();
+    expect(builderRows()).toEqual([]);
+    cleanup();
+    branding = { showBuilder: true };
+    openPalette();
+    expect(builderRows()).toEqual([]);
   });
 
   // The Builders pages open only on the site's explicit yes; while the answer

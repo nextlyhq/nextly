@@ -14,6 +14,7 @@ import {
   useSidebarSingleList,
 } from "@admin/hooks/useSidebarContentLists";
 import { useDocumentAddress } from "@admin/lib/navigation/useDocumentAddress";
+import { mayUseBuilders } from "@admin/lib/permissions/authorization";
 import type { ApiSingle } from "@admin/types/entities";
 
 import { paletteResults, type PaletteResults } from "./palette-results";
@@ -63,8 +64,9 @@ export function usePaletteResults(): PaletteResults & {
     plugins: branding.plugins,
     // The Builders pages open only on the site's explicit yes (the builder
     // guard's rule): while the answer is in flight or failed, a pick would
-    // land on a page that cannot open.
-    showBuilder: branding.showBuilder === true,
+    // land on a page that cannot open. And only for a reader the server lets
+    // change the schema (`mayUseBuilders`), as the rail offers them.
+    showBuilder: branding.showBuilder === true && mayUseBuilders(branding),
   });
   return { ...results, lists };
 }
