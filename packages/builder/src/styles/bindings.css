@@ -34,6 +34,20 @@
   margin-block-start: calc(var(--nx-builder-line-height) + 0.25rem);
 }
 
+/*
+ * In a component's own view the label's line is as tall as the expose icon
+ * drawn on it (`inspector-fields.css`), so the button moves down with the
+ * control.
+ */
+.nx-inspector__prop
+  .nx-binding-row:has(
+    > .nx-binding-row__field > [data-row="above"],
+    > .nx-binding-row__field > .nx-inspector__held > [data-row="above"]
+  )
+  > .nx-binding-row__bind {
+  margin-block-start: calc(var(--nx-expose-toggle-size) + 0.25rem);
+}
+
 .nx-binding-row > .nx-binding-note {
   grid-column: 1 / -1;
 }

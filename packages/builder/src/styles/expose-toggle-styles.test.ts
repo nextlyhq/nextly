@@ -42,25 +42,38 @@ function labelColumn(): string {
   return `var(${columns[1]})`;
 }
 
-/** The rule giving the bind button its place beside a field labelled above. */
-const BIND_ABOVE = "> .nx-binding-row__bind {";
-
-/** Every sheet of the chrome, for a rule whose selector list is wrapped. */
-const CHROME_BINDINGS = CHROME;
+/**
+ * Every rule of the chrome as its selector list, comments dropped and
+ * whitespace folded, and its body.
+ */
+const RULES: readonly (readonly [string, string])[] = [
+  ...CHROME.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g),
+].map(([, prelude, body]) => [
+  (prelude ?? "").replace(/\s+/g, " ").trim(),
+  body ?? "",
+]);
 
 /**
- * The value one declaration of a rule holds. `sheet` and the rule's last
- * selector find a rule whose selector list the formatter wraps over lines.
+ * The body of the one rule whose selector list, its whitespace folded, starts
+ * with `start` and holds `part`: a rule whose list the formatter wraps.
  */
-function declared(body: string, property: string, sheet?: string): string {
-  let text = body;
-  if (sheet !== undefined) {
-    const at = sheet.indexOf(body);
-    if (at === -1) throw new Error(`no rule ending in ${body}`);
-    const open = sheet.indexOf("{", at);
-    text = sheet.slice(open + 1, sheet.indexOf("}", open));
+function ruleWhere(start: string, part: string): string {
+  const found = RULES.filter(([prelude]) => {
+    return prelude.startsWith(start) && prelude.includes(part);
+  });
+  if (found.length !== 1) {
+    throw new Error(`${String(found.length)} rules for ${start} … ${part}`);
   }
-  const found = new RegExp(`(?:^|[;\\s])${property}:\\s*([^;]+);`).exec(text);
+  return found[0]?.[1] ?? "";
+}
+
+/** How a prop row's padded label rule starts, its whitespace folded. */
+const LABEL_ABOVE =
+  '.nx-inspector__prop .nx-inspector__field[data-row="above"]';
+
+/** The value one declaration of a rule's body holds. */
+function declared(body: string, property: string): string {
+  const found = new RegExp(`(?:^|[;\\s])${property}:\\s*([^;]+);`).exec(body);
   if (found?.[1] === undefined) throw new Error(`no ${property}`);
   return found[1].replace(/\s+/g, " ").trim();
 }
@@ -148,29 +161,38 @@ describe("the expose icon beside a property", () => {
     expect(body).toContain("margin-left: 0;");
   });
 
-  it("stays on the label's line where the label sits above its field, clear of the bind button", () => {
-    // The plausible broken layout, measured in the browser: the icon at the
+  it("stays on the label's line where the label sits above its field, clear of the bind button and the row above", () => {
+    // The plausible broken layouts, measured in the browser: the icon at the
     // row's end, 0.25rem down and 1.5rem tall, reached 0.5rem into the
-    // control's line, where the end slot draws "Connect to a field", so the
-    // two buttons overlapped and a press meant for one could open the other.
-    // The icon's foot must end where the bind button's top begins.
-    // Its own rule's top margin where it has one, else the icon's own.
+    // control's line, where the end slot draws "Connect to a field", so a
+    // press meant for one could open the other; centred on the 1rem label
+    // line instead, it reached 0.25rem into the section header above. The
+    // icon must lie inside the label's line, top and foot.
     const aboveSelector =
       '.nx-inspector__prop:has([data-row="above"]) .nx-expose__toggle';
+    // Its own rule's top margin where it has one, else the icon's own.
     const above = CHROME.includes(`${aboveSelector} {`)
       ? ruleBody(aboveSelector)
       : ruleBody(".nx-expose__toggle");
     const top = remOf(declared(above, "margin-top"));
     const size = remOf("var(--nx-expose-toggle-size)");
+    // The label's line: its line height, and any padding a prop row gives it.
+    const labels = RULES.some(([prelude]) => prelude.startsWith(LABEL_ABOVE));
+    const padding = labels
+      ? remOf(declared(ruleWhere(LABEL_ABOVE, "> label"), "padding-block"))
+      : 0;
+    const line = remOf("var(--nx-builder-line-height)") + 2 * padding;
+    expect(top).toBeGreaterThanOrEqual(0);
+    expect(top + size).toBeLessThanOrEqual(line);
+    // And the bind button stays on the control's line, below the label's,
+    // in the prop row as in any other row: the label's line and the gap.
     const bindTop = remOf(
-      declared(BIND_ABOVE, "margin-block-start", CHROME_BINDINGS)
+      declared(
+        ruleWhere(".nx-inspector__prop .nx-binding-row", "__bind"),
+        "margin-block-start"
+      )
     );
-    expect(top + size).toBeLessThanOrEqual(bindTop);
-    // And no higher than half the icon over the row above: centred on the
-    // label's line, not lifted off it.
-    expect(top).toBeGreaterThanOrEqual(
-      (remOf("var(--nx-builder-line-height)") - size) / 2
-    );
+    expect(bindTop).toBeCloseTo(line + 0.25);
   });
 
   it("leaves the label room for it, held or not", () => {
@@ -223,20 +245,19 @@ describe("a placement's make-a-property row", () => {
     // The row's only controls: faded at rest, as a field's bind button is,
     // the row read as a name alone, and the button found by its name opened
     // a picker nobody had seen. No rule naming the row may fade them.
-    const rules = [...CHROME.matchAll(/([^{}]+)\{([^{}]*)\}/g)];
-    const rowRules = rules.filter(([, prelude]) =>
-      (prelude ?? "").includes("nx-make-setting")
+    const rowRules = RULES.filter(([prelude]) =>
+      prelude.includes("nx-make-setting")
     );
     expect(rowRules.length).toBeGreaterThan(0);
-    for (const [, prelude, body] of rowRules) {
-      expect(`${prelude ?? ""}{${body ?? ""}}`).not.toMatch(/opacity:\s*0;/);
+    for (const [prelude, body] of rowRules) {
+      expect(`${prelude}{${body}}`).not.toMatch(/opacity:\s*0;/);
     }
     // And the hover-to-show rule's rows leave it out.
-    const fade = rules.find(([, prelude]) =>
-      (prelude ?? "").includes(":not(:hover, :focus-within)")
+    const fade = RULES.find(([prelude]) =>
+      prelude.includes(":not(:hover, :focus-within)")
     );
     expect(fade).toBeDefined();
-    expect(fade?.[1]).not.toContain("nx-make-setting");
+    expect(fade?.[0]).not.toContain("nx-make-setting");
     expect(ruleBody(".nx-make-setting")).toContain("display: grid;");
   });
 });

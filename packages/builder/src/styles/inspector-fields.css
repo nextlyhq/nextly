@@ -400,15 +400,26 @@
 
 /*
  * Where the label sits above its field, the row's end slot holds the field's
- * own end control (a "Connect to a field" button) on the CONTROL's line. The
- * icon is centred on the label's line instead, so its foot ends where that
- * button begins: drawn 0.25rem down, it reached half a rem into the button
- * and a press meant for one could land on the other.
+ * own end control (a "Connect to a field" button) on the CONTROL's line, so
+ * the icon must end where that line begins. Drawn 0.25rem down on a 1rem
+ * label line it reached half a rem into the button, and a press meant for
+ * one could land on the other; lifted to centre on the line it reached into
+ * the section header above a section's first row instead. So the label's
+ * line is as tall as the icon here, padded evenly around its text, the icon
+ * sits on it from its top, and the bind button (`bindings.css`) moves down
+ * with the control.
  */
-.nx-inspector__prop:has([data-row="above"]) .nx-expose__toggle {
-  margin-top: calc(
-    (var(--nx-builder-line-height) - var(--nx-expose-toggle-size)) / 2
+.nx-inspector__prop .nx-inspector__field[data-row="above"] > label,
+.nx-inspector__prop
+  .nx-inspector__field[data-row="above"]
+  > .nx-inspector__field-name {
+  padding-block: calc(
+    (var(--nx-expose-toggle-size) - var(--nx-builder-line-height)) / 2
   );
+}
+
+.nx-inspector__prop:has([data-row="above"]) .nx-expose__toggle {
+  margin-top: 0;
 }
 
 .nx-expose__toggle:hover {
