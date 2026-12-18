@@ -56,6 +56,7 @@ import { CollectionRegistryService } from "../../../domains/collections/services
 import { FieldGroupRegistryService } from "../../../domains/field-groups/services/field-group-registry-service";
 import { SchemaEventsRepository } from "../../../domains/schema/events/schema-events-repository";
 import { setNonInteractive } from "../../../domains/schema/migrate/can-prompt";
+import { resolveDataLossConsent } from "../../../domains/schema/migrate/data-loss-consent";
 import { introspectLiveSnapshot } from "../../../domains/schema/pipeline/diff/introspect-live";
 import { assertBootPluginsInstalled } from "../../../domains/schema/ownership/plugin-install-gate";
 import { readPluginLifecycle } from "../../../domains/schema/ownership/plugin-lifecycle-state";
@@ -81,7 +82,10 @@ import { openCollectionRegistry } from "../db-sync-registry";
 import { runMigrate } from "../migrate";
 import { runMigrateCheck } from "../migrate-check";
 import { runMigrateCreate } from "../migrate-create";
-import { runPluginInstallAll } from "../plugin-lifecycle-runner";
+import {
+  runPluginInstallAll,
+  runPluginUninstall,
+} from "../plugin-lifecycle-runner";
 import { runPruneCommand } from "../prune";
 
 const PLUGIN = "@test/dpk";
@@ -829,6 +833,85 @@ for (const dialect of getConfiguredTestDialects()) {
       expect(said).toContain(`${EVENTS.slug} (${PLUGIN})`);
       expect(said).toContain("add the plugin back to your config");
       expect(said).toContain(`nextly plugins uninstall ${PLUGIN}`);
+    }, 300_000);
+
+    /** The app's own collection, which a case takes out of the config beside the plugin. */
+    const DRAFTS = defineCollection({
+      slug: "dpk_drafts",
+      fields: [text({ name: "title" })],
+    });
+    const DRAFTS_TABLE = "dc_dpk_drafts";
+
+    /**
+     * A site that keeps migration files, with the plugin taken out, migrated, added back and
+     * reinstated, then fully uninstalled, then taken out of the config again: its collections stay
+     * in the migration history, which every later migration carries.
+     */
+    async function uninstalledAndTakenOut(
+      also: readonly ReturnType<typeof defineCollection>[] = []
+    ): Promise<void> {
+      mkdirSync(join(dir, "migrations"));
+      const plus = (config: ReturnType<typeof defineConfig>) => ({
+        ...config,
+        collections: [...(config.collections ?? []), ...also],
+      });
+      loaded.config = onMigrations(plus(withPlugin()));
+      await migrateCreate("with_plugin");
+      await migrate();
+      await writeData();
+      await installAll();
+      loaded.config = onMigrations(plus(withoutPlugin()));
+      await migrate();
+      expect(await state()).toBe("removed-from-code");
+
+      loaded.config = onMigrations(plus(withPlugin()));
+      await migrate();
+      await installAll();
+      expect(await state()).toBe("installed");
+      await command(() =>
+        runPluginUninstall(
+          PLUGIN,
+          {
+            cwd: dir,
+            keepData: false,
+            yes: false,
+            consent: resolveDataLossConsent({ flag: true, env: {} }),
+          },
+          context()
+        )
+      );
+      expect(await state()).toBe("uninstalled");
+    }
+
+    // An uninstalled plugin's collections stay in the migration history, which `migrate:create`
+    // carries whatever the plugin's lifecycle state: `nextly prune` keeps their tables, so this
+    // database still matches its history.
+    it("nextly prune with consent, once the plugin was added back, uninstalled and taken out: its collections the history carries are kept", async () => {
+      await uninstalledAndTakenOut();
+      expect(await adapter.tableExists(EVENTS_TABLE)).toBe(true);
+
+      const said = await prune(onMigrations(withoutPlugin()));
+
+      expect(await adapter.tableExists(EVENTS_TABLE)).toBe(true);
+      expect(said).toContain(`${EVENTS.slug} (${PLUGIN})`);
+      expect(said).toContain("add the plugin back to your config");
+      expect(said).toContain(`nextly plugins uninstall ${PLUGIN}`);
+      // Exits 0, or not at all, where the configuration and its migrations agree.
+      await command(() =>
+        runMigrateCheck({ cwd: dir, dialect } as never, context())
+      );
+    }, 300_000);
+
+    // The control: a collection the app took out of its own code, which no plugin is recorded for,
+    // is pruned beside the plugin's kept one.
+    it("nextly prune with consent, on the same history: the app's own collection taken out is dropped", async () => {
+      await uninstalledAndTakenOut([DRAFTS]);
+      expect(await adapter.tableExists(DRAFTS_TABLE)).toBe(true);
+
+      await prune(onMigrations(withoutPlugin()));
+
+      expect(await adapter.tableExists(DRAFTS_TABLE)).toBe(false);
+      expect(await adapter.tableExists(EVENTS_TABLE)).toBe(true);
     }, 300_000);
 
     it("nextly prune with consent, on a site with no migration files: kept, naming its uninstall", async () => {
