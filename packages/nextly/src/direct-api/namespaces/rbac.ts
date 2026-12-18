@@ -84,7 +84,9 @@ export interface RolesNamespace {
   delete(args: DeleteRoleArgs): Promise<MutationResult<{ id: string }>>;
   getPermissions(args: GetRolePermissionsArgs): Promise<Permission[]>;
   setPermissions(args: SetRolePermissionsArgs): Promise<Permission[]>;
-  addPermission(args: AddRolePermissionArgs): Promise<{ added: boolean }>;
+  addPermission(
+    args: AddRolePermissionArgs
+  ): Promise<MutationResult<{ added: boolean }>>;
 }
 
 /**
