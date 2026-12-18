@@ -1101,9 +1101,15 @@ describe.each(getConfiguredTestDialects())(
           content.includes(index)
       );
       expect(change, "the change file names the index").toBeDefined();
-      const [up, down] = (change?.[1] ?? "").split("-- DOWN");
+      const [up, down = ""] = (change?.[1] ?? "").split("-- DOWN");
       expect(up).toContain(index);
-      expect(down ?? "").toContain(index);
+      // The index is made again only once the column it stands on is back.
+      const madeAt = down.search(
+        new RegExp(`CREATE (UNIQUE )?INDEX[^;]*${index}`)
+      );
+      const restoredAt = down.search(/ADD (COLUMN )?[`"]?code[`"]?/i);
+      expect(restoredAt, down).toBeGreaterThanOrEqual(0);
+      expect(madeAt, down).toBeGreaterThan(restoredAt);
     });
 
     it("takes a removed plugin's index with its field on a later save, once an earlier save adopted the handed table", async () => {

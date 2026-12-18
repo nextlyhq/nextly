@@ -129,10 +129,11 @@ const single = withIndex({ name: INDEX, columns: ["code"] });
 const composite = withIndex({ name: COMPOSITE, columns: ["code", "rank"] });
 const keyed = withIndex({ name: UNIQUE, columns: ["code"], unique: true });
 
-const fields = (withCode: boolean) => [
+const fields = (withCode: boolean, withExtra = false) => [
   text({ name: "title" }),
   ...(withCode ? [number({ name: "code" })] : []),
   number({ name: "rank" }),
+  ...(withExtra ? [number({ name: "extra" })] : []),
 ];
 const posts = () => defineCollection({ slug: SLUG, fields: fields(true) });
 
@@ -246,9 +247,10 @@ describeEachDialect(
 
     /** A start on `url` with `plugins` configured; the earlier start's services go. */
     async function boot(url: string, plugins: unknown[]) {
-      clearServices();
+      // The earlier start's teardown closes its connection before its services are cleared.
       await handle?.destroy();
       handle = undefined;
+      clearServices();
       handle = await createTestNextly({
         adapter: (await createAdapter({
           type: dialect,
@@ -445,12 +447,19 @@ describeEachDialect(
     // nextly migrate:create and nextly migrate
     // -----------------------------------------------------------------------
 
-    /** The app's configuration, with `plugin` or none, and with `code` or not. */
-    const configured = (plugin: unknown, withCode: boolean) =>
+    /** The app's configuration, with `plugin` or none, with `code` or not, and `extra` or not. */
+    const configured = (
+      plugin: unknown,
+      withCode: boolean,
+      withExtra = false
+    ) =>
       defineConfig({
         ...(plugin === undefined ? {} : { plugins: [plugin as never] }),
         collections: [
-          defineCollection({ slug: SLUG, fields: fields(withCode) }),
+          defineCollection({
+            slug: SLUG,
+            fields: fields(withCode, withExtra),
+          }),
         ],
         db: { migrationsDir: "./migrations" },
       });
@@ -598,7 +607,11 @@ describeEachDialect(
       expect(before.indexes).toContain(UNIQUE);
       expect(before.keys).toEqual(["post_code"]);
 
-      // Written where no database could be read, so nothing judged it there.
+      // An earlier pending file adds `extra`; then the file removing `code` is written where no
+      // database could be read, so nothing judged it there.
+      wentThrough(
+        await migrateCreate("add_extra", configured(keyed, true, true))
+      );
       use(
         dialect === "sqlite"
           ? `file:${join(dir, "absent.db")}`
@@ -606,17 +619,19 @@ describeEachDialect(
       );
       const created = await migrateCreate(
         "remove_code",
-        configured(undefined, false)
+        configured(undefined, false, true)
       );
       wentThrough(created);
       use(url);
-      const ran = await migrate(configured(undefined, false));
+      const ran = await migrate(configured(undefined, false, true));
 
       expect(ran.code, ran.said).toBe(1);
       expect(ran.said).toContain(KEY);
       expect(ran.said).toContain("own table");
-      // Nothing ran: the column, the unique index and the key are as they were.
+      // Nothing ran, the earlier pending file included: no `extra`, and the column, the unique
+      // index and the key are as they were.
       expect(await shapeOf(url)).toEqual(before);
+      expect((await shapeOf(url)).columns).not.toContain("extra");
     }, 120_000);
   }
 );

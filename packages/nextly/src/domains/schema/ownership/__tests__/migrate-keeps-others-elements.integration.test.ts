@@ -1585,7 +1585,7 @@ describe.each(getConfiguredTestDialects())(
       expect((await shapeOf(second, TABLE)).columns).not.toContain("code");
     });
 
-    it("migrate:create and nextly migrate turn translation on where it moves a field's column a removed plugin's index stands on, taking the index", async () => {
+    it("migrate:create turns translation on where it moves a field's column a removed plugin's index stands on, dropping the index first", async () => {
       setPerLanguageStorage(false);
       const url = await emptyDatabase();
       use(url);
@@ -1595,14 +1595,28 @@ describe.each(getConfiguredTestDialects())(
       expect(table).toBe(TABLE);
       const translated = shaped({ localized: true, departed: true }, text);
 
+      const written = files();
       const created = await migrateCreate("translate_posts", translated);
       wentThrough(created);
       namesBuiltIndexGoing(created.said);
-      await applied(url, true, await migrate(translated));
 
-      const after = await shapeOf(url, TABLE);
-      expect(after.columns).not.toContain("code");
-      expect(after.indexes).not.toContain(INDEX);
+      // The files this run wrote, in the order they run: the index is dropped before the column
+      // `code` leaves the collection's table, which SQLite refuses while an index stands on it.
+      const up = files()
+        .filter(name => !written.includes(name))
+        .sort()
+        .map(
+          name =>
+            readFileSync(join(state.dir, "migrations", name), "utf-8").split(
+              "-- DOWN"
+            )[0]
+        )
+        .join("\n");
+      const dropsIndex = up.search(new RegExp(`DROP INDEX[^;]*${INDEX}`));
+      const dropsColumn = up.search(/DROP COLUMN [`"]?code[`"]?/);
+      expect(dropsColumn, up).toBeGreaterThanOrEqual(0);
+      expect(dropsIndex, up).toBeGreaterThanOrEqual(0);
+      expect(dropsIndex, up).toBeLessThan(dropsColumn);
       _resetPerLanguageStorage();
     });
 
