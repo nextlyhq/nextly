@@ -126,6 +126,30 @@ Nothing a terminal can send approves it: no answer, flag or command. The request
 
 Only an address on the site's own origin is opened or drawn. A link to anywhere else is printed and nothing more.
 
+### When a run asks first
+
+A change you run on a live site from your own terminal asks before it is sent. The command line asks the site for the run's plan with a dry run, prints it, then asks:
+
+```text
+Plan 0193b1f4-… · level change
+  - Publish post 128
+Run this on example.com? [y/N]
+```
+
+Only `y` or `yes` runs it. Enter, `n`, Ctrl-C and the end of input are all no: nothing is sent to run, and the command ends with 2 (`SITE_RUN_DECLINED`). Where the site can't answer the dry run, the command line says so in one line and asks on a summary of the command and its input instead, with any value that looks like a password, token or key shown as `[redacted]`.
+
+A run that removes content or media asks you to type the site's saved name instead of y/N:
+
+```text
+This removes content or media on example.com. Type the site's name, live, to run it:
+```
+
+Anything but the name exactly is no.
+
+Only a change asks. A read or a draft asks nothing, and a critical run waits for approval on the site, as above. Nothing is asked of an agent, with an agent pass or as a coding agent, whose runs the site's own rules decide, nor where nobody can answer: output that isn't a terminal, CI, or `--non-interactive`. Under `--json` the question goes to standard error, and the document's `declined` is `true` when you answered no, so a script can tell a declined run from one that failed.
+
+`--yes` answers the y/N question without asking. It never types the name for a run that removes content or media (exit 1), and an agent's `--yes` answers nothing on a live site (exit 2): both end with `YES_NOT_ACCEPTED` and send nothing to run. Commands that can't change anything on a site don't take `--yes`.
+
 A command that runs only on this machine is refused with `--site`, or with `NEXTLY_SITE` set. Commands that change only files in the project, such as `nextly sites add`, ignore `NEXTLY_SITE`.
 
 `nextly whoami --site live` names who you are signed in to the site as:

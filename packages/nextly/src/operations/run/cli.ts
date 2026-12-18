@@ -46,7 +46,7 @@ import type { Command } from "commander";
 
 import { followsHeldRun, heldLines } from "../../cli/approval-wait";
 import { followHeldRun } from "../../cli/approval-wait/follow-on-site";
-import { withoutControls } from "../../cli/commands/login-site";
+import { withoutControls, type SiteFetch } from "../../cli/commands/login-site";
 import { withBootedPlugins } from "../../cli/commands/plugin-hook-boot";
 import { createContext, type GlobalOptions } from "../../cli/context";
 import { databaseText } from "../../cli/database-target";
@@ -113,6 +113,12 @@ import {
   interruptibleWait,
   progressLine,
 } from "../../cli/render/wait";
+import {
+  askBeforeRun,
+  type AskDeps,
+  type AskedBeforeRun,
+} from "../../cli/site-questions/ask-before-run";
+import { answerAtTerminal } from "../../cli/site-questions/terminal-answer";
 import { exitRun } from "../../cli/usage-data/exit";
 import { createCliAdapter, openDryRunAdapter } from "../../cli/utils/adapter";
 import { databaseEnvOrThrow } from "../../cli/utils/command-prerequisites";
@@ -126,6 +132,7 @@ import {
   type ThisDatabaseEnvironment,
 } from "../../domains/environments/this-database";
 import type { JobRegistry } from "../../domains/jobs/job-registry";
+import { canPrompt } from "../../domains/schema/migrate/can-prompt";
 import { getEventBus } from "../../events/event-bus";
 import { JOBS_OPERATION_IDS } from "../core/jobs";
 import type { Door, OperationDefinition, OperationPlan } from "../definition";
@@ -802,11 +809,70 @@ async function heldEnding(
 }
 
 /**
+ * What asking about a run of `operation` with `input` on `site` needs (`cli/site-questions`):
+ * whether this terminal can be asked and who runs the command, the site's plan from a dry run
+ * through its door, and the person's terminal, every line written made safe to print.
+ */
+async function questionDeps(
+  site: ReachedSite,
+  operation: Pick<OperationDefinition, "id">,
+  input: unknown,
+  fetch: SiteFetch
+): Promise<AskDeps> {
+  return {
+    facts: {
+      canPrompt: canPrompt(),
+      siteAgent: site.caller.agent,
+      localAgent: await agentIn(process.env),
+    },
+    plan: async () =>
+      (
+        await runOnSite(
+          site,
+          { operation: operation.id, input, dryRun: true },
+          fetch
+        )
+      ).plan,
+    planLines,
+    answer: answerAtTerminal,
+    // On standard error, so `--json` stays one document; with no control character, since a
+    // plan's lines are the site's text.
+    write: line => {
+      process.stderr.write(`${withoutControls(line)}\n`);
+    },
+  };
+}
+
+/**
+ * The outcome of a run on a saved site that ended at its question (`cli/site-questions`), with
+ * nothing sent to run: the document says whether the person declined it, and carries the plan
+ * they were shown, beside what `reached` says of the site and who the run acted as.
+ */
+function notSentOutcome(
+  asked: Extract<AskedBeforeRun, { go: false }>,
+  reached: Pick<
+    RunOutcome<unknown>,
+    "target" | "actor" | "environment" | "held"
+  >
+): RunOutcome<unknown> {
+  return {
+    exitCode: asked.exitCode,
+    result: null,
+    errors: [asked.error],
+    ...reached,
+    declined: asked.declined,
+    ...(asked.plan === undefined ? {} : { plan: documentPlanOf(asked.plan) }),
+  };
+}
+
+/**
  * Runs `operation` for the parsed `command` on the saved site `name`, through its command door
  * (`cli/door-client/site-run`), the project in `projectFolder` naming it. Nothing of this machine's
  * database is named, read or opened, whatever `DATABASE_URL` says. Before the operation is sent,
- * the run's target line names the site and who the run acts as there. Never throws: a refusal ends
- * the run with 2 where something named must be fixed or allowed first, and anything else with 1.
+ * the run's target line names the site and who the run acts as there, and a person's own change is
+ * asked about at their terminal (`cli/site-questions`): a no, or a `--yes` that can't answer, ends
+ * the run with nothing sent to run. Never throws: a refusal ends the run with 2 where something
+ * named must be fixed or allowed first, and anything else with 1.
  */
 async function savedSiteOutcome(
   operation: OperationDefinition,
@@ -859,13 +925,28 @@ async function savedSiteOutcome(
     announceStart(liveLine(site, runLineInColor()));
     // The site's own environment wins over the one the project saved it with: both are named.
     for (const line of savedEnvironmentNotice(site)) announceStart(line);
+    const dryRun = command.opts<{ dryRun?: boolean }>().dryRun === true;
+    const asked = await askBeforeRun(
+      {
+        operation,
+        site: site.saved,
+        input,
+        yes: command.opts<{ yes?: boolean }>().yes === true,
+        dryRun,
+      },
+      await questionDeps(site, operation, input, deps.fetch)
+    );
+    if (!asked.go) {
+      return notSentOutcome(asked, {
+        target,
+        actor,
+        environment: report.environment,
+        held: report.held,
+      });
+    }
     const answer = await runOnSite(
       site,
-      {
-        operation: operation.id,
-        input,
-        dryRun: command.opts<{ dryRun?: boolean }>().dryRun === true,
-      },
+      { operation: operation.id, input, dryRun },
       deps.fetch
     );
     if (answer.plan !== undefined) keepPlan(answer.plan);

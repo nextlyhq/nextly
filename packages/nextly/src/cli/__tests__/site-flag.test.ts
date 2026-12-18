@@ -21,11 +21,17 @@
  *   `DATABASE_URL` set, which is never named or reached instead.
  * - `NEXTLY_SITE` set only in `.env` is never read: `site-flag-env-file.test.ts` runs the real
  *   process for it.
+ * - A person's own change, at a terminal that can be asked, is asked about before it is sent: the
+ *   site's plan from a dry run (or, where that fails, a summary of the input with its secrets
+ *   hidden), then `Run this on <host>? [y/N]`, or the site's saved name typed for a run removing
+ *   media. A no sends nothing to run, read from what the site received; `--yes` answers the y/N
+ *   alone, and nothing for an agent; `--json` says whether the run was declined.
  *
  * What separates a correct run from a plausible broken one: a run that falls back to the database
  * when the door is shut; a target line printed on standard output, or after the operation was
  * sent; a call sent before the operation is known to be offered, or before a sign-in is found; a
- * site's text printed as it came.
+ * site's text printed as it came; a run sent to the site after its question was answered no, or
+ * without a question where a person could be asked.
  */
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -50,6 +56,21 @@ import {
   type FixtureSite,
 } from "./helpers/fixture-site";
 import { withoutAgentMarkers } from "./helpers/agent-markers";
+
+/** The answers the person types at the terminal, in order (null: Ctrl-C or end of input), and each question asked. */
+const terminal = vi.hoisted(() => ({
+  answers: [] as (string | null)[],
+  asked: [] as string[],
+}));
+
+// The person at the terminal, played from `terminal.answers`: a question no answer is queued for
+// is met as Ctrl-C.
+vi.mock("../site-questions/terminal-answer", () => ({
+  answerAtTerminal: (question: string) => {
+    terminal.asked.push(question);
+    return Promise.resolve(terminal.answers.shift() ?? null);
+  },
+}));
 
 // No system keychain here: every sign-in is kept in the file of the test's own settings folder.
 vi.mock("@napi-rs/keyring", () => ({
@@ -926,5 +947,343 @@ describe("nextly whoami --site", () => {
       "GET /admin/api/command/discovery",
       "GET /admin/api/command/caller",
     ]);
+  });
+});
+
+describe("a person's own change on a live site", () => {
+  /** A change that offers a dry run, and one that removes media, both through the site's door. */
+  const POSTS_PUBLISH = writeOperation({
+    input: z.object({ id: z.string(), apiToken: z.string().optional() }),
+  });
+  const MEDIA_DELETE = writeOperation({
+    id: "media.delete",
+    command: ["media", "delete"],
+    summary: "Delete a media item",
+    effects: {
+      destroys: true,
+      idempotent: true,
+      outside: false,
+      spendsAi: false,
+    },
+    permission: { kind: "permission", name: "delete-media" },
+    examples: [{ summary: "Delete media item 128", input: { id: "128" } }],
+  });
+  const QUESTIONED = [...OPERATIONS, POSTS_PUBLISH, MEDIA_DELETE];
+
+  /** `nextly <args>` with the questioned operations as well. */
+  const run = (...args: string[]) => runProgram(args, QUESTIONED);
+
+  /** The calls that sent the run itself, not its dry run. */
+  const realRuns = () =>
+    site.requests.filter(
+      request =>
+        request.method === "POST" &&
+        request.path.endsWith("/command") &&
+        (request.body as { dryRun?: boolean } | undefined)?.dryRun !== true
+    );
+  /** The dry runs the site was sent. */
+  const dryRuns = () =>
+    site.requests.filter(
+      request =>
+        request.path.endsWith("/command") &&
+        (request.body as { dryRun?: boolean } | undefined)?.dryRun === true
+    );
+
+  /** The site answers a dry run with a plan at `change`, and a run as done. */
+  function answersRuns(): void {
+    site.routes.set("POST /command", request => {
+      const body = request.body as { operation: string; dryRun?: boolean };
+      return body.dryRun === true
+        ? {
+            status: 200,
+            body: {
+              operation: body.operation,
+              status: "planned",
+              exitCode: 0,
+              plan: {
+                id: "plan-1",
+                fingerprint: "fp-1",
+                level: "change",
+                steps: [`Would run ${body.operation} on item 128`],
+                triggers: [],
+              },
+            },
+          }
+        : {
+            status: 200,
+            body: {
+              operation: body.operation,
+              status: "done",
+              exitCode: 0,
+              result: { id: "128" },
+            },
+          };
+    });
+  }
+
+  /** Whether standard output was a terminal before the test set it. */
+  let stdoutWasTerminal: boolean | undefined;
+
+  beforeEach(async () => {
+    terminal.answers = [];
+    terminal.asked = [];
+    // A terminal that can be asked: standard output one too, and no CI.
+    stdoutWasTerminal = process.stdout.isTTY;
+    Object.defineProperty(process.stdout, "isTTY", {
+      value: true,
+      configurable: true,
+    });
+    vi.stubEnv("CI", "");
+    site.answer = {
+      kind: "document",
+      document: {
+        ...fixtureDocument(site.url),
+        operations: [POSTS_PUBLISH, MEDIA_DELETE, POSTS_LIST].map(op => ({
+          id: op.id,
+          version: 1,
+          command: [...op.command],
+          level: op.level,
+          long: false,
+        })),
+      },
+    };
+    await signIn();
+    answersCaller("Sara Malik");
+    answersRuns();
+  });
+  afterEach(() => {
+    Object.defineProperty(process.stdout, "isTTY", {
+      value: stdoutWasTerminal,
+      configurable: true,
+    });
+  });
+
+  const host = () => new URL(site.url).host;
+
+  it.each([
+    ["Enter", ""],
+    ["n", "n"],
+    ["Ctrl-C or the end of input", null],
+  ])(
+    "shows the site's plan and asks; %s sends nothing to run, exit 2",
+    async (_said, answer) => {
+      terminal.answers = [answer];
+      const declined = await run(
+        "posts",
+        "publish",
+        "--id",
+        "128",
+        "--site",
+        "live"
+      );
+      expect(declined.code).toBe(2);
+      expect(terminal.asked).toEqual([`Run this on ${host()}? [y/N]`]);
+      expect(declined.stderr).toContain("Would run posts.publish on item 128");
+      expect(declined.stderr).toContain("SITE_RUN_DECLINED");
+      // The site was asked for the plan, and never sent the run.
+      expect(dryRuns()).toHaveLength(1);
+      expect(realRuns()).toEqual([]);
+    }
+  );
+
+  it("sends the run once the person answers y", async () => {
+    terminal.answers = ["y"];
+    const ran = await run("posts", "publish", "--id", "128", "--site", "live");
+    expect(ran.code, ran.stderr).toBe(0);
+    expect(realRuns().map(request => request.body)).toEqual([
+      { operation: "posts.publish", input: { id: "128" } },
+    ]);
+  });
+
+  it("asks nothing for a run that can't write, and nothing for an agent's run", async () => {
+    const read = await run("posts", "list", "--site", "live");
+    expect(read.code, read.stderr).toBe(0);
+    answersCaller("Sara Malik", "an agent");
+    const agents = await run(
+      "posts",
+      "publish",
+      "--id",
+      "128",
+      "--site",
+      "live"
+    );
+    expect(agents.code, agents.stderr).toBe(0);
+    expect(terminal.asked).toEqual([]);
+    expect(realRuns()).toHaveLength(2);
+  });
+
+  it("takes the site's name typed exactly for a run removing media; another name sends nothing", async () => {
+    terminal.answers = ["Live"];
+    const wrong = await run("media", "delete", "--id", "128", "--site", "live");
+    expect(wrong.code).toBe(2);
+    expect(terminal.asked).toEqual([
+      `This removes content or media on ${host()}. Type the site's name, live, to run it:`,
+    ]);
+    expect(wrong.stderr).toContain('the name typed is not "live"');
+    expect(realRuns()).toEqual([]);
+
+    terminal.answers = ["live"];
+    const typed = await run("media", "delete", "--id", "128", "--site", "live");
+    expect(typed.code, typed.stderr).toBe(0);
+    expect(realRuns().map(request => request.body)).toEqual([
+      { operation: "media.delete", input: { id: "128" } },
+    ]);
+  });
+
+  it("says a failed dry run in one line and still asks, on a summary with secrets hidden", async () => {
+    site.routes.set("POST /command", request =>
+      (request.body as { dryRun?: boolean }).dryRun === true
+        ? {
+            status: 500,
+            body: {
+              error: { code: "INTERNAL_ERROR", message: "Plan failed." },
+            },
+          }
+        : { status: 200, body: { status: "done", exitCode: 0 } }
+    );
+    terminal.answers = [""];
+    const asked = await run(
+      "posts",
+      "publish",
+      "--data",
+      '{"id":"128","apiToken":"tok-s3cret-value"}',
+      "--site",
+      "live"
+    );
+    expect(asked.code).toBe(2);
+    const lines = asked.stderr.split("\n");
+    expect(
+      lines.filter(line => line.startsWith("Could not get the plan from"))
+    ).toHaveLength(1);
+    expect(lines).toContain(`Run \`nextly posts publish\` on ${host()} with:`);
+    expect(lines).toContain('  id: "128"');
+    expect(lines).toContain("  apiToken: [redacted]");
+    expect(asked.stdout + asked.stderr).not.toContain("tok-s3cret-value");
+    expect(terminal.asked).toEqual([`Run this on ${host()}? [y/N]`]);
+    expect(realRuns()).toEqual([]);
+  });
+
+  it("takes --yes for the y/N without asking", async () => {
+    const ran = await run(
+      "posts",
+      "publish",
+      "--id",
+      "128",
+      "--site",
+      "live",
+      "--yes"
+    );
+    expect(ran.code, ran.stderr).toBe(0);
+    expect(terminal.asked).toEqual([]);
+    expect(realRuns()).toHaveLength(1);
+  });
+
+  it("refuses --yes for the typed name with exit 1, sending nothing to run", async () => {
+    const refused = await run(
+      "media",
+      "delete",
+      "--id",
+      "128",
+      "--site",
+      "live",
+      "--yes"
+    );
+    expect(refused.code).toBe(1);
+    expect(refused.stderr).toContain("YES_NOT_ACCEPTED");
+    expect(refused.stderr).toContain("--yes never gives it");
+    expect(terminal.asked).toEqual([]);
+    expect(realRuns()).toEqual([]);
+  });
+
+  it("refuses an agent's --yes with exit 2, sending nothing to run", async () => {
+    answersCaller("Sara Malik", "an agent");
+    const refused = await run(
+      "posts",
+      "publish",
+      "--id",
+      "128",
+      "--site",
+      "live",
+      "--yes"
+    );
+    expect(refused.code).toBe(2);
+    expect(refused.stderr).toContain(
+      "an agent's --yes counts only on the person's own machine"
+    );
+    expect(realRuns()).toEqual([]);
+  });
+
+  it("refuses --yes on a command that can't write, as a flag it does not take", async () => {
+    const refused = await run("posts", "list", "--site", "live", "--yes");
+    // As every flag a command does not take is refused: the usage error, before anything runs.
+    expect(refused.code).toBe(1);
+    expect(refused.stderr).toContain("unknown option '--yes'");
+    expect(site.requests).toEqual([]);
+  });
+
+  it("says under --json whether the run was declined, apart from a run the site refused", async () => {
+    terminal.answers = ["n"];
+    const declined = await run(
+      "posts",
+      "publish",
+      "--id",
+      "128",
+      "--site",
+      "live",
+      "--json"
+    );
+    expect(declined.code).toBe(2);
+    // The question went to standard error, so standard output holds the one document.
+    expect(declined.stdout).not.toContain("[y/N]");
+    expect(documentOf(declined.stdout)).toMatchObject({
+      ok: false,
+      exitCode: 2,
+      declined: true,
+      plan: { id: "plan-1", level: "change" },
+      errors: [{ code: "SITE_RUN_DECLINED" }],
+    });
+
+    site.routes.set("POST /command", request =>
+      (request.body as { dryRun?: boolean }).dryRun === true
+        ? {
+            status: 200,
+            body: {
+              status: "planned",
+              exitCode: 0,
+              plan: {
+                id: "plan-2",
+                fingerprint: "fp-2",
+                level: "change",
+                steps: [],
+                triggers: [],
+              },
+            },
+          }
+        : {
+            status: 403,
+            body: {
+              error: {
+                code: "ACTING_PERSON_NOT_PERMITTED",
+                message: "Sara Malik may not publish posts.",
+              },
+            },
+          }
+    );
+    terminal.answers = ["y"];
+    const refused = await run(
+      "posts",
+      "publish",
+      "--id",
+      "128",
+      "--site",
+      "live",
+      "--json"
+    );
+    expect(refused.code).toBe(2);
+    expect(documentOf(refused.stdout)).toMatchObject({
+      ok: false,
+      exitCode: 2,
+      declined: false,
+    });
   });
 });

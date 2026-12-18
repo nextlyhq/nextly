@@ -3,8 +3,8 @@
  *
  * Every command's document has the same envelope: the result's shape and its version, the command
  * and Nextly's version, the operation, whether the run succeeded and its exit code, where it ran
- * and as whom, the environment of the site it worked on and whether that site is held, its result, its plan, approval, background job and page where it has them, and its
- * errors and warnings in the CLI's error shape. Every key is always present, an absent fact null,
+ * and as whom, the environment of the site it worked on and whether that site is held, its result, its plan, approval, background job and page where it has them, whether
+ * the person declined it at the terminal, and its errors and warnings in the CLI's error shape. Every key is always present, an absent fact null,
  * so a reader never has to tell a missing key from a renamed one. A field is never removed or
  * given a new meaning without a new version of the result's shape.
  *
@@ -151,6 +151,8 @@ export interface RunOutcome<Result> {
   approval?: DocumentApproval;
   job?: DocumentJob;
   page?: ListPage;
+  /** The person answered no to the run's question at the terminal, so nothing was sent to run. */
+  declined?: boolean;
 }
 
 export interface JsonDocument<Result> {
@@ -183,6 +185,13 @@ export interface JsonDocument<Result> {
   approval: DocumentApproval | null;
   job: DocumentJob | null;
   page: ListPage | null;
+  /**
+   * Whether the person answered no to the run's question at the terminal (a run on a live site
+   * asks before a change), so nothing was sent to run: true tells a declined run from one that
+   * failed or was refused, which both end with `ok` false too. False for every run not declined,
+   * a run never asked included.
+   */
+  declined: boolean;
   errors: DocumentProblem[];
   warnings: DocumentProblem[];
 }
@@ -233,6 +242,7 @@ export function documentOf<Result>(args: {
     approval: outcome.approval ?? null,
     job: outcome.job ?? null,
     page: outcome.page ?? null,
+    declined: outcome.declined === true,
     errors,
     warnings: (outcome.warnings ?? []).map(documentProblemOf),
   };

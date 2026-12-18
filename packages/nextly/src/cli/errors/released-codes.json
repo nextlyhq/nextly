@@ -354,5 +354,7 @@
   "NOT_A_LOCAL_DATABASE": "The command line was asked to run without asking against a database that is not on this machine, so the run was refused before anything was changed.",
   "UNKNOWN_CALLER": "The approval rules were asked about a caller of a kind they don't know, so the run was refused before anything was changed.",
   "PRODUCTION_DATABASE_REFUSED": "This machine's command line was asked for a critical or data-losing run on a database stamped production, or whose stamp couldn't be read, without that run's leave, so nothing was changed.",
-  "AI_IMAGE_INPUT_UNAVAILABLE": "An AI task needs a model to see an image, which this version of the AI package can't send yet, so nothing was sent to a model and nothing was written."
+  "AI_IMAGE_INPUT_UNAVAILABLE": "An AI task needs a model to see an image, which this version of the AI package can't send yet, so nothing was sent to a model and nothing was written.",
+  "SITE_RUN_DECLINED": "A change on a live site was not confirmed at the terminal: its question was answered no or left unanswered, or the site's name was typed wrong, so nothing was sent to run.",
+  "YES_NOT_ACCEPTED": "--yes was given for a question it never answers: consent to remove content or media on a live site, or a live site's question about an agent's run, so nothing was sent to run."
 }
