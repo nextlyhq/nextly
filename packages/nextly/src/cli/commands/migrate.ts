@@ -2373,7 +2373,7 @@ async function recordElementOwners(
   // recorded only by a run that applied them: a run scoped to plugins' modules, as `nextly plugins
   // install` runs, would claim an element the database does not hold yet.
   if (contributors === undefined) {
-    await recordEntityElementOwners(schema, deps.dialect, owners);
+    await recordEntityElementOwners(schema, deps.db, deps.dialect, owners);
   }
   const elementOwners = schema.elementOwners;
   if (elementOwners.size === 0) return;
@@ -2446,6 +2446,7 @@ async function recordElementOwners(
  */
 async function recordEntityElementOwners(
   schema: ExtensionSchema,
+  db: unknown,
   dialect: SupportedDialect,
   owners: {
     read(tables?: readonly string[]): Promise<OwnerRecord[]>;
@@ -2454,12 +2455,31 @@ async function recordEntityElementOwners(
 ): Promise<void> {
   const judged = await entityElementsJudged(schema, dialect, owners);
   if (judged === undefined) return;
-  const { ownerRowsToRecord } = await import(
-    "../../domains/schema/ownership/kept-elements"
-  );
+  const [{ ownerRowsToRecord }, { LIVE_DIMENSION }] = await Promise.all([
+    import("../../domains/schema/ownership/kept-elements"),
+    import("../../domains/schema/ownership/retired-elements"),
+  ]);
+  // Only what the database holds: a run that stopped short of the file making an element (a
+  // `--step`, or a failure part way) claims nothing for it; the run that reaches it records it.
+  const live = await introspectLiveSnapshot(db, dialect, [
+    ...new Set(judged.onEntities.map(element => element.table)),
+  ]);
+  const holds = (element: ContributedElement): boolean => {
+    const table = live.tables.find(
+      each => each.name.toLowerCase() === element.table.toLowerCase()
+    );
+    const named = table?.[LIVE_DIMENSION[element.elementKind]] as
+      | readonly { name: string }[]
+      | undefined;
+    return (
+      named?.some(
+        each => each.name.toLowerCase() === element.elementName.toLowerCase()
+      ) ?? false
+    );
+  };
   await owners.upsert(
     ownerRowsToRecord(
-      judged.onEntities,
+      judged.onEntities.filter(holds),
       new Set(schema.owners.keys()),
       judged.existing
     )

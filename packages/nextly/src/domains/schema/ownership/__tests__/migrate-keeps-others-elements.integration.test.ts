@@ -564,12 +564,19 @@ describe.each(getConfiguredTestDialects())(
     }
 
     /** `nextly migrate` with `config`: its exit code and what it said. */
-    async function migrate(config: unknown) {
+    async function migrate(config: unknown, step?: number) {
       state.config = config;
       tick();
       const { context, said } = command();
       const code = await run(said, () =>
-        runMigrate({ cwd: state.dir, ...CONSENT }, context)
+        runMigrate(
+          {
+            cwd: state.dir,
+            ...CONSENT,
+            ...(step === undefined ? {} : { step }),
+          },
+          context
+        )
       );
       return { code, said: said.join("\n") };
     }
@@ -1482,6 +1489,33 @@ describe.each(getConfiguredTestDialects())(
         expect(ran.said).toContain(part);
       }
       expect(await shapeOf(url, TABLE)).toEqual(before);
+    });
+
+    it("nextly migrate records no row for a plugin's index whose file a --step run has not reached", async () => {
+      const url = await emptyDatabase();
+      use(url);
+      // The collection first, then the plugin's index in a file of its own.
+      wentThrough(await migrateCreate("add_posts", pluggedWith(false, true)));
+      wentThrough(await migrateCreate("add_index", pluggedWith(true, true)));
+
+      wentThrough(await migrate(pluggedWith(true, true), 1));
+
+      // The control: the step left the index's file pending, so the index is not there.
+      expect((await shapeOf(url, TABLE)).indexes).not.toContain(DECLARED_INDEX);
+      expect(
+        (await pluginRows(url)).filter(
+          row => row.elementName === DECLARED_INDEX
+        )
+      ).toEqual([]);
+
+      // The next run reaches the file, makes the index and records it.
+      wentThrough(await migrate(pluggedWith(true, true)));
+      expect((await shapeOf(url, TABLE)).indexes).toContain(DECLARED_INDEX);
+      expect(
+        (await pluginRows(url))
+          .filter(row => row.elementName === DECLARED_INDEX)
+          .map(row => row.ownerId)
+      ).toEqual([PLUGIN]);
     });
 
     it("nextly migrate refuses, before the first file runs, a plugin taking over an index another plugin recorded on the app's table", async () => {
