@@ -172,13 +172,9 @@ class Names {
   }
 
   value(value: unknown, seen = new Set<unknown>()): unknown {
+    if (value === null || typeof value !== "object") return this.scalar(value);
     if (value instanceof Date) return "<time>";
-    if (typeof value === "number") return isEpoch(value) ? "<time>" : value;
-    if (typeof value === "bigint") return `${value}n`;
-    if (typeof value === "function") return "<function>";
-    if (typeof value === "string") return this.json(value);
     if (value instanceof Uint8Array) return `<bytes ${value.length}>`;
-    if (value === null || typeof value !== "object") return value;
     if (seen.has(value)) return "<seen>";
     seen.add(value);
     if (Array.isArray(value)) return value.map(item => this.value(item, seen));
@@ -190,6 +186,15 @@ class Names {
       );
     }
     return out;
+  }
+
+  /** A value that is not an object: a time, a string's ids and times named, or as it is. */
+  private scalar(value: unknown): unknown {
+    if (typeof value === "number") return isEpoch(value) ? "<time>" : value;
+    if (typeof value === "string") return this.json(value);
+    if (typeof value === "bigint") return `${value}n`;
+    if (typeof value === "function") return "<function>";
+    return value;
   }
 
   /** A string, or the JSON it holds, with every id and time in it named. */

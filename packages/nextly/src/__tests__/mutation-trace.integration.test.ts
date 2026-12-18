@@ -120,11 +120,12 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
 
 /** The doors the scenarios write through, as real callers reach them. */
 function doors(t: TestNextly) {
-  const handler = t.getService<CollectionsHandler>("collectionsHandler");
+  const handler: CollectionsHandler = t.getService("collectionsHandler");
+  const singles: SingleEntryService = t.getService("singleEntryService");
   return {
     handler,
     entries: handler.getEntryService() as CollectionEntryService,
-    singles: t.getService<SingleEntryService>("singleEntryService"),
+    singles,
   };
 }
 
@@ -335,7 +336,6 @@ const SCENARIOS: Scenario[] = [
           entryId: id,
           version: overwrite,
           locale: "en",
-          overrideAccess: true,
         })
       );
     },
@@ -494,7 +494,6 @@ const SCENARIOS: Scenario[] = [
           entryId: id,
           version: overwrite,
           locale: "en",
-          overrideAccess: true,
         })
       );
     },
@@ -649,7 +648,6 @@ const SCENARIOS: Scenario[] = [
           slug: SETTINGS_I18N,
           locale: "en",
           version: overwrite,
-          overrideAccess: true,
         })
       );
     },
