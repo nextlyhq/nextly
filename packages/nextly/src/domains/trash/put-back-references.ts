@@ -209,7 +209,7 @@ async function linksUnchangedSince(
   const kept = incoming.othersBySource;
   // Answered by `fold`'s key, as the database compares ids.
   if (kept === undefined) return new Set([...present].map(fold));
-  const now = await otherLinksOf(tx, incoming, [...present], entryId);
+  const now = await otherLinksOf(tx, incoming, [...present], entryId, fold);
   const keptBy = new Map(
     Object.entries(kept).map(([id, others]) => [fold(id), others])
   );

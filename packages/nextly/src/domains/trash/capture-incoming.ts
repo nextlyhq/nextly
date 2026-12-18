@@ -158,15 +158,23 @@ const LINK_CHUNK = 200;
  * What each of `sourceIds` links in a junction besides `entryId`, by its
  * id, each list sorted: a source linking nothing else has an empty one. The
  * one reading of a source's links the capture keeps and a restore compares
- * against, so the two are read alike.
+ * against, so the two are read alike. A junction row is matched to its
+ * source as the database compares ids (`fold`, the dialect's `idFolding`):
+ * on MySQL a row may spell the source's id in another case.
  */
 export async function otherLinksOf(
   tx: TransactionContext,
   junction: { table: string; sourceColumn: string; targetColumn: string },
   sourceIds: readonly string[],
-  entryId: string
+  entryId: string,
+  fold: (id: string) => string
 ): Promise<Map<string, string[]>> {
   const links = new Map<string, string[]>(sourceIds.map(id => [id, []]));
+  // Each source's list, by its folded id, so a row in any spelling of it
+  // lands in the list kept under the spelling asked for.
+  const byFold = new Map(
+    [...links].map(([id, list]) => [fold(id), list] as const)
+  );
   const source = sql.identifier(junction.sourceColumn);
   const target = sql.identifier(junction.targetColumn);
   for (let at = 0; at < sourceIds.length; at += LINK_CHUNK) {
@@ -181,7 +189,7 @@ export async function otherLinksOf(
       )}) AND ${target} <> ${entryId}${currentReadLock(tx)}`
     );
     for (const row of rows) {
-      links.get(String(row.source_id))?.push(String(row.target_id));
+      byFold.get(fold(String(row.source_id)))?.push(String(row.target_id));
     }
   }
   for (const list of links.values()) list.sort();
@@ -193,8 +201,9 @@ async function incomingLinks(
   source: RegistryRow,
   field: CapturedField,
   target: { slug: string; entryId: string },
-  tableExists: (table: string) => Promise<boolean>
+  input: Pick<IncomingInput, "tableExists" | "fold">
 ): Promise<KeptIncoming | undefined> {
+  const { tableExists } = input;
   const table = junctionTableTo(source.tableName, target.slug, field);
   if (!(await tableExists(table))) return undefined;
   const { sourceColumn, targetColumn } = junctionLinkColumnsOf(
@@ -214,7 +223,8 @@ async function incomingLinks(
     tx,
     { table, sourceColumn, targetColumn },
     sourceIds,
-    target.entryId
+    target.entryId,
+    input.fold
   );
   return {
     kind: "links",
@@ -361,6 +371,8 @@ interface IncomingInput {
   tableExists: (table: string) => Promise<boolean>;
   /** Every field group's definition, read on the transaction. */
   fieldGroups: readonly FieldGroupDefinition[];
+  /** How the database compares ids (`idFolding`), which junction rows are matched by. */
+  fold: (id: string) => string;
 }
 
 /** One field of another entity that can point at the entry, and how. */
@@ -439,7 +451,7 @@ function incomingThrough(
       source,
       pointing.field,
       { slug: input.collection, entryId: input.entryId },
-      input.tableExists
+      input
     )
   );
 }

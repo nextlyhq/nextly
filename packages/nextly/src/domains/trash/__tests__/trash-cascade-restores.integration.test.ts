@@ -686,6 +686,47 @@ describe.each(getConfiguredTestDialects())(
     );
 
     it.runIf(dialect === "mysql")(
+      "puts back the link of an entry kept under another spelling of its id that also links a survivor",
+      async () => {
+        const t = await boot(dialect);
+        const { author, book } = await authorWithBook(t);
+        // A book of another author, which the delete leaves standing.
+        const survivor = await make(t, BOOKS, { title: "Elsewhere" });
+        const note = await make(t, NOTES, {
+          body: "Links",
+          books: [book, survivor],
+        });
+        // The junction keeps another spelling of the note's own id, as a
+        // write naming it so leaves it: MySQL takes it for the same row.
+        const junction = junctionTableNameFor(`dc_${NOTES}`, {
+          name: "books",
+          options: { target: BOOKS },
+        });
+        const { sourceColumn, targetColumn } = junctionLinkColumnsOf(
+          `dc_${NOTES}`,
+          BOOKS
+        );
+        await t.adapter.transaction(tx =>
+          tx.runStatement(
+            sql`UPDATE ${sql.identifier(junction)} SET ${sql.identifier(sourceColumn)} = ${note.toUpperCase()} WHERE ${sql.identifier(sourceColumn)} = ${note}`
+          )
+        );
+        await t.nextly.delete({ collection: AUTHORS, id: author });
+
+        // The note's link to the survivor is as the delete left it, so its
+        // link to the book is put back.
+        const restored = (await t.nextly.trash.restore({ id: author })).item;
+        expect(restored).not.toHaveProperty("notPutBack");
+        const [linked] = await t.adapter.transaction(tx =>
+          tx.queryStatement<{ n: unknown }>(
+            sql`SELECT COUNT(*) AS n FROM ${sql.identifier(junction)} WHERE ${sql.identifier(targetColumn)} = ${book}`
+          )
+        );
+        expect(Number(linked?.n)).toBe(1);
+      }
+    );
+
+    it.runIf(dialect === "mysql")(
       "counts no JSON reference of an entry it took as gone where it spells a target otherwise",
       async () => {
         const t = await boot(dialect);
