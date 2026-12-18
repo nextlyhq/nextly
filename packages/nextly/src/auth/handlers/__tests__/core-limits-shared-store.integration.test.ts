@@ -17,7 +17,10 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 
 import { NULL_AUDIT_LOG_WRITER } from "../../../domains/audit/audit-log-writer";
 import { createAdapter } from "../../../database/factory";
-import { withCallDeadline } from "../../../domains/limits/call-deadline";
+import {
+  LIMIT_STORE_CALL_TIMEOUT_MS,
+  withCallDeadline,
+} from "../../../domains/limits/call-deadline";
 import { watchCoreLimitOutage } from "../../../domains/limits/core-limit-outage";
 import { coreLimitStore } from "../../../domains/limits/core-limit-store";
 import {
@@ -284,6 +287,8 @@ describeEachDialect("core's own limits in the database store", dialect => {
 
     expect(signIn).toBe(503);
     expect(read).toBeNull();
-    expect(performance.now() - started).toBeLessThan(3_000);
+    expect(performance.now() - started).toBeLessThan(
+      LIMIT_STORE_CALL_TIMEOUT_MS + 1000
+    );
   }, 60_000);
 });
