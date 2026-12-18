@@ -9,7 +9,8 @@
  *
  * @module cli/commands/plugins-update/listed-options
  */
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
 
 import { projectPath } from "../../dry-run";
 import { pluginUpdateOptionNotSet } from "../../errors/areas/plugins-update";
@@ -51,10 +52,25 @@ function standIn(name: string, option: InstallOption): string {
 }
 
 /**
+ * The value an entry sets an option to, where the update can know it: as
+ * written, or the environment variable it reads, as this run's environment
+ * has it, which is the one the add's apply runs with.
+ */
+function valueOf(listed: ListedOptions, option: string): string | undefined {
+  const variable = listed?.fromEnv[option];
+  return (
+    listed?.values[option] ??
+    (variable === undefined ? undefined : process.env[variable])
+  );
+}
+
+/**
  * Each option `manifest` asks for, as `<name>=<value>`, for the add's checks
  * and its apply in a process of its own: a plain value as the entry writes
- * it, so it is checked as given, and a stand-in for one the entry sets in
- * any other way (an expression, a variable, an object built elsewhere). An
+ * it, so it is checked as given; the value of an environment variable it
+ * reads; and a stand-in of the option's format for one the entry sets in
+ * any other way (another expression, a variable, an object built
+ * elsewhere) or a variable that is not set. An
  * option the entry does not set at all refuses the update, naming each. An
  * entry the update can't find (one listed through a file of the project's
  * own) is taken to set every option, as the load and health checks then
@@ -94,29 +110,140 @@ export function optionsToCheckWith(input: {
   }
   return Object.entries(options).map(
     ([option, asked]) =>
-      `${option}=${listed?.values[option] ?? standIn(option, asked)}`
+      `${option}=${valueOf(listed, option) ?? standIn(option, asked)}`
   );
 }
 
+/** The packages a config imports, and whether every file of the project's own it imports was read. */
+export interface ConfigImports {
+  packages: ReadonlySet<string>;
+  complete: boolean;
+}
+
+/** The most files of the project's own the update reads behind a config. */
+const MOST_FILES = 200;
+
+/** The extensions a file of the project's own may be imported without. */
+const EXTENSIONS = [
+  ".ts",
+  ".tsx",
+  ".mts",
+  ".cts",
+  ".js",
+  ".jsx",
+  ".mjs",
+  ".cjs",
+];
+
+/** The file a relative import names, as a bundler finds it; nothing where none is there. */
+async function localFile(
+  from: string,
+  source: string
+): Promise<string | undefined> {
+  const base = resolve(dirname(from), source);
+  const candidates = [
+    base,
+    ...EXTENSIONS.map(extension => `${base}${extension}`),
+    ...EXTENSIONS.map(extension => join(base, `index${extension}`)),
+  ];
+  for (const candidate of candidates) {
+    const found = await stat(candidate).catch(() => undefined);
+    if (found?.isFile() === true) return candidate;
+  }
+  return undefined;
+}
+
+/** The sources a program imports or re-exports a value from. */
+function sourcesIn(
+  program: Exclude<ReturnType<typeof readProgram>, { unread: string }>
+): string[] {
+  return program.body.flatMap(node => {
+    if (node.type === "ImportDeclaration") {
+      return node.importKind === "type" ? [] : [node.source.value];
+    }
+    if (
+      (node.type === "ExportNamedDeclaration" ||
+        node.type === "ExportAllDeclaration") &&
+      node.source !== null &&
+      node.source !== undefined &&
+      node.exportKind !== "type"
+    ) {
+      return [node.source.value];
+    }
+    return [];
+  });
+}
+
 /**
- * The packages `file` imports a value from, read without loading it: the
- * plugins a site registers come from these. Nothing where the file is
- * missing or can't be read.
+ * The packages `file` imports a value from, read without loading it, and
+ * through each file of the project's own it imports (`./plugins`), in turn:
+ * the plugins a site registers come from these. `complete` is false where a
+ * file of its own could not be found or read. Nothing where the config
+ * itself is missing or can't be read.
  */
 export async function importedPackages(
   file: string | undefined
-): Promise<ReadonlySet<string> | undefined> {
+): Promise<ConfigImports | undefined> {
   if (file === undefined) return undefined;
+  const { parse } = await import("@babel/parser");
+  const first = await sourcesOf(file, parse);
+  if (first === undefined) return undefined;
+  const walk: Walk = {
+    packages: new Set(),
+    seen: new Set([file]),
+    queue: [{ file, sources: first }],
+    complete: true,
+    parse,
+  };
+  for (
+    let next = walk.queue.shift();
+    next !== undefined;
+    next = walk.queue.shift()
+  ) {
+    for (const source of next.sources) await follow(walk, next.file, source);
+  }
+  return { packages: walk.packages, complete: walk.complete };
+}
+
+/** What reading a config through its own files has found so far. */
+interface Walk {
+  packages: Set<string>;
+  seen: Set<string>;
+  queue: { file: string; sources: string[] }[];
+  complete: boolean;
+  parse: Parameters<typeof readProgram>[1];
+}
+
+/**
+ * Takes one source `from` imports: a package is noted; a file of the
+ * project's own is read next, once, within the bound; one that can't be
+ * found or read leaves the walk incomplete.
+ */
+async function follow(walk: Walk, from: string, source: string): Promise<void> {
+  if (!source.startsWith(".")) {
+    walk.packages.add(source);
+    return;
+  }
+  const local =
+    walk.seen.size < MOST_FILES ? await localFile(from, source) : undefined;
+  if (local === undefined) {
+    walk.complete = false;
+    return;
+  }
+  if (walk.seen.has(local)) return;
+  walk.seen.add(local);
+  const sources = await sourcesOf(local, walk.parse);
+  if (sources === undefined) walk.complete = false;
+  else walk.queue.push({ file: local, sources });
+}
+
+/** The sources `file` imports or re-exports a value from; nothing where it can't be read. */
+async function sourcesOf(
+  file: string,
+  parser: Parameters<typeof readProgram>[1]
+): Promise<string[] | undefined> {
   const text = await readFile(file, "utf8").catch(() => undefined);
   if (text === undefined) return undefined;
-  const { parse } = await import("@babel/parser");
-  const program = readProgram(text, parse);
-  if ("unread" in program) return undefined;
-  return new Set(
-    program.body.flatMap(node =>
-      node.type === "ImportDeclaration" && node.importKind !== "type"
-        ? [node.source.value]
-        : []
-    )
-  );
+  const program = readProgram(text, parser);
+  return "unread" in program ? undefined : sourcesIn(program);
 }

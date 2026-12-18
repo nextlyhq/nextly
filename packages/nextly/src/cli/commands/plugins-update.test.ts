@@ -241,7 +241,11 @@ const OPTS_V2 = version(
   })
 );
 
+/** A plugin another plugin of the site needs in the 1.x range. */
+const DEP = (number: string) => version("@acme/dep", number, declared());
+
 const PACKAGES = {
+  "@acme/dep": entry("@acme/dep", [DEP("1.0.0"), DEP("1.1.0"), DEP("2.0.0")]),
   "@acme/opts": entry("@acme/opts", [OPTS_V1, OPTS_V2]),
   "@acme/wrap": entry("@acme/wrap", [WRAP_V1, WRAP_V2]),
   "@acme/pg": entry("@acme/pg", [PG_V1, PG_V2]),
@@ -642,6 +646,22 @@ describe("an option the newer version asks for", () => {
     });
   }
 
+  it("checks an option set from the environment with the environment's value", async () => {
+    await listedAs("optsPlugin({ color: process.env.OPTS_TEST_COLOR })");
+    process.env.OPTS_TEST_COLOR = "teal";
+    try {
+      const outcome = await update(
+        "@acme/opts",
+        { yes: true },
+        { "@acme/opts": "1.0.0" }
+      ).run;
+      expect(outcome.error).toBeUndefined();
+      expect(asked.ownRuns[0]?.join(" ")).toContain("--option color=teal");
+    } finally {
+      delete process.env.OPTS_TEST_COLOR;
+    }
+  });
+
   it("refuses, before anything changes, where the entry does not set a newly required option", async () => {
     await listedAs("optsPlugin()");
     const before = await files();
@@ -720,6 +740,43 @@ describe("a newer version installed with a declaration that can't be read", () =
   });
 });
 
+describe("a plugin another plugin of the site needs", () => {
+  /** The site's other plugin, installed, needing @acme/dep ^1.0.0. */
+  async function withUser(): Promise<void> {
+    await project(DEP("1.0.0"));
+    const dir = join(cwd, "node_modules", "@acme", "user");
+    await mkdir(dir, { recursive: true });
+    await writeFile(
+      join(dir, "package.json"),
+      JSON.stringify(
+        version(
+          "@acme/user",
+          "1.0.0",
+          declared({ plugins: { requires: { "@acme/dep": "^1.0.0" } } })
+        )
+      )
+    );
+  }
+  const plugins = { "@acme/dep": "1.0.0", "@acme/user": "1.0.0" };
+
+  it("moves to the newest version the other plugin accepts", async () => {
+    await withUser();
+    const { run } = update("@acme/dep", { plan: true }, plugins);
+    expect(planOf((await run).result.plugins).update.to.version).toBe("1.1.0");
+  });
+
+  it("refuses a version asked for that the other plugin does not accept, before anything changes", async () => {
+    await withUser();
+    const before = await files();
+    const { run } = update("@acme/dep@2.0.0", { plan: true }, plugins);
+    await expect(run).rejects.toMatchObject({
+      code: "PLUGIN_DOES_NOT_FIT",
+      why: expect.stringContaining("@acme/user needs @acme/dep ^1.0.0"),
+    });
+    expect(await files()).toEqual(before);
+  });
+});
+
 describe("a Labs plugin that graduated", () => {
   it("plans the move to its Official package in one plan, the import moved and the Labs package taken out", async () => {
     await project(LABS);
@@ -767,7 +824,7 @@ describe("moving a config's import to another package", () => {
     "export default defineConfig({ plugins: [notesPlugin] });",
   ].join("\n");
 
-  it("moves value imports, renames the export keeping the local name, and leaves type imports and others", () => {
+  it("moves value and type imports, renames the export keeping the local name, and leaves others", () => {
     expect(
       movedImport({
         text,
@@ -779,7 +836,8 @@ describe("moving a config's import to another package", () => {
       })
     ).toBe(
       [
-        'import type { Thing } from "@nextly-labs/notes";',
+        // The Labs package is taken out, so its types move with it.
+        'import type { Thing } from "@nextlyhq/plugin-notes";',
         "import { officialNotes as notesPlugin, helper } from '@nextlyhq/plugin-notes';",
         'import { other } from "@acme/other";',
         "export default defineConfig({ plugins: [notesPlugin] });",
@@ -1048,6 +1106,43 @@ describe("--all", () => {
       }
     );
     expect(asked).toEqual(["@acme/notes"]);
+  });
+
+  it("follows the config's own files to the plugins they import, and leaves out a declared plugin nothing imports", async () => {
+    await project(V1);
+    await writeFile(
+      join(cwd, "nextly.config.ts"),
+      `import { defineConfig } from "nextly/config";\nimport { plugins } from "./plugins";\n\nexport default defineConfig({ plugins });\n`
+    );
+    await writeFile(
+      join(cwd, "plugins.ts"),
+      `import { notesPlugin } from "@acme/notes";\nimport { declaredOnly } from "@acme/declared-only";\n\nexport const plugins = [notesPlugin, declaredOnly];\n`
+    );
+    // Two packages that declare a plugin by their nextly block alone: one
+    // the config's own file imports, and one nothing imports.
+    const manifest = JSON.parse(
+      await readFile(join(cwd, "package.json"), "utf8")
+    ) as { dependencies: Record<string, string> };
+    for (const name of ["@acme/declared-only", "@acme/unused"]) {
+      const dir = join(cwd, "node_modules", ...name.split("/"));
+      await mkdir(dir, { recursive: true });
+      await writeFile(
+        join(dir, "package.json"),
+        JSON.stringify({ name, version: "1.0.0", nextly: declared() })
+      );
+      manifest.dependencies[name] = "1.0.0";
+    }
+    await writeFile(join(cwd, "package.json"), JSON.stringify(manifest));
+    const asked: string[] = [];
+    await runUpdateAll(
+      { cwd },
+      createContext({ noColor: true, quiet: true }),
+      async name => {
+        asked.push(name);
+        return { result: { plugins: [] }, exitCode: 0 };
+      }
+    );
+    expect(asked.sort()).toEqual(["@acme/declared-only", "@acme/notes"]);
   });
 
   it("passes no question on to each plugin's run where this one may ask none", async () => {

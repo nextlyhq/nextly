@@ -138,9 +138,12 @@ function importEdits(
   const source = spanOf(node.source);
   const quote = text[source.start] === "'" ? "'" : '"';
   const to = `${quote}${move.to}${quote}`;
-  const clause = renamesExport(move)
-    ? movedClause(node, text, move)
-    : undefined;
+  // A type import moves by its source: the Labs package is taken out, and
+  // which types the Official one names is its own.
+  const clause =
+    renamesExport(move) && node.importKind !== "type"
+      ? movedClause(node, text, move)
+      : undefined;
   // A side-effect import (`import "pkg"`) binds nothing: its source alone moves.
   if (clause === undefined || clause === "") return [{ ...source, text: to }];
   return [
@@ -153,9 +156,9 @@ function importEdits(
 }
 
 /**
- * The config with every value import from `from` moved to `to`, the export
- * renamed where the two packages name it differently and the local name
- * kept, so the `plugins` entry stays as it is. Nothing where the file
+ * The config with every import from `from` moved to `to`, type imports
+ * included, the export renamed where the two packages name it differently
+ * and the local name kept, so the `plugins` entry stays as it is. Nothing where the file
  * imports nothing from `from`, or can't be read.
  */
 export function movedImport(
@@ -168,9 +171,7 @@ export function movedImport(
   if ("unread" in program) return undefined;
   const imports = program.body.filter(
     (node): node is ProgramImport =>
-      node.type === "ImportDeclaration" &&
-      node.source.value === input.from &&
-      node.importKind !== "type"
+      node.type === "ImportDeclaration" && node.source.value === input.from
   );
   if (imports.length === 0) return undefined;
   const edits = imports

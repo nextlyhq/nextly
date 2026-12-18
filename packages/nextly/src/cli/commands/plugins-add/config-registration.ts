@@ -257,11 +257,52 @@ export function pluginRegistrationEdit(
   return { kind: "edit", after };
 }
 
-/** The options an entry gives as plain values, and those it gives otherwise; `all` for a call it can't read. */
+/**
+ * The options an entry gives as plain values, those it gives otherwise
+ * (`all` for a call it can't read), and, of those, each read straight from
+ * an environment variable (`process.env.NAME`), by the variable's name.
+ */
 type GivenOptions = {
   values: Record<string, string>;
   unread: string[] | "all";
+  fromEnv: Record<string, string>;
 };
+
+/** An entry that gives no options. */
+const NOTHING_READ: GivenOptions = { values: {}, unread: [], fromEnv: {} };
+
+/** Whether `node` is `process.env`, written as a plain member. */
+function isProcessEnv(node: { type: string }): boolean {
+  if (node.type !== "MemberExpression") return false;
+  const member = node as Extract<
+    Extract<
+      ObjectExpression["properties"][number],
+      { type: "ObjectProperty" }
+    >["value"],
+    { type: "MemberExpression" }
+  >;
+  return (
+    !member.computed &&
+    member.object.type === "Identifier" &&
+    member.object.name === "process" &&
+    member.property.type === "Identifier" &&
+    member.property.name === "env"
+  );
+}
+
+/** The variable a value reads as `process.env.NAME` or `process.env["NAME"]`; nothing for any other. */
+function envVariable(
+  property: ObjectExpression["properties"][number]
+): string | undefined {
+  if (property.type !== "ObjectProperty") return undefined;
+  const { value } = property;
+  if (value.type !== "MemberExpression" || !isProcessEnv(value.object)) {
+    return undefined;
+  }
+  const key = value.property;
+  if (!value.computed) return key.type === "Identifier" ? key.name : undefined;
+  return key.type === "StringLiteral" ? key.value : undefined;
+}
 
 /** A property's name, written as a name or a string; nothing for a computed or spread one. */
 function propertyName(
@@ -289,24 +330,30 @@ function plainString(
 function givenIn(options: ObjectExpression): GivenOptions {
   const values: Record<string, string> = {};
   const unread: string[] = [];
+  const fromEnv: Record<string, string> = {};
   for (const property of options.properties) {
     const name = propertyName(property);
-    if (name === undefined) return { values: {}, unread: "all" };
+    if (name === undefined) return { ...NOTHING_READ, unread: "all" };
     const value = plainString(property);
-    if (value === undefined) unread.push(name);
-    else values[name] = value;
+    if (value !== undefined) {
+      values[name] = value;
+      continue;
+    }
+    unread.push(name);
+    const variable = envVariable(property);
+    if (variable !== undefined) fromEnv[name] = variable;
   }
-  return { values, unread };
+  return { values, unread, fromEnv };
 }
 
 /** What an entry of the list gives: nothing for a value or an empty call, else its one object literal. */
 function givenBy(entry: ArrayValue["elements"][number]): GivenOptions {
-  if (entry?.type !== "CallExpression") return { values: {}, unread: [] };
+  if (entry?.type !== "CallExpression") return NOTHING_READ;
   const [first, ...rest] = entry.arguments;
-  if (first === undefined) return { values: {}, unread: [] };
+  if (first === undefined) return NOTHING_READ;
   return first.type === "ObjectExpression" && rest.length === 0
     ? givenIn(first)
-    : { values: {}, unread: "all" };
+    : { ...NOTHING_READ, unread: "all" };
 }
 
 /** Every local name the file binds `exportName` to, or any value import from the package where it is undefined. */

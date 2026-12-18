@@ -49,8 +49,6 @@ import { join, resolve } from "node:path";
 
 import * as clack from "@clack/prompts";
 import type { Command } from "commander";
-import gt from "semver/functions/gt.js";
-import prerelease from "semver/functions/prerelease.js";
 
 import {
   canPrompt,
@@ -64,10 +62,7 @@ import {
 import { resolvePluginName } from "../../plugins/catalogue/resolve";
 import { pluginTierOf } from "../../plugins/catalogue/tier";
 import { getCoreVersion } from "../../plugins/core-version";
-import {
-  pluginFitsSite,
-  type PluginSiteFacts,
-} from "../../plugins/declaration/fits-site";
+import type { PluginSiteFacts } from "../../plugins/declaration/fits-site";
 import type { PluginPackageDeclaration } from "../../plugins/declaration/format";
 import { readPluginPackageDeclaration } from "../../plugins/declaration/read";
 import type { CommandContext } from "../context";
@@ -128,7 +123,6 @@ import {
 } from "./plugins-add/apply";
 import {
   isNextlyPluginManifest,
-  newerFittingVersion,
   PLUGIN_KEYWORD,
 } from "./plugins-add/fit-check";
 import {
@@ -149,10 +143,14 @@ import { pluginRecordFile } from "./plugins-add/project-files";
 import { readDeclaration } from "./plugins-add/registration";
 import {
   pluginRegistry,
-  versionsNewestFirst,
   type PluginRegistry,
   type RegistryPackage,
 } from "./plugins-add/registry-read";
+import {
+  chooseVersion,
+  consumersOf,
+  type Consumer,
+} from "./plugins-update/choose-version";
 import {
   configFileOf,
   exportNameOf,
@@ -163,6 +161,7 @@ import {
 } from "./plugins-update/graduation";
 import {
   importedPackages,
+  type ConfigImports,
   listedOptionsIn,
   optionsToCheckWith,
 } from "./plugins-update/listed-options";
@@ -306,11 +305,6 @@ async function addedPackage(
     : { version, manifest: installed.manifest };
 }
 
-/** Whether `version` is one a person on `from` would be offered: a prerelease only beside one. */
-function sameTrack(version: string, from: string): boolean {
-  return prerelease(from) !== null || prerelease(version) === null;
-}
-
 /** The package as the registry has it, or the refusal when it can't be read. */
 async function registryPackage(
   registry: PluginRegistry,
@@ -326,41 +320,6 @@ async function registryPackage(
     );
   }
   return answer.found;
-}
-
-/**
- * The version to move to: the one asked for, or the newest newer version
- * that fits; with none, the newest newer version that doesn't fit, and why,
- * or nothing newer at all.
- */
-function chooseVersion(
-  found: RegistryPackage,
-  from: string,
-  wanted: string | undefined,
-  site: PluginSiteFacts
-):
-  | { kind: "to"; version: string }
-  | { kind: "none"; newer: { version: string; reasons: string[] } | null } {
-  // A version asked for goes to the add's own reading of it, which refuses
-  // one that is not published or does not fit.
-  if (wanted !== undefined) return { kind: "to", version: wanted };
-  const fits = newerFittingVersion(found, from, site);
-  if (fits !== undefined) return { kind: "to", version: fits };
-  const newest = versionsNewestFirst(found).find(
-    each => gt(each, from) && sameTrack(each, from)
-  );
-  if (newest === undefined) return { kind: "none", newer: null };
-  const fit = pluginFitsSite(
-    readPluginPackageDeclaration(found.versions[newest] ?? {}),
-    site
-  );
-  return {
-    kind: "none",
-    newer: {
-      version: newest,
-      reasons: fit.fits ? [] : fit.reasons.map(reason => reason.message),
-    },
-  };
 }
 
 /** The declaration a manifest carries, or nothing where it declares none. */
@@ -467,7 +426,7 @@ type UpdateTo =
 async function updateTo(
   target: UpdateTarget,
   added: { version: string; manifest: PackageManifest },
-  site: PluginSiteFacts,
+  site: PluginSiteFacts & { consumers: readonly Consumer[] },
   registry: PluginRegistry,
   catalogue: readonly PluginCatalogueEntry[]
 ): Promise<UpdateTo> {
@@ -487,7 +446,13 @@ async function updateTo(
     };
   }
   const found = await registryPackage(registry, target.package);
-  const chosen = chooseVersion(found, added.version, target.wanted, site);
+  const chosen = chooseVersion({
+    found,
+    from: added.version,
+    wanted: target.wanted,
+    site,
+    consumers: site.consumers,
+  });
   if (chosen.kind === "to" && chosen.version !== added.version) {
     return { kind: "to", given: `${target.package}@${chosen.version}` };
   }
@@ -581,10 +546,12 @@ async function planUpdate(
   // unchecked, such as a database named by another folder's files.
   const site = await projectSite(read, cwd, []);
   const registry = sources.registry ?? pluginRegistry({ cwd });
+  // The other plugins of the site that need this one, each with its range.
+  const consumers = await consumersOf(cwd, site, target.package);
   const to = await updateTo(
     target,
     added,
-    site,
+    { ...site, consumers },
     registry,
     sources.catalogue ?? PLUGIN_CATALOGUE
   );
@@ -1083,14 +1050,14 @@ async function installedSiteFacts(
   configFile: string | undefined
 ): Promise<PluginSiteFacts> {
   const plugins: Record<string, string> = {};
-  const imported = await importedPackages(configFile);
+  const imports = await importedPackages(configFile);
   for (const name of await listedPackages(cwd)) {
     const manifest = (await findInstalledPackage(cwd, name))?.manifest;
     const version = manifest?.version;
     if (
       manifest !== undefined &&
       typeof version === "string" &&
-      countsAsAdded(name, manifest, imported)
+      countsAsAdded(name, manifest, imports)
     ) {
       plugins[name] = version;
     }
@@ -1105,18 +1072,19 @@ async function installedSiteFacts(
 
 /**
  * Whether an installed package counts as a plugin the site has added: one
- * that declares itself a plugin, or one that names `nextly` as a peer and
- * the config imports; any Nextly plugin where the config can't be read.
+ * the config imports, reading through its own files, that is a Nextly
+ * plugin. Where a file of its own could not be read, a package that
+ * declares itself a plugin counts too; where the config itself can't be
+ * read, any Nextly plugin does.
  */
 function countsAsAdded(
   name: string,
   manifest: PackageManifest,
-  imported: ReadonlySet<string> | undefined
+  imports: ConfigImports | undefined
 ): boolean {
-  if (!isNextlyPluginManifest(manifest)) return false;
-  return (
-    imported === undefined || imported.has(name) || declaresPlugin(manifest)
-  );
+  const plugin = declaresPlugin(manifest) || isNextlyPluginManifest(manifest);
+  if (imports === undefined || imports.packages.has(name)) return plugin;
+  return !imports.complete && declaresPlugin(manifest);
 }
 
 /** Whether a package says it is a plugin: the plugin keyword, or a `nextly` declaration. */

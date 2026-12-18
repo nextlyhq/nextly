@@ -73,7 +73,7 @@ export interface PluginFitCheck {
  * its place is never one it then refuses. Asked without the registry's
  * record, so it offers no version of its own.
  */
-function addWouldTake(
+export function addWouldTake(
   found: RegistryPackage,
   version: string,
   site: PluginSiteFacts
@@ -93,7 +93,7 @@ function addWouldTake(
 }
 
 /** Whether `version` is one a person on `from` would be offered: a prerelease only beside one. */
-function sameTrack(version: string, from: string): boolean {
+export function sameTrack(version: string, from: string): boolean {
   return prerelease(from) !== null || prerelease(version) === null;
 }
 
