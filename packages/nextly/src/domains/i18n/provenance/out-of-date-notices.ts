@@ -501,10 +501,17 @@ async function languagesServed(
 }
 
 /**
- * The document's collection or Single, as registered, for a read that decides no write: a
- * collection from the registry's row cache (`getCollectionBySlugForRead`), which spares a query
- * per settlement. The Single registry has no cached read of one Single by slug, so a Single is
- * read as stored.
+ * The document's collection or Single, as registered, read through the registry's row cache: a
+ * collection with `getCollectionBySlugForRead`, a Single with `getSingleBySlug`, which reads
+ * through the same cache outside a transaction. It spares a query per settlement.
+ *
+ * The record decides which notices are written, not the change: that has committed before this
+ * runs. A cached record can trail a change another instance made to the collection (its Draft/
+ * Published lifecycle, its languages or its table) by up to `REGISTRY_ROW_STALENESS_MS`, about 2
+ * s; a settlement in that window may write an item the newer record would not, or leave one out,
+ * and never changes content. A Single's settlement has always read it so, and the history read
+ * decides which part is live from the same cached read (`registryEntityOf` in
+ * `api/versions-access.ts`, this lookup's twin).
  */
 function entityForRead(document: SourceDocument) {
   return document.scopeKind === "collection"

@@ -51,8 +51,14 @@ import {
 // Kept per language, as every installation keeps translatable fields.
 perLanguageStorageSuite();
 
-/** Set by a case: whether asking if a language is served fails. */
-const liveness = vi.hoisted(() => ({ fails: false }));
+/**
+ * Set by a case: whether asking if a language is served fails. Every ask's entity is kept, so a
+ * case can see which record it was judged on.
+ */
+const liveness = vi.hoisted(() => ({
+  fails: false,
+  entities: [] as unknown[],
+}));
 
 vi.mock("../../../versions/part-liveness", async original => {
   const real =
@@ -60,6 +66,7 @@ vi.mock("../../../versions/part-liveness", async original => {
   return {
     ...real,
     readPartIsLive: (...args: Parameters<typeof real.readPartIsLive>) => {
+      liveness.entities.push(args[0].entity);
       if (liveness.fails) {
         return Promise.reject(new Error("liveness could not be read"));
       }
@@ -72,6 +79,7 @@ let current: TestNextly | undefined;
 
 afterEach(async () => {
   liveness.fails = false;
+  liveness.entities = [];
   vi.restoreAllMocks();
   await settledForTests();
   await current?.destroy();
@@ -320,6 +328,7 @@ describe.each(getConfiguredTestDialects())(
       const id = await written("posts", "draft");
       await save("posts", id, "ur", { body: "Hum" }, "tara");
       await save("posts", id, "en", { body: "We make better things." }, "pat");
+      await settledForTests();
       // A draft nothing reveals is served to nobody.
       expect(await itemsOf("tara")).toEqual([]);
 
@@ -389,9 +398,41 @@ describe.each(getConfiguredTestDialects())(
         "pat"
       );
 
+      await settledForTests();
       // Read as she left it: the change is one no reader is served.
       expect(await storedStatusOf(id)).toBe("published");
       expect((await onlyItemOf("tara")).readAt).not.toBeNull();
+    });
+
+    it("judges a collection's document on its record from the registry's row cache", async () => {
+      await boot(dialect);
+      await person(app(), "tara", EDITS);
+      await person(app(), "pat", EDITS);
+      const id = await written("posts", "published");
+      await save("posts", id, "ur", { body: "Hum" }, "tara");
+      await settledForTests();
+      // Every record the cached read hands out, kept as given.
+      const registry = container.get<CollectionRegistryService>(
+        "collectionRegistryService"
+      );
+      const cached = new Set<unknown>();
+      const read = registry.getCollectionBySlugForRead.bind(registry);
+      vi.spyOn(registry, "getCollectionBySlugForRead").mockImplementation(
+        async slug => {
+          const record = await read(slug);
+          cached.add(record);
+          return record;
+        }
+      );
+      liveness.entities = [];
+
+      await save("posts", id, "en", { body: "We make better things." }, "pat");
+      await settledForTests();
+
+      // Told, and judged on a record the cached read gave rather than one read afresh.
+      expect((await onlyItemOf("tara")).readAt).toBeNull();
+      expect(liveness.entities.length).toBeGreaterThan(0);
+      expect(liveness.entities.every(entity => cached.has(entity))).toBe(true);
     });
 
     it("tells of a draft Single once a due release reveals it to readers", async () => {
@@ -401,6 +442,7 @@ describe.each(getConfiguredTestDialects())(
       await saveNotice("en", { title: "Notice", body: "We open." }, "pat");
       await saveNotice("ur", { body: "Hum" }, "tara");
       await saveNotice("en", { body: "We open at nine." }, "pat");
+      await settledForTests();
       // A draft nothing reveals is served to nobody.
       expect(await itemsOf("tara")).toEqual([]);
 
@@ -474,6 +516,7 @@ describe.each(getConfiguredTestDialects())(
       });
       await saveNotice("en", { body: "We open at ten." }, "pat");
 
+      await settledForTests();
       // Read as she left it: the change is one no reader is served.
       expect(await storedStatusOf(notice.id, notice.table)).toBe("published");
       expect((await onlyItemOf("tara")).readAt).not.toBeNull();
@@ -557,6 +600,7 @@ describe.each(getConfiguredTestDialects())(
         body: "We make better things.",
         status: "published",
       });
+      await settledForTests();
       expect(await itemsOf("tara")).toEqual([]);
       expect(logged).toHaveBeenCalledWith(
         expect.objectContaining({

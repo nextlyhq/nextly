@@ -29,4 +29,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-Telling translators that their language is out of date reads the document's collection from the registry's row cache, as other reads that decide no write do, which spares a query each time a change settles. A Single is still read as stored, since the Single registry keeps no cached read of one Single by slug. Who is told is unchanged: a Single is judged as a collection's document is, including what a due release reveals or withdraws.
+Telling translators that their language is out of date reads the document's collection from the registry's row cache, as a Single's is already read, which spares a query each time a change settles. Who is told is unchanged, but for a change made to a collection's settings on another server in the last 2 seconds or so, which a notice may not yet reflect. A Single is judged as a collection's document is, including what a due release reveals or withdraws, and a language that keeps its own status is told of only once readers are served it.
