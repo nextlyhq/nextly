@@ -380,14 +380,11 @@ function markedBySend(stem: string): boolean {
 }
 
 /**
- * Whether this page load is the browser coming back from the form's send:
- * at the form's sent message (`#form-<stem>-sent`), reached through a
- * redirect, which is how the receiver and the page answer an accepted plain
- * post. A reload, a move back or forward, or the address opened or linked
- * as it is, reaches the same fragment with no redirect, and sends nothing.
+ * Whether this page load was reached through a redirect, which is how the
+ * receiver and the page answer an accepted plain post. A reload, a move back
+ * or forward, or an address opened or linked as it is, has none.
  */
-function arrivedFromSend(stem: string): boolean {
-  if (window.location.hash !== `#form-${stem}-sent`) return false;
+function reachedThroughRedirect(): boolean {
   const [entry] = performance.getEntriesByType("navigation");
   if (entry === undefined) return false;
   const { type, redirectCount } = entry as PerformanceNavigationTiming;
@@ -396,7 +393,11 @@ function arrivedFromSend(stem: string): boolean {
 
 /**
  * Send the form's event once, where this page load is the browser coming
- * back from its accepted send (`arrivedFromSend`). The form is found by its
+ * back from its accepted send: at the form's sent message
+ * (`#form-<stem>-sent`), through a redirect (`reachedThroughRedirect`), and
+ * not the load a send answered in place marked. The mark is cleared on the
+ * first arrival at the message, redirected or not, so it never outlives the
+ * load it was left for. The form is found by its
  * sent message, which every form draws, so this needs no element of its own.
  */
 function useSentOnArrival(
@@ -406,13 +407,16 @@ function useSentOnArrival(
   const detail = useRef(sent);
   detail.current = sent;
   useEffect(() => {
+    if (window.location.hash !== `#form-${stem}-sent`) return;
     const key = `${window.location.pathname}#${stem}`;
-    if (announced.has(key) || !arrivedFromSend(stem)) return;
-    const form = document.getElementById(`form-${stem}-sent`)?.closest("form");
-    if (form === null || form === undefined) return;
+    if (announced.has(key)) return;
     announced.add(key);
+    if (markedBySend(stem) || !reachedThroughRedirect()) return;
+    const form = document.getElementById(`form-${stem}-sent`)?.closest("form");
     const sentDetail = detail.current;
-    if (markedBySend(stem) || sentDetail === undefined) return;
+    if (form === null || form === undefined || sentDetail === undefined) {
+      return;
+    }
     dispatchFormSent(form, sentDetail);
   }, [stem]);
 }

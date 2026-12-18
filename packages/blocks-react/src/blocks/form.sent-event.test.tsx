@@ -244,6 +244,56 @@ describe("a send answered on its own page", () => {
     await drawn(pageForms());
     expect(heard).toHaveLength(1);
   });
+
+  it("leaves no mark behind once the page load it marked arrives with no redirect", async () => {
+    const path = freshPage();
+    window.history.replaceState(null, "", `${path}?from=ad`);
+    await send(
+      await drawn(
+        pageForms({
+          kind: "go",
+          location: `${path}#form-f1-sent`,
+          sent: true,
+        })
+      )
+    );
+    // The load it makes, reached directly, as is usual.
+    cleanup();
+    window.history.replaceState(null, "", `${path}#form-f1-sent`);
+    arrivedBy("navigate", 0);
+    await drawn(pageForms());
+    expect(heard).toHaveLength(1);
+
+    // A later plain post on another load of the page is heard.
+    cleanup();
+    vi.restoreAllMocks();
+    const later = freshPage();
+    arriveAt(later);
+    await drawn(pageForms());
+    expect(heard).toHaveLength(2);
+  });
+});
+
+describe("a form with a field named as a form's own method", () => {
+  it("still sends its event and goes on, its field not standing in for the method", async () => {
+    // A control named `dispatchEvent` is the form's `dispatchEvent`.
+    const drawnForm = await drawn(
+      pageForms({ kind: "go", location: "#form-f1-sent", sent: true }),
+      {
+        props: {
+          fields: [{ label: "Event", name: "dispatchEvent", type: "text" }],
+        },
+      }
+    );
+    // As a browser does (jsdom does not): the control stands in for it.
+    Object.defineProperty(drawnForm, "dispatchEvent", {
+      value: drawnForm.querySelector('[name="dispatchEvent"]'),
+    });
+    await send(drawnForm);
+
+    expect(heard).toEqual([{ detail: { block: "f1" }, target: drawnForm }]);
+    expect(window.location.hash).toBe("#form-f1-sent");
+  });
 });
 
 describe("a plain post, arriving back at the page", () => {

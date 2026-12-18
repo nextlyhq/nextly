@@ -60,12 +60,17 @@ export function onFormSent(
   return () => target.removeEventListener(FORM_SENT_EVENT, heard);
 }
 
-/** Send the event on `form`: bubbling, so `document` hears it. */
+/**
+ * Send the event on `form`: bubbling, so `document` hears it. Through the
+ * prototype's own method: a control named `dispatchEvent` is the form's
+ * property of that name, and would be called in its place.
+ */
 export function dispatchFormSent(
   form: HTMLFormElement,
   detail: FormSentDetail
 ): void {
-  form.dispatchEvent(
+  EventTarget.prototype.dispatchEvent.call(
+    form,
     new CustomEvent<FormSentDetail>(FORM_SENT_EVENT, { bubbles: true, detail })
   );
 }
