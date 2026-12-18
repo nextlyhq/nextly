@@ -15,10 +15,11 @@
  * A picked page's row says where the page stands, from one read of every
  * picked page (`menu-pages.ts`): "Page not found · Pick another page" for
  * one that is gone or that this person can't open, "Not published · hidden
- * on the site" for a draft, and "No label · left out of the menu on the
- * site" for a link with no words to be drawn with (no label, and no picked
- * page's title to stand in), which the canvas, drawing what the site draws,
- * leaves out too. Open, a row holds its Label, whose placeholder
+ * on the site" for a draft, "No link · left out of the menu on the site"
+ * for a link with nowhere to go (no picked page and no address), and "No
+ * label · left out of the menu on the site" for a link with no words to be
+ * drawn with (no label, and no picked page's title to stand in), each of
+ * which the canvas, drawing what the site draws, leaves out too. Open, a row holds its Label, whose placeholder
  * is the page's title (left empty, the title shows, and follows a rename),
  * its Link, and on a top link to a page "Add its sub-pages", which copies the
  * pages under its address in as sub-links, once.
@@ -64,8 +65,10 @@ import {
   addSubPages,
   canHoldSubLinks,
   canMoveIntoDropdownAbove,
+  drawnOnPage,
   drawsNoWords,
   duplicateLink,
+  goesNowhere,
   editLink,
   linksOf,
   moveIntoDropdownAbove,
@@ -102,6 +105,8 @@ export const MENU_LINKS_WORDS = {
   notPublished: "Not published · hidden on the site",
   noLabel: "No label · left out of the menu on the site",
   writeLabel: "Write a label",
+  noLink: "No link · left out of the menu on the site",
+  addALink: "Add a link",
   labelFromPage: "Left empty, the page's title is shown.",
   labelNeeded: "Left empty, the link is left out of the menu on the site.",
   page: "Page",
@@ -112,10 +117,15 @@ export const MENU_LINKS_WORDS = {
 export const ADD_LINK_ITEM = "add-link";
 
 /**
- * What a link's row says of it: its picked page gone or a draft, or no
- * words to be drawn with, in the page check's order.
+ * What a link's row says of it: its picked page gone or a draft, nowhere
+ * to go, or no words to be drawn with, in the page check's order.
  */
-type PageStanding = "missing" | "unpublished" | "unlabelled" | undefined;
+type PageStanding =
+  | "missing"
+  | "unpublished"
+  | "unlinked"
+  | "unlabelled"
+  | undefined;
 
 /** The link's picked page as read: `null` gone, `undefined` unread or none. */
 function pickedOf(
@@ -132,10 +142,21 @@ function pickedOf(
  * Where a link stands, from one read of every picked page: a typed link's
  * words are known without it, a picked page's only once it is read.
  */
-function standingOf(link: MenuLink, pages: PickedPagesState): PageStanding {
+function standingOf(
+  link: MenuLink,
+  pages: PickedPagesState,
+  top: boolean
+): PageStanding {
   const page = pickedOf(link, pages);
   if (page === null) return "missing";
   if (page !== undefined && !page.published) return "unpublished";
+  // A top link opens its dropdown where a sub-link of it is drawn, as the
+  // block draws it (a typed address standing in for a page that's gone
+  // included).
+  const opensDropdown =
+    top &&
+    link.children.some(child => drawnOnPage(child, pickedOf(child, pages)));
+  if (goesNowhere(link, opensDropdown)) return "unlinked";
   return drawsNoWords(link, page) ? "unlabelled" : undefined;
 }
 
@@ -268,7 +289,7 @@ function LinkRow({
   const row = React.useRef<HTMLLIElement>(null);
   const editor = `${shared.controlId}-${link.id}-editor`;
   const title = rowTitleOf(link, pages);
-  const standing = standingOf(link, pages);
+  const standing = standingOf(link, pages, parent === undefined);
   const isOpen = open === link.id;
   const [menuOpen, setMenuOpen] = React.useState(false);
   const top = parent === undefined;
@@ -470,8 +491,8 @@ function LinkRow({
 }
 
 /**
- * What a row says of its link: its picked page gone, or a draft, or no
- * words to be drawn with. Gone and no words each end with the fix, which
+ * What a row says of its link: its picked page gone, or a draft, nowhere to
+ * go, or no words to be drawn with. All but a draft end with the fix, which
  * opens the row.
  */
 function Standing({
@@ -491,10 +512,11 @@ function Standing({
       </p>
     );
   }
-  const [said, fix] =
-    standing === "missing"
-      ? [MENU_LINKS_WORDS.pageNotFound, MENU_LINKS_WORDS.pickAnother]
-      : [MENU_LINKS_WORDS.noLabel, MENU_LINKS_WORDS.writeLabel];
+  const [said, fix] = {
+    missing: [MENU_LINKS_WORDS.pageNotFound, MENU_LINKS_WORDS.pickAnother],
+    unlinked: [MENU_LINKS_WORDS.noLink, MENU_LINKS_WORDS.addALink],
+    unlabelled: [MENU_LINKS_WORDS.noLabel, MENU_LINKS_WORDS.writeLabel],
+  }[standing];
   return (
     <p className="nx-menu-links__standing" data-standing={standing}>
       {said}
