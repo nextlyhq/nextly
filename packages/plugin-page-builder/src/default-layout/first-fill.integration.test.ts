@@ -62,7 +62,13 @@ interface Probe {
   dialect?: Parameters<typeof fillMarkStore>[1];
 }
 
-function probePlugin(probe: Probe): PluginDefinition {
+function probePlugin(
+  probe: Probe,
+  race?: {
+    armed: () => boolean;
+    fire: () => Promise<void>;
+  }
+): PluginDefinition {
   return definePlugin({
     name: "@test/first-fill-probe",
     version: "1.0.0",
@@ -71,6 +77,15 @@ function probePlugin(probe: Probe): PluginDefinition {
     init(ctx) {
       probe.db = ctx.db;
       probe.dialect = ctx.dialect;
+      if (race !== undefined) {
+        // The hook a race test interposes through: it fires on the
+        // components' own writes, once, when the test has armed it.
+        for (const phase of ["afterCreate", "afterUpdate"] as const) {
+          ctx.hooks.on(phase, COMPONENTS_SLUG, async () => {
+            if (race.armed()) await race.fire();
+          });
+        }
+      }
     },
   });
 }
@@ -142,14 +157,18 @@ describe.each(getConfiguredTestDialects())(
 
     /** A fresh site, its boot's own seed settled. */
     async function boot(
-      mode: "page-builder" | "code" = "page-builder"
+      mode: "page-builder" | "code" = "page-builder",
+      race?: {
+        armed: () => boolean;
+        fire: () => Promise<void>;
+      }
     ): Promise<TestNextly> {
       current = await createTestNextly({
         dialect,
         seedPublic: true,
         plugins: [
           pageBuilder(mode === "code" ? { siteHeaderFooter: "code" } : {}),
-          probePlugin(probe),
+          probePlugin(probe, race),
         ],
       });
       // The boot waited for its own seed, so the default is settled here,
@@ -394,6 +413,96 @@ describe.each(getConfiguredTestDialects())(
       expect(await marks().read()).toEqual({
         header: { component: filled, tell: AUTHOR.id },
       });
+    });
+
+    it("keeps an administrator's choice made while the starter was being made", async () => {
+      const race = {
+        armedNow: false,
+        fired: false,
+        adminHeader: "",
+        armed: () => race.armedNow && !race.fired,
+        fire: async () => {
+          race.fired = true;
+          const adminHeader = await component(current!, "Admin header", {
+            area: "header",
+            status: "published",
+          });
+          race.adminHeader = adminHeader;
+          await writeLayoutSettings(
+            current!.nextly,
+            SLUGS,
+            "overwrite",
+            sitePartFields("header", { kind: "component", id: adminHeader })
+          );
+        },
+      };
+      const t = await boot("page-builder", race);
+      const record = await starter();
+
+      // Take the starter the boot made back off the site: its defaults
+      // cleared, its record released, its components removed — so the next
+      // seed makes a starter of its own, and the administrator's choice
+      // lands inside that making, after the seed read the settings and
+      // before it chooses.
+      await starterRecordStore(db(), dialectOf()).release(record);
+      await writeLayoutSettings(
+        t.nextly,
+        SLUGS,
+        await readLayoutSettings(t.nextly, SLUGS),
+        {
+          defaultHeader: null,
+          noDefaultHeader: false,
+          defaultFooter: null,
+          noDefaultFooter: false,
+        }
+      );
+      await deleteUnplacedComponent(
+        {
+          nextly: t.nextly,
+          runs: fenceStore(db(), dialectOf()),
+          components: COMPONENTS_SLUG,
+        },
+        record.header.id
+      );
+      await deleteUnplacedComponent(
+        {
+          nextly: t.nextly,
+          runs: fenceStore(db(), dialectOf()),
+          components: COMPONENTS_SLUG,
+        },
+        record.footer.id
+      );
+      expect(await defaults(t)).toEqual({
+        defaultHeader: null,
+        noDefaultHeader: false,
+        defaultFooter: null,
+        noDefaultFooter: false,
+      });
+
+      race.armedNow = true;
+      const outcome = await ensureDefaultLayout({
+        nextly: t.nextly,
+        slugs: SLUGS,
+        pagesSlug: PAGES_SLUG,
+        warn: () => {},
+        starter: starterParts(),
+      });
+
+      // The administrator's choice is kept, the starter this seed made is
+      // gone, and the seed answers as if the site had been seeded already.
+      expect(race.fired).toBe(true);
+      expect(outcome).toBe("kept");
+      expect(await defaults(t)).toEqual({
+        defaultHeader: race.adminHeader,
+        noDefaultHeader: false,
+        defaultFooter: null,
+        noDefaultFooter: false,
+      });
+      const left = await all(t, COMPONENTS_SLUG);
+      expect(left.map(row => row.title as string).sort()).toEqual([
+        "Admin header",
+      ]);
+      expect(await starterRecordStore(db(), dialectOf()).read()).toBeNull();
     });
 
     it("lets one fill land when two pass every check at the same moment: the mark's insert decides", async () => {
