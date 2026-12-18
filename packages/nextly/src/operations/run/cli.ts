@@ -858,7 +858,8 @@ function notSentOutcome(
   return {
     exitCode: asked.exitCode,
     result: null,
-    errors: [asked.error],
+    // Ctrl-C at the question ends it with no error: an interrupt is no failure.
+    errors: asked.error === undefined ? [] : [asked.error],
     ...reached,
     declined: asked.declined,
     ...(asked.plan === undefined ? {} : { plan: documentPlanOf(asked.plan) }),

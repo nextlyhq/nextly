@@ -4,10 +4,12 @@
  * yes, what the summary shows of the input, and how `--yes` and a failed dry run are met.
  *
  * What separates a correct implementation from a plausible broken one: asking an agent, or
- * asking nobody where a person could be asked; Enter, Ctrl-C or the end of input taken as yes; a
- * typed name matched loosely (case, spaces); `--yes` answering the typed name, or an agent's
- * question off its machine; a failed dry run taken as yes or as no question; a critical run asked
- * here rather than held by the site; and a secret in the input printed in the summary.
+ * asking nobody where a person could be asked; a person's own run sent unasked where no terminal
+ * can ask it; Enter or the end of input taken as yes, and Ctrl-C taken as yes or as a decline
+ * rather than an interrupt; a typed name matched loosely (case, spaces); `--yes` answering the
+ * typed name, or an agent's question off its machine; a failed dry run taken as yes or as no
+ * question; a critical run asked here rather than held by the site; and a secret in the input
+ * printed in the summary, whole or inside a longer text.
  */
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
@@ -24,9 +26,11 @@ import {
 import {
   answeredYes,
   asksAtTerminal,
+  INTERRUPTED,
   questionFor,
   summaryLines,
   worksOnContentOrMedia,
+  type TerminalAnswer,
 } from "../index";
 
 /** Removes or overwrites data that exists, and nothing else. */
@@ -78,7 +82,7 @@ function runOf(
 
 /** Fakes for asking: a person at a terminal, the site's plan at `change`, and `answer` typed. */
 function fakes(
-  answer: string | null,
+  answer: TerminalAnswer,
   more: Partial<AskDeps> = {}
 ): AskDeps & { written: string[]; asked: string[] } {
   const written: string[] = [];
@@ -150,7 +154,7 @@ describe("what is asked", () => {
 });
 
 describe("a yes", () => {
-  it("is y or yes for y/N; Enter, n, Ctrl-C and the end of input are no", () => {
+  it("is y or yes for y/N; Enter, n and the end of input are no", () => {
     for (const said of ["y", "Y", "yes", " Yes "]) {
       expect(answeredYes("yes-or-no", said, "live")).toBe(true);
     }
@@ -203,6 +207,29 @@ describe("the summary of a run with no plan", () => {
     }
   });
 
+  it("takes a credential out of a longer text before cutting it short, as the logs take it out", () => {
+    // Each a text with no credential's shape as a whole, so only the redaction inside it hides
+    // the secret; the last is long enough to be cut, after the secret.
+    const lines = summaryLines(["sites", "connect"], "example.com", {
+      url: "https://ana:hunter2-pass@db.example.com/main",
+      note: "sent with Bearer abc123def456ghi789 yesterday",
+      callback: `https://example.com/hook?token=tok-secret-77&${"x".repeat(90)}`,
+    });
+    const shown = lines.join("\n");
+    for (const secret of [
+      "hunter2-pass",
+      "abc123def456ghi789",
+      "tok-secret-77",
+    ]) {
+      expect(shown).not.toContain(secret);
+    }
+    expect(lines[1]).toBe('  url: "https://[redacted]@db.example.com/main"');
+    expect(lines[2]).toBe('  note: "sent with Bearer [redacted] yesterday"');
+    expect(lines[3]).toMatch(
+      /^ {2}callback: "https:\/\/example\.com\/hook\?token=\[redacted\]&x+…"$/
+    );
+  });
+
   it("says when there is no input, and prints no control character", () => {
     expect(summaryLines(["jobs", "cancel"], "example.com", undefined)).toEqual([
       "Run `nextly jobs cancel` on example.com with no input.",
@@ -235,6 +262,50 @@ describe("asking before a run", () => {
     expect(!declined.go && (declined.error as CliError).code).toBe(
       "SITE_RUN_DECLINED"
     );
+  });
+
+  it("stops on Ctrl-C with 130: no answer, so no decline and no error, and nothing sent", async () => {
+    const deps = fakes(INTERRUPTED);
+    const stopped = await askBeforeRun(runOf(PUBLISH), deps);
+    expect(stopped).toEqual({
+      go: false,
+      exitCode: 130,
+      declined: false,
+      plan: planAt("change"),
+    });
+    expect(deps.asked).toEqual(["Run this on example.com? [y/N]"]);
+    expect(deps.written.at(-1)).toBe(
+      "Stopped. Nothing was sent to run on example.com."
+    );
+    // The end of input is still an answer of no.
+    const ended = await askBeforeRun(runOf(PUBLISH), fakes(null));
+    expect(ended).toMatchObject({ go: false, exitCode: 2, declined: true });
+  });
+
+  it("refuses a person's own run that no terminal can ask, with 2, rather than sending it unasked", async () => {
+    for (const [operation, typedName] of [
+      [PUBLISH, false],
+      [MEDIA_DELETE, true],
+    ] as const) {
+      const deps = fakes("y", {
+        facts: { canPrompt: false, siteAgent: null, localAgent: null },
+      });
+      const refused = await askBeforeRun(runOf(operation), deps);
+      expect(refused).toMatchObject({
+        go: false,
+        exitCode: 2,
+        declined: false,
+      });
+      expect(deps.asked).toEqual([]);
+      const error = !refused.go ? (refused.error as CliError) : undefined;
+      expect(error?.code).toBe("SITE_RUN_CONFIRMATION_REQUIRED");
+      expect(error?.next).toContain(typedName ? "type live" : "--yes");
+    }
+    // An agent's run with no terminal goes on: the site's rules decide its pass.
+    const agent = fakes("y", {
+      facts: { canPrompt: false, siteAgent: "an agent", localAgent: null },
+    });
+    expect(await askBeforeRun(runOf(PUBLISH), agent)).toEqual({ go: true });
   });
 
   it("asks nothing of an agent, a dry run, a run that can't write, or a run below or above a change", async () => {

@@ -136,7 +136,7 @@ Plan 0193b1f4-… · level change
 Run this on example.com? [y/N]
 ```
 
-Only `y` or `yes` runs it. Enter, `n`, Ctrl-C and the end of input are all no: nothing is sent to run, and the command ends with 2 (`SITE_RUN_DECLINED`). Where the site can't answer the dry run, the command line says so in one line and asks on a summary of the command and its input instead, with any value that looks like a password, token or key shown as `[redacted]`.
+Only `y` or `yes` runs it. Enter, `n` and the end of input are all no: nothing is sent to run, and the command ends with 2 (`SITE_RUN_DECLINED`). Ctrl-C stops the command instead, as it stops any other: nothing is sent to run, and it ends with 130. Where the site can't answer the dry run, the command line says so in one line and asks on a summary of the command and its input instead, with any value that looks like a password, token or key shown as `[redacted]`.
 
 A run that removes content or media asks you to type the site's saved name instead of y/N:
 
@@ -146,7 +146,11 @@ This removes content or media on example.com. Type the site's name, live, to run
 
 Anything but the name exactly is no.
 
-Only a change asks. A read or a draft asks nothing, and a critical run waits for approval on the site, as above. Nothing is asked of an agent, with an agent pass or as a coding agent, whose runs the site's own rules decide, nor where nobody can answer: output that isn't a terminal, CI, or `--non-interactive`. Under `--json` the question goes to standard error, and the document's `declined` is `true` when you answered no, so a script can tell a declined run from one that failed.
+Only a change asks. A read or a draft asks nothing, and a critical run waits for approval on the site, as above. Nothing is asked of an agent, with an agent pass or as a coding agent, whose runs the site's own rules decide. A run with no terminal on standard input is an agent's: it goes out on an agent pass, never on your own sign-in.
+
+Where your own run can't be asked (output that isn't a terminal, CI, or `--non-interactive`), it is never sent unasked: give `--yes` to answer the y/N question, or the command ends with 2 (`SITE_RUN_CONFIRMATION_REQUIRED`). A run that removes content or media needs you at the terminal, since `--yes` never answers the typed name.
+
+Under `--json` the question goes to standard error, and the document's `declined` is `true` when you answered no, so a script can tell a declined run from one that failed. After Ctrl-C it is `false`, with exit code 130.
 
 `--yes` answers the y/N question without asking. It never types the name for a run that removes content or media (exit 1), and an agent's `--yes` answers nothing on a live site (exit 2): both end with `YES_NOT_ACCEPTED` and send nothing to run. Commands that can't change anything on a site don't take `--yes`.
 

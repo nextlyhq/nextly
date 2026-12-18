@@ -2819,6 +2819,13 @@ exports[`each code, as a command ends with it > SITE_PRODUCTION_TAKEN 1`] = `
   Docs: https://nextlyhq.com/docs/cli/errors/site-production-taken  (SITE_PRODUCTION_TAKEN)"
 `;
 
+exports[`each code, as a command ends with it > SITE_RUN_CONFIRMATION_REQUIRED 1`] = `
+"✗ \`nextly media delete\` was not run on example.com: it asks before it is sent, and nobody could be asked here. Nothing was sent to run.
+  Why:  A change on a live site, run on your own sign-in, goes ahead only once you confirm it. No terminal is attached to ask (or \`--non-interactive\` was given, or \`CI\` is set), and \`--yes\` was not given.
+  Next: Run it again from your own terminal and type live when asked: --yes never answers a run that removes content or media.
+  Docs: https://nextlyhq.com/docs/cli/errors/site-run-confirmation-required  (SITE_RUN_CONFIRMATION_REQUIRED)"
+`;
+
 exports[`each code, as a command ends with it > SITE_RUN_DECLINED 1`] = `
 "✗ \`nextly media delete\` was not run on example.com: the name typed is not "live". Nothing was sent to run.
   Why:  A run that removes content or media on a live site goes ahead from a person's terminal only once they type the site's saved name exactly. Anything else, Enter, Ctrl-C and the end of input included, is no.

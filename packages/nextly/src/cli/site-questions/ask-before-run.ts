@@ -4,8 +4,8 @@
  *
  * In order, before anything is sent to run:
  * 1. a dry run, or a run of an operation that can't write, is never asked about;
- * 2. a run nobody here can be asked about (an agent's, or a person's without a terminal to ask
- *    at) and given no `--yes` goes on as before: the site's own rules decide it;
+ * 2. an agent's run given no `--yes` goes on as before: its pass is the site's to decide, by the
+ *    site's own rules;
  * 3. the run's level: the plan's, where the operation offers a dry run and the site answered one
  *    (the site raises it for the input and for what the input names), else the level the input
  *    raises it to here (`levelForRun`, the run path's own). A dry run that fails is said in one
@@ -13,8 +13,11 @@
  * 4. the question for that level (`questionFor`); none, and the run goes on;
  * 5. `--yes`, where given, answers it as `yesAnswer` says: a y/N for a person, never the typed
  *    name, and never anything for an agent off its own machine. Refused, nothing is sent;
- * 6. otherwise the plan or the summary, then the question, at the terminal. A no ends the run
- *    with 2, and nothing is sent.
+ * 6. a person's own run that no terminal here can ask (`canPrompt` off: output that isn't a
+ *    terminal, CI, `--non-interactive`) is refused with 2: a run on the person's own sign-in is
+ *    never sent unasked;
+ * 7. otherwise the plan or the summary, then the question, at the terminal. A no ends the run
+ *    with 2, and Ctrl-C with 130, as an interrupted run ends; either way nothing is sent.
  *
  * @module cli/site-questions/ask-before-run
  * @experimental
@@ -27,7 +30,11 @@ import { levelForRun, levelRank } from "../../operations/levels";
 import { RUN_EXIT_CODES } from "../../operations/run/request";
 import { mayWrite } from "../../operations/start-up-checks";
 import type { SiteRunAnswer } from "../door-client/site-run";
-import { siteRunDeclined, yesNotAccepted } from "../errors/areas/sites";
+import {
+  siteRunConfirmationRequired,
+  siteRunDeclined,
+  yesNotAccepted,
+} from "../errors/areas/sites";
 import type { CliError } from "../errors/cli-error";
 import { toCliError } from "../errors/from-thrown";
 import { yesAnswer } from "../render/yes-answers";
@@ -35,11 +42,13 @@ import { yesAnswer } from "../render/yes-answers";
 import {
   answeredYes,
   asksAtTerminal,
+  INTERRUPTED,
   questionFor,
   questionText,
   runByAgent,
   summaryLines,
   type AskFacts,
+  type TerminalAnswer,
 } from "./index";
 
 /** A plan as a site's door answers a dry run with it. */
@@ -82,8 +91,8 @@ export interface AskDeps {
   readonly plan: () => Promise<SitePlan | undefined>;
   /** The plan as text, as the run's own text shows it. */
   readonly planLines: (plan: SitePlan) => readonly string[];
-  /** Asks one question at the terminal: the line typed, or null for Ctrl-C or end of input. */
-  readonly answer: (question: string) => Promise<string | null>;
+  /** Asks one question at the terminal: the line typed, null for end of input, `INTERRUPTED` for Ctrl-C. */
+  readonly answer: (question: string) => Promise<TerminalAnswer>;
   /** Writes one line for the person, on standard error. */
   readonly write: (line: string) => void;
 }
@@ -94,7 +103,8 @@ export type AskedBeforeRun =
   | {
       readonly go: false;
       readonly exitCode: number;
-      readonly error: CliError;
+      /** What ended it; none where the person pressed Ctrl-C, which is no failure. */
+      readonly error?: CliError;
       /** The person answered no: told apart from a `--yes` refused, which is not their answer. */
       readonly declined: boolean;
       /** The site's plan, where it answered one. */
@@ -102,6 +112,12 @@ export type AskedBeforeRun =
     };
 
 const GO: AskedBeforeRun = { go: true };
+
+/**
+ * The exit code of a run the person stopped with Ctrl-C at its question: the contract's
+ * `interrupted` (`SHARED_EXIT_CODES`), 128 + SIGINT, as every prompt the CLI asks ends on Ctrl-C.
+ */
+const INTERRUPTED_EXIT_CODE = 130;
 
 /**
  * The level the run's input raises its operation to here, by the run path's own rule
@@ -164,7 +180,8 @@ export async function askBeforeRun(
 ): Promise<AskedBeforeRun> {
   if (run.dryRun || !mayWrite(run.operation)) return GO;
   const atTerminal = asksAtTerminal(deps.facts);
-  if (!atTerminal && !run.yes) return GO;
+  const byAgent = runByAgent(deps.facts);
+  if (byAgent && !run.yes) return GO;
   const host = new URL(run.site.url).host;
   const shown = await shownRun(run, host, deps);
   const question = questionFor(shown.level, run.operation);
@@ -173,7 +190,7 @@ export async function askBeforeRun(
   if (run.yes) {
     const verdict = yesAnswer({
       question: question === "typed-name" ? "data-loss" : "routine",
-      forAgent: runByAgent(deps.facts),
+      forAgent: byAgent,
       onThisMachine: false,
     });
     if (verdict.answered) return GO;
@@ -185,8 +202,33 @@ export async function askBeforeRun(
       ...withPlan,
     };
   }
+  if (!atTerminal) {
+    // A person's own run that no terminal here can ask: refused rather than sent unasked.
+    return {
+      go: false,
+      exitCode: RUN_EXIT_CODES.refused,
+      error: siteRunConfirmationRequired(
+        run.operation.command,
+        run.site.name,
+        run.site.url,
+        question === "typed-name"
+      ),
+      declined: false,
+      ...withPlan,
+    };
+  }
   for (const line of shown.lines) deps.write(line);
   const answer = await deps.answer(questionText(question, host, run.site.name));
+  if (answer === INTERRUPTED) {
+    // Ctrl-C is no answer, so not a decline: the run stops as an interrupted run does.
+    deps.write(`Stopped. Nothing was sent to run on ${host}.`);
+    return {
+      go: false,
+      exitCode: INTERRUPTED_EXIT_CODE,
+      declined: false,
+      ...withPlan,
+    };
+  }
   if (answeredYes(question, answer, run.site.name)) return GO;
   // A no is a run refused before anything changed, as every refusal ends.
   return {

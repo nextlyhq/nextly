@@ -17,6 +17,7 @@ import {
   siteProductionTaken,
   siteSignInElsewhere,
   sitesFileDamaged,
+  siteRunConfirmationRequired,
   siteRunDeclined,
   siteUnreachable,
   yesNotAccepted,
@@ -48,6 +49,9 @@ export const SITE_CASES = {
   // A person at their terminal typed another name than the saved site's, for a run removing media.
   SITE_RUN_DECLINED: () =>
     siteRunDeclined(["media", "delete"], "live", SITE, true),
+  // A person's own run removing media, with --non-interactive at their terminal.
+  SITE_RUN_CONFIRMATION_REQUIRED: () =>
+    siteRunConfirmationRequired(["media", "delete"], "live", SITE, true),
   // --yes given for a run removing media on the site, which it never consents to.
   YES_NOT_ACCEPTED: () => {
     const verdict = yesAnswer({

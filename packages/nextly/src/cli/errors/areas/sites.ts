@@ -65,6 +65,11 @@ export const SITE_CODES = defineCodes({
     cause:
       "A change on a live site was not confirmed at the terminal: its question was answered no or left unanswered, or the site's name was typed wrong, so nothing was sent to run.",
   },
+  // A person's own change on a live site that nobody can be asked about here, given no `--yes`.
+  SITE_RUN_CONFIRMATION_REQUIRED: {
+    cause:
+      "A change on a live site, run on your own sign-in, asks before it is sent, and no terminal could ask it (output that isn't a terminal, CI, or --non-interactive) and --yes was not given, so nothing was sent to run.",
+  },
   // `--yes` meeting a question it never answers (`cli/render/yes-answers.ts`).
   YES_NOT_ACCEPTED: {
     cause:
@@ -277,6 +282,28 @@ export function siteRunDeclined(
     next: typedName
       ? `Run the command again and type ${name} when asked.`
       : "Run the command again and answer y, or give --yes to answer it without being asked.",
+    context: { site: name, typedName },
+  });
+}
+
+/**
+ * A person's own change, `command`, on the saved site `name` at `url` could not be asked about:
+ * nobody can answer at this terminal (`canPrompt`), and `--yes` was not given. A run on the
+ * person's own sign-in is never sent unasked; `typedName` where its question is the site's name,
+ * which `--yes` never answers. Nothing was sent to run.
+ */
+export function siteRunConfirmationRequired(
+  command: readonly string[],
+  name: string,
+  url: string,
+  typedName: boolean
+): CliError {
+  return new CliError("SITE_RUN_CONFIRMATION_REQUIRED", {
+    what: `\`nextly ${command.join(" ")}\` was not run on ${siteHost(url)}: it asks before it is sent, and nobody could be asked here. Nothing was sent to run.`,
+    why: "A change on a live site, run on your own sign-in, goes ahead only once you confirm it. No terminal is attached to ask (or `--non-interactive` was given, or `CI` is set), and `--yes` was not given.",
+    next: typedName
+      ? `Run it again from your own terminal and type ${name} when asked: --yes never answers a run that removes content or media.`
+      : `Run it again from your own terminal and answer y, or give --yes to answer it without being asked.`,
     context: { site: name, typedName },
   });
 }

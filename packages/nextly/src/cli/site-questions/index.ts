@@ -3,12 +3,13 @@
  *
  * Only a person's own run is asked: through a saved site's door, with no agent pass named by the
  * site, no coding agent found running the command line, and a terminal that can be asked
- * (`canPrompt`). An agent is never asked: its pass is governed by the site's own rules. What is
- * asked follows the run's level, as the run path computes it (`levelForRun`):
+ * (`canPrompt`). An agent is never asked: its pass is governed by the site's own rules. A
+ * person's own run with no terminal to ask at needs `--yes` instead. What is asked follows the
+ * run's level, as the run path computes it (`levelForRun`):
  *
  * - `change`: `Run this on <host>? [y/N]`, after the run's plan where the site answered a dry run
  *   for it, or a summary of the command and its input where it did not. Only `y` or `yes` is a
- *   yes; Enter, Ctrl-C and the end of input are all no.
+ *   yes; Enter and the end of input are no. Ctrl-C is no answer at all: the run stops (exit 130).
  * - `change`, of an operation that declares it removes data (`effects.destroys`) and works on
  *   content or media (`worksOnContentOrMedia`): the site's saved name, typed exactly, in place of
  *   y/N.
@@ -21,12 +22,31 @@
  * @experimental
  */
 import { looksLikeSecret } from "../../observability/credential-shapes";
-import { isCredentialField } from "../../observability/mask-emails";
+import {
+  isCredentialField,
+  redactCredentialsInText,
+} from "../../observability/mask-emails";
 import type {
   OperationDefinition,
   RiskLevel,
 } from "../../operations/definition";
 import { withoutControls } from "../commands/login-site";
+
+/**
+ * What the terminal answers where the person pressed Ctrl-C at the question: not an answer, so not
+ * a no either. The run stops there, as a run interrupted by Ctrl-C stops, with nothing sent.
+ *
+ * @experimental
+ */
+export const INTERRUPTED = Symbol("interrupted");
+
+/**
+ * What the terminal answers a question with: the line typed, null where the input ended (Ctrl-D,
+ * a closed pipe), or `INTERRUPTED` for Ctrl-C.
+ *
+ * @experimental
+ */
+export type TerminalAnswer = string | null | typeof INTERRUPTED;
 
 /** What decides whether a run on a live site is asked about at this terminal. */
 export interface AskFacts {
@@ -109,7 +129,7 @@ export function questionText(
 }
 
 /**
- * Whether `answer` (null for Ctrl-C or the end of input) says go ahead: `y` or `yes`, in any
+ * Whether `answer` (null for the end of input) says go ahead: `y` or `yes`, in any
  * case, for y/N; the site's saved name exactly for the typed name. Anything else is no.
  *
  * @experimental
@@ -136,11 +156,19 @@ function counted(count: number, unit: string): string {
   return `${count} ${unit}${count === 1 ? "" : "s"}`;
 }
 
-/** A text value as a summary shows it: hidden where it has a credential's shape, else cut short. */
+/**
+ * A text value as a summary shows it: hidden whole where it has a credential's shape; otherwise
+ * with every credential inside it taken out as the logs take it out (`redactCredentialsInText`:
+ * a password before a host in an address, a `Bearer` token, a `token=` parameter, …), and only
+ * then cut short, so a cut never leaves part of a credential behind.
+ */
 function shownText(value: string): string {
   if (looksLikeSecret(value)) return HIDDEN;
+  const redacted = redactCredentialsInText(value);
   return JSON.stringify(
-    value.length > SHOWN_TEXT ? `${value.slice(0, SHOWN_TEXT - 1)}…` : value
+    redacted.length > SHOWN_TEXT
+      ? `${redacted.slice(0, SHOWN_TEXT - 1)}…`
+      : redacted
   );
 }
 

@@ -49,6 +49,7 @@ import { jobOf } from "../../operations/long/job";
 import { runProgram } from "../../operations/core/__tests__/run-program";
 import { openSignInStore, type StoredSignIn } from "../keychain";
 import { settingsFolder } from "../local-settings";
+import { INTERRUPTED, type TerminalAnswer } from "../site-questions";
 
 import {
   fixtureDocument,
@@ -57,14 +58,17 @@ import {
 } from "./helpers/fixture-site";
 import { withoutAgentMarkers } from "./helpers/agent-markers";
 
-/** The answers the person types at the terminal, in order (null: Ctrl-C or end of input), and each question asked. */
+/**
+ * The answers the person types at the terminal, in order (null: the end of input; `INTERRUPTED`:
+ * Ctrl-C), and each question asked.
+ */
 const terminal = vi.hoisted(() => ({
-  answers: [] as (string | null)[],
+  answers: [] as TerminalAnswer[],
   asked: [] as string[],
 }));
 
 // The person at the terminal, played from `terminal.answers`: a question no answer is queued for
-// is met as Ctrl-C.
+// is met as the end of input.
 vi.mock("../site-questions/terminal-answer", () => ({
   answerAtTerminal: (question: string) => {
     terminal.asked.push(question);
@@ -1063,7 +1067,7 @@ describe("a person's own change on a live site", () => {
   it.each([
     ["Enter", ""],
     ["n", "n"],
-    ["Ctrl-C or the end of input", null],
+    ["the end of input", null],
   ])(
     "shows the site's plan and asks; %s sends nothing to run, exit 2",
     async (_said, answer) => {
@@ -1085,6 +1089,137 @@ describe("a person's own change on a live site", () => {
       expect(realRuns()).toEqual([]);
     }
   );
+
+  it("stops on Ctrl-C at the question with 130, sending nothing to run, and no decline in the document", async () => {
+    terminal.answers = [INTERRUPTED];
+    const stopped = await run(
+      "posts",
+      "publish",
+      "--id",
+      "128",
+      "--site",
+      "live"
+    );
+    expect(stopped.code).toBe(130);
+    expect(stopped.stderr).toContain(
+      `Stopped. Nothing was sent to run on ${host()}.`
+    );
+    expect(stopped.stderr).not.toContain("SITE_RUN_DECLINED");
+    expect(dryRuns()).toHaveLength(1);
+    expect(realRuns()).toEqual([]);
+
+    terminal.answers = [INTERRUPTED];
+    const asJson = await run(
+      "posts",
+      "publish",
+      "--id",
+      "128",
+      "--site",
+      "live",
+      "--json"
+    );
+    expect(asJson.code).toBe(130);
+    expect(documentOf(asJson.stdout)).toMatchObject({
+      ok: false,
+      exitCode: 130,
+      declined: false,
+      errors: [],
+    });
+    expect(realRuns()).toEqual([]);
+  });
+
+  it("refuses the person's own change with 2 where no terminal can ask it, sending nothing to run", async () => {
+    // A terminal attached, but CI set: nobody may be asked, and the run is on the person's sign-in.
+    vi.stubEnv("CI", "1");
+    const refused = await run(
+      "posts",
+      "publish",
+      "--id",
+      "128",
+      "--site",
+      "live"
+    );
+    expect(refused.code).toBe(2);
+    expect(refused.stderr).toContain("SITE_RUN_CONFIRMATION_REQUIRED");
+    expect(terminal.asked).toEqual([]);
+    expect(realRuns()).toEqual([]);
+    // Every call carried the person's own sign-in: the run would have gone out on it.
+    expect(
+      site.requests
+        .filter(
+          request =>
+            request.path.includes("/command") &&
+            !request.path.includes("/discovery")
+        )
+        .every(request => request.headers.authorization === `Bearer ${TOKEN}`)
+    ).toBe(true);
+
+    const answered = await run(
+      "posts",
+      "publish",
+      "--id",
+      "128",
+      "--site",
+      "live",
+      "--yes"
+    );
+    expect(answered.code, answered.stderr).toBe(0);
+    expect(realRuns()).toHaveLength(1);
+  });
+
+  it("goes unasked with standard input piped only on an agent pass, never the person's sign-in", async () => {
+    Object.defineProperty(process.stdin, "isTTY", {
+      value: undefined,
+      configurable: true,
+    });
+    const pass = "ncc_pass.piped-agent-pass-9e2a";
+    site.routes.set("POST /cli-sign-in/agent-pass", request => {
+      expect(request.headers.authorization).toBe(`Bearer ${TOKEN}`);
+      return {
+        status: 201,
+        body: {
+          message: "Agent pass issued.",
+          item: {
+            kind: "agent-pass",
+            credentialId: "ncc_pass_piped",
+            accessToken: pass,
+            expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+            agentName: "an agent",
+            machine: "laptop",
+          },
+        },
+      };
+    });
+    answersCaller("Sara Malik", "an agent");
+    const piped = await run(
+      "posts",
+      "publish",
+      "--id",
+      "128",
+      "--site",
+      "live"
+    );
+    expect(piped.code, piped.stderr).toBe(0);
+    expect(terminal.asked).toEqual([]);
+    expect(
+      site.requests.some(request =>
+        request.path.endsWith("/cli-sign-in/agent-pass")
+      )
+    ).toBe(true);
+    // The run itself, and every other call to the door, carried the pass and never the sign-in.
+    expect(realRuns().map(request => request.headers.authorization)).toEqual([
+      `Bearer ${pass}`,
+    ]);
+    expect(
+      site.requests
+        .filter(
+          request =>
+            request.path.includes("/command") &&
+            !request.path.includes("/discovery")
+        )
+        .every(request => request.headers.authorization === `Bearer ${pass}`)
+    ).toBe(true);
+  });
 
   it("sends the run once the person answers y", async () => {
     terminal.answers = ["y"];
