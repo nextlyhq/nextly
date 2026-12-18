@@ -14,6 +14,7 @@
  */
 import type { Nextly } from "../direct-api/nextly";
 import type { JsonValue } from "../direct-api/types/jobs";
+import type { ApprovalRequestView } from "../domains/agent-access/approvals/request-view";
 
 import type { OperationRunsContext } from "./long/runs";
 import type {
@@ -95,6 +96,13 @@ export interface OperationEffects {
  *   they hold, or any run with `manage-background-jobs`. Decided at the access
  *   step for the run the input names, before the operation's code is called.
  *   Only core's `jobs.` operations may declare it.
+ * - `own-approval-requests`: reads or withdraws the approval requests made
+ *   through the caller's own command-line sign-in and the agent passes made
+ *   from it, which the operation is handed already held to that sign-in
+ *   (`OperationContext.approvals`). Only a door that knows the caller's
+ *   sign-in hands them, so on any other door, and for an API key, the run is
+ *   refused. Only core's `approvals.` operations may declare it.
+ *   Experimental: its name and what it hands may change.
  *
  * The kinds without a fixed permission each carry the reason, so a reader of
  * the list sees why no one permission is checked.
@@ -102,7 +110,13 @@ export interface OperationEffects {
 export type OperationPermission =
   | { readonly kind: "permission"; readonly name: string }
   | {
-      readonly kind: "project" | "maintenance" | "own-data" | "background-run";
+      readonly kind:
+        | "project"
+        | "maintenance"
+        | "own-data"
+        | "background-run"
+        /** @experimental */
+        | "own-approval-requests";
       readonly reason: string;
     };
 
@@ -292,9 +306,25 @@ export interface OperationPlanSummary {
   readonly action: string;
   /** How many items the run would change. */
   readonly count: number;
-  /** What they are, as counted: "form submissions". */
-  readonly unit: string;
+  /**
+   * What they are, in the form each count takes: `{ one: "form submission",
+   * other: "form submissions" }`. Both forms, because a request adds up the
+   * counts of one kind and the total, not the plan, picks the form: "Delete 1
+   * post" and "Delete 4 posts" from the same unit. A collection's or Single's
+   * `labels.singular` and `labels.plural` are the usual source.
+   */
+  readonly unit: OperationPlanUnit;
   readonly detail?: string;
+}
+
+/**
+ * The words for what a plan counts, as one and as several.
+ *
+ * @experimental
+ */
+export interface OperationPlanUnit {
+  readonly one: string;
+  readonly other: string;
 }
 
 /**
@@ -346,6 +376,34 @@ export interface OperationSite {
 }
 
 /**
+ * The approval requests made through the caller's own command-line sign-in
+ * and the agent passes made from it, as an operation that declares the
+ * `own-approval-requests` permission is handed them: held to that sign-in
+ * already, by the door that knew it, so the operation can name no other.
+ * A request of another sign-in reads as one that does not exist.
+ *
+ * @experimental
+ */
+export interface OperationApprovalsContext {
+  /**
+   * `limit` of the requests, newest first, after the first `offset`, and how
+   * many there are in all.
+   */
+  list(page: { readonly limit: number; readonly offset: number }): Promise<{
+    readonly items: readonly ApprovalRequestView[];
+    readonly total: number;
+  }>;
+  /** One request. @throws NextlyError (`NOT_FOUND`) for one that is not the caller's. */
+  get(id: string): Promise<ApprovalRequestView>;
+  /**
+   * Take a waiting request back. @throws NextlyError (`NOT_FOUND`) for one
+   * that is not the caller's; (`CONFLICT`), naming its state, for one that no
+   * longer waits.
+   */
+  withdraw(id: string): Promise<ApprovalRequestView>;
+}
+
+/**
  * What an operation's own code is given: the door the run came through, how
  * it may reach the site's data, and the handle to reach it with.
  *
@@ -367,6 +425,14 @@ export interface OperationContext {
    * @experimental
    */
   readonly runs?: OperationRunsContext;
+  /**
+   * The caller's own approval requests: given only to an operation that
+   * declares the `own-approval-requests` permission, on a door that knows
+   * the caller's command-line sign-in.
+   *
+   * @experimental
+   */
+  readonly approvals?: OperationApprovalsContext;
 }
 
 /**

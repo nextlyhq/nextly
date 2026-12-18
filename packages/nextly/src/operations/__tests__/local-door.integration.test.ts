@@ -5,7 +5,7 @@
  * - an editor lacking an operation's permission is refused, the permission
  *   named, with the operation's own code never called and nothing changed;
  *   the editor's own permission still runs (the control);
- * - a dry run of every writing operation sends the database no statement
+ * - a dry run of every writing operation this door runs sends the database no statement
  *   that writes, checked by recording every statement the driver is handed;
  *   an operation whose plan writes is caught by the same check (the control);
  * - a run bound to a plan whose entry was edited since changes nothing, an
@@ -334,9 +334,14 @@ describe.each(getConfiguredTestDialects())("the local door (%s)", dialect => {
     };
     // A dry run of the locked create is refused at the access step for Ed,
     // not Ada; the sweep runs as Ada, so it is planned like the rest.
+    // The operations this door runs: one on a site's door alone (`approvals.reject`) is refused
+    // here by its door, and its dry run is swept through that door instead
+    // (`api/__tests__/approvals-operations.integration.test.ts`).
     const writing = list.operations.filter(
       op =>
-        op.dryRun && (levelRank(op.level) > 0 || (op.raise ?? []).length > 0)
+        op.doors.includes("local") &&
+        op.dryRun &&
+        (levelRank(op.level) > 0 || (op.raise ?? []).length > 0)
     );
     const covered: string[] = [];
     for (const op of writing) {
@@ -385,6 +390,7 @@ describe.each(getConfiguredTestDialects())("the local door (%s)", dialect => {
     // Every writing operation core declares was swept with the fixtures.
     for (const op of CORE_OPERATIONS.filter(
       core =>
+        core.doors.includes("local") &&
         core.dryRun &&
         (levelRank(core.level) > 0 || (core.raise ?? []).length > 0)
     )) {

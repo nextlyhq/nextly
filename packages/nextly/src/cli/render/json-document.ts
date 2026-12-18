@@ -97,6 +97,8 @@ export interface DocumentApproval {
   /** When the request ends unanswered, as an ISO 8601 time. */
   expiresAt: string;
   state: ApprovalState;
+  /** What it asks, in one line, where the site sent it. */
+  summary?: string;
 }
 
 /** A long operation's background run. */

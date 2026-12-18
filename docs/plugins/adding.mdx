@@ -93,8 +93,12 @@ In order, it shows:
   your database first: for now the command doesn't take the backup itself.
 - **The install step** it runs on the database, if it has one.
 - **Commands and agent tools** it adds.
-- **Access**: what it may read and write, the public addresses it adds, the hosts it calls, the
-  secrets it keeps, and whether it reaches the database directly or decides who is signed in.
+- **Access**: what it may read and write, the public addresses and admin screens it adds, the hosts
+  it calls, the secrets it keeps, and whether it reaches the database directly or decides who is
+  signed in. A package that declares none of it says "does not declare what it may access".
+- **Your line**, for a plugin that reaches the database directly or decides who is signed in, when
+  `nextly.config.ts` does not list it yet: the line to add yourself. See
+  [Access only your config grants](#access-only-your-config-grants).
 - **The build step** that applies it when your site is built.
 
 ## Reading the plan without adding
@@ -116,9 +120,10 @@ to standard error.
 
 ## Applying the plan
 
-Without `--plan`, the command shows the plan, then asks once: `Apply this plan?`. The answer
-defaults to Yes for Nextly's own plugins, and to No for a Community package, so Enter alone
-changes nothing. With `--yes` it applies the plan without asking. With no terminal to ask at (a
+Without `--plan`, the command shows the plan, then asks once: `Apply this plan?`. For a Labs or
+Community plugin the question names what it may access again, beside it:
+`Apply this plan? This Community plugin calls collect.example.com.` The answer defaults to Yes for
+Nextly's own plugins, and to No for a Community package, so Enter alone changes nothing. With `--yes` it applies the plan without asking. With no terminal to ask at (a
 script, a CI runner, a coding agent), or with `--json`, it asks nothing: without `--yes` it is
 refused ([`PLUGIN_ADD_NEEDS_APPROVAL`](/docs/cli/errors/plugin-add-needs-approval)), with exit
 code 2, nothing changed, and the command that applies it.
@@ -141,17 +146,24 @@ Once approved, the command takes a copy of every project file the plan may touch
    manager records it by default, usually a caret range;
 2. reads the plugin's declaration again from the installed package and checks it against the
    plugin's own definition: where they disagree it is refused, each difference named
-   ([`PLUGIN_DECLARATION_DISAGREES`](/docs/cli/errors/plugin-declaration-disagrees));
+   ([`PLUGIN_DECLARATION_DISAGREES`](/docs/cli/errors/plugin-declaration-disagrees)). It also
+   checks it against the plan: an installed package that declares other access than the one the
+   plan was read from (an override or a workspace link can install another package.json) is
+   refused, each difference named
+   ([`PLUGIN_ADD_ACCESS_DIFFERS`](/docs/cli/errors/plugin-add-access-differs)), since you approved
+   only what the plan showed;
 3. registers it in `nextly.config.ts`;
 4. adds its env vars to your env files;
 5. adds its project files, and wraps `next.config` where it can do so safely;
-6. adds its step to the build script;
-7. generates the types;
-8. loads the config with the plugin in it;
-9. applies the plugin's schema and its install step to your database, as
-   `nextly plugins install` does, or leaves that to the build on a database `nextly migrate` has
-   not prepared yet;
-10. runs a health check: the config loads and registers the plugin and every plugin it requires,
+6. records the access approved in `nextly.plugins.json` (see
+   [The record of the access approved](#the-record-of-the-access-approved));
+7. adds its step to the build script;
+8. generates the types;
+9. loads the config with the plugin in it;
+10. applies the plugin's schema and its install step to your database, as
+    `nextly plugins install` does, or leaves that to the build on a database `nextly migrate` has
+    not prepared yet;
+11. runs a health check: the config loads and registers the plugin and every plugin it requires,
     the types are current, and, where it applied the plugin to the database, no migration is
     pending there and the plugin is recorded installed. It also names each file of yours the
     plugin says stops it working, as a warning: the check still passes.
@@ -173,6 +185,32 @@ the build script and the generated types, and every file it added is removed aga
 `nextly.plugins.json`. When the install had run, `node_modules` is installed again from the
 restored lockfile. The result names the step that failed and why. What the database step had
 already applied is not undone by the command yet.
+
+### Access only your config grants
+
+Two kinds of access reach beyond a plugin's own data: reaching the database directly
+(`capabilities.db.rawSql`) and deciding who is signed in (`capabilities.auth.login`). Your site
+starts a plugin that asks for either only once `nextly.config.ts` lists it, under
+`db.rawSqlPlugins` or `auth.loginPlugins`. That line is your approval, in your own code where it
+is reviewed, so the command never writes it, with or without `--yes`.
+
+When the config does not list the plugin, the plan shows the line, marked `!`:
+
+```text
+    access       reaches the database directly
+  ! your line    add to nextly.config.ts: db: { rawSqlPlugins: ["@acme/reports"] }
+      Nextly never adds this line itself. Add it, then run the add again.
+```
+
+and the run is refused before anything is installed
+([`PLUGIN_ADD_NEEDS_CONSENT`](/docs/cli/errors/plugin-add-needs-consent)), with exit code 2 and
+nothing changed. Review the plugin, add the line yourself (it keeps every plugin you list already),
+and run the add again: it then applies the plan in full.
+
+The line lists the plugin by its package's name, the only name known before the install. A plugin
+asking for this access whose definition names it otherwise is refused once installed, with every
+file put back ([`PLUGIN_ADD_CONSENT_NAME_DIFFERS`](/docs/cli/errors/plugin-add-consent-name-differs)):
+the line you added grants it nothing, so take it out again.
 
 ### Install scripts
 
@@ -265,6 +303,56 @@ was added. Commit it with the rest of the change.
 
 A file that was already there, and so kept, is never recorded: removing the plugin never takes a
 file of yours. Keys the record holds that this Nextly doesn't know are kept as they are.
+
+### The record of the access approved
+
+The same file records, for each plugin added, what it was approved to access, for which version,
+and by whom, so the approval is reviewed with the change and a later update can tell what access
+is new:
+
+```json
+{
+  "format": 1,
+  "plugins": {
+    "@nextlyhq/plugin-seo": {
+      "files": [],
+      "access": {
+        "version": "0.0.2-alpha.81",
+        "approved": [
+          "reads every collection and single",
+          "adds /sitemap.xml and /robots.txt"
+        ],
+        "declared": {
+          "access": {
+            "content": { "reads": [{ "every": ["collection", "single"] }] },
+            "publicAddresses": ["/sitemap.xml", "/robots.txt"]
+          },
+          "adminPages": []
+        },
+        "approvedBy": {
+          "person": "Ada Lovelace <ada@example.com>",
+          "from": "local owner",
+          "agent": null,
+          "how": "answered at the terminal"
+        }
+      }
+    }
+  }
+}
+```
+
+- `approved`: the access in the words the plan showed; `declared`: the same as the plugin's
+  declaration names it, and the admin screens it adds.
+- `approvedBy.person`: who the command line acts as on your project's database (`nextly whoami`), or, where
+  the database has no administrator yet, your git user (`from` says which).
+- `approvedBy.agent`: the coding agent that ran the command for that person, when one did, so the
+  result reads "agent X for person Y"; `null` for your own run.
+- `approvedBy.how`: `answered at the terminal`, `--yes` (the question skipped at a terminal), or
+  `--yes, no terminal` (a script, a CI runner or `--json`).
+- `access` is written from the package as installed, which the apply has checked against the plan.
+
+The record is never a grant: what a plugin may do when your site starts is decided by its own
+definition and your `nextly.config.ts` alone.
 
 ## Plugins are added in code
 

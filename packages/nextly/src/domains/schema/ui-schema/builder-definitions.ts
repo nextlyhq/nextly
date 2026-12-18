@@ -194,6 +194,11 @@ export function judgeBuilderDefinitions(args: {
   recorded: EntitySettingsRecord | undefined;
   /** The one entity a Builder save writes; absent, every entity is judged. */
   judged?: JudgedEntity;
+  /**
+   * The collections a plugin taken out of the configuration keeps (`departedPluginEntities`):
+   * their tables stay, so a Builder relationship may still name them.
+   */
+  keptCollections?: readonly string[];
 }): void {
   const { definitions, recorded, judged } = args;
   if (judged === undefined) {
@@ -207,7 +212,10 @@ export function judgeBuilderDefinitions(args: {
   // relationships included.
   const { surviving } = definitions;
   assertRelationTargetsDeclared({
-    codeCollectionSlugs: definitions.codeCollectionSlugs,
+    codeCollectionSlugs: [
+      ...definitions.codeCollectionSlugs,
+      ...(args.keptCollections ?? []),
+    ],
     manifest: { ...definitions.manifest, ...surviving },
     ...(judged === undefined
       ? {}
