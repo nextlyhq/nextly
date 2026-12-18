@@ -103,3 +103,16 @@ describe("judging the answers", () => {
     expect(refusalsIn("▲ Next.js 16\nready")).toEqual([]);
   });
 });
+
+describe("ci.yml's build of the installed app", () => {
+  it("marks the build's usage data for the test project", async () => {
+    const { readFileSync } = await import("node:fs");
+    const workflow = readFileSync(join(ROOT, ".github/workflows/ci.yml"), "utf8");
+    const start = workflow.indexOf("- name: Build the app that installs nextly");
+    expect(start).toBeGreaterThan(-1);
+    const next = workflow.indexOf("\n      - name:", start + 1);
+    const step = workflow.slice(start, next === -1 ? undefined : next);
+    expect(step).toMatch(/\n\s+NEXTLY_TELEMETRY_PROJECT: test\n/);
+    expect(step).toMatch(/next build/);
+  });
+});
