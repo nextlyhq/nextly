@@ -248,6 +248,9 @@ export function pinnedFirst<T>(
 /** Where a click on Content goes: a list, a Single or a View, or the page saying there is none. */
 export type ContentLanding =
   | { kind: "open"; href: string }
+  // Content lists something for the reader, and every one of them opens in
+  // another menu: the page asks them to choose rather than switching menus.
+  | { kind: "choose" }
   | { kind: "nothing-to-open" }
   // The landing reached a step whose answer is not in yet: the reader's pins
   // (`pinsKnown`), or which plugin items they may open (`pluginItemsKnown`).
@@ -356,7 +359,8 @@ function firstUnderHeadings(
   lists: ContentLists,
   available: ContentKinds<boolean>,
   isPinned: (item: ContentMenuItem) => boolean,
-  left: string | null
+  left: string | null,
+  opensHere: (item: ContentMenuItem) => boolean
 ): ContentMenuItem | undefined {
   const everyday = everydayContentKeys(lists, available);
   for (const group of groups) {
@@ -364,7 +368,7 @@ function firstUnderHeadings(
     // passed over: leaving it out first would join the runs either side of it.
     for (const run of headingRuns(group, everyday)) {
       const first = pinnedFirst(run.items, isPinned).find(
-        item => contentItemKey(item) !== left
+        item => contentItemKey(item) !== left && opensHere(item)
       );
       if (first !== undefined) return first;
     }
@@ -376,12 +380,15 @@ function firstUnderHeadings(
 function removedCollectionToOpen(
   lists: ContentLists,
   available: ContentKinds<boolean>,
-  left: string | null
+  left: string | null,
+  opensHere: (item: ContentMenuItem) => boolean
 ): ContentLists["collections"][number] | undefined {
   if (!available.collections) return undefined;
   return lists.collections.find(
     collection =>
-      isRemovedFromCode(collection) && `collection:${collection.name}` !== left
+      isRemovedFromCode(collection) &&
+      `collection:${collection.name}` !== left &&
+      opensHere({ kind: "collection", slug: collection.name })
   );
 }
 
@@ -399,6 +406,12 @@ function removedCollectionToOpen(
  * where Content opens. Past the panel's everyday rows, a collection removed
  * from code (listed under Removed) and then a plugin's item placed under
  * Collections or Singles are opened before the page says there is nothing.
+ *
+ * `staysInContent` says whether an address opens inside Content. One that
+ * opens in another menu (a collection a plugin's own entry holds) is passed
+ * over, kept or first: the sidebar would switch to that menu, and the rest of
+ * the reader's content would look gone. Where that leaves nothing, the page
+ * asks them to choose from Content's own panel.
  *
  * `leaving` names the Single a person is leaving by its back link, which
  * leads here: that Single is never where they land, kept or first, so the way
@@ -422,6 +435,7 @@ export function contentLanding({
   pluginItemsKnown = true,
   pinsKnown = true,
   singleHref = singleForm,
+  staysInContent = () => true,
 }: {
   /** The kept last list, or null when none is kept or it may not be trusted yet. */
   lastList: string | null;
@@ -458,23 +472,45 @@ export function contentLanding({
    * the view it opens in (the Page Builder for a Homepage).
    */
   singleHref?: (slug: string) => string;
+  /** Whether an address opens inside Content, rather than in another menu. */
+  staysInContent?: (href: string) => boolean;
 }): ContentLanding {
   const left = leaving === null ? null : `single:${leaving}`;
+  let passedOver = false;
+  const opensHere = (href: string): boolean => {
+    const stays = staysInContent(href);
+    if (!stays) passedOver = true;
+    return stays;
+  };
+  const itemOpensHere = (item: ContentMenuItem) =>
+    opensHere(itemHref(item, singleHref));
   if (
     lastList !== null &&
     lastList !== left &&
     keptListReadable(lastList, lists, available)
   ) {
     const href = lastListHref(lastList, reviewsOffered, singleHref);
-    if (href !== null) return { kind: "open", href };
+    if (href !== null && opensHere(href)) return { kind: "open", href };
   }
   // The panel draws a pinned row first: the first item waits for the pins.
   if (!pinsKnown) return { kind: "unknown", on: "pins" };
-  const first = firstUnderHeadings(groups, lists, available, isPinned, left);
+  const first = firstUnderHeadings(
+    groups,
+    lists,
+    available,
+    isPinned,
+    left,
+    itemOpensHere
+  );
   if (first !== undefined) {
     return { kind: "open", href: itemHref(first, singleHref) };
   }
-  const removed = removedCollectionToOpen(lists, available, left);
+  const removed = removedCollectionToOpen(
+    lists,
+    available,
+    left,
+    itemOpensHere
+  );
   if (removed !== undefined) {
     return {
       kind: "open",
@@ -486,10 +522,13 @@ export function contentLanding({
   // with the admin prefix or without it: read as the forward will open it.
   const pluginItem = pluginItemHrefs.find(
     href =>
-      leaving === null ||
-      singleOnPath(toAdminPath(href.split(/[?#]/, 1)[0] ?? "")) !== leaving
+      (leaving === null ||
+        singleOnPath(toAdminPath(href.split(/[?#]/, 1)[0] ?? "")) !==
+          leaving) &&
+      opensHere(href)
   );
   if (pluginItem !== undefined) return { kind: "open", href: pluginItem };
+  if (passedOver) return { kind: "choose" };
   // The Single being left was all there was: the way out is the dashboard.
   if (left !== null) return { kind: "open", href: ROUTES.DASHBOARD };
   return { kind: "nothing-to-open" };

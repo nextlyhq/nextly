@@ -7,6 +7,9 @@
  * and no Single, or a site with none, stays here and is told so, offered to
  * build one where they may.
  *
+ * Where all they may open here opens in another menu, the page asks them to
+ * choose from Content's own menu instead of switching menus for them.
+ *
  * A Single's way back ("Back to content") leads here naming the Single left
  * (`?leaving=<slug>`), which is then never where the person lands.
  *
@@ -70,6 +73,18 @@ function Deciding(): JSX.Element {
   );
 }
 
+/** Everything Content lists for the reader opens in another menu: they choose. */
+function ChooseContent(): JSX.Element {
+  return (
+    <PageContainer type="list">
+      <PageHeader
+        title="Content"
+        description="Choose a collection or Single from the Content menu to open it."
+      />
+    </PageContainer>
+  );
+}
+
 /** There is nothing here the reader can open, and, to one who may build one, how to start. */
 function NothingToOpen(): JSX.Element {
   const canBuild = useMayBuildCollections();
@@ -115,6 +130,14 @@ function NothingToOpen(): JSX.Element {
   );
 }
 
+/** What the page shows of a landing: where there is nothing to open, or to choose from. */
+function Landed({ kind }: { kind: "open" | "choose" | "nothing-to-open" }) {
+  if (kind === "nothing-to-open") return <NothingToOpen />;
+  if (kind === "choose") return <ChooseContent />;
+  // On the way: nothing is claimed of the lists.
+  return <Deciding />;
+}
+
 /** The addresses this page answers, each leading where Content opens. */
 const CONTENT_ADDRESSES: ReadonlySet<string> = new Set([
   ROUTES.CONTENT,
@@ -153,9 +176,9 @@ export default function ContentLandingPage(): JSX.Element {
       />
     );
   }
-  if (state.status === "settled" && state.landing.kind === "nothing-to-open") {
-    return <NothingToOpen />;
-  }
-  // On the way, or still asking: nothing is claimed of the lists yet.
-  return <Deciding />;
+  return state.status === "settled" ? (
+    <Landed kind={state.landing.kind} />
+  ) : (
+    <Deciding />
+  );
 }
