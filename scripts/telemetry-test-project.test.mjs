@@ -22,7 +22,7 @@
  * @module telemetry-test-project.test
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -92,6 +92,7 @@ const LAUNCHERS = {
   "scripts/visual-check/server.mjs": "marks", // the playground's production server
   "scripts/check-scaffold-cli-scripts.mjs": "marks", // `nextly help <command>`
   "scripts/consumer-types.mjs": "marks", // the packed create-nextly-app
+  "scripts/installed-cache-components-app.mjs": "marks", // `next start` on an app with a packed nextly
   "scripts/check-cli-startup.mjs": "off", // times the built CLI with usage data off
 };
 
@@ -205,6 +206,13 @@ const RUNS = {
     const project = mkdtempSync(path.join(scratch, "scaffold-"));
     writeFileSync(path.join(project, "package.json"), JSON.stringify({ scripts: { db: "nextly migrate" } }));
     return firstChild(["scripts/check-scaffold-cli-scripts.mjs", project, path.join(project, "cli.mjs")], "scaffold");
+  },
+  "scripts/installed-cache-components-app.mjs": async () => {
+    // `--verify` starts the app's production server once a build is there.
+    const app = mkdtempSync(path.join(scratch, "installed-app-"));
+    mkdirSync(path.join(app, ".next"));
+    writeFileSync(path.join(app, ".next", "BUILD_ID"), "test");
+    return firstChild(["scripts/installed-cache-components-app.mjs", "--verify", app], "installed-app");
   },
   "scripts/consumer-types.mjs": async () => {
     const tarballs = mkdtempSync(path.join(scratch, "tarballs-"));
