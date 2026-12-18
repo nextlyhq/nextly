@@ -148,9 +148,19 @@ describe.each(getConfiguredTestDialects())(
               )
             ).toBeLessThan(30);
             expect(refused.message).toContain(edge.words);
-            expect(refused.message).toContain(
-              "$40.00 of $44.00 is used this month (estimated)"
-            );
+            if (edge.budget === "person") {
+              // The person's own budget is their own spend: its amounts.
+              expect(refused.message).toContain(
+                "$40.00 of $44.00 is used this month (estimated)"
+              );
+            } else {
+              // The site's and a task's spend is everyone's: no amount.
+              expect(refused.message).not.toMatch(/\$\d/);
+            }
+            // No amount in the answer's data, whichever budget refused it.
+            expect(refused.publicData).toEqual({
+              retryAfterSeconds: refused.retryAfterSeconds,
+            });
             expect(refused.message).toContain(
               `starts again on ${startsAgainOn(month())} (UTC)`
             );

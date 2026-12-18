@@ -67,7 +67,7 @@ export const AI_CASES = {
   AI_BUDGET_USED_UP: () =>
     runError(
       "AI_BUDGET_USED_UP",
-      `The AI task "${TASK}" wasn't run: it would take the site's monthly AI budget past its limit. $49.99 of $50.00 is used this month (estimated), and the budget starts again on 1 January 2027 (UTC). Nothing was read or sent to a model.`
+      `The AI task "${TASK}" wasn't run: it would take the site's monthly AI budget past its limit. The budget starts again on 1 January 2027 (UTC). Nothing was sent to a model.`
     ),
   AI_MODEL_NOT_PRICED: () =>
     runError(

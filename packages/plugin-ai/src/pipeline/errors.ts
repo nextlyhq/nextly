@@ -269,14 +269,26 @@ export interface BudgetUse {
 
 /**
  * The run's estimated cost would take a monthly budget past its limit: the
- * site's, the person's own or the task's. Refused before anything is read or
- * sent, so the run costs nothing. The amounts are estimates, and say so.
+ * site's, the person's own or the task's. Refused before anything is sent,
+ * so the run costs nothing.
+ *
+ * The message gives the amounts (estimates, and says so) only of the
+ * person's own budget, which is their own spend: the site's and a task's
+ * are everyone's, which the person refused may not manage, so of those it
+ * says only that the run would pass the limit and when the budget starts
+ * again.
+ * The amounts of every budget go to the server's log alone, never in the
+ * answer's data.
  */
 export function budgetUsedUp(task: string, use: BudgetUse): NextlyError {
+  const why =
+    use.budget === "person"
+      ? `it would take ${BUDGET_WORDS.person} past its limit. ${use.used} of ${use.limit} is used this month (estimated), and the budget starts again on ${use.startsAgain} (UTC).`
+      : `it would take ${BUDGET_WORDS[use.budget]} past its limit. The budget starts again on ${use.startsAgain} (UTC).`;
   return aiRunError(
     "AI_BUDGET_USED_UP",
-    `The AI task "${task}" wasn't run: it would take ${BUDGET_WORDS[use.budget]} past its limit. ${use.used} of ${use.limit} is used this month (estimated), and the budget starts again on ${use.startsAgain} (UTC). Nothing was read or sent to a model.`,
-    { task, budget: use.budget },
+    `The AI task "${task}" wasn't run: ${why} Nothing was sent to a model.`,
+    { task, budget: use.budget, used: use.used, limit: use.limit },
     // Core answers a refusal carrying this with `Retry-After` over REST.
     { retryAfterSeconds: use.retryAfterSeconds }
   );
