@@ -178,7 +178,15 @@ const declaring = definePlugin({
 });
 
 /** The app's configuration with the plugin or without it, and with `code` or without it. */
-const pluggedWith = (withPlugin: boolean, withCode: boolean) =>
+const pluggedWith = (
+  withPlugin: boolean,
+  withCode: boolean,
+  /**
+   * A field of the app's own a push adds, so the push has something to apply: a number, whose
+   * column is the entity's own table's on per-language storage too.
+   */
+  withAdded = false
+) =>
   defineConfig({
     ...(withPlugin ? { plugins: [declaring] } : {}),
     collections: [
@@ -188,6 +196,7 @@ const pluggedWith = (withPlugin: boolean, withCode: boolean) =>
         fields: [
           text({ name: "title" }),
           ...(withCode ? [number({ name: "code" })] : []),
+          ...(withAdded ? [number({ name: "added" })] : []),
         ],
       }),
     ],
@@ -245,7 +254,14 @@ const contributing = (
   });
 
 /** The app's configuration with what `contributing` extends, and the plugin or no plugin. */
-const extendedWith = (plugin: ReturnType<typeof contributing> | undefined) =>
+const extendedWith = (
+  plugin: ReturnType<typeof contributing> | undefined,
+  /**
+   * A field of the app's own a push adds, so the push has something to apply: a number, whose
+   * column is the entity's own table's on per-language storage too.
+   */
+  withAdded = false
+) =>
   defineConfig({
     ...(plugin === undefined ? {} : { plugins: [plugin] }),
     fieldGroups: [
@@ -259,6 +275,7 @@ const extendedWith = (plugin: ReturnType<typeof contributing> | undefined) =>
           text({ name: "title" }),
           number({ name: "code" }),
           fieldGroup({ name: "card", component: GROUP }),
+          ...(withAdded ? [number({ name: "added" })] : []),
         ],
       }),
     ],
@@ -1335,16 +1352,20 @@ describe.each(getConfiguredTestDialects())(
       const written = await writtenAt(url);
       expect(rows).toHaveLength(6);
 
-      // As `nextly db:sync` pushes the same configuration.
+      // As `nextly db:sync` pushes the same configuration, with one field of the app's own added, so
+      // the push has a change to apply.
+      expect((await shapeOf(url, TABLE)).columns).not.toContain("added");
       vi.stubEnv("NODE_ENV", "development");
       tick();
       const { context, said } = command();
-      state.config = extendedWith(contributing());
+      state.config = extendedWith(contributing(), true);
       const code = await run(said, () =>
         runDbSync({ cwd: state.dir, autoSync: true } as never, context)
       );
       expect(code, said.join("\n")).toBe(undefined);
 
+      // The control: the push applied its change.
+      expect((await shapeOf(url, TABLE)).columns).toContain("added");
       expect(await pluginRows(url)).toEqual(rows);
       expect(await writtenAt(url)).toEqual(written);
     });
@@ -1524,15 +1545,19 @@ describe.each(getConfiguredTestDialects())(
           .map(row => row.ownerId)
       ).toEqual([PLUGIN]);
 
-      // The plugin is taken out, and a push of the configuration keeps its index, naming its owner.
+      // The plugin is taken out, and a push of the configuration, with one field of the app's own
+      // added, keeps its index, naming its owner.
+      expect((await shapeOf(url, TABLE)).columns).not.toContain("added");
       vi.stubEnv("NODE_ENV", "development");
       tick();
       const { context, said } = command();
-      state.config = pluggedWith(false, true);
+      state.config = pluggedWith(false, true, true);
       const code = await run(said, () =>
         runDbSync({ cwd: state.dir, autoSync: true } as never, context)
       );
       expect(code, said.join("\n")).toBe(undefined);
+      // The control: the push applied its change.
+      expect((await shapeOf(url, TABLE)).columns).toContain("added");
       expect((await shapeOf(url, TABLE)).indexes).toContain(DECLARED_INDEX);
       expect(
         (await pluginRows(url))
