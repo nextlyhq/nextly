@@ -467,6 +467,11 @@ async function readSettingsOnce(
   const nextly = await getCachedNextly();
   const document: unknown = await nextly.findSingle({
     slug,
+    // A read stores nothing: settings nobody has saved are read as their
+    // defaults, built and not stored, so a page served on a database login
+    // that may only read still has its SEO.
+    createIfMissing: false,
+    whenAbsent: "default",
     overrideAccess: true,
     depth: 0,
     ...(locale === undefined ? {} : { locale }),
