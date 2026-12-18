@@ -357,11 +357,12 @@ function entityPermission(
 type AnswerState = {
   isLoading: boolean;
   /**
-   * Whether a request for the answer is on its way, a retry after a failure
-   * included, which `isLoading` does not count: a failure kept while it is
-   * asked again is not yet the answer.
+   * Whether the answer failed and is being asked again: a failure kept while
+   * it is retried is not yet the answer, which `isLoading` does not say.
+   * Read from the request's state only once a request has failed, so a
+   * reader is not re-drawn each time a request merely goes out.
    */
-  isFetching: boolean;
+  retrying: boolean;
   error: Error | null;
   /**
    * Whether a current answer is in hand. A failed first request leaves it
@@ -644,7 +645,10 @@ function answerState(
     isLoading:
       query.isPending ||
       (unusable && (query.isFetching || query.error === null)),
-    isFetching: query.isFetching,
+    // `isFetching` only behind a failure: reading it subscribes the reader
+    // to every request's start and end, which re-drew the whole admin frame
+    // on each change of screen for an answer that did not change.
+    retrying: query.error !== null && query.isFetching,
     error: query.error,
     hasAnswer:
       query.data !== undefined && !unusable && !query.isPlaceholderData,

@@ -68,7 +68,11 @@ describe("Content's own address", () => {
     };
     render(<ContentLandingPage />);
     expect(replaceTo).toHaveBeenCalledWith("/admin/collections/posts");
-    expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
+    // On its way out it claims nothing: its one heading is the page's own,
+    // read but not seen, never that there is nothing to open.
+    expect(
+      screen.getAllByRole("heading", { level: 1 }).map(h => h.textContent)
+    ).toEqual(["Content"]);
   });
 
   it("claims nothing while the answers are on their way", () => {
@@ -76,6 +80,28 @@ describe("Content's own address", () => {
     render(<ContentLandingPage />);
     expect(replaceTo).not.toHaveBeenCalled();
     expect(screen.queryByText("No content you can open")).toBeNull();
+  });
+
+  it("has exactly one page heading in every state it draws", () => {
+    // Fails against a state drawn with no heading (a blank box) or with a
+    // hand-drawn one beside the shared page header.
+    const headings = () =>
+      screen.getAllByRole("heading", { level: 1 }).map(h => h.textContent);
+    state.landing = { status: "pending" };
+    render(<ContentLandingPage />);
+    expect(headings()).toEqual(["Content"]);
+    cleanup();
+    state.landing = {
+      status: "settled",
+      landing: { kind: "nothing-to-open" },
+    };
+    state.permissionsAnswered = false;
+    render(<ContentLandingPage />);
+    expect(headings()).toEqual(["Content"]);
+    cleanup();
+    state.permissionsAnswered = true;
+    render(<ContentLandingPage />);
+    expect(headings()).toEqual(["No content you can open"]);
   });
 
   it("tells a screen reader it is loading while the page decides, by one status", () => {

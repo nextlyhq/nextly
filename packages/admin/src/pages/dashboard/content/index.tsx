@@ -12,7 +12,7 @@
  *
  * @module pages/dashboard/content/index
  */
-import { Button } from "@nextlyhq/ui";
+import { Button, PageHeader } from "@nextlyhq/ui";
 import { useEffect, type JSX } from "react";
 
 import { List, Plus } from "@admin/components/icons";
@@ -58,6 +58,10 @@ function useMayBuildCollections(): boolean | "unknown" | "unread" {
 function Deciding(): JSX.Element {
   return (
     <div className="h-32">
+      {/* The page's one heading, read but not seen, as every state has one. */}
+      <div className="sr-only">
+        <PageHeader title="Content" />
+      </div>
       <p role="status" className="sr-only">
         Loading content
       </p>
@@ -72,32 +76,34 @@ function NothingToOpen(): JSX.Element {
   if (canBuild === "unknown") {
     return <Deciding />;
   }
+  // The page's title, from the shared page header like every admin page's:
+  // what is missing, why, and the one way forward where the reader has it.
   return (
-    <div className="flex min-h-[40vh] items-center justify-center px-6">
-      <div className="flex w-full max-w-md flex-col items-center text-center">
-        <div className="mb-6 flex h-14 w-14 items-center justify-center rounded-full bg-muted">
+    <PageHeader
+      media={
+        <div className="flex h-14 w-14 items-center justify-center rounded-full bg-muted">
           <List aria-hidden="true" className="h-6 w-6 text-muted-foreground" />
         </div>
-        <h1 className="mb-2 text-xl font-semibold text-foreground">
-          No content you can open
-        </h1>
-        <p className="text-sm text-muted-foreground">
-          {canBuild === true
-            ? "There are no collections or Singles yet. Create a collection to start writing content."
-            : canBuild === "unread"
-              ? "There are no collections or Singles you can open."
-              : "There are no collections or Singles you can open. Ask an administrator for access."}
-        </p>
-        {canBuild === true ? (
-          <Button asChild className="mt-8">
+      }
+      title="No content you can open"
+      description={
+        canBuild === true
+          ? "There are no collections or Singles yet. Create a collection to start writing content."
+          : canBuild === "unread"
+            ? "There are no collections or Singles you can open."
+            : "There are no collections or Singles you can open. Ask an administrator for access."
+      }
+      actions={
+        canBuild === true ? (
+          <Button asChild>
             <Link href={ROUTES.BUILDER_COLLECTIONS_NEW}>
               <Plus aria-hidden="true" className="mr-2 h-4 w-4" />
               Create a collection
             </Link>
           </Button>
-        ) : null}
-      </div>
-    </div>
+        ) : undefined
+      }
+    />
   );
 }
 
