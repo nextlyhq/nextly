@@ -105,3 +105,64 @@ describe("an index on a text field of a translated collection", () => {
     expect(error.message).toBe(indexErrors({})[0].message);
   });
 });
+
+/** The index refusal for `field`, indexed alone in a collection that is not translated. */
+function refusalFor(field: Record<string, unknown>): string | undefined {
+  return validateCollectionConfig({
+    slug: "watches",
+    fields: [field],
+    indexes: [{ fields: [field.name] }],
+  } as unknown as CollectionConfig).errors.find(error =>
+    error.path.startsWith("indexes[0].fields")
+  )?.message;
+}
+
+describe("the fix the refusal names", () => {
+  it("says a textarea, rich text or code key cannot be indexed even on the main table", () => {
+    // `localized: false` keeps such a column on the main table, where the
+    // build refuses it for its unbounded width: the advice says so rather
+    // than promise an index the next step refuses.
+    const message = refusalFor({ name: "notes", type: "textarea" });
+    expect(message).toContain('add localized: false to "notes"');
+    expect(message).toContain(
+      "a textarea, rich text or code field has no bounded width, so no index can name it"
+    );
+    expect(
+      refusal(() =>
+        buildDesiredTableFromFields(
+          "dc_watches",
+          [{ name: "notes", type: "textarea", localized: false }],
+          "mysql",
+          { builtBy: "codeFirst", indexes: [{ fields: ["notes"] }] }
+        )
+      )
+    ).toMatch(/cannot key/);
+  });
+
+  it("names the field's own localized: true rather than the text-field default", () => {
+    const message = refusalFor({
+      name: "price",
+      type: "number",
+      localized: true,
+    });
+    expect(message).toContain('"price", which says localized: true');
+    expect(message).toContain('remove localized: true from "price"');
+    expect(message).not.toContain("Every site keeps its text fields");
+  });
+
+  it("names a many-to-many marked localized: true as having no column at all", () => {
+    // Its links are in a junction table in every language, so neither the
+    // per-language reason nor its fix would be true of it.
+    expect(
+      refusalFor({
+        name: "tags",
+        type: "relationship",
+        relationTo: "tags",
+        localized: true,
+        options: { relationType: "manyToMany" },
+      })
+    ).toBe(
+      'Index names the field "tags", which materialises no column on this table.'
+    );
+  });
+});

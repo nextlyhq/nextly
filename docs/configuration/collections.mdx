@@ -328,7 +328,7 @@ Compound database indexes. For single-field indexes, use `index: true` directly 
 
 An index names top-level fields, and may also name `id`, `createdAt` and `updatedAt`. A field nested in a group or repeater cannot be indexed: its parent stores all its children in one JSON column, so the child has no column of its own, and naming one (`"seo.title"`) is refused when the collection is defined.
 
-Every site keeps its text fields (`text`, `textarea`, `richText`, `email`, `code`) per language, a collection that is not localized included, so their columns are in the collection's `<table>_locales` table rather than its own. An index cannot name such a field, and naming one is refused when the collection is defined. Mark a key that is never translated `localized: false`: its column stays on the collection's table, and the index can use it.
+Every site keeps its text fields (`text`, `textarea`, `richText`, `email`, `code`) per language, a collection that is not localized included, so their columns are in the collection's `<table>_locales` table rather than its own. An index cannot name such a field, and naming one is refused when the collection is defined. Mark a key that is never translated `localized: false`: its column stays on the collection's table, and the index can use it. That works for a `text` or `email` key; a `textarea`, `richText` or `code` field has no bounded width, so no index can name it on either table.
 
 ```typescript
 fields: [

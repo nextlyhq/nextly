@@ -94,6 +94,29 @@ const SYSTEM_INDEX_NAMES: ReadonlySet<string> = new Set([
   "updatedAt",
 ]);
 
+/**
+ * Why an index cannot name a field kept per language, and what to do.
+ *
+ * A field that says `localized: true` is per language by its own word, so the
+ * fix is to take the word back. Every other such field is text-like and per
+ * language by default, on every site and in a collection that is not
+ * translated too, which surprises an author who translates nothing: the
+ * message says so, and names `localized: false` for a key that is never
+ * translated. That keeps the column on the entity's table, where only a field
+ * of bounded width can be part of an index, so the unbounded text types are
+ * named as ones no index can use.
+ */
+function perLanguageIndexRefusal(
+  fieldName: string,
+  saysLocalized: boolean
+): string {
+  const where = `so its column is in the companion "_locales" table, not this one.`;
+  if (saysLocalized) {
+    return `Index names "${fieldName}", which says localized: true, ${where} An index can name only a field whose column is on this table: remove localized: true from "${fieldName}" if its value is the same in every language.`;
+  }
+  return `Index names "${fieldName}", a field kept per language, ${where} Every site keeps its text fields (text, textarea, rich text, email, code) per language, a collection that is not translated included. If "${fieldName}" is a key that is never translated, add localized: false to "${fieldName}": its column then stays on this table. A text or email field there can be part of an index; a textarea, rich text or code field has no bounded width, so no index can name it.`;
+}
+
 /** What one name in a declared index's `fields` resolves to. */
 export type DeclaredIndexTarget<F> =
   | { kind: "field"; field: F }
@@ -114,7 +137,12 @@ export type DeclaredIndexTarget<F> =
  * children together in one JSON column, so a child has no column of its own.
  */
 export function resolveDeclaredIndexName<
-  F extends { name: string; type?: unknown; options?: unknown },
+  F extends {
+    name: string;
+    type?: unknown;
+    options?: unknown;
+    localized?: unknown;
+  },
 >(
   fieldName: string,
   fields: readonly F[],
@@ -122,22 +150,22 @@ export function resolveDeclaredIndexName<
 ): DeclaredIndexTarget<F> {
   const field = fields.find(f => f.name === fieldName);
   if (field !== undefined) {
-    // A field kept per language has its column in the migration-owned
-    // `_locales` table, so an index on it here would name a column this table
-    // lacks. Every site keeps its text fields per language, a collection that
-    // is not translated included, which surprises an author who translates
-    // nothing: the message says so, and names the fix for a key that is never
-    // translated (keeping it on this table).
-    if (localizedNames.has(fieldName)) {
-      return {
-        kind: "refused",
-        message: `Index names "${fieldName}", a field kept per language, so its column is in the companion "_locales" table, not this one. Every site keeps its text fields (text, textarea, rich text, email, code) per language, a collection that is not translated included. If "${fieldName}" is a key that is never translated, add localized: false to "${fieldName}": its column then stays on this table, where the index can use it.`,
-      };
-    }
+    // A field with no column on any table (a many-to-many, a virtual field)
+    // is named as such first: it has no column in `_locales` either, so the
+    // per-language reason and its fix below would both be wrong for it.
     if (!fieldProducesColumn(field)) {
       return {
         kind: "refused",
         message: `Index names the field "${fieldName}", which materialises no column on this table.`,
+      };
+    }
+    // A field kept per language has its column in the migration-owned
+    // `_locales` table, so an index on it here would name a column this table
+    // lacks.
+    if (localizedNames.has(fieldName)) {
+      return {
+        kind: "refused",
+        message: perLanguageIndexRefusal(fieldName, field.localized === true),
       };
     }
     return { kind: "field", field };
