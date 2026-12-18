@@ -46,6 +46,7 @@ import {
 } from "./DocumentActionBar";
 import { useCopyIdAction } from "./DocumentIdCopy";
 import { effectiveEntryStatus, everPublishedOnRecord } from "./entry-address";
+import { keepRefusalOf, type KeepRefusal } from "./keep-refusals";
 import type {
   DeleteOutcome,
   SubmitOutcome,
@@ -315,8 +316,6 @@ export interface PendingRecovery {
    * `edited`) when it says no.
    */
   restoreChecked: (stillWanted: () => boolean) => Promise<KeepOutcome>;
-  /** Stops offering it. */
-  dismiss: () => void;
 }
 
 /**
@@ -431,6 +430,12 @@ export interface DocumentActionBindings {
    * then, as the Save control does.
    */
   keepsOffer: boolean;
+  /**
+   * Whether a Save just found the changes on offer changed since they were
+   * offered, and stored nothing: the offer is drawn again from what the
+   * server holds, and says why (see `reofferedNotice`).
+   */
+  keepReoffered: boolean;
   /**
    * The storing action under way (`save`, `publish`), or null: what a
    * surface naming the work on each action's own control reads, since
@@ -961,6 +966,7 @@ export function useDocumentActionBindings({
     ),
     saveState,
     keepsOffer: keep.waiting,
+    keepReoffered: keep.refusal?.reoffered === true,
     lastStoredAt: storedAt(gate.lastStore),
     storingAction: gate.storingAction,
     failedAction: failedActionOf(saveState, gate.lastStore, keep.refusal),
@@ -1019,7 +1025,9 @@ function failedActionOf(
   keepRefusal: KeepRefusal | null
 ): string | null {
   if (saveState.kind !== "failed") return null;
-  if (keepRefusal === null && lastStore.kind === "failed") {
+  // On offer again, a refusal is no failure (see `deriveSaveState`).
+  const keepFailed = keepRefusal !== null && keepRefusal.reoffered !== true;
+  if (!keepFailed && lastStore.kind === "failed") {
     return lastStore.action;
   }
   return "save";
@@ -1579,7 +1587,8 @@ function deriveSaveState({
   keepRefusal: KeepRefusal | null;
 }): DocumentSaveState {
   if (isSubmitting || gate.inFlight) return { kind: "saving" };
-  if (keepRefusal !== null) {
+  // On offer again, the offer says why nothing was saved: no failure here.
+  if (keepRefusal !== null && keepRefusal.reoffered !== true) {
     return {
       kind: "failed",
       message: keepRefusal.message,
@@ -1627,28 +1636,16 @@ interface KeepLatest {
   run?: (id: string) => Promise<DocumentActionOutcome>;
 }
 
-/** Why a Save could not keep the changes on offer, and its Retry if any. */
-interface KeepRefusal {
-  message: string;
-  retry?: Performer;
-}
-
-/** What each refused restore says, in the save chip. */
-const KEEP_REFUSED: Record<Exclude<RestoreOutcome, "restored">, string> = {
-  changed:
-    "Your earlier changes weren't saved because this page changed after them.",
-  unchecked:
-    "Couldn't check your earlier changes, so nothing was saved. Try again.",
-};
-
 /**
  * Save, while changes from the last visit are on offer and nothing else has
  * changed: restore them, then save them.
  *
- * The restore asks first whether the point is still what was offered. Written
- * since, or gone, nothing is saved, the offer closes and the chip says why;
- * not checked (the read failed), nothing is saved, the offer stays and the
- * chip offers Retry. Never a save of the document without them, which would
+ * The restore asks first whether the point is still what was offered.
+ * Written since (newer work, or the page saved over it), nothing is saved and
+ * the offer is drawn again from what the server holds, saying why; it is
+ * never closed or put off here, so the newest copy stays in front of the
+ * author. Gone, nothing is saved and the chip says why; not checked (the read
+ * failed), nothing is saved, the offer stays and the chip offers Retry. Never a save of the document without them, which would
  * report "Saved" over changes that are still only in the recovery point.
  *
  * Restored (the checked restore answers once the restore has reached the
@@ -1741,10 +1738,15 @@ function useKeepOfferedChanges({
   useEffect(() => {
     setRefusal(null);
   }, [scope]);
-  // Retry tries the offer again, so it goes once nothing is on offer.
+  // Retry tries the offer again, and an offer drawn again says why nothing
+  // was saved, so both go once nothing is on offer.
   useEffect(() => {
     if (offered === null) {
-      setRefusal(current => (current?.retry === undefined ? current : null));
+      setRefusal(current =>
+        current?.retry === undefined && current?.reoffered !== true
+          ? current
+          : null
+      );
     }
   }, [offered]);
 
@@ -1766,27 +1768,23 @@ function useKeepOfferedChanges({
   /*
    * Nothing was restored. An edit made since (while the point was checked,
    * or one the restore declined to write over) is what Save stores, as it
-   * would be had it come before the press; otherwise the chip says why
-   * nothing was saved. A point that changed is no longer offered either way.
+   * would be had it come before the press; otherwise the chip, or the offer
+   * drawn again, says why nothing was saved (see `keepRefusalOf`). A point
+   * that changed is never put off here: the recovery has drawn the offer
+   * again from the server's answer, and that is the author's newest copy.
    */
   const settleUnrestored = (
-    outcome: Exclude<KeepOutcome, "restored">,
-    offer: PendingRecovery
+    outcome: Exclude<KeepOutcome, "restored">
   ): Promise<DocumentActionOutcome> => {
-    if (outcome === "changed") offer.dismiss();
     if (outcome === "edited" || dirtyNow.current) {
       return (latest.current.save ?? unavailableSave)();
     }
-    const message = KEEP_REFUSED[outcome];
-    setRefusal(
-      outcome === "unchecked"
-        ? { message, retry: () => runLatest(latest, "save") }
-        : { message }
-    );
+    const refused = keepRefusalOf(outcome, () => runLatest(latest, "save"));
+    setRefusal(refused);
     return Promise.resolve({
       ok: false,
       reason: "refused",
-      message,
+      message: refused.message,
       reported: true,
     });
   };
@@ -1805,7 +1803,7 @@ function useKeepOfferedChanges({
     // Moved to another document or language meanwhile: whatever the answer,
     // it is about the one left behind, so nothing is saved or said here.
     if (!samePage()) return pageChanged();
-    if (outcome !== "restored") return settleUnrestored(outcome, offer);
+    if (outcome !== "restored") return settleUnrestored(outcome);
     await new Promise<void>(resolve => {
       landed.current = resolve;
       setPhase("landing");

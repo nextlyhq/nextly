@@ -311,7 +311,8 @@ export function compilePageCss(
     )
   );
 
-  // Element defaults, below block defaults and above nothing. A tag reaches a
+  // Element defaults, below block defaults and above nothing, at the weight
+  // of a bare element (`0-0-1`), so any class beats them. A tag reaches a
   // SELECTOR exactly as a block type does, so it is held to a closed list
   // rather than escaped: these are the elements the block library renders text
   // as, and a caller naming anything else is not describing this document's
@@ -335,6 +336,7 @@ export function compilePageCss(
           trace,
           mayFetchUrl,
           weightlessAnchor: defaultsAnchor,
+          elementWeight: true,
         }
       )
     );

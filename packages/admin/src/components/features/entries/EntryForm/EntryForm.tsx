@@ -1868,6 +1868,9 @@ above). */}
                   // So a field recording its own state, the Page Builder's
                   // canvas, stays quiet where the editor's recording does.
                   keepsRecoveryPoints={keepsRecoveryPoints}
+                  // And records the version its edits began from, as the
+                  // editor's own recording does.
+                  recordingVersion={versionStartedFrom}
                   // Only where a takeover can happen. The embedded branch renders
                   // the whole body in a modal and hides nothing, so a panel there
                   // would offer a second copy of fields already on screen.
