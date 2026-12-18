@@ -7,7 +7,7 @@
  */
 import { ShortcutProvider } from "@nextlyhq/ui";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactElement, ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -126,6 +126,14 @@ function drawn(over: Partial<DocumentActionBindingsInput> = {}) {
 }
 
 const pair = () => screen.getByTestId("document-save-publish");
+/**
+ * Waits until the leading step has stood still long enough for a pointer
+ * press to count: it takes none just after it appears.
+ */
+const settled = () =>
+  waitFor(() => expect(document.querySelector("[data-settling]")).toBeNull(), {
+    timeout: 2_000,
+  });
 
 beforeEach(() => {
   can.mockImplementation(() => true);
@@ -145,6 +153,7 @@ describe("the review's leading step takes Publish's place", () => {
     // Nothing reads Publish beside it.
     expect(pair().querySelector('[data-action="publish"]')).toBeNull();
 
+    await settled();
     await userEvent.click(step);
     expect(takeStep).toHaveBeenCalledWith("submit");
   });
@@ -162,12 +171,14 @@ describe("the review's leading step takes Publish's place", () => {
       within(pair()).queryByRole("button", { name: "Request changes…" })
     ).toBeNull();
 
+    await settled();
     await userEvent.click(
       within(pair()).getByRole("button", { name: "More ways to publish" })
     );
     const row = await screen.findByRole("menuitem", {
       name: "Request changes…",
     });
+    await settled();
     await userEvent.click(row);
     expect(takeStep).toHaveBeenCalledWith("request-changes");
   });
@@ -205,10 +216,28 @@ describe("a Publish the workflow holds", () => {
     const publish = within(pair()).getByRole("button", { name: /Publish/ });
     expect(publish.getAttribute("data-held")).toBe("");
 
+    await settled();
     await userEvent.click(publish);
     expect(
       await screen.findByRole("dialog", { name: "Ready to publish?" })
     ).toBeTruthy();
     expect(onPublish).not.toHaveBeenCalled();
+  });
+});
+
+describe("a leading step that just appeared", () => {
+  it("refuses a pointer press, as it may stand where Save stood, and takes one once it has stood still", async () => {
+    can.mockImplementation(permission => !permission.startsWith("publish-"));
+    const takeStep = vi.fn(async (_step: string) => ({ ok: true as const }));
+    drawn({ review: review([SUBMIT], takeStep) });
+    const step = () =>
+      within(pair()).getByRole("button", { name: "Submit for review" });
+
+    await userEvent.click(step());
+    expect(takeStep).not.toHaveBeenCalled();
+
+    await settled();
+    await userEvent.click(step());
+    expect(takeStep).toHaveBeenCalledWith("submit");
   });
 });

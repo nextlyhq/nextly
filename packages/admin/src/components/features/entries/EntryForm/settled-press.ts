@@ -34,13 +34,27 @@ export function useSettling(
   { fromArrival }: { fromArrival: boolean }
 ): boolean {
   const [settling, setSettling] = useState(fromArrival);
-  const arrived = useRef(false);
+  // The place last seen, and when the control last arrived or moved: kept
+  // across an effect run again for the same place (React's development
+  // check runs each effect twice), which then settles only what is left.
+  const seen = useRef<string | null>(null);
+  const since = useRef<number | null>(null);
   useLayoutEffect(() => {
-    const arriving = !arrived.current;
-    arrived.current = true;
-    if (arriving && !fromArrival) return;
+    if (seen.current !== place) {
+      const arriving = seen.current === null;
+      seen.current = place;
+      if (!arriving || fromArrival) since.current = performance.now();
+    }
+    const left =
+      since.current === null
+        ? 0
+        : SETTLE_MS - (performance.now() - since.current);
+    if (left <= 0) {
+      setSettling(false);
+      return;
+    }
     setSettling(true);
-    const timer = setTimeout(() => setSettling(false), SETTLE_MS);
+    const timer = setTimeout(() => setSettling(false), left);
     return () => clearTimeout(timer);
   }, [place, fromArrival]);
   return settling;

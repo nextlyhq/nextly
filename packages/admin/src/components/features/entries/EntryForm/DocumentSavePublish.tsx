@@ -269,7 +269,7 @@ function HostedSaveAndPublish({
         }
       />
     ) : null;
-  const savePlace = savePlaceOf(publish, reviewLead, saveArrow !== null);
+  const savePlace = savePlaceOf(publish, reviewLead, hasRows);
 
   return (
     <FailureNotice failure={failure}>
@@ -370,11 +370,13 @@ function PublishPlace({
 }): JSX.Element | null {
   if (reviewLead !== undefined) {
     return (
-      <CompactLeadingAction
-        primary={reviewLead}
-        options={options}
-        danger={danger}
-      />
+      <SettlingLead>
+        <CompactLeadingAction
+          primary={reviewLead}
+          options={options}
+          danger={danger}
+        />
+      </SettlingLead>
     );
   }
   if (publish === null) return null;
@@ -410,19 +412,18 @@ function PublishPlace({
 
 /**
  * What decides where Save is drawn: what stands after it (Publish and its
- * words, a review step leading in its place, Save's own arrow). A press on
- * Save just as that changes is not taken: see `useSettling`.
+ * words, a review step leading in its place, the arrow beside either or
+ * beside Save). A press on Save just as that changes is not taken: see
+ * `useSettling`.
  */
 function savePlaceOf(
   publish: PublishButtonView | null,
   reviewLead: Bound | undefined,
-  arrowAfter: boolean
+  hasRows: boolean
 ): string {
-  return [
-    publish?.label ?? "",
-    reviewLead?.action.label ?? "",
-    arrowAfter,
-  ].join("|");
+  return [publish?.label ?? "", reviewLead?.action.label ?? "", hasRows].join(
+    "|"
+  );
 }
 
 /**
@@ -433,6 +434,31 @@ function savePlaceOf(
 function saveActs(view: SaveButtonView, held: string | undefined): boolean {
   if (view.kind === "offered") return true;
   return (view.kind === "save" || view.kind === "retry") && held === undefined;
+}
+
+/**
+ * A review step leading in Publish's place, refusing a pointer press as it
+ * first appears, as Publish does: it can come where Save stood a moment
+ * before. Inert meanwhile, so nothing in it takes the press or the focus;
+ * nothing in it can hold the focus yet, as it has only just appeared.
+ */
+function SettlingLead({ children }: { children: ReactNode }): JSX.Element {
+  const settling = useSettling("lead", { fromArrival: true });
+  return (
+    <div
+      className="contents"
+      inert={settling}
+      {...settlingMark(settling)}
+      onClickCapture={event => {
+        if (pressRefused(true, settling, event)) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+      }}
+    >
+      {children}
+    </div>
+  );
 }
 
 /** The arrow beside a quiet Save that leads: no fill, as Save has none. */
