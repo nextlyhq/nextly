@@ -24,6 +24,9 @@
  *
  * # Deploy gate: exit 0 in step, 2 out of step, 1 could not tell
  * nextly migrate:status --check
+ *
+ * # Every difference between the tables and the declared schema; 2 on any with --check
+ * nextly migrate:status --schema --check
  * ```
  *
  * It only reads: SQLite's file is opened read-only and never made, and the
@@ -119,6 +122,10 @@ import { installRegistryResolver } from "../utils/registry-resolver";
 
 import { commandRun } from "./command-run";
 import {
+  compareWithDeclaredSchema,
+  type SchemaComparison,
+} from "./migrate-status-schema";
+import {
   printReport,
   type CollectionPendingChange,
   type FailedRollback,
@@ -149,6 +156,12 @@ export interface MigrateStatusCommandOptions {
    * since, 2 where the database and the folder are out of step, 1 where it could not tell.
    */
   check?: boolean;
+  /**
+   * Also compare the database's tables with the declared schema, Nextly's own, the app's and the
+   * plugins' (`compareWithDeclaredSchema`), and list each difference. With `check`, a difference
+   * ends the run with 2.
+   */
+  schema?: boolean;
 }
 
 /**
@@ -450,6 +463,18 @@ export async function runMigrateStatus(
       ledger.rollbacks
     );
 
+    // Read before the lock is read again, so a run that takes it while the tables are read
+    // ends a `--check` as could-not-tell, as it does for the ledger.
+    const schema = await readSchemaComparison({
+      database,
+      dialect,
+      options,
+      logger,
+      configResult,
+      cwd,
+      migrationsDir,
+    });
+
     if (heldAtStart === undefined) {
       runInProgress(await readSchemaLockState(database), options, logger, told);
     }
@@ -492,12 +517,60 @@ export async function runMigrateStatus(
       ignoredOldBuilderFiles,
       schemaVersion,
       ...(options.check === true ? { outOfStep } : {}),
+      ...(schema !== undefined ? { schema } : {}),
       summary: summaryOf(migrationStatuses, pendingCollections),
     });
-    // The gate's verdict, once the report is printed: out of step is 2, in step leaves 0.
-    if (outOfStep.length > 0) process.exitCode = 2;
+    // The gate's verdict, once the report is printed: out of step, or a table that differs from
+    // the declared schema, is 2; in step leaves 0. Without `--check` the listing always ends 0.
+    if (
+      options.check === true &&
+      (outOfStep.length > 0 || (schema?.differences.length ?? 0) > 0)
+    ) {
+      process.exitCode = 2;
+    }
   } finally {
     await adapter.disconnect();
+  }
+}
+
+/**
+ * With `--schema`, each difference between the database's tables and the declared schema
+ * (`compareWithDeclaredSchema`); undefined without it. A declaration that cannot be compiled, or a
+ * database whose catalog cannot be read, ends the run as could-not-tell (1): no difference found
+ * is then no answer.
+ */
+async function readSchemaComparison(args: {
+  database: DrizzleAdapter;
+  dialect: SupportedDialect;
+  options: ResolvedMigrateStatusOptions;
+  logger: CommandContext["logger"];
+  configResult: LoadConfigResult;
+  cwd: string;
+  migrationsDir: string;
+}): Promise<SchemaComparison | undefined> {
+  const { options, logger, configResult } = args;
+  if (options.schema !== true) return undefined;
+  logger.debug("Comparing the tables with the declared schema...");
+  const notice = (line: string) => statusNotice(options, logger, line);
+  try {
+    return await compareWithDeclaredSchema({
+      db: args.database.getDrizzle(),
+      dialect: args.dialect,
+      config: configResult.config,
+      ...(configResult.deferredExtends === undefined
+        ? {}
+        : { deferredExtends: configResult.deferredExtends }),
+      projectRoot: args.cwd,
+      migrationsDir: args.migrationsDir,
+      logger: { warn: notice, error: notice },
+    });
+  } catch (error) {
+    endWithError(
+      options,
+      logger,
+      `Could not compare the database with the declared schema: ${describeError(error)}`,
+      error
+    );
   }
 }
 

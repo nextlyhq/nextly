@@ -1,8 +1,8 @@
 /**
  * What `nextly migrate:status` prints: the one document under `--json`, otherwise the listing of
- * migrations, the failed rollbacks, where the registry and the tables disagree and, with
- * `--check`, the verdict. It is handed what the run read and judged (`migrate-status.ts`), and
- * reads nothing itself.
+ * migrations, the failed rollbacks, where the registry and the tables disagree, with `--schema`
+ * each difference between the tables and the declared schema, and with `--check` the verdict. It
+ * is handed what the run read and judged (`migrate-status.ts`), and reads nothing itself.
  *
  * CLI-only, as the command is: never imported from runtime code.
  *
@@ -15,6 +15,8 @@ import {
 import type { MigrationErrorJson } from "../../schemas/dynamic-collections/types";
 import type { CommandContext } from "../context";
 import { formatCount } from "../utils/logger";
+
+import type { SchemaComparison } from "./migrate-status-schema";
 
 /**
  * Combined status of a migration (file + database state).
@@ -116,6 +118,8 @@ export interface MigrateStatusResult {
   schemaVersion: string | null;
   /** With `--check`: each migration out of step here, and why; none when in step. */
   outOfStep?: OutOfStep[];
+  /** With `--schema`: each difference between the tables and the declared schema. */
+  schema?: SchemaComparison;
   summary: {
     applied: number;
     pending: number;
@@ -139,9 +143,40 @@ export function printReport(
   displayStatus(result.migrations, result.collections, result.summary, context);
   displayFailedRollbacks(result.failedRollbacks, context);
   displayRegistryDisagreements(result.registry, result.registryError, context);
+  if (result.schema !== undefined) displaySchema(result.schema, context);
   if (result.outOfStep !== undefined) {
     displayVerdict(result.outOfStep, context.logger);
   }
+}
+
+/**
+ * `--schema`'s section: each difference between a declared table and the database's, marked as
+ * `nextly migrate` marks drift (`+` only in the database, `-` only declared, `?` both, unlike), or
+ * the line saying there is none.
+ */
+function displaySchema(
+  schema: SchemaComparison,
+  context: CommandContext
+): void {
+  const { logger } = context;
+  logger.newline();
+  logger.divider();
+  logger.newline();
+  logger.info("Tables and Declared Schema");
+  logger.newline();
+  if (schema.differences.length === 0) {
+    logger.success(
+      `Every declared table matches the database (${formatCount(schema.tables, "table")} compared).`
+    );
+    return;
+  }
+  for (const { kind, detail } of schema.differences) {
+    logger.error(`${kind} ${detail}`);
+  }
+  logger.newline();
+  logger.info(
+    `${formatCount(schema.differences.length, "difference")} across ${formatCount(schema.tables, "declared table")}. \`+\` is only in the database, \`-\` only declared, \`?\` in both and unlike.`
+  );
 }
 
 /** The schema version's line of the status, as text. */
