@@ -17,6 +17,11 @@
  * - An act kept for a person is refused to a marked key at the door, at
  *   Full, as to an unmarked one, and runs for the person's own sign-in.
  *   Each such act through REST: `agent-marked-key-person-acts`.
+ * - While AI access is Off, set so or held there by `NEXTLY_AI=off` or the
+ *   config's `ai: "off"`, a marked key is refused on REST, reads and writes
+ *   alike, naming the switch, and the Direct API's key check calls it not
+ *   valid; an unmarked key is untouched, and the marked key works again once
+ *   the level is above Off.
  * - A database `nextly migrate` has not yet given the mark keeps every key
  *   authenticating, as an ordinary key.
  *
@@ -24,7 +29,8 @@
  * mark accepted but not stored, or stored but not read back; a mark dropped
  * from its activity row; an edit of the name that clears the mark; a marked
  * key classified as an ordinary key at either door, or an ordinary key
- * classified as an agent's; and a mark that lifts a person-only refusal.
+ * classified as an agent's; a mark that lifts a person-only refusal; and a
+ * marked key let in at Off, or an ordinary key shut out there.
  */
 process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
@@ -233,6 +239,49 @@ for (const dialect of getConfiguredTestDialects()) {
       return (await securityRows(t, [kind])).filter(
         row => row.metadata?.apiKeyId === id
       );
+    }
+
+    /** A REST call with `key`, answered as status, error code and message. */
+    async function restWith(
+      key: string,
+      method: "GET" | "POST"
+    ): Promise<{ status: number; code?: string; message?: string }> {
+      const handlers = createDynamicHandlers();
+      const request = new Request(`${SITE}/api/collections/${NOTES}/entries`, {
+        method,
+        headers: {
+          authorization: `Bearer ${key}`,
+          "content-type": "application/json",
+        },
+        ...(method === "POST"
+          ? { body: JSON.stringify({ title: "written at Off" }) }
+          : {}),
+      });
+      const context = {
+        params: Promise.resolve({ params: ["collections", NOTES, "entries"] }),
+      };
+      const res =
+        method === "GET"
+          ? await handlers.GET(request, context)
+          : await handlers.POST(request, context);
+      const body = (await res.json()) as {
+        error?: { code?: string; message?: string };
+      };
+      return {
+        status: res.status,
+        ...(body.error?.code === undefined ? {} : { code: body.error.code }),
+        ...(body.error?.message === undefined
+          ? {}
+          : { message: body.error.message }),
+      };
+    }
+
+    /** How many notes hold the title a refused write would have given. */
+    async function notesWrittenAtOff(): Promise<number> {
+      const found = await t.nextly.find({ collection: NOTES });
+      return (found.items as Record<string, unknown>[]).filter(
+        entry => entry.title === "written at Off"
+      ).length;
     }
 
     /** A note made through REST with `key`. */
@@ -501,6 +550,68 @@ for (const dialect of getConfiguredTestDialects()) {
       if (!signIn.ok) throw new Error(`sign-in refused: ${signIn.reason}`);
       expect((await serve(approve, signIn.accessToken)).status).toBe(200);
       expect(approveNote.run).toHaveBeenCalledTimes(1);
+    });
+
+    it("refuses a marked key on REST while AI access is Off, naming the setting, and lets an unmarked key through", async () => {
+      const marked = await makeKey("off agent key", { forAgent: true });
+      const plain = await makeKey("off app key");
+      // The control: at Full the marked key reads.
+      expect((await restWith(marked.key, "GET")).status).toBe(200);
+
+      await storeLevel("off");
+      for (const method of ["GET", "POST"] as const) {
+        const refused = await restWith(marked.key, method);
+        expect(refused.status, method).toBe(403);
+        expect(refused.code, method).toBe("AGENT_KEY_AI_ACCESS_OFF");
+        expect(refused.message, method).toContain("Settings › AI › Access");
+      }
+      expect(await notesWrittenAtOff()).toBe(0);
+      // An ordinary key is not an agent: Off does not touch it.
+      expect((await restWith(plain.key, "GET")).status).toBe(200);
+    });
+
+    it.each([
+      [
+        "NEXTLY_AI=off",
+        { environment: { NEXTLY_AI: "off" } },
+        "`NEXTLY_AI=off`",
+      ],
+      [
+        'the config\'s ai: "off"',
+        { environment: {}, configuration: true },
+        '`ai: "off"`',
+      ],
+    ] as const)(
+      "refuses a marked key on REST while %s holds a stored Full at Off, naming the lock",
+      async (_lock, lock, named) => {
+        const marked = await makeKey(`locked agent key ${named}`, {
+          forAgent: true,
+        });
+        const plain = await makeKey(`locked app key ${named}`);
+        recordAILock(lock);
+
+        const refused = await restWith(marked.key, "GET");
+        expect(refused.status).toBe(403);
+        expect(refused.code).toBe("AGENT_KEY_AI_ACCESS_OFF");
+        expect(refused.message).toContain(named);
+        expect((await restWith(plain.key, "GET")).status).toBe(200);
+
+        // The control: without the lock the stored Full is in force again.
+        recordAILock({ environment: {} });
+        expect((await restWith(marked.key, "GET")).status).toBe(200);
+      }
+    );
+
+    it("answers the Direct API's key check as REST does: a marked key is not valid at Off, an unmarked one is", async () => {
+      const marked = await makeKey("checked agent key", { forAgent: true });
+      const plain = await makeKey("checked app key");
+      const check = (rawKey: string) =>
+        t.nextly.access.checkApiKey({ rawKey }).then(answer => answer.valid);
+
+      expect(await check(marked.key)).toBe(true);
+      await storeLevel("off");
+      expect(await check(marked.key)).toBe(false);
+      expect(await check(plain.key)).toBe(true);
     });
 
     // Last: it takes the mark's column away, as a database `nextly migrate`

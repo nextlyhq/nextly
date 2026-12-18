@@ -12,7 +12,9 @@ import {
   isTruthyParam,
   parseWhereParam,
 } from "../../dispatcher/helpers/validation";
+import { agentKeyRefusalNow } from "../../domains/agent-access/caller/agent-key-access";
 import { EVERY_LOCALE } from "../../domains/i18n/locale-selector";
+import type { MetaService } from "../../domains/meta/services/meta-service";
 import {
   genericPublicMessage,
   NEXTLY_ERROR_STATUS,
@@ -335,6 +337,28 @@ export async function requireApiKeyAuth(req: Request): Promise<
         ? KEY_REFUSED_BECAUSE[cause]
         : "the API key did not resolve",
     };
+  }
+
+  // A key an admin marked as an agent's is refused while AI access is Off,
+  // set so or held there by the AI lock, before its grants are resolved: an
+  // agent is shut out at Off whatever credential it holds. Read only for a
+  // marked key, so an ordinary key costs nothing more.
+  if (keyAuth.forAgent) {
+    const refusal = await agentKeyRefusalNow(
+      container.get<MetaService>("metaService")
+    );
+    if (refusal !== null) {
+      return {
+        ...createErrorResponse(
+          refusal.statusCode,
+          refusal.publicMessage,
+          refusal.publicMessage,
+          undefined,
+          String(refusal.code)
+        ),
+        reason: "the API key is an agent's and AI access is Off",
+      };
+    }
   }
 
   // 4. Rate limit check — enforced after auth, before permission resolution.
