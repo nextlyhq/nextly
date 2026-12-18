@@ -36,6 +36,7 @@ import { describeEachDialect } from "../../../plugins/__tests__/helpers/dialect-
 import { definePlugin } from "../../../plugins/plugin-context";
 import { col } from "../../schema/extension/dsl";
 import { readDepartedPlugins } from "../../schema/ownership/recorded-plugins";
+import { SchemaOwnersRepository } from "../../schema/ownership/schema-owners-repository";
 import {
   createTestNextly,
   type TestDialect,
@@ -858,6 +859,55 @@ describeEachDialect("deleting a collection something depends on", dialect => {
     expect([...result.dropped]).toEqual([TAGS]);
     expect(await current.adapter.tableExists(TAGS_TABLE)).toBe(false);
     expect(await registryOf(current).getCollectionBySlug(TAGS)).toBeNull();
+  }, 120_000);
+
+  it("refuses pruning a plugin's collection where the record names another owner for a part the plugin also declares", async () => {
+    // The plugin declares the column on its collection's table, but the owner record names another
+    // plugin for it, as when that one added it first: the record's owner is not the plugin's to drop.
+    const plugin = "@t/dep-tags-and-marker";
+    current = await createTestNextly({
+      dialect,
+      plugins: [
+        definePlugin({
+          name: plugin,
+          version: "1.0.0",
+          nextly: ">=0.0.0",
+          contributes: {
+            collections: [plainTags],
+            schema: {
+              extend: [
+                ({ schema }) => {
+                  schema.extendTable(TAGS_TABLE, {
+                    columns: {
+                      [MARKER_COLUMN]: col.shortText({ nullable: true }),
+                    },
+                  });
+                },
+              ],
+            },
+          },
+        }),
+      ],
+    });
+    const owners = new SchemaOwnersRepository(
+      current.adapter.getDrizzle(),
+      dialect
+    );
+    const marker = (await owners.read([TAGS_TABLE])).find(
+      row => row.elementKind === "column" && row.elementName === MARKER_COLUMN
+    );
+    // The control: the push recorded the column as the plugin's.
+    expect(marker?.ownerId).toBe(plugin);
+    await owners.upsert([{ ...marker!, ownerId: "@t/other-marker" }]);
+
+    const refused = await pruneConfigured(current, new Set([plugin])).then(
+      () => undefined,
+      (error: unknown) => error
+    );
+
+    expect(NextlyError.is(refused), String(refused)).toBe(true);
+    expect((refused as NextlyError).publicMessage).toContain("@t/other-marker");
+    expect(await current.adapter.tableExists(TAGS_TABLE)).toBe(true);
   }, 120_000);
 
   /** `nextly prune` with the configuration listing `configured`, which declares no collection. */
