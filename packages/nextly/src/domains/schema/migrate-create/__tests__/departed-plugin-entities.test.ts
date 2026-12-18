@@ -139,7 +139,7 @@ describe("departedPluginEntities", () => {
       permissions: PERMISSIONS,
       declared: {
         ...NONE,
-        singles: [{ slug: "form-settings", tableName: "x", fields: [] }],
+        singles: [{ slug: "form-settings" }],
       },
       configured: new Set(["@acme/forms", "@acme/stays"]),
     });
