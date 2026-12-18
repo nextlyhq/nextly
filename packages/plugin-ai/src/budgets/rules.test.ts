@@ -82,6 +82,19 @@ describe("the budgets that apply to a run", () => {
     ]);
   });
 
+  it("name a task as Nextly does: 100 characters counted as code points, and no more", () => {
+    const stored = (name: string) =>
+      STORED_BUDGETS.safeParse({
+        site: null,
+        perPerson: null,
+        tasks: [{ owner: "@acme/seo", name, limitMicroUsd: 5 }],
+      }).success;
+    expect(stored("😀".repeat(100))).toBe(true);
+    expect(stored("a".repeat(100))).toBe(true);
+    expect(stored("😀".repeat(101))).toBe(false);
+    expect(stored("a".repeat(101))).toBe(false);
+  });
+
   it("read budgets stored before each limit's time was kept as set at no known time", () => {
     expect(
       STORED_BUDGETS.parse({

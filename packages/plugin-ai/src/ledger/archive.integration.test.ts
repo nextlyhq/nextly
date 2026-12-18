@@ -132,6 +132,9 @@ describe.each(getConfiguredTestDialects())(
             expect((await source.run("describe")).code).toBeNull();
           }
           await source.seed({ personId: "person-b", costMicroUsd: 900 });
+          // A task whose name is 100 characters, as Nextly counts them,
+          // though JavaScript's length reads 200.
+          await source.seed({ taskName: "😀".repeat(100), costMicroUsd: 3 });
           // A run of an old month, rolled into a monthly total.
           await source.seed({
             month: "2020-01",
@@ -155,7 +158,7 @@ describe.each(getConfiguredTestDialects())(
             provider: "stub",
             model: "small",
           });
-          expect(held.rows).toHaveLength(4);
+          expect(held.rows).toHaveLength(5);
           expect(held.totals).toHaveLength(1);
 
           const kit = archiveTestKit(source.site);
@@ -182,7 +185,7 @@ describe.each(getConfiguredTestDialects())(
           );
           const usagePages = parts.filter(part => part.name === "usage");
           expect(usagePages.length).toBeGreaterThan(1);
-          expect(usagePages.flatMap(part => part.rows)).toHaveLength(4);
+          expect(usagePages.flatMap(part => part.rows)).toHaveLength(5);
           // As a file holds it.
           carried = JSON.parse(JSON.stringify(parts));
         } finally {

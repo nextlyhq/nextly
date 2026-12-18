@@ -5,6 +5,8 @@ import {
   type TableDefinition,
 } from "@nextlyhq/plugin-sdk/schema";
 
+import { TASK_NAME_MAX } from "../task-name";
+
 /**
  * The prefix of the package's tables: `ai__settings`, `ai__usage` and the rest.
  * They are the package's own and arrive through `nextly migrate` when it is
@@ -19,8 +21,8 @@ export const SCHEMA_VERSION = 3;
 const PERSON_ID = 36;
 /** A package name, as npm allows it: the owner of a task. */
 const TASK_OWNER = 214;
-/** A task's name within its owner. */
-const TASK_NAME = 100;
+/** A task's name within its owner: the package's one limit for it. */
+const TASK_NAME = TASK_NAME_MAX;
 /** A provider's id, as the options allow it. */
 const PROVIDER_ID = 40;
 /** A model's name, as core's usage check allows it. */

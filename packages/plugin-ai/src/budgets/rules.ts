@@ -3,6 +3,7 @@ import { z } from "zod";
 
 import type { SpendScope } from "../ledger/totals";
 import { AI_PLUGIN_NAME } from "../name";
+import { TASK_NAME } from "../task-name";
 
 import { costMicroUsd, type TokenPrice } from "./money";
 
@@ -54,10 +55,10 @@ const LIMIT = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
  */
 export const TASK_NAMED: {
   readonly owner: z.ZodString;
-  readonly name: z.ZodString;
+  readonly name: z.ZodType<string>;
 } = {
   owner: z.string().min(1).max(214),
-  name: z.string().min(1).max(100),
+  name: TASK_NAME,
 };
 
 /**

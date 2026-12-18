@@ -9,6 +9,7 @@ import { asc, gt, inArray } from "@nextlyhq/plugin-sdk/db";
 import { z } from "zod";
 
 import type { settings } from "../schema/tables";
+import { TASK_NAME } from "../task-name";
 
 import { MONTH } from "./month";
 import { usageMonthlyTable, usageTable } from "./tables";
@@ -32,7 +33,7 @@ const ARCHIVED_ROW = z.object({
   at: z.coerce.date(),
   month: z.string().regex(MONTH),
   taskOwner: z.string().min(1).max(214),
-  taskName: z.string().min(1).max(100),
+  taskName: TASK_NAME,
   taskVersion: z.number().int().nullable(),
   provider: z.string().max(40).nullable(),
   model: z.string().max(200).nullable(),
@@ -53,7 +54,7 @@ const ARCHIVED_TOTAL = z.object({
   month: z.string().regex(MONTH),
   personId: z.string().max(36).nullable(),
   taskOwner: z.string().min(1).max(214),
-  taskName: z.string().min(1).max(100),
+  taskName: TASK_NAME,
   provider: z.string().max(40).nullable(),
   model: z.string().max(200).nullable(),
   runs: WHOLE,
