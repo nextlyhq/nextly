@@ -608,6 +608,35 @@ describe("when the stored style was read, and a later read of it fails", () => {
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(refetchStoredStyle).toHaveBeenCalledTimes(1);
   });
+
+  it("holds every change to the site's own styles back until they are read again, while the page goes on being edited", () => {
+    // What is drawn may be behind a colleague's save, so nothing is offered
+    // that would be composed from it: the screen sizes are stored whole, with
+    // no version for the server to refuse, and shared styles and variables
+    // wait with them.
+    siteStyleRead = {
+      data: { tokens: { tokens: [] }, classes: [] },
+      isPending: false,
+      error: new Error("timed out"),
+    };
+    shownPanel = "styles";
+
+    openEditor();
+
+    expect(seen.canvas).toBeDefined();
+    expect(seen.breakpoints?.status).toBe("unavailable");
+    expect(seen.inspector?.tokens).toBeUndefined();
+    expect(seen.classes).toMatchObject({ absence: "failed" });
+    expect(seen.classes?.library).toBeUndefined();
+    cleanup();
+
+    // The control: the same styles, read without a failure, open them all.
+    siteStyleRead = { ...siteStyleRead, error: null };
+    openEditor();
+    expect(seen.breakpoints?.status).toBe("ready");
+    expect(seen.inspector?.tokens).toBeDefined();
+    expect(seen.classes?.library).toBeDefined();
+  });
 });
 
 describe("what the canvas waits for, the component read", () => {

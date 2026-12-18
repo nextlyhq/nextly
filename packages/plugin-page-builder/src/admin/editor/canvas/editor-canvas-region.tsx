@@ -108,7 +108,7 @@ function StyleStaleNote({
       role="status"
       data-canvas-state="style-stale"
     >
-      This site’s styles could not be reloaded, so the canvas may draw out of
+      This site’s styles could not be reloaded, so the canvas may look out of
       date.{" "}
       <Button type="button" variant="ghost" size="sm" onClick={retry}>
         Try again
