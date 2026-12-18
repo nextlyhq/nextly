@@ -50,6 +50,11 @@ export type KindSentWithout = Extract<
  * Expired alone: an email any of whose secrets was spent or replaced is not
  * sent, as a newer email, or none, is what its reader should act on. A kind
  * with none here is sent whole or not at all.
+ *
+ * Core answers `expired` for a day past a secret's expiry, then removes it
+ * and answers as for a replaced one. No link that stands beside a code may
+ * last longer than that day (`verification.linkHours` is at most 24), or a
+ * late email would be dropped while its link still works.
  */
 const SENT_WITHOUT_ONCE_EXPIRED: {
   readonly [K in KindSentWithout]: ReadonlyArray<SecretField<K>>;
