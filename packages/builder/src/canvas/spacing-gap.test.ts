@@ -121,6 +121,8 @@ function styleInBox(
     display: "block",
     writingMode: "horizontal-tb",
     fontSize: block.style.fontSize,
+    lineHeight: block.style.lineHeight,
+    fontFamily: block.style.fontFamily,
     marginTop: block.hasAttribute("data-own") ? "4px" : taken,
     transitionDuration: moves ? "0.2s" : "0s",
   };
@@ -291,6 +293,26 @@ describe("whose space a block's top margin is", () => {
       ownerId: "box",
       size: undefined,
     });
+  });
+
+  it("leaves the size unsaid beside a block at the same font size with another line height or font", () => {
+    // A gap in `lh` is a length of the line height, and one in `ch` or `ex`
+    // a length of the font, so each is another length on each block.
+    for (const [name, beside, own] of [
+      ["lineHeight", "20px", "32px"],
+      ["fontFamily", "serif", "monospace"],
+    ] as const) {
+      const [, second, third] = boxDrawn("block", { gap: "20px" });
+      (second as HTMLElement).style.fontSize = "16px";
+      (third as HTMLElement).style.fontSize = "16px";
+      (second as HTMLElement).style[name] = beside;
+      (third as HTMLElement).style[name] = own;
+      expect(gapReadingOf(third)).toMatchObject({
+        kind: "own",
+        size: undefined,
+      });
+      vi.restoreAllMocks();
+    }
   });
 
   it("is the block's own where the gap is a small length, not zero", () => {

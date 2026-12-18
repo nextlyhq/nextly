@@ -91,7 +91,7 @@ function spacesWithGap(display: string): boolean {
  * block sits apart by, or would without its own margin ("24px"): the margin
  * the gap rule gives it, never the container's CSS `gap`, which differs where
  * a Grid's gap stays behind as the Grid becomes a Stack on a smaller device.
- * `undefined` where no block beside it, at its font size, shows that length.
+ * `undefined` where no block beside it, its text set alike, shows that length.
  */
 export type GapReading =
   | { readonly kind: "none" }
@@ -161,10 +161,11 @@ export function gapReadingOf(block: Element): GapReading {
  *
  * Read from a neighbour because the block's own rule cannot be taken out to
  * look under it: taking its classes off, even for one synchronous read,
- * restarts its animations. A gap in `em` is a different length on each block,
- * so the size is said only where the two share a font size. A neighbour's
- * margin equal to the container's CSS gap doesn't show the gap is the same
- * length on both: a `1em` gap beside text of the container's size is equal too.
+ * restarts its animations. A gap in `em`, `lh` or `ch` is a different length
+ * on each block, so the size is said only where the two set their text alike
+ * ({@link sameTextMetrics}). A neighbour's margin equal to the container's CSS
+ * gap doesn't show the gap is the same length on both: a `1em` gap beside text
+ * of the container's size is equal too.
  */
 function gapBeside(
   view: Window,
@@ -175,12 +176,41 @@ function gapBeside(
     if (neighbour === block) continue;
     const size = marginFromGap(view, neighbour, holder);
     if (size === undefined) continue;
-    const shared =
-      view.getComputedStyle(neighbour).fontSize ===
-      view.getComputedStyle(block).fontSize;
-    return { size: shared ? size : undefined };
+    const alike = sameTextMetrics(
+      view.getComputedStyle(neighbour),
+      view.getComputedStyle(block)
+    );
+    return { size: alike ? size : undefined };
   }
   return undefined;
+}
+
+/**
+ * The computed properties a length relative to a block's own text is measured
+ * by: its font size (`em`), line height (`lh`), and the font and the way its
+ * glyphs are laid (`ex`, `ch`, `cap`, `ic`). Every other length, one relative
+ * to the page's root, the viewport or a container around the blocks included,
+ * is the same on two blocks side by side.
+ */
+const TEXT_METRICS = [
+  "fontSize",
+  "lineHeight",
+  "fontFamily",
+  "fontWeight",
+  "fontStyle",
+  "fontStretch",
+  "fontSizeAdjust",
+  "fontVariationSettings",
+  "writingMode",
+  "textOrientation",
+] as const satisfies readonly (keyof CSSStyleDeclaration)[];
+
+/** Whether any one length is the same length on two blocks side by side. */
+function sameTextMetrics(
+  a: CSSStyleDeclaration,
+  b: CSSStyleDeclaration
+): boolean {
+  return TEXT_METRICS.every(name => a[name] === b[name]);
 }
 
 /**
