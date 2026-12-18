@@ -81,6 +81,7 @@ import { EntryFormPlace } from "@admin/components/features/entries/EntryForm/Ent
 import { EntryFormSidebar } from "@admin/components/features/entries/EntryForm/EntryFormSidebar";
 import { EntryMetaStrip } from "@admin/components/features/entries/EntryForm/EntryMetaStrip";
 import { FormErrorSummary } from "@admin/components/features/entries/EntryForm/FormErrorSummary";
+import { keptOver } from "@admin/components/features/entries/EntryForm/open-view-copy";
 import {
   PanelBesideDetails,
   PanelSectionsAboveForm,
@@ -926,6 +927,7 @@ export function SingleForm({
     refusedFrom,
     release: releaseConflict,
     adoptRead,
+    setAwaitingRead,
   } = version;
   // Set when the author chose to load the current version before the read
   // that brings it arrived.
@@ -968,16 +970,18 @@ export function SingleForm({
       // and holding this read would leave the form showing and saving that
       // language's values. It goes, and the read resets the form below.
       awaitingCurrent.current = false;
+      setAwaitingRead(false);
       releaseConflict();
     } else if (awaitingCurrent.current) {
       // The read the author asked for: newer than the version the refused
       // edits began from, which are kept as a recovery point.
       if (versionOf(document) === refusedFrom()) return;
       awaitingCurrent.current = false;
+      setAwaitingRead(false);
       releaseConflict();
       lastResetKeyRef.current = resetKey;
       lastResetPlaceRef.current = place;
-      adoptRead(document);
+      adoptRead(document, defaultValuesRef.current);
       form.reset(defaultValuesRef.current);
       // The refused edits are kept as a recovery point; the form itself starts afresh, holding
       // nothing a copy put into it.
@@ -1002,7 +1006,11 @@ export function SingleForm({
       ownSave.current.made = undefined;
       lastResetKeyRef.current = resetKey;
       lastResetPlaceRef.current = place;
-      adoptRead(document);
+      adoptRead(
+        document,
+        defaultValuesRef.current,
+        keptOver(form, defaultValuesRef.current)
+      );
       form.reset(defaultValuesRef.current, { keepDirtyValues: true });
       return;
     }
@@ -1013,7 +1021,7 @@ export function SingleForm({
       // Not while a field holds work the form's values lack, such as an open
       // page builder: starting afresh would re-seed the field under it.
       if (!hasUnsavedWorkNow.current) {
-        adoptRead(document);
+        adoptRead(document, defaultValuesRef.current);
         form.reset(defaultValuesRef.current);
       }
       return;
@@ -1025,7 +1033,7 @@ export function SingleForm({
       (ownSave.current.inFlight || resetKey === ownSave.current.storedKey);
     // A read replaces the copy: its version is what the copy starts from. An
     // echo of this author's own save keeps the version that save answered.
-    if (!echoOfOwnSave) adoptRead(document);
+    if (!echoOfOwnSave) adoptRead(document, defaultValuesRef.current);
     form.reset(defaultValuesRef.current, { keepDirtyValues: echoOfOwnSave });
     // Another document or language, or a version not this author's, starts afresh: nothing a
     // copy put into the form is in it any more. An echo of their own save keeps unsaved work.
@@ -1039,6 +1047,7 @@ export function SingleForm({
     refusedFrom,
     releaseConflict,
     adoptRead,
+    setAwaitingRead,
   ]);
 
   // submitCount gates the top-level "Please fix" toast so the user
@@ -1544,13 +1553,14 @@ export function SingleForm({
           locale ?? null,
         ]);
         version.release();
-        version.adoptRead(current);
+        version.adoptRead(current, defaultValuesRef.current);
         form.reset(defaultValuesRef.current);
         copiedValuesFor(form.control).clear();
         return;
       }
       // The read that brings the current version is still on its way.
       awaitingCurrent.current = true;
+      version.setAwaitingRead(true);
     },
     [version, autosaveScope, form, locale]
   );
@@ -1829,6 +1839,7 @@ export function SingleForm({
   // version no longer replaces the edits when it arrives.
   lock.now.stopLoadingCurrent = () => {
     awaitingCurrent.current = false;
+    version.setAwaitingRead(false);
   };
 
   /*
@@ -1846,7 +1857,10 @@ export function SingleForm({
       // With the version the copy started from: a discard moves the Single's
       // version, so the copy then starts from the one it answered.
       const result = await discardMutation.mutateAsync(version.startedFrom());
-      version.adoptRead(result.item);
+      version.adoptRead(
+        result.item,
+        singleFormDefaults(schema, result.item as SingleDocumentData)
+      );
     } finally {
       submissionLatch.current = false;
     }
@@ -2256,6 +2270,7 @@ export function SingleForm({
                             target={{ singleSlug: schema.slug }}
                             form={form}
                             lock={lock}
+                            version={version}
                             recovery={recovery}
                             viewingVersion={viewingVersion}
                             recovering={recovering}
@@ -2425,7 +2440,10 @@ export function SingleForm({
                 )
               : null
           }
-          onLoadCurrent={() => lock.now.keepEditsAndLoad()}
+          // As the entry editor's: an open view goes first.
+          onLoadCurrent={
+            documentView ? lock.loadCurrent : () => lock.now.keepEditsAndLoad()
+          }
           onSaveAnyway={saveAnyway}
         />
         {review.dialog}

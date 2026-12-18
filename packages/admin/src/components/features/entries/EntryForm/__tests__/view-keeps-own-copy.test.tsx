@@ -8,10 +8,11 @@
  * under the colleague's version, and the server accepted the save: their work
  * was gone, with nothing asked.
  *
- * The rule: a save never names a newer version than the content the view
- * shows. A newer version the view can show is drawn afresh; one it cannot,
- * since the view holds unsaved work, leaves the save naming the version that
- * work began from, for the server to refuse and the author to answer.
+ * The rule: the version a save names belongs to the view's own copy. It is
+ * set as the view reads the document, and moved by a save the server
+ * accepted, by a fresh view, or by a read that changed nothing the save will
+ * send. Any other read leaves the save naming the version the view's content
+ * began from, for the server to refuse and the author to answer.
  *
  * The whole form, for a collection entry and a Single, over a small server
  * that judges a save by the version it names, as the real one does.
@@ -44,6 +45,8 @@ const { useDocumentLock, update, discard, saveAutosave } = vi.hoisted(() => ({
 }));
 
 vi.mock("@admin/hooks/queries/useDocumentLock", () => ({ useDocumentLock }));
+// The person may publish: without it no Publish is drawn to press.
+vi.mock("@admin/hooks/useCan", () => ({ useCan: () => true }));
 vi.mock("@admin/hooks/queries/useUpdateEntry", () => ({
   useUpdateEntry: () => ({ mutateAsync: update, isPending: false }),
 }));
@@ -55,6 +58,8 @@ vi.mock("@admin/services/versionApi", async importOriginal => {
     await importOriginal<typeof import("@admin/services/versionApi")>();
   return { ...actual, versionApi: { ...actual.versionApi, saveAutosave } };
 });
+
+import { useDocumentCheckpoint } from "@admin/hooks/useDocumentCheckpoint";
 
 import { SingleForm } from "../../../singles/SingleForm";
 import { DocumentSaveAndPublish } from "../DocumentSavePublish";
@@ -75,12 +80,13 @@ const schema = {
   label: "Pages",
   status: true,
   draftsEnabled: true,
+  workflow: null,
   versions: {
     enabled: true,
     drafts: { enabled: true, autosave: { enabled: true } },
   },
   fields: [
-    { name: "layout", type: "text", label: "Layout" },
+    { name: "layout", type: "textarea", label: "Layout" },
     { name: "summary", type: "text", label: "Summary" },
   ],
 };
@@ -135,8 +141,18 @@ function OwnCopyView({ control }: { control: Control }): ReactElement {
     setSeen(storedAt);
     setSaved(layout);
   }
+  const summary = useController({ name: "summary", control }).field;
+  const point = useDocumentCheckpoint({ snapshot: { layout }, debounceMs: 0 });
   return (
     <>
+      <input
+        aria-label="Summary"
+        value={String(summary.value ?? "")}
+        onChange={summary.onChange}
+      />
+      <button type="button" onClick={() => point.schedule()}>
+        Record
+      </button>
       <input
         aria-label="Canvas"
         value={layout}
@@ -162,7 +178,15 @@ function Page({ kind }: { kind: "entry" | "single" }): ReactElement {
     setRead(last => ({ document: { ...server.doc }, at: last.at + 1 }));
   leaveView = () => setOpen(false);
   const shared = {
-    ...(open ? { documentView: { component: VIEW, onExit: vi.fn() } } : {}),
+    ...(open
+      ? {
+          documentView: {
+            component: VIEW,
+            onExit: vi.fn(),
+            fieldType: "textarea",
+          },
+        }
+      : {}),
     latest: {
       readAt: read.at,
       failed: false,
@@ -197,17 +221,20 @@ function Providers({ children }: { children: ReactNode }): ReactElement {
   );
 }
 
+/** The editor's claim on the document, as the lock reports it. */
+const claim = (status: string) => ({
+  state: { status, someoneWaiting: false },
+  gains: 0,
+  takeOver: vi.fn(),
+  requestAccess: vi.fn(),
+  change: null,
+  settleChange: vi.fn(),
+});
+
 beforeEach(() => {
   vi.clearAllMocks();
   registerComponent(VIEW, OwnCopyView as never);
-  useDocumentLock.mockReturnValue({
-    state: { status: "held-by-me", someoneWaiting: false },
-    gains: 0,
-    takeOver: vi.fn(),
-    requestAccess: vi.fn(),
-    change: null,
-    settleChange: vi.fn(),
-  });
+  useDocumentLock.mockReturnValue(claim("held-by-me"));
   update.mockImplementation(judged);
   saveAutosave.mockResolvedValue({
     message: "",
@@ -221,10 +248,28 @@ afterEach(() => {
 
 const button = (action: "save" | "publish") =>
   document.querySelector<HTMLButtonElement>(`[data-action="${action}"]`);
-const press = (action: "save" | "publish") =>
-  userEvent.click(button(action) as HTMLButtonElement);
+async function press(action: "save" | "publish"): Promise<void> {
+  const drawn = button(action);
+  if (drawn === null) throw new Error(`${action} is not drawn`);
+  await userEvent.click(drawn);
+}
 const canvas = () => screen.getByLabelText<HTMLInputElement>("Canvas");
 const edit = () => userEvent.type(canvas(), " + mine");
+const editSummary = () =>
+  userEvent.type(screen.getByLabelText("Summary"), " + mine");
+/** Lets a Publish that just changed its words stand still long enough to press. */
+const settled = () => act(() => new Promise(done => setTimeout(done, 700)));
+/** What the last save came to: stored, or refused with the conflict shown. */
+async function settledSave(): Promise<"stored" | "refused"> {
+  const last = update.mock.results.at(-1)?.value as Promise<unknown>;
+  const outcome = await last.then(
+    () => "stored" as const,
+    () => "refused" as const
+  );
+  if (outcome === "refused") await screen.findByRole("alertdialog");
+  return outcome;
+}
+/** Somebody else's write, by a colleague, an API key, an agent or a release. */
 const anaSaves = () => stored({ layout: "Ana's" });
 
 async function open(
@@ -341,23 +386,133 @@ describe.each(CASES)(
       anaSaves();
       act(() => readAgain());
       act(() => leaveView());
-      await userEvent.click(
-        await screen.findByRole("button", { name: /^Save( draft)?$/i })
-      );
+      // The form's own shortcut, which saves where the view's bar is gone.
+      await userEvent.keyboard("{Control>}s{/Control}");
 
       await screen.findByRole("alertdialog");
       expect(server.doc.layout).toBe("Ana's");
     });
 
-    it("shows a version read again over a view with nothing unsaved", async () => {
+    it("never saves an unedited view over a version read again", async () => {
+      // It hands its copy back before every save, edited or not: here a save
+      // of another field would carry the old layout.
       await open(kind, DRAFT, timeMoves);
       anaSaves();
       act(() => readAgain());
-      await waitFor(() => expect(canvas().value).toBe("Ana's"));
+      await editSummary();
+      await press("save");
 
+      await screen.findByRole("alertdialog");
+      expect(server.doc.layout).toBe("Ana's");
+    });
+
+    it("leaves a way on after that refusal", async () => {
+      await open(kind, DRAFT, timeMoves);
+      await edit();
+      anaSaves();
+      act(() => readAgain());
+      await press("save");
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Load current version" })
+      );
+      await waitFor(() => expect(canvas().value).toBe("Ana's"));
       await edit();
       await press("save");
+
       await waitFor(() => expect(server.doc.layout).toBe("Ana's + mine"));
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+    });
+
+    it("saves twice and then publishes, with a recovery point between, and no conflict with yourself", async () => {
+      await open(kind, DRAFT, timeMoves);
+      await edit();
+      await press("save");
+      await waitFor(() => expect(server.doc.layout).toBe("Opened + mine"));
+      act(() => readAgain());
+      await edit();
+      await userEvent.click(screen.getByRole("button", { name: "Record" }));
+      await waitFor(() => expect(saveAutosave).toHaveBeenCalled());
+      expect(saveAutosave.mock.lastCall?.[1]).toMatchObject({ _rev: "4" });
+      await press("save");
+      await waitFor(() =>
+        expect(server.doc.layout).toBe("Opened + mine + mine")
+      );
+      // Sometimes the second save's own copy is not read back before this.
+      await settled();
+      await press("publish");
+
+      await waitFor(() => expect(server.doc.status).toBe("published"));
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+    });
+
+    it("saves over the author's own write from elsewhere on the page, which left the layout alone", async () => {
+      // Publishing chosen parts, a review step: the document's version moves
+      // and the view's content does not.
+      await open(kind, DRAFT, timeMoves);
+      await edit();
+      await press("save");
+      await waitFor(() => expect(server.doc.layout).toBe("Opened + mine"));
+      stored({ reviewed: true });
+      act(() => readAgain());
+      await edit();
+      await press("save");
+
+      const outcome = await settledSave();
+      // Where a read cannot move the form (the same time on both copies), the
+      // save is refused instead, which costs a question and no work.
+      expect(outcome === "stored" || !timeMoves).toBe(true);
+    });
+
+    it("keeps a colleague's change to another field, saving an edited layout over it", async () => {
+      await open(kind, DRAFT, timeMoves);
+      await edit();
+      stored({ summary: "Ana's summary" });
+      act(() => readAgain());
+      await press("save");
+      await settledSave();
+
+      expect(server.doc.summary).toBe("Ana's summary");
+    });
+
+    it("never saves the layout a colleague replaced while another field is unsaved", async () => {
+      await open(kind, DRAFT, timeMoves);
+      await editSummary();
+      anaSaves();
+      act(() => readAgain());
+      // Where the read starts the form again, the edit to the other field goes
+      // with it and nothing is left to save; where it does not, the save is
+      // refused. Neither sends the older layout.
+      if (button("save")?.getAttribute("aria-disabled") !== "true") {
+        await press("save");
+        expect(await settledSave()).toBe("refused");
+      }
+
+      expect(server.doc.layout).toBe("Ana's");
+    });
+
+    it("compares no content once the claim was lost: only a fresh view starts over", async () => {
+      await open(kind, DRAFT, timeMoves);
+      await edit();
+      useDocumentLock.mockReturnValue(claim("unavailable"));
+      act(() => readAgain());
+      useDocumentLock.mockReturnValue(claim("held-by-me"));
+      stored({ summary: "Ana's summary" });
+      act(() => readAgain());
+      await press("save");
+
+      await screen.findByRole("alertdialog");
+      expect(server.doc.summary).toBe("Ana's summary");
+    });
+
+    it("refuses where the layout can no longer be read", async () => {
+      await open(kind, DRAFT, timeMoves);
+      await edit();
+      const { layout: _hidden, ...readable } = stored({ summary: "Ana's" });
+      server.doc = readable;
+      act(() => readAgain());
+      await press("save");
+
+      await screen.findByRole("alertdialog");
     });
 
     it("keeps the view as it is for the author's own save coming back", async () => {

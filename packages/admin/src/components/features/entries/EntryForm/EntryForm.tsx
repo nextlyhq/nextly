@@ -495,6 +495,7 @@ export function EntryForm({
     isDirty,
     versionConflict,
     conflictSettled,
+    viewVersion,
     saveAnyway,
     loadCurrentVersion,
     versionStartedFrom,
@@ -1415,7 +1416,11 @@ export function EntryForm({
             )
           : null
       }
-      onLoadCurrent={() => lock.now.keepEditsAndLoad()}
+      // A document view may keep its own copy, so it goes first, handing over
+      // what it holds, and is drawn again on the version loaded.
+      onLoadCurrent={
+        documentView ? lock.loadCurrent : () => lock.now.keepEditsAndLoad()
+      }
       onSaveAnyway={saveAnyway}
     />
   );
@@ -1960,6 +1965,7 @@ above). */}
                             target={{ collectionSlug, entryId: savedEntryId }}
                             form={form}
                             lock={lock}
+                            version={viewVersion}
                             recovery={recovery}
                             viewingVersion={viewingVersion}
                             recovering={recovering}

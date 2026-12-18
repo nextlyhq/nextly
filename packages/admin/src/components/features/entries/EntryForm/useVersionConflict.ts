@@ -185,8 +185,11 @@ interface Tracked {
   /** Counts the copies the form has held, each read or restore a new one. */
   copy: number;
   pin: Pinned | null;
-  /** The open view's copy: how its content is read, and the contents it shows. */
-  view: { content: ViewContent; shows: ReadonlySet<string> } | null;
+  /**
+   * The open view's copy: how its content is read, and the content it began
+   * from, unsaved edits aside: as it opened, or as its last save stored it.
+   */
+  view: { content: ViewContent; began: ReadonlySet<string> } | null;
   /**
    * A read the form took that a view's copy did not: its version is not
    * named until the form holds nothing older, with `content` to ask that of.
@@ -210,10 +213,10 @@ function adoptAnswered(
   // what it handed over, and what the server made of it.
   tracked.untaken = null;
   if (tracked.view !== null) {
-    tracked.view.shows = new Set([
-      ...(handed === undefined ? [] : [handed]),
-      tracked.view.content.of(item as Record<string, unknown>),
-    ]);
+    tracked.view.began = known(
+      handed,
+      tracked.view.content.of(item as Record<string, unknown>)
+    );
   }
   // A write that answers with no version (an older server) leaves the copy
   // where it was rather than unversioned.
@@ -225,10 +228,9 @@ function adoptAnswered(
  * view holds an older one any more, and none was handed back as it closed.
  */
 function formHoldsUntaken({ untaken }: Tracked): boolean {
-  return (
-    untaken?.values !== undefined &&
-    untaken.content.inForm() === untaken.content.of(untaken.values)
-  );
+  if (untaken?.values === undefined) return false;
+  const inForm = untaken.content.inForm();
+  return inForm !== undefined && inForm === untaken.content.of(untaken.values);
 }
 
 /** Names an untaken read's version once the form holds nothing older than it. */
@@ -248,24 +250,41 @@ function startedFromNow(tracked: Tracked): string | undefined {
 
 function viewOpened(tracked: Tracked, content: ViewContent): () => void {
   takeUntaken(tracked);
-  const view = { content, shows: new Set([content.inForm()]) };
+  const view = { content, began: known(content.inForm()) };
   tracked.view = view;
   return () => {
     if (tracked.view === view) tracked.view = null;
   };
 }
 
+/** The contents known among `contents`: one that could not be read is none. */
+function known(...contents: (string | undefined)[]): ReadonlySet<string> {
+  return new Set(contents.filter(content => content !== undefined));
+}
+
 /**
- * Whether a read may move the version under the open view: what the view
- * shows is what was read, and so is every other field the save will send.
+ * Whether a read may move the version under the open view: nothing the next
+ * save sends is older than it. The view's content as read is what the view
+ * began from, so its unsaved edits still stand on the current content, and
+ * every field whose edits were kept is as it was stored before; the form
+ * took every other field from the read.
+ *
+ * Compared with what the view began from, not with what it shows: an edited
+ * view never shows what was read. A content that could not be read is never
+ * the same, so a doubt is a save refused rather than one over somebody's
+ * work. And only while this editor has held the document since the view
+ * opened: after a takeover or a claim that lapsed, anybody may have written.
  */
-function viewShows(
+function viewIsCurrent(
   view: NonNullable<Tracked["view"]>,
   values: Record<string, unknown> | undefined,
   kept: KeptFields | undefined
 ): boolean {
   if (values === undefined || kept?.unchanged === false) return false;
-  return view.shows.has(view.content.of(values));
+  const read = view.content.of(values);
+  return (
+    read !== undefined && view.began.has(read) && view.content.heldThroughout()
+  );
 }
 
 function adoptRecovered(tracked: Tracked, recovered: string | undefined): void {
@@ -286,7 +305,7 @@ function adoptRead(
   if (
     view !== null &&
     version !== tracked.startedFrom &&
-    !viewShows(view, values, kept)
+    !viewIsCurrent(view, values, kept)
   ) {
     tracked.untaken = { version, values, content: view.content };
     return;
