@@ -181,7 +181,7 @@ export type DocumentViewHistoryInput = Omit<
   "unsaved" | "restoreAsDraft" | "writesHeld" | "children"
 > & {
   /** Read the document back as the author's own change, after a restore. */
-  takeOwnChange: () => Promise<void>;
+  takeOwnChange: (made?: string) => Promise<void>;
   /** The document's version (`_rev`) as the editor last read it. */
   readVersion: string | undefined;
 };
