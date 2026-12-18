@@ -341,6 +341,7 @@ describe.each(getConfiguredTestDialects())(
         "pat"
       );
 
+      await settledForTests();
       expect(await storedStatusOf(id)).toBe("draft");
       expect((await onlyItemOf("tara")).readAt).toBeNull();
     });
@@ -386,6 +387,7 @@ describe.each(getConfiguredTestDialects())(
       const id = await written("posts", "published");
       await save("posts", id, "ur", { body: "Hum" }, "tara");
       await save("posts", id, "en", { body: "We make better things." }, "pat");
+      await settledForTests();
       const told = await onlyItemOf("tara");
       await notices().markRead({ userId: "tara", ids: [told.id] });
 
@@ -453,6 +455,7 @@ describe.each(getConfiguredTestDialects())(
       });
       await saveNotice("en", { body: "We open at ten." }, "pat");
 
+      await settledForTests();
       expect(await storedStatusOf(notice.id, notice.table)).toBe("draft");
       expect((await onlyItemOf("tara")).readAt).toBeNull();
     });
@@ -506,6 +509,7 @@ describe.each(getConfiguredTestDialects())(
       await saveNotice("*", { status: "published" }, "pat");
       await saveNotice("ur", { body: "Hum" }, "tara");
       await saveNotice("en", { body: "We open at nine." }, "pat");
+      await settledForTests();
       const told = await onlyItemOf("tara");
       await notices().markRead({ userId: "tara", ids: [told.id] });
 
@@ -552,6 +556,7 @@ describe.each(getConfiguredTestDialects())(
         "tara"
       );
       await save("posts", id, "fr", { body: "Nous faisons" }, "finn");
+      await settledForTests();
       const told = await onlyItemOf("tara");
       await notices().markRead({ userId: "tara", ids: [told.id] });
 
