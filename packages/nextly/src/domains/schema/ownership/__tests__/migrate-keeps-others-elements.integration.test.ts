@@ -548,7 +548,7 @@ describe.each(getConfiguredTestDialects())(
     async function migrateCreate(
       name: string,
       config: unknown,
-      answers: { acceptMoves?: boolean } = {}
+      answers: { acceptMoves?: boolean; blank?: boolean } = {}
     ) {
       state.config = config;
       tick();
@@ -1490,6 +1490,55 @@ describe.each(getConfiguredTestDialects())(
         expect(ran.said).toContain(part);
       }
       expect(await shapeOf(url, TABLE)).toEqual(before);
+    });
+
+    it("nextly migrate records the parts its committed files made when a later file fails, so a push keeps them once the plugin is gone", async () => {
+      const url = await emptyDatabase();
+      use(url);
+      wentThrough(await migrateCreate("add_posts", pluggedWith(false, true)));
+      wentThrough(await migrate(pluggedWith(false, true)));
+      // The plugin's index in a file of its own, then a file that fails.
+      wentThrough(await migrateCreate("add_index", pluggedWith(true, true)));
+      const written = new Set(files());
+      wentThrough(
+        await migrateCreate("breaks", pluggedWith(true, true), { blank: true })
+      );
+      const name = files().find(each => !written.has(each))!;
+      const path = join(state.dir, "migrations", name);
+      writeFileSync(
+        path,
+        readFileSync(path, "utf-8").replace(
+          "-- DOWN",
+          "SELECT * FROM mko_no_such_table;\n\n-- DOWN"
+        )
+      );
+
+      const ran = await migrate(pluggedWith(true, true));
+
+      // The control: the run failed after the index's file committed.
+      expect(ran.code, ran.said).not.toBe(undefined);
+      expect((await shapeOf(url, TABLE)).indexes).toContain(DECLARED_INDEX);
+      expect(
+        (await pluginRows(url))
+          .filter(row => row.elementName === DECLARED_INDEX)
+          .map(row => row.ownerId)
+      ).toEqual([PLUGIN]);
+
+      // The plugin is taken out, and a push of the configuration keeps its index, naming its owner.
+      vi.stubEnv("NODE_ENV", "development");
+      tick();
+      const { context, said } = command();
+      state.config = pluggedWith(false, true);
+      const code = await run(said, () =>
+        runDbSync({ cwd: state.dir, autoSync: true } as never, context)
+      );
+      expect(code, said.join("\n")).toBe(undefined);
+      expect((await shapeOf(url, TABLE)).indexes).toContain(DECLARED_INDEX);
+      expect(
+        (await pluginRows(url))
+          .filter(row => row.elementName === DECLARED_INDEX)
+          .map(row => row.ownerId)
+      ).toEqual([PLUGIN]);
     });
 
     it("nextly migrate records no row for a plugin's index whose file a --step run has not reached", async () => {

@@ -2541,6 +2541,30 @@ async function refuseEntityOwnerHandoffs(deps: MigrateCoreDeps): Promise<void> {
 }
 
 /**
+ * The owner rows of what a run's committed files made, written once a later file has failed
+ * (`syncElementOwners`, which records only what the database holds). Without them, a plugin
+ * taken out of the configuration before the next run that goes through would have no record of
+ * its parts, and a push would plan their drop. A failure to write them is said, never put in the
+ * place of the run's own failure; a run that lost its lock or was stopped at a point writes none.
+ */
+async function recordOwnersAfter(
+  deps: MigrateCoreDeps,
+  failure: unknown
+): Promise<void> {
+  if (endsTheRun(failure)) return;
+  try {
+    await (deps.syncElementOwnersFn ?? syncElementOwners)(deps);
+  } catch (error) {
+    if (endsTheRun(error)) throw error;
+    deps.logger.warn(
+      `The owners of what the applied migrations made were not recorded: ${
+        error instanceof Error ? error.message : String(error)
+      }. Run \`nextly migrate\` again to record them.`
+    );
+  }
+}
+
+/**
  * Whether an element row's owner is among `contributors`: plugins named by
  * name, or every owner when none are named. The one test both recording and
  * retiring scope by, so the rows a run writes are the rows it may retire.
@@ -3938,8 +3962,10 @@ export async function migrateCore(
       } catch (error) {
         // A file failed after earlier ones applied: their registry rows are
         // still written, from the newest snapshot that did apply, before the
-        // failure ends the run.
+        // failure ends the run. So are the owner rows of what the files that
+        // committed made: only what the database holds is recorded.
         await recordMetadataAfter(error);
+        await recordOwnersAfter(deps, error);
         throw error;
       }
 
