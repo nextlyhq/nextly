@@ -357,8 +357,8 @@
       "compiled": 5
     },
     "docs/plugins/testing.mdx": {
-      "samples": 3,
-      "compiled": 3
+      "samples": 4,
+      "compiled": 4
     },
     "docs/preview/index.mdx": {
       "samples": 5,
@@ -726,7 +726,8 @@
     },
     "docs/plugins/testing.mdx": {
       "reader-file #0 error TS2307: Cannot find module '../src' or its corresponding type declarations.": 1,
-      "reader-file #2 error TS2307: Cannot find module '../src' or its corresponding type declarations.": 1
+      "reader-file #2 error TS2307: Cannot find module '../src' or its corresponding type declarations.": 1,
+      "reader-file #3 error TS2307: Cannot find module '../src' or its corresponding type declarations.": 1
     },
     "docs/preview/index.mdx": {
       "reader-file #2 error TS2307: Cannot find module '../../../nextly.config' or its corresponding type declarations.": 1
