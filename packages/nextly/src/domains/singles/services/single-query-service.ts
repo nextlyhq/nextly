@@ -3178,12 +3178,19 @@ export class SingleQueryService extends BaseService {
     if (answered !== null) return { answer: answered };
     // Built and not stored where the caller asked not to create it, and
     // where this login already refused to store it (`single-refused-creation`).
+    // Keyed on the pooled adapter, not a read scope's view of it, so a read
+    // inside a transaction sees what one outside remembered.
+    const pooled = pooledAdapterOf(this.adapter);
     if (
       options.createIfMissing === false ||
-      creationRefused(pooledAdapterOf(this.adapter), singleMeta.tableName)
+      creationRefused(pooled, singleMeta.tableName)
     ) {
       return this.unstoredDefaultDocument(slug, singleMeta, options);
     }
+    // A creation that joins a caller's transaction can be refused by that
+    // transaction alone, one opened to read only, which says nothing about
+    // the login: only a refusal met in a transaction of its own is kept.
+    const joinsCallersTransaction = pooled.inTransaction();
     this.logger.info("Auto-creating Single document", { slug });
     try {
       return {
@@ -3195,12 +3202,8 @@ export class SingleQueryService extends BaseService {
       // answers, with the defaults built and not stored, and says so once.
       if (!refusedWrite(error)) throw error;
       if (
-        rememberRefusedCreation(
-          // Keyed on the pooled adapter, not a read scope's view of it, so
-          // a read inside a transaction sees what one outside remembered.
-          pooledAdapterOf(this.adapter),
-          singleMeta.tableName
-        )
+        !joinsCallersTransaction &&
+        rememberRefusedCreation(pooled, singleMeta.tableName)
       ) {
         this.logger.warn(
           `Could not store the default document of the Single "${slug}": the database login may not write. Its defaults are answered and nothing is stored until someone saves it, or a login that may write reads it.`,

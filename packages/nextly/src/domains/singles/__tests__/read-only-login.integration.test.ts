@@ -32,6 +32,7 @@ import { createScratchDatabase } from "../../../__tests__/helpers/fresh-database
 import { defineConfig, defineSingle, text } from "../../../config";
 import { createAdapter } from "../../../database/factory";
 import { shutdownServices } from "../../../di/register";
+import { getAdapterFromDI } from "../../../dispatcher/helpers/di";
 import { getNextly, shutdownNextly } from "../../../init";
 import {
   createTestNextly,
@@ -40,6 +41,7 @@ import {
 import { resetDispatcherForTests } from "../../../route-handler/auth-handler";
 import { createDynamicHandlers } from "../../../routeHandler";
 import { _resetEnvCache } from "../../../shared/lib/env";
+import { runReadsInTransaction } from "../../../shared/lib/read-transaction-scope";
 import { sanitizeConfig } from "../../../shared/types/config";
 import { SingleQueryService } from "../services/single-query-service";
 
@@ -229,6 +231,49 @@ describe.each(DIALECTS)(
 
       expect(answered.title).toBe("Welcome");
       expect(again.id).toBe(answered.id);
+      expect(await storedDocuments()).toBe(1);
+    }, 180_000);
+
+    it("still stores the document later when a read inside a read-only transaction could not", async () => {
+      const { nextly, handlers } = await productionStart(url);
+      const adapter = getAdapterFromDI();
+      if (adapter === undefined) throw new Error("no adapter registered");
+
+      // A creating read made inside a transaction opened to read only: the
+      // transaction refuses the creation, which says nothing about the
+      // login, which may write.
+      const inside = adapter.transaction(
+        tx =>
+          // Its reads routed to the transaction, as a service reading inside
+          // one has them.
+          runReadsInTransaction(
+            tx,
+            () =>
+              nextly.findSingle({
+                slug: SLUG,
+                overrideAccess: true,
+              } as never),
+            "none"
+          ),
+        { readOnly: true }
+      );
+      if (dialect === "postgresql") {
+        // The refused creation rolls back to its savepoint, and the read
+        // answers the defaults.
+        expect(((await inside) as { title?: unknown } | null)?.title).toBe(
+          "Welcome"
+        );
+      } else {
+        // MySQL has no savepoint for a part joining a transaction, so any
+        // failure inside it fails the whole transaction.
+        await expect(inside).rejects.toThrow(/READ ONLY transaction/);
+      }
+      expect(await storedDocuments()).toBe(0);
+
+      // Outside it, the next read stores the document as on any login that
+      // may write.
+      const response = await restRead(handlers);
+      expect(response.status, await response.clone().text()).toBe(200);
       expect(await storedDocuments()).toBe(1);
     }, 180_000);
 
