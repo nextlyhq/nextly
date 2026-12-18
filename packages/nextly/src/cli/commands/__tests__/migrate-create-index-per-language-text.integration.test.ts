@@ -109,6 +109,16 @@ async function openDatabase(dialect: TestDialect): Promise<string> {
   }
   vi.stubEnv("DB_DIALECT", dialect);
   vi.stubEnv("DATABASE_URL", url);
+  // A direct URL left in the environment is paired with `DATABASE_URL`, and
+  // the commands' schema work would connect to it rather than to this test's
+  // database: each is unset for the test and restored by `unstubAllEnvs`.
+  for (const name of [
+    "DATABASE_URL_UNPOOLED",
+    "POSTGRES_URL",
+    "POSTGRES_URL_NON_POOLING",
+  ]) {
+    vi.stubEnv(name, undefined);
+  }
   _resetEnvCache();
   return url;
 }
@@ -122,9 +132,11 @@ async function start(dialect: TestDialect, url: string): Promise<void> {
     url,
   } as Parameters<typeof createAdapter>[0])) as unknown as DrizzleAdapter;
   closers.unshift(() => adapter.disconnect().catch(() => {}));
-  await createTestNextly({
+  const app = await createTestNextly({
     adapter: adapter as never,
   } as Parameters<typeof createTestNextly>[0]);
+  // Destroyed first, before its adapter is closed and the database dropped.
+  closers.unshift(() => app.destroy().catch(() => {}));
 }
 
 /** A command's context, and everything it said. */
