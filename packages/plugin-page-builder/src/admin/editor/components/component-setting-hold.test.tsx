@@ -15,6 +15,7 @@ import {
   type ComponentDocument,
 } from "@nextlyhq/blocks-engine";
 import { act, renderHook } from "@testing-library/react";
+import { useEffect } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const toastError = vi.hoisted(() => vi.fn());
@@ -69,6 +70,7 @@ import {
   leavingWithHeldSettings,
   liveSettingHolds,
   useComponentSettingHold,
+  useHeldComponentSettings,
   useLeavingWithHeldSettings,
 } from "./component-setting-hold";
 
@@ -172,12 +174,25 @@ const BOUND = {
   "overrides.title": { $bind: "title", source: "item", list: "l" },
 };
 
-/** The hook over an editor whose document the test moves. */
+/** The renders an edit asked for and the test has not reached yet. */
+const asked: ReturnType<typeof setTimeout>[] = [];
+afterEach(() => {
+  for (const render of asked.splice(0)) clearTimeout(render);
+});
+
+/**
+ * The hook over an editor whose document the test moves. An edit made here is
+ * drawn a task later, as React draws one made outside an event: `drawn` is
+ * the document its effects last saw, which is what the editor's own commit
+ * before a store hands the form.
+ */
 function mount(document: BlockDocument, stored?: BlockDocument) {
+  const drawn = { document };
   const editor = {
     document,
     applyAll: vi.fn((ops: BuilderOp[]) => {
       editor.document = applyOps(editor.document, ops).document;
+      asked.push(setTimeout(() => hook.rerender({ doc: editor.document }), 0));
       return editor.document;
     }),
   };
@@ -191,18 +206,39 @@ function mount(document: BlockDocument, stored?: BlockDocument) {
     retry,
   } as unknown as ComponentLibraryRead;
   const hook = renderHook(
-    ({ doc }: { doc: BlockDocument }) =>
-      useComponentSettingHold(
+    ({ doc }: { doc: BlockDocument }) => {
+      const held = useComponentSettingHold(
         { ...editor, document: doc } as never,
         library,
         stored
-      ),
+      );
+      useEffect(() => {
+        drawn.document = doc;
+      });
+      return held;
+    },
     { initialProps: { doc: document } }
   );
-  return { hook, editor, retry, library };
+  return { hook, editor, retry, library, drawn };
 }
 
 const settled = { writesSettled: async () => true };
+
+/**
+ * What `start` answers, with the edit it made drawn meanwhile: begun, then
+ * the task drawing the edit let run, as an awaited `act` holds every effect
+ * back until its own callback ends.
+ */
+async function whileDrawn<T>(start: () => T | Promise<T>): Promise<T> {
+  let answer: Promise<T> | undefined;
+  act(() => {
+    answer = Promise.resolve(start());
+  });
+  await act(async () => {
+    await new Promise(resolve => setTimeout(resolve, 0));
+  });
+  return (await answer) as T;
+}
 
 describe("which held settings are live", () => {
   it("is live only while a placement of that component binds the new setting", () => {
@@ -709,9 +745,7 @@ describe("the page's Save", () => {
     const { editor } = mount(
       pageWith({ "overrides.ghost": { $bind: "title", source: "entry" } })
     );
-    await act(async () => {
-      await form.before?.("save", settled);
-    });
+    await whileDrawn(() => form.before?.("save", settled));
     expect(editor.document.nodes[0]?.bindings).toBeUndefined();
     const [words] = toastWarning.mock.calls[0] as [string];
     expect(words).toContain("Card doesn't have");
@@ -732,6 +766,139 @@ describe("the page's Save", () => {
     expect(editor.document.nodes[0]?.bindings).toEqual({
       "overrides.ghost": { $bind: "title", source: "entry" },
     });
+    expect(toastWarning).not.toHaveBeenCalled();
+  });
+
+  /** A placement of the Card storing the values given. */
+  const storing = (overrides: Record<string, unknown>): BlockDocument =>
+    ({
+      ...pageWith(),
+      nodes: [
+        {
+          id: "p",
+          type: COMPONENT_INSTANCE_TYPE,
+          version: 1,
+          props: { componentId: "card", overrides },
+        },
+      ],
+    }) as BlockDocument;
+
+  it("takes off a value of a property the component doesn't have, nothing held", async () => {
+    // A page recovered after a reload keeps the value stored with a property
+    // it planned, and not the plan; the page's Save refuses the field as
+    // unknown, so the value goes with the property that was never made.
+    const { editor } = mount(storing({ ghost: "New" }), pageWith());
+    await whileDrawn(() => form.before?.("save", settled));
+    expect(editor.applyAll).toHaveBeenCalledTimes(1);
+    expect(editor.document.nodes[0]?.props).toEqual({ componentId: "card" });
+    const [words] = toastWarning.mock.calls[0] as [string];
+    expect(words).toContain("Card doesn't have");
+    expect(route.sent).toEqual([]);
+  });
+
+  it("has the page drawn without the value before the Save goes on to store it", async () => {
+    // The editor commits the document it last drew. A Save asked from the
+    // offer of the last visit's changes runs outside any event, where React
+    // draws the edit a task later: going on at once stored the value.
+    const { drawn } = mount(storing({ ghost: "New" }), pageWith());
+    let committed: BlockDocument | undefined;
+    await whileDrawn(async () => {
+      await form.before?.("save", settled);
+      committed = drawn.document;
+    });
+    expect(committed?.nodes[0]?.props).toEqual({ componentId: "card" });
+  });
+
+  it("has the page drawn without the value before leaving for the form", async () => {
+    const { hook, drawn } = mount(storing({ ghost: "New" }), pageWith());
+    let handed: BlockDocument | undefined;
+    await whileDrawn(async () => {
+      await hook.result.current.writeHeldBeforeLeaving();
+      handed = drawn.document;
+    });
+    expect(handed?.nodes[0]?.props).toEqual({ componentId: "card" });
+  });
+
+  it("keeps a value the page was stored with, taking off only the one never made", async () => {
+    const { editor } = mount(
+      storing({ old: "Kept", ghost: "New" }),
+      storing({ old: "Kept" })
+    );
+    await whileDrawn(() => form.before?.("save", settled));
+    expect(editor.document.nodes[0]?.props).toEqual({
+      componentId: "card",
+      overrides: { old: "Kept" },
+    });
+  });
+
+  it("keeps the value of a property held for this Save, and writes the property", async () => {
+    answers("ok");
+    const { hook, editor } = mount(pageWith(), pageWith());
+    await act(async () => {
+      await hook.result.current.makeComponentSetting(ASK);
+    });
+    const typed = storing({ title: "New" });
+    editor.document = typed;
+    hook.rerender({ doc: typed });
+    route.sent.length = 0;
+    await act(async () => {
+      await form.before?.("save", settled);
+    });
+    expect(route.sent).toHaveLength(1);
+    expect(editor.document).toEqual(typed);
+    expect(toastWarning).not.toHaveBeenCalled();
+  });
+
+  it("takes a value never made off before leaving for the form, which saves the page", async () => {
+    const { hook, editor } = mount(storing({ ghost: "New" }), pageWith());
+    const closes = await whileDrawn(() =>
+      hook.result.current.writeHeldBeforeLeaving()
+    );
+    expect(closes).toBe(true);
+    expect(editor.document.nodes[0]?.props).toEqual({ componentId: "card" });
+  });
+
+  it("refuses a save holding its own copy of the document once, as that copy still has the value taken off", async () => {
+    // A header's Save, a section saved and a new component each store the
+    // document as it was when asked: going on would store the value this
+    // took off. Saved again, they store the document without it.
+    const { hook, editor } = mount(storing({ ghost: "New" }), pageWith());
+    let goesOn: boolean | undefined;
+    await act(async () => {
+      goesOn = await hook.result.current.writeHeldSettings();
+    });
+    expect(goesOn).toBe(false);
+    expect(editor.document.nodes[0]?.props).toEqual({ componentId: "card" });
+    const [words] = toastWarning.mock.calls[0] as [string];
+    expect(words).toContain("was taken off. Save again");
+
+    hook.rerender({ doc: editor.document });
+    expect(hook.result.current.writeHeldSettings()).toBe(true);
+  });
+
+  it("keeps a value the header edited in place was stored with, which the page never held", async () => {
+    // The component's draft dropped "old" and its live version still has it:
+    // the header's own stored value of it is judged by the header, not by
+    // the page around it.
+    const header = storing({ old: "Kept" });
+    const applyAll = vi.fn();
+    const hook = renderHook(() =>
+      useHeldComponentSettings({
+        editor: { document: header, applyAll },
+        componentLibrary: {
+          definitions: new Map([["card", CARD]]),
+          components: [],
+          titleOf: () => "Card",
+          truncated: false,
+          state: "ready",
+          retry: vi.fn(),
+        } as unknown as ComponentLibraryRead,
+        stored: pageWith(),
+        editing: { target: { kind: "region", document: header } as never },
+      })
+    );
+    expect(hook.result.current.writeHeldSettings()).toBe(true);
+    expect(applyAll).not.toHaveBeenCalled();
     expect(toastWarning).not.toHaveBeenCalled();
   });
 
@@ -793,7 +960,18 @@ describe("the page's Save", () => {
 
   it("takes a typed value of a refused setting off, with its binding, and lets the next Save go", async () => {
     answers("conflict");
-    const mounted = mount(pageWith());
+    // The page was stored with the placement's other value.
+    const mounted = mount(pageWith(), {
+      ...pageWith(),
+      nodes: [
+        {
+          id: "q",
+          type: COMPONENT_INSTANCE_TYPE,
+          version: 1,
+          props: { componentId: "card", overrides: { a: "b" } },
+        },
+      ],
+    } as BlockDocument);
     await act(async () => {
       await mounted.hook.result.current.makeComponentSetting(ASK);
     });
@@ -823,7 +1001,9 @@ describe("the page's Save", () => {
     expect(toastError.mock.calls[0]?.[0]).toContain(
       "“Title” wasn't added to Card, so this page's value of it was taken off."
     );
-    // Dropped: the next Save writes nothing and goes on.
+    // Dropped: the next Save, of the page as that edit left it, writes
+    // nothing and goes on.
+    mounted.hook.rerender({ doc: mounted.editor.document });
     route.sent.length = 0;
     await act(async () => {
       await form.before?.("save", settled);
