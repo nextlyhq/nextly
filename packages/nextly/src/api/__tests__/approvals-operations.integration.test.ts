@@ -10,6 +10,7 @@
  * - `approvals reject` takes back a waiting request; one already decided, or already withdrawn,
  *   is a conflict naming its state as its caller reads it (a running one as approved), and
  *   nothing changes;
+ * - a dry run of `approvals reject` sends the database no statement that writes;
  * - an API key is refused by name, before anything is read; a site's discovery document lists
  *   the operations, which it offers on the site door alone.
  *
@@ -35,6 +36,7 @@ import {
 } from "vitest";
 import { z } from "zod";
 
+import { recordStatements } from "../../__tests__/helpers/record-statements";
 import {
   createCliCredentialService,
   type CliCredentialService,
@@ -76,6 +78,10 @@ import { siteActorFor } from "../command-door/site-actor";
 import { commandDoorSiteReads } from "../command-door/site-state";
 
 const SITE = "http://localhost";
+
+/** A statement that writes, as a driver is handed it. */
+const WRITES =
+  /^\s*(insert|update|delete|replace|merge|create|drop|alter|truncate|upsert)\b/i;
 const SECRET = process.env.NEXTLY_SECRET ?? "";
 
 interface Answer {
@@ -437,6 +443,47 @@ for (const dialect of getConfiguredTestDialects()) {
         "The approval request is approved, so it can't be withdrawn."
       );
       expect((await requests.get(decided))?.state).toBe("running");
+    });
+
+    it("makes a dry run of approvals reject without one statement that writes; the run itself writes (control)", async () => {
+      const id = await held("Planned only");
+      const recorder = await recordStatements(t.adapter, dialect);
+      let planned: Answer;
+      try {
+        planned = await call("POST", ["command"], tokens["ada-pass"], {
+          operation: "approvals.reject",
+          input: { id },
+          dryRun: true,
+        });
+      } finally {
+        recorder.uninstall();
+      }
+      // The door was reached: the plan's read of the request went through the recorder.
+      expect(recorder.statements.length).toBeGreaterThan(0);
+      expect(recorder.statements.filter(s => WRITES.test(s))).toEqual([]);
+      expect(planned.status).toBe(200);
+      expect(planned.body).toMatchObject({
+        status: "planned",
+        plan: {
+          level: "draft",
+          steps: [
+            `Withdraw approval request ${id} (Star 1 post), which is waiting, so it never runs.`,
+          ],
+        },
+      });
+      expect((await requests.get(id))?.state).toBe("waiting");
+
+      const live = await recordStatements(t.adapter, dialect);
+      try {
+        expect(
+          (await run("approvals.reject", { id }, tokens["ada-pass"])).status
+        ).toBe(200);
+      } finally {
+        live.uninstall();
+      }
+      expect(
+        live.statements.filter(s => WRITES.test(s)).length
+      ).toBeGreaterThan(0);
     });
 
     it("refuses an API key by name before anything is read, and lists the operations in the site's discovery document", async () => {
