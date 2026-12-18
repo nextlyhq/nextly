@@ -834,12 +834,13 @@ function isText(value: unknown): value is string {
 /**
  * The rows of `table` to put back: a media item's use only where the item
  * is still in the library, since its row there is what the use points at,
- * and no row that is there already.
+ * and no row that is there already, but for the entry's own row (`own`).
  */
 async function rowsStillValid(
   tx: TransactionContext,
   table: string,
-  rows: Record<string, unknown>[]
+  rows: Record<string, unknown>[],
+  own: boolean
 ): Promise<Record<string, unknown>[]> {
   if (table === MEDIA_USAGE_TABLE) {
     const present = await idsPresent(
@@ -860,6 +861,11 @@ async function rowsStillValid(
     return [...rows.filter(row => !owns(row)), ...theirs];
   }
   if (table.startsWith("nextly_")) return rows;
+  // The entry's own row is written whatever: the restore checked its id is
+  // free, and one there now was saved since by another request, whose row a
+  // pass-over would keep while the restore reported the entry back. Its
+  // write fails instead, and the whole restore with it.
+  if (own) return rows;
   // Rows per language are keyed by their parent and language: one the
   // delete left in place (a field group's, where its cleanup failed) is
   // there still, and is not written twice.
@@ -1073,13 +1079,15 @@ async function putBackRow(
 
 /**
  * Put one kept table's rows back. A core table not in the database yet is
- * skipped, as is a table gone since (`putBackRow`).
+ * skipped, as is a table gone since (`putBackRow`). `own` marks the entry's
+ * own table (`rowsStillValid`).
  */
 async function putBackTable(
   tx: TransactionContext,
   deps: RestoreDeps,
   table: string,
-  rows: Record<string, unknown>[]
+  rows: Record<string, unknown>[],
+  own: boolean
 ): Promise<void> {
   if (
     table.startsWith("nextly_") &&
@@ -1087,7 +1095,7 @@ async function putBackTable(
   ) {
     return;
   }
-  for (const row of await rowsStillValid(tx, table, rows)) {
+  for (const row of await rowsStillValid(tx, table, rows, own)) {
     if (!(await putBackRow(tx, deps, table, row))) return;
   }
 }
@@ -1463,7 +1471,8 @@ export async function restoreTrashedEntry(
         deps,
         writer: {
           back: rowToPutBack,
-          put: (on, table, rows) => putBackTable(on, deps, table, rows),
+          put: (on, table, rows, own) =>
+            putBackTable(on, deps, table, rows, own),
         },
         targetTables,
         holds: memberHolds,

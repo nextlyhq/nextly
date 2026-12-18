@@ -24,6 +24,7 @@ import { randomUUID } from "node:crypto";
 
 import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 import { sql } from "drizzle-orm";
+import { Pool } from "pg";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -70,6 +71,7 @@ import {
 } from "../../workflows/review-state-repository";
 import { captureDeletedWith } from "../capture-deleted-with";
 import { keepRow } from "../kept-values";
+import { ReleasesRepository } from "../../releases/releases-repository";
 
 perLanguageStorageSuite();
 
@@ -761,6 +763,67 @@ describe.each(getConfiguredTestDialects())(
           expect(flushedTags()).toContain(`nextly:${NOTES}:id:${note}`);
         } finally {
           flush.mockRestore();
+        }
+      }
+    );
+
+    it.runIf(dialect === "postgresql").each([
+      { whose: "an entry deleted with it", taken: "book" as const },
+      { whose: "the entry itself", taken: "author" as const },
+    ])(
+      "refuses, keeping the record, where $whose is saved under its id after the checks",
+      async ({ taken }) => {
+        const t = await boot(dialect);
+        const { author, book } = await authorWithBook(t);
+        await t.nextly.delete({ collection: AUTHORS, id: author });
+        const [slug, id] =
+          taken === "book" ? [BOOKS, book] : ([AUTHORS, author] as const);
+        // Another request saves an entry under the id after the restore
+        // checked it is free and before it writes, committing on a connection
+        // of its own: the restore's releases are withdrawn between the two.
+        const other = new Pool({
+          connectionString: process.env.DATABASE_URL,
+          max: 1,
+        });
+        const withdraw =
+          ReleasesRepository.prototype.withdrawFromOpenReleasesOn;
+        let saved = false;
+        const between = vi
+          .spyOn(ReleasesRepository.prototype, "withdrawFromOpenReleasesOn")
+          .mockImplementation(async function (
+            this: ReleasesRepository,
+            ...args: Parameters<typeof withdraw>
+          ) {
+            if (!saved) {
+              saved = true;
+              await other.query(
+                `INSERT INTO "dc_${slug}" (id, title, slug, created_at, updated_at) VALUES ($1, 'Saved meanwhile', 'saved-meanwhile', now(), now())`,
+                [id]
+              );
+            }
+            return withdraw.apply(this, args);
+          });
+
+        try {
+          const refused = await t.nextly.trash.restore({ id: author }).then(
+            () => undefined,
+            (error: unknown) =>
+              NextlyError.is(error) ? error.statusCode : error
+          );
+
+          expect(saved).toBe(true);
+          expect(refused).toBe(409);
+          // The record is kept, to restore once the id is free again, and the
+          // entry saved meanwhile is left as it was saved.
+          expect(
+            (await t.nextly.trash.list({})).items.map(item => item.itemId)
+          ).toEqual([author]);
+          expect(await read(t, slug, id)).toMatchObject({
+            slug: "saved-meanwhile",
+          });
+        } finally {
+          between.mockRestore();
+          await other.end();
         }
       }
     );

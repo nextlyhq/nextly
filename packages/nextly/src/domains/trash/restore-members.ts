@@ -19,6 +19,7 @@
  */
 import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 
+import { isUniqueViolation } from "../../database/errors";
 import { NextlyError } from "../../errors";
 import { STORAGE_FORMAT } from "../../schemas/storage-format";
 import type {
@@ -306,10 +307,16 @@ export interface RowWriter {
     row: KeptRow,
     collection: RestoreCollection & { slug: string }
   ): Record<string, unknown>;
+  /**
+   * Puts `rows` back into `table`. `own` marks the entry's own table, whose
+   * row is never passed over as there already: another save under its id
+   * then fails the write, and the whole restore with it.
+   */
   put(
     tx: TransactionContext,
     table: string,
-    rows: Record<string, unknown>[]
+    rows: Record<string, unknown>[],
+    own: boolean
   ): Promise<void>;
 }
 
@@ -418,7 +425,21 @@ async function putBackKept(
       context.held.hold(table.table, back, columns);
       return back;
     });
-    await context.writer.put(tx, table.table, rows);
+    const own = table.table === step.ownTable;
+    try {
+      await context.writer.put(tx, table.table, rows, own);
+    } catch (error) {
+      // The checks found the id free, so an entry saved under it since (or
+      // with a unique value it holds) committed between them and this write:
+      // refused as a conflict, and the transaction undoes what was written.
+      if (
+        own &&
+        isUniqueViolation(context.deps.adapter.getCapabilities().dialect, error)
+      ) {
+        throw savedMeanwhile(step);
+      }
+      throw error;
+    }
   }
   await putBackLanguageRevisions(
     tx,
@@ -426,6 +447,18 @@ async function putBackKept(
     `${collection.tableName}${STORAGE_FORMAT.companionSuffix}`,
     stored.languageRevisions ?? []
   );
+}
+
+/** The refusal of a restore whose entry, or one deleted with it, was saved again while it ran. */
+function savedMeanwhile(step: PutBackStep): NextlyError {
+  return NextlyError.conflict({
+    message: `An entry was saved in "${step.slug}" under the id "${step.id}", or with a unique value it holds, while it was being restored, so nothing was restored. Restore it again to see what is in the way.`,
+    logContext: {
+      entryId: step.id,
+      collection: step.slug,
+      reason: "restore-id-taken",
+    },
+  });
 }
 
 /**
