@@ -22,6 +22,7 @@ import type { DryRunPlan } from "../../dry-run";
 import { CliError } from "../../errors";
 import { holdingSignals } from "../../utils/stop-with-command";
 
+import { planFrameworkMoves, type FrameworkPlan } from "./framework-moves";
 import {
   detectPackageManager,
   forgetInstallState,
@@ -37,10 +38,11 @@ import {
   declaresNextlyPeer,
   installedVersion,
   readManifest,
-  withVersions,
+  withSpecs,
   type DeclaredPackage,
+  type Manifest,
 } from "./project-packages";
-import { releasesOf } from "./registry-releases";
+import { releasePeersOf, releasesOf } from "./registry-releases";
 import {
   chooseRelease,
   type RegistryReleases,
@@ -73,6 +75,7 @@ export interface UpgradePackagesArgs {
 interface Project {
   dir: string;
   manifestText: string;
+  manifest: Manifest;
   packages: DeclaredPackage[];
   detected: DetectedManager;
 }
@@ -108,7 +111,13 @@ function readProject(projectDir: string): Project {
       "Set each Nextly package to the release in `package.json` and run `yarn install`, or switch the project to `nodeLinker: node-modules`."
     );
   }
-  return { dir: projectDir, manifestText: read.text, packages, detected };
+  return {
+    dir: projectDir,
+    manifestText: read.text,
+    manifest: read.manifest,
+    packages,
+    detected,
+  };
 }
 
 /** `project` with Yarn asked which it is, where Yarn is its manager. */
@@ -197,10 +206,16 @@ async function assertEveryPackageCanMove(
   if (reasons.length > 0) throw packagesCannotMove(version, reasons);
 }
 
-/** Each package's installed version, by name; undefined where it is not installed. */
-const installedOf = (project: Project) =>
+/** Every package a move changes: the Nextly packages, and the framework packages moved with them. */
+const movedNames = (project: Project, frameworks: FrameworkPlan) => [
+  ...project.packages.map(({ name }) => name),
+  ...frameworks.moves.map(({ name }) => name),
+];
+
+/** Each moved package's installed version, by name; undefined where it is not installed. */
+const installedOf = (project: Project, frameworks: FrameworkPlan) =>
   new Map(
-    project.packages.map(({ name }) => [
+    movedNames(project, frameworks).map(name => [
       name,
       installedVersion(project.dir, name),
     ])
@@ -211,15 +226,18 @@ interface Saved {
   manifest: string;
   lockfile: { file: string; bytes: Buffer } | undefined;
   installed: Map<string, string | undefined>;
+  /** The framework packages moved with this run, read back with the rest on a failure. */
+  frameworks: FrameworkPlan;
 }
 
-function save(project: Project): Saved {
+function save(project: Project, frameworks: FrameworkPlan): Saved {
   const file = project.detected.lockfile;
   return {
     manifest: project.manifestText,
     lockfile:
       file === undefined ? undefined : { file, bytes: readFileSync(file) },
-    installed: installedOf(project),
+    installed: installedOf(project, frameworks),
+    frameworks,
   };
 }
 
@@ -242,11 +260,11 @@ function putBackAndSay(project: Project, saved: Saved): string {
 
 /** Each package not at the version it had before, as `name: had → has`. */
 function differingFrom(project: Project, saved: Saved): string[] {
-  const now = installedOf(project);
-  return project.packages
-    .filter(({ name }) => now.get(name) !== saved.installed.get(name))
+  const now = installedOf(project, saved.frameworks);
+  return movedNames(project, saved.frameworks)
+    .filter(name => now.get(name) !== saved.installed.get(name))
     .map(
-      ({ name }) =>
+      name =>
         `${name}: ${saved.installed.get(name) ?? "not installed"} → ${now.get(name) ?? "not installed"}`
     );
 }
@@ -301,17 +319,32 @@ function replaceFile(file: string, content: string | Buffer): void {
   }
 }
 
-/** Moves every package to `version`, or puts the project back and fails. */
+/**
+ * Moves every Nextly package to `version`, and each framework package of `frameworks` to its
+ * version, in one install; or puts the project back and fails.
+ */
 async function move(
   project: Project,
   version: string,
+  frameworks: FrameworkPlan,
   log: UpgradePackagesArgs["log"]
 ): Promise<void> {
   const { manager, yarn } = project.detected;
-  const saved = save(project);
+  const saved = save(project, frameworks);
   replaceFile(
     join(project.dir, "package.json"),
-    withVersions(project.manifestText, project.packages, version)
+    withSpecs(project.manifestText, [
+      ...project.packages.map(({ name, section }) => ({
+        name,
+        section,
+        spec: version,
+      })),
+      ...frameworks.moves.map(({ name, section, spec }) => ({
+        name,
+        section,
+        spec,
+      })),
+    ])
   );
   log(`Installing with ${manager}...`);
   // Stopped while the manager installs, the manager is stopped first, so
@@ -325,20 +358,22 @@ async function move(
   );
   // A package the install leaves out on purpose, as a development one under
   // an omit setting, was not installed before and need not be after.
-  const left = project.packages
-    .map(({ name }) => name)
-    .filter(
-      name =>
-        saved.installed.get(name) !== undefined &&
-        installedVersion(project.dir, name) !== version
-    );
+  const left = [
+    ...project.packages
+      .map(({ name }) => ({ name, at: version }))
+      .filter(({ name }) => saved.installed.get(name) !== undefined),
+    // A framework package moved only because it was installed, so it must be after.
+    ...frameworks.moves.map(({ name, to }) => ({ name, at: to })),
+  ]
+    .filter(({ name, at }) => installedVersion(project.dir, name) !== at)
+    .map(({ name, at }) => `${name} (${at})`);
   if (run.status === 0 && left.length === 0) return;
   await restoreAndFail(
     project,
     saved,
     version,
     run.status === 0
-      ? `${run.output}\nNot installed at ${version} afterwards: ${left.join(", ")}`
+      ? `${run.output}\nNot installed at the version asked for afterwards: ${left.join(", ")}`
       : run.output
   );
 }
@@ -368,9 +403,37 @@ function currentLines(
 
 /** What a run does once it has read the project and the registry. */
 type Plan =
-  | { kind: "move"; project: Project; version: string }
+  | {
+      kind: "move";
+      project: Project;
+      version: string;
+      /** Next.js and React moved with the release, and what is said of them. */
+      frameworks: FrameworkPlan;
+    }
   /** Nothing to move, and what to say of it. */
   | { kind: "nothing"; lines: string[] };
+
+/** Next.js and React against the ranges of `version`, read from the registry. */
+function frameworksFor(
+  project: Project,
+  version: string
+): Promise<FrameworkPlan> {
+  const { manager, yarn } = project.detected;
+  return planFrameworkMoves({
+    version,
+    projectDir: project.dir,
+    manifest: project.manifest,
+    installed: installedVersion,
+    peers: () => releasePeersOf(manager, project.dir, "nextly", version, yarn),
+    releases: name => releasesOf(manager, project.dir, name, yarn),
+  });
+}
+
+/** How a framework move reads, in a dry run and in the run's own lines. */
+const frameworkTarget = (
+  { name, from, to, supported }: FrameworkPlan["moves"][number],
+  version: string
+) => `${name} from ${from} to ${to} (nextly ${version} supports ${supported})`;
 
 /**
  * What the run would do, having changed nothing: the release every package
@@ -393,19 +456,25 @@ async function plan(
     choice.kind === "move"
       ? choice.version
       : installedVersion(project.dir, "nextly");
-  if (version === undefined || toMove(project, version).length === 0) {
+  const nothingLines = () =>
+    choice.kind === "current"
+      ? currentLines(choice)
+      : [
+          `Every Nextly package is already at ${String(version)}. Nothing was changed.`,
+        ];
+  if (version === undefined) return { kind: "nothing", lines: nothingLines() };
+  // Read before deciding there is nothing to do: a project whose Nextly
+  // packages are already at the release can still have a Next.js or React
+  // outside that release's range, as an upgrade before this one left them.
+  const frameworks = await frameworksFor(project, version);
+  if (toMove(project, version).length === 0 && frameworks.moves.length === 0) {
     return {
       kind: "nothing",
-      lines:
-        choice.kind === "current"
-          ? currentLines(choice)
-          : [
-              `Every Nextly package is already at ${String(version)}. Nothing was changed.`,
-            ],
+      lines: [...nothingLines(), ...frameworks.notes],
     };
   }
   await assertEveryPackageCanMove(project, version, releases);
-  return { kind: "move", project, version };
+  return { kind: "move", project, version, frameworks };
 }
 
 /**
@@ -428,12 +497,19 @@ async function dryRun(args: UpgradePackagesArgs): Promise<void> {
     args.report({ changes: [], notes: planned.lines });
     return;
   }
-  const { project, version } = planned;
+  const { project, version, frameworks } = planned;
   args.report({
-    changes: toMove(project, version).map(({ name, from }) => ({
-      action: "move",
-      target: `${name} from ${from} to ${version}`,
-    })),
+    changes: [
+      ...toMove(project, version).map(({ name, from }) => ({
+        action: "move",
+        target: `${name} from ${from} to ${version}`,
+      })),
+      ...frameworks.moves.map(moved => ({
+        action: "move",
+        target: frameworkTarget(moved, version),
+      })),
+    ],
+    ...(frameworks.notes.length > 0 ? { notes: frameworks.notes } : {}),
   });
 }
 
@@ -454,17 +530,24 @@ export async function upgradePackages(
     for (const line of planned.lines) log(line);
     return;
   }
-  const { project, version } = planned;
+  const { project, version, frameworks } = planned;
 
   log(`Moving every Nextly package to ${version}:`);
   for (const { name, from } of toMove(project, version)) {
     log(`  ${name}: ${from} → ${version}`);
   }
+  if (frameworks.moves.length > 0) {
+    log(`Moving what nextly ${version} runs on into its range:`);
+    for (const { name, from, to, supported } of frameworks.moves) {
+      log(`  ${name}: ${from} → ${to} (supported: ${supported})`);
+    }
+  }
   // From before the first write: a stop that comes while no manager runs
   // stops the next one as it starts, and what was written is put back.
-  await holdingSignals(() => move(project, version, log));
+  await holdingSignals(() => move(project, version, frameworks, log));
 
   log(`Every Nextly package is at ${version}.`);
+  for (const note of frameworks.notes) log(note);
   log(`Release notes: ${RELEASE_NOTES}${version}`);
   log(
     "Next: run `nextly migrate:create`, which captures a migration if this release changes your schema and says so if it does not, then `nextly migrate`."

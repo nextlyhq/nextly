@@ -46,7 +46,7 @@ export function isNextlyPackage(name: string): boolean {
   return name === "nextly" || name.startsWith("@nextlyhq/");
 }
 
-type Manifest = Partial<Record<Section, Record<string, string>>>;
+export type Manifest = Partial<Record<Section, Record<string, string>>>;
 
 /**
  * Whether `spec` is one the registry answers: a version, a range, or a
@@ -92,11 +92,30 @@ export function declaresNextlyPeer(manifest: Manifest): boolean {
 
 /** Every Nextly package `manifest` declares, in the order it declares them. */
 export function declaredNextlyPackages(manifest: Manifest): DeclaredPackage[] {
+  return declaredPackages(manifest, isNextlyPackage);
+}
+
+/**
+ * How `manifest` declares `name`, or undefined where none of its install sections does: the
+ * first section naming it, as `declaredNextlyPackages` reads each.
+ */
+export function declaredPackage(
+  manifest: Manifest,
+  name: string
+): DeclaredPackage | undefined {
+  return declaredPackages(manifest, candidate => candidate === name)[0];
+}
+
+/** Every package `manifest` declares whose name `accept` takes, in the order it declares them. */
+function declaredPackages(
+  manifest: Manifest,
+  accept: (name: string) => boolean
+): DeclaredPackage[] {
   return SECTIONS.flatMap(section =>
     Object.entries(sectionOf(manifest, section))
       .filter(
         (entry): entry is [string, string] =>
-          isNextlyPackage(entry[0]) && typeof entry[1] === "string"
+          accept(entry[0]) && typeof entry[1] === "string"
       )
       .map(([name, spec]) => ({
         name,
@@ -119,10 +138,24 @@ export function withVersions(
   packages: readonly DeclaredPackage[],
   version: string
 ): string {
+  return withSpecs(
+    text,
+    packages.map(({ name, section }) => ({ name, section, spec: version }))
+  );
+}
+
+/**
+ * `text` with each of `specs` declared as given, in the section and place it has, and everything
+ * else as it was: the indentation and the final newline included.
+ */
+export function withSpecs(
+  text: string,
+  specs: readonly Pick<DeclaredPackage, "name" | "section" | "spec">[]
+): string {
   const manifest = JSON.parse(text) as Manifest;
-  for (const { name, section } of packages) {
+  for (const { name, section, spec } of specs) {
     const entries = manifest[section];
-    if (entries !== undefined) entries[name] = version;
+    if (entries !== undefined) entries[name] = spec;
   }
   const indent = /^[ \t]+(?=")/m.exec(text)?.[0] ?? "  ";
   return `${JSON.stringify(manifest, null, indent)}${text.endsWith("\n") ? "\n" : ""}`;
