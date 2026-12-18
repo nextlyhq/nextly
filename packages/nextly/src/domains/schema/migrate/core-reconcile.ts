@@ -785,6 +785,12 @@ export interface CoreReconcilePlan {
   /** The retired auth tables the run would drop, when that was asked for. */
   retiredDrops: readonly string[];
   /**
+   * Each column or table the database holds that the core schema no longer declares, from the
+   * reconcile's own diff (`isCoreDrop`): what the push never drops and only a consent lets the run
+   * drop itself. Among `deletions` too, which also name the changes the push makes.
+   */
+  drops: Deletion[];
+  /**
    * The refusal a run would make before its first statement, when drizzle-kit
    * cannot plan the push (`NEXTLY_CORE_UPGRADE_UNSUPPORTED`); no statements
    * are planned then.
@@ -805,8 +811,9 @@ export async function planCoreReconcile(
   const { ops, bundle } = await diffCore(deps);
   const retiredDrops = await decideRetiredDrops(deps);
   const { deletions } = await coreDeletionsAmong(deps, ops);
+  const drops = ops.filter(isCoreDrop).map(coreDeletionOf);
   if (ops.filter(op => !isCoreDrop(op)).length === 0) {
-    return { statements: [], degraded: false, deletions, retiredDrops };
+    return { statements: [], degraded: false, deletions, retiredDrops, drops };
   }
   let push: Awaited<ReturnType<typeof planFreshPush>>;
   try {
@@ -819,6 +826,7 @@ export async function planCoreReconcile(
       degraded: false,
       deletions,
       retiredDrops,
+      drops,
       unsupported: coreUpgradeUnsupported(
         ops.filter(op => !isCoreDrop(op)),
         err
@@ -830,6 +838,7 @@ export async function planCoreReconcile(
     degraded: push.degraded,
     deletions,
     retiredDrops,
+    drops,
   };
 }
 

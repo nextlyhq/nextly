@@ -90,8 +90,8 @@ const PLUGIN = "@test/mss-plugin";
 const PREFIX = "mss";
 const LISTS = `${PREFIX}__lists`;
 const ITEMS = `${PREFIX}__items`;
-const INDEX = "mss_items_label";
-const FOREIGN_KEY = "mss_items_list";
+const INDEX = "idx_mss_items_label";
+const FOREIGN_KEY = "fk_mss_items_list";
 
 const lists = defineTable("lists", { id: col.id(), title: col.shortText() });
 /** A default, an index and a foreign key, each one element a case changes. */
@@ -107,7 +107,7 @@ const items = defineTable(
     indexes: [
       { columns: ["label"], name: INDEX },
       // The key's own column indexed, so MySQL keeps no index of its own for the key.
-      { columns: ["list_id"], name: "mss_items_list_id" },
+      { columns: ["list_id"], name: "idx_mss_items_list_id" },
     ],
     foreignKeys: [
       {
@@ -157,7 +157,9 @@ function siteConfig(module: PluginMigration) {
         fields: [text({ name: "title" }), text({ name: "summary" })],
       }),
     ],
-    singles: [defineSingle({ slug: "mss_home", fields: [text({ name: "headline" })] })],
+    singles: [
+      defineSingle({ slug: "mss_home", fields: [text({ name: "headline" })] }),
+    ],
     plugins: [
       definePlugin({
         name: PLUGIN,
@@ -165,7 +167,11 @@ function siteConfig(module: PluginMigration) {
         nextly: "*",
         schemaVersion: 1,
         contributes: {
-          schema: { prefix: PREFIX, tables: [lists, items], migrations: [module] },
+          schema: {
+            prefix: PREFIX,
+            tables: [lists, items],
+            migrations: [module],
+          },
         },
       }),
     ],
@@ -419,7 +425,8 @@ describe.each(getConfiguredTestDialects())(
       expect(json.differences).toEqual([]);
       expect(await databaseState()).toEqual(before);
       // Nextly's own tables, the app's and the plugin's are each among those compared: each one
-      // dropped is named.
+      // dropped is named, and nothing else is. A core table is named by the statements the core
+      // upgrade would run to make it again, or, where that push falls back to its baseline, as absent.
       await run(
         `DROP TABLE ${q(ITEMS)}`,
         `DROP TABLE ${q("dc_mss_posts")}`,
@@ -427,22 +434,35 @@ describe.each(getConfiguredTestDialects())(
       );
       const dropped = await status({ json: true });
       expect(dropped.code, dropped.said).toBe(2);
-      expect(dropped.differences).toEqual(
+      const differences = dropped.differences ?? [];
+      expect(differences).toEqual(
         expect.arrayContaining([
-          { kind: "-", table: ITEMS, detail: `table '${ITEMS}' absent from DB` },
+          {
+            kind: "-",
+            table: ITEMS,
+            detail: `table '${ITEMS}' absent from DB`,
+          },
           {
             kind: "-",
             table: "dc_mss_posts",
             detail: "table 'dc_mss_posts' absent from DB",
           },
-          {
-            kind: "-",
-            table: "nextly_document_lock",
-            detail: "table 'nextly_document_lock' absent from DB",
-          },
         ])
       );
-      expect(dropped.differences).toHaveLength(3);
+      const core = differences.filter(
+        each => each.table !== ITEMS && each.table !== "dc_mss_posts"
+      );
+      expect(core.length, JSON.stringify(core)).toBeGreaterThan(0);
+      for (const each of core) {
+        expect(each.table, JSON.stringify(each)).toBe("nextly_document_lock");
+      }
+      expect(core).toContainEqual(
+        expect.objectContaining({
+          detail: expect.stringMatching(
+            /^(`nextly migrate` would run on Nextly's own tables: CREATE TABLE \W?nextly_document_lock\W? \(|table 'nextly_document_lock' absent from DB$)/
+          ),
+        })
+      );
     }, 240_000);
 
     it("a column dropped from the app's table: exit 2 naming it, and exit 0 listing it without --check", async () => {
@@ -501,7 +521,9 @@ describe.each(getConfiguredTestDialects())(
           kind: "?",
           table: ITEMS,
           detail: expect.stringMatching(
-            new RegExp(`^${ITEMS}\\.score defaults to \\W*4\\W* in DB, not \\W*3\\W*$`)
+            new RegExp(
+              `^${ITEMS}\\.score defaults to \\W*4\\W* in DB, not \\W*3\\W*$`
+            )
           ),
         },
       ]);
