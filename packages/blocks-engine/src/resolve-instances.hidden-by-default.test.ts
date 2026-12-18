@@ -202,6 +202,27 @@ describe("setting whether a block is shown by default", () => {
     expect(shown.document.exposed?.[0]).toEqual(showIntro);
   });
 
+  it("shows the block again whichever of its visibility fields hid it", () => {
+    const second: ExposedProperty = {
+      ...showIntro,
+      id: "intro-off",
+      label: "Intro off",
+      shown: false,
+    };
+    const both: ComponentDocument = {
+      ...card(),
+      exposed: [showIntro, second],
+    };
+    expect(drawn(both)).toEqual(["Our process"]);
+    const shown = planSetExposureShown(both, "show-intro", true);
+    if ("problem" in shown) throw new Error(shown.problem);
+    expect(shown.document.exposed).toEqual([
+      showIntro,
+      { ...showIntro, id: "intro-off", label: "Intro off" },
+    ]);
+    expect(drawn(shown.document)).toEqual(["Our process", "How we work"]);
+  });
+
   it("refuses a field it does not hold, and a field that is not a visibility", () => {
     expect(planSetExposureShown(card(), "nothing", false)).toEqual({
       problem: "unknown-exposure",

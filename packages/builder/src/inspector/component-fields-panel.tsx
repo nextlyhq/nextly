@@ -20,6 +20,7 @@
  * @module component-fields-panel
  */
 import {
+  hiddenByDefault,
   variantOptions,
   type ComponentDocument,
   type ExposedProperty,
@@ -579,6 +580,9 @@ export function StyleExposeControl({
  * block's own words. Ticked is shown, as the placements' and the variants'
  * own Shown boxes read. Hidden by default, the block is still drawn in the
  * component's own view, marked, so it can be edited.
+ *
+ * It reads the block's default as the resolver does, so a second visibility
+ * field on the same block saying hidden unticks this one too.
  */
 function ShownByDefault({
   binding,
@@ -595,7 +599,11 @@ function ShownByDefault({
         <Checkbox
           id={id}
           aria-label={`Shown by default: ${field.label}`}
-          checked={field.shown !== false}
+          checked={
+            !hiddenByDefault(binding.context.component.exposed).has(
+              field.nodeId
+            )
+          }
           onCheckedChange={checked => {
             const outcome = setShownByDefault(
               binding.context,

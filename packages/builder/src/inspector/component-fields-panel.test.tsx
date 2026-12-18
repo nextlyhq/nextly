@@ -629,6 +629,33 @@ describe("a visibility property's default", () => {
     expect(fields(editor())[1]).toMatchObject({ shown: false });
   });
 
+  it("reads the block's default, so a second field hiding the block unticks both", () => {
+    const base = withShowCard();
+    mount(
+      {
+        ...base,
+        exposed: [
+          ...(base.exposed ?? []),
+          {
+            id: "card-off",
+            label: "Card off",
+            nodeId: "c1",
+            propPath: "visibility",
+            type: "visibility",
+            shown: false,
+          },
+        ],
+      },
+      null
+    );
+    expect(shownBox().getAttribute("aria-checked")).toBe("false");
+    expect(
+      screen
+        .getByRole("checkbox", { name: "Shown by default: Card off" })
+        .getAttribute("aria-checked")
+    ).toBe("false");
+  });
+
   it("is offered on the block's Shown row too, once each page may hide it", () => {
     const editor = mount(withShowCard(), "c1");
     fireEvent.mouseDown(screen.getByRole("tab", { name: "Advanced" }));

@@ -280,6 +280,11 @@ export function planRenameExposure(
  * hidden by default reads as one that predates the setting. A field of any
  * other type is refused by the definition's own check.
  *
+ * The default is the BLOCK's: one visibility field saying hidden hides it
+ * (`hiddenByDefault`, in the resolver). So showing it clears every visibility field on
+ * that block, and a second field on the same block cannot keep it hidden
+ * behind a box that reads shown.
+ *
  * @experimental Settles when the component editor that uses it ships.
  */
 export function planSetExposureShown(
@@ -294,9 +299,16 @@ export function planSetExposureShown(
   if (at === undefined) return { problem: "unknown-exposure" };
 
   const exposed = [...(draft.exposed ?? [])];
-  const { shown: _previous, ...rest } = exposed[at];
-  exposed[at] = shown ? rest : { ...rest, shown: false };
-  draft.exposed = exposed;
+  const target = exposed[at];
+  const sameBlock = (entry: unknown): boolean =>
+    isPlainRecord(entry) &&
+    entry.type === "visibility" &&
+    entry.nodeId === target.nodeId;
+  draft.exposed = exposed.map((entry, index) => {
+    if (index !== at && !(shown && sameBlock(entry))) return entry;
+    const { shown: _previous, ...rest } = entry;
+    return shown ? rest : { ...rest, shown: false };
+  });
   return finished(draft, id, NOTHING_RETIRED, [], limits);
 }
 
