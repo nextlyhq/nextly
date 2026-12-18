@@ -381,7 +381,10 @@ each configured plugin, and it then finds its data where it left it.
 Removing the data is a choice of its own: add the plugin back to your config, then run
 `nextly plugins uninstall <name>`, which drops its tables once you accept the data loss.
 `nextly db:sync` and `nextly prune` name that command for each plugin they find, and neither
-drops a departed plugin's collections, `--accept-data-loss` given or not. Tables a development push made,
+drops a departed plugin's collections, `--accept-data-loss` given or not. On a site that keeps
+migration files, `nextly prune` also keeps each collection the migration history still carries
+for a plugin no longer in your config, even once that plugin is uninstalled: every later migration
+describes it, so dropping its table would leave that one database apart from its history. Tables a development push made,
 with no applied plugin module to undo them, are refused
 ([`PLUGIN_UNINSTALL_IRREVERSIBLE`](/docs/cli/errors/plugin-uninstall-irreversible)).
 
