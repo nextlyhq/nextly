@@ -14,6 +14,7 @@ import { text, textarea, select, json, date, relationship } from "nextly";
 import type { ResolvedFormBuilderConfig } from "../types";
 
 import { accessWithDefaults } from "./access-defaults";
+import { withOverrideFields } from "./override-fields";
 
 /**
  * Extended CollectionConfig with isPlugin support.
@@ -336,13 +337,13 @@ export function submissionsCollection(
   // Get the forms collection slug for the relationship
   const formSlug = pluginConfig.formOverrides.slug;
 
-  // The plugin's own fields, then any the host adds through
-  // formSubmissionOverrides (a function-style override is resolved in
-  // plugin.ts before it reaches here).
-  const submissionFields: FieldConfig[] = [
-    ...builtInSubmissionFields(formSlug),
-    ...(Array.isArray(additionalFields) ? additionalFields : []),
-  ];
+  // The plugin's own fields with the host's from formSubmissionOverrides: a
+  // list appended to them, or a function given them that returns the whole
+  // list.
+  const submissionFields = withOverrideFields(
+    builtInSubmissionFields(formSlug),
+    additionalFields
+  );
 
   // Convert hyphenated slug to underscored table name (e.g., "form-submissions" -> "form_submissions")
   const dbName = slug.replace(/-/g, "_");

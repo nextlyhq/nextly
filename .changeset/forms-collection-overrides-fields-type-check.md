@@ -29,4 +29,6 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-The Forms plugin's `formOverrides` and `formSubmissionOverrides` now type-check as documented. `fields` given as a list of field helpers' results (`fields: [select({ ... }), text({ ... })]`), or as a function of the default fields, was refused by TypeScript, because the option's type intersected `fields` with the collection config's own. `CollectionOverrides` now replaces the config's `fields` with its own, typed as `FieldConfig` (what the field helpers return), and `ResolvedCollectionOverrides` follows it. No runtime change.
+The Forms plugin's `formOverrides` and `formSubmissionOverrides` now work as documented, in both styles. `fields` given as a function of the default fields (`fields: ({ defaultFields }) => [...]`) was silently ignored: the forms and submissions collections kept only their own fields. It is now given each collection's own fields and its answer is the collection's whole field list. A list (`fields: [select({ ... }), text({ ... })]`) is still appended, as before.
+
+Both styles now also type-check. The option's type intersected `fields` with the collection config's own, so TypeScript refused the function and the field helpers' results. `CollectionOverrides` now replaces the config's `fields` with its own, typed as `FieldConfig` (what the field helpers return), and `ResolvedCollectionOverrides` follows it.
