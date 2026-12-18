@@ -1064,6 +1064,7 @@ describe.each(getConfiguredTestDialects())(
         data: {
           title: "Plain",
           slug: "plain",
+          granularity: "element",
           content: {
             formatVersion: DOCUMENT_FORMAT_VERSION,
             kind: "pattern",

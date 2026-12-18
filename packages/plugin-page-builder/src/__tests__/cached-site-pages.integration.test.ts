@@ -44,7 +44,7 @@ import {
   type NextCacheModule,
 } from "nextly/runtime";
 import type { ReactElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
+import { prerender } from "react-dom/static";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { pageBuilderContent } from "../page-content";
@@ -70,9 +70,17 @@ const heading = (id: string, text: string) => ({
 let recording: Set<string> | undefined;
 /** Every tag the production revalidator asked `next/cache` to expire. */
 const expired: string[] = [];
+/** The reads' cached answers, by key: a tag's expiry drops the reads that
+ * were handed it, as the production cache store does. */
+let answered: Map<string, { tags: Set<string>; read: Promise<unknown> }>;
 const nextCache: NextCacheModule = {
   revalidateTag: tag => {
     expired.push(tag);
+    if (answered !== undefined) {
+      for (const [key, entry] of answered) {
+        if (entry.tags.has(tag)) answered.delete(key);
+      }
+    }
   },
   revalidatePath: () => {},
 };
@@ -144,7 +152,11 @@ describe.each(getConfiguredTestDialects())(
           params: { slug: [SLUG] },
         })) as ReactElement;
         pageTags = recording;
-        return renderToStaticMarkup(element);
+        // The page's own header choice reads its component's definition
+        // through cached reads, which suspend a synchronous render. The
+        // prerender awaits them, so the markup is the page fully drawn.
+        const { prelude } = await prerender(element);
+        return await new Response(prelude).text();
       } finally {
         recording = undefined;
       }
@@ -157,6 +169,13 @@ describe.each(getConfiguredTestDialects())(
       // The write did expire something: "the page was not hit" against a
       // write that expired nothing would pass for the wrong reason.
       expect(expired.length).toBeGreaterThan(0);
+      // eslint-disable-next-line no-console -- temporary diagnostic
+      console.log(
+        "DIAG reaches expired:",
+        JSON.stringify(expired),
+        "pageTags:",
+        JSON.stringify([...pageTags])
+      );
       return expired.some(tag => pageTags.has(tag));
     }
 
@@ -169,10 +188,31 @@ describe.each(getConfiguredTestDialects())(
       );
       // The app's cached-read function, as Cache Components registers it:
       // record the tags of a read that succeeded, then answer it.
-      registerCachedRead(async (key, tags) => {
-        const value = await runRegisteredRead(key);
-        for (const tag of tags) recording?.add(tag);
-        return value;
+      // The reads are cached by their key, the way the app's own "use cache"
+      // function is: a page's static render suspends on a read whose answer
+      // is not in yet, the read completes, and the next static render of the
+      // same page unwraps the answered read instead of starting a new one.
+      // The read's tags are recorded on every call — the tags a page's render
+      // is handed are what the page is cached under, per render — and a tag's
+      // expiry drops the reads that were handed it.
+      answered = new Map();
+      registerCachedRead((key, tags) => {
+        let entry = answered.get(key);
+        if (entry === undefined) {
+          entry = {
+            tags: new Set(),
+            read: (async () => {
+              const value = await runRegisteredRead(key);
+              return value;
+            })(),
+          };
+          answered.set(key, entry);
+        }
+        for (const tag of tags) {
+          entry.tags.add(tag);
+          recording?.add(tag);
+        }
+        return entry.read;
       }, true);
       t = await createTestNextly({
         dialect,
