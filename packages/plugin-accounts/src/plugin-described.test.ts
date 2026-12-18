@@ -11,7 +11,6 @@ describe("the plugin's description", () => {
   it("tells an operator what the plugin is for, and keeps its place under Users", () => {
     const { admin } = accounts({ origin: "https://shop.example.com" });
 
-    expect(admin?.description?.trim()).toMatch(/\S/);
     expect(admin?.description).toMatch(/visitor/i);
     expect(admin?.placement).toBe("users");
   });

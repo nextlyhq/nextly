@@ -14,8 +14,8 @@
  * `createRequire`, which a test's `vi.mock` cannot reach and a bundled copy
  * would resolve from a build-time path.
  *
- * Each function still needs a request, as Next.js's own do: outside one, a
- * call fails as it always has.
+ * Each function still needs a request, as Next.js's own do: a call outside
+ * Next.js's runtime fails, now at the call rather than at the entry's load.
  *
  * @module next/request
  */

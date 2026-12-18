@@ -30,6 +30,8 @@ import { fileURLToPath } from "node:url";
 import { build } from "tsdown";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { linkPageHeaders } from "./link-page";
+
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
 let scratch = "";
@@ -96,10 +98,9 @@ describe("the Next.js entry outside Next.js's bundler", () => {
     expect(JSON.parse(out.trim().split("\n").at(-1) ?? "")).toEqual({
       actions: "function",
       account: "function",
-      headers: {
-        source: expect.stringMatching(/^\//),
-        headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
-      },
+      // The source's own answer, so the built entry is held to what the
+      // module gives rather than to a copy of its page paths.
+      headers: linkPageHeaders({ origin: "https://shop.example.com" })[0],
     });
   });
 });
