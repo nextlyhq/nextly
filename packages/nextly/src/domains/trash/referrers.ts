@@ -56,6 +56,12 @@ export interface ReferrerLookup {
    * delete's transaction on PostgreSQL.
    */
   languageTableOf(entity: Entity): Promise<string | undefined>;
+  /**
+   * Whether a table is there: asked of a field group's table before it is
+   * read, since one removed after the delete is gone at the restore, and a
+   * read of it would abort the transaction it ran in on PostgreSQL.
+   */
+  tableExists(table: string): Promise<boolean>;
 }
 
 /** The languages each of `ids` has rows in, in `table` (a collection's rows per language). */
@@ -126,6 +132,7 @@ async function entriesHoldingGroupRows(
   reader: RowReader,
   table: string,
   ids: readonly string[],
+  lookup: ReferrerLookup,
   owners: ReadonlyMap<string, Entity>
 ): Promise<Referrer[]> {
   const found: Referrer[] = [];
@@ -135,7 +142,13 @@ async function entriesHoldingGroupRows(
   let level = [{ table, ids: [...ids] }];
   while (level.length > 0) {
     const next: { table: string; ids: string[] }[] = [];
-    for (const parent of await parentsOf(reader, level)) {
+    // A group's table removed since holds no row to walk up from: passed
+    // over, so the other referrers are still answered.
+    const standing: { table: string; ids: string[] }[] = [];
+    for (const rows of level) {
+      if (await lookup.tableExists(rows.table)) standing.push(rows);
+    }
+    for (const parent of await parentsOf(reader, standing)) {
       const key = `${parent.table}\u0000${parent.id}`;
       if (seen.has(key)) continue;
       seen.add(key);
@@ -148,6 +161,25 @@ async function entriesHoldingGroupRows(
     level = next;
   }
   return found;
+}
+
+/**
+ * The ids of the rows holding one kept reference. A junction may spell a
+ * source's id otherwise than its row (MySQL compares ids without case), and
+ * a cached read is tagged with the id as stored, so each is answered by its
+ * row, where its table is still there. The column kind's ids are read from
+ * the rows themselves.
+ */
+async function referringIds(
+  reader: RowReader,
+  kept: KeptIncoming,
+  lookup: ReferrerLookup
+): Promise<string[]> {
+  if (kept.kind !== "links") {
+    return [...kept.ids, ...(kept.languageRows ?? []).map(row => row.parent)];
+  }
+  if (!(await lookup.tableExists(kept.sourceTable))) return [];
+  return [...(await idsPresent(reader, kept.sourceTable, kept.sourceIds))];
 }
 
 /**
@@ -164,14 +196,7 @@ async function referrersOf(
   for (const kept of incoming) {
     const source = kept.source;
     if (source === undefined) continue;
-    // A junction may spell a source's id otherwise than its row (MySQL
-    // compares ids without case), and a cached read is tagged with the id as
-    // stored: each is answered by its row. The column kind's ids are read
-    // from the rows themselves.
-    const ids =
-      kept.kind === "links"
-        ? [...(await idsPresent(reader, kept.sourceTable, kept.sourceIds))]
-        : [...kept.ids, ...(kept.languageRows ?? []).map(row => row.parent)];
+    const ids = await referringIds(reader, kept, lookup);
     if (source.kind !== "fieldGroup") {
       // Under the slug it has now: a rename since the delete moved its
       // cached reads to the new name.
@@ -184,7 +209,13 @@ async function referrersOf(
     }
     owners ??= await lookup.owners();
     referrers.push(
-      ...(await entriesHoldingGroupRows(reader, kept.table, ids, owners))
+      ...(await entriesHoldingGroupRows(
+        reader,
+        kept.table,
+        ids,
+        lookup,
+        owners
+      ))
     );
   }
   return referrers;
@@ -295,5 +326,6 @@ export async function registryLookup(
       Promise.resolve(
         parsedSetting(settings.get(`${entity.kind}:${entity.slug}`))
       ),
+    tableExists,
   };
 }

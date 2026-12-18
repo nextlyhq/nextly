@@ -538,6 +538,7 @@ async function invalidateTouchedSources(
         const table = `${collectionTableName(record ?? {}, entity.slug)}${STORAGE_FORMAT.companionSuffix}`;
         return (await adapter().tableExists(table)) ? table : undefined;
       },
+      tableExists: table => adapter().tableExists(table),
     });
     if (intents.length === 0) return;
     await getService("collectionsHandler")

@@ -48,6 +48,7 @@ describe("referrerIntents", () => {
       slugOf: source => Promise.resolve(source.slug),
       revalidateOf: () => Promise.resolve(undefined),
       languageTableOf: () => Promise.resolve(LANGUAGE_ROWS),
+      tableExists: () => Promise.resolve(true),
     });
 
     expect(Math.max(...bound)).toBeLessThanOrEqual(ID_CHUNK);
