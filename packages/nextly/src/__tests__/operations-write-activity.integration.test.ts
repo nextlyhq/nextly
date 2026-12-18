@@ -821,6 +821,12 @@ const LEDGER: Record<string, Entry> = {
     "An approval's run writes each operation's `operation-runs` row naming the approval; the decision itself is the request's own record, kept on it, and its Inbox item is taken away.",
     "src/api/__tests__/approval-decision.integration.test.ts"
   ),
+  // The caller withdrawing its own waiting approval request.
+  "approvals.reject": exempt(
+    "own-suite",
+    "Withdraws the caller's own waiting request: the change is the request's own record, kept on it, and its Inbox item is taken away.",
+    "src/api/__tests__/approvals-operations.integration.test.ts"
+  ),
   // The sites a project knows, kept in its own file.
   "sites.add": exempt(
     "machine-only",
