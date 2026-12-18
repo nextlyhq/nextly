@@ -45,6 +45,7 @@ import {
 } from "../utils/redirect-target";
 
 import { accessWithDefaults } from "./access-defaults";
+import { withOverrideFields } from "./override-fields";
 
 // ============================================================
 // Type Augmentation for Custom Admin Components
@@ -1190,16 +1191,9 @@ export function formsCollection(
     }),
   ];
 
-  // Process additional fields from formOverrides
-  // Note: Function-style overrides should be resolved in plugin.ts before reaching here
-  let finalFields: FieldConfig[];
-
-  if (Array.isArray(additionalFields) && additionalFields.length > 0) {
-    // Merge: append additional fields to defaults
-    finalFields = [...defaultFields, ...additionalFields];
-  } else {
-    finalFields = defaultFields;
-  }
+  // The host's fields from formOverrides, as a list appended to these or a
+  // function given them.
+  const finalFields = withOverrideFields(defaultFields, additionalFields);
 
   // Convert hyphenated slug to underscored table name for database compatibility
   const dbName = slug.replace(/-/g, "_");

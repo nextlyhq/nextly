@@ -1,5 +1,26 @@
 # playground
 
+## 0.1.2-alpha.40
+
+### Patch Changes
+
+- Updated dependencies [[`97f2f3b`](https://github.com/nextlyhq/nextly/commit/97f2f3bb8b0b9a87b426d340d335318ba956ddcc)]:
+  - nextly@0.0.2-alpha.96
+  - @nextlyhq/admin@0.0.2-alpha.96
+  - @nextlyhq/blocks-engine@0.0.2-alpha.96
+  - @nextlyhq/blocks-react@0.0.2-alpha.96
+  - @nextlyhq/ui@0.0.2-alpha.96
+  - @nextlyhq/adapter-drizzle@0.0.2-alpha.96
+  - @nextlyhq/adapter-postgres@0.0.2-alpha.96
+  - @nextlyhq/adapter-mysql@0.0.2-alpha.96
+  - @nextlyhq/adapter-sqlite@0.0.2-alpha.96
+  - @nextlyhq/plugin-form-builder@0.0.2-alpha.96
+  - @nextlyhq/plugin-mcp@0.0.2-alpha.96
+  - @nextlyhq/plugin-page-builder@0.0.2-alpha.96
+  - @nextlyhq/plugin-seo@0.0.2-alpha.96
+  - @nextlyhq/plugin-sdk@0.0.2-alpha.96
+  - @nextlyhq/builder@0.0.2-alpha.96
+
 ## 0.1.2-alpha.39
 
 ### Patch Changes

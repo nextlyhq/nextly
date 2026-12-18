@@ -1265,7 +1265,8 @@ export async function createNextly(
             s.stop(`Added ${label}`);
             const next = features[features.indexOf(feature) + 1];
             if (next) s.start(`Adding ${FEATURE_PLUGINS[next].label}...`);
-          }
+          },
+          { newProject: isFreshProject }
         );
       } catch (error) {
         if (!(error instanceof FeatureAddError)) throw error;
