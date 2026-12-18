@@ -70,6 +70,29 @@ export function parseMeRoutes(
         };
   }
 
+  // GET or POST /api/me/recent → the entries and Singles the signed-in person
+  // opened last, and the record of an open. Its handler signs the person in,
+  // refuses an API key and reads its own body. Nothing may follow.
+  if (
+    subresource === "recent" &&
+    !hasMoreSegments &&
+    (httpMethod === "GET" || httpMethod === "POST")
+  ) {
+    return httpMethod === "GET"
+      ? {
+          service: "meRecent",
+          operation: "list",
+          method: "getMyRecentItems",
+          routeParams,
+        }
+      : {
+          service: "meRecent",
+          operation: "create",
+          method: "postMyRecentItem",
+          routeParams,
+        };
+  }
+
   // Sub-resource routes that don't match above → not found
   if (subresource) {
     return null;
