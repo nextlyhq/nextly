@@ -390,7 +390,10 @@ in `optionalDependsOn`.
 
 The plugin serves the site's `/sitemap.xml` and `/robots.txt` at the root. `withNextly()`
 rewrites both addresses to Nextly's API handler, where the plugin answers them, so there is
-no route file to write. A site that ships its own `public/robots.txt`, `app/robots.ts`,
+no route file to write. `nextly plugins add @nextlyhq/plugin-seo` wraps your `next.config`
+in `withNextly()` where it isn't, and adds `src/proxy.ts`, which serves
+[redirects](#running-redirects), where the project has none; where either can't be done
+safely, its plan says what to add by hand. A site that ships its own `public/robots.txt`, `app/robots.ts`,
 `public/sitemap.xml` or `app/sitemap.ts`, or rewrites one of them itself, keeps serving its
 own: see [Answering a file at the site root](/docs/plugins/routes#answering-a-file-at-the-site-root).
 
