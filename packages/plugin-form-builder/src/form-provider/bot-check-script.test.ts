@@ -395,6 +395,38 @@ describe("the provider's script", () => {
     expect(render.mock.calls[0]?.[0]).toBe(
       document.querySelector("#a input[type=hidden]")?.nextElementSibling
     );
+
+    // Used again once its widget is drawn: no second widget in its box.
+    (document.querySelector("#a input") as HTMLInputElement).dispatchEvent(
+      new PointerEvent("pointerdown", { bubbles: true })
+    );
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(render).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends a reCAPTCHA form once when it is sent twice while Google's script loads", async () => {
+    document.body.innerHTML = `<form><input type="hidden" name="g-recaptcha-response" value="" data-forms-bot-check="recaptcha" data-forms-site-key="site-1"></form>`;
+    const form = document.querySelector("form") as HTMLFormElement;
+    const send = vi
+      .spyOn(HTMLFormElement.prototype, "requestSubmit")
+      .mockImplementation(() => undefined);
+    const execute = vi.fn(async () => "token-1");
+    run();
+    // A double press on a slow connection: both held, one token asked for.
+    for (const _ of [1, 2]) {
+      const press = new Event("submit", { cancelable: true });
+      form.dispatchEvent(press);
+      expect(press.defaultPrevented).toBe(true);
+    }
+    (window as unknown as Record<string, unknown>).grecaptcha = {
+      ready: (callback: () => void) => callback(),
+      execute,
+    };
+    document.head.querySelector("script")?.dispatchEvent(new Event("load"));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledTimes(1);
   });
 });
 

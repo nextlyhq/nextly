@@ -961,7 +961,7 @@ Setting a provider's `secretKey` also declares its verification host in the plug
 
 Render the provider's widget with that site key, and send its token inside `data` under `field`: `g-recaptcha-response` for reCAPTCHA or `cf-turnstile-response` for Turnstile, the names each provider's widget writes by default. It is never stored with the submission.
 
-Load the provider's script when the visitor first uses the form rather than with the page, as the plugin's own page script does: Google's reCAPTCHA script is a few hundred kilobytes, and most visitors to a page never touch its form. Start loading it on the form's first `focusin`, `pointerdown` or `keydown`, and hold a send made before the token is ready until it is. reCAPTCHA v3 scores what it sees after it loads, so loading it later gives it a little less to judge by; Turnstile is not affected.
+Load the provider's script when the visitor first uses the form rather than with the page, as the plugin's own page script does: Google's reCAPTCHA script is a few hundred kilobytes, and most visitors to a page never touch its form. Start loading it on the form's first `focusin`, `pointerdown`, `keydown` or `submit` (a send can come first, from a script or a button outside the form), and hold a send made before the token is ready until it is, once, however many times it is pressed meanwhile. reCAPTCHA v3 scores what it sees after it loads, so loading it later gives it a little less to judge by; Turnstile is not affected.
 
 **What happens to a submission:**
 

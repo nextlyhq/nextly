@@ -137,24 +137,31 @@ function recaptcha(input, siteKey) {
   if (!form) return;
   // The next send makes its own token, as a first one does.
   spentOnSend(form, input, () => undefined);
-  // Google's script, asked for on the form's first use, which a send is.
-  let scriptLoaded;
-  const start = () => {
-    if (!scriptLoaded) scriptLoaded = load("https://www.google.com/recaptcha/api.js?render=" + encodeURIComponent(siteKey));
-    return scriptLoaded;
-  };
+  // Google's script, asked for on the form's first use, which a send is;
+  // \`load\` asks for it once however often it is called.
+  const start = () => load("https://www.google.com/recaptcha/api.js?render=" + encodeURIComponent(siteKey));
   onFirstUse(form, start);
+  // A send already waiting for its token: a second press while Google's
+  // script loads is held with it, not sent again once the token is made.
+  let held = false;
   form.addEventListener("submit", event => {
     if (input.value !== "") return;
     // Held until the token is made, even while Google's script still loads:
     // a send without one is kept as spam.
     event.preventDefault();
+    if (held) return;
+    held = true;
     start()
       .then(() => new Promise(resolve => window.grecaptcha.ready(resolve)))
       .then(() => window.grecaptcha.execute(siteKey, { action: "submit" }))
       .then(token => {
+        held = false;
         input.value = token;
         resume(form);
+      })
+      // A token that could not be made: the next press asks again.
+      .catch(() => {
+        held = false;
       });
   });
 }
