@@ -34,4 +34,6 @@ A command run on a live site that waits for a person's approval now says what it
 - **In your own terminal**, it also draws the link as a QR code, to open the page on your phone, opens the page in your browser, and waits. Once the request is decided it ends as the request did: 0 when it ran, 1 when its run failed, 2 when it never ran (refused, withdrawn, expired, or out of date). Ctrl-C stops the waiting, never the request, and ends with 5.
 - **Elsewhere** (output that isn't a terminal, `--json` or `NEXTLY_OUTPUT=json`, `--no-wait`, CI, an agent pass, or a coding agent's run, even in a terminal), it prints the summary and the link and ends at once with 5, as before.
 
+`--no-wait` now works on every command whose run can be held, not only on long runs.
+
 Only a link on the site's own origin is opened or drawn. Nothing a terminal sends can approve the request: the approval page stays the only place a yes is given.
