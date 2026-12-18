@@ -35,6 +35,7 @@ import {
 import { ownerRowsToRecord } from "../../../domains/schema/ownership/kept-elements";
 import { SchemaOwnersRepository } from "../../../domains/schema/ownership/schema-owners-repository";
 import { assertPluginSchemaVersionsUsable } from "../../../domains/schema/ownership/schema-version-check";
+import { withSchemaLock } from "../../../domains/schema/pipeline/schema-lock";
 import {
   createTestNextly,
   getConfiguredTestDialects,
@@ -513,6 +514,82 @@ describe.each(getConfiguredTestDialects())(
         "first-in",
       ]);
       expect(warned.join("\n")).toContain("cannot take it over");
+    });
+
+    it("records no row once another run took the schema lock between this run's read and its write, and says so", async () => {
+      const table = "dc_lapsed";
+      const q = (name: string) =>
+        dialect === "mysql" ? `\`${name}\`` : `"${name}"`;
+      await handle.adapter.executeQuery(
+        `CREATE TABLE ${q(table)} (${q("id")} VARCHAR(36), ${q("lapsed_marker")} VARCHAR(64))`
+      );
+      const schema = await buildExtensionSchema({
+        dialect,
+        coreTableNames: CORE_TABLE_NAMES,
+        entities: [
+          {
+            name: table,
+            slug: "lapsed",
+            entityKind: "collection",
+            columns: [{ name: "id", nullable: false }],
+          },
+        ],
+        pluginPrefixes: new Map([["lapser", "lapser"]]),
+        plugins: [
+          {
+            owner: { kind: "plugin", id: "lapser" },
+            extend: [
+              ({ schema: draft }) => {
+                draft.extendTable(table, {
+                  columns: {
+                    lapsed_marker: col.shortText({ nullable: true }),
+                  },
+                });
+              },
+            ],
+          },
+        ],
+      });
+      const warned: string[] = [];
+      try {
+        const run = withSchemaLock(
+          {
+            adapter: handle.adapter as unknown as Parameters<
+              typeof withSchemaLock
+            >[0]["adapter"],
+            command: "nextly migrate",
+            whenHeld: "refuse",
+            leaseSeconds: 2,
+            logger: { warn: () => {}, info: () => {} },
+          },
+          () =>
+            recordEntityElementOwners(
+              schema,
+              handle.adapter.getDrizzle(),
+              dialect,
+              { warn: message => warned.push(message) },
+              {
+                // Once this run has read the rows, another run takes the lock from it, and this
+                // run's lease runs out before it writes, as the lock's own tests take it.
+                read: async () => {
+                  await handle.adapter.executeQuery(
+                    "UPDATE nextly_schema_lock SET owner = 'another run' WHERE id = 1"
+                  );
+                  await new Promise(resolve => setTimeout(resolve, 2_500));
+                  return [];
+                },
+              }
+            )
+        );
+        await expect(run).rejects.toMatchObject({
+          logContext: { reason: "schema lock lost while held" },
+        });
+      } finally {
+        await handle.adapter.executeQuery("DELETE FROM nextly_schema_lock");
+      }
+
+      expect(await owners().read([table])).toEqual([]);
+      expect(warned.join("\n")).toContain("lost the schema lock");
     });
 
     it("passes the boot gate for a plugin whose modules own no table", async () => {

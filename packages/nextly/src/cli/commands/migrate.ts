@@ -2490,13 +2490,24 @@ export async function recordEntityElementOwners(
   };
   // Written only where no row names the element: a row another run recorded since the read above,
   // as one whose lease ran out while this one waited would find, is never replaced, and is said.
-  const kept = await owners.recordAbsent(
-    ownerRowsToRecord(
-      judged.onEntities.filter(holds),
-      new Set(schema.owners.keys()),
-      judged.existing
+  // A run that lost the schema lock between its read and the write records none of them, says
+  // so, and still ends as a lost lock.
+  const kept = await owners
+    .recordAbsent(
+      ownerRowsToRecord(
+        judged.onEntities.filter(holds),
+        new Set(schema.owners.keys()),
+        judged.existing
+      )
     )
-  );
+    .catch((error: unknown) => {
+      if (isSchemaLockLost(error)) {
+        logger.warn(
+          "nextly migrate lost the schema lock, so the owner rows of what plugins add to the app's tables were not recorded. Run `nextly migrate` again to record them."
+        );
+      }
+      throw error;
+    });
   const { ownerChangeMessage } = await import(
     "../../domains/schema/ownership/owner-registry"
   );

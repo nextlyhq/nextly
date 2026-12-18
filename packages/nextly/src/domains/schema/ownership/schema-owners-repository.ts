@@ -18,6 +18,7 @@ import {
   schemaOwnersTables,
 } from "../../../schemas/schema-owners";
 import { asRepositoryDb, type RepositoryDb } from "../events/repository-db";
+import { assertSchemaLockHeld } from "../pipeline/schema-lock";
 
 import {
   ownerRecordKey,
@@ -163,7 +164,8 @@ export class SchemaOwnersRepository {
    * Insert each row no row names yet, and leave every row already there as it is: one naming the
    * same owner needs nothing, and one naming another owner is never replaced. Returns each row left
    * for that second reason, with the owner the record names, for the caller to tell. Read just
-   * before the writes, so a row another run wrote since the caller's own read is kept.
+   * before the writes, so a row another run wrote since the caller's own read is kept. A run that
+   * can no longer show it holds the schema lock is refused before the first write.
    */
   async recordAbsent(
     rows: readonly OwnerRecord[]
@@ -174,6 +176,9 @@ export class SchemaOwnersRepository {
         row => [ownerRecordKey(row), row]
       )
     );
+    // A run that lost the schema lock since its read writes none of them (`assertSchemaLockHeld`):
+    // another run may have changed the elements they name.
+    await assertSchemaLockHeld();
     const now = new Date();
     const kept: Array<{ row: OwnerRecord; recordedOwner: string }> = [];
     for (const row of rows) {
