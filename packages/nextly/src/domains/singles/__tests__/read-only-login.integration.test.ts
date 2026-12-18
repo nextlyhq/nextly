@@ -6,18 +6,17 @@
  * nothing else, so no visitor or signed-in reader can change anything. Such
  * a site still reads Singles nobody has saved yet. What separates a correct
  * read from a plausibly broken one:
- * - the REST read (`GET /singles/:slug`) answers the Single's defaults and
- *   stores nothing, even where the login could write: a read that stored the
- *   default document, or locked rows to store it, would fail on the
- *   read-only login and answer 500;
- * - a Direct API read that may create the document (`findSingle` with its
- *   default `createIfMissing`) answers the defaults on the read-only login
- *   instead of failing, says once that it could not store them, and stores
- *   nothing; a second read says nothing more.
+ * - on a login that may write, the REST read (`GET /singles/:slug`) still
+ *   stores the document once and answers that same document again: the
+ *   admin editor loads a Single over it and locks and versions it by id;
+ * - on the read-only login, the REST read and a Direct API read that may
+ *   create the document (`findSingle` with its default `createIfMissing`)
+ *   answer the defaults instead of failing with 500, say once that they
+ *   could not store them, and store nothing; later reads say nothing more.
  *
  * Each case migrates a database of its own as its owner, then starts Nextly
- * in production through its real entry points on a second login, granted
- * only SELECT.
+ * in production through its real entry points, on the owner's login or on a
+ * second login granted only SELECT.
  */
 
 process.env.NEXTLY_SECRET =
@@ -211,16 +210,25 @@ describe.each(DIALECTS)(
       );
     }
 
-    it("answers the REST read with the defaults and stores nothing, on the owner's login", async () => {
+    it("stores the document on the REST read of a login that may write, and answers it again", async () => {
       const { handlers } = await productionStart(url);
 
-      const response = await restRead(handlers);
+      // The admin editor loads a Single over this read and edits, locks and
+      // versions the document it answers, by its id: so on a login that may
+      // write, the read stores it once and every later read answers the same.
+      const first = await restRead(handlers);
+      expect(first.status, await first.clone().text()).toBe(200);
+      const answered = (await first.json()) as {
+        id?: unknown;
+        title?: unknown;
+      };
+      const again = (await (await restRead(handlers)).json()) as {
+        id?: unknown;
+      };
 
-      expect(response.status, await response.clone().text()).toBe(200);
-      expect(((await response.json()) as { title?: unknown }).title).toBe(
-        "Welcome"
-      );
-      expect(await storedDocuments()).toBe(0);
+      expect(answered.title).toBe("Welcome");
+      expect(again.id).toBe(answered.id);
+      expect(await storedDocuments()).toBe(1);
     }, 180_000);
 
     it("answers the REST read and a creating Direct API read with the defaults on a read-only login, saying so once", async () => {

@@ -34,6 +34,11 @@ describe("refusedWrite", () => {
       { code: "ER_CANT_EXECUTE_IN_READ_ONLY_TRANSACTION", errno: 1792 },
     ],
     ["SQLite, a file opened to read", { code: "SQLITE_READONLY" }],
+    [
+      "SQLite, a file in a folder it may not write",
+      { code: "SQLITE_READONLY_DIRECTORY" },
+    ],
+    ["SQLite, a file moved while open", { code: "SQLITE_READONLY_DBMOVED" }],
     ["a converted error keeping the code", { logContext: { dbCode: "25006" } }],
   ])("is a refused write: %s, raw and wrapped", (_label, error) => {
     expect(refusedWrite(error)).toBe(true);
@@ -45,6 +50,7 @@ describe("refusedWrite", () => {
     ["a lock wait that timed out", { code: "55P03" }],
     ["a MySQL deadlock", { code: "ER_LOCK_DEADLOCK", errno: 1213 }],
     ["SQLite busy", { code: "SQLITE_BUSY" }],
+    ["SQLite, a code that only starts alike", { code: "SQLITE_READONLYX" }],
     ["no code at all", new Error("connection reset")],
   ])("is not a refused write: %s", (_label, error) => {
     expect(refusedWrite(error)).toBe(false);

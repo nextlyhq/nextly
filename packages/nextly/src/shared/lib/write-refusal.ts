@@ -11,7 +11,9 @@
  *   `read_only_sql_transaction` (25006), MySQL's `--read-only` server
  *   (`ER_OPTION_PREVENTS_STATEMENT`, 1290) and read-only transaction
  *   (`ER_CANT_EXECUTE_IN_READ_ONLY_TRANSACTION`, 1792), and SQLite's
- *   `SQLITE_READONLY`, a database file opened to read.
+ *   `SQLITE_READONLY`, a database file opened to read, with its extended
+ *   codes (`SQLITE_READONLY_DIRECTORY` for a file in a folder it may not
+ *   write, `SQLITE_READONLY_DBMOVED`, and the rest of the family).
  *
  * The error reaches a caller wrapped: the adapter's `DatabaseError` keeps the
  * driver's code, a `NextlyError` keeps it as `logContext.dbCode`, and either
@@ -42,6 +44,12 @@ const READ_ONLY_REFUSALS: ReadonlySet<string> = new Set([
   "SQLITE_READONLY",
 ]);
 
+/**
+ * SQLite's extended read-only codes all share this prefix, so a driver that
+ * reports the extended code (better-sqlite3 does) is read as the base one.
+ */
+const SQLITE_READONLY_EXTENDED = "SQLITE_READONLY_";
+
 /** Whether one error in a chain carries a code `codes` holds. */
 function carriesCode(error: object, codes: ReadonlySet<string>): boolean {
   const { code, errno, logContext } = error as {
@@ -49,11 +57,16 @@ function carriesCode(error: object, codes: ReadonlySet<string>): boolean {
     errno?: unknown;
     logContext?: { dbCode?: unknown };
   };
-  return [code, errno, logContext?.dbCode].some(
-    value =>
-      (typeof value === "string" || typeof value === "number") &&
-      codes.has(String(value))
-  );
+  return [code, errno, logContext?.dbCode].some(value => {
+    if (typeof value !== "string" && typeof value !== "number") return false;
+    const spelled = String(value);
+    if (codes.has(spelled)) return true;
+    // An extended SQLite read-only code counts wherever the base one does.
+    return (
+      spelled.startsWith(SQLITE_READONLY_EXTENDED) &&
+      codes.has("SQLITE_READONLY")
+    );
+  });
 }
 
 /** Whether `error`, or an error it was raised from, carries a code `codes` holds. */

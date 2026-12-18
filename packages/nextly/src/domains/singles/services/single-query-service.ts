@@ -123,7 +123,10 @@ import {
   stripPasswordFieldValues,
   stripServerOnlyColumns,
 } from "../../../shared/lib/password-fields";
-import { readLocksRows } from "../../../shared/lib/read-transaction-scope";
+import {
+  pooledAdapterOf,
+  readLocksRows,
+} from "../../../shared/lib/read-transaction-scope";
 import { isUniqueViolation } from "../../../shared/lib/unique-violation";
 import { refusedWrite } from "../../../shared/lib/write-refusal";
 import type { Logger } from "../../../shared/types";
@@ -3177,7 +3180,7 @@ export class SingleQueryService extends BaseService {
     // where this login already refused to store it (`single-refused-creation`).
     if (
       options.createIfMissing === false ||
-      creationRefused(this.adapter, singleMeta.tableName)
+      creationRefused(pooledAdapterOf(this.adapter), singleMeta.tableName)
     ) {
       return this.unstoredDefaultDocument(slug, singleMeta, options);
     }
@@ -3191,7 +3194,14 @@ export class SingleQueryService extends BaseService {
       // A login that may only read refuses the creation: the read still
       // answers, with the defaults built and not stored, and says so once.
       if (!refusedWrite(error)) throw error;
-      if (rememberRefusedCreation(this.adapter, singleMeta.tableName)) {
+      if (
+        rememberRefusedCreation(
+          // Keyed on the pooled adapter, not a read scope's view of it, so
+          // a read inside a transaction sees what one outside remembered.
+          pooledAdapterOf(this.adapter),
+          singleMeta.tableName
+        )
+      ) {
         this.logger.warn(
           `Could not store the default document of the Single "${slug}": the database login may not write. Its defaults are answered and nothing is stored until someone saves it, or a login that may write reads it.`,
           { slug }
