@@ -32,10 +32,14 @@ import { resetDeviceMemoryForTests } from "@admin/lib/device-memory/device-memor
 import type { ContentMenuGroup } from "@admin/services/collectionApi";
 import type { ApiCollection, ApiSingle } from "@admin/types/entities";
 
-/** The preferences read and the change sent, as the server answers them. */
+/**
+ * The preferences read and the change sent, as the server answers them, and
+ * the record of an open a click in Recent sends.
+ */
 const api = vi.hoisted(() => ({
   get: vi.fn<(path: string) => Promise<unknown>>(),
   patch: vi.fn<(path: string, body: unknown) => Promise<unknown>>(),
+  post: vi.fn<(path: string, body: unknown) => Promise<unknown>>(),
 }));
 vi.mock("@admin/lib/api/protectedApi", () => ({ protectedApi: api }));
 
@@ -240,6 +244,8 @@ beforeEach(() => {
   resetDeviceMemoryForTests();
   api.get.mockReset();
   api.patch.mockReset();
+  api.post.mockReset();
+  api.post.mockResolvedValue({ message: "Recorded.", recorded: true });
   // A change is drawn before its answer: the answer never comes here, so a
   // second click can only be judged against the change itself.
   api.patch.mockReturnValue(new Promise(() => {}));
@@ -437,6 +443,11 @@ describe("the Content panel keeping the person's last list", () => {
     }
     await afterClicks();
     expect(api.patch).not.toHaveBeenCalled();
+    // The open is recorded instead, as the person's recent item.
+    expect(api.post).toHaveBeenCalledWith("/me/recent", {
+      targetType: "single",
+      targetSlug: "homepage",
+    });
 
     clickLink("Homepage", []);
     await afterClicks();
