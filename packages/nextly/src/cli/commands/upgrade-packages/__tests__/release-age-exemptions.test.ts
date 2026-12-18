@@ -221,6 +221,22 @@ allowBuilds:
       ).toContain(`  - 'nextly@${OLD} || ${NEW}' # the CMS\n`);
     });
 
+    it("leaves the file alone in a workspace root whose projects keep lockfiles of their own", async () => {
+      // The root's lockfile does not describe its projects' installs, one of
+      // which may still be on the old release.
+      writeFileSync(
+        join(folder, "app", "pnpm-workspace.yaml"),
+        `sharedWorkspaceLockfile: false\n${WORKSPACE}`
+      );
+
+      await upgrade();
+
+      expect(lines).toContain(`Every Nextly package is at ${NEW}.`);
+      expect(workspaceFile()).toContain(
+        `  - 'nextly@${OLD} || ${NEW}' # the CMS\n`
+      );
+    });
+
     it("puts a workspace root's file back when the install fails", async () => {
       rmSync(join(folder, "app", "pnpm-workspace.yaml"));
       writeFileSync(join(folder, "pnpm-workspace.yaml"), WORKSPACE);

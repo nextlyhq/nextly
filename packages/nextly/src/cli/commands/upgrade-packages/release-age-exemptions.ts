@@ -38,6 +38,9 @@ export interface ExemptionChange {
 
 /** The top-level key whose list is edited. */
 const LIST_KEY = /^minimumReleaseAgeExclude:\s*(#.*)?$/;
+/** The setting that gives each project of a workspace a lockfile of its own. */
+const UNSHARED_LOCKFILES =
+  /^sharedWorkspaceLockfile:[ \t]*false[ \t]*(#.*)?\r?$/m;
 /** A list item: its lead (indent and dash), its value, and a comment after it. */
 const ITEM = /^(\s*-\s+)(.*?)(\s+#.*)?$/;
 
@@ -179,8 +182,12 @@ export function trimmedWorkspaceFile(
 ): { file: string; text: string; changes: ExemptionChange[] } | undefined {
   if (dirname(file) !== dirname(lockfileFile)) return undefined;
   if (!existsSync(file) || !existsSync(lockfileFile)) return undefined;
+  const settings = readFileSync(file, "utf8");
+  // The same holds at the root of such a workspace: its own lockfile does
+  // not describe its projects' installs.
+  if (UNSHARED_LOCKFILES.test(settings)) return undefined;
   const result = withoutGoneNextlyExemptions(
-    readFileSync(file, "utf8"),
+    settings,
     readFileSync(lockfileFile, "utf8")
   );
   return result.changes.length === 0 ? undefined : { file, ...result };
