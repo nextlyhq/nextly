@@ -2433,6 +2433,13 @@ exports[`each code, as a command ends with it > PLUGIN_UPDATE_FAILED 1`] = `
   Docs: https://nextlyhq.com/docs/cli/errors/plugin-update-failed  (PLUGIN_UPDATE_FAILED)"
 `;
 
+exports[`each code, as a command ends with it > PLUGIN_UPDATE_LABS_STILL_REQUIRED 1`] = `
+"✗ @nextly-labs/notes can't move to @nextlyhq/plugin-notes yet: @acme/reports (^0.3.0) requires @nextly-labs/notes.
+  Why:  The update takes @nextly-labs/notes out, and a plugin that requires it would stop your site from starting. Nothing was changed.
+  Next: Update or remove that plugin so nothing requires @nextly-labs/notes, then run \`nextly plugins update @nextly-labs/notes\` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-update-labs-still-required  (PLUGIN_UPDATE_LABS_STILL_REQUIRED)"
+`;
+
 exports[`each code, as a command ends with it > PLUGIN_UPDATE_NEEDS_APPROVAL 1`] = `
 "✗ The plan to update @acme/notes was not applied: nobody approved it.
   Why:  There is no terminal to ask at. Updating a plugin installs new code and changes the project, so it needs \`--yes\` to go on without a question. Nothing was changed.

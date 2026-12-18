@@ -269,6 +269,7 @@
     "plugin-update-target-unclear",
     "plugin-update-needs-approval",
     "plugin-update-new-access",
+    "plugin-update-labs-still-required",
     "plugin-update-next-config-imports-labs",
     "plugin-update-option-not-set",
     "plugin-update-failed",

@@ -28,6 +28,10 @@ export const PLUGIN_UPDATE_CODES = defineCodes({
     cause:
       "`nextly plugins update` found that the newer version asks for access the approved record does not hold, and no one at a terminal approved it, so it changed nothing.",
   },
+  PLUGIN_UPDATE_LABS_STILL_REQUIRED: {
+    cause:
+      "`nextly plugins update` found that another plugin of the site requires the Labs package a graduation takes out, so it changed nothing.",
+  },
   PLUGIN_UPDATE_NEXT_CONFIG_IMPORTS_LABS: {
     cause:
       "`nextly plugins update` found that a `next.config` file imports the Labs package a graduation takes out, so it changed nothing.",
@@ -126,6 +130,24 @@ export function pluginUpdateOptionNotSet(args: {
 }
 
 /**
+ * A graduation would take out a Labs package another plugin of the site
+ * requires: that plugin's start would refuse without it, so the person
+ * changes or removes it first.
+ */
+export function pluginUpdateLabsStillRequired(args: {
+  from: string;
+  to: string;
+  /** Each plugin that requires it, with the range it requires. */
+  by: readonly string[];
+}): CliError {
+  return new CliError("PLUGIN_UPDATE_LABS_STILL_REQUIRED", {
+    what: `${args.from} can't move to ${args.to} yet: ${args.by.join(", ")} requires ${args.from}.`,
+    why: `The update takes ${args.from} out, and a plugin that requires it would stop your site from starting. Nothing was changed.`,
+    next: `Update or remove ${args.by.length === 1 ? "that plugin" : "those plugins"} so nothing requires ${args.from}, then run \`nextly plugins update ${args.from}\` again.`,
+  });
+}
+
+/**
  * A graduation would take out a Labs package a `next.config` file still
  * loads: the update moves only the import in `nextly.config.ts`, so the
  * person changes the Next.js config first.
@@ -134,9 +156,14 @@ export function pluginUpdateNextConfigImportsLabs(args: {
   file: string;
   from: string;
   to: string;
+  /** What the check could not read, where it can't tell whether the file loads the Labs package. */
+  doubt?: string;
 }): CliError {
   return new CliError("PLUGIN_UPDATE_NEXT_CONFIG_IMPORTS_LABS", {
-    what: `${args.from} can't move to ${args.to} yet: ${args.file} imports from ${args.from}.`,
+    what:
+      args.doubt === undefined
+        ? `${args.from} can't move to ${args.to} yet: ${args.file} imports from ${args.from}.`
+        : `${args.from} can't move to ${args.to} yet: whether ${args.file} imports from ${args.from} can't be told, as it loads ${args.doubt}, which can't be read.`,
     why: `The update takes ${args.from} out and moves only the plugin's import in nextly.config.ts, so the Next.js build would no longer find what ${args.file} imports. Nothing was changed.`,
     next: `Change ${args.file} to import from ${args.to} instead of ${args.from}, then run \`nextly plugins update ${args.from}\` again.`,
   });

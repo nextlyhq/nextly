@@ -120,6 +120,19 @@ setTimeout(() => process.exit(1), 15_000);
       expect(process.listeners("SIGTERM")).toEqual(before);
     }, 20_000);
 
+    it("gives the run what it is to read on its standard input, and no more", async () => {
+      const ended = await inItsOwnProcess<{ said: string }>([], true, {
+        command: [
+          "-e",
+          `let text = "";
+process.stdin.on("data", chunk => (text += chunk));
+process.stdin.on("end", () => process.stdout.write(JSON.stringify({ result: { said: text }, errors: [] })));`,
+        ],
+        input: "the secret part",
+      });
+      expect(ended.result).toEqual({ said: "the secret part" });
+    }, 20_000);
+
     it("ends as not stopped when nobody asked it to stop", async () => {
       const before = process.listeners("SIGTERM");
       const ended = await inItsOwnProcess<{ said: string }>([], true, {

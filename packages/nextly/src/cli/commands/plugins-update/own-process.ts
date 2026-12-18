@@ -77,14 +77,31 @@ const THIS_COMMAND: readonly string[] = [
 export function inItsOwnProcess<Result>(
   args: readonly string[],
   json: boolean,
-  how: { command?: readonly string[]; patient?: boolean } = {}
+  how: {
+    command?: readonly string[];
+    patient?: boolean;
+    /** What the run reads on its standard input, which nothing else on the machine can see. */
+    input?: string;
+    /** Variables set for the run beside this process's own. */
+    env?: Readonly<Record<string, string>>;
+  } = {}
 ): Promise<OwnRun<Result>> {
   return new Promise((done, failed) => {
+    // Its own input where it is given one; else, as text, this terminal,
+    // so it can ask its question there.
+    const stdin =
+      how.input !== undefined ? "pipe" : json ? "ignore" : "inherit";
     const child = spawn(
       process.execPath,
       [...(how.command ?? THIS_COMMAND), ...args],
-      { stdio: json ? ["ignore", "pipe", "inherit"] : "inherit" }
+      {
+        stdio: json
+          ? [stdin, "pipe", "inherit"]
+          : [stdin, "inherit", "inherit"],
+        env: { ...process.env, ...how.env },
+      }
     );
+    child.stdin?.end(how.input);
     // It shares this process's group, so a signal is passed to it alone.
     const watched =
       how.patient === true

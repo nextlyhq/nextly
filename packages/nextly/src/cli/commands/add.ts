@@ -151,6 +151,7 @@ import {
   importEntry,
   type PackageManifest,
 } from "./plugins-add/installed-package";
+import { optionsFromParent } from "./plugins-add/options-from-parent";
 import {
   differencesFromPlan,
   envAndFileNextSteps,
@@ -1649,6 +1650,9 @@ export async function addAction(
   cmd: Command
 ) {
   const { context, mode, resolved } = actionOptions(cmdOptions, cmd);
+  // Options a starting run passed on standard input, kept off the command line.
+  const fromParent = await optionsFromParent();
+  if (fromParent !== undefined) resolved.option = fromParent;
   if (mode === "text") {
     let outcome: AddOutcome | undefined;
     try {

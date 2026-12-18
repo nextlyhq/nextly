@@ -6,7 +6,7 @@
  *
  * @module cli/commands/plugins-update/graduation
  */
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, stat, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
 import { NextlyError } from "../../../errors/nextly-error";
@@ -28,7 +28,7 @@ import {
   type PackageManager,
 } from "../upgrade-packages/package-manager";
 
-import { packageOf, sourcesIn } from "./listed-options";
+import { walkImports } from "./import-walk";
 
 /** The export a manifest's registration names, or nothing where it declares none. */
 export function exportNameOf(manifest: PackageManifest): string | undefined {
@@ -302,59 +302,44 @@ export async function moveImport(
   };
 }
 
-/** The module names a call loads by a plain string: `require("x")`, `import("x")`. */
-function calledSources(node: unknown): string[] {
-  if (Array.isArray(node)) return node.flatMap(calledSources);
-  if (typeof node !== "object" || node === null) return [];
-  const each = node as {
-    type?: unknown;
-    callee?: { type?: unknown; name?: unknown };
-    arguments?: { type?: unknown; value?: unknown }[];
-  };
-  const loads =
-    each.type === "CallExpression" &&
-    (each.callee?.type === "Import" ||
-      (each.callee?.type === "Identifier" && each.callee.name === "require"));
-  const [first] = each.arguments ?? [];
-  const own =
-    loads && first?.type === "StringLiteral" && typeof first.value === "string"
-      ? [first.value]
-      : [];
-  return [
-    ...own,
-    ...Object.entries(node).flatMap(([key, value]) =>
-      key.endsWith("Comments") ? [] : calledSources(value)
-    ),
-  ];
-}
-
-/**
- * Whether a `next.config` file's text loads anything from `from`: an
- * import, a re-export or a require of the package or one of its subpaths.
- * A file that can't be parsed is read by its text, naming the package in
- * quotes, so a doubt refuses rather than breaks the build.
- */
-function loadsPackage(
-  text: string,
-  from: string,
-  parser: Parameters<typeof readProgram>[1]
-): boolean {
-  const program = readProgram(text, parser);
-  if ("unread" in program) {
-    return [`"${from}`, `'${from}`, `\`${from}`].some(quoted =>
-      text.includes(quoted)
-    );
-  }
-  return [...sourcesIn(program), ...calledSources(program.body)].some(
-    source => packageOf(source) === from
+/** Whether `text` names `from` in quotes, as an import of it or of a subpath would. */
+function namesPackage(text: string, from: string): boolean {
+  return [`"${from}`, `'${from}`, `\`${from}`].some(quoted =>
+    text.includes(quoted)
   );
 }
 
 /**
+ * Why a `next.config` file stops a graduation, if it does: it loads `from`,
+ * through itself or a file of the project's own it loads, in turn; or that
+ * can't be told, because one of those files can't be read or parsed, or one
+ * loads a module by a name only known when it runs. A config that can't be
+ * parsed is read by its text, naming the package in quotes. A doubt refuses
+ * rather than breaks the build.
+ */
+async function nextConfigNeeds(
+  file: string,
+  from: string
+): Promise<{ doubt?: string } | undefined> {
+  const walk = await walkImports(file);
+  if (walk === undefined) {
+    const text = await readFile(file, "utf8").catch(() => undefined);
+    return text !== undefined && namesPackage(text, from) ? {} : undefined;
+  }
+  if (walk.packages.has(from)) return {};
+  const [unread] = walk.unread;
+  if (unread !== undefined) return { doubt: unread };
+  return walk.atRunTime
+    ? { doubt: "a module named only when it runs" }
+    : undefined;
+}
+
+/**
  * Refuses a graduation before anything changes where a `next.config` file
- * of the project loads the Labs package, such as a wrapper it declared: the
- * update moves only the config's import, takes the Labs package out, and
- * the Next.js build would then fail to find it.
+ * of the project loads the Labs package, through itself or a file of the
+ * project's own it loads (a wrapper it declared, say): the update moves
+ * only the config's import, takes the Labs package out, and the Next.js
+ * build would then fail to find it.
  *
  * @throws CliError PLUGIN_UPDATE_NEXT_CONFIG_IMPORTS_LABS
  */
@@ -362,11 +347,28 @@ export async function refuseLabsInNextConfig(
   cwd: string,
   graduation: Pick<Graduation, "from" | "to">
 ): Promise<void> {
-  const { parse } = await import("@babel/parser");
   for (const name of NEXT_CONFIG_NAMES) {
-    const text = await readFile(join(cwd, name), "utf8").catch(() => undefined);
-    if (text !== undefined && loadsPackage(text, graduation.from, parse)) {
-      throw pluginUpdateNextConfigImportsLabs({ file: name, ...graduation });
+    const file = join(cwd, name);
+    if (
+      !(await stat(file).then(
+        found => found.isFile(),
+        () => false
+      ))
+    )
+      continue;
+    const needs = await nextConfigNeeds(file, graduation.from);
+    if (needs !== undefined) {
+      throw pluginUpdateNextConfigImportsLabs({
+        file: name,
+        ...graduation,
+        ...(needs.doubt === undefined
+          ? {}
+          : {
+              doubt: needs.doubt.startsWith(cwd)
+                ? projectPath(cwd, needs.doubt)
+                : needs.doubt,
+            }),
+      });
     }
   }
 }

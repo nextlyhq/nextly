@@ -81,6 +81,7 @@ import {
 import {
   pluginNotAdded,
   pluginUpdateFailed,
+  pluginUpdateLabsStillRequired,
   pluginUpdateNeedsApproval,
   pluginUpdateNewAccess,
   updateTargetUnclear,
@@ -131,6 +132,10 @@ import {
   type PackageManifest,
 } from "./plugins-add/installed-package";
 import {
+  OPTIONS_ON_STDIN,
+  optionsDocument,
+} from "./plugins-add/options-from-parent";
+import {
   PLUGIN_ADD_APPLY_STEPS,
   pluginAddResultText,
   type PluginAddApplied,
@@ -164,10 +169,13 @@ import {
 import {
   importedPackages,
   type ConfigImports,
+} from "./plugins-update/import-walk";
+import {
   listedOptionsIn,
   optionsToCheckWith,
 } from "./plugins-update/listed-options";
 import { inItsOwnProcess, type OwnRun } from "./plugins-update/own-process";
+import { SECTIONS } from "./upgrade-packages/project-packages";
 
 export interface UpdateCommandOptions {
   /** Update every plugin the project has added. @default false */
@@ -245,6 +253,7 @@ const UPDATE_REFUSALS: ReadonlySet<string> = new Set([
   "PLUGIN_UPDATE_NEEDS_APPROVAL",
   "PLUGIN_UPDATE_NEW_ACCESS",
   "PLUGIN_UPDATE_NEXT_CONFIG_IMPORTS_LABS",
+  "PLUGIN_UPDATE_LABS_STILL_REQUIRED",
   "PLUGIN_UPDATE_OPTION_NOT_SET",
 ]);
 
@@ -285,12 +294,16 @@ function targetOf(given: string): UpdateTarget {
   }
 }
 
-/** Every package the project's package.json lists, its dev dependencies included. */
+/**
+ * Every package the project's package.json lists, its dev and optional
+ * dependencies included, as `nextly upgrade` finds them. An optional one
+ * that is not installed is left out by the installed check after.
+ */
 async function listedPackages(cwd: string): Promise<string[]> {
   const manifest = await readFile(join(cwd, "package.json"), "utf8")
     .then(text => JSON.parse(text) as Record<string, unknown>)
     .catch((): Record<string, unknown> => ({}));
-  return ["dependencies", "devDependencies"].flatMap(field => {
+  return SECTIONS.flatMap(field => {
     const deps = manifest[field];
     return typeof deps === "object" && deps !== null ? Object.keys(deps) : [];
   });
@@ -600,6 +613,16 @@ async function planUpdate(
   // loads it is changed by the person first, before anything is read or
   // installed.
   if (to.graduation !== undefined) {
+    // A plugin that can't run without the Labs package stops the move too:
+    // the package is taken out, and that plugin's start would refuse.
+    const needing = consumers.filter(each => each.kind === "requires");
+    if (needing.length > 0) {
+      throw pluginUpdateLabsStillRequired({
+        from: to.graduation.from,
+        to: to.graduation.to,
+        by: needing.map(each => `${each.name} (${each.range})`),
+      });
+    }
     await refuseLabsInNextConfig(cwd, to.graduation);
   }
   // The newer version is checked with the options the plugin's entry in the
@@ -743,9 +766,14 @@ function addInItsOwnProcess(
       "--yes",
       "--json",
       ...projectFlags(options),
-      ...pluginOptions.flatMap(value => ["--option", value]),
     ],
-    true
+    true,
+    // The options go on its standard input, never its command line, which
+    // any process on the machine can read.
+    {
+      input: optionsDocument(pluginOptions),
+      env: { [OPTIONS_ON_STDIN]: "1" },
+    }
   );
 }
 
@@ -855,11 +883,18 @@ async function applyUpdate(
   options: ResolvedUpdateOptions,
   context: CommandContext,
   how: ApprovalWay
-): Promise<{ entry: PluginUpdateEntry; exitCode: number; error?: CliError }> {
+): Promise<{
+  entry: PluginUpdateEntry;
+  exitCode: number;
+  error?: CliError;
+  /** What the person does by hand where a stopped run could not put node_modules back. */
+  recovery?: string[];
+}> {
   const { planned, plan, graduation } = update;
   const ran = { install: false };
   let run: OwnRun<PluginAddPlan> | undefined;
-  let packagesBack: PackagesBack = "not-needed";
+  // Set by the way back, inside the apply; read once it has ended.
+  let packagesBack = "not-needed" as PackagesBack;
   const outcome = await applyPlan({
     cwd,
     touches: await touchedPaths(cwd, options, plan),
@@ -956,10 +991,16 @@ async function applyUpdate(
           restored: applied.restored,
           packages: PACKAGES_BACK[packagesBack],
         });
+  const stopped = outcome.exitCode === 130;
   return {
     entry: { package: plan.update.from.package, outcome: "failed", plan: done },
-    exitCode: outcome.exitCode === 130 ? 130 : updateExitCodeOf(failed),
+    exitCode: stopped ? 130 : updateExitCodeOf(failed),
     error: failed,
+    // A stopped run prints no error, so the step it leaves the person, where
+    // node_modules could not be installed again, is said on its own.
+    ...(stopped && packagesBack === "failed"
+      ? { recovery: [reinstallFailedReason("").trim()] }
+      : {}),
   };
 }
 
@@ -1076,6 +1117,7 @@ async function updateOne(
     const applied = outcome.entry.plan.applied;
     if (applied !== undefined) print(pluginAddResultText(applied));
   }
+  print(outcome.recovery ?? []);
   return outcome;
 }
 

@@ -54,6 +54,7 @@ import {
 import {
   pluginNotAdded,
   pluginUpdateFailed,
+  pluginUpdateLabsStillRequired,
   pluginUpdateNextConfigImportsLabs,
   pluginUpdateOptionNotSet,
   pluginUpdateNeedsApproval,
@@ -266,6 +267,12 @@ export const PLUGIN_CASES = {
       reason: 'relation "missing" does not exist',
       restored: ["nextly.config.ts", "package.json", "pnpm-lock.yaml"],
       packages: "reinstalled",
+    }),
+  PLUGIN_UPDATE_LABS_STILL_REQUIRED: () =>
+    pluginUpdateLabsStillRequired({
+      from: "@nextly-labs/notes",
+      to: "@nextlyhq/plugin-notes",
+      by: ["@acme/reports (^0.3.0)"],
     }),
   PLUGIN_UPDATE_NEXT_CONFIG_IMPORTS_LABS: () =>
     pluginUpdateNextConfigImportsLabs({

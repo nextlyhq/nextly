@@ -27,6 +27,8 @@ import {
 export interface Consumer {
   name: string;
   range: string;
+  /** `requires`: it can't run without this one; `worksWith`: it uses this one where present. */
+  kind: "requires" | "worksWith";
 }
 
 /**
@@ -46,8 +48,12 @@ export async function consumersOf(
     const reading = readPluginPackageDeclaration(manifest ?? {});
     if (reading.kind !== "declared") continue;
     const { requires, worksWith } = reading.declaration.plugins ?? {};
-    for (const range of [requires?.[target], worksWith?.[target]]) {
-      if (range !== undefined) consumers.push({ name, range });
+    const ranges = [
+      { kind: "requires" as const, range: requires?.[target] },
+      { kind: "worksWith" as const, range: worksWith?.[target] },
+    ];
+    for (const { kind, range } of ranges) {
+      if (range !== undefined) consumers.push({ name, range, kind });
     }
   }
   return consumers;
@@ -91,14 +97,16 @@ export function chooseVersion(input: {
   // one that is not published or does not fit; one another plugin refuses
   // is refused here, before anything is installed.
   if (wanted !== undefined) {
-    // A tag or a range as the add resolves it, so the version checked is
-    // the one it would install.
+    // A tag or a range as the add resolves it, and that exact version is
+    // what is checked and planned: a tag that moves between two reads of the
+    // registry can't swap in another. One not published goes on as asked,
+    // for the add's own reading to refuse.
     const resolved = versionToInstall(found, wanted, undefined);
     const reasons = resolved === undefined ? [] : refusedBy(resolved);
     if (reasons.length > 0) {
       throw pluginDoesNotFit({ name: found.name, version: resolved, reasons });
     }
-    return { kind: "to", version: wanted };
+    return { kind: "to", version: resolved ?? wanted };
   }
   const newer = versionsNewestFirst(found).filter(
     each => gt(each, from) && sameTrack(each, from)

@@ -21,6 +21,7 @@ import { createContext } from "../context";
 import { CliError } from "../errors/cli-error";
 
 import { fixtureRegistry } from "./__tests__/fixtures/plugins/registry";
+import type { RegistryAnswer } from "./plugins-add/registry-read";
 import type { DeclaredAccess } from "./plugins-add/access";
 import { accessRecordOf, writeAccessRecord } from "./plugins-add/access-record";
 import {
@@ -59,6 +60,12 @@ const asked = vi.hoisted(() => ({
   onOwnRun: undefined as ((args: string[]) => Promise<void>) | undefined,
   /** The answer the person gives at a question. */
   confirms: true,
+  /** What each run in its own process was given on its standard input. */
+  ownInputs: [] as (string | undefined)[],
+  /** How a run in its own process ends: stopped, or not. */
+  ownStopped: false,
+  /** The exit code the package manager ends with, by its arguments. */
+  installCode: undefined as ((args: readonly string[]) => number) | undefined,
 }));
 
 vi.mock("@clack/prompts", async () => ({
@@ -69,10 +76,17 @@ vi.mock("@clack/prompts", async () => ({
 // The add's apply, which runs in a process of its own, is the integration
 // test's; here what it is started with is read.
 vi.mock("./plugins-update/own-process", () => ({
-  inItsOwnProcess: async (args: string[]) => {
+  inItsOwnProcess: async (
+    args: string[],
+    _json: boolean,
+    how?: { input?: string }
+  ) => {
     asked.ownRuns.push(args);
+    asked.ownInputs.push(how?.input);
     await asked.onOwnRun?.(args);
-    return { exitCode: 0, result: null, problem: undefined, stopped: false };
+    return asked.ownStopped
+      ? { exitCode: 130, result: null, problem: undefined, stopped: true }
+      : { exitCode: 0, result: null, problem: undefined, stopped: false };
   },
 }));
 
@@ -81,9 +95,9 @@ vi.mock("./plugins-add/run-install", async () => ({
   ...(await vi.importActual<typeof import("./plugins-add/run-install")>(
     "./plugins-add/run-install"
   )),
-  runInstall: async () => {
+  runInstall: async (_pm: string, args: readonly string[]) => {
     await asked.installs?.();
-    return { code: 0, stopped: false };
+    return { code: asked.installCode?.(args) ?? 0, stopped: false };
   },
 }));
 
@@ -282,6 +296,9 @@ beforeEach(async () => {
   asked.installs = undefined;
   asked.onOwnRun = undefined;
   asked.confirms = true;
+  asked.ownInputs = [];
+  asked.ownStopped = false;
+  asked.installCode = undefined;
 });
 
 afterEach(async () => {
@@ -368,6 +385,13 @@ function update(
     { registry, site: site(plugins), ...extra }
   );
   return { registry, run };
+}
+
+/** The options the `index`th run in its own process was given on its standard input. */
+function optionsGiven(index: number): string[] {
+  const input = asked.ownInputs[index];
+  if (input === undefined) throw new Error("the run was given no input");
+  return (JSON.parse(input) as { options: string[] }).options;
 }
 
 /** The plan of the only plugin a run updated. */
@@ -614,7 +638,7 @@ describe("an option the newer version asks for", () => {
     expect(asked.ownRuns).toHaveLength(1);
     const [args] = asked.ownRuns;
     expect(args?.slice(0, 3)).toEqual(["plugins", "add", "@acme/opts"]);
-    expect(args?.join(" ")).toContain("--option color=blue");
+    expect(optionsGiven(0)).toEqual(["color=blue"]);
     // The entry is the person's: the update never edits it.
     expect((await files())["nextly.config.ts"]).toBe(
       before["nextly.config.ts"]
@@ -639,7 +663,7 @@ describe("an option the newer version asks for", () => {
       expect(outcome.result.plugins[0]?.outcome).toBe("applied");
       // The add's apply gets a stand-in of the option's format for its
       // declaration check; the config keeps the expression it loads with.
-      expect(asked.ownRuns[0]?.join(" ")).toContain("--option color=");
+      expect(optionsGiven(0)).toEqual([expect.stringMatching(/^color=/)]);
       expect((await files())["nextly.config.ts"]).toBe(
         before["nextly.config.ts"]
       );
@@ -656,7 +680,12 @@ describe("an option the newer version asks for", () => {
         { "@acme/opts": "1.0.0" }
       ).run;
       expect(outcome.error).toBeUndefined();
-      expect(asked.ownRuns[0]?.join(" ")).toContain("--option color=teal");
+      // The value reaches the add's apply, and no part of it is on its
+      // command line, where any process on the machine could read it.
+      expect(optionsGiven(0)).toEqual(["color=teal"]);
+      const line = asked.ownRuns[0]?.join(" ") ?? "";
+      expect(line).not.toContain("teal");
+      expect(line).not.toContain("--option");
     } finally {
       delete process.env.OPTS_TEST_COLOR;
     }
@@ -786,6 +815,107 @@ describe("a plugin another plugin of the site needs", () => {
   });
 });
 
+describe("a plugin listed under optionalDependencies", () => {
+  /** The project with its plugin moved from dependencies to optionalDependencies. */
+  async function optional(): Promise<void> {
+    await project(V1);
+    const manifest = JSON.parse(
+      await readFile(join(cwd, "package.json"), "utf8")
+    ) as Record<string, unknown>;
+    await writeFile(
+      join(cwd, "package.json"),
+      JSON.stringify({
+        ...manifest,
+        dependencies: {},
+        optionalDependencies: { "@acme/notes": "1.0.0" },
+      })
+    );
+  }
+
+  it("is updated by name, as nextly upgrade finds it", async () => {
+    await optional();
+    const { run } = update("@acme/notes", { plan: true });
+    expect(planOf((await run).result.plugins).update.to.version).toBe("2.0.0");
+  });
+
+  it("is one of the plugins --all updates", async () => {
+    await optional();
+    const names: string[] = [];
+    await runUpdateAll(
+      { cwd },
+      createContext({ noColor: true, quiet: true }),
+      async name => {
+        names.push(name);
+        return { result: { plugins: [] }, exitCode: 0 };
+      }
+    );
+    expect(names).toEqual(["@acme/notes"]);
+  });
+});
+
+describe("an update stopped part-way that can't install node_modules again", () => {
+  it("says to run the package manager's install, and ends as stopped", async () => {
+    await project(SAME_V1);
+    asked.ownStopped = true;
+    // The install of the newer version runs; the one from the restored
+    // lockfile, which names no package, fails.
+    asked.installCode = args =>
+      args.some(arg => arg.startsWith("@acme/")) ? 0 : 1;
+    const written: string[] = [];
+    const write = vi
+      .spyOn(process.stdout, "write")
+      .mockImplementation(chunk => {
+        written.push(String(chunk));
+        return true;
+      });
+    try {
+      const outcome = await update(
+        "@acme/same",
+        { yes: true },
+        { "@acme/same": "1.0.0" }
+      ).run;
+      expect(outcome.exitCode).toBe(130);
+    } finally {
+      write.mockRestore();
+    }
+    const text = written.join("");
+    expect(text).toContain("Stopped at");
+    expect(text).toContain(
+      "node_modules could not be installed again from the restored lockfile: run your package manager's install."
+    );
+  });
+});
+
+describe("a version asked for by a tag", () => {
+  it("plans the exact version the other plugins were checked against, though the tag moves", async () => {
+    await project(DEP("1.0.0"));
+    const base = fixtureRegistry({ packages: PACKAGES });
+    let reads = 0;
+    // The first read sees latest at 1.1.0; any later one sees it moved to 2.0.0.
+    const registry = {
+      ...base,
+      async read(name: string): Promise<RegistryAnswer> {
+        reads += 1;
+        const answer = await base.read(name);
+        if (answer.kind !== "found") return answer;
+        const latest = reads === 1 ? "1.1.0" : "2.0.0";
+        return {
+          ...answer,
+          found: { ...answer.found, tags: { ...answer.found.tags, latest } },
+        };
+      },
+    };
+    const outcome = await runUpdate(
+      "@acme/dep@latest",
+      { plan: true, cwd },
+      createContext({ noColor: true, quiet: true }),
+      { registry, site: site({ "@acme/dep": "1.0.0" }) }
+    );
+    expect(reads).toBeGreaterThan(1);
+    expect(planOf(outcome.result.plugins).update.to.version).toBe("1.1.0");
+  });
+});
+
 describe("a Labs plugin that graduated", () => {
   it("plans the move to its Official package in one plan, the import moved and the Labs package taken out", async () => {
     await project(LABS);
@@ -872,6 +1002,95 @@ describe("a Labs plugin that graduated", () => {
       expect(await readFile(join(cwd, name), "utf8")).toBe(nextConfig);
     });
   }
+});
+
+describe("a graduation and the project's other files", () => {
+  /** Runs the graduation of the Labs notes plugin, applying it. */
+  const graduate = (
+    plugins: Record<string, string> = { "@nextly-labs/notes": "0.3.0" }
+  ) =>
+    update("@nextly-labs/notes", { yes: true }, plugins, {
+      catalogue: GRADUATED,
+    });
+
+  it("is refused where next.config loads the Labs package through a file of its own", async () => {
+    await project(LABS);
+    await writeFile(
+      join(cwd, "next.config.mjs"),
+      `import { withNotes } from "./next-wrappers.mjs";\n\nexport default withNotes({});\n`
+    );
+    await writeFile(
+      join(cwd, "next-wrappers.mjs"),
+      `export { withNotes } from "@nextly-labs/notes/next";\n`
+    );
+    const before = await files();
+    const { registry, run } = graduate();
+    await expect(run).rejects.toMatchObject({
+      code: "PLUGIN_UPDATE_NEXT_CONFIG_IMPORTS_LABS",
+    });
+    expect(registry.asked).toEqual([]);
+    expect(await files()).toEqual(before);
+  });
+
+  it("is refused where a file next.config loads can't be read, as a doubt", async () => {
+    await project(LABS);
+    await writeFile(
+      join(cwd, "next.config.mjs"),
+      `import settings from "./next-settings.mjs";\n\nexport default settings;\n`
+    );
+    await writeFile(join(cwd, "next-settings.mjs"), "export default {{{;\n");
+    const { registry, run } = graduate();
+    await expect(run).rejects.toMatchObject({
+      code: "PLUGIN_UPDATE_NEXT_CONFIG_IMPORTS_LABS",
+    });
+    expect(registry.asked).toEqual([]);
+  });
+
+  it("goes ahead where next.config's own files load nothing of the Labs package", async () => {
+    await project(LABS);
+    await writeFile(
+      join(cwd, "next.config.mjs"),
+      `import settings from "./next-settings.mjs";\n\nexport default settings;\n`
+    );
+    await writeFile(join(cwd, "next-settings.mjs"), "export default {};\n");
+    const { run } = update(
+      "@nextly-labs/notes",
+      { plan: true },
+      { "@nextly-labs/notes": "0.3.0" },
+      { catalogue: GRADUATED }
+    );
+    expect(planOf((await run).result.plugins).update.kind).toBe("graduation");
+  });
+
+  it("is refused where another plugin of the site requires the Labs package, naming it", async () => {
+    await project(LABS);
+    const dir = join(cwd, "node_modules", "@acme", "user");
+    await mkdir(dir, { recursive: true });
+    await writeFile(
+      join(dir, "package.json"),
+      JSON.stringify(
+        version(
+          "@acme/user",
+          "1.0.0",
+          declared({
+            plugins: { requires: { "@nextly-labs/notes": "^0.3.0" } },
+          })
+        )
+      )
+    );
+    const before = await files();
+    const { registry, run } = graduate({
+      "@nextly-labs/notes": "0.3.0",
+      "@acme/user": "1.0.0",
+    });
+    await expect(run).rejects.toMatchObject({
+      code: "PLUGIN_UPDATE_LABS_STILL_REQUIRED",
+      what: expect.stringContaining("@acme/user"),
+    });
+    expect(registry.asked).toEqual([]);
+    expect(asked.ownRuns).toEqual([]);
+    expect(await files()).toEqual(before);
+  });
 });
 
 describe("moving a config's import to another package", () => {
@@ -1303,6 +1522,51 @@ describe("--all", () => {
       }
     );
     expect(asked).toEqual(["@acme/notes"]);
+  });
+
+  it("leaves out a package the config imports only types from, and keeps one it imports values from too", async () => {
+    await project(V1);
+    // Two packages that only name nextly as a peer, as the admin does.
+    const manifest = JSON.parse(
+      await readFile(join(cwd, "package.json"), "utf8")
+    ) as { dependencies: Record<string, string> };
+    for (const name of ["@acme/types-only", "@acme/mixed"]) {
+      const dir = join(cwd, "node_modules", ...name.split("/"));
+      await mkdir(dir, { recursive: true });
+      await writeFile(
+        join(dir, "package.json"),
+        JSON.stringify({
+          name,
+          version: "1.0.0",
+          peerDependencies: { nextly: "*" },
+        })
+      );
+      manifest.dependencies[name] = "1.0.0";
+    }
+    await writeFile(join(cwd, "package.json"), JSON.stringify(manifest));
+    await writeFile(
+      join(cwd, "nextly.config.ts"),
+      [
+        `import { defineConfig } from "nextly/config";`,
+        `import { notesPlugin } from "@acme/notes";`,
+        `import { type TypesOnly } from "@acme/types-only";`,
+        `export { type AlsoTypes } from "@acme/types-only";`,
+        `import { type MixedType, mixed } from "@acme/mixed";`,
+        ``,
+        `export default defineConfig({ plugins: [notesPlugin, mixed] });`,
+        ``,
+      ].join("\n")
+    );
+    const names: string[] = [];
+    await runUpdateAll(
+      { cwd },
+      createContext({ noColor: true, quiet: true }),
+      async name => {
+        names.push(name);
+        return { result: { plugins: [] }, exitCode: 0 };
+      }
+    );
+    expect(names.sort()).toEqual(["@acme/mixed", "@acme/notes"]);
   });
 
   it("reads a run-time import in a comment as no import at all", async () => {
