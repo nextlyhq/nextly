@@ -297,7 +297,7 @@
     "digests": ["d5997ab8d4023315"]
   },
   "packages/nextly/src/domains/collections/services/collection-mutation-service.ts": {
-    "count": 16,
+    "count": 15,
     "digests": [
       "03f5b83d5dd2242f",
       "09e9b38cef55f0e2",
@@ -307,7 +307,6 @@
       "6b8890b87c096b79",
       "6e6b410ca569dace",
       "782632344c273aa0",
-      "7a25779e8c95e2a4",
       "ae0e8c63b61d167c",
       "b67d14159302a0e8",
       "b82bd8ca2524f55c",
@@ -316,6 +315,10 @@
       "d6e13c0d15edf168",
       "e08787490dbf8ff1"
     ]
+  },
+  "packages/nextly/src/domains/collections/services/collection-mutation/write-params.ts": {
+    "count": 1,
+    "digests": ["7a25779e8c95e2a4"]
   },
   "packages/nextly/src/domains/collections/services/collection-registry-service.ts": {
     "count": 1,

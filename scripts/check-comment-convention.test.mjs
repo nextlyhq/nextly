@@ -303,7 +303,10 @@ describe("the allowlist", () => {
   // 195 -> 196: `routeHandler.ts` was split into `src/route-handler/request/`; its recorded
   // offences stayed as they were, now under the files that hold them, so the
   // total does not move.
-  const EXPECTED_ENTRIES = 196;
+  // 196 -> 197: `collection-mutation-service.ts` was split into `src/domains/collections/services/collection-mutation/`; its recorded
+  // offences stayed as they were, now under the files that hold them, so the
+  // total does not move.
+  const EXPECTED_ENTRIES = 197;
   // 503 -> 498: recorded offences in `services/users.ts`, the Direct API auth
   // namespace and its test, and `auth-service.ts` no longer exist, so the list
   // shrank by five digests. Each entry itself remains, which is why the count
