@@ -12,10 +12,14 @@
  *   leaves it the app's.
  * - The file's snapshots describe no element of that kind and name on that table, before it or after.
  *   The app's own element of the same name is then compared as it stands.
- * - Both snapshots describe the table by its name, and the file does not rebuild it. SQLite changes
- *   most of a table by building it again from what the file's snapshot describes and dropping the old
- *   one with whatever the snapshot does not, and a table the file renames or drops takes its elements
- *   with it, where its rows no longer name them.
+ * - Both snapshots describe the table by its name, or the file brings the table into the history:
+ *   its snapshot after describes it and its snapshot before does not, as a Schema Builder save's
+ *   adopting file does for a table made before any migration recorded it. Such a file records the
+ *   table without other owners' elements, and on a database that already holds the table it is
+ *   taken as applied. And the file does not rebuild the table. SQLite changes most of a table by
+ *   building it again from what the file's snapshot describes and dropping the old one with whatever
+ *   the snapshot does not, and a table the file renames or drops takes its elements with it, where
+ *   its rows no longer name them.
  * - No statement of the file names it: a file written by hand that drops or renames it is judged whole.
  *
  * @module domains/schema/ownership/recorded-drift
@@ -106,14 +110,16 @@ export function withoutRecordedPluginElements(args: {
       ...rebuiltTableNames(statements),
     ].map(folded)
   );
-  const both = (table: string) =>
-    [before, target].every(side =>
-      side.tables.some(each => folded(each.name) === folded(table))
-    );
+  // Described on both sides, or brought into the history by this file: its snapshot after
+  // describes the table in either case. A table the file drops is described before it only.
+  const described = (table: string) =>
+    target.tables.some(each => folded(each.name) === folded(table));
   return {
     ...live,
     tables: live.tables.map(table => {
-      if (rebuilt.has(folded(table.name)) || !both(table.name)) return table;
+      if (rebuilt.has(folded(table.name)) || !described(table.name)) {
+        return table;
+      }
       const recorded = pluginElementsOn(table.name, rows).filter(
         element =>
           ![before, target].some(side =>

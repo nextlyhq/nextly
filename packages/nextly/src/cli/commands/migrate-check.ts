@@ -71,6 +71,7 @@ import type { Command } from "commander";
 import { storageNamesFor } from "../../domains/field-groups/services/field-group-storage-names";
 import { LOCALIZATION_MIGRATION_MARKER } from "../../domains/i18n/migration/write-migration-file";
 import { refuseWhileSaveLeftPartWay } from "../../domains/schema/builder-save/save-in-progress";
+import { configuredPluginNames } from "../../domains/schema/extension/active-schema";
 import {
   describeDeletion,
   type Deletion,
@@ -374,9 +375,7 @@ export async function runMigrateCheck(
       dialect,
     }),
     definitions,
-    configuredPlugins: new Set(
-      (configResult.config.plugins ?? []).map(plugin => plugin.name)
-    ),
+    configuredPlugins: configuredPluginNames(configResult.config.plugins ?? []),
     earlier,
     // Asked again, its notices already given once.
     beforeVerdict: () => refuseLeftSave(() => undefined),

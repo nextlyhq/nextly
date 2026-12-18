@@ -10,7 +10,7 @@
  * @module domains/schema/ownership/schema-owners-repository
  * @since 1.0.0
  */
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, or } from "drizzle-orm";
 
 import type { SupportedDialect } from "../../../database/schema-registry";
 import {
@@ -18,6 +18,8 @@ import {
   schemaOwnersTables,
 } from "../../../schemas/schema-owners";
 import { asRepositoryDb, type RepositoryDb } from "../events/repository-db";
+import { assertSchemaLockHeld } from "../pipeline/schema-lock";
+import { elementNameKey } from "../utils/resolve-catalog-name";
 
 import {
   ownerRecordKey,
@@ -87,12 +89,14 @@ export async function schemaOwnersTableExists(adapter: {
 
 export class SchemaOwnersRepository {
   private readonly db: RepositoryDb;
+  private readonly dialect: SupportedDialect;
   private readonly table: ReturnType<
     typeof schemaOwnersTables
   >["nextlySchemaOwners"];
 
   constructor(db: unknown, dialect: SupportedDialect) {
     this.db = asRepositoryDb(db);
+    this.dialect = dialect;
     this.table = schemaOwnersTables(dialect).nextlySchemaOwners;
   }
 
@@ -155,14 +159,67 @@ export class SchemaOwnersRepository {
           );
         continue;
       }
-      await this.db.insert(this.table).values({
-        tableName: row.tableName,
-        elementKind: row.elementKind ?? "table",
-        elementName: row.elementName ?? "",
-        ...values,
-        createdAt: now,
-      });
+      await this.insertRow(row, now);
     }
+  }
+
+  /**
+   * Insert each row no row names yet, and leave every row already there as it is: one naming the
+   * same owner needs nothing, and one naming another owner is never replaced. Returns each row left
+   * for that second reason, with the owner the record names, for the caller to tell. Read just
+   * before the writes, so a row another run wrote since the caller's own read is kept. A run that
+   * can no longer show it holds the schema lock is refused before the first write.
+   */
+  async recordAbsent(
+    rows: readonly OwnerRecord[]
+  ): Promise<Array<{ row: OwnerRecord; recordedOwner: string }>> {
+    if (rows.length === 0) return [];
+    // Keyed by the element's name as the database compares it (`elementNameKey`), so a row for
+    // `idx_stamp` is found for `idx_STAMP` where the two name one index (SQLite, MySQL).
+    const keyOf = (row: OwnerRecord) =>
+      ownerRecordKey({
+        ...row,
+        elementName: elementNameKey(this.dialect, row.elementName ?? ""),
+      });
+    const existing = new Map(
+      (await this.read([...new Set(rows.map(row => row.tableName))])).map(
+        row => [keyOf(row), row]
+      )
+    );
+    // A run that lost the schema lock since its read writes none of them (`assertSchemaLockHeld`):
+    // another run may have changed the elements they name.
+    await assertSchemaLockHeld();
+    const now = new Date();
+    const kept: Array<{ row: OwnerRecord; recordedOwner: string }> = [];
+    for (const row of rows) {
+      const found = existing.get(keyOf(row));
+      if (found === undefined) {
+        await this.insertRow(row, now);
+      } else if (
+        found.ownerKind !== row.ownerKind ||
+        found.ownerId !== row.ownerId
+      ) {
+        kept.push({ row, recordedOwner: found.ownerId });
+      }
+    }
+    return kept;
+  }
+
+  /** Insert one row as new, stamped `now`. */
+  private async insertRow(row: OwnerRecord, now: Date): Promise<void> {
+    await this.db.insert(this.table).values({
+      tableName: row.tableName,
+      elementKind: row.elementKind ?? "table",
+      elementName: row.elementName ?? "",
+      ownerKind: row.ownerKind,
+      ownerId: row.ownerId,
+      migratedBy: row.migratedBy,
+      ownerVersion: row.ownerVersion,
+      schemaVersion: row.schemaVersion,
+      state: row.state,
+      updatedAt: now,
+      createdAt: now,
+    });
   }
 
   /**
@@ -196,12 +253,37 @@ export class SchemaOwnersRepository {
    * called `app`, or a collection's slug), whose rows must stay.
    */
   async deletePluginOwner(pluginName: string): Promise<void> {
+    await this.deletePluginRows(pluginName);
+  }
+
+  /**
+   * Delete the plugin's rows that its own modules account for: its tables, and the elements its
+   * modules carry (`carriedByPlugin`). What it added to a collection's, Single's, field group's or
+   * core table rides the app's migrations, which no module of the plugin undoes, so those elements
+   * stay, and so do the rows that say whose they are.
+   */
+  async deletePluginOwnStream(pluginName: string): Promise<void> {
+    await this.deletePluginRows(
+      pluginName,
+      or(
+        eq(this.table.elementKind, "table"),
+        eq(this.table.migratedBy, `plugin:${pluginName}`)
+      )
+    );
+  }
+
+  /** Delete the plugin's rows, those `only` matches where given. */
+  private async deletePluginRows(
+    pluginName: string,
+    only?: ReturnType<typeof or>
+  ): Promise<void> {
     await this.db
       .delete(this.table)
       .where(
         and(
           eq(this.table.ownerKind, "plugin"),
-          eq(this.table.ownerId, pluginName)
+          eq(this.table.ownerId, pluginName),
+          only
         )
       );
   }
