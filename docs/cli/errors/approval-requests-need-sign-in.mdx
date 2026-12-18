@@ -1,0 +1,24 @@
+---
+title: APPROVAL_REQUESTS_NEED_SIGN_IN
+description: "The command reads or withdraws the approval requests of a command-line sign-in and its agent passes, and was asked for with neither, such as with an API key, so it was refused before anything was read or changed."
+---
+
+## Cause
+
+The command reads or withdraws the approval requests of a command-line sign-in and its agent passes, and was asked for with neither, such as with an API key, so it was refused before anything was read or changed.
+
+A run on a live site that needs a person's approval waits there as an approval request, kept under the command-line sign-in it was made through and the agent passes made from that sign-in. `nextly approvals list`, `get` and `reject` read and take back only those requests, through the site's command door. An API key makes no approval request, so it has none to read, and the call is refused with exit code 2 rather than answered with an empty list.
+
+## Fix
+
+- Sign in to the site with `nextly login <url>`, then run it with `--site <name>`.
+- An agent working for you can run it with the agent pass made from your sign-in: it reads the same requests.
+
+## Example
+
+```text
+✗ `nextly approvals list` reads the approval requests made through your command-line sign-in and its agent passes, and this call came with neither. Nothing was read or changed.
+  Why:  An approval request belongs to the sign-in it was made through; an API key makes none, so it has none to read or withdraw.
+  Next: Sign in to the site with `nextly login <url>`, then run it with `--site <name>`.
+  Docs: https://nextlyhq.com/docs/cli/errors/approval-requests-need-sign-in  (APPROVAL_REQUESTS_NEED_SIGN_IN)
+```

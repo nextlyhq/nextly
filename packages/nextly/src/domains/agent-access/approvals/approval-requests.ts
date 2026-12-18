@@ -27,7 +27,7 @@ import type { ApprovalRequestRef } from "../../../operations/run/approval";
 import type { ApprovalRequestState } from "../../../schemas/approval-requests/types";
 import type { NoticesService } from "../../notices/notices-service";
 
-import { APPROVAL_WAITING_NOTICE, approvalPagePath } from "./approval-notice";
+import { APPROVAL_WAITING_NOTICE } from "./approval-notice";
 import { callerStanding, type CallerStandingStore } from "./caller-standing";
 import {
   APPROVAL_REQUEST_LIFETIME_MS,
@@ -35,6 +35,7 @@ import {
   statesBefore,
   waitIsOver,
 } from "./request-states";
+import { approvalPagePath, stateWordAt } from "./request-view";
 import {
   ApprovalRequestsRepository,
   type ApprovalRequestsDatabase,
@@ -193,6 +194,23 @@ export function approvalRequestRef(
   };
 }
 
+/**
+ * `row` where it is the caller's, by the sign-in family it was made through: the one check every
+ * reader of a caller's own request makes, so none answers whose request it is differently.
+ */
+function ofFamily(
+  row: ApprovalRequestRow | null,
+  id: string,
+  caller: { readonly familyId: string }
+): ApprovalRequestRow {
+  if (row === null || row.credentialFamilyId !== caller.familyId) {
+    throw NextlyError.notFound({
+      logContext: { reason: "approval-request-not-the-callers", id },
+    });
+  }
+  return row;
+}
+
 /** The approval requests of one site. */
 export class ApprovalRequests {
   private readonly repo: ApprovalRequestsRepository;
@@ -262,22 +280,63 @@ export class ApprovalRequests {
 
   /**
    * The requests made through one sign-in and the passes made from it,
-   * newest first: page `page` of `limit`, and how many there are in all.
+   * newest first: `limit` of them after the first `offset`, and how many
+   * there are in all. By offset, so a page-numbered reader and a cursor
+   * reader page the one list the same way.
    */
   // Reached through the store a door is handed (`api/approvals/requester-routes`).
   // fallow-ignore-next-line unused-class-member
   async listForFamily(
     familyId: string,
-    { page, limit }: { page: number; limit: number }
+    { limit, offset }: { limit: number; offset: number },
+    { settle = true }: { settle?: boolean } = {}
   ): Promise<{ rows: ApprovalRequestRow[]; total: number }> {
     const [rows, total] = await Promise.all([
-      this.repo.listForFamily(familyId, limit, (page - 1) * limit),
+      this.repo.listForFamily(familyId, limit, offset),
       this.repo.countForFamily(familyId),
     ]);
     return {
-      rows: await Promise.all(rows.map(row => this.settled(row))),
+      // Unsettled for a reader that must write nothing; its view still derives the state the
+      // clock gives (`stateWordAt`).
+      rows: settle
+        ? await Promise.all(rows.map(row => this.settled(row)))
+        : rows,
       total,
     };
+  }
+
+  /**
+   * The request, as it reads now, for its caller: only within the sign-in
+   * family it was made through. Every reader of a caller's own request asks
+   * this one question, so a door and an operation can't disagree on whose
+   * request it is.
+   *
+   * @throws NextlyError (`NOT_FOUND`) for a request of another family, as
+   *   for one that does not exist.
+   */
+  async getForFamily(
+    id: string,
+    caller: { readonly familyId: string }
+  ): Promise<ApprovalRequestRow> {
+    return ofFamily(await this.get(id), id, caller);
+  }
+
+  /**
+   * The request as stored, for its caller, with nothing written: not settled, so no expiry or
+   * abandoned run is recorded by reading it. For a reader that must write nothing, such as an
+   * operation's plan; its view still derives the state the clock gives (`stateWordAt`). The
+   * same family check as `getForFamily`.
+   *
+   * @throws NextlyError (`NOT_FOUND`) for a request of another family, as for one that does not
+   *   exist.
+   */
+  // Reached through the run path's approvals dependency (`operations/run/run-operation`).
+  // fallow-ignore-next-line unused-class-member
+  async peekForFamily(
+    id: string,
+    caller: { readonly familyId: string }
+  ): Promise<ApprovalRequestRow> {
+    return ofFamily(await this.repo.get(id), id, caller);
   }
 
   /**
@@ -292,12 +351,7 @@ export class ApprovalRequests {
     id: string,
     caller: { readonly familyId: string }
   ): Promise<ApprovalRequestRow> {
-    const row = await this.get(id);
-    if (row === null || row.credentialFamilyId !== caller.familyId) {
-      throw NextlyError.notFound({
-        logContext: { reason: "approval-request-not-the-callers", id },
-      });
-    }
+    const row = await this.getForFamily(id, caller);
     const now = this.now();
     const moved = await this.repo.move({
       id,
@@ -624,10 +678,15 @@ export class ApprovalRequests {
     }
   }
 
+  /**
+   * The refusal to withdraw a request that no longer waits, naming its state
+   * as its caller reads it everywhere else (a running one as approved, one
+   * waiting past its hour as expired).
+   */
   private alreadyEnded(row: ApprovalRequestRow): NextlyError {
     return NextlyError.conflict({
       reason: "state",
-      message: `The approval request is ${row.state.replaceAll("_", " ")}, so it can't be withdrawn.`,
+      message: `The approval request is ${stateWordAt(row, this.now())}, so it can't be withdrawn.`,
       logContext: { id: row.id, state: row.state },
     });
   }
