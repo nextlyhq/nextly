@@ -151,8 +151,7 @@ their place.
 
 Once a send is accepted, the form sends a DOM event, `nextly:form-sent`, on its `<form>`
 element. It bubbles, so one listener on `document` hears every form on the page, and
-`event.target` is the form itself (its HTML id and classes from the block's **Advanced**
-settings included). It fires only for an accepted send, never for a refused, closed or
+`event.target` is the form itself. It fires only for an accepted send, never for a refused, closed or
 failing one, so an analytics conversion counts real sends rather than button presses.
 `event.detail` says which form, and nothing the visitor typed:
 
@@ -164,8 +163,11 @@ type FormSentDetail = {
 };
 ```
 
-For Google Tag Manager, push it into the data layer from your site's code (for example a
-script in the root layout), then trigger on the custom event `form_sent`:
+Add the listener before the page's own script runs, so it hears an event sent as the page
+loads: an inline script in the root layout, as below, or a component placed before the
+page's content. A script loaded later (`next/script` with its default `afterInteractive`)
+can miss it. For Google Tag Manager, push it into the data layer, then trigger on the
+custom event `form_sent`:
 
 ```html
 <script>
@@ -206,16 +208,21 @@ When it fires:
 
 - A send made with JavaScript on is answered without leaving the page, and the event fires
   before the page shows the form's message or moves to the page **Go to a page** names.
-- A plain post (JavaScript not yet loaded, or a form with a file field) comes back to the
-  page at the form's message, and the event fires once the page has loaded. Reloading that
-  page, moving back to it, or opening its address as it is fires nothing.
+- A plain post (JavaScript not yet loaded, a form with a file field, or a page drawn outside
+  the page builder's routes) comes back to the page at the form's message through a
+  redirect, and the event fires once the page has loaded. Reloading that page, moving back
+  to it, or opening its address as it is fires nothing; so does a send answered in place
+  whose move to the message loads the page again.
 - A plain post whose form goes to another page once sent lands on that page, and fires
   nothing there: track that page's view instead.
 - A send kept as spam (a filled spam trap, or a failed bot check) is answered as accepted, so
   the visitor never learns it was caught, and fires the event too.
 
 The event needs the block's small script, which every page drawing a Form loads; without
-JavaScript there is no event, and the form still works.
+JavaScript there is no event, and the form still works. The editor's canvas never sends it.
+A page is reached "through a redirect" by any redirect of the same site, so a link to a
+form's message that passes through one of your own (a trailing slash, a language prefix)
+fires the event too.
 
 ### Known limits
 

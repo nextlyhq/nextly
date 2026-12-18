@@ -76,8 +76,11 @@ export interface SendingFormProps {
     readonly refused: string;
     readonly fields: readonly SummaryField[];
   };
-  /** What the form's event says once a send is accepted (`nextly:form-sent`). */
-  readonly sent: FormSentDetail;
+  /**
+   * What the form's event says once a send is accepted (`nextly:form-sent`);
+   * absent, the form sends no event.
+   */
+  readonly sent?: FormSentDetail;
   readonly children?: ReactNode;
 }
 
@@ -137,13 +140,19 @@ export function SendingForm({
     if (state?.kind === "refused") box.current?.focus();
     if (state?.kind !== "go") return;
     // Heard before the page moves on, which may be to another page.
-    if (state.sent === true && sentForm.current !== null) {
-      dispatchFormSent(sentForm.current, sentDetail.current);
+    const detail = sentDetail.current;
+    if (
+      state.sent === true &&
+      sentForm.current !== null &&
+      detail !== undefined
+    ) {
+      dispatchFormSent(sentForm.current, detail);
+      markLoadAfterSend(stem, state.location);
     }
     // Where the receiver's own answer goes, as a page load or a move to the
     // form's own message: exactly as a post with no script ends.
     window.location.assign(state.location);
-  }, [state]);
+  }, [state, stem]);
   return (
     <form ref={sentForm} {...attributes} action={action}>
       <SentState value={state}>
@@ -321,10 +330,54 @@ export function FieldRefusal({
 }
 
 /**
- * The forms whose arrival was already announced: an effect run twice
- * (React's strict mode) sends one event.
+ * The forms whose arrival this document already announced, by page and
+ * stem: an effect run twice (React's strict mode), or the page drawn again
+ * by a move back to it within the app, sends no second event. A page load
+ * starts it afresh.
  */
-const announced = new WeakSet<HTMLFormElement>();
+const announced = new Set<string>();
+
+/** The key of the mark a send answered in place leaves for the page load it makes. */
+function sentMarkKey(stem: string): string {
+  return `nextly-form-sent:${stem}`;
+}
+
+/**
+ * Mark the page load a send answered in place makes, where going on to its
+ * form's message loads the page again (its path or query differs from this
+ * address's), so the load sends no second event: its event was sent here.
+ * A move within the page loads nothing, and needs no mark; nor does a move
+ * to another page, which draws no message of this form.
+ */
+function markLoadAfterSend(stem: string, location: string): void {
+  const next = new URL(location, window.location.href);
+  const here = window.location;
+  if (next.hash !== `#form-${stem}-sent`) return;
+  if (
+    next.origin === here.origin &&
+    next.pathname === here.pathname &&
+    next.search === here.search
+  ) {
+    return;
+  }
+  try {
+    window.sessionStorage.setItem(sentMarkKey(stem), "1");
+  } catch {
+    // Storage refused (a private window's quota): the load may send the
+    // event again, which is all that is lost.
+  }
+}
+
+/** Whether a send answered in place marked this load, clearing the mark. */
+function markedBySend(stem: string): boolean {
+  try {
+    const marked = window.sessionStorage.getItem(sentMarkKey(stem)) !== null;
+    window.sessionStorage.removeItem(sentMarkKey(stem));
+    return marked;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Whether this page load is the browser coming back from the form's send:
@@ -346,15 +399,21 @@ function arrivedFromSend(stem: string): boolean {
  * back from its accepted send (`arrivedFromSend`). The form is found by its
  * sent message, which every form draws, so this needs no element of its own.
  */
-function useSentOnArrival(stem: string, sent: FormSentDetail): void {
+function useSentOnArrival(
+  stem: string,
+  sent: FormSentDetail | undefined
+): void {
   const detail = useRef(sent);
   detail.current = sent;
   useEffect(() => {
-    if (!arrivedFromSend(stem)) return;
+    const key = `${window.location.pathname}#${stem}`;
+    if (announced.has(key) || !arrivedFromSend(stem)) return;
     const form = document.getElementById(`form-${stem}-sent`)?.closest("form");
-    if (form === null || form === undefined || announced.has(form)) return;
-    announced.add(form);
-    dispatchFormSent(form, detail.current);
+    if (form === null || form === undefined) return;
+    announced.add(key);
+    const sentDetail = detail.current;
+    if (markedBySend(stem) || sentDetail === undefined) return;
+    dispatchFormSent(form, sentDetail);
   }, [stem]);
 }
 

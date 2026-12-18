@@ -408,8 +408,9 @@ function drawForm(
     return (
       <form {...formMarks} {...attributes}>
         {inside}
-        {/* Only where the form has somewhere to post: never the canvas. */}
-        {ctx.forms === undefined ? null : (
+        {/* Only where the form has somewhere to post, and never on the
+            editor's canvas, which draws the form but sends nothing. */}
+        {ctx.forms === undefined || ctx.canvas === true ? null : (
           <FormSentSignal stem={stem} sent={sent} />
         )}
       </form>
@@ -423,7 +424,7 @@ function drawForm(
       page={onPage.page}
       stem={stem}
       attributes={formMarks}
-      sent={sent}
+      {...(ctx.canvas === true ? {} : { sent })}
       summary={{
         className: partClass("message"),
         heading: blockWords.invalid,
@@ -790,8 +791,9 @@ export const form: BlockDefinition<FormProps, PageContext> = defineBlock({
   },
   // Its fields and its button are interactive, and it is a form.
   contentModel: () => ({ is: ["flow", "form", "interactive"] }),
-  // A small client part, where the page takes the form's post itself
-  // (`SendingForm`): every form still works with no script.
+  // A small client part: the page taking the form's post itself
+  // (`SendingForm`), and the event an accepted send sends
+  // (`FormSentSignal`). Every form still works with no script.
   island: {
     reason:
       "Sends without leaving the page, draws a refused send's answers and reasons in place, and tells the page's analytics once a send is accepted. Works without JavaScript too.",

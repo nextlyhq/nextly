@@ -7,16 +7,20 @@
  * Two ways a send ends: a script-run send on its own page, answered in
  * place; and a plain post, after which the browser arrives back at the page
  * through the receiver's redirect, at the form's sent fragment.
+ *
+ * A page announces each form's arrival once per document, by its path and
+ * stem, so each test that arrives draws its page at an address of its own.
  */
 import type { BlockNode } from "@nextlyhq/blocks-engine";
 import { act, cleanup, render } from "@testing-library/react";
-import type { ReactElement } from "react";
+import { StrictMode, type ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   createStandaloneContext,
   type FormDrawing,
   type FormSendState,
+  type PageContext,
   type PageForms,
 } from "../context";
 import { FORM_SENT_EVENT, onFormSent, type FormSentDetail } from "../index";
@@ -32,6 +36,11 @@ const DRAWING: FormDrawing = {
   encoding: "urlencoded",
 };
 
+const PICKED_DETAIL: FormSentDetail = {
+  block: "f1",
+  form: { provider: "acme", ref: "contact" },
+};
+
 /** Every event heard on the document, with the element it was sent on. */
 let heard: { detail: FormSentDetail; target: EventTarget | null }[] = [];
 const listen = (event: Event) => {
@@ -41,10 +50,18 @@ const listen = (event: Event) => {
   });
 };
 
+/** A page address no other test arrives at. */
+let pages = 0;
+function freshPage(): string {
+  pages += 1;
+  return `/page-${pages}`;
+}
+
 beforeEach(() => {
   heard = [];
   document.addEventListener(FORM_SENT_EVENT, listen);
   window.history.replaceState(null, "", "/contact");
+  window.sessionStorage.clear();
 });
 
 afterEach(() => {
@@ -53,7 +70,10 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/** The forms of a page, taking its posts itself where `answer` is given. */
+/**
+ * The forms of a page, taking its posts itself where `answer` is given: a
+ * new copy of it for each send, as a server function answers.
+ */
 function pageForms(answer?: FormSendState): PageForms {
   const forms: PageForms = {
     action: "/forms/send",
@@ -64,15 +84,30 @@ function pageForms(answer?: FormSendState): PageForms {
   if (answer === undefined) return forms;
   return {
     ...forms,
-    send: { action: async () => answer, page: "/contact" },
+    send: {
+      action: async () => (answer === null ? null : { ...answer }),
+      page: "/contact",
+    },
   };
+}
+
+/** How a test draws the block: its props, list entry, context and mode. */
+interface Drawn {
+  readonly props?: FormProps;
+  readonly itemPosition?: string;
+  readonly context?: Partial<PageContext>;
+  readonly strict?: boolean;
 }
 
 /** The Form block as a page draws it, mounted. */
 async function drawn(
   forms: PageForms,
-  props: FormProps = { form: { provider: "acme", ref: "contact" } },
-  itemPosition?: string
+  {
+    props = { form: { provider: "acme", ref: "contact" } },
+    itemPosition,
+    context = {},
+    strict = false,
+  }: Drawn = {}
 ): Promise<HTMLFormElement> {
   const node: BlockNode = {
     id: "f1",
@@ -80,20 +115,23 @@ async function drawn(
     version: 3,
     props: props as Record<string, unknown>,
   };
-  const element = await form.render({
+  const element = (await form.render({
     props,
     node,
     ctx: {
       ...createStandaloneContext({ forms }),
       ...(itemPosition === undefined ? {} : { itemPosition }),
+      ...context,
     },
     className: "nx-form",
     partClass: part => `nx-form__${part}`,
     renderSlot: () => null,
-  });
+  })) as ReactElement;
   let mounted: HTMLElement | undefined;
   await act(async () => {
-    mounted = render(element as ReactElement).container;
+    mounted = render(
+      strict ? <StrictMode>{element}</StrictMode> : element
+    ).container;
   });
   const drawnForm = mounted?.querySelector("form");
   if (!drawnForm) throw new Error("no form drawn");
@@ -120,6 +158,12 @@ function arrivedBy(type: string, redirectCount: number): void {
   );
 }
 
+/** At `path`'s form message, reached through the receiver's redirect. */
+function arriveAt(path: string, hash = "#form-f1-sent"): void {
+  window.history.replaceState(null, "", `${path}${hash}`);
+  arrivedBy("navigate", 1);
+}
+
 describe("a send answered on its own page", () => {
   it("sends the event on the form once the send is accepted, before going on", async () => {
     let hashWhenHeard: string | undefined;
@@ -135,15 +179,20 @@ describe("a send answered on its own page", () => {
     );
     await send(drawnForm);
 
-    expect(heard).toEqual([
-      {
-        detail: { block: "f1", form: { provider: "acme", ref: "contact" } },
-        target: drawnForm,
-      },
-    ]);
+    expect(heard).toEqual([{ detail: PICKED_DETAIL, target: drawnForm }]);
     // Heard before the page moved to the form's message.
     expect(hashWhenHeard).toBe("");
     expect(window.location.hash).toBe("#form-f1-sent");
+  });
+
+  it("sends one event for each accepted send", async () => {
+    const drawnForm = await drawn(
+      pageForms({ kind: "go", location: "#form-f1-sent", sent: true })
+    );
+    await send(drawnForm);
+    await send(drawnForm);
+
+    expect(heard).toHaveLength(2);
   });
 
   it("sends nothing for a refused send, or one closed or failing", async () => {
@@ -155,11 +204,10 @@ describe("a send answered on its own page", () => {
       })
     );
     await send(refused);
-    cleanup();
-    const failing = await drawn(
-      pageForms({ kind: "go", location: "#form-f1-error" })
-    );
-    await send(failing);
+    for (const location of ["#form-f1-closed", "#form-f1-error"]) {
+      cleanup();
+      await send(await drawn(pageForms({ kind: "go", location })));
+    }
 
     expect(heard).toEqual([]);
   });
@@ -167,8 +215,10 @@ describe("a send answered on its own page", () => {
   it("names a simple form by its block alone, and a list's copy by its entry", async () => {
     const simple = await drawn(
       pageForms({ kind: "go", location: "#form-f1-2-sent", sent: true }),
-      { fields: [{ label: "Email", name: "email", type: "email" }] },
-      "2"
+      {
+        props: { fields: [{ label: "Email", name: "email", type: "email" }] },
+        itemPosition: "2",
+      }
     );
     await send(simple);
 
@@ -176,37 +226,66 @@ describe("a send answered on its own page", () => {
       { block: "f1", item: "2" },
     ]);
   });
+
+  it("sends no second event from the page load its move to the message makes", async () => {
+    // The visitor's address carries a query the form's own path does not,
+    // so going on to the message loads the page again.
+    const path = freshPage();
+    window.history.replaceState(null, "", `${path}?from=ad`);
+    const location = `${path}#form-f1-sent`;
+    // jsdom loads no other document: the address stays as it was.
+    await send(await drawn(pageForms({ kind: "go", location, sent: true })));
+    expect(heard).toHaveLength(1);
+
+    // The load it makes: reached through no redirect of the receiver's, but
+    // a site's own redirect (a trailing slash) may stand in the way.
+    cleanup();
+    arriveAt(path);
+    await drawn(pageForms());
+    expect(heard).toHaveLength(1);
+  });
 });
 
 describe("a plain post, arriving back at the page", () => {
   it("sends the event once the receiver's redirect brings the page back at the sent message", async () => {
-    window.history.replaceState(null, "", "/contact#form-f1-sent");
-    arrivedBy("navigate", 1);
+    arriveAt(freshPage());
     const drawnForm = await drawn(pageForms());
 
-    expect(heard).toEqual([
-      {
-        detail: { block: "f1", form: { provider: "acme", ref: "contact" } },
-        target: drawnForm,
-      },
-    ]);
+    expect(heard).toEqual([{ detail: PICKED_DETAIL, target: drawnForm }]);
   });
 
   it("sends it on a form posting to its own page too, sent before its script ran", async () => {
-    window.history.replaceState(null, "", "/contact#form-f1-sent");
-    arrivedBy("navigate", 1);
+    arriveAt(freshPage());
     await drawn(pageForms(null));
 
     expect(heard).toHaveLength(1);
   });
 
+  it("sends one event under React's strict mode, which runs each effect twice", async () => {
+    arriveAt(freshPage());
+    await drawn(pageForms(), { strict: true });
+
+    expect(heard).toHaveLength(1);
+  });
+
+  it("sends no second event when a move within the app draws the page again", async () => {
+    arriveAt(freshPage());
+    await drawn(pageForms());
+    // The app moves away and back: the document, and how it was reached,
+    // are the same.
+    cleanup();
+    await drawn(pageForms());
+
+    expect(heard).toHaveLength(1);
+  });
+
   it("sends nothing on a reload, a move back, or an address opened as it is", async () => {
-    window.history.replaceState(null, "", "/contact#form-f1-sent");
     for (const [type, redirects] of [
       ["reload", 1],
       ["back_forward", 1],
       ["navigate", 0],
     ] as const) {
+      window.history.replaceState(null, "", `${freshPage()}#form-f1-sent`);
       arrivedBy(type, redirects);
       await drawn(pageForms());
       cleanup();
@@ -217,12 +296,21 @@ describe("a plain post, arriving back at the page", () => {
   });
 
   it("sends nothing for another outcome, or another form's", async () => {
-    arrivedBy("navigate", 1);
     for (const hash of ["#form-f1-error", "#form-f2-sent", ""]) {
-      window.history.replaceState(null, "", `/contact${hash}`);
+      arriveAt(freshPage(), hash);
       await drawn(pageForms());
       cleanup();
     }
+
+    expect(heard).toEqual([]);
+  });
+
+  it("sends nothing on the editor's canvas, which draws the form but sends nothing", async () => {
+    arriveAt(freshPage());
+    await drawn(pageForms(), { context: { canvas: true } });
+    cleanup();
+    arriveAt(freshPage());
+    await drawn(pageForms(null), { context: { canvas: true } });
 
     expect(heard).toEqual([]);
   });
@@ -241,8 +329,8 @@ describe("onFormSent", () => {
     stop();
     await send(drawnForm);
 
-    expect(calls).toEqual([
-      [{ block: "f1", form: { provider: "acme", ref: "contact" } }, drawnForm],
-    ]);
+    // The second send was heard on the page, and not by the stopped listener.
+    expect(heard).toHaveLength(2);
+    expect(calls).toEqual([[PICKED_DETAIL, drawnForm]]);
   });
 });

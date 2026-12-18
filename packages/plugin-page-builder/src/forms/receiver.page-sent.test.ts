@@ -60,6 +60,16 @@ describe("a post the page takes itself", () => {
     ).toEqual({ kind: "go", location: "/contact#form-f1-sent", sent: true });
   });
 
+  it("says a post caught by the spam trap was sent, as it answers every trap", async () => {
+    expect(
+      await takePagePost(
+        entries({ email: "ada@example.com", _hp: "filled by a bot" }),
+        REQUEST,
+        deps()
+      )
+    ).toEqual({ kind: "go", location: "/contact#form-f1-sent", sent: true });
+  });
+
   it("says nothing of a send that failed, or a post turned away", async () => {
     const failed = await takePagePost(
       entries({ email: "ada@example.com" }),
