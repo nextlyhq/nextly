@@ -36,6 +36,7 @@ import { eq, getTableName, inArray, type Table } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 
 import { createScratchDatabase } from "../../../__tests__/helpers/fresh-database";
+import { cacheMysqlLogin } from "../../../__tests__/helpers/mysql-user";
 import { readDialectUrl } from "../../../database/__tests__/integration/helpers/test-db";
 import { createAdapter } from "../../../database/factory";
 import { getDialectTables } from "../../../database/index";
@@ -189,6 +190,9 @@ async function withSiteUser(
     const siteUrl = new URL(scratch.url);
     siteUrl.username = name;
     siteUrl.password = password;
+    // The page's SQL makes a MySQL account that has never logged in, and the
+    // site connects without TLS: one TLS login first lets it in.
+    if (dialect === "mysql") await cacheMysqlLogin(siteUrl.toString());
     site = await adapterFor(siteUrl.toString());
     // The tables by name, as a booted site's adapter has them.
     const registry = new SchemaRegistry(dialect);
