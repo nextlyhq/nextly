@@ -150,7 +150,7 @@ async function makeKickerTheTitle(page: Page, pageId: string): Promise<void> {
     .getByRole("group", { name: "Each blog post in the list" })
     .getByRole("option", { name: /^Title/ })
     .click();
-  await expect(section.getByRole("status")).toContainText("is a setting of");
+  await expect(section.getByRole("status")).toContainText("is a property of");
 }
 
 /** A stored document's content, as the admin reads it, drafts included. */

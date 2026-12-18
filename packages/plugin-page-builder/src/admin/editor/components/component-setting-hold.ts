@@ -177,11 +177,11 @@ function refusedHold(
 }
 
 /**
- * Take off each placement binding of a setting its component doesn't have,
- * which no hold here will make and the page was not stored with, as one
- * edit, and say so.
+ * Take off each placement's use, a binding or a value of its own, of a
+ * property its component doesn't have, which no hold here will make and the
+ * page was not stored with, as one edit, and say so. Whether it took any off.
  */
-function takeOffUnmadeBindings(
+function takeOffUnmadeUses(
   now: {
     readonly editor: Pick<EditorState, "document" | "applyAll">;
     readonly held: Holds;
@@ -189,21 +189,26 @@ function takeOffUnmadeBindings(
     readonly stored: BlockDocument | undefined;
   },
   written: ReadonlySet<string>
-): void {
+): boolean {
   const { editor: at, held: holds, library: read } = now;
-  const unmade = unmadeSettingBindings(at.document, read, holds, {
+  const unmade = unmadeSettingUses(at.document, read, holds, {
     written,
-    stored: storedBindingKeys(now.stored),
+    stored: storedUseKeys(now.stored),
   });
-  if (unmade.length === 0) return;
-  if (at.applyAll(unmade.map(entry => entry.op)) === null) return;
+  if (unmade.length === 0) return false;
+  if (at.applyAll(unmade.map(entry => entry.op)) === null) return false;
   const titles = [...new Set(unmade.map(entry => entry.componentId))].map(
     id => read.titleOf(id) ?? "the component"
   );
+  // Named as the page held it, as a refused hold's words name it.
+  const what = unmade.some(entry => entry.bound)
+    ? "connection to it"
+    : "value of it";
   toast.warning(
-    `This page connected a setting that ${titles.join(" and ")} doesn't have, which was never made, so that connection was taken off before saving.`,
+    `This page used a property that ${titles.join(" and ")} doesn't have, which was never made, so this page's ${what} was taken off before saving.`,
     { duration: REFUSED_TOAST_MS }
   );
+  return true;
 }
 
 /**
@@ -295,112 +300,150 @@ function writtenKey(componentId: string, settingId: string): string {
   return `${componentId}\u0000${settingId}`;
 }
 
-/** A stored binding's key: its placement and the key it binds under. */
-function bindingKey(nodeId: string, key: string): string {
+/** The key of a placement's use of a setting, bound or storing a value. */
+function useKey(nodeId: string, key: string): string {
   return `${nodeId}\u0000${key}`;
 }
 
-/** Every binding the page as stored holds, by placement and key. */
-function storedBindingKeys(stored: BlockDocument | undefined): Set<string> {
-  const keys = new Set<string>();
-  if (stored === undefined || !Array.isArray(stored.nodes)) return keys;
+/**
+ * Every binding and every value of a setting the page as stored holds, by
+ * placement and the key a binding has, which a value is told by too.
+ */
+function storedUseKeys(stored: BlockDocument | undefined): {
+  readonly bindings: ReadonlySet<string>;
+  readonly values: ReadonlySet<string>;
+} {
+  const bindings = new Set<string>();
+  const values = new Set<string>();
+  if (stored === undefined || !Array.isArray(stored.nodes)) {
+    return { bindings, values };
+  }
   walkNodes(stored.nodes, node => {
-    if (!isPlainRecord(node.bindings)) return;
-    for (const key of Object.keys(node.bindings)) {
-      keys.add(bindingKey(node.id, key));
+    if (isPlainRecord(node.bindings)) {
+      for (const key of Object.keys(node.bindings)) {
+        bindings.add(useKey(node.id, key));
+      }
+    }
+    for (const id of Object.keys(storedValues(node))) {
+      values.add(useKey(node.id, id));
     }
   });
-  return keys;
+  return { bindings, values };
+}
+
+/** The ids of the settings a component has, or `undefined` if unreadable. */
+function settingIdsOf(
+  definition: BlockDocument | undefined
+): ReadonlySet<string> | undefined {
+  if (definition === undefined || !isComponentDocument(definition)) {
+    return undefined;
+  }
+  const exposed: unknown = definition.exposed;
+  return new Set(
+    (Array.isArray(exposed) ? (exposed as unknown[]) : []).flatMap(entry =>
+      isPlainRecord(entry) && typeof entry.id === "string" ? [entry.id] : []
+    )
+  );
 }
 
 /**
- * Each placement binding of a setting its component doesn't have, and the
- * edit taking it off: judged only against a library read whole, for a
- * component it holds, past the settings held or written here.
+ * Each placement's bindings and values of settings its component doesn't
+ * have, and the edit taking them off: judged only against a library read
+ * whole, for a component it holds, past the settings held or written here.
  *
  * Never one the page was stored with: the library reads each component's
  * draft, which may have taken off a setting its live version still has, so
- * absence there proves nothing about a binding already stored. One this page
+ * absence there proves nothing about a use already stored. One this page
  * holds and never stored, as a page recovered after a reload holds for a
- * setting it planned and never wrote, is what was never made.
+ * setting it planned and never wrote, is what was never made; a value left
+ * there is a field the page's Save refuses as unknown.
  */
-function unmadeSettingBindings(
+function unmadeSettingUses(
   document: BlockDocument,
   library: ComponentLibraryRead,
   held: Holds,
   past: {
     readonly written: ReadonlySet<string>;
-    readonly stored: ReadonlySet<string>;
+    readonly stored: ReturnType<typeof storedUseKeys>;
   }
-): { readonly componentId: string; readonly op: BuilderOp }[] {
+): {
+  readonly componentId: string;
+  readonly bound: boolean;
+  readonly op: BuilderOp;
+}[] {
   if (library.state !== "ready" || library.truncated) return [];
-  const found: { componentId: string; op: BuilderOp }[] = [];
+  const found: { componentId: string; bound: boolean; op: BuilderOp }[] = [];
   walkNodes(document.nodes, node => {
     if (node.type !== COMPONENT_INSTANCE_TYPE) return;
-    if (!isPlainRecord(node.props) || !isPlainRecord(node.bindings)) return;
+    if (!isPlainRecord(node.props)) return;
     const componentId = node.props.componentId;
     if (typeof componentId !== "string") return;
-    const definition = library.definitions.get(componentId);
-    if (definition === undefined) return;
-    const exposed: unknown = isComponentDocument(definition)
-      ? definition.exposed
-      : undefined;
-    const has = new Set(
-      (Array.isArray(exposed) ? (exposed as unknown[]) : []).flatMap(entry =>
-        isPlainRecord(entry) && typeof entry.id === "string" ? [entry.id] : []
-      )
-    );
-    const kept: NonNullable<BlockNode["bindings"]> = {};
-    let dropped = false;
-    for (const [key, binding] of Object.entries(node.bindings)) {
+    const has = settingIdsOf(library.definitions.get(componentId));
+    if (has === undefined) return;
+    const neverMade = (id: string): boolean =>
+      !has.has(id) &&
+      held.get(componentId)?.settingId !== id &&
+      !past.written.has(writtenKey(componentId, id));
+    const bindings = Object.keys(
+      isPlainRecord(node.bindings) ? node.bindings : {}
+    ).filter(key => {
       const id = boundSettingId(key);
-      const unmade =
+      return (
         id !== undefined &&
-        !has.has(id) &&
-        held.get(componentId)?.settingId !== id &&
-        !past.written.has(writtenKey(componentId, id)) &&
-        !past.stored.has(bindingKey(node.id, key));
-      if (unmade) dropped = true;
-      else kept[key] = binding;
-    }
-    if (!dropped) return;
+        neverMade(id) &&
+        !past.stored.bindings.has(useKey(node.id, key))
+      );
+    });
+    const values = Object.keys(storedValues(node)).filter(
+      id => neverMade(id) && !past.stored.values.has(useKey(node.id, id))
+    );
+    if (bindings.length === 0 && values.length === 0) return;
     found.push({
       componentId,
-      op:
-        Object.keys(kept).length === 0
-          ? { kind: "update", id: node.id, patch: {}, unset: ["bindings"] }
-          : { kind: "update", id: node.id, patch: { bindings: kept } },
+      bound: bindings.length > 0,
+      op: withoutUses(node, bindings, values),
     });
   });
   return found;
 }
 
 /**
+ * The edit taking bindings, by their keys, and values, by their settings'
+ * ids, off a placement, its others kept. The props go whole, as an update
+ * merges them at the top level, and each record goes once none is left, as a
+ * placement holding none stores it.
+ */
+function withoutUses(
+  node: BlockNode,
+  bindingKeys: readonly string[],
+  settingIds: readonly string[]
+): BuilderOp {
+  const bindings = { ...(isPlainRecord(node.bindings) ? node.bindings : {}) };
+  for (const key of bindingKeys) delete bindings[key];
+  const values = { ...storedValues(node) };
+  for (const id of settingIds) delete values[id];
+  const { overrides: _stored, ...rest } = isPlainRecord(node.props)
+    ? node.props
+    : {};
+  const props =
+    Object.keys(values).length === 0 ? rest : { ...rest, overrides: values };
+  return Object.keys(bindings).length === 0
+    ? { kind: "update", id: node.id, patch: { props }, unset: ["bindings"] }
+    : { kind: "update", id: node.id, patch: { props, bindings } };
+}
+
+/**
  * The edit taking a refused hold off every placement using it: its binding,
  * and the value a placement stored for it, which nothing would read once the
- * setting isn't made. The placement's other settings are kept. The props go
- * whole, as an update merges them at the top level, and without `overrides`
- * once none is left, as a placement storing none holds.
+ * setting isn't made.
  */
 function unbindOps(
   using: readonly { readonly node: BlockNode }[],
   held: HeldComponentSetting
 ): BuilderOp[] {
-  const key = settingBindingKey(held.settingId);
-  return using.map(({ node }) => {
-    const { [key]: _gone, ...kept } = isPlainRecord(node.bindings)
-      ? node.bindings
-      : {};
-    const { [held.settingId]: _value, ...values } = storedValues(node);
-    const { overrides: _stored, ...rest } = isPlainRecord(node.props)
-      ? node.props
-      : {};
-    const props =
-      Object.keys(values).length === 0 ? rest : { ...rest, overrides: values };
-    return Object.keys(kept).length === 0
-      ? { kind: "update", id: node.id, patch: { props }, unset: ["bindings"] }
-      : { kind: "update", id: node.id, patch: { props, bindings: kept } };
-  });
+  return using.map(({ node }) =>
+    withoutUses(node, [settingBindingKey(held.settingId)], [held.settingId])
+  );
 }
 
 /** The route's answer inside its mutation envelope. */
@@ -512,7 +555,7 @@ const REFUSED_TOAST_MS = 15_000;
 export function useComponentSettingHold(
   editor: Pick<EditorState, "document" | "applyAll">,
   library: ComponentLibraryRead,
-  /** The page as last stored, whose bindings are never taken for unmade. */
+  /** The page as last stored, whose uses are never taken for unmade. */
   stored?: BlockDocument
 ): {
   readonly library: ComponentLibraryRead;
@@ -621,8 +664,13 @@ export function useComponentSettingHold(
   }, [drop]);
 
   const writeHeldSettings = useCallback((): true | Promise<boolean> => {
+    // The form saves the page with nothing left to take these off. Answered
+    // later where some were, so the leave commits the page without them.
+    const takenOff = takeOffUnmadeUses(now.current, kept.current.written);
     const { editor: shown, held: holds } = now.current;
-    if (liveSettingHolds(shown.document, holds).length === 0) return true;
+    if (liveSettingHolds(shown.document, holds).length === 0) {
+      return takenOff ? Promise.resolve(true) : true;
+    }
     return drain().then(refused => {
       if (refused === undefined) return true;
       toast.error(refused.words, { duration: REFUSED_TOAST_MS });
@@ -631,9 +679,10 @@ export function useComponentSettingHold(
   }, [drain]);
 
   useBeforeDocumentAction(async (action, store) => {
-    // A binding of a setting its component doesn't have, which no hold here
-    // will make, as a page recovered after a reload holds, goes first.
-    takeOffUnmadeBindings(now.current, kept.current.written);
+    // A binding or a value of a setting its component doesn't have, which no
+    // hold here will make, as a page recovered after a reload holds, goes
+    // first.
+    takeOffUnmadeUses(now.current, kept.current.written);
     const { editor: shown, held: holds } = now.current;
     if (liveSettingHolds(shown.document, holds).length === 0) return;
     // A tracked write that failed refuses the Save anyway; the component is

@@ -20,8 +20,13 @@
  * @module make-component-setting-section
  */
 import {
+  exposedValueFits,
+  exposureTypeForProp,
   findNode,
+  isOneParagraphProp,
+  oneParagraphLines,
   settingBindingKey,
+  toOneParagraph,
   type BlockDocument,
   type BuilderOp,
   type ComponentDocument,
@@ -148,50 +153,103 @@ export function MakeSettingSection(
   );
 }
 
+/** A property cleared: it shows nothing, rather than what it inherits. */
+const CLEARED = { $unset: true } as const;
+
+/**
+ * What the placement stores of its own for a prop made a property with no
+ * field: what the prop shows now, as the property takes it, or why it can't.
+ *
+ * - A prop the component leaves empty is stored as cleared, which shows
+ *   nothing, as it does now.
+ * - A Text or Heading holds its words as a formatted paragraph, and its
+ *   property takes a string, so plain words are stored as their lines, which
+ *   draw the same. Words with bold, a link or a colour are refused: as a
+ *   string the placement would lose the format, and as they are the page's
+ *   Save would refuse the value.
+ * - Anything else is stored as it is where the property takes it.
+ */
+function ownValueOf(
+  candidate: SettingCandidate,
+  component: string
+): { readonly value: unknown } | { readonly refusal: string } {
+  const type = exposureTypeForProp(candidate.schema);
+  let value = candidate.value;
+  if (isOneParagraphProp(candidate.schema)) {
+    const lines = oneParagraphLines(value);
+    const shown = toOneParagraph(value);
+    const same =
+      !shown.dropped &&
+      JSON.stringify(toOneParagraph(lines).value) ===
+        JSON.stringify(shown.value);
+    if (!same) {
+      return {
+        refusal: `${candidate.label} has bold, links or other formatting, which this page's own copy can't keep. Open ${component} to make it a property there.`,
+      };
+    }
+    value = lines;
+  }
+  if (value === undefined || value === null || value === "") {
+    return { value: CLEARED };
+  }
+  if (type === undefined || !exposedValueFits({ type }, value)) {
+    return {
+      refusal: `${candidate.label} holds something this page's own copy can't keep. Open ${component} to make it a property there.`,
+    };
+  }
+  return { value };
+}
+
+/** What a press asks for: a field to connect, or a value of the page's own. */
+type MadeFrom =
+  | { readonly picked: Picked }
+  | { readonly label: string; readonly value: unknown };
+
+/** The new property's name: the picked field's, else the prop's own. */
+function nameOfMade(from: MadeFrom): string {
+  return "picked" in from ? from.picked.label : from.label;
+}
+
 /**
  * The page's half of a setting the host added, as one edit, and what to say
  * once it is applied; `op` is `null` where none can be made.
  *
  * - With a field picked: this placement's new setting bound to it.
  * - Made with no field: a property each page may set, bound to nothing. The
- *   placement stores what it shows now as its own value of it: it keeps
- *   showing the same, the host keeps a setting only while a placement binds
- *   it or stores a value of it, and one undo takes the value and the setting
- *   back together. A prop the component leaves empty is stored as cleared,
- *   which shows nothing, as it does now.
+ *   placement stores what it shows now as its own value of it
+ *   ({@link ownValueOf}): it keeps showing the same, the host keeps a setting
+ *   only while a placement binds it or stores a value of it, and one undo
+ *   takes the value and the setting back together.
  */
 function madeEdit(
   document: BlockDocument,
   placement: MakeSettingPlacement,
-  candidate: SettingCandidate,
-  made: { settingId: string; label: string; picked: Picked | undefined }
+  settingId: string,
+  from: MadeFrom
 ): { op: BuilderOp | null; said: string } {
   const component = placement.label;
-  if (made.picked === undefined) {
+  const made = `“${nameOfMade(from)}” is a property of ${component} now`;
+  const saved = `The change to ${component} is saved with the page.`;
+  if (!("picked" in from)) {
     const node = findNode(document.nodes, placement.nodeId);
-    const value =
-      candidate.value === undefined ? { $unset: true } : candidate.value;
     return {
       op:
-        node === undefined ? null : setOverrideOp(node, made.settingId, value),
-      said: `“${made.label}” is a property of ${component} now, which each page can change. The change to ${component} is saved with the page.`,
+        node === undefined ? null : setOverrideOp(node, settingId, from.value),
+      said: `${made}, and this page keeps its own copy of what it shows here. ${saved}`,
     };
   }
   const { op } = pickOp(
     {
       document,
       nodeId: placement.nodeId,
-      prop: settingBindingKey(made.settingId),
+      prop: settingBindingKey(settingId),
       clearsOnBind: undefined,
       entryLink: undefined,
     },
-    made.picked,
+    from.picked,
     undefined
   );
-  return {
-    op,
-    said: `“${made.picked.label}” is a setting of ${component} now, connected to that field here. The change to ${component} is saved with the page.`,
-  };
+  return { op, said: `${made}, connected to that field here. ${saved}` };
 }
 
 /** One prop the placement may make a setting, with its picker. */
@@ -220,14 +278,8 @@ function CandidateRow({
     };
   }, []);
 
-  /**
-   * Add the setting, named `label`, and where a field was picked, bind this
-   * placement's new setting to it.
-   */
-  const make = async (
-    label: string,
-    picked: Picked | undefined
-  ): Promise<void> => {
+  /** Add the setting, and make the page's edit of it, once the host answers. */
+  const make = async (from: MadeFrom): Promise<void> => {
     const ask = placement.services?.makeComponentSetting;
     if (ask === undefined) return;
     setPending(true);
@@ -237,7 +289,7 @@ function CandidateRow({
         componentId: placement.componentId,
         nodeId: candidate.nodeId,
         propPath: candidate.propPath,
-        label,
+        label: nameOfMade(from),
       });
     } catch {
       answer = { refusal: "The setting could not be added. Try again." };
@@ -251,11 +303,7 @@ function CandidateRow({
       setNote({ text: answer.refusal, tone: "refused" });
       return;
     }
-    const made = madeEdit(latest.current, placement, candidate, {
-      settingId: answer.settingId,
-      label,
-      picked,
-    });
+    const made = madeEdit(latest.current, placement, answer.settingId, from);
     if (made.op === null || !placement.onApply(made.op)) {
       setNote({ text: EDIT_REFUSED, tone: "refused" });
       return;
@@ -264,6 +312,15 @@ function CandidateRow({
   };
 
   const name = candidate.label;
+  // Judged before the host plans anything, so a refusal leaves no setting.
+  const letEachPage = (): void => {
+    const own = ownValueOf(candidate, placement.label);
+    if ("refusal" in own) {
+      setNote({ text: own.refusal, tone: "refused" });
+      return;
+    }
+    void make({ label: name, value: own.value });
+  };
   return (
     <div className="nx-make-setting">
       <span className="nx-inspector__label nx-make-setting__name">{name}</span>
@@ -273,7 +330,7 @@ function CandidateRow({
         aria-label={letEachPageChange(name)}
         title={letEachPageChange(name)}
         disabled={pending}
-        onClick={() => void make(name, undefined)}
+        onClick={letEachPage}
       >
         <Component aria-hidden="true" size={14} />
       </button>
@@ -309,7 +366,7 @@ function CandidateRow({
             entryLink={undefined}
             onPick={picked => {
               setOpen(false);
-              void make(picked.label, picked);
+              void make({ picked });
             }}
           />
         </BlockPopoverContent>

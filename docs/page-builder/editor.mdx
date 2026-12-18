@@ -1853,8 +1853,11 @@ lists the component's text, link and image blocks that aren't properties yet, ea
 two buttons:
 
 - **Let each page change** (the component icon) makes it a new property of the
-  component, with no field. This placement, and every other, keeps showing what it
-  shows now until a page sets it.
+  component, with no field. This placement keeps its own copy of what it shows now, so a
+  later change to that text, link or image in the component won't reach it; reset the
+  property here to follow the component again. Other pages keep following the component.
+  Words with bold, links or colours can't be kept as a page's own copy: open the
+  component and make them a property there.
 - **Connect to a field** (the database icon) opens the field list. Pick a field, and it
   becomes a new property of the component, named after the field and bound to that
   field on this placement only; the canvas shows the field's data at once.

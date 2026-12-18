@@ -735,6 +735,77 @@ describe("the page's Save", () => {
     expect(toastWarning).not.toHaveBeenCalled();
   });
 
+  /** A placement of the Card storing the values given. */
+  const storing = (overrides: Record<string, unknown>): BlockDocument =>
+    ({
+      ...pageWith(),
+      nodes: [
+        {
+          id: "p",
+          type: COMPONENT_INSTANCE_TYPE,
+          version: 1,
+          props: { componentId: "card", overrides },
+        },
+      ],
+    }) as BlockDocument;
+
+  it("takes off a value of a property the component doesn't have, nothing held", async () => {
+    // A page recovered after a reload keeps the value stored with a property
+    // it planned, and not the plan; the page's Save refuses the field as
+    // unknown, so the value goes with the property that was never made.
+    const { editor } = mount(storing({ ghost: "New" }), pageWith());
+    await act(async () => {
+      await form.before?.("save", settled);
+    });
+    expect(editor.applyAll).toHaveBeenCalledTimes(1);
+    expect(editor.document.nodes[0]?.props).toEqual({ componentId: "card" });
+    const [words] = toastWarning.mock.calls[0] as [string];
+    expect(words).toContain("Card doesn't have");
+    expect(route.sent).toEqual([]);
+  });
+
+  it("keeps a value the page was stored with, taking off only the one never made", async () => {
+    const { editor } = mount(
+      storing({ old: "Kept", ghost: "New" }),
+      storing({ old: "Kept" })
+    );
+    await act(async () => {
+      await form.before?.("save", settled);
+    });
+    expect(editor.document.nodes[0]?.props).toEqual({
+      componentId: "card",
+      overrides: { old: "Kept" },
+    });
+  });
+
+  it("keeps the value of a property held for this Save, and writes the property", async () => {
+    answers("ok");
+    const { hook, editor } = mount(pageWith(), pageWith());
+    await act(async () => {
+      await hook.result.current.makeComponentSetting(ASK);
+    });
+    const typed = storing({ title: "New" });
+    editor.document = typed;
+    hook.rerender({ doc: typed });
+    route.sent.length = 0;
+    await act(async () => {
+      await form.before?.("save", settled);
+    });
+    expect(route.sent).toHaveLength(1);
+    expect(editor.document).toEqual(typed);
+    expect(toastWarning).not.toHaveBeenCalled();
+  });
+
+  it("takes a value never made off before leaving for the form, which saves the page", async () => {
+    const { hook, editor } = mount(storing({ ghost: "New" }), pageWith());
+    let closes: boolean | undefined;
+    await act(async () => {
+      closes = await hook.result.current.writeHeldSettings();
+    });
+    expect(closes).toBe(true);
+    expect(editor.document.nodes[0]?.props).toEqual({ componentId: "card" });
+  });
+
   it("writes the setting to the component's draft with a page's Publish too", async () => {
     // Publishing it here would publish the component's other unpublished
     // changes unasked: the publish dialog asks for the component instead.
@@ -793,7 +864,18 @@ describe("the page's Save", () => {
 
   it("takes a typed value of a refused setting off, with its binding, and lets the next Save go", async () => {
     answers("conflict");
-    const mounted = mount(pageWith());
+    // The page was stored with the placement's other value.
+    const mounted = mount(pageWith(), {
+      ...pageWith(),
+      nodes: [
+        {
+          id: "q",
+          type: COMPONENT_INSTANCE_TYPE,
+          version: 1,
+          props: { componentId: "card", overrides: { a: "b" } },
+        },
+      ],
+    } as BlockDocument);
     await act(async () => {
       await mounted.hook.result.current.makeComponentSetting(ASK);
     });
@@ -823,7 +905,9 @@ describe("the page's Save", () => {
     expect(toastError.mock.calls[0]?.[0]).toContain(
       "“Title” wasn't added to Card, so this page's value of it was taken off."
     );
-    // Dropped: the next Save writes nothing and goes on.
+    // Dropped: the next Save, of the page as that edit left it, writes
+    // nothing and goes on.
+    mounted.hook.rerender({ doc: mounted.editor.document });
     route.sent.length = 0;
     await act(async () => {
       await form.before?.("save", settled);

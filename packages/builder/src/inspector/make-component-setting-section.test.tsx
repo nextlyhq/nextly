@@ -14,12 +14,15 @@ import {
   COMPONENT_INSTANCE_TYPE,
   DOCUMENT_FORMAT_VERSION,
   LIST_ENTRY_SLOT,
+  exposedValueFits,
   registerBlocks,
+  toOneParagraph,
   type BlockDocument,
   type BlockNode,
   type BuilderOp,
   type ComponentDocument,
 } from "@nextlyhq/blocks-engine";
+import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
 import {
   act,
   cleanup,
@@ -119,7 +122,8 @@ const CARD: ComponentDocument = {
 /** The card placed in a Posts list's entry, as given. */
 function mount(
   placement: Partial<BlockNode> = {},
-  extra: Partial<ContentServices> = {}
+  extra: Partial<ContentServices> = {},
+  card: ComponentDocument = CARD
 ): EditorState & { apply: ReturnType<typeof vi.fn> } {
   registerBlocks(
     [
@@ -139,6 +143,7 @@ function mount(
     ] as never,
     { source: "instance-panel-binding-test" }
   );
+  registerBlocks(coreBlocks as never, { source: "core" });
   const node = {
     id: "p",
     type: COMPONENT_INSTANCE_TYPE,
@@ -188,8 +193,8 @@ function mount(
     <InspectorPanel
       editor={editor}
       componentLibrary={{
-        definitions: new Map([["card", CARD]]),
-        components: [{ id: "card", title: "Card", usedOn: 3, document: CARD }],
+        definitions: new Map([["card", card]]),
+        components: [{ id: "card", title: "Card", usedOn: 3, document: card }],
       }}
       contentServices={services}
     />
@@ -297,6 +302,107 @@ describe("making a component's prop a setting, from a placement", () => {
       "“Kicker · Text” is a property of Card now"
     );
     expect(said.textContent).toContain("saved with the page");
+  });
+
+  /** A card holding one real Text block, its words as given. */
+  const cardWithText = (text: unknown): ComponentDocument =>
+    ({
+      ...CARD,
+      nodes: [
+        {
+          id: "k",
+          type: "core/text",
+          name: "Kicker",
+          version: 2,
+          props: { text },
+        },
+      ],
+      exposed: [],
+    }) as ComponentDocument;
+
+  /** Press the Kicker's "Let each page change". */
+  const letEachPageChangeKicker = (): void => {
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Let each page change Kicker · Text",
+      })
+    );
+  };
+
+  it("stores a Text block's words as the string its property takes, its lines kept", async () => {
+    // A Text holds its words as a formatted paragraph even with no format on
+    // them, and a text property takes a string alone: stored as it was, the
+    // page's Save refused the placement with "needs text".
+    const makeComponentSetting = vi.fn(async () => ({ settingId: "kicker" }));
+    const editor = mount(
+      {},
+      { makeComponentSetting },
+      cardWithText(toOneParagraph("New\nthis week").value)
+    );
+    letEachPageChangeKicker();
+    await waitFor(() => expect(editor.apply).toHaveBeenCalledTimes(1));
+    const op = editor.apply.mock.calls[0]?.[0] as {
+      patch: { props: { overrides: Record<string, unknown> } };
+    };
+    expect(op.patch.props.overrides).toEqual({ kicker: "New\nthis week" });
+    expect(
+      exposedValueFits({ type: "text" }, op.patch.props.overrides.kicker)
+    ).toBe(true);
+  });
+
+  for (const [what, child] of [
+    ["bold", { type: "text", text: "New", format: 1 }],
+    [
+      "a link",
+      {
+        type: "link",
+        url: "/new",
+        children: [{ type: "text", text: "New", format: 0 }],
+      },
+    ],
+    [
+      "a colour",
+      { type: "text", text: "New", format: 0, style: "color: #ff0000" },
+    ],
+  ] as const) {
+    it(`refuses a Text holding ${what}, before anything is planned, and says why`, async () => {
+      // A page's own value is plain words: storing them would drop the format
+      // from this placement, and storing the format makes the page unsaveable.
+      const makeComponentSetting = vi.fn(async () => ({ settingId: "kicker" }));
+      const editor = mount(
+        {},
+        { makeComponentSetting },
+        cardWithText({
+          root: {
+            type: "root",
+            children: [{ type: "paragraph", children: [child] }],
+          },
+        })
+      );
+      letEachPageChangeKicker();
+      expect((await screen.findByRole("status")).textContent).toBe(
+        "Kicker · Text has bold, links or other formatting, which this page's own copy can't keep. Open Card to make it a property there."
+      );
+      expect(makeComponentSetting).not.toHaveBeenCalled();
+      expect(editor.apply).not.toHaveBeenCalled();
+    });
+  }
+
+  it("stores an empty Text as cleared, as the property's own field does", async () => {
+    const editor = mount(
+      {},
+      { makeComponentSetting: vi.fn(async () => ({ settingId: "kicker" })) },
+      cardWithText(toOneParagraph("").value)
+    );
+    letEachPageChangeKicker();
+    await waitFor(() => expect(editor.apply).toHaveBeenCalledTimes(1));
+    expect(editor.apply).toHaveBeenCalledWith({
+      kind: "update",
+      id: "p",
+      patch: {
+        props: { componentId: "card", overrides: { kicker: { $unset: true } } },
+      },
+    });
   });
 
   it("drops an answer that comes after its row has gone", async () => {
