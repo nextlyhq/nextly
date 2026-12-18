@@ -32,6 +32,13 @@ export interface VersionConflict {
   failure?: string;
 }
 
+/**
+ * How a hold on the form last ended: the edits it held were saved, over the
+ * newer version where the author chose to, or the current version replaced
+ * them. A new object each time, so its identity says it happened again.
+ */
+export type ConflictSettled = { kind: "saved"; at: Date } | { kind: "loaded" };
+
 interface Pinned {
   stale: StaleVersion;
   /**
@@ -52,6 +59,12 @@ interface Pinned {
 export interface VersionConflictState {
   /** The conflict to show, or null when no save is refused. */
   conflict: VersionConflict | null;
+  /**
+   * How the last hold ended, or null while none has: what the document's
+   * save state takes in, since the author's choices store or replace the
+   * edits without going through its Save.
+   */
+  settled: ConflictSettled | null;
   /** Whether a refused save holds the form: no read may reset it. */
   pinned: () => boolean;
   /** The version the copy on screen started from. */
@@ -148,6 +161,7 @@ interface Tracked {
   copy: number;
   pin: Pinned | null;
   setConflict: (conflict: VersionConflict | null) => void;
+  setSettled: (settled: ConflictSettled) => void;
 }
 
 function adoptAnswered(tracked: Tracked, item: unknown): void {
@@ -181,7 +195,7 @@ function writeFor(tracked: Tracked): VersionWrite {
       if (shownStill()) adoptAnswered(tracked, item);
     },
     released: () => {
-      if (shownStill()) release(tracked);
+      if (shownStill()) release(tracked, { kind: "saved", at: new Date() });
     },
     refused,
     refusedThen: (payload, shown) => (error: unknown) => {
@@ -253,13 +267,18 @@ function holdForChange(tracked: Tracked, stale: StaleVersion): void {
   tracked.pin = { stale, payload: null, startedFrom: tracked.startedFrom };
 }
 
-function release(tracked: Tracked): void {
+function release(tracked: Tracked, settled: ConflictSettled): void {
+  // Only a hold that was there ended: an ordinary save's own answer is the
+  // save state's to record.
+  if (tracked.pin !== null) tracked.setSettled(settled);
   tracked.pin = null;
   tracked.setConflict(null);
 }
 
 /** A form's version actions, over what `tracked` holds. */
-function actionsOver(tracked: Tracked): Omit<VersionConflictState, "conflict"> {
+function actionsOver(
+  tracked: Tracked
+): Omit<VersionConflictState, "conflict" | "settled"> {
   return {
     pinned: () => tracked.pin !== null,
     startedFrom: () => tracked.startedFrom,
@@ -276,18 +295,28 @@ function actionsOver(tracked: Tracked): Omit<VersionConflictState, "conflict"> {
       keepEdits(tracked, scope, values, locale),
     refusedFrom: () => tracked.pin?.startedFrom,
     failed: (message: string) => fail(tracked, message),
-    release: () => release(tracked),
+    release: () => release(tracked, { kind: "loaded" }),
   };
 }
 
 export function useVersionConflict(): VersionConflictState {
   const [conflict, setConflict] = useState<VersionConflict | null>(null);
+  const [settled, setSettled] = useState<ConflictSettled | null>(null);
   // Made once, so every action is stable for the form's life and a form's
   // effects can depend on them.
   const [actions] = useState(() =>
-    actionsOver({ startedFrom: undefined, copy: 0, pin: null, setConflict })
+    actionsOver({
+      startedFrom: undefined,
+      copy: 0,
+      pin: null,
+      setConflict,
+      setSettled,
+    })
   );
-  // One object while the conflict is unchanged, so a form's effects can
+  // One object while neither changes, so a form's effects can
   // depend on it without running again on every render.
-  return useMemo(() => ({ conflict, ...actions }), [conflict, actions]);
+  return useMemo(
+    () => ({ conflict, settled, ...actions }),
+    [conflict, settled, actions]
+  );
 }
