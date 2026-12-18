@@ -19,8 +19,22 @@ import {
   type LimitStore,
 } from "./limit-store";
 
-/** How long a limit store call may take before it is answered as unavailable. */
-export const LIMIT_STORE_CALL_TIMEOUT_MS = 2000;
+/**
+ * How long a limit store call may take, by default, before it is answered as
+ * unavailable; `rateLimit.storeTimeoutMs` sets another.
+ *
+ * Sized for a whole call over a database in another region, not for one
+ * query. A count on the database store is one transaction of up to eight
+ * statements, each a round trip, and then a read of the occupied count; a
+ * process's first count also opens its connection (TCP, TLS and sign-in,
+ * several round trips more) and recounts the store's entries in a
+ * transaction of its own. At a 150 ms round trip that first count takes
+ * about three seconds, and concurrent attempts on one key wait for each
+ * other's row lock, held across those round trips. A store that has stopped
+ * answering is still answered as unavailable within this time, and sign-in
+ * refused.
+ */
+export const LIMIT_STORE_CALL_TIMEOUT_MS = 5000;
 
 /**
  * How many calls may be under way in the store at once, those already

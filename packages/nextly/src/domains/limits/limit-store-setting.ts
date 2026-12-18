@@ -60,3 +60,38 @@ export function resolveStoreSetting(setting: unknown): ResolvedStoreSetting {
     ],
   });
 }
+
+/**
+ * The longest `rateLimit.storeTimeoutMs` takes: a minute. Every limited
+ * request waits up to this long while its store does not answer, so a longer
+ * one would hold requests rather than bound them.
+ */
+const LONGEST_STORE_TIMEOUT_MS = 60_000;
+
+/**
+ * `rateLimit.storeTimeoutMs`, checked: a whole number of milliseconds from 1
+ * through a minute, or absent for the default.
+ *
+ * @throws {NextlyError} `VALIDATION_ERROR` naming the setting otherwise
+ */
+export function resolveStoreTimeoutSetting(
+  value: number | undefined
+): number | undefined {
+  if (value === undefined) return undefined;
+  if (
+    Number.isSafeInteger(value) &&
+    value > 0 &&
+    value <= LONGEST_STORE_TIMEOUT_MS
+  ) {
+    return value;
+  }
+  throw NextlyError.validation({
+    errors: [
+      {
+        path: "rateLimit.storeTimeoutMs",
+        code: "INVALID_VALUE",
+        message: "Must be a whole number of milliseconds from 1 to 60000.",
+      },
+    ],
+  });
+}

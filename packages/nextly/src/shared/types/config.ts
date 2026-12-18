@@ -40,6 +40,7 @@ import type {
 import type { AnyJobDefinition } from "../../domains/jobs/job-registry";
 import {
   resolveStoreSetting,
+  resolveStoreTimeoutSetting,
   type LimitStoreSelection,
   type RateLimitStoreSetting,
 } from "../../domains/limits/limit-store-setting";
@@ -321,6 +322,16 @@ export interface RateLimitingConfig {
   maxEntries?: number;
 
   /**
+   * How long one call to the limit store may take, in milliseconds, before
+   * it is answered as unavailable: sign-in is then refused and the API let
+   * through uncounted. Sized for a store in another region by default; at
+   * most a minute.
+   *
+   * @default 5000
+   */
+  storeTimeoutMs?: number;
+
+  /**
    * Function to generate a unique key for rate limiting.
    * Defaults to using the client IP address.
    */
@@ -399,6 +410,8 @@ export interface SanitizedRateLimitingConfig {
   singleInstance?: boolean;
   /** The most live entries the selected store holds; its default when absent. */
   maxEntries?: number;
+  /** How long a limit store call may take; the default when absent. */
+  storeTimeoutMs?: number;
   /** Function to generate a unique key for rate limiting (optional) */
   keyGenerator?: (request: Request) => string;
   /** Function to skip rate limiting for certain requests (optional) */
@@ -1827,6 +1840,9 @@ export function sanitizeConfig(config: NextlyConfig): SanitizedNextlyConfig {
     ...rateLimitStores(config.rateLimit?.store),
     singleInstance: config.rateLimit?.singleInstance === true,
     maxEntries: rateLimitMaxEntries(config.rateLimit?.maxEntries),
+    storeTimeoutMs: resolveStoreTimeoutSetting(
+      config.rateLimit?.storeTimeoutMs
+    ),
     keyGenerator: config.rateLimit?.keyGenerator,
     skip: config.rateLimit?.skip,
     collections: config.rateLimit?.collections,
