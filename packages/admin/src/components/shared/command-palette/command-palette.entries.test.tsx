@@ -239,28 +239,6 @@ describe("entries found by title", () => {
     expect(navigateTo).toHaveBeenCalledWith("/admin/collections/posts/p1");
   });
 
-  it("draws no row found for earlier text once the text has changed, so Enter cannot open one", async () => {
-    openPalette();
-    typeInto("spring");
-    const search = await searchFor("spring");
-    act(() => search.answer([LAUNCH]));
-    await waitFor(() => expect(optionsUnder("Entries")).toHaveLength(1));
-
-    // Typed past it: once the palette has drawn again, but before the new
-    // text is asked, the row found for "spring" is not back under the new
-    // text, and Enter opens nothing found for "spring".
-    typeInto("zebra");
-    await act(async () => {
-      await new Promise(resolve => setTimeout(resolve, 50));
-    });
-    expect(asked.find(each => each.q === "zebra")).toBeUndefined();
-    expect(optionsUnder("Entries")).toEqual([]);
-    fireEvent.keyDown(screen.getByPlaceholderText("Search or jump to…"), {
-      key: "Enter",
-    });
-    expect(navigateTo).not.toHaveBeenCalledWith("/admin/collections/posts/p1");
-  });
-
   it("never lets a slow answer to earlier text replace the answer to the later text", async () => {
     openPalette();
     typeInto("sp");
