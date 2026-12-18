@@ -824,13 +824,35 @@ describe("a Labs plugin that graduated", () => {
     expect(await files()).toEqual(before);
   });
 
-  for (const name of ["next.config.mjs", "next.config.ts"]) {
-    it(`is refused before anything changes where ${name} imports the Labs package`, async () => {
+  // Each way a next.config file can load the Labs package: a static import,
+  // a CommonJS require and a dynamic import, the last two read by the walk
+  // over calls rather than by the import declarations.
+  const LABS_NEXT_CONFIGS: [name: string, how: string, text: string][] = [
+    [
+      "next.config.mjs",
+      "an import",
+      `import { withNotes } from "@nextly-labs/notes/next";\n\nexport default withNotes({});\n`,
+    ],
+    [
+      "next.config.ts",
+      "an import",
+      `import { withNotes } from "@nextly-labs/notes/next";\n\nexport default withNotes({});\n`,
+    ],
+    [
+      "next.config.js",
+      "a require",
+      `const { withNotes } = require("@nextly-labs/notes/next");\n\nmodule.exports = withNotes({});\n`,
+    ],
+    [
+      "next.config.mjs",
+      "a dynamic import",
+      `const { withNotes } = await import("@nextly-labs/notes/next");\n\nexport default withNotes({});\n`,
+    ],
+  ];
+  for (const [name, how, configText] of LABS_NEXT_CONFIGS) {
+    it(`is refused before anything changes where ${name} loads the Labs package with ${how}`, async () => {
       await project(LABS);
-      await writeFile(
-        join(cwd, name),
-        `import { withNotes } from "@nextly-labs/notes/next";\n\nexport default withNotes({});\n`
-      );
+      await writeFile(join(cwd, name), configText);
       const before = await files();
       const nextConfig = await readFile(join(cwd, name), "utf8");
       const { registry, run } = update(
