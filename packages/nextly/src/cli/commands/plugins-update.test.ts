@@ -1154,6 +1154,39 @@ describe("--all", () => {
     expect(asked.sort()).toEqual(["@acme/declared-only", "@acme/notes"]);
   });
 
+  it("follows a file of the project's own the config imports by its absolute path", async () => {
+    await project(V1);
+    await writeFile(
+      join(cwd, "nextly.config.ts"),
+      `import { defineConfig } from "nextly/config";\nimport { plugins } from ${JSON.stringify(join(cwd, "plugins.ts"))};\n\nexport default defineConfig({ plugins });\n`
+    );
+    await writeFile(
+      join(cwd, "plugins.ts"),
+      `import { notesPlugin } from "@acme/notes";\n\nexport const plugins = [notesPlugin];\n`
+    );
+    // Declares itself only through its nextly block, so only the walk finds it.
+    const manifest = JSON.parse(
+      await readFile(
+        join(cwd, "node_modules", "@acme", "notes", "package.json"),
+        "utf8"
+      )
+    ) as Record<string, unknown>;
+    await writeFile(
+      join(cwd, "node_modules", "@acme", "notes", "package.json"),
+      JSON.stringify({ ...manifest, keywords: [] })
+    );
+    const asked: string[] = [];
+    await runUpdateAll(
+      { cwd },
+      createContext({ noColor: true, quiet: true }),
+      async name => {
+        asked.push(name);
+        return { result: { plugins: [] }, exitCode: 0 };
+      }
+    );
+    expect(asked).toEqual(["@acme/notes"]);
+  });
+
   it("counts a plugin the config imports through one of its package's subpaths", async () => {
     await project(V1);
     await writeFile(

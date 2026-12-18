@@ -1052,17 +1052,19 @@ async function register(
     localName: registration.localName,
     entry,
   });
-  if (answer.kind === "manual") {
-    throw pluginConfigNotEditable(answer.reason, answer.lines, plugin.name);
-  }
   if (answer.kind === "listed") {
     return { outcome: "skipped", detail: `${shown} lists it already` };
   }
   // The file can list the plugin in a shape the edit does not read, such as
-  // `const made = factory()` and then `made.plugin`; a second entry would be
-  // a duplicate the config refuses. What the config registers decides it.
+  // `const made = factory()` and then `made.plugin`, or a list imported from
+  // a file of its own; a second entry would be a duplicate the config
+  // refuses, and an edit it can't make is no reason to refuse. What the
+  // config registers decides it.
   if (await alreadyConfigured(plugin.name, cwd, options)) {
     return { outcome: "skipped", detail: `${shown} registers it already` };
+  }
+  if (answer.kind === "manual") {
+    throw pluginConfigNotEditable(answer.reason, answer.lines, plugin.name);
   }
   await writeFile(file, answer.after);
   // The loader keeps the config it read last; the next step must read this one.

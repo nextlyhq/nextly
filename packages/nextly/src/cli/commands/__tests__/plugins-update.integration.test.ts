@@ -989,6 +989,34 @@ describe("nextly plugins update run from another folder", () => {
   );
 });
 
+describe("nextly plugins update --json without a plugin named", () => {
+  it(
+    "writes the refusal as its one JSON document and ends with 2",
+    async () => {
+      const folder = mkdtempSync(join(tmpdir(), "nextly-plugins-update-json-"));
+      made.push(folder);
+      for (const args of [
+        ["plugins", "update", "--json"],
+        ["plugins", "update", NOTES, "--all", "--json"],
+      ]) {
+        const run = await runNextly(
+          args,
+          folder,
+          {},
+          NEXTLY_RUN_TIMEOUT,
+          "closed"
+        );
+        expect(run.status, run.stdout + run.stderr).toBe(2);
+        const document = JSON.parse(run.stdout) as {
+          errors: { code: string }[];
+        };
+        expect(document.errors[0]?.code).toBe("PLUGIN_UPDATE_TARGET_UNCLEAR");
+      }
+    },
+    NEXTLY_RUN_TIMEOUT * 2
+  );
+});
+
 describe("what nextly plugins update changes nothing for", () => {
   it(
     "says an Official plugin moves with Nextly, names nextly upgrade, and changes nothing",

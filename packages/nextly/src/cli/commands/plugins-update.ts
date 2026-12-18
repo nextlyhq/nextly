@@ -1227,6 +1227,11 @@ function runAsked(
   context: CommandContext,
   mode: OutputMode
 ): Promise<UpdateOutcome> {
+  // A name and --all together, or neither, is refused inside the run, so
+  // under --json the refusal is the run's one document.
+  if ((name === undefined) === (options.all !== true)) {
+    return Promise.reject(updateTargetUnclear(name));
+  }
   return name === undefined
     ? runUpdateAll(options, context, updateInItsOwnProcess(options, mode))
     : runUpdate(name, options, context);
@@ -1239,9 +1244,6 @@ export async function updateAction(
   cmd: Command
 ) {
   const { context, mode, resolved } = actionOptions(cmdOptions, cmd);
-  if ((name === undefined) === (resolved.all !== true)) {
-    exitWithError(context.logger, updateTargetUnclear(name), 2);
-  }
   if (mode === "text") {
     let outcome: UpdateOutcome | undefined;
     try {

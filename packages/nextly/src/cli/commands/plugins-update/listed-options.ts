@@ -14,6 +14,7 @@ import { dirname, join, resolve } from "node:path";
 
 import { projectPath } from "../../dry-run";
 import { pluginUpdateOptionNotSet } from "../../errors/areas/plugins-update";
+import { compiledIntoBundle } from "../../utils/config-bundler";
 import { readProgram } from "../generate-widget/config-edit";
 import { listedOptions } from "../plugins-add/config-registration";
 import type { PackageManifest } from "../plugins-add/installed-package";
@@ -228,7 +229,9 @@ interface Walk {
  * found or read leaves the walk incomplete.
  */
 async function follow(walk: Walk, from: string, source: string): Promise<void> {
-  if (!source.startsWith(".")) {
+  // A file of the project's own as the config's loader tells one: a
+  // relative or absolute path; anything else names a package.
+  if (!compiledIntoBundle(source)) {
     walk.packages.add(packageOf(source));
     return;
   }
