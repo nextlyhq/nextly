@@ -26,6 +26,7 @@ import {
   planRemoveExposedSlot,
   planRemoveExposure,
   planRenameExposure,
+  planSetExposureShown,
   sameStoredValue,
   type BlockDocument,
   type ComponentDocument,
@@ -329,9 +330,10 @@ export interface FieldEditContext {
  * step to show for it. The editor's own document at this moment is the copy
  * the op is applied to, so it is the one planned from.
  */
-export function componentNow(
-  context: Pick<FieldEditContext, "editor" | "component">
-): ComponentDocument {
+export function componentNow(context: {
+  readonly editor: Pick<EditorState, "documentNow">;
+  readonly component: ComponentDocument;
+}): ComponentDocument {
   return editedComponent(context.editor.documentNow()) ?? context.component;
 }
 
@@ -434,6 +436,25 @@ export function renameField(
     editor,
     component,
     planRenameExposure(component, id, label, editor.limits)
+  );
+}
+
+/**
+ * Whether a visibility field's block shows where a page and its variant
+ * choose nothing: its default, as a text field's is its block's own words.
+ * One undo step, as a rename is.
+ */
+export function setShownByDefault(
+  context: Omit<FieldEditContext, "reserved">,
+  id: string,
+  shown: boolean
+): FieldEditOutcome {
+  const { editor } = context;
+  const component = componentNow(context);
+  return applyFieldEdit(
+    editor,
+    component,
+    planSetExposureShown(component, id, shown, editor.limits)
   );
 }
 
