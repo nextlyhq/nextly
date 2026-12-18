@@ -64,11 +64,11 @@ import type {
   TableSpec,
 } from "../../domains/schema/pipeline/diff/types";
 import { NextlyError } from "../../errors/nextly-error";
-import type { DeferredExtend } from "../../plugins/schema/apply-contributions";
 import {
   findCoreSchemaDrift,
   findMissingCoreTables,
 } from "../../init/core-schema-drift";
+import type { DeferredExtend } from "../../plugins/schema/apply-contributions";
 import { getCoreSchema, getCoreTableNames } from "../../schemas/core-schema";
 
 /** One difference between a declared table and the database's. */
