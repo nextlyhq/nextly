@@ -131,20 +131,37 @@ function lockForUpdate(dialect: SupportedDialect): SQL {
   return dialect === "sqlite" ? sql`` : sql` FOR UPDATE`;
 }
 
-/** The ids of `key.table`'s rows pointing at `parent` through `key.column`, each locked. */
+/**
+ * The ids of `key.table`'s rows pointing at `parent` through `key.column`, each locked, up to
+ * `bound` of them. A full answer may leave rows unread (and unlocked), so it is asked only for a
+ * bound that a full answer proves the walk past its cap (`readBound`): the delete is then refused
+ * whatever the rest are.
+ */
 async function rowsPointingAt(
   reads: TransactionContext,
   dialect: SupportedDialect,
   key: { table: string; column: string },
-  parent: Reached
+  parent: Reached,
+  bound: number
 ): Promise<string[]> {
   const rows = await querySqlRows<{ id: string | number }>(
     reads.getDrizzle(),
     dialect,
     sql`SELECT ${sql.identifier("id")} FROM ${sql.identifier(key.table)}
-        WHERE ${sql.identifier(key.column)} = ${parent.entryId}${lockForUpdate(dialect)}`
+        WHERE ${sql.identifier(key.column)} = ${parent.entryId}
+        LIMIT ${bound}${lockForUpdate(dialect)}`
   );
   return rows.map(row => String(row.id));
+}
+
+/**
+ * How many rows pointing at a parent the walk reads at most: room for every member it may still
+ * keep, plus every entry it has reached (each of which may be among the rows and is passed over),
+ * plus one. A full answer then holds more entries not yet reached than the walk has room for, so
+ * `reach` refuses the delete before the last of them; a shorter one is every row there is.
+ */
+function readBound(walk: Walk): number {
+  return MAX_MEMBERS - walk.members.length + walk.seen.size + 1;
 }
 
 /**
@@ -392,7 +409,8 @@ async function takeChildren(
     reads,
     context.dialect,
     at.key,
-    at.parent
+    at.parent,
+    readBound(walk)
   )) {
     if (!reach(walk, at.key.table, entryId)) continue;
     const member = await captureMember(reads, context, at.child, entryId);
