@@ -57,6 +57,12 @@ interface ListJournalParams {
   limit?: number;
   /** Only changes started before this instant (ISO 8601): the next page. */
   before?: string;
+  /**
+   * The id of the last change shown, sent with its time as `before`: the
+   * next page is the changes after it, including the others written in its
+   * millisecond, which the time alone would skip.
+   */
+  beforeId?: string;
 }
 
 export const journalApi = {
@@ -66,6 +72,7 @@ export const journalApi = {
     const search = new URLSearchParams();
     if (params.limit !== undefined) search.set("limit", String(params.limit));
     if (params.before) search.set("before", params.before);
+    if (params.beforeId) search.set("beforeId", params.beforeId);
     const qs = search.toString();
     return protectedApi.get<JournalListResponse>(
       `/schema/journal${qs ? `?${qs}` : ""}`
