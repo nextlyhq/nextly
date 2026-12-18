@@ -14,8 +14,10 @@
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { container } from "../../../../di/container";
 import type { NoticesService } from "../../../notices/notices-service";
 import {
+  catchUpSchemaChangeNotices,
   recordSchemaChangeNotices,
   SCHEMA_CHANGED_NOTICE,
   type SchemaChangedData,
@@ -31,17 +33,27 @@ vi.mock("../../../auth/api-key-expiry-alerts", async original => ({
   ...(await original<typeof import("../../../auth/api-key-expiry-alerts")>()),
   superAdmins: () => Promise.resolve([...SUPER_ADMINS]),
 }));
+/** The database's stamp as the mocked read answers it, and how often it was read. */
+const stamp = vi.hoisted(() => ({
+  environment: "production" as string,
+  reads: 0,
+}));
 vi.mock("../../../environments/this-database", () => ({
-  readThisDatabaseEnvironment: () =>
-    Promise.resolve({
-      environment: "production",
+  readThisDatabaseEnvironment: () => {
+    stamp.reads += 1;
+    return Promise.resolve({
+      environment: stamp.environment,
       held: false,
       stampUnreadable: false,
-    }),
+    });
+  },
 }));
 
 afterEach(() => {
   vi.restoreAllMocks();
+  container.clear();
+  stamp.environment = "production";
+  stamp.reads = 0;
 });
 
 function text(data: SchemaChangedData) {
@@ -159,5 +171,45 @@ describe("recording never fails the apply it reports", () => {
     // It reached the write, so the failure it survived was the service's.
     expect(record).toHaveBeenCalled();
     expect(warn).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("what a site's catch-up costs", () => {
+  /** A site's adapter with a journal that holds nothing: its reads counted. */
+  function site(): { select: ReturnType<typeof vi.fn> } {
+    const select = vi.fn(() => Promise.resolve([]));
+    const adapter = { tableExists: () => Promise.resolve(true), select };
+    container.registerSingleton("adapter", () => adapter);
+    container.registerSingleton("logger", () => ({
+      warn: vi.fn(),
+      info: vi.fn(),
+      error: vi.fn(),
+      debug: vi.fn(),
+    }));
+    return { select };
+  }
+
+  it("reads only the stamp at a start on a database that is not production's", async () => {
+    stamp.environment = "local";
+    const { select } = site();
+    await catchUpSchemaChangeNotices("start");
+    expect(stamp.reads).toBe(1);
+    // Fails against reading the journal before the stamp says production.
+    expect(select).not.toHaveBeenCalled();
+  });
+
+  it("reads the stamp and one journal query at a start on production's, once per process", async () => {
+    const { select } = site();
+    await catchUpSchemaChangeNotices("start");
+    expect([stamp.reads, select.mock.calls.length]).toEqual([1, 1]);
+    expect(select.mock.calls[0]?.[0]).toBe("nextly_schema_events");
+    // The first version read of a request-path process counts as the start
+    // too: whichever comes second costs nothing.
+    await catchUpSchemaChangeNotices("start");
+    expect([stamp.reads, select.mock.calls.length]).toEqual([1, 1]);
+    // A version found moved catches up each time.
+    await catchUpSchemaChangeNotices("version-moved");
+    await catchUpSchemaChangeNotices("version-moved");
+    expect([stamp.reads, select.mock.calls.length]).toEqual([3, 3]);
   });
 });
