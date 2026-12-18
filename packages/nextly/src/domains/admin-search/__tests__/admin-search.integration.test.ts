@@ -24,7 +24,7 @@ process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
   "test-secret-must-be-at-least-32-characters-long!!";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   grantTo,
@@ -77,6 +77,7 @@ const HIDDEN = "hidden-things";
 const INTERNAL_TYPE = "internal-things";
 const BROKEN = "broken-reads";
 const ABOUT = "about";
+const BULLETINS = "bulletins";
 
 const posts = defineCollection({
   slug: POSTS,
@@ -138,6 +139,21 @@ const brokenReads = defineCollection({
   fields: [text({ name: "title" })],
 });
 
+/**
+ * Keeps drafts, and its read rule shows a reader its published entries only:
+ * the one way a signed-in role is kept from a collection's drafts.
+ */
+const bulletins = defineCollection({
+  slug: BULLETINS,
+  labels: { singular: "Bulletin", plural: "Bulletins" },
+  status: true,
+  versions: { drafts: true },
+  access: {
+    read: () => ({ status: { equals: "published" } }) as unknown as boolean,
+  },
+  fields: [text({ name: "title" })],
+});
+
 const about: SingleConfig = defineSingle({
   slug: ABOUT,
   label: { singular: "About us" },
@@ -152,6 +168,7 @@ const COLLECTIONS = [
   hiddenThings,
   internalThings,
   brokenReads,
+  bulletins,
 ];
 
 describe.each(getConfiguredTestDialects())("on %s", dialect => {
@@ -343,6 +360,41 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     expect(titles).not.toContain("Harbour secret");
   });
 
+  it("never answers a draft's title to a role whose read rule shows it published entries only", async () => {
+    const t = await boot();
+    const owner = await sessionOf(await ownerOf(t));
+    const reader = await userWhoMay(t, "reader", "read", [BULLETINS]);
+    await create(t, BULLETINS, {
+      title: "Quokka published bulletin",
+      status: "published",
+    });
+    await create(t, BULLETINS, { title: "Quokka draft bulletin" });
+    // A word that only a draft's title holds.
+    await create(t, BULLETINS, { title: "Wombat plans" });
+
+    // The fixture reaches the drafts: a super admin, past every rule, finds
+    // the draft-only word, and it is a draft.
+    expect(await found("wombat", owner)).toEqual([
+      expect.objectContaining({ title: "Wombat plans", status: "draft" }),
+    ]);
+
+    // The reader finds the published title (the rule admits it) and not the
+    // draft beside it.
+    expect(
+      (await found("quokka", await sessionOf(reader))).map(row => row.title)
+    ).toEqual(["Quokka published bulletin"]);
+
+    // And for the word only a draft holds: no row, and the title nowhere in
+    // the answer.
+    const response = await searchRequest("wombat", {
+      cookie: await sessionOf(reader),
+    });
+    const text = await response.text();
+    expect(response.status, text).toBe(200);
+    expect((JSON.parse(text) as { items: FoundRow[] }).items).toEqual([]);
+    expect(text).not.toContain("Wombat");
+  });
+
   it("never searches an internal collection or one hidden from the menu, even for a super admin", async () => {
     const t = await boot();
     const owner = await sessionOf(await ownerOf(t));
@@ -362,9 +414,25 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     const owner = await sessionOf(await ownerOf(t));
     await create(t, POSTS, { title: "Meadow post" });
     await create(t, BROKEN, { title: "Meadow broken" });
+    const logger = t.getService("logger") as unknown as {
+      warn: (...args: unknown[]) => void;
+    };
+    const warned = vi.spyOn(logger, "warn");
 
     const response = await searchRequest("meadow", { cookie: owner });
     const text = await response.text();
+
+    // The server logs that the type was left out, naming it. A failing read
+    // hook reaches the search already reduced to a generic message, so what
+    // the log leaves out of a failure that carries the text or a title is
+    // held by admin-search-log.test.ts; here, the log says neither.
+    const logged = warned.mock.calls.map(call => JSON.stringify(call));
+    expect(logged.some(line => line.includes(BROKEN))).toBe(true);
+    for (const line of logged) {
+      expect(line.toLowerCase()).not.toContain("meadow");
+      expect(line).not.toContain(READ_FAILURE);
+    }
+    warned.mockRestore();
 
     expect(response.status, text).toBe(200);
     const titles = (JSON.parse(text) as { items: FoundRow[] }).items.map(
@@ -434,7 +502,8 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     await nextly.update({
       collection: "articles",
       id: created.item.id,
-      data: { title: "Morgennachrichten" },
+      // A second write of the same entry, so it names no version it read.
+      data: { title: "Morgennachrichten", _overwrite: true },
       locale: "de",
       overrideAccess: true,
     });

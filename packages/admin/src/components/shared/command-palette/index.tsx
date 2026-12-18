@@ -29,6 +29,7 @@ import { ROUTES } from "@admin/constants/routes";
 import { useCurrentUserPermissions } from "@admin/hooks/useCurrentUserPermissions";
 import { navigateTo } from "@admin/lib/navigation";
 
+import { EntrySearchResults } from "./EntrySearchResults";
 import { openableSettingsHrefs, type PaletteRow } from "./palette-results";
 import {
   adminPaletteMounted,
@@ -254,8 +255,8 @@ function PaletteResultsList({
         navigateTo(row.href);
       }
     });
-  // Entries found by title get their own heading first, once the admin can
-  // search titles; recently visited items fill the empty box.
+  // Entries found by title are drawn above these, under their own heading
+  // (`EntrySearchResults`); recently visited items fill the empty box.
   const groups: { heading: string; rows: PaletteRow[] }[] = [
     { heading: "Collections", rows: results.collections },
     { heading: "Singles", rows: results.singles },
@@ -276,6 +277,11 @@ function PaletteResultsList({
               ? "No results found."
               : "Still loading collections and Singles…"}
         </CommandEmpty>
+        {/* Entries and Singles found by title, first, once text is typed:
+          the server's search, as this reader. */}
+        {search.trim() !== "" && (
+          <EntrySearchResults search={search} onSelect={onSelect} />
+        )}
         {drawn.map((group, index) => (
           <PaletteGroup
             key={group.heading}
