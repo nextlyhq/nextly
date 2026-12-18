@@ -1368,6 +1368,7 @@
     "busy-table-tries-hold-their-bounds",
     "button-focus-ring-is-visible",
     "cache-collection-registry-reads",
+    "cache-components-installed-nextly-builds",
     "cache-components-off-until-supported",
     "cache-components-on-by-default",
     "cache-components-reads-use-cache",

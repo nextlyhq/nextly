@@ -98,7 +98,7 @@ Leave off `-y` and the CLI asks. Each question also has a flag, and a flag answe
 | Database | SQLite, PostgreSQL or MySQL. PostgreSQL and MySQL need a running server and its connection string, which the CLI asks for next; with `-y` it writes a placeholder to `.env` for you to replace, and prints the commands that add the features once it is set. | `--db sqlite`, `--db postgres`, `--db mysql` |
 | Features | Page Builder, SEO, Forms, and more than one language. Website ticks the first three; Blank none. | `--features page-builder,seo,forms`, or `--features none` |
 | Where are uploaded images kept? | The project's folder (the default), Vercel Blob, Amazon S3, or decide later. This release sets up only the project's folder when it creates the project; see [Media & Storage](/docs/guides/media-storage) for the others. | `--images local` |
-| Set up coding tools? | Claude Code, Cursor and Codex, all ticked. This release writes the same skills for all three. A Plugin project gets none. | `--agents none` leaves them out |
+| Set up coding tools? | Claude Code, Cursor and Codex, all ticked. The same skills are written where the tools you tick read them: `.claude/skills/` for Claude Code, `.agents/skills/` for Cursor and Codex. A Plugin project gets none. | `--agents none` leaves them out |
 
 The full list of flags, presets and what each answer sets up in this release is in [Installation](/docs/getting-started/installation#flags).
 
