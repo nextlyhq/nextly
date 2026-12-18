@@ -59,6 +59,7 @@ import {
 } from "../busy-table/tries";
 import type { HolderReport } from "../busy-table/types";
 import { prepareTryWatchdog } from "../busy-table/watchdog";
+import { getActiveConfiguredPlugins } from "../extension/active-schema";
 import { getActiveExtensionSchema } from "../extension/build-extension-schema";
 import {
   refusingNewDanglingReferences,
@@ -897,6 +898,9 @@ export class PushSchemaPipeline {
     // index on that table, because the desired state it built knew nothing
     // about it.
     const extensions = getActiveExtensionSchema(dialect);
+    // Every plugin the configuration lists, published with the schema: which owners still have
+    // their parts, read once for the whole push (`kept-elements.ts`, `removed-elements.ts`).
+    const configuredPlugins = getActiveConfiguredPlugins();
     const scope = computeJournalScope(
       source,
       args.uiTargetSlug,
@@ -937,10 +941,14 @@ export class PushSchemaPipeline {
     // And on what plugins' scopes hold back from switched-off types: a type
     // switched on again, or its plugin removed, leaves `desired` as it was
     // while its kept column is no longer kept (`kept-scope-fields.ts`).
+    // And on the plugins the configuration lists: a plugin put back in a version that declares no
+    // schema leaves both of the above as they were, while what it added is no longer kept for it
+    // (`kept-elements.ts`).
     const cacheKey = {
       desired: args.desired,
       extensions: extensions?.fingerprint ?? null,
       withheld: currentWithheldScopeFields(),
+      configuredPlugins: [...configuredPlugins].sort(),
     };
     const cachedSnapshot = getCachedSnapshot();
     if (cachedSnapshot !== undefined && dequal(cacheKey, cachedSnapshot)) {
@@ -1201,6 +1209,7 @@ export class PushSchemaPipeline {
           db,
           dialect,
           schema: extensions,
+          configuredPlugins,
           managedTables: managedTableNames,
           live: liveSnapshot,
           record: true,
@@ -1421,6 +1430,7 @@ export class PushSchemaPipeline {
             db,
             dialect,
             extensions,
+            configuredPlugins,
             rows: elementOwners?.rows,
           }),
           // A push has the fields' columns, not their definitions: each column names its field.

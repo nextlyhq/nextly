@@ -21,6 +21,11 @@ let adminMounts = 0;
  * the dialog has no trigger to return focus to and would leave it on the page.
  */
 let returnFocusTo: HTMLElement | null = null;
+/**
+ * The text the palette opens holding, given by the opener (the Content panel's
+ * box hands over what was typed into it), and empty once the palette closes.
+ */
+let startingText = "";
 const listeners = new Set<Listener>();
 
 function emit(): void {
@@ -40,6 +45,7 @@ export function isPaletteOpen(): boolean {
 
 export function setPaletteOpen(next: boolean): void {
   if (open === next) return;
+  if (!next) startingText = "";
   if (next && typeof document !== "undefined") {
     const focused = document.activeElement;
     returnFocusTo = focused instanceof HTMLElement ? focused : null;
@@ -63,12 +69,31 @@ export function takeReturnFocus(): HTMLElement | null {
  * `returnTo` names where focus goes back on close, for an opener that can't
  * rely on holding focus as it opens: Safari and Firefox on macOS leave focus
  * on the page when a button is clicked, and the drawer's close leaves it on
- * the page too. Without one, what had focus at opening gets it back.
+ * the page too. Without one, what had focus at opening gets it back. `text`
+ * is what the search box opens holding: what was typed where the palette was
+ * opened from, so nothing typed is lost on the way.
  */
-export function openCommandPalette(returnTo?: HTMLElement | null): void {
-  if (open) return;
+export function openCommandPalette(
+  returnTo?: HTMLElement | null,
+  text = ""
+): void {
+  if (open) {
+    // Typed while the palette was still on its way: kept with what opened it,
+    // so a word typed quickly arrives whole rather than as its first letter.
+    if (text !== "") {
+      startingText += text;
+      emit();
+    }
+    return;
+  }
+  startingText = text;
   setPaletteOpen(true);
   if (returnTo) returnFocusTo = returnTo;
+}
+
+/** The text the palette opened holding, for its search box to start from. */
+export function paletteStartingText(): string {
+  return startingText;
 }
 
 export function adminPaletteMounted(): boolean {
