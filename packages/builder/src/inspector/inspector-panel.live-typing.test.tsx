@@ -529,23 +529,29 @@ describe("the Style tab's typed fields", () => {
 });
 
 describe("the Style tab's drags", () => {
-  /** The frames asked for and not yet drawn, run by `frame()`. */
-  let frames: FrameRequestCallback[] = [];
+  /**
+   * The frames asked for and not yet drawn, by id, run by `frame()`. Ids are
+   * never reused, so a frame cancelled after an earlier `frame()` drew its
+   * batch cancels nothing rather than a frame asked for since.
+   */
+  let frames = new Map<number, FrameRequestCallback>();
+  let lastFrame = 0;
   function frame(): void {
-    const due = frames;
-    frames = [];
+    const due = [...frames.values()];
+    frames = new Map();
     act(() => {
       for (const draw of due) draw(0);
     });
   }
   beforeEach(() => {
-    frames = [];
+    frames = new Map();
     vi.stubGlobal("requestAnimationFrame", (draw: FrameRequestCallback) => {
-      frames.push(draw);
-      return frames.length;
+      lastFrame += 1;
+      frames.set(lastFrame, draw);
+      return lastFrame;
     });
     vi.stubGlobal("cancelAnimationFrame", (id: number) => {
-      frames[id - 1] = () => undefined;
+      frames.delete(id);
     });
   });
   afterEach(() => {
