@@ -592,10 +592,11 @@ function LinkEditor({
           describedBy={hintId}
           onCommit={label => write(editLink(latest(), link.id, { label }))}
         />
-        {/* What an empty label does: a picked page's title stands in; a
-            typed link has nothing to stand in, so it is left out. */}
+        {/* What an empty label does, by the row's own answer: a picked
+            page's title stands in; a typed link, or a page with no title,
+            has nothing to stand in, so it is left out. */}
         <p className="nx-inspector__note" id={hintId}>
-          {link.entryId === undefined
+          {drawsNoWords({ ...link, label: "" }, page)
             ? MENU_LINKS_WORDS.labelNeeded
             : MENU_LINKS_WORDS.labelFromPage}
         </p>

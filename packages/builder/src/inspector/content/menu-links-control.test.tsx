@@ -340,6 +340,29 @@ describe("the rows", () => {
     expect(label.placeholder).toBe("");
   });
 
+  it("says a picked page with no title and no label is left out too, with the same note", async () => {
+    const { findSitePages } = sitePages([
+      ...SITE,
+      {
+        collection: "pages",
+        id: "blank",
+        title: "  ",
+        path: "/blank",
+        published: true,
+      },
+    ]);
+    render(<Host initial={[page("blank")]} services={{ findSitePages }} />);
+    expect(
+      await screen.findByText(/No label · left out of the menu on the site/)
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Write a label" }));
+    expect(
+      await screen.findByText(
+        "Left empty, the link is left out of the menu on the site."
+      )
+    ).toBeTruthy();
+  });
+
   it("says nothing of a picked page's label until the page is read", async () => {
     const findSitePages = vi.fn(
       () => new Promise<{ pages: SitePage[] }>(() => undefined)
