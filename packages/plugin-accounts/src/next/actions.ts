@@ -1,6 +1,4 @@
 import { NextlyError } from "@nextlyhq/plugin-sdk";
-import { cookies, headers } from "next/headers";
-import { redirect } from "next/navigation";
 
 import type { AccountsServer } from "../server/contract";
 import {
@@ -9,6 +7,8 @@ import {
   type FieldOutcome,
 } from "../server/fields";
 import { accountsServer } from "../server/installed";
+
+import { redirectTo, requestCookies, requestHeaders } from "./request";
 
 /**
  * What an account action answers its form, for React's `useActionState`:
@@ -81,7 +81,7 @@ function accountAction(
         : server.returnPath(next, "");
     // Outside any try: a redirect is thrown, and Next.js answers it with a
     // 303, which a browser without JavaScript follows.
-    if (target !== "") redirect(target);
+    if (target !== "") await redirectTo(target);
 
     return state;
   };
@@ -94,15 +94,15 @@ async function settle(
   form: FormData
 ): Promise<AccountFormState> {
   try {
-    const requestHeaders = await headers();
+    const sent = await requestHeaders();
     // Next.js checks a server action's origin against the host it was sent
     // to; this checks it against the site's configured origin, as the REST
     // endpoints do, before any flow runs.
-    server.checkOrigin(requestHeaders);
+    server.checkOrigin(sent);
     const outcome = await callWithFields(
       action,
       server,
-      server.visitorFrom(requestHeaders),
+      server.visitorFrom(sent),
       name => text(form, name)
     );
     await writeCookies(server, outcome);
@@ -129,7 +129,7 @@ async function writeCookies(
   server: AccountsServer,
   outcome: FieldOutcome
 ): Promise<void> {
-  const jar = await cookies();
+  const jar = await requestCookies();
   for (const change of outcome.cookies) {
     const { name, value, options } = server.cookieWrite(change);
     jar.set(name, value, { ...options });

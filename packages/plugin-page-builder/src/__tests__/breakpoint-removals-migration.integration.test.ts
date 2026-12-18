@@ -52,6 +52,7 @@ import {
 import type { createAdapter } from "nextly/database";
 import { describe, expect, it } from "vitest";
 
+import { BINDING_USES_FORMAT } from "../bindings-report/uses";
 import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
 import { migrations } from "../schema/migrations";
 import {
@@ -641,18 +642,45 @@ describe.each(getConfiguredTestDialects())(
         await opened.close();
         opened = undefined;
 
-        await site.nextly(undefined, "plugins", "install", "--all");
+        const install = await site.nextly(
+          undefined,
+          "plugins",
+          "install",
+          "--all"
+        );
         const installed = await ledger(site.nextly);
         expect(installed.map(entry => entry.filename)).toEqual(
           migrations.map(module => ledgerName(module.name))
         );
         expect(installed.every(entry => entry.status === "applied")).toBe(true);
+        // Every module recorded, some run: the reset, a data module, among
+        // them, where a schema module whose tables sync made is adopted,
+        // recorded without running. Which of the others run differs by
+        // dialect, so the count is read, not fixed.
+        const counted = /Plugin migrations: (\d+) applied, (\d+) adopted/.exec(
+          install.stdout
+        );
+        expect(counted, install.stdout).not.toBe(null);
+        const ran = Number(counted?.[1]);
+        expect(ran).toBeGreaterThan(0);
+        expect(ran + Number(counted?.[2])).toBe(migrations.length);
         opened = await openAdapter(database);
         const rows = rowsOn(dialect, opened.adapter);
-        expect(await rows.column(OPTIONS_TABLE, "filled-mark", "value")).toBe(
-          "0"
-        );
-        expect(await rows.column(RUNS_TABLE, "full-run", "checked")).toBe(null);
+        // And nothing still says the index was filled before it. The same
+        // command's start seeds the starter header and footer on this site,
+        // and those writes start the bindings report's check of every
+        // document, which may finish before the command ends: then the mark
+        // is the one a complete check writes, and the check is recorded
+        // against this site's schema, not the one seeded above.
+        const mark = await rows.column(OPTIONS_TABLE, "filled-mark", "value");
+        const checked = await rows.column(RUNS_TABLE, "full-run", "checked");
+        if (mark === "0") {
+          expect(checked).toBe(null);
+        } else {
+          expect(mark).toBe(String(BINDING_USES_FORMAT));
+          expect(checked).not.toBe(null);
+          expect(checked).not.toBe("fingerprint-before");
+        }
         // Filled again, as the next jobs pass would.
         await opened.adapter.executeQuery(
           dialect === "mysql"
