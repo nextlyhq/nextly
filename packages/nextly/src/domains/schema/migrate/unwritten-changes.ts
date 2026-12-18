@@ -60,7 +60,10 @@ import {
   recordsForTheFirstTime,
 } from "../pending/pending-changes";
 import { pendingChanges } from "../pending/plan-pending";
-import type { Operation } from "../pipeline/diff/types";
+import type {
+  ChangeColumnCollationOp,
+  Operation,
+} from "../pipeline/diff/types";
 
 /** The declared entities, as `migrate:create` generates from them. */
 export interface DeclaredEntities {
@@ -120,6 +123,11 @@ export interface UnwrittenChanges {
    * newest snapshot asks for (`besideNotRecorded`): a notice, never a change.
    */
   besideNotRecorded?: readonly BesideFile[];
+  /**
+   * The collation moves `migrate:create` would write for columns the newest snapshot records with no
+   * collation (`collationsNotRecorded`): a notice, never a change.
+   */
+  collationsNotRecorded?: readonly ChangeColumnCollationOp[];
 }
 
 /** Whether `changes` names nothing. */
@@ -198,10 +206,17 @@ export function compareWithNewestSnapshot(args: {
     entities,
     settings,
   });
+  const tables = recordsTranslationsTables(latest)
+    ? pending.tables
+    : pending.diffed;
+  const unrecorded = collationsNotRecorded(tables, latest);
+  const unrecordedOps = new Set<Operation>(unrecorded);
   return {
     // With no file of the translations tables named, what one does to the main table is named
-    // itself: the snapshot does record that table.
-    tables: recordsTranslationsTables(latest) ? pending.tables : pending.diffed,
+    // itself: the snapshot does record that table. A collation the snapshot never recorded is a
+    // notice of its own, not one of them.
+    tables: tables.filter(op => !unrecordedOps.has(op)),
+    ...(unrecorded.length === 0 ? {} : { collationsNotRecorded: unrecorded }),
     beside: pending.beside.filter(file => !notRecorded.includes(file)),
     ...(notRecorded.length === 0 ? {} : { besideNotRecorded: notRecorded }),
     settings,
@@ -218,6 +233,35 @@ export function compareWithNewestSnapshot(args: {
     noSnapshot: latest === null,
     perLanguageMoves: pending.perLanguageMoves,
   };
+}
+
+/**
+ * The collation moves in `tables` whose column the newest snapshot records with no collation at all.
+ *
+ * A snapshot written before collations were recorded says nothing about any column's collation, and
+ * `migrate:create` reads that silence as the table's default (`withUnrecordedCollations`), so its next
+ * file moves a column a release now declares with one (MySQL's `slug`). The configuration did not
+ * change, so, as with settings and permissions such a snapshot predates, its silence is never a
+ * difference here: `nextly migrate`, a production start and `migrate:check` give a notice and carry
+ * on. A collation the snapshot does record, the table's default included, is compared as before.
+ */
+function collationsNotRecorded(
+  tables: readonly Operation[],
+  latest: { data: SnapshotFile } | null
+): ChangeColumnCollationOp[] {
+  if (latest === null) return [];
+  const recorded = new Map(
+    latest.data.snapshot.tables.map(table => [
+      table.name,
+      new Map(table.columns.map(column => [column.name, column])),
+    ])
+  );
+  return tables.filter((op): op is ChangeColumnCollationOp => {
+    if (op.type !== "change_column_collation") return false;
+    // Only a column the snapshot holds and says nothing of: one it lacks is no silence of its.
+    const column = recorded.get(op.tableName)?.get(op.columnName);
+    return column !== undefined && column.collation === undefined;
+  });
 }
 
 /** The list of `DeclaredEntities` each kind of entity's settings are recorded under. */
