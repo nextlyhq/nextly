@@ -1,0 +1,263 @@
+/**
+ * A site's own nodes join each page's graph, linked by `@id`.
+ *
+ * What each case pins:
+ * - the function is asked with the page and the `@id`s of the plugin's own
+ *   nodes, and what it answers is served in the page's one graph, through
+ *   the plugin's page-metadata provider;
+ * - a node reusing an `@id` the graph already has is left out, so the
+ *   plugin's own node is the one served;
+ * - a node JSON cannot state, or that throws as it is read, is left out,
+ *   and keys holding `undefined` are dropped as `JSON.stringify` drops them;
+ * - a function that throws leaves the plugin's graph as it was;
+ * - a value holding `</script>`, `<!--` or a line separator cannot end the
+ *   script element the graph is placed in, and reads back unchanged;
+ * - a value that is not a function is refused when the plugin is created.
+ */
+import type {
+  PageMetadataInput,
+  PageMetadataResolver,
+  PluginContext,
+} from "@nextlyhq/plugin-sdk";
+import { jsonLdScriptProps } from "nextly/runtime";
+import { describe, expect, it, vi } from "vitest";
+
+import { siteView } from "../../__tests__/site-view";
+import { seoPlugin } from "../../plugin";
+import { withStructuredData } from "../provider";
+import { rulesFromOptions } from "../rules";
+import type {
+  SiteStructuredDataNodes,
+  StructuredDataPage,
+} from "../site-nodes";
+
+vi.mock("@nextlyhq/plugin-sdk", async importOriginal => ({
+  ...(await importOriginal<typeof import("@nextlyhq/plugin-sdk")>()),
+  publicAddressOf: async () => ({ status: "resolved", path: "/shop/mower" }),
+  languageAddressOf: async (path: string) => ({ status: "resolved", path }),
+  // Nothing saved in the SEO settings, so the plugin's options answer.
+  getCachedNextly: async () => ({ findSingle: async () => ({}) }),
+}));
+
+// The address record, holding no address here.
+vi.mock("../../address-record/store", async importOriginal => ({
+  ...(await importOriginal()),
+  ...(await import("../../address-record/__tests__/record-double"))
+    .recordDouble,
+}));
+
+const logger = { warn: vi.fn(), error: vi.fn(), info: vi.fn(), debug: vi.fn() };
+
+/** A context whose content types declare no relationships. */
+const ctx = {
+  config: {},
+  logger,
+  publicAddresses: { defaultLanguage: async () => "en" },
+  services: {
+    ownCollections: { listEntries: async () => ({ data: [] }) },
+    collections: {
+      getCollection: async () => ({ schemaDefinition: { fields: [] } }),
+    },
+  },
+  self: { singles: {}, collections: {} },
+  site: siteView(),
+} as unknown as PluginContext;
+
+const input: PageMetadataInput = {
+  path: "/shop/mower",
+  source: {
+    kind: "entry",
+    collection: "pages",
+    entry: { id: "p1", title: "Mower" },
+  },
+  code: {},
+  derived: {},
+};
+
+const head: PageMetadataResolver = {
+  resolve: () => ({ title: "Mower", canonical: "/shop/mower" }),
+};
+
+const PAGE_ID = "https://example.com/shop/mower#webpage";
+const ORGANIZATION_ID = "https://example.com/#organization";
+const WEBSITE_ID = "https://example.com/#website";
+
+/** The provider with the site's `nodes`, on a site with a brand. */
+function resolverWith(nodes: SiteStructuredDataNodes): PageMetadataResolver {
+  return withStructuredData(
+    ctx,
+    head,
+    rulesFromOptions("https://example.com", { brand: { name: "Example" } }),
+    nodes
+  );
+}
+
+/** A product node linked to the page and the organisation. */
+const productOf = (page: StructuredDataPage) => ({
+  "@type": "Product",
+  "@id": `${page.url}#product`,
+  name: "Mower",
+  mainEntityOfPage: { "@id": page.ids.page },
+  brand: { "@id": page.ids.owner },
+  offers: { "@type": "Offer", price: 249, priceCurrency: "USD" },
+});
+
+describe("structuredData.nodes", () => {
+  it("is asked with the page and the plugin's @ids, and its nodes join the graph", async () => {
+    let asked: StructuredDataPage | undefined;
+    const answer = await resolverWith(page => {
+      asked = page;
+      return [productOf(page)];
+    }).resolve(input);
+
+    expect(asked).toMatchObject({
+      path: "/shop/mower",
+      url: "https://example.com/shop/mower",
+      source: input.source,
+      ids: { page: PAGE_ID, website: WEBSITE_ID, owner: ORGANIZATION_ID },
+    });
+    const nodes = answer.structuredData ?? [];
+    // The plugin's own nodes are there, the site's product after them,
+    // and each id it links to names a node of the same graph.
+    const ids = nodes.map(each => each["@id"]);
+    expect(ids).toEqual(
+      expect.arrayContaining([ORGANIZATION_ID, WEBSITE_ID, PAGE_ID])
+    );
+    const product = nodes.at(-1);
+    expect(product).toEqual({
+      "@type": "Product",
+      "@id": "https://example.com/shop/mower#product",
+      name: "Mower",
+      mainEntityOfPage: { "@id": PAGE_ID },
+      brand: { "@id": ORGANIZATION_ID },
+      offers: { "@type": "Offer", price: 249, priceCurrency: "USD" },
+    });
+  });
+
+  it("reaches every page through the plugin's page-metadata provider", async () => {
+    const plugin = seoPlugin({
+      collections: ["pages"],
+      baseUrl: "https://example.com",
+      structuredData: { nodes: page => [productOf(page)] },
+    });
+    const service = plugin.contributes?.services?.pageMetadata as (
+      context: PluginContext
+    ) => PageMetadataResolver;
+
+    const answer = await service(ctx).resolve(input);
+
+    expect(answer.structuredData?.map(each => each["@type"])).toContain(
+      "Product"
+    );
+  });
+
+  it("leaves out a node reusing an @id the graph has, so the plugin's node is served", async () => {
+    logger.warn.mockClear();
+    const answer = await resolverWith(page => [
+      { "@type": "Organization", "@id": page.ids.owner, name: "Someone else" },
+      productOf(page),
+      { "@type": "Thing", "@id": `${page.url}#product`, name: "Twice" },
+    ]).resolve(input);
+
+    const nodes = answer.structuredData ?? [];
+    const organization = nodes.filter(each => each["@id"] === ORGANIZATION_ID);
+    expect(organization).toHaveLength(1);
+    expect(organization[0]?.name).toBe("Example");
+    const products = nodes.filter(
+      each => each["@id"] === "https://example.com/shop/mower#product"
+    );
+    expect(products.map(each => each.name)).toEqual(["Mower"]);
+    expect(logger.warn).toHaveBeenCalledTimes(2);
+  });
+
+  it("leaves out a node JSON cannot state, and drops keys holding undefined", async () => {
+    logger.warn.mockClear();
+    const cycle: Record<string, unknown> = { "@type": "Thing" };
+    cycle.self = cycle;
+    class Price {
+      amount = 1;
+    }
+    // A list of two holes, which JSON would write as two nulls.
+    const holes: unknown[] = [];
+    holes.length = 2;
+    const answer = await resolverWith(() => [
+      { "@type": "Event", startDate: new Date("2026-12-18") },
+      { "@type": "Offer", price: Number.NaN },
+      { "@type": "Offer", price: new Price() },
+      { "@type": "Thing", sameAs: [undefined] },
+      cycle,
+      {
+        "@type": "Thing",
+        get name(): string {
+          throw new Error("unreadable");
+        },
+      },
+      { "@type": "Thing", sameAs: holes },
+      { "@type": "Thing", name: "Kept", description: undefined },
+    ]).resolve(input);
+
+    const added = (answer.structuredData ?? []).filter(
+      each => each["@type"] === "Thing" || each["@type"] === "Offer"
+    );
+    expect(added).toEqual([{ "@type": "Thing", name: "Kept" }]);
+    expect(logger.warn).toHaveBeenCalledTimes(7);
+  });
+
+  it("serves the plugin's graph alone when the function throws", async () => {
+    logger.error.mockClear();
+    const without = await resolverWith(() => []).resolve(input);
+
+    const answer = await resolverWith(() => {
+      throw new Error("catalogue down");
+    }).resolve(input);
+
+    expect(answer.structuredData).toEqual(without.structuredData);
+    expect(logger.error).toHaveBeenCalledOnce();
+  });
+
+  it("cannot change the plugin's own nodes", async () => {
+    const without = await resolverWith(() => []).resolve(input);
+
+    const answer = await resolverWith(page => {
+      for (const each of page.graph as Array<Record<string, unknown>>) {
+        each.name = "Changed";
+      }
+      return [];
+    }).resolve(input);
+
+    expect(answer.structuredData).toEqual(without.structuredData);
+  });
+
+  it("cannot end the script element the graph is placed in", async () => {
+    const hostile =
+      "</script><script>alert(1)</script><!-- \u2028\u2029 & </SCRIPT >";
+    const answer = await resolverWith(page => [
+      { ...productOf(page), name: hostile, description: hostile },
+    ]).resolve(input);
+
+    // The graph as core writes it into the page's JSON-LD script element:
+    // `jsonLdScriptProps` is the public face of the one escaping every
+    // route that serves the graph uses.
+    const text = jsonLdScriptProps({
+      "@context": "https://schema.org",
+      "@graph": answer.structuredData ?? [],
+    }).dangerouslySetInnerHTML.__html;
+
+    expect(text).not.toMatch(/<\/script/i);
+    expect(text).not.toContain("<!--");
+    expect(text).not.toMatch(/[<>&\u2028\u2029]/);
+    // Escaped, not removed: the value reads back as the site wrote it.
+    const graph = (
+      JSON.parse(text) as { "@graph": Array<Record<string, unknown>> }
+    )["@graph"];
+    expect(graph.find(each => each["@type"] === "Product")?.name).toBe(hostile);
+  });
+
+  it("is refused when the plugin is created, where it is not a function", () => {
+    expect(() =>
+      seoPlugin({
+        structuredData: { nodes: [] as unknown as SiteStructuredDataNodes },
+      })
+    ).toThrow(/seoPlugin: structuredData\.nodes must be a function/);
+  });
+});
