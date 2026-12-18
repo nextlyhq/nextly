@@ -259,6 +259,8 @@ describeEachDialect(
         { collectionName: "posts" },
         { fields, confirmed: true, schemaVersion }
       );
+      // The process saw the tables as they were; it is told to look again.
+      expireCompanionReadiness(current.adapter as object);
     }
 
     /** A translated collection `posts` as the earlier release left it, its value on the main row. */
@@ -422,6 +424,73 @@ describeEachDialect(
           en: "Kept",
         });
         expect(await subtitleRead(layout.entry, fieldGroup)).toBe("Kept");
+      });
+
+      // The start leaves the main column standing beside the companion, so the default language's
+      // value exists in BOTH tables — the companion's is the one reads and writes serve, and an
+      // edit made after the start lands there. The save's move of the still-standing main column
+      // then copies that stale value into the companion as it drops the column: written companion
+      // values must survive the move (`keepWritten`, as the column's own seed keeps), or every
+      // edit made between the start and the save is lost.
+      it(`a ${kind}: the move of a still-standing main column keeps an English edit made after the start`, async () => {
+        const layout = await seed();
+
+        await developmentStart(layout);
+
+        // The edit, made in the companion after the start; and a second entry created after it,
+        // whose value never touched the main column.
+        await query(
+          `UPDATE ${q(`${layout.main}_locales`)} SET ${q("subtitle")} = 'Edited' WHERE ${q("_parent")} = '${layout.row}' AND ${q("_locale")} = 'en'`
+        );
+        const second = fieldGroup
+          ? null
+          : await handler()
+              .getEntryService()
+              .createEntry(
+                { collectionName: "posts", overrideAccess: true, locale: "en" },
+                { heading: "Second", subtitle: "Fresh" }
+              );
+        expect(second === null || second.success, JSON.stringify(second)).toBe(
+          true
+        );
+        const secondId =
+          second === null ? null : String((second.data as { id: unknown }).id);
+
+        // The move the save's apply runs for the main column the start left standing: the field
+        // as the main table still holds it (shared), and as the change leaves it (translated).
+        const { moveValuesOfFieldsJoiningTranslation } = await import(
+          "../../i18n/runtime/move-joining-values"
+        );
+        const moved = await moveValuesOfFieldsJoiningTranslation(
+          adapter() as unknown as Parameters<
+            typeof moveValuesOfFieldsJoiningTranslation
+          >[0],
+          {
+            slug: fieldGroup ? "lug_parts" : "posts",
+            tableName: layout.main,
+            builtBy: fieldGroup ? "fieldGroup" : "collection",
+            defaultLocale: "en",
+            oldFields: [
+              { name: "heading", type: "text", localized: true },
+              { name: "subtitle", type: "text", localized: false },
+            ],
+            newFields: FIELDS as Parameters<
+              typeof moveValuesOfFieldsJoiningTranslation
+            >[1]["newFields"],
+            wasLocalized: true,
+            isLocalized: true,
+            wasStatus: false,
+            status: false,
+          }
+        );
+        expect(moved).toContain("subtitle");
+
+        // The values written after the start are still there — the stale main value did not come
+        // back over them.
+        expect(await subtitleRead(layout.entry, fieldGroup)).toBe("Edited");
+        if (secondId !== null) {
+          expect(await subtitleRead(secondId, fieldGroup)).toBe("Fresh");
+        }
       });
 
       it(`a ${kind}: in production before the migration, a read and a save lose nothing, and a refusal says to run it`, async () => {

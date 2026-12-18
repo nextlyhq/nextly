@@ -170,8 +170,12 @@ export function buildFieldsJoiningTranslationStatements(args: {
     buildMissingDefaultRowsInsert(ref, names, {
       status: args.status && (args.companionStatus ?? args.status),
     }),
-    // Existing rows keep their own publishing state: only the values move.
-    ...buildDefaultLocaleRefreshStatements(ref, names),
+    // Existing rows keep their own publishing state: only the values move. And they keep their
+    // own VALUES too (`keepWritten`): the companion column may already hold values written after
+    // an unattended boot seeded it from main — the default language's edit, made while the main
+    // column stood stale beside it. Copying main over it unconditionally would replace that edit
+    // with the stale value; a column born in this plan holds nothing, and is filled as before.
+    ...buildDefaultLocaleRefreshStatements(ref, names, { keepWritten: true }),
   ];
 
   if (!args.companionExists) {
