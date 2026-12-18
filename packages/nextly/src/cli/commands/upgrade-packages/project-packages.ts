@@ -96,14 +96,16 @@ export function declaredNextlyPackages(manifest: Manifest): DeclaredPackage[] {
 }
 
 /**
- * How `manifest` declares `name`, or undefined where none of its install sections does: the
- * first section naming it, as `declaredNextlyPackages` reads each.
+ * Every declaration `manifest` makes of `name`, one per install section that names it, in the
+ * sections' order. More than one is possible, and the package manager installs what the one it
+ * ranks highest says (npm: `optionalDependencies` over `dependencies`), so a change to the package
+ * changes every one.
  */
-export function declaredPackage(
+export function declarationsOf(
   manifest: Manifest,
   name: string
-): DeclaredPackage | undefined {
-  return declaredPackages(manifest, candidate => candidate === name)[0];
+): DeclaredPackage[] {
+  return declaredPackages(manifest, candidate => candidate === name);
 }
 
 /** Every package `manifest` declares whose name `accept` takes, in the order it declares them. */

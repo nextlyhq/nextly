@@ -339,11 +339,9 @@ async function move(
         section,
         spec: version,
       })),
-      ...frameworks.moves.map(({ name, section, spec }) => ({
-        name,
-        section,
-        spec,
-      })),
+      ...frameworks.moves.flatMap(({ name, declarations }) =>
+        declarations.map(({ section, spec }) => ({ name, section, spec }))
+      ),
     ])
   );
   log(`Installing with ${manager}...`);

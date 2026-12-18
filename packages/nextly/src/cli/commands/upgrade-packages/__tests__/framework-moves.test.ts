@@ -70,10 +70,9 @@ describe("the framework packages an upgrade moves", () => {
       moves: [
         {
           name: "next",
-          section: "dependencies",
+          declarations: [{ section: "dependencies", spec: "16.5.3" }],
           from: "16.4.6",
           to: "16.5.3",
-          spec: "16.5.3",
           supported: "^16.5.1",
         },
       ],
@@ -98,12 +97,58 @@ describe("the framework packages an upgrade moves", () => {
       })
     );
     expect(
-      plan.moves.map(({ name, section, spec }) => ({ name, section, spec }))
+      plan.moves.map(({ name, declarations }) => ({ name, declarations }))
     ).toEqual([
-      { name: "next", section: "devDependencies", spec: "~16.5.3" },
-      { name: "react", section: "dependencies", spec: "^19.3.2" },
-      { name: "react-dom", section: "dependencies", spec: "^19.3.2" },
+      {
+        name: "next",
+        declarations: [{ section: "devDependencies", spec: "~16.5.3" }],
+      },
+      {
+        name: "react",
+        declarations: [{ section: "dependencies", spec: "^19.3.2" }],
+      },
+      {
+        name: "react-dom",
+        declarations: [{ section: "dependencies", spec: "^19.3.2" }],
+      },
     ]);
+  });
+
+  it("rewrites every declaration of a package declared in more than one section", async () => {
+    // npm installs what `optionalDependencies` says over `dependencies`: rewriting only one
+    // would leave the installed next where it was, and the upgrade would be put back.
+    const plan = await planFrameworkMoves(
+      inputs({
+        manifest: {
+          dependencies: { next: "16.4.6", react: "^19.3.0" },
+          optionalDependencies: { next: "^16.4.6" },
+        },
+      })
+    );
+    expect(
+      plan.moves.map(({ name, declarations }) => ({ name, declarations }))
+    ).toEqual([
+      {
+        name: "next",
+        declarations: [
+          { section: "dependencies", spec: "16.5.3" },
+          { section: "optionalDependencies", spec: "^16.5.3" },
+        ],
+      },
+    ]);
+  });
+
+  it("leaves a package one of whose declarations is not a version of the registry", async () => {
+    const plan = await planFrameworkMoves(
+      inputs({
+        manifest: {
+          dependencies: { next: "16.4.6" },
+          devDependencies: { next: "workspace:*" },
+        },
+      })
+    );
+    expect(plan.moves).toEqual([]);
+    expect(plan.notes[0]).toContain("`workspace:*`");
   });
 
   it("moves nothing where every package is inside its range, and asks no registry", async () => {

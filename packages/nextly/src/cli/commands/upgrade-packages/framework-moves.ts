@@ -26,7 +26,7 @@ import {
 } from "../../../runtime/framework-versions";
 
 import {
-  declaredPackage,
+  declarationsOf,
   type DeclaredPackage,
   type Manifest,
 } from "./project-packages";
@@ -35,13 +35,15 @@ import type { PeersAnswer, RegistryAnswer } from "./registry-releases";
 /** One framework package to move: where it is declared, from what to what, and why. */
 export interface FrameworkMove {
   name: FrameworkPackage;
-  section: DeclaredPackage["section"];
+  /**
+   * What `package.json` will declare in each section that declares it: `to`, keeping a `^` or `~`
+   * that declaration had. Every one, since the manager installs what the one it ranks highest says.
+   */
+  declarations: Pick<DeclaredPackage, "section" | "spec">[];
   /** The version installed now. */
   from: string;
   /** The newest version inside `supported`. */
   to: string;
-  /** What `package.json` will declare: `to`, keeping a `^` or `~` the old declaration had. */
-  spec: string;
   /** The range the release declares. */
   supported: string;
 }
@@ -109,12 +111,13 @@ export async function planFrameworkMoves(
   for (const problem of problems) {
     const { name, installed, supported } = problem;
     const outside = `${name} ${installed} is outside the range nextly ${version} supports (${supported})`;
-    const declared = declaredPackage(inputs.manifest, name);
-    if (declared === undefined || !declared.fromRegistry) {
+    const declared = declarationsOf(inputs.manifest, name);
+    const unmovable = declared.find(declaration => !declaration.fromRegistry);
+    if (declared.length === 0 || unmovable !== undefined) {
       plan.notes.push(
-        declared === undefined
+        unmovable === undefined
           ? `${outside}, and this project's \`package.json\` does not declare it, so it was left as it is: install a version of ${name} inside ${supported}.`
-          : `${outside}, and \`package.json\` declares it as \`${declared.spec}\`, which is not a version of the registry, so it was left as it is: install a version of ${name} inside ${supported}.`
+          : `${outside}, and \`package.json\` declares it as \`${unmovable.spec}\`, which is not a version of the registry, so it was left as it is: install a version of ${name} inside ${supported}.`
       );
       continue;
     }
@@ -134,10 +137,12 @@ export async function planFrameworkMoves(
     }
     plan.moves.push({
       name,
-      section: declared.section,
+      declarations: declared.map(({ section, spec }) => ({
+        section,
+        spec: declaredLike(spec, to),
+      })),
       from: installed,
       to,
-      spec: declaredLike(declared.spec, to),
       supported,
     });
   }
