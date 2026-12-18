@@ -374,27 +374,37 @@ const NON_TEXT_INPUT_TYPES = new Set([
 ]);
 
 /**
- * How long after a character went into a field that has since left the page the keys still
- * count as typing. Long enough to cover the gap between two keystrokes of someone typing, short
- * enough that a pause hands the keyboard back to the shortcuts.
+ * How long after a key went into a field that has since left the page the keys still count as
+ * typing. Long enough to cover the gap between two keystrokes of someone typing, short enough
+ * that a pause hands the keyboard back to the shortcuts.
  */
 const VANISHED_FIELD_TYPING_MS = 1000;
 
-/** The field a character was last typed into, and when, as the manager remembers it. */
+/** The field a key was last typed into, and when, as the manager remembers it. */
 interface TypedInto {
-  element: { isConnected?: boolean };
+  element: {
+    isConnected?: boolean;
+    ownerDocument?: { defaultView?: unknown } | null;
+  };
   at: number;
 }
 
 /**
- * Whether a keystroke puts a character into a field: one character, with no Control or Command
- * held (Alt and AltGraph build characters on many layouts). Escape, Enter, Tab and the arrows are
- * not, and pressing one is how a person leaves a field on purpose.
+ * The keys a person presses to leave a field on purpose: to close what it is in, to submit it,
+ * or to move on. Every other key (a character, Backspace, Delete, an arrow) is part of editing
+ * it, and a run of those is what goes on after the field is taken away.
  */
-function typesCharacter(event: KeyboardEvent): boolean {
-  if ([...event.key].length !== 1) return false;
-  const altGraph = event.getModifierState?.("AltGraph") ?? false;
-  return altGraph || (!event.ctrlKey && !event.metaKey);
+const FIELD_LEAVING_KEYS = new Set(["Escape", "Enter", "Tab"]);
+
+/**
+ * Whether a field remembered by `typingInto` has left the page: removed from its document, or
+ * in a document whose frame was removed (an iframe's document keeps its elements connected).
+ */
+function hasLeftPage(element: TypedInto["element"]): boolean {
+  if (element.isConnected === false) return true;
+  const owner = element.ownerDocument;
+  if (owner === null || owner === undefined) return false;
+  return owner.defaultView === null || owner.defaultView === undefined;
 }
 
 /** The default answer to "does this fire while typing?", explained on `ShortcutBinding`. */
@@ -444,26 +454,28 @@ export function createShortcutManager(
    *
    * A field can be taken away under the person typing: a popover closed by something else, a
    * screen drawn again. Focus then falls to the page, and every key still being typed reached
-   * the single-key shortcuts, each letter of a word running a command. So keys that follow a
-   * character typed into a field now gone still count as typing until the person pauses
-   * (`VANISHED_FIELD_TYPING_MS`, timed from the last character) or acts elsewhere: a key that
-   * leaves a field on purpose (Escape, Enter) or a press of the pointer forgets the field. A
-   * field still on the page that lost focus is the person's own move, and is not remembered.
+   * the single-key shortcuts, each letter of a word running a command and a Backspace meant for
+   * a typo deleting the selected block. So keys that follow a key typed into a field now gone
+   * still count as typing until the person pauses (`VANISHED_FIELD_TYPING_MS`, timed from the
+   * last key) or acts elsewhere: a key that leaves a field on purpose (`FIELD_LEAVING_KEYS`) or
+   * a press of the pointer forgets the field. A field still on the page that lost focus is the
+   * person's own move, and is not remembered.
    */
   function typingInto(event: KeyboardEvent): boolean {
     const target = eventTarget(event);
+    const leaving = FIELD_LEAVING_KEYS.has(event.key);
     if (isTypingTarget(target)) {
-      typedInto = typesCharacter(event)
-        ? { element: target as TypedInto["element"], at: now() }
-        : null;
+      typedInto = leaving
+        ? null
+        : { element: target as TypedInto["element"], at: now() };
       return true;
     }
     const last = typedInto;
     if (
       last !== null &&
-      last.element.isConnected === false &&
-      now() - last.at <= VANISHED_FIELD_TYPING_MS &&
-      typesCharacter(event)
+      !leaving &&
+      hasLeftPage(last.element) &&
+      now() - last.at <= VANISHED_FIELD_TYPING_MS
     ) {
       last.at = now();
       return true;
@@ -1076,16 +1088,18 @@ export function createShortcutManager(
         }
       };
       // A press of the pointer is the person acting somewhere new: keys after it are not the
-      // rest of a word typed into a field that has gone (`typingInto`).
+      // rest of a word typed into a field that has gone (`typingInto`). Heard as it goes down,
+      // before a drag handle or the canvas can stop it on its way back up.
       const pointer = (): void => {
         typedInto = null;
       };
       target.addEventListener("keydown", listener);
-      target.addEventListener("pointerdown", pointer);
+      target.addEventListener("pointerdown", pointer, true);
       return () => {
         target.removeEventListener("keydown", listener);
-        target.removeEventListener("pointerdown", pointer);
-        typedInto = null;
+        // The field remembered is left as it is: another target (the canvas frame's document)
+        // going away says nothing about a field the person was typing in elsewhere.
+        target.removeEventListener("pointerdown", pointer, true);
         // A sequence belongs to the event stream that began it. A provider swapping targets
         // would otherwise let a `g` from the old document be completed by a `d` on the new one,
         // and a repeat inherit consumption state from keystrokes this target never saw.

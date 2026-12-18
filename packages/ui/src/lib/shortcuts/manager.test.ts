@@ -2762,10 +2762,16 @@ describe("a field taken away while the user types in it", () => {
     const manager = managerFor(false, () => time);
     const run = vi.fn();
     const save = vi.fn();
-    manager.register([binding("n", run), binding("mod+s", save)], {
-      name: "editor",
-      depth: 0,
-    });
+    const remove = vi.fn();
+    manager.register(
+      [
+        binding("n", run),
+        binding("mod+s", save),
+        // As the page builder binds it: delete the selected block.
+        binding("Backspace", remove, { whenTyping: false }),
+      ],
+      { name: "editor", depth: 0 }
+    );
     const detach = manager.attach(document);
     const field = document.createElement("input");
     document.body.append(field);
@@ -2774,8 +2780,10 @@ describe("a field taken away while the user types in it", () => {
       detach();
     });
     return {
+      manager,
       run,
       save,
+      remove,
       field,
       advance: (ms: number) => {
         time += ms;
@@ -2842,6 +2850,73 @@ describe("a field taken away while the user types in it", () => {
     t.typeInto("a");
     t.field.remove();
     document.body.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    t.typeOnPage("n");
+    expect(t.run).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a Backspace meant for a typo out of the editor's own Backspace", () => {
+    const t = setUp();
+    t.typeInto("a");
+    t.field.remove();
+    t.typeOnPage("Backspace");
+    expect(t.remove).not.toHaveBeenCalled();
+  });
+
+  it("counts editing keys typed before the field went as typing too", () => {
+    // A typo fixed, then the field taken away: the next letter is still the word's.
+    const t = setUp();
+    t.typeInto("a");
+    t.typeInto("Backspace");
+    t.field.remove();
+    t.typeOnPage("n");
+    expect(t.run).not.toHaveBeenCalled();
+  });
+
+  it("remembers the field when another target the manager listens on goes away", () => {
+    // The page builder's canvas frame is a second target; it is torn down as the screen is
+    // drawn again, which is exactly when the field was taken away.
+    const t = setUp();
+    const frameTarget = new EventTarget();
+    const detachFrame = t.manager.attach(frameTarget);
+    t.typeInto("a");
+    t.field.remove();
+    detachFrame();
+    t.typeOnPage("n");
+    expect(t.run).not.toHaveBeenCalled();
+  });
+
+  it("treats a field in a frame that was removed as gone", () => {
+    // A removed iframe's document keeps its elements connected to it, and loses its window.
+    // Modelled structurally, as a document from another realm reaches the manager: jsdom
+    // disconnects the frame's elements on removal, which a browser does not.
+    const t = setUp();
+    const frameDocument: { defaultView: unknown } = { defaultView: window };
+    const inFrame = {
+      nodeType: 1,
+      tagName: "INPUT",
+      type: "text",
+      isContentEditable: false,
+      isConnected: true,
+      ownerDocument: frameDocument,
+      getAttribute: () => null,
+    };
+    const typed = press("a");
+    Object.defineProperty(typed, "composedPath", { value: () => [inFrame] });
+    t.manager.handle(typed);
+    frameDocument.defaultView = null;
+    t.typeOnPage("n");
+    expect(t.run).not.toHaveBeenCalled();
+  });
+
+  it("forgets the field on a pointer press that something stops on its way up", () => {
+    const t = setUp();
+    t.typeInto("a");
+    t.field.remove();
+    const handle = document.createElement("div");
+    document.body.append(handle);
+    cleanUps.push(() => handle.remove());
+    handle.addEventListener("pointerdown", event => event.stopPropagation());
+    handle.dispatchEvent(new Event("pointerdown", { bubbles: true }));
     t.typeOnPage("n");
     expect(t.run).toHaveBeenCalledTimes(1);
   });

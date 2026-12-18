@@ -28,11 +28,14 @@ const server = vi.hoisted(() => ({
   /** Held until released, for the next capabilities request. */
   capabilitiesGate: null as Promise<void> | null,
   capabilityAsks: 0,
+  /** Every path asked, in order. */
+  asked: [] as string[],
 }));
 
 vi.mock("@admin/lib/api/protectedApi", () => ({
   protectedApi: {
     get: async (path: string) => {
+      server.asked.push(path);
       if (path === "/me/permissions") return EDITOR;
       if (path.split("?")[0] === "/me/capabilities") {
         server.capabilityAsks += 1;
@@ -60,6 +63,7 @@ vi.mock("../useLocaleParam", () => ({
 }));
 
 import { PermissionGuard } from "../../components/guards/PermissionGuard";
+import { protectedApi } from "../../lib/api/protectedApi";
 import { invalidateCurrentUserAccess } from "../current-user-access";
 import { invalidateContentCaches } from "../schema-change-invalidation";
 
@@ -131,6 +135,7 @@ beforeEach(() => {
   server.capabilities = answering(true);
   server.capabilitiesGate = null;
   server.capabilityAsks = 0;
+  server.asked = [];
   lifecycle.mounts = 0;
   lifecycle.unmounts = 0;
 });
@@ -199,6 +204,29 @@ describe("a schema change made elsewhere", () => {
     });
   });
 
+  it("does not let a first request asked before the change stand in for the new answer", async () => {
+    // The screen's first answer is still on its way when the change lands:
+    // asked before it, it may lack a collection the change just added, so it
+    // is asked again rather than taken as the answer after the change.
+    server.capabilities = answering(false);
+    const release = holdNextAnswer();
+    const client = newClient();
+    render(guarded(client));
+    await waitFor(() => expect(server.capabilityAsks).toBe(1));
+
+    server.capabilities = answering(true);
+    act(() => {
+      invalidateContentCaches(client);
+    });
+    await act(async () => {
+      release();
+      await Promise.resolve();
+    });
+
+    await screen.findByText("the editor");
+    expect(server.capabilityAsks).toBe(2);
+  });
+
   it("closes the screen when the new answer refuses it", async () => {
     const client = newClient();
     render(guarded(client));
@@ -222,21 +250,30 @@ describe("a schema change made elsewhere", () => {
     });
     render(guarded(client));
     await screen.findByText("the editor");
-    // Another content language's answer, cached and not on screen.
+    // Another content language's answer, cached and not on screen, asked
+    // through the server as the hook asks it.
     const elsewhere = ["currentUserCapabilities", "fr"];
-    client.setQueryData(elsewhere, {
-      ...answering(true),
-      askedAt: Date.now(),
+    const FRENCH = "/me/capabilities?locale=fr";
+    await client.prefetchQuery({
+      queryKey: elsewhere,
+      queryFn: async () => ({
+        ...(await protectedApi.get<CapabilitiesResponse>(FRENCH)),
+        askedAt: Date.now(),
+      }),
     });
+    const frenchAsks = () => server.asked.filter(p => p === FRENCH).length;
+    expect(frenchAsks()).toBe(1);
     const asked = server.capabilityAsks;
 
     act(() => {
       invalidateContentCaches(client);
     });
     await waitFor(() => expect(server.capabilityAsks).toBe(asked + 1));
-    // Marked stale, so returning to it asks again, but not fetched now: only
+    // Marked stale, so returning to it asks again, but not asked now: only
     // the answer on screen is.
-    expect(client.getQueryState(elsewhere)?.isInvalidated).toBe(true);
-    expect(server.capabilityAsks).toBe(asked + 1);
+    await waitFor(() =>
+      expect(client.getQueryState(elsewhere)?.isInvalidated).toBe(true)
+    );
+    expect(frenchAsks()).toBe(1);
   });
 });

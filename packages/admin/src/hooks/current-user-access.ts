@@ -174,24 +174,36 @@ function askAccessAgain(
  * invalid, it would count as no answer, and the guard would take the screen
  * away while it was asked.
  *
- * A request already under way was asked before the change, so the answer on
- * screen is asked afresh rather than taking it (`cancelRefetch`). Answers not
- * on screen (another content language's) are marked stale without being
- * asked, so returning to one asks again.
+ * A request already under way was asked before the change, so it never
+ * stands in for the new answer. One with an answer on screen is replaced by
+ * the fresh request (`cancelRefetch`); one with none yet (a first visit, a
+ * language just moved to) is cancelled first, since the fresh request would
+ * otherwise join it, and a guard already waits while there is no answer. One
+ * for an answer not on screen is cancelled too, so it cannot land after the
+ * mark below and clear it. Answers not on screen (another content
+ * language's) are then marked stale without being asked, so returning to one
+ * asks again.
  */
 export function askAccessAgainInPlace(
   queryClient: QueryClient,
   queryKey: readonly unknown[]
 ): void {
-  void queryClient.invalidateQueries({
-    queryKey,
-    type: "inactive",
-    refetchType: "none",
-  });
-  void queryClient.refetchQueries(
-    { queryKey, type: "active" },
-    { cancelRefetch: true }
-  );
+  void queryClient
+    .cancelQueries({
+      queryKey,
+      predicate: query => query.state.data === undefined || !query.isActive(),
+    })
+    .then(() => {
+      void queryClient.invalidateQueries({
+        queryKey,
+        type: "inactive",
+        refetchType: "none",
+      });
+      void queryClient.refetchQueries(
+        { queryKey, type: "active" },
+        { cancelRefetch: true }
+      );
+    });
 }
 
 /**
