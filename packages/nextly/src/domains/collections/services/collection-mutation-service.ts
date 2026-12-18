@@ -24972,9 +24972,12 @@ export class CollectionMutationService extends BaseService {
       }
 
       const deleted = entry;
-      await this.recheckReleasesHolding(params.collectionName, [
-        params.entryId,
-      ]);
+      // With the entry, every entry a relation deleted with it.
+      await this.recheckReleasesHolding(
+        params.collectionName,
+        [params.entryId],
+        takenAlongEntries
+      );
 
       // The tags this delete invalidates: the collection tag and the removed
       // entry's id/slug tags (in its locale), so lists and any cached read of
@@ -27622,18 +27625,28 @@ export class CollectionMutationService extends BaseService {
    */
   recheckReleasesHolding(
     collectionName: string,
-    entryIds: readonly string[]
+    entryIds: readonly string[],
+    /**
+     * The entries a delete took with it through a relation, each in its own
+     * collection: gone with the entry, so a release holding one has the same
+     * hard problem as one holding the entry.
+     */
+    takenAlong: readonly { collection: string; entryId: string }[] = []
   ): Promise<void> {
-    if (entryIds.length === 0) return Promise.resolve();
-    return this.afterCommit(() =>
-      stopReleasesHolding({
-        documents: entryIds.map(entryId => ({
-          scopeKind: "collection",
-          scopeSlug: collectionName,
-          entryId,
-        })),
-      })
-    );
+    const documents = [
+      ...entryIds.map(entryId => ({
+        scopeKind: "collection" as const,
+        scopeSlug: collectionName,
+        entryId,
+      })),
+      ...takenAlong.map(taken => ({
+        scopeKind: "collection" as const,
+        scopeSlug: taken.collection,
+        entryId: taken.entryId,
+      })),
+    ];
+    if (documents.length === 0) return Promise.resolve();
+    return this.afterCommit(() => stopReleasesHolding({ documents }));
   }
 
   /**
@@ -29722,6 +29735,9 @@ export class CollectionMutationService extends BaseService {
     // The tags this delete invalidates; the batch caller collects it per item and
     // flushes them together after the shared transaction commits.
     let revalidationIntent: RevalidationIntent | undefined;
+    // The entries a relation deleted with this one, set beside the intent: the
+    // batch caller rechecks the releases holding them after it commits.
+    let takenAlong: { collection: string; entryId: string }[] | undefined;
     // The registry row this write read, kept for the catch: a failed statement
     // can leave the transaction unable to read it again (PostgreSQL aborts it).
     let writeRow: Record<string, unknown> | undefined;
@@ -30074,6 +30090,12 @@ export class CollectionMutationService extends BaseService {
         // And those of every entry a relation deleted with it.
         takenAlongRevalidation,
       ]);
+      // And the entries themselves, for the batch to recheck the releases
+      // holding them once its transaction commits.
+      takenAlong = takenAlongEntries.map(taken => ({
+        collection: taken.collection,
+        entryId: taken.entryId,
+      }));
 
       // Execute afterDelete hooks (unless skipped)
       if (options.runHooks) {
@@ -30121,6 +30143,7 @@ export class CollectionMutationService extends BaseService {
         data: { deleted: true },
         eventRecorded,
         revalidationIntent,
+        takenAlong,
       };
     } catch (caught: unknown) {
       // Only a failure in the delete→event window propagates (to roll back an
@@ -30155,6 +30178,7 @@ export class CollectionMutationService extends BaseService {
         ...errorEnvelopeFields(error),
         eventRecorded,
         revalidationIntent,
+        takenAlong,
       };
     }
   }

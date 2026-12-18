@@ -20,9 +20,11 @@ import { randomUUID } from "node:crypto";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { superAdminUser } from "../../../__tests__/fixtures/permission-holders";
 import { perLanguageStorageSuite } from "../../../__tests__/storage-layout";
 import type { ServiceContainer } from "../../../services";
 import { getDialectTables } from "../../../database/index";
+import type { CollectionsHandler } from "../../../services/collections-handler";
 import { dispatchCollections } from "../../../dispatcher/handlers/collection-dispatcher";
 import { DASHBOARD_PINS_TABLE } from "../../../schemas/dashboard-pins/table-name";
 import {
@@ -31,6 +33,12 @@ import {
   type TestDialect,
   type TestNextly,
 } from "../../../plugins/test-nextly";
+import { seedLiveAuthor } from "../../releases/__tests__/helpers/live-author";
+import {
+  ANY_EDITABLE_STATE,
+  scheduleAsItStands,
+} from "../../releases/__tests__/helpers/release-writes";
+import { ReleasesRepository } from "../../releases/releases-repository";
 
 perLanguageStorageSuite();
 
@@ -40,6 +48,7 @@ const BOOKS = "trashcas_books";
 const NOTES = "trashcas_notes";
 const PUBLISHERS = "trashcas_publishers";
 const PARTS = "trashcas_parts";
+const DRAFTS = "trashcas_drafts";
 
 let current: TestNextly | undefined;
 afterEach(async () => {
@@ -54,13 +63,14 @@ afterEach(async () => {
  */
 async function builderCollection(
   name: string,
-  fields: Record<string, unknown>[]
+  fields: Record<string, unknown>[],
+  more: Record<string, unknown> = {}
 ): Promise<void> {
   await dispatchCollections(
     {} as ServiceContainer,
     "createCollection",
     {},
-    { name, label: name, fields }
+    { name, label: name, fields, ...more }
   );
 }
 
@@ -169,6 +179,70 @@ async function stillThere(
   }
 }
 
+/**
+ * Drafts (with Draft/Published, so a release can publish one), each deleted with its author, and
+ * one of them held by a release scheduled for an instant already past and ready: no hard problem
+ * until the case makes one. The release is owned and filled by the site's first person, whom
+ * every rule admits.
+ */
+async function draftInDueRelease(
+  t: TestNextly,
+  author: string
+): Promise<{ draft: string; releaseId: string }> {
+  await builderCollection(
+    DRAFTS,
+    [
+      { name: "title", type: "text" },
+      {
+        name: "writtenBy",
+        type: "relationship",
+        options: {
+          target: AUTHORS,
+          relationType: "manyToOne",
+          onDelete: "cascade",
+        },
+      },
+    ],
+    { status: true }
+  );
+  const draft = await make(t, DRAFTS, { title: "Soon", writtenBy: author });
+  const owner = await seedLiveAuthor(t);
+  const repo = new ReleasesRepository(t.adapter);
+  const release = await repo.createRelease({
+    title: "Launch",
+    createdBy: owner,
+  });
+  await repo.addMember(
+    {
+      releaseId: release.id,
+      scopeKind: "collection",
+      scopeSlug: DRAFTS,
+      entryId: draft,
+      locale: null,
+      action: "publish",
+      createdBy: owner,
+    },
+    ANY_EDITABLE_STATE
+  );
+  await scheduleAsItStands(
+    repo,
+    release.id,
+    new Date("2020-01-01T00:00:00Z"),
+    "UTC"
+  );
+  expect(
+    (await t.nextly.releases.readiness({ releaseId: release.id })).hard
+  ).toEqual([]);
+  return { draft, releaseId: release.id };
+}
+
+async function releaseState(t: TestNextly, releaseId: string): Promise<string> {
+  const [row] = await new ReleasesRepository(t.adapter).findReleases({
+    ids: [releaseId],
+  });
+  return row?.state ?? "missing";
+}
+
 describe.each(getConfiguredTestDialects())(
   "what a cascade takes with an entry moved to the trash (%s)",
   dialect => {
@@ -194,6 +268,39 @@ describe.each(getConfiguredTestDialects())(
         depth: 0,
       });
       expect(back).toMatchObject({ title: "Notes" });
+    });
+
+    it("stops a release holding an entry the delete took with it", async () => {
+      const t = await boot(dialect);
+      const author = await make(t, AUTHORS, { name: "Ada" });
+      const { draft, releaseId } = await draftInDueRelease(t, author);
+
+      await t.nextly.delete({ collection: AUTHORS, id: author });
+
+      expect(await stillThere(t, DRAFTS, draft)).toBe(false);
+      expect(await releaseState(t, releaseId)).toBe("blocked");
+    });
+
+    it("stops a release holding an entry a batch delete took with it", async () => {
+      const t = await boot(dialect);
+      const author = await make(t, AUTHORS, { name: "Ada" });
+      const { draft, releaseId } = await draftInDueRelease(t, author);
+
+      const deleted = await (
+        t.getService("collectionsHandler") as CollectionsHandler
+      )
+        .getEntryService()
+        .deleteEntries(
+          {
+            collectionName: AUTHORS,
+            user: { id: await superAdminUser(t, "trashcas-batch-admin") },
+          },
+          [author]
+        );
+
+      expect(deleted.successful).toBe(1);
+      expect(await stillThere(t, DRAFTS, draft)).toBe(false);
+      expect(await releaseState(t, releaseId)).toBe("blocked");
     });
 
     it("takes nothing through a relation that only empties, which comes back pointing at it again", async () => {
