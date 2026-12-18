@@ -41,6 +41,9 @@ on:
       - "packages/create-nextly-app/**"
       - ".github/workflows/scaffold-build.yml"
       - ".github/actions/serve-workspace-packages/**"
+      # The first-deploy check its `first-deploy` legs run, so a change to what they judge is
+      # tested by them before it merges.
+      - "scripts/scaffold-first-deploy-check*.mjs"
 
 permissions:
   contents: read
