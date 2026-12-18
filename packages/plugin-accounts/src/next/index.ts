@@ -5,7 +5,9 @@
  *
  * The only part of the plugin that imports `next/*`, and an optional peer
  * dependency, so a site importing the plugin's root never loads Next.js
- * through it.
+ * through it. Even here Next.js is loaded only inside the call that needs a
+ * request (`./request`), so the entry itself also loads outside Next.js's
+ * bundler: in `next.config` for `linkPageHeaders`, a script or a site's tests.
  *
  * **Using an action.** The actions are plain async functions, so a site
  * re-exports each from a `"use server"` file of its own, which is what makes

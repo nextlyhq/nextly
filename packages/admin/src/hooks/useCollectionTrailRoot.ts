@@ -44,7 +44,7 @@ export function useCollectionTrailRoot(
       capabilities,
       can: hasPermission,
     };
-    return collectionTrailRoot(collection, plugins, plugin =>
+    return collectionTrailRoot(collection, plugins, listed, plugin =>
       standalonePluginDestination(plugin, reader)
     );
   }, [collection, plugins, listed, capabilities, hasPermission]);

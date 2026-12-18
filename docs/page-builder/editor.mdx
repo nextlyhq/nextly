@@ -1886,6 +1886,16 @@ own. A copy of a component with no variants says **No variants yet · Add one in
 component** to anyone who may edit the component. Code that switches over a component's
 property types (`ExposedPropertyType`) meets a seventh, `"style"`.
 
+**A part each page can hide.** In the component's own view, select a block and open
+**Advanced**: on its **Shown** row, **Let each page hide** makes whether the block shows a
+property of the component (**Show intro**, say). Under its name, **Shown by default** says
+what a copy shows when neither it nor its variant chooses: untick it, and the block is
+hidden until a copy or a variant ticks it. The same box is on the property's row in the
+component's list of properties, with nothing selected. The component's own view still
+draws the block, so you can edit it, with a **Hidden by default** tag on its outline. A
+component saved before this box existed shows the block by default, as before. In the
+stored component the default is the property's `shown` field, set only to `false`.
+
 **Format.** A date or a number shows as text only through a format, so a text prop bound
 to one has a **Format** under its fallback. The picker names the format a date or a number
 starts with, **Long date** or **Number**, and a pick writes it with the binding; change it

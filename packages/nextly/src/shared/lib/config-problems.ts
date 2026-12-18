@@ -49,6 +49,12 @@ export interface ConfigProblem {
    * these at import, whatever declared the entities, so a start refuses them still.
    */
   crossEntity?: boolean;
+  /**
+   * Whether a site declaring this still starts, the problem keeping something from being made and
+   * nothing from running (an index on a text field kept per language). A start warns of it,
+   * whatever declared the entity, and every command refuses it.
+   */
+  startsAnyway?: boolean;
 }
 
 /** The configuration's entities, as far as finding their problems reads them. */

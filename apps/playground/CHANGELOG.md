@@ -1,5 +1,26 @@
 # playground
 
+## 0.1.2-alpha.42
+
+### Patch Changes
+
+- Updated dependencies [[`98a45b9`](https://github.com/nextlyhq/nextly/commit/98a45b9f42b138d0ae99a53b4decada115962a99), [`a4bbae7`](https://github.com/nextlyhq/nextly/commit/a4bbae7ccb88b6570fe0c05aac46104bcff16eda), [`ffd4961`](https://github.com/nextlyhq/nextly/commit/ffd4961e83e22ed3e43a547e48e241d25e18352d), [`ff43135`](https://github.com/nextlyhq/nextly/commit/ff43135acfadafea7ea4cc50a7bd447ecbb94f19), [`90754dd`](https://github.com/nextlyhq/nextly/commit/90754dd9a10822b05f453bdc8d0f698e6436e55d), [`a77164c`](https://github.com/nextlyhq/nextly/commit/a77164ca6f621bc351d897b84bf1665e8fdb3a58), [`8bdb550`](https://github.com/nextlyhq/nextly/commit/8bdb550e0734c84c69fbd6762453c003f8f8a418), [`57e7a6b`](https://github.com/nextlyhq/nextly/commit/57e7a6b8408c3a35b0e6685750309979596fdc59), [`1c5a82c`](https://github.com/nextlyhq/nextly/commit/1c5a82c90f3ee9e4a9d45bef46af571799daebeb), [`ec23909`](https://github.com/nextlyhq/nextly/commit/ec239096d8709de89c00e55e6753c037585562c2), [`45c1dbc`](https://github.com/nextlyhq/nextly/commit/45c1dbc7272621938b6ecac2b98bc34f0876fc67), [`c21e8a5`](https://github.com/nextlyhq/nextly/commit/c21e8a592fad43ee5d1035b32d7f05e26b332820), [`4f92a15`](https://github.com/nextlyhq/nextly/commit/4f92a158da83be30241a70ff3a5c3bcb84f4ed9f), [`04363d5`](https://github.com/nextlyhq/nextly/commit/04363d5ea536fc8085a4588b3d2e1df485918253), [`a7ab59f`](https://github.com/nextlyhq/nextly/commit/a7ab59f8349161188d4351eaa7cc2ec38ac833cc)]:
+  - nextly@0.0.2-alpha.98
+  - @nextlyhq/admin@0.0.2-alpha.98
+  - @nextlyhq/blocks-engine@0.0.2-alpha.98
+  - @nextlyhq/blocks-react@0.0.2-alpha.98
+  - @nextlyhq/ui@0.0.2-alpha.98
+  - @nextlyhq/adapter-drizzle@0.0.2-alpha.98
+  - @nextlyhq/adapter-postgres@0.0.2-alpha.98
+  - @nextlyhq/adapter-mysql@0.0.2-alpha.98
+  - @nextlyhq/adapter-sqlite@0.0.2-alpha.98
+  - @nextlyhq/plugin-form-builder@0.0.2-alpha.98
+  - @nextlyhq/plugin-mcp@0.0.2-alpha.98
+  - @nextlyhq/plugin-page-builder@0.0.2-alpha.98
+  - @nextlyhq/plugin-seo@0.0.2-alpha.98
+  - @nextlyhq/plugin-sdk@0.0.2-alpha.98
+  - @nextlyhq/builder@0.0.2-alpha.98
+
 ## 0.1.2-alpha.41
 
 ### Patch Changes
