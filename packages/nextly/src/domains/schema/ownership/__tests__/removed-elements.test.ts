@@ -22,6 +22,7 @@ import type {
   ExtensionSchemaRecord,
 } from "../dependent-elements";
 import {
+  indexesGoingWithRemoval,
   refuseRemovingOthersElements,
   withIndexesGoingWith,
   type GoingWithColumn,
@@ -645,6 +646,42 @@ describe("an index of a plugin no longer in the configuration, on a column the a
     expect(said).toContain('fk "fk_links_code"');
     expect(said).toContain(
       `The key is on the plugin "${PLUGIN.id}"'s own table, which is no longer in the configuration, so it cannot go with the app's change.`
+    );
+  });
+
+  it("is answered for the consent even where another element of the change is taken, which the check alone refuses", async () => {
+    // A configured plugin's index on `note`, which a module of its own may remove before the file.
+    const live = sources({
+      configured: ["@t/other"],
+      recorded: [
+        recordedIndex,
+        {
+          owner: { kind: "plugin", id: "@t/other" },
+          kind: "index",
+          name: "idx_note",
+          table: TABLE,
+        },
+      ],
+      indexColumns: { idx_code: ["code"], idx_note: ["note"] },
+    });
+    const check = {
+      deletions: columns("code", "note"),
+      sources: live,
+      dialect: "postgresql" as const,
+      entity: "Migration remove_code",
+    };
+
+    expect(await indexesGoingWithRemoval(check)).toEqual([
+      {
+        table: TABLE,
+        name: "idx_code",
+        plugin: PLUGIN.id,
+        columns: ["code"],
+        unique: false,
+      },
+    ]);
+    await expect(refuseRemovingOthersElements(check)).rejects.toThrow(
+      /idx_note/
     );
   });
 

@@ -326,8 +326,8 @@ import {
 import { withoutRecordedPluginElements } from "../../domains/schema/ownership/recorded-drift";
 import type { KeptPluginElement } from "../../domains/schema/ownership/recorded-plugins";
 import {
+  indexesGoingWithRemoval,
   readingOthersElements,
-  refuseRemovingOthersElements,
   refuseRunRemovingOthersElements,
   removedElementsSourcesOn,
   withIndexesGoingWith,
@@ -4740,10 +4740,12 @@ async function judgeFileDeletions(
 /**
  * An app file's deletions, each removed column that takes an index of a plugin no longer in the
  * configuration saying so, so the consent names the index and its plugin. Read against the
- * database before the run's plugin modules have run, so it refuses nothing: where it would, the
- * deletions are returned as they are, and the run's own check, made once the modules have applied
- * and before the first app file (`refuseRunRemovingOthersElements`), decides. A plugin module's
- * deletions are its own plugin's, and are returned as they are.
+ * database before the run's plugin modules have run, so it refuses nothing: an element the change
+ * would take does not stop the naming (`indexesGoingWithRemoval`), since a module may remove it
+ * first, and the run's own check, made once the modules have applied and before the first app file
+ * (`refuseRunRemovingOthersElements`), decides. Where the record cannot be read, the deletions are
+ * returned as they are, and that check refuses. A plugin module's deletions are its own plugin's,
+ * and are returned as they are.
  */
 async function withIndexesGoingWithFile(
   deps: MigrateCoreDeps,
@@ -4752,7 +4754,7 @@ async function withIndexesGoingWithFile(
   appFiles: readonly RunUnit[]
 ): Promise<readonly Deletion[]> {
   if (!appFiles.includes(unit) || deletions.length === 0) return deletions;
-  const going = await refuseRemovingOthersElements({
+  const going = await indexesGoingWithRemoval({
     deletions,
     dialect: deps.dialect,
     entity: `Migration ${unit.label}`,

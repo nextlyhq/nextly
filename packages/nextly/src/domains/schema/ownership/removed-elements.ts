@@ -445,8 +445,8 @@ interface Taken {
 
 /**
  * An index of a plugin no longer in the configuration that a change takes with the columns it
- * removes: the index stands on those columns alone, and they are another owner's. Named where the
- * change asks for the data-loss consent (`withIndexesGoingWith`).
+ * removes: the index stands on that column alone, and it is another owner's. Named where the change
+ * asks for the data-loss consent (`withIndexesGoingWith`).
  */
 export interface GoingWithColumn {
   /** The table the index is on, as the owner record or the compiled schema names it. */
@@ -461,11 +461,8 @@ export interface GoingWithColumn {
   unique: boolean;
 }
 
-/**
- * Refuse the change, before any statement, where its deletions take an element another owner built:
- * each named with its owner, its kind, its table and the field that takes it.
- */
-export async function refuseRemovingOthersElements(args: {
+/** What a check of a change's deletions is asked with (`refuseRemovingOthersElements`). */
+export interface RemovalCheck {
   deletions: readonly Deletion[];
   /**
    * The deletions name tables as the database has them, as a push's do. Left out, they were read
@@ -478,26 +475,39 @@ export async function refuseRemovingOthersElements(args: {
   entity: string;
   /** The field a removed column, or a removed table such as a join table, belongs to. */
   fieldOf?: (table: string, column?: string) => string | undefined;
-}): Promise<GoingWithColumn[]> {
-  const tablesRemoved = new Set<string>();
-  const columnsRemoved = new Map<string, Set<string>>();
-  // Each table by its folded name, as the change wrote it: two of one name where it touches both.
-  const written = new Map<string, Set<string>>();
-  for (const deletion of args.deletions) {
-    if (deletion.core === true) continue;
-    if (deletion.kind !== "table" && deletion.kind !== "column") continue;
-    const table = fold(deletion.table);
-    written.set(table, (written.get(table) ?? new Set()).add(deletion.table));
-    if (deletion.kind === "table") {
-      tablesRemoved.add(table);
-    } else {
-      const columns = columnsRemoved.get(table) ?? new Set<string>();
-      columns.add(fold(deletion.column));
-      columnsRemoved.set(table, columns);
-    }
-  }
-  for (const table of tablesRemoved) columnsRemoved.delete(table);
-  if (written.size === 0) return [];
+}
+
+/**
+ * Refuse the change, before any statement, where its deletions take an element another owner built:
+ * each named with its owner, its kind, its table and the field that takes it. Otherwise answers with
+ * the indexes of plugins no longer in the configuration that go with the columns it removes.
+ */
+export async function refuseRemovingOthersElements(
+  args: RemovalCheck
+): Promise<GoingWithColumn[]> {
+  const { going, taken } = await judgeRemoval(args);
+  if (taken.length === 0) return going;
+  throw removalRefusal(args.entity, taken);
+}
+
+/**
+ * The indexes of plugins no longer in the configuration that go with the columns the deletions
+ * remove, whether or not another element of the change is taken: for naming in a consent asked
+ * before a later check decides, as `nextly migrate` asks before its plugin modules run, which may
+ * remove what would be taken. Reading the record fails as `refuseRemovingOthersElements` does.
+ */
+export async function indexesGoingWithRemoval(
+  args: RemovalCheck
+): Promise<GoingWithColumn[]> {
+  return (await judgeRemoval(args)).going;
+}
+
+/** What the deletions take of other owners' elements, and the indexes that go with their columns. */
+async function judgeRemoval(
+  args: RemovalCheck
+): Promise<{ going: GoingWithColumn[]; taken: Taken[] }> {
+  const { tablesRemoved, columnsRemoved, written } = removalOf(args.deletions);
+  if (written.size === 0) return { going: [], taken: [] };
 
   const going: GoingWithColumn[] = [];
   const taken = await readingOthersElements(args.entity, async () => {
@@ -545,10 +555,44 @@ export async function refuseRemovingOthersElements(args: {
     );
     return found;
   });
-  if (taken.length === 0) return going;
-  throw NextlyError.conflict({
+  return { going, taken };
+}
+
+/**
+ * The tables and the columns the deletions remove, by folded table name, and each table as the
+ * change wrote it: two of one name where it touches both. A column of a table removed whole is not
+ * counted again; one of Nextly's own tables is not counted at all.
+ */
+function removalOf(deletions: readonly Deletion[]): {
+  tablesRemoved: Set<string>;
+  columnsRemoved: Map<string, Set<string>>;
+  written: Map<string, Set<string>>;
+} {
+  const tablesRemoved = new Set<string>();
+  const columnsRemoved = new Map<string, Set<string>>();
+  const written = new Map<string, Set<string>>();
+  for (const deletion of deletions) {
+    if (deletion.core === true) continue;
+    if (deletion.kind !== "table" && deletion.kind !== "column") continue;
+    const table = fold(deletion.table);
+    written.set(table, (written.get(table) ?? new Set()).add(deletion.table));
+    if (deletion.kind === "table") {
+      tablesRemoved.add(table);
+    } else {
+      const columns = columnsRemoved.get(table) ?? new Set<string>();
+      columns.add(fold(deletion.column));
+      columnsRemoved.set(table, columns);
+    }
+  }
+  for (const table of tablesRemoved) columnsRemoved.delete(table);
+  return { tablesRemoved, columnsRemoved, written };
+}
+
+/** The refusal of a change that takes `taken`, naming each element, its owner and its table. */
+function removalRefusal(entity: string, taken: readonly Taken[]): NextlyError {
+  return NextlyError.conflict({
     message:
-      `${args.entity}: this change would remove what another owner built on its tables, so nothing was changed. ` +
+      `${entity}: this change would remove what another owner built on its tables, so nothing was changed. ` +
       taken.map(describeTaken).join(" ") +
       " Its owner removes it first, or the change keeps what it stands on.",
     logContext: {
@@ -568,7 +612,7 @@ export async function refuseRemovingOthersElements(args: {
 /**
  * `deletions` with each removed column that takes an index of a plugin no longer in the
  * configuration saying so (`reason`), so the data-loss consent names the index, its plugin and
- * that it goes. An index standing on several removed columns is named once, at the first of them.
+ * that it goes. Each index is named once, at the first deletion of its column.
  */
 export function withIndexesGoingWith(
   deletions: readonly Deletion[],
