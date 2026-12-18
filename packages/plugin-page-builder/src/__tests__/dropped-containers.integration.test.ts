@@ -308,7 +308,7 @@ describe.each(getConfiguredTestDialects())(
               checkbox({ name: "public" }),
               {
                 name: "sections",
-                type: "group",
+                type: "repeater",
                 fields: [{ name: "body", type: BLOCKS_TYPE } as never],
                 // Readable only while the entry's own checkbox says so: a
                 // rule on a top-level sibling.
@@ -381,7 +381,7 @@ describe.each(getConfiguredTestDialects())(
       ],
     });
 
-    it("keeps a hidden group's content and names nothing of it when its clear is softened", async () => {
+    it("refuses a sibling-flipped drop, naming nothing of it", async () => {
       const t = await boot();
       const every = await holding(
         t,
@@ -389,14 +389,45 @@ describe.each(getConfiguredTestDialects())(
       );
       const id = await made(t, {
         public: false,
-        sections: { body: sealedPage("Private plan") },
+        sections: [
+          { body: sealedPage("Private plan") },
+          { body: page(text("kept")) },
+        ],
       });
-      // The writer may flip the checkbox and send the group empty, but the
-      // body they were never shown is kept: the save is judged with the
-      // group's content restored, nothing of it is dropped, and nothing of
-      // it is named — whatever the checkbox they sent would have allowed.
-      const said = await save(t, every, id, { public: true, sections: {} });
-      expect(said).toBe("saved");
+      // The writer flips the checkbox and drops the row they were never
+      // shown: the placement's rule reads a sibling, so the judgment cannot
+      // run on the values they sent — the drop is refused, naming nothing of
+      // what the row held, and the row stays.
+      const said = await save(t, every, id, {
+        public: true,
+        sections: [{ body: page(text("kept")) }],
+      });
+      expect(said).not.toBe("saved");
+      expect(said).not.toContain("Private plan");
+      const after = await t.nextly.findByID({
+        collection: SLUG,
+        id,
+        overrideAccess: true,
+        depth: 0,
+      } as never);
+      expect(JSON.stringify(after.sections)).toContain("Private plan");
+    });
+
+    it("refuses a hidden row's clear, naming nothing of it", async () => {
+      const t = await boot();
+      const every = await holding(
+        t,
+        ...(Object.keys(ROLE_RIGHTS) as (keyof typeof ROLE_RIGHTS)[])
+      );
+      const id = await made(t, {
+        public: false,
+        sections: [{ body: sealedPage("Private plan") }],
+      });
+      // Emptying the list of a placement the writer cannot read removes what
+      // they were never shown: refused, naming nothing of it.
+      const said = await save(t, every, id, { public: true, sections: [] });
+      expect(said).not.toBe("saved");
+      expect(said).not.toContain("Private plan");
       const after = await t.nextly.findByID({
         collection: SLUG,
         id,
