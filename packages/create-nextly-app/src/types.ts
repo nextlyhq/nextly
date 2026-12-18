@@ -1,6 +1,6 @@
 import type { GeneratedFiles } from "./generators/generated-files";
 import type { PackageManager, PlanAnswers } from "./plan";
-import type { Feature, Host } from "./plan/values";
+import type { CodingTool, Feature, Host } from "./plan/values";
 import type { PlanFindings } from "./plan/warnings";
 
 /**
@@ -125,6 +125,12 @@ export interface CreateNextlyOptions {
    * developer is asked, and defaults mode adds them.
    */
   skills?: boolean;
+  /**
+   * The coding tools the skills are for, which decide the folders they are
+   * written to: `.claude/skills/` for Claude Code, `.agents/skills/` for
+   * Codex and Cursor. Left out, both.
+   */
+  agents?: readonly CodingTool[];
   /**
    * The features ticked at install. Each that is a plugin is added by the new
    * project's own `nextly plugins add` once it is installed.
