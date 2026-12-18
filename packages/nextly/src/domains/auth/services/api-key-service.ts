@@ -133,6 +133,12 @@ type ApiKeysTable =
   | typeof apiKeysMysql
   | typeof apiKeysSqlite;
 
+/**
+ * A key's agent mark as a read selects it: the stored column, or a constant 0
+ * on a database `nextly migrate` has not yet given the column.
+ */
+type AgentMark = SQL | ApiKeysTable["forAgent"];
+
 export type ApiKeyTokenType = "read-only" | "full-access" | "role-based";
 
 /** Token duration options for key expiry. "unlimited" means the key never expires. */
@@ -1008,15 +1014,31 @@ export class ApiKeyService extends BaseService {
     userId: string,
     opts?: { allUsers?: boolean }
   ): Promise<ApiKeyMeta | null> {
-    const rows = await this.readWithAgentMark(
-      async mark =>
-        (await this.selectMeta(mark)
-          .where(this.keyOwnedBy(id, userId, opts))
-          .limit(1)) as ApiKeyRow[]
-    );
+    return (await this.keyWithMarkById(id, userId, opts))?.meta ?? null;
+  }
 
+  /**
+   * The key `id` as {@link getApiKeyById} reads it, with the agent mark the
+   * read used: the stored column, or a constant 0 before `nextly migrate`
+   * adds it. A change hands that mark to its read inside its transaction
+   * ({@link keyAsLeftIn}), since there a statement naming the missing column
+   * cannot be retried: on PostgreSQL its error aborts the transaction, and a
+   * revoke would be rolled back with it.
+   */
+  private async keyWithMarkById(
+    id: string,
+    userId: string,
+    opts?: { allUsers?: boolean }
+  ): Promise<{ meta: ApiKeyMeta; mark: AgentMark } | null> {
+    let used: AgentMark = this.apiKeysTable.forAgent;
+    const rows = await this.readWithAgentMark(async mark => {
+      used = mark;
+      return (await this.selectMeta(mark)
+        .where(this.keyOwnedBy(id, userId, opts))
+        .limit(1)) as ApiKeyRow[];
+    });
     if (rows.length === 0) return null;
-    return this.toMeta(rows[0]);
+    return { meta: this.toMeta(rows[0]), mark: used };
   }
 
   /**
@@ -1045,12 +1067,13 @@ export class ApiKeyService extends BaseService {
     input: UpdateApiKeyInput,
     opts?: { allUsers?: boolean; by?: SecurityActor | null }
   ): Promise<ApiKeyMeta> {
-    const existing = await this.getApiKeyById(id, userId, opts);
-    if (!existing) {
+    const read = await this.keyWithMarkById(id, userId, opts);
+    if (!read) {
       // §13.8: never leak entity identifiers in publicMessage. Generic "Not found."
       // is provided by the factory; the id moves to logContext for operators.
       throw NextlyError.notFound({ logContext: { keyId: id, userId } });
     }
+    const existing = read.meta;
 
     const now = new Date();
     const updateData: Record<string, unknown> = { updatedAt: now };
@@ -1076,7 +1099,7 @@ export class ApiKeyService extends BaseService {
         // A key gone since it was read above (its maker's account deleted,
         // which takes the key with it) was not changed, and is not recorded.
         if (changedRows === 0) return;
-        const left = await this.keyAsLeftIn(tx, id);
+        const left = await this.keyAsLeftIn(tx, id, read.mark);
         await recordApiKeyChange(
           tx,
           "api-key-updated",
@@ -1123,11 +1146,13 @@ export class ApiKeyService extends BaseService {
    * Read under the row's exclusive lock, which the update already holds, so
    * the read is never answered from a snapshot older than the update, as a
    * plain read could be on MySQL inside a caller's transaction that had read
-   * before.
+   * before. The agent mark is read as `mark`, the one the change's own read
+   * before the transaction used ({@link keyWithMarkById}).
    */
   private async keyAsLeftIn(
     tx: unknown,
-    id: string
+    id: string,
+    mark: AgentMark
   ): Promise<
     | { name: string; roleId: string | null; forAgent: boolean | number }
     | undefined
@@ -1137,7 +1162,7 @@ export class ApiKeyService extends BaseService {
         .select({
           name: this.apiKeysTable.name,
           roleId: this.apiKeysTable.roleId,
-          forAgent: this.apiKeysTable.forAgent,
+          forAgent: mark,
         })
         .from(this.apiKeysTable)
         .where(eq(this.apiKeysTable.id, id))
@@ -1175,11 +1200,12 @@ export class ApiKeyService extends BaseService {
     userId: string,
     opts?: { allUsers?: boolean; by?: SecurityActor | null }
   ): Promise<void> {
-    const existing = await this.getApiKeyById(id, userId, opts);
-    if (!existing) {
+    const read = await this.keyWithMarkById(id, userId, opts);
+    if (!read) {
       // Identifier moves to logContext — generic "Not found." in publicMessage.
       throw NextlyError.notFound({ logContext: { keyId: id, userId } });
     }
+    const existing = read.meta;
 
     const now = new Date();
     try {
@@ -1207,7 +1233,7 @@ export class ApiKeyService extends BaseService {
           this.dialect
         );
         if (revoked === 0) return;
-        const left = await this.keyAsLeftIn(tx, id);
+        const left = await this.keyAsLeftIn(tx, id, read.mark);
         await recordApiKeyChange(tx, "api-key-revoked", by, {
           id: existing.id,
           name: left?.name ?? existing.name,
@@ -1746,7 +1772,7 @@ export class ApiKeyService extends BaseService {
    * every read of a key's mark goes through; any other failure throws.
    */
   private async readWithAgentMark<R>(
-    read: (mark: SQL | ApiKeysTable["forAgent"]) => Promise<R[]>
+    read: (mark: AgentMark) => Promise<R[]>
   ): Promise<R[]> {
     try {
       return await read(this.apiKeysTable.forAgent);
@@ -1818,7 +1844,7 @@ export class ApiKeyService extends BaseService {
    * the two can never describe the same key differently. `mark` is the
    * agent mark as {@link readWithAgentMark} hands it.
    */
-  private selectMeta(mark: SQL | ApiKeysTable["forAgent"]) {
+  private selectMeta(mark: AgentMark) {
     return this.db
       .select({
         id: this.apiKeysTable.id,

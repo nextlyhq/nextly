@@ -634,7 +634,7 @@ for (const dialect of getConfiguredTestDialects()) {
 
     // Last: it takes the mark's column away, as a database `nextly migrate`
     // has not yet reached holds the table.
-    it("keeps every key authenticating, checked and listed, as an ordinary key, on a database migrate has not given the mark", async () => {
+    it("keeps every key authenticating, checked, listed, renamed and revoked, as an ordinary key, on a database migrate has not given the mark", async () => {
       const marked = await makeKey("before-migrate agent key", {
         forAgent: true,
       });
@@ -659,6 +659,20 @@ for (const dialect of getConfiguredTestDialects()) {
       // And the keys list still answers, each key unmarked.
       expect((await listed(plain.doc.id)).forAgent).toBe(false);
       expect((await listed(marked.doc.id)).forAgent).toBe(false);
+
+      // Keys stay manageable: a revoke takes effect, and a rename is saved.
+      // Both read the key back inside their transaction, which must not name
+      // the missing column: on PostgreSQL that error aborts the transaction,
+      // and the revoke would be rolled back, leaving the key working.
+      const revoked = await rest({ session: "ada" }, "DELETE", [
+        "api-keys",
+        marked.doc.id,
+      ]);
+      expect(revoked.status, await revoked.clone().text()).toBe(200);
+      expect((await restWith(marked.key, "GET")).status).toBe(401);
+      expect(
+        (await editKey(plain.doc.id, { name: "renamed before migrate" })).name
+      ).toBe("renamed before migrate");
     });
   });
 }
