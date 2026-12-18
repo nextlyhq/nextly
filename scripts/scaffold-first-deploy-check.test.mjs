@@ -395,6 +395,27 @@ describe("a Single's round trip", () => {
     ).toEqual(['site: title: wrote "expected", read "corrupted"']);
   });
 
+  it("reads a checkbox stored as 1 or 0 as true or false, and still names a changed one", () => {
+    const flagged = {
+      slug: "seo",
+      fields: [{ name: "large", type: "checkbox" }],
+    };
+    expect(
+      singleDifferences(
+        flagged,
+        { id: "s1", large: 1 },
+        { id: "s1", large: true }
+      )
+    ).toEqual([]);
+    expect(
+      singleDifferences(
+        flagged,
+        { id: "s1", large: 1 },
+        { id: "s1", large: false }
+      )
+    ).toEqual(["seo: large: wrote true, read false"]);
+  });
+
   it("names a document not stored, or another document", () => {
     expect(singleDifferences(single, { id: "s1" }, null)).toEqual([
       "site: its default document was not stored",

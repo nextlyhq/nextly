@@ -485,6 +485,18 @@ async function collectionRoundTrip(runtime, collection, data, made) {
 }
 
 /**
+ * A checkbox's value as stored: the read that creates a Single's default document can answer
+ * with SQLite's stored `1` or `0` where a later read answers `true` or `false`, the same stored
+ * value in two shapes. Any other value is left as it is, so a changed value still differs.
+ */
+function asStoredValue(field, value) {
+  if (field.type !== "checkbox") return value;
+  if (value === 1) return true;
+  if (value === 0) return false;
+  return value;
+}
+
+/**
  * What differs between a Single's default document as its first read wrote it and as a second
  * read finds it: that it was stored at all, that it is the same document, and each of the
  * Single's own fields the first read returned, compared as a collection's read-back is.
@@ -494,11 +506,17 @@ export function singleDifferences(single, written, read) {
     return [`${single.slug}: its default document was not stored`];
   if (read.id !== written.id)
     return [`${single.slug}: wrote ${written.id}, read ${read.id}`];
-  const names = new Set((single.fields ?? []).map(field => field.name));
-  const fields = Object.fromEntries(
-    Object.entries(written).filter(([name]) => names.has(name))
+  const fields = (single.fields ?? []).filter(
+    field => field.name && field.name in written
   );
-  return readBackDifferences(fields, read).map(d => `${single.slug}: ${d}`);
+  const stored = (document, field) =>
+    asStoredValue(field, document[field.name]);
+  return readBackDifferences(
+    Object.fromEntries(
+      fields.map(field => [field.name, stored(written, field)])
+    ),
+    Object.fromEntries(fields.map(field => [field.name, stored(read, field)]))
+  ).map(d => `${single.slug}: ${d}`);
 }
 
 /**
@@ -507,12 +525,16 @@ export function singleDifferences(single, written, read) {
  * their own screens, so the default document is the write every Single takes.
  */
 async function singleRoundTrip(runtime, single) {
+  // Both reads at depth 0, so a relationship compares by the id stored rather than by the
+  // related document as it reads at that moment.
   const written = await runtime.findSingle({
     slug: single.slug,
+    depth: 0,
     overrideAccess: true,
   });
   const read = await runtime.findSingle({
     slug: single.slug,
+    depth: 0,
     overrideAccess: true,
     createIfMissing: false,
   });
