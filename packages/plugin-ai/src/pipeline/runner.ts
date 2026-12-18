@@ -13,7 +13,7 @@ import { buildRequest } from "./request";
 import { runPipeline } from "./run";
 import type { PipelineSite } from "./site";
 import { siteTracer } from "./spans";
-import { checkBudget } from "./steps/budget";
+import { checkBudget, checkRequestBudget } from "./steps/budget";
 import { keepInCache, lookInCache } from "./steps/cache";
 import type { StepDeps } from "./steps/deps";
 import { siteInstructions } from "./steps/instructions";
@@ -63,6 +63,7 @@ export function pipelineSteps(
     data: run => gatherData(run, sources.site),
     cacheLook: (run, prepared) => lookInCache(run, prepared, deps),
     request: (run, prepared) => buildRequest(run.task, prepared),
+    spend: (run, request) => checkRequestBudget(run, request, deps),
     call: (run, request, span) =>
       callModel(runtime, run, request, limits, tracer, span),
     check: checkWithCore,

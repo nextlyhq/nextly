@@ -20,7 +20,13 @@ export const EMBED_TOKENS = 6;
 /** One request the server received. */
 export interface ModelRequest {
   readonly path: string;
-  readonly body: { model?: string; input?: unknown; messages?: unknown };
+  readonly body: {
+    model?: string;
+    input?: unknown;
+    messages?: unknown;
+    /** The most tokens the answer may use, where the request caps it. */
+    max_tokens?: unknown;
+  };
 }
 
 /** The server, its address and what it was sent. */

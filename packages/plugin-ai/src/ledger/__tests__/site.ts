@@ -125,6 +125,8 @@ export interface Answered {
   readonly message: string | null;
   readonly status: number | null;
   readonly retryAfterSeconds: number | null;
+  /** A refusal's public data, as an answer over the API carries it; null for an answer. */
+  readonly publicData: Readonly<Record<string, unknown>> | null;
 }
 
 /** An error as {@link Answered} gives it. */
@@ -140,6 +142,7 @@ function refusal(error: unknown): Answered {
     message: error.publicMessage,
     status: error.statusCode,
     retryAfterSeconds: typeof wait === "number" ? wait : null,
+    publicData: data,
   };
 }
 
@@ -168,6 +171,8 @@ export interface LedgerTestSite {
       /** How the run says it started, which core keeps where it can stand behind it. */
       startedBy?: "admin" | "cli" | "bulk" | "api";
       jobId?: string;
+      /** The run's input hint, which goes into its request; a short one by default. */
+      hint?: string;
     }
   ): Promise<Answered>;
   /** Texts embedded through core as the owner: what core answered, or its error. */
@@ -202,6 +207,7 @@ function answered(
     message: null,
     status: null,
     retryAfterSeconds: null,
+    publicData: null,
   };
 }
 
@@ -382,7 +388,7 @@ async function startOn(
               : { startedBy: options.startedBy }),
             ...(options.jobId === undefined ? {} : { jobId: options.jobId }),
             task: { owner: options.owner ?? OWNER, name },
-            input: { hint: `for the ${PHRASE} gallery` },
+            input: { hint: options.hint ?? `for the ${PHRASE} gallery` },
             target: { collection: "posts", id: postId },
           })
           .then(result => answered(result.output, result.usage), refusal),

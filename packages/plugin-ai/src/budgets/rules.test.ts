@@ -5,7 +5,6 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { AI_PLUGIN_NAME } from "../name";
 import { startContext } from "../test-support/start-context";
 
 import {
@@ -13,12 +12,11 @@ import {
   DEFAULT_ESTIMATE,
   estimatedTokens,
   firstOverLimit,
-  isTestMyKey,
   marksReached,
   NO_BUDGETS,
   percentUsed,
   STORED_BUDGETS,
-  TEST_MY_KEY_TASK,
+  tokensOfTexts,
   type Budgets,
 } from "./rules";
 import { readBudgets } from "./store";
@@ -221,11 +219,12 @@ describe("the tokens a run is estimated at", () => {
   });
 });
 
-describe('the task "Test my key" runs', () => {
-  it("is the package's own task named test, which no budget holds back", () => {
-    expect(TEST_MY_KEY_TASK).toEqual({ owner: AI_PLUGIN_NAME, name: "test" });
-    expect(isTestMyKey({ owner: AI_PLUGIN_NAME, name: "test" })).toBe(true);
-    // The same name under another owner is any other task.
-    expect(isTestMyKey({ owner: "@acme/seo", name: "test" })).toBe(false);
+describe("text's size in tokens, before it is sent", () => {
+  it("counts one token for every four characters of all the texts, rounded up", () => {
+    expect(tokensOfTexts([])).toBe(0);
+    expect(tokensOfTexts(["abcd"])).toBe(1);
+    // Five characters in all, across two texts: two tokens, rounded up.
+    expect(tokensOfTexts(["abc", "de"])).toBe(2);
+    expect(tokensOfTexts(["x".repeat(20_000)])).toBe(5_000);
   });
 });

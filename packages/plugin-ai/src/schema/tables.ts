@@ -179,8 +179,10 @@ export const usageMonthly: TableDefinition<
 );
 
 /**
- * What a spend counter's scope is written as: `site`, `person:<id>`, or
- * `task:<owner>/<name>`, the longest of which is a task's owner and name.
+ * The room a spend counter's scope has: it is written as `site`,
+ * `person:<id>`, or `task:` and a SHA-256 of the task's owner and name in
+ * hex (69 characters at most). The column is wider, sized when the scope
+ * held the owner and name themselves, and is left as it was made.
  */
 const SPEND_SCOPE = 6 + TASK_OWNER + TASK_NAME;
 

@@ -177,6 +177,17 @@ function structuredOutput(request: ModelRequest) {
       };
 }
 
+/**
+ * The answer's size cap, where a budget priced the run at it: the AI SDK's
+ * `maxOutputTokens`, which each provider sends as its own maximum. None
+ * otherwise, so the provider's own limit applies.
+ */
+function outputCap(request: ModelRequest) {
+  return request.maxOutputTokens === undefined
+    ? {}
+    : { maxOutputTokens: request.maxOutputTokens };
+}
+
 /** The call's deadline, and the last provider failure, shared by the role's providers. */
 interface CallClock {
   readonly deadline: number;
@@ -218,6 +229,7 @@ async function oneTry(
       maxRetries: 0,
       telemetry: SDK_TELEMETRY_OFF,
       abortSignal: controller.signal,
+      ...outputCap(request),
       ...structuredOutput(request),
     });
     ended = {

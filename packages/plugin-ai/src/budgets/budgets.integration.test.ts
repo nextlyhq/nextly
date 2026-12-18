@@ -4,7 +4,9 @@
  * past its limit refused before anything is sent, one that just fits let
  * through; a model with no price refused while a budget applies; the Inbox
  * told once at 80% and once at 100%, and the alerts closed when the budget
- * is raised; and "Test my key" run and recorded whatever the budgets say.
+ * is raised; "Test my key" held to the budgets like any run; a run whose
+ * gathered input no longer fits refused before it is sent; and the answer's
+ * size capped while a budget applies.
  */
 import { eq } from "@nextlyhq/plugin-sdk/db";
 import {
@@ -209,7 +211,60 @@ describe.each(getConfiguredTestDialects())(
     );
 
     it(
-      "tells those who manage the AI settings once at 80% and once at 100%, lets Test my key run past the limit, and closes the alerts when the budget is raised",
+      "refuses, before anything is sent, a run whose gathered input takes it past a budget its first estimate fit",
+      async () => {
+        try {
+          // $40 spent of $44: a run at the first estimate ($4) just fits.
+          await t.seed({ costMicroUsd: SPENT });
+          await setBudgets({
+            ...NONE,
+            site: String((SPENT + ESTIMATE) / 1_000_000),
+          });
+          const sentBefore = t.models.requests.length;
+          const rowsBefore = (await t.rows()).length;
+
+          // 20,000 characters of input: 5,000 tokens in at $0.001 each, and
+          // the 1,000 out allowed at $0.002 each, $7 in all, past the $4 left.
+          const refused = await t.run("describe", { hint: "x".repeat(20_000) });
+          expect(refused.code).toBe("AI_BUDGET_USED_UP");
+          expect(refused.message).toContain("Nothing was sent to a model.");
+          expect(t.models.requests.length).toBe(sentBefore);
+          expect(await t.rows()).toHaveLength(rowsBefore);
+
+          // A short input fits as the first estimate said.
+          expect((await t.run("describe")).code).toBeNull();
+          expect(t.models.requests.length).toBe(sentBefore + 1);
+        } finally {
+          await setBudgets(NONE);
+        }
+      },
+      SLOW
+    );
+
+    it(
+      "caps the answer at the output the budget priced while a budget applies, and leaves it uncapped while none does",
+      async () => {
+        try {
+          const sentBefore = t.models.requests.length;
+          expect((await t.run("describe")).code).toBeNull();
+          await setBudgets({ ...NONE, site: 1_000 });
+          expect((await t.run("describe")).code).toBeNull();
+
+          const sent = t.models.requests.slice(sentBefore);
+          expect(sent).toHaveLength(2);
+          // With no budget, no cap: the provider's own limit applies.
+          expect(sent[0]?.body).not.toHaveProperty("max_tokens");
+          // With one, the 1,000 tokens out the run was priced at.
+          expect(sent[1]?.body.max_tokens).toBe(1_000);
+        } finally {
+          await setBudgets(NONE);
+        }
+      },
+      SLOW
+    );
+
+    it(
+      "tells those who manage the AI settings once at 80% and once at 100%, holds Test my key to the budget like any run, and closes the alerts when the budget is raised",
       async () => {
         const alerts = async (open?: boolean) =>
           (
@@ -247,16 +302,21 @@ describe.each(getConfiguredTestDialects())(
             costMicroUsd: 99_995_000 - 79_995_000 - 2 * ROW_COST,
           });
           expect((await t.run("describe")).code).toBe("AI_BUDGET_USED_UP");
-          // "Test my key" runs whatever the budgets say, and is recorded,
-          // taking the month past its limit.
-          expect(
-            (await t.run("test", { owner: AI_PLUGIN_NAME })).code
-          ).toBeNull();
-          const tested = (await t.rows()).filter(
-            row => row.taskOwner === AI_PLUGIN_NAME && row.taskName === "test"
+          // "Test my key" is held to the budget like any run: refused, with
+          // nothing sent and nothing spent.
+          const sentBefore = t.models.requests.length;
+          expect((await t.run("test", { owner: AI_PLUGIN_NAME })).code).toBe(
+            "AI_BUDGET_USED_UP"
           );
-          expect(tested.map(row => row.result)).toEqual(["kept"]);
+          expect(t.models.requests.length).toBe(sentBefore);
+          expect(
+            (await t.rows()).filter(row => row.taskOwner === AI_PLUGIN_NAME)
+          ).toEqual([]);
 
+          // No run can take the month past its limit, as each is refused
+          // short of it; lowered to what is used, the budget is 100% used,
+          // and the save tells of it.
+          await setBudgets({ ...NONE, site: 99.995 });
           const open = await alerts(true);
           expect(open.map(each => each.title).sort()).toEqual([
             "The site's monthly AI budget is 100% used",
@@ -270,8 +330,8 @@ describe.each(getConfiguredTestDialects())(
           expect(usage.meta.budgets).toEqual([
             {
               budget: "site",
-              limitMicroUsd: 100_000_000,
-              estimatedUsedMicroUsd: 99_995_000 + ROW_COST,
+              limitMicroUsd: 99_995_000,
+              estimatedUsedMicroUsd: 99_995_000,
               percent: 100,
               marksReached: [80, 100],
             },

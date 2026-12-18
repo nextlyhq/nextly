@@ -72,6 +72,11 @@ export interface ModelRequest {
    * instruction part alone.
    */
   readonly shape?: AITaskJsonSchema;
+  /**
+   * The most tokens the answer may use, where a budget holds the run to the
+   * size it was priced at; absent, the provider's own limit applies.
+   */
+  readonly maxOutputTokens?: number;
 }
 
 /** The model's answer, before it is checked. */
@@ -167,6 +172,12 @@ export interface PipelineSteps {
     prepared: Prepared
   ): Promise<HandedAnswer | undefined>;
   request(run: PipelineRun, prepared: Prepared): ModelRequest;
+  /**
+   * May the run spend what `request` would: refuses before anything is
+   * sent; answers the request to send, its output capped where a budget
+   * applies.
+   */
+  spend(run: PipelineRun, request: ModelRequest): Promise<ModelRequest>;
   /** Asks the model; `span` is the run's, which each try's span sits inside. */
   call(
     run: PipelineRun,

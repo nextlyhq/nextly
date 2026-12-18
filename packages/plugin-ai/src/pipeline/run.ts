@@ -48,7 +48,8 @@ function codeOf(error: unknown): string {
  * 3. the site's instructions and 4. the content to send, gathered (reads
  *    only), since the cache is keyed by what would be sent;
  * 5. the cache, which may answer at no cost;
- * 6. the request, in its instruction and data parts;
+ * 6. the request, in its instruction and data parts, and the budget checked
+ *    again against its real size, its output capped where a budget applies;
  * 7. the call, with a time limit and at most two retries;
  * 8. core's check of the answer against the task's shape, a cached answer
  *    as a fresh one, then keeping a fresh one that passed for a later run;
@@ -60,9 +61,9 @@ function codeOf(error: unknown): string {
  * to call, the answer goes back as it came, for core to check at the end.
  *
  * Each step is a function in `steps`, so a step filled in later takes the
- * same place. A run refused before it was gathered is recorded as refused; one
- * that fails after is recorded as failed, with what the model had used by
- * then. The run's span starts first and ends with the record.
+ * same place. A run refused before it was gathered, or by the budget before
+ * its request was sent, is recorded as refused; one that fails after is
+ * recorded as failed, with what the model had used by then. The run's span starts first and ends with the record.
  */
 export async function runPipeline(
   run: PipelineRun,
@@ -135,7 +136,11 @@ export async function runPipeline(
     const cached = await steps.cacheLook(run, prepared);
     let fresh: ModelAnswer | undefined;
     if (cached === undefined) {
-      const request = steps.request(run, prepared);
+      // The budget's second check is a precondition like the first: a run
+      // it refuses has sent nothing, and is recorded as refused.
+      admitted = false;
+      const request = await steps.spend(run, steps.request(run, prepared));
+      admitted = true;
       fresh = await steps.call(run, request, span);
       usage = fresh.usage;
       provider = fresh.answeredBy.provider;

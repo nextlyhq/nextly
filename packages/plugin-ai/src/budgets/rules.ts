@@ -2,7 +2,6 @@ import type { AIProviderTaskDeclaration } from "nextly/ai-contract";
 import { z } from "zod";
 
 import type { SpendScope } from "../ledger/totals";
-import { AI_PLUGIN_NAME } from "../name";
 import { TASK_NAME } from "../task-name";
 
 import { costMicroUsd, type TokenPrice } from "./money";
@@ -219,21 +218,18 @@ export function estimateMicroUsd(
   );
 }
 
-/**
- * The task "Test my key" runs to check a provider's key: it runs whatever the
- * budgets say, since a key that can't be tested can't be fixed, and is
- * recorded in the ledger like any other run.
- */
-export const TEST_MY_KEY_TASK: Readonly<{ owner: string; name: string }> = {
-  owner: AI_PLUGIN_NAME,
-  name: "test",
-};
+/** Characters a token is estimated at before anything is sent: the usual rule for English text. */
+const CHARACTERS_PER_TOKEN = 4;
 
-/** Whether a run is of "Test my key"'s task, which no budget holds back. */
-export function isTestMyKey(task: { owner: string; name: string }): boolean {
-  return (
-    task.owner === TEST_MY_KEY_TASK.owner && task.name === TEST_MY_KEY_TASK.name
-  );
+/**
+ * The tokens `texts` are estimated at before they are sent: one for every
+ * four characters, rounded up. The one rule for text whose size is known
+ * ahead: an embedding's texts, and a run's request once its content is
+ * gathered. The ledger records the tokens the provider reports.
+ */
+export function tokensOfTexts(texts: readonly string[]): number {
+  const characters = texts.reduce((sum, text) => sum + text.length, 0);
+  return Math.ceil(characters / CHARACTERS_PER_TOKEN);
 }
 
 /** The marks the owner is told of as a budget is used: 80% and 100% of its limit. */

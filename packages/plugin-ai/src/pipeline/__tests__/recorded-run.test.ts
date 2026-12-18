@@ -41,6 +41,7 @@ function steps(
       Promise.resolve({ content: { input: RUN.request.input }, leftOut: [] }),
     cacheLook: () => Promise.resolve(undefined),
     request: () => ({ instructions: "i", data: "d" }),
+    spend: (_run, request) => Promise.resolve(request),
     call: () =>
       Promise.resolve({
         answer: { alt: "A red bicycle." },

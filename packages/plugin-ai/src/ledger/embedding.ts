@@ -5,6 +5,7 @@ import type {
 } from "nextly/ai-contract";
 
 import { checkSpend } from "../budgets/check";
+import { tokensOfTexts } from "../budgets/rules";
 import { AI_PLUGIN_NAME } from "../name";
 import { recordSpend } from "../pipeline/steps/usage";
 import type { ResolvedRole } from "../roles/resolve";
@@ -24,12 +25,9 @@ const EMBEDDING_TASK: Readonly<{ owner: string; name: string }> = {
   name: "embedding",
 };
 
-/** Characters a token is estimated at before an embedding runs. */
-const CHARACTERS_PER_TOKEN = 4;
-
 /**
- * The tokens an embedding of `texts` is estimated at before it runs: one
- * for every four characters, the usual rule for English text, rounded up;
+ * The tokens an embedding of `texts` is estimated at before it runs: its
+ * texts by the package's one rule for text ({@link tokensOfTexts}), and
  * nothing out, as an embedding answers vectors, not tokens. The ledger
  * records the tokens the provider reports.
  */
@@ -37,11 +35,7 @@ function embeddingEstimate(texts: readonly string[]): {
   tokensIn: number;
   tokensOut: number;
 } {
-  const characters = texts.reduce((sum, text) => sum + text.length, 0);
-  return {
-    tokensIn: Math.ceil(characters / CHARACTERS_PER_TOKEN),
-    tokensOut: 0,
-  };
+  return { tokensIn: tokensOfTexts(texts), tokensOut: 0 };
 }
 
 /** The provider and model that answered an embedding, as the call reported them. */

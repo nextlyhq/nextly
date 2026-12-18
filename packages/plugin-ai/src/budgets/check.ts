@@ -19,7 +19,6 @@ import {
   estimatedTokens,
   estimateMicroUsd,
   firstOverLimit,
-  isTestMyKey,
 } from "./rules";
 import { readBudgets } from "./store";
 
@@ -90,19 +89,22 @@ export interface SpendAsked {
  * checked at once can each find room for themselves alone and both go
  * ahead, so a budget can be passed by up to one run's cost per run in
  * flight; the ledger records what each really cost.
+ *
+ * Answers whether a budget applies, so a run held to one can be held to
+ * the size it was priced at.
  */
 export async function checkSpend(
   db: PluginContext["db"],
   providers: Providers,
   asked: SpendAsked,
   now: Date
-): Promise<void> {
+): Promise<boolean> {
   const applied = budgetsFor(await readBudgets(db), {
     personId: asked.personId,
     owner: asked.task.owner,
     name: asked.task.name,
   });
-  if (applied.length === 0) return;
+  if (applied.length === 0) return false;
   const estimate = runEstimateMicroUsd(
     asked,
     providers,
@@ -125,23 +127,31 @@ export async function checkSpend(
       retryAfterSeconds: secondsUntilNextMonth(now),
     });
   }
+  return true;
 }
 
 /**
- * Whether `run` may spend at `now` ({@link checkSpend}), before anything is
- * read or sent. "Test my key" runs whatever the budgets say.
+ * Whether `run` may spend at `now` ({@link checkSpend}): before anything is
+ * read, at the task's estimate, and again before anything is sent, at
+ * `tokens`, the size of what it would send. Every task's run is held to
+ * the budgets, "Test my key"'s too. Answers whether a budget applies.
  */
 export async function checkRunBudget(
   db: PluginContext["db"],
   providers: Providers,
   run: PipelineRun,
-  now: Date
-): Promise<void> {
-  if (isTestMyKey(run.task)) return;
-  await checkSpend(
+  now: Date,
+  tokens?: { readonly tokensIn: number; readonly tokensOut: number }
+): Promise<boolean> {
+  return checkSpend(
     db,
     providers,
-    { task: run.task, role: run.role, personId: run.request.personId },
+    {
+      task: run.task,
+      role: run.role,
+      personId: run.request.personId,
+      ...(tokens === undefined ? {} : { tokens }),
+    },
     now
   );
 }

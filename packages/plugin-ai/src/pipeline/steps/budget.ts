@@ -1,7 +1,8 @@
 import { checkRunBudget } from "../../budgets/check";
+import { estimatedTokens, tokensOfTexts } from "../../budgets/rules";
 import { ledgerOf } from "../../ledger/started";
 import { noteRunStart } from "../../ledger/started-by";
-import type { PipelineRun } from "../types";
+import type { ModelRequest, PipelineRun } from "../types";
 
 import type { StepDeps } from "./deps";
 
@@ -29,4 +30,51 @@ export async function checkBudget(
     run,
     new Date()
   );
+}
+
+/**
+ * The tokens `request` is estimated at: what it sends (its instruction and
+ * data parts, and the answer's shape where it asks for one), by the
+ * package's one rule for text, and the task's output allowance.
+ */
+function requestTokens(
+  run: PipelineRun,
+  request: ModelRequest
+): { tokensIn: number; tokensOut: number } {
+  return {
+    tokensIn: tokensOfTexts([
+      request.instructions,
+      request.data,
+      request.shape === undefined ? "" : JSON.stringify(request.shape),
+    ]),
+    tokensOut: estimatedTokens(run.task).tokensOut,
+  };
+}
+
+/**
+ * The budget step again, once the run's content is gathered and its request
+ * built, before anything is sent: the request priced at its real input size
+ * and the task's output allowance ({@link requestTokens}), so a long input
+ * the first check's estimate couldn't see is refused before it costs
+ * anything. Where a budget applies, the request goes out with its output
+ * capped at that allowance, so the run can't cost more than it was priced
+ * at; with none, it goes as it was, and a long answer isn't cut short on a
+ * site that set no budget.
+ */
+export async function checkRequestBudget(
+  run: PipelineRun,
+  request: ModelRequest,
+  deps: StepDeps
+): Promise<ModelRequest> {
+  const ledger = ledgerOf(deps.runtime);
+  if (ledger === undefined) return request;
+  const tokens = requestTokens(run, request);
+  const budgeted = await checkRunBudget(
+    ledger.db,
+    deps.runtime.options.providers,
+    run,
+    new Date(),
+    tokens
+  );
+  return budgeted ? { ...request, maxOutputTokens: tokens.tokensOut } : request;
 }
