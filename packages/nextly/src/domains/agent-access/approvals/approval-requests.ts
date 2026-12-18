@@ -193,6 +193,23 @@ export function approvalRequestRef(
   };
 }
 
+/**
+ * `row` where it is the caller's, by the sign-in family it was made through: the one check every
+ * reader of a caller's own request makes, so none answers whose request it is differently.
+ */
+function ofFamily(
+  row: ApprovalRequestRow | null,
+  id: string,
+  caller: { readonly familyId: string }
+): ApprovalRequestRow {
+  if (row === null || row.credentialFamilyId !== caller.familyId) {
+    throw NextlyError.notFound({
+      logContext: { reason: "approval-request-not-the-callers", id },
+    });
+  }
+  return row;
+}
+
 /** The approval requests of one site. */
 export class ApprovalRequests {
   private readonly repo: ApprovalRequestsRepository;
@@ -270,14 +287,19 @@ export class ApprovalRequests {
   // fallow-ignore-next-line unused-class-member
   async listForFamily(
     familyId: string,
-    { limit, offset }: { limit: number; offset: number }
+    { limit, offset }: { limit: number; offset: number },
+    { settle = true }: { settle?: boolean } = {}
   ): Promise<{ rows: ApprovalRequestRow[]; total: number }> {
     const [rows, total] = await Promise.all([
       this.repo.listForFamily(familyId, limit, offset),
       this.repo.countForFamily(familyId),
     ]);
     return {
-      rows: await Promise.all(rows.map(row => this.settled(row))),
+      // Unsettled for a reader that must write nothing; its view still derives the state the
+      // clock gives (`stateWordAt`).
+      rows: settle
+        ? await Promise.all(rows.map(row => this.settled(row)))
+        : rows,
       total,
     };
   }
@@ -295,13 +317,25 @@ export class ApprovalRequests {
     id: string,
     caller: { readonly familyId: string }
   ): Promise<ApprovalRequestRow> {
-    const row = await this.get(id);
-    if (row === null || row.credentialFamilyId !== caller.familyId) {
-      throw NextlyError.notFound({
-        logContext: { reason: "approval-request-not-the-callers", id },
-      });
-    }
-    return row;
+    return ofFamily(await this.get(id), id, caller);
+  }
+
+  /**
+   * The request as stored, for its caller, with nothing written: not settled, so no expiry or
+   * abandoned run is recorded by reading it. For a reader that must write nothing, such as an
+   * operation's plan; its view still derives the state the clock gives (`stateWordAt`). The
+   * same family check as `getForFamily`.
+   *
+   * @throws NextlyError (`NOT_FOUND`) for a request of another family, as for one that does not
+   *   exist.
+   */
+  // Reached through the run path's approvals dependency (`operations/run/run-operation`).
+  // fallow-ignore-next-line unused-class-member
+  async peekForFamily(
+    id: string,
+    caller: { readonly familyId: string }
+  ): Promise<ApprovalRequestRow> {
+    return ofFamily(await this.repo.get(id), id, caller);
   }
 
   /**

@@ -48,6 +48,7 @@ import {
   makeSuperAdmin,
   minute,
 } from "../../cli/__tests__/helpers/local-people";
+import { APPROVAL_REQUESTS_TABLE } from "../../schemas/approval-requests/table-name";
 import { ApprovalRequests } from "../../domains/agent-access/approvals/approval-requests";
 import { forgetAILock, recordAILock } from "../../domains/ai/ai-switch";
 import { AI_ACCESS_META_KEY } from "../../domains/command-door/ai-access-level";
@@ -484,6 +485,41 @@ for (const dialect of getConfiguredTestDialects()) {
       expect(
         live.statements.filter(s => WRITES.test(s)).length
       ).toBeGreaterThan(0);
+    });
+
+    it("makes a dry run of approvals reject on a request past its hour without one statement that writes, and shows it expired", async () => {
+      const id = await held("Planned past its hour");
+      // Past its hour, never yet read since: a read that settled it would write its expiry.
+      await t.adapter.updateCount(
+        APPROVAL_REQUESTS_TABLE,
+        { ends_at: Date.now() - 1000 },
+        { and: [{ column: "id", op: "=", value: id }] }
+      );
+      const recorder = await recordStatements(t.adapter, dialect);
+      let planned: Answer;
+      try {
+        planned = await call("POST", ["command"], tokens["ada-pass"], {
+          operation: "approvals.reject",
+          input: { id },
+          dryRun: true,
+        });
+      } finally {
+        recorder.uninstall();
+      }
+
+      expect(recorder.statements.length).toBeGreaterThan(0);
+      expect(recorder.statements.filter(s => WRITES.test(s))).toEqual([]);
+      expect(planned.status).toBe(200);
+      expect(JSON.stringify(planned.body)).toContain("which is expired");
+      // Still stored as it was: the plan recorded no expiry.
+      const [stored] = await t.adapter.select<{ state: string }>(
+        APPROVAL_REQUESTS_TABLE,
+        {
+          columns: ["state"],
+          where: { and: [{ column: "id", op: "=", value: id }] },
+        }
+      );
+      expect(stored.state).toBe("waiting");
     });
 
     it("refuses an API key by name before anything is read, and lists the operations in the site's discovery document", async () => {

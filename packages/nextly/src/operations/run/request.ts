@@ -117,7 +117,7 @@ export interface OperationRunDependencies {
 export interface OperationApprovalsDependency {
   readonly requests: Pick<
     ApprovalRequests,
-    "listForFamily" | "getForFamily" | "withdraw"
+    "listForFamily" | "peekForFamily" | "withdraw"
   >;
   readonly familyId: string;
   readonly origin: string;

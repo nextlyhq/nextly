@@ -287,11 +287,15 @@ function approvalsContextOf(
   const view = (row: Parameters<typeof approvalRequestView>[0]) =>
     approvalRequestView(row, origin, Date.now());
   return Object.freeze({
+    // Reads write nothing, so a plan made of them, such as a rejection's dry run, writes nothing:
+    // the expiry or abandoned run a read could record is left to the request's own writers.
     list: async (page: { readonly limit: number; readonly offset: number }) => {
-      const { rows, total } = await requests.listForFamily(familyId, page);
+      const { rows, total } = await requests.listForFamily(familyId, page, {
+        settle: false,
+      });
       return { items: rows.map(view), total };
     },
-    get: async (id: string) => view(await requests.getForFamily(id, caller)),
+    get: async (id: string) => view(await requests.peekForFamily(id, caller)),
     withdraw: async (id: string) => view(await requests.withdraw(id, caller)),
   });
 }

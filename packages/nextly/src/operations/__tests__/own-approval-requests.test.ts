@@ -115,7 +115,7 @@ function storeOf(total: number) {
           total,
         })
     ),
-    getForFamily: vi.fn((id: string) => Promise.resolve(rowOf(id))),
+    peekForFamily: vi.fn((id: string) => Promise.resolve(rowOf(id))),
     withdraw: vi.fn((id: string) =>
       Promise.resolve({ ...rowOf(id), state: "withdrawn" as const })
     ),
@@ -160,7 +160,7 @@ describe("an approvals operation with no sign-in's requests to hold it to", () =
       );
       expect(approval.decide).not.toHaveBeenCalled();
       expect(requests.listForFamily).not.toHaveBeenCalled();
-      expect(requests.getForFamily).not.toHaveBeenCalled();
+      expect(requests.peekForFamily).not.toHaveBeenCalled();
       expect(requests.withdraw).not.toHaveBeenCalled();
 
       const scoped = await ask({ requests, familyId: FAMILY, origin: SITE });
@@ -190,7 +190,7 @@ describe("the requests an approvals operation reads", () => {
       deps
     );
     expect(named.status).toBe("invalid");
-    expect(requests.getForFamily).not.toHaveBeenCalled();
+    expect(requests.peekForFamily).not.toHaveBeenCalled();
 
     const read = await list.run(
       {
@@ -201,7 +201,7 @@ describe("the requests an approvals operation reads", () => {
       },
       deps
     );
-    expect(requests.getForFamily).toHaveBeenCalledWith("r1", {
+    expect(requests.peekForFamily).toHaveBeenCalledWith("r1", {
       familyId: FAMILY,
     });
     expect(read.result).toMatchObject({
@@ -227,7 +227,7 @@ describe("the requests an approvals operation reads", () => {
     const list = await listOf();
     const requests = {
       ...storeOf(0),
-      getForFamily: vi.fn(() =>
+      peekForFamily: vi.fn(() =>
         Promise.reject(NextlyError.notFound({ logContext: {} }))
       ),
     };
@@ -277,7 +277,7 @@ describe("approvals reject", () => {
       "Withdraw approval request r1 (Purge 3 posts), which is waiting, so it never runs.",
     ]);
     expect(planned.plan?.level).toBe("draft");
-    expect(requests.getForFamily).toHaveBeenCalledTimes(1);
+    expect(requests.peekForFamily).toHaveBeenCalledTimes(1);
     expect(requests.withdraw).not.toHaveBeenCalled();
 
     const ran = await ask(false);
