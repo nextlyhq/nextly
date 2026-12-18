@@ -2686,6 +2686,16 @@
         "count": 1
       }
     },
+    "packages/nextly/src/domains/schema/migrate/snapshot-proof/alter-clauses.ts": {
+      "crap_moderate": {
+        "count": 2
+      }
+    },
+    "packages/nextly/src/domains/schema/migrate/snapshot-proof/column-ends.ts": {
+      "crap_moderate": {
+        "count": 1
+      }
+    },
     "packages/nextly/src/domains/schema/pipeline/__tests__/pushschema-pipeline.test.ts": {
       "crap_moderate": {
         "count": 1
