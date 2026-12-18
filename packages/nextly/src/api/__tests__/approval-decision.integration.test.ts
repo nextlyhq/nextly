@@ -810,6 +810,73 @@ for (const dialect of getConfiguredTestDialects()) {
       expect(device.startsWith("Browser x")).toBe(true);
     });
 
+    it("takes up a long plan's run a failed release left behind when the person approves again, with no second decision", async () => {
+      await signIn("ada", "ada-stuck");
+      const posts = await Promise.all(
+        Array.from({ length: INLINE_PLAN_ITEMS + 1 }, (_, n) =>
+          post(`Stuck ${n}`)
+        )
+      );
+      const request = await holdFor(
+        "ada-stuck",
+        "ada",
+        await Promise.all(posts.map(postId => itemFor(postId)))
+      );
+      const runId = request.runId as string;
+      // The data run's release fails once, after the request was taken up.
+      const resume = vi
+        .spyOn(dataRuns, "resume")
+        .mockRejectedValueOnce(new Error("connection reset"));
+
+      const failed = await decide(request.id, "ada", { approve: true });
+      expect(failed.status).toBe(500);
+      const left = await requests.get(request.id);
+      expect(left?.state).toBe("running");
+      expect((await dataRuns.get(runId))?.state).toBe("waiting_for_approval");
+
+      const again = await decide(request.id, "ada", { approve: true });
+      expect(again.status).toBe(202);
+      expect(again.body).toMatchObject({
+        item: { id: request.id, running: true },
+      });
+      expect((await dataRuns.get(runId))?.state).toBe("queued");
+      // The decision is the first one, kept as it was.
+      expect(await requests.get(request.id)).toMatchObject({
+        decidedBy: "ada",
+        decidedAt: left?.decidedAt,
+      });
+      // Taken up once more, it is let go no second time, and a refusal now is a conflict.
+      expect((await decide(request.id, "ada", { approve: true })).status).toBe(
+        202
+      );
+      expect(resume).toHaveBeenCalledTimes(2);
+      expect((await decide(request.id, "ada", { approve: false })).status).toBe(
+        409
+      );
+      resume.mockRestore();
+    });
+
+    it("runs an approved request the process never took up when the person approves again, once", async () => {
+      const postId = await post("Approved, then the process ended");
+      const id = await held(postId, tokens["ada-pass"]);
+      // The decision is recorded, and the process ends before its run.
+      const decided = await requests.decide(id, {
+        approve: true,
+        by: "ada",
+        via: "browser",
+      });
+      expect(decided.decided).toBe(true);
+      expect(star.run).not.toHaveBeenCalled();
+
+      const again = await decide(id, "ada", { approve: true });
+      expect(again.status).toBe(200);
+      expect(again.body).toMatchObject({ item: { id, state: "ran" } });
+      expect(star.run).toHaveBeenCalledTimes(1);
+      expect((await requests.get(id))?.decidedVia).toBe("browser");
+      expect((await decide(id, "ada", { approve: true })).status).toBe(409);
+      expect(star.run).toHaveBeenCalledTimes(1);
+    });
+
     it("names the approval on the run's Activity row, with the credential the request was made with", async () => {
       const id = await held(await post("Attributed"), tokens["ada-pass"]);
       expect(

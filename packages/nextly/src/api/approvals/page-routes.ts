@@ -207,13 +207,31 @@ function alreadyDecided(
 }
 
 /**
+ * Whether `request` is one `by` approved whose run a failure left behind:
+ * approved but never taken up (the process ended between the decision and
+ * its run), or a long plan's request taken up whose data run was never let
+ * go. Approving it again takes the run up where it stopped, with no second
+ * decision: `runApproved` claims an approved request once, and lets a long
+ * plan's data run go only while it still waits, so nothing that ran runs
+ * again. A short plan's request left running is settled by its lease instead.
+ */
+function runLeftBehind(request: ApprovalRequestRow, by: string): boolean {
+  if (request.decidedBy !== by) return false;
+  return (
+    request.state === "approved" ||
+    (request.state === "running" && request.runId !== null)
+  );
+}
+
+/**
  * Record the person's decision, from where `request` says it was made, and
  * run an approved request while the decision is answered: a short plan to
  * its end, a long one let go to its data run once that run is recorded as
  * queued. The request as it then stands.
  *
  * @throws NextlyError (`CONFLICT`) when the compare-and-set found the
- *   request decided or ended already: nothing is decided or run.
+ *   request decided or ended already, unless it is the person's own approval
+ *   whose run was left behind (`runLeftBehind`): nothing is decided or run.
  */
 async function decidedAndRun(
   deps: ApprovalPageDeps,
@@ -230,6 +248,9 @@ async function decidedAndRun(
     place: approximatePlace(request, deps.placeSources),
   });
   if (!decided.decided) {
+    if (approve && runLeftBehind(decided.request, by)) {
+      return (await runApproved(run, id)) ?? decided.request;
+    }
     throw alreadyDecided(decided.request, approve, (run.now ?? Date.now)());
   }
   if (!approve) return decided.request;
