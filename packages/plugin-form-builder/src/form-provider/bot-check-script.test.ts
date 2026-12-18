@@ -384,7 +384,7 @@ describe("the provider's script", () => {
 
   it("draws each form's widget once that form is used, not before", async () => {
     document.body.innerHTML = `<form id="a"><input name="email"><input type="hidden" name="cf-turnstile-response" value="" data-forms-bot-check="turnstile" data-forms-site-key="site-1"></form><form id="b"><input name="email"><input type="hidden" name="cf-turnstile-response" value="" data-forms-bot-check="turnstile" data-forms-site-key="site-1"></form>`;
-    const render = vi.fn(() => "widget");
+    const render = vi.fn((_box: unknown) => "widget");
     (window as unknown as Record<string, unknown>).turnstile = { render };
     run();
     (document.querySelector("#a input") as HTMLInputElement).dispatchEvent(

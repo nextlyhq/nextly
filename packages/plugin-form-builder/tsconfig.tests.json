@@ -1,0 +1,17 @@
+// Type-checks this package's test files, which `tsconfig.json` leaves out
+// (`**/*.test.ts(x)`): the unit suites, the integration suites and their
+// shared helpers. Vitest strips annotations rather than checking them, so
+// without this program no test file here was type-checked at all.
+//
+// `rootDir` is cleared and `isolatedDeclarations` is off because nothing here
+// is emitted: the shipping config holds every published file to both.
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "rootDir": ".",
+    "isolatedDeclarations": false
+  },
+  "include": ["src/**/*"],
+  "exclude": ["dist", "node_modules"]
+}

@@ -443,7 +443,7 @@ describe("the forms plugin as a provider", () => {
         },
       }
     );
-    const described = (await forms.describe("f1", PUBLIC)) as {
+    const described = (await forms.describe("f1", PUBLIC)) as unknown as {
       script?: unknown;
       fields: { name: string; kind: string; provider?: unknown }[];
     };
@@ -466,7 +466,7 @@ describe("the forms plugin as a provider", () => {
     const { forms } = provider([
       { ...CONTACT, settings: { oneResponse: "browser" } },
     ]);
-    const described = (await forms.describe("f1", PUBLIC)) as {
+    const described = (await forms.describe("f1", PUBLIC)) as unknown as {
       script?: { module: string };
       fields: { name: string; kind: string; provider?: unknown }[];
     };
@@ -491,7 +491,7 @@ describe("the forms plugin as a provider", () => {
         ],
       },
     ]);
-    const described = (await forms.describe("f1", PUBLIC)) as {
+    const described = (await forms.describe("f1", PUBLIC)) as unknown as {
       script?: { module: string };
       fields: { name: string; kind: string; provider?: unknown }[];
     };
@@ -530,7 +530,7 @@ describe("the forms plugin as a provider", () => {
       {},
       { files: undefined }
     );
-    const described = (await forms.describe("f1", PUBLIC)) as {
+    const described = (await forms.describe("f1", PUBLIC)) as unknown as {
       fields: { name: string; provider?: Record<string, string> }[];
     };
     // Posted with the form, which says in plain words why it refuses it.
