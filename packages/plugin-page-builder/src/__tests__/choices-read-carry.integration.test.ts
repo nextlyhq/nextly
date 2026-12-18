@@ -58,6 +58,7 @@ import { pageBuilder } from "../plugin";
 import { siteOptions } from "../schema/tables";
 import { readSiteOption } from "../site-option-read";
 import { person } from "./transfer-harness";
+import { permissions as sqlitePermissions } from "../../../nextly/src/schemas/rbac/sqlite";
 
 const ORIGIN = "http://localhost";
 
@@ -439,6 +440,95 @@ describe.each(getConfiguredTestDialects())(
       const after = await held(t, layoutsOnly);
       expect(after).toContain("read-components");
       expect(after).toContain("read-patterns");
+    });
+
+    it("answers the mutation shape for an add, with the outcome in item", async () => {
+      const t = await boot();
+      const componentsRead = await componentsReadId(t);
+      const patterns = await t.nextly.permissions.find({
+        action: "read",
+        resource: PATTERNS_SLUG,
+        limit: 500,
+      });
+      const patternsRead = patterns.items.find(
+        permission =>
+          permission.action === "read" && permission.resource === PATTERNS_SLUG
+      );
+      if (patternsRead === undefined) {
+        throw new Error("read-patterns is not seeded");
+      }
+      const role = await t.nextly.roles.create({
+        data: {
+          name: "Shape",
+          slug: "shape-role",
+          permissionIds: [componentsRead],
+        },
+      });
+
+      // An add the role holds already answers the mutation shape, and added
+      // is false: nothing was written.
+      const held = await t.nextly.roles.addPermission({
+        roleId: role.item.id,
+        action: "read",
+        resource: COMPONENTS_SLUG,
+        overrideAccess: true,
+      });
+      expect(typeof held.message).toBe("string");
+      expect(held.item.added).toBe(false);
+
+      // A new one answers the shape with added: true.
+      const added = await t.nextly.roles.addPermission({
+        roleId: role.item.id,
+        action: "read",
+        resource: PATTERNS_SLUG,
+        overrideAccess: true,
+      });
+      expect(typeof added.message).toBe("string");
+      expect(added.item.added).toBe(true);
+    });
+
+    it("carries a retired read held by its renamed identity", async () => {
+      const t = await boot();
+      await forgetCarry();
+      // A renamed host collection's read, as an upgraded site keeps it: the
+      // permission was seeded under the name the collection carried when it
+      // was declared; the drop leaves the row owned by this plugin and
+      // marked orphaned — off the catalogue, and only on the roles that
+      // hold it. Laid down here as the upgraded site's row is.
+      const retiredId = crypto.randomUUID();
+      await (
+        db() as unknown as {
+          raw: {
+            insert: (table: unknown) => {
+              values: (values: Record<string, unknown>) => Promise<unknown>;
+            };
+          };
+        }
+      ).raw.insert(sqlitePermissions).values({
+        id: retiredId,
+        name: "Read Site layouts",
+        slug: "read-site_layouts",
+        action: "read",
+        resource: "site_layouts",
+        owner: PAGE_BUILDER_PLUGIN_NAME,
+        orphanedAt: new Date(),
+      });
+      const alone = await t.nextly.roles.create({
+        data: {
+          name: "Renamed sets reader",
+          slug: "renamed-sets-reader",
+          permissionIds: [retiredId],
+        },
+      });
+
+      await carryOn(t, COMPONENTS_SLUG, t.nextly);
+
+      // The retired read is carried whatever the collection was called, and
+      // the store's read reaches the role beside it.
+      const after = await held(t, alone.item.id);
+      expect(after).toContain("read-site_layouts");
+      expect(after).toContain("read-components");
+      expect(await marker()).not.toBeNull();
     });
   }
 );

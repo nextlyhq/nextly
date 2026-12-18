@@ -279,7 +279,7 @@ export function createRolesNamespace(ctx: NextlyContext): RolesNamespace {
 
     async addPermission(
       args: AddRolePermissionArgs
-    ): Promise<{ added: boolean }> {
+    ): Promise<MutationResult<{ added: boolean }>> {
       await checkWrite(
         ctx.defaultConfig,
         args,
@@ -299,7 +299,12 @@ export function createRolesNamespace(ctx: NextlyContext): RolesNamespace {
         },
         directApiSecurityActor(ctx.defaultConfig, args)
       );
-      return { added };
+      return {
+        message: added
+          ? "The permission was added to the role."
+          : "The role holds the permission already.",
+        item: { added },
+      };
     },
   };
 }

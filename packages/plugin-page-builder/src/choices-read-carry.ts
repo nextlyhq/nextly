@@ -83,7 +83,8 @@ export interface ChoicesReadCarryDeps {
 /**
  * The Direct API surface the carry reads and writes through. The write is
  * stated structurally: `roles.addPermission` adds under the lock on the
- * role's row (the Direct API's own roles writer for one permission), and the
+ * role's row (the Direct API's own roles writer for one permission) and
+ * answers the mutation shape with whether the role gained the grant, and the
  * integration test drives it through the real instance.
  */
 export type ChoicesReadCarryDirectApi = Omit<
@@ -96,7 +97,7 @@ export type ChoicesReadCarryDirectApi = Omit<
       action: string;
       resource: string;
       overrideAccess: true;
-    }): Promise<{ added: boolean }>;
+    }): Promise<{ message: string; item: { added: boolean } }>;
   };
 };
 
@@ -165,7 +166,7 @@ export async function carryChoicesRead(
   // its action and resource and creates no row, so the read must be here
   // before any role is granted it.
   if ((await readComponentsRead(deps)) !== null) {
-    await carryToRoles(deps);
+    await carryToRoles(deps, await liveReadResources(deps));
   }
   // LAST, in the seed's own order (`ensure-default`): a carry that fails
   // part way writes no marker, so the next start retries whole.
@@ -206,14 +207,44 @@ async function readComponentsRead(
 }
 
 /**
- * Grant the components' read to every role that holds the retired one and
+ * The resources a live `read` permission names, from the catalogue's own
+ * list. A permission a retired collection left behind is off this list —
+ * the catalogue answers for what is declared, and an upgraded site's
+ * retired layouts read (named for whatever the collection was called when
+ * it was seeded, a host's rename included) sits only on the roles that
+ * hold it.
+ */
+async function liveReadResources(
+  deps: ChoicesReadCarryDeps & { readonly nextly: ChoicesReadCarryDirectApi }
+): Promise<Set<string>> {
+  const live = new Set<string>();
+  for (let page = 1; ; page += 1) {
+    const found = await deps.nextly.permissions.find({
+      action: "read",
+      limit: PAGE,
+      page,
+      overrideAccess: true,
+    });
+    for (const permission of found.items) {
+      live.add(permission.resource.toLowerCase());
+    }
+    if (!found.meta.hasNext) return live;
+  }
+}
+
+/**
+ * Grant the components' read to every role that holds a retired read and
  * not the new one. A role's holdings are read with its grants, the retired
  * one among them: a permission nothing declares any more is off the
  * permission list, but a role holding it is read as holding it, which is
- * the state an upgraded site's custom role is in.
+ * the state an upgraded site's custom role is in. The retired read is
+ * matched as a read the install no longer declares — whatever the layouts
+ * collection was called when its permission was seeded, a host's rename
+ * included — so a role holding it by a resolved name is carried too.
  */
 async function carryToRoles(
-  deps: ChoicesReadCarryDeps & { readonly nextly: ChoicesReadCarryDirectApi }
+  deps: ChoicesReadCarryDeps & { readonly nextly: ChoicesReadCarryDirectApi },
+  liveReads: ReadonlySet<string>
 ): Promise<void> {
   for (let page = 1; ; page += 1) {
     const roles = await deps.nextly.roles.find({
@@ -229,7 +260,8 @@ async function carryToRoles(
       const heldRetiredRead = held.some(
         permission =>
           permission.action.toLowerCase() === "read" &&
-          permission.resource.toLowerCase() === RETIRED_LAYOUTS_RESOURCE
+          (permission.resource.toLowerCase() === RETIRED_LAYOUTS_RESOURCE ||
+            !liveReads.has(permission.resource.toLowerCase()))
       );
       const heldComponentsRead = held.some(
         permission =>
@@ -241,13 +273,13 @@ async function carryToRoles(
       // lock on the role's row and adds the one read to that, so an
       // administrator's change landing while the carry runs is kept — a
       // replace from the list this loop read would take it back off.
-      const { added } = await deps.nextly.roles.addPermission({
+      const { item } = await deps.nextly.roles.addPermission({
         roleId: role.id,
         action: "read",
         resource: deps.components,
         overrideAccess: true,
       });
-      if (added) {
+      if (item.added) {
         deps.warn(
           "[page-builder] a role holding the retired layouts read was granted the components' read, which the header & footer choices are read by",
           { role: role.slug }
