@@ -353,7 +353,14 @@ function LinkRow({
           onClick={() => setOpen(isOpen ? null : link.id)}
         >
           <span className="nx-form-fields__label">{title}</span>
-          <span className="nx-form-fields__type">
+          {/* Cut short where it is long (`menu-links.css`), so the whole
+              address is its tooltip. */}
+          <span
+            className="nx-form-fields__type"
+            {...(link.entryId === undefined && link.href !== undefined
+              ? { title: link.href }
+              : {})}
+          >
             {link.entryId !== undefined
               ? MENU_LINKS_WORDS.page
               : (link.href ?? "")}
