@@ -947,6 +947,30 @@ describe("what access is new since the approved record", () => {
   const record = (nextly: Record<string, unknown>) =>
     accessRecordOf("1.0.0", nextly as DeclaredAccess, APPROVER).declared;
 
+  it("names a longer time limit, though the newer version also no longer calls a host", () => {
+    expect(
+      accessBeyond(
+        record({
+          access: { outbound: ["a.example", "b.example"], timeoutSeconds: 30 },
+        }),
+        declared({
+          access: { outbound: ["a.example"], timeoutSeconds: 120 },
+        }) as never
+      )
+    ).toEqual(["may run for up to 120 seconds"]);
+  });
+
+  it("finds nothing new in a shorter time limit", () => {
+    expect(
+      accessBeyond(
+        record({ access: { outbound: ["a.example"], timeoutSeconds: 120 } }),
+        declared({
+          access: { outbound: ["a.example"], timeoutSeconds: 30 },
+        }) as never
+      )
+    ).toEqual([]);
+  });
+
   it("names only the values the record does not hold, kind by kind", () => {
     expect(
       accessBeyond(

@@ -345,24 +345,39 @@ function approvedDeclaration(
   };
 }
 
-/** What `accessDifferences` says a declaration also may access. */
+/** What `accessDifferences` says a declaration also may access, and no longer may. */
 const ALSO = "it also ";
+const NO_LONGER = "it no longer ";
 
 /**
  * The access `after` declares that the approved record does not hold, in
  * the plan's words, as the add compares two declarations: with no record,
  * everything `after` may access is new. What it no longer may access is not
- * new access.
+ * new access. The time limit is compared on its own, since the add names it
+ * only where nothing else differs: a longer one is new, a shorter one not.
+ * Any other difference the add can only show as the whole access is new.
  */
 export function accessBeyond(
   approved: PluginAccessRecord["declared"] | undefined,
   after: DeclaredAccess | undefined
 ): string[] {
-  return accessDifferences(approvedDeclaration(approved), after)
-    .filter(difference => !difference.startsWith("it no longer "))
-    .map(difference =>
-      difference.startsWith(ALSO) ? difference.slice(ALSO.length) : difference
-    );
+  const before = approvedDeclaration(approved);
+  const differences = accessDifferences(before, after);
+  const also = differences
+    .filter(difference => difference.startsWith(ALSO))
+    .map(difference => difference.slice(ALSO.length));
+  const was = before?.access?.timeoutSeconds;
+  const now = after?.access?.timeoutSeconds;
+  const longer =
+    now !== undefined && (was === undefined || now > was)
+      ? [`may run for up to ${now} seconds`]
+      : [];
+  // The add's whole-access line, for a difference in no word it names.
+  const otherwise = differences.filter(
+    difference =>
+      !difference.startsWith(ALSO) && !difference.startsWith(NO_LONGER)
+  );
+  return [...also, ...longer, ...(was === now ? otherwise : [])];
 }
 
 /**
