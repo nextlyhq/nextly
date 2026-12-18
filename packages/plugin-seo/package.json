@@ -131,7 +131,7 @@
       "main": "overview",
       "settings": "settings",
       "setup": "overview",
-      "icon": "Search",
+      "icon": "Globe",
       "tint": "blue"
     }
   },
