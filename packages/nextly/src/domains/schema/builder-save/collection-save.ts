@@ -2668,10 +2668,14 @@ async function writeFiles(
     now: new Date(now.getTime() + offset),
     ...moves,
     appended: {
-      ...moves.appended,
       up: {
         ...moves.appended.up,
-        first: [...going, ...moves.appended.up.first],
+        first: [...going.up, ...moves.appended.up.first],
+      },
+      // The way down puts each index back once its column is restored.
+      down: {
+        ...moves.appended.down,
+        last: [...moves.appended.down.last, ...going.down],
       },
     },
     ...fileResolutions(deps, save, plan.table),
@@ -3716,9 +3720,10 @@ async function goingIndexDrops(
   table: string,
   /** The adoption file the save wrote, where it adopts its table; none otherwise. */
   adopt: string | undefined
-): Promise<string[]> {
+): Promise<{ up: string[]; down: string[] }> {
+  const none = { up: [], down: [] };
   const removed = columnsTheSaveRemoves(save);
-  if (adopt === undefined || removed.size === 0) return [];
+  if (adopt === undefined || removed.size === 0) return none;
   const dialect = deps.adapter.getCapabilities().dialect;
   const configured = getActiveConfiguredPlugins();
   const recorded = await readingOthersElements(`The save of ${table}`, () =>
@@ -3733,34 +3738,38 @@ async function goingIndexDrops(
         : []
     )
   );
-  if (departed.size === 0) return [];
+  if (departed.size === 0) return none;
   const live = (
     await introspectLiveSnapshot(deps.adapter.getDrizzle(), dialect, [table])
   ).tables.find(t => t.name === table);
-  const ops: Operation[] = (live?.indexes ?? [])
-    .filter(
-      index =>
-        departed.has(index.name.toLowerCase()) &&
-        index.columns.length > 0 &&
-        index.columns.every(column => removed.has(column.toLowerCase()))
-    )
-    .map(index => ({ type: "drop_index", tableName: table, index }));
-  return ops.length === 0 || live === undefined
-    ? []
-    : generateStatements(ops, dialect, [live]);
+  const going = (live?.indexes ?? []).filter(
+    index =>
+      departed.has(index.name.toLowerCase()) &&
+      index.columns.length > 0 &&
+      index.columns.every(column => removed.has(column.toLowerCase()))
+  );
+  if (going.length === 0 || live === undefined) return none;
+  const ops = (type: "drop_index" | "add_index"): Operation[] =>
+    going.map(index => ({ type, tableName: table, index }));
+  return {
+    up: generateStatements(ops("drop_index"), dialect, [live]),
+    down: generateStatements(ops("add_index"), dialect, [live]),
+  };
 }
 
 /**
  * The columns of the entity's own table that the save takes away, lower-cased: those of the fields
- * its previous definition stores on the row that the new one no longer has, by name.
+ * its previous definition stores on the row that the new one no longer has, by name. A field the
+ * save renames keeps its column under the new name, so it is not among them.
  */
 function columnsTheSaveRemoves(save: CollectionSave): Set<string> {
   if (save.previous === null) return new Set();
-  const kept = new Set(
-    fieldsStoredOnRow(
+  const kept = new Set([
+    ...fieldsStoredOnRow(
       (save.entity?.fields ?? []) as unknown as FieldDefinition[]
-    ).map(field => field.name)
-  );
+    ).map(field => field.name),
+    ...(save.renamedFields ?? []).map(renamed => renamed.from),
+  ]);
   return new Set(
     fieldsStoredOnRow(save.previous.fields as unknown as FieldDefinition[])
       .filter(field => !kept.has(field.name))

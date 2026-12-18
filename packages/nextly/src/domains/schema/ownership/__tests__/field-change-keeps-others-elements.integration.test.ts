@@ -982,10 +982,13 @@ describe.each(getConfiguredTestDialects())(
     // collection declared in code, a plugin's hook indexing its column, recorded by the push, then
     // handed to the Builder (`nextly db:sync --demote`), its entry and the plugin removed from the
     // configuration. The row is the push's, not the test's.
-    it("takes a removed plugin's index with the field it alone stands on, once its collection is handed to the Builder", async () => {
-      const slug = "fco_handed";
+    /**
+     * A collection declared in code with `note` and `code`, pushed with a plugin's index on `code`,
+     * handed to the Builder, and started again with the plugin taken out of the configuration.
+     */
+    async function handedWithRemovedPluginsIndex(slug: string) {
       const table = `dc_${slug}`;
-      const index = "idx_fco_handed_code";
+      const index = `idx_${slug}_code`;
       const url = await databaseFor(dialect);
       const coded = defineCollection({
         slug,
@@ -1041,29 +1044,87 @@ describe.each(getConfiguredTestDialects())(
       const registered = await t
         .getService("collectionRegistryService")
         .getCollectionBySlug(slug);
-      const saved = await dispatchCollections(
-        {} as ServiceContainer,
-        "applySchemaChanges",
-        { collectionName: slug },
-        {
-          fields: (registered?.fields ?? [])
-            .map(field => ({ ...field }) as Field)
-            .filter(field => field.name !== "code"),
-          confirmed: true,
-          schemaVersion: await schemaVersionOf(t, "dynamic_collections", slug),
-          // MySQL's push made the text fields `varchar(255)`, which the Builder brings to `text`.
-          acknowledgedConversions: ["title", "note"],
-          ...dropping("code"),
-        }
-      ).then(
-        () => undefined,
-        (error: unknown) => error
+      /** The Builder's save of `fields`, with `answers`: what it refused with, or undefined. */
+      const save = async (fields: Field[], answers: Record<string, unknown>) =>
+        dispatchCollections(
+          {} as ServiceContainer,
+          "applySchemaChanges",
+          { collectionName: slug },
+          {
+            fields,
+            confirmed: true,
+            schemaVersion: await schemaVersionOf(
+              t,
+              "dynamic_collections",
+              slug
+            ),
+            // MySQL's push made the text fields `varchar(255)`, which the Builder brings to `text`.
+            acknowledgedConversions: ["title", "note"],
+            ...answers,
+          }
+        ).then(
+          () => undefined,
+          (error: unknown) => error
+        );
+      const fields = (registered?.fields ?? []).map(
+        field => ({ ...field }) as Field
+      );
+      return { t, table, index, save, fields };
+    }
+
+    it("takes a removed plugin's index with the field it alone stands on, once its collection is handed to the Builder", async () => {
+      const { t, table, index, save, fields } =
+        await handedWithRemovedPluginsIndex("fco_handed");
+
+      const saved = await save(
+        fields.filter(field => field.name !== "code"),
+        dropping("code")
       );
 
       // The index stood on `code` alone, and its plugin is gone: it goes with the column.
       expect(saved).toBeUndefined();
       expect(await columnsOf(t, table)).not.toContain("code");
       expect(await indexesOf(t, table)).not.toContain(index);
+      // The file's way down puts the index back once the column is restored.
+      const change = (await filesWritten()).find(
+        ([name, content]) =>
+          name.endsWith(".sql") &&
+          name.includes("fco_handed") &&
+          !name.includes("adopt") &&
+          content.includes(index)
+      );
+      expect(change, "the change file names the index").toBeDefined();
+      const [up, down] = (change?.[1] ?? "").split("-- DOWN");
+      expect(up).toContain(index);
+      expect(down ?? "").toContain(index);
+    });
+
+    it("keeps a removed plugin's index on a field the save renames, once its collection is handed to the Builder", async () => {
+      const { t, table, index, save, fields } =
+        await handedWithRemovedPluginsIndex("fco_renamed");
+
+      const saved = await save(
+        fields.map(field =>
+          field.name === "code"
+            ? ({ ...field, name: "renamed" } as Field)
+            : field
+        ),
+        {
+          renameResolutions: [
+            {
+              tableName: table,
+              fromColumn: "code",
+              toColumn: "renamed",
+              choice: "rename",
+            },
+          ],
+        }
+      );
+
+      expect(saved, String(saved)).toBeUndefined();
+      expect(await columnsOf(t, table)).toContain("renamed");
+      // The column keeps its name's change and its values; the plugin's index stays on it.
+      expect(await indexesOf(t, table)).toContain(index);
     });
 
     // A collection pushed with a plugin's hidden column and its index, handed to the Builder, the
