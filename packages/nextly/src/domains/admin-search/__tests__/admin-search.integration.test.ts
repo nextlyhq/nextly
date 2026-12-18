@@ -319,6 +319,30 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     });
   });
 
+  // SQLite alone: there the database folds case with Nextly's own function,
+  // the same on every machine, while PostgreSQL's fold of these letters
+  // depends on its locale. What is held is that a title the database matched
+  // is never dropped, or ranked, by a case rule of the search's own.
+  it.runIf(dialect === "sqlite")(
+    "keeps and ranks the titles the database matched by its own case folding: a dotted capital I, a final sigma",
+    async () => {
+      const t = await boot();
+      const owner = await sessionOf(await ownerOf(t));
+      await create(t, POSTS, { title: "İstanbul guide" });
+      await create(t, POSTS, { title: "To istanbul" });
+      await create(t, PAGES, { title: "ΟΣΑ" });
+
+      // "İ" folds to a plain "i", as the database folds it, so the title
+      // starts with the text and ranks above the shorter one containing it.
+      expect((await found("istanbul", owner)).map(row => row.title)).toEqual([
+        "İstanbul guide",
+        "To istanbul",
+      ]);
+      // A typed final sigma folds to "σ", as the capital in the title does.
+      expect((await found("ος", owner)).map(row => row.title)).toEqual(["ΟΣΑ"]);
+    }
+  );
+
   it("says the status of an entry whose collection keeps drafts, and none where it keeps none", async () => {
     const t = await boot();
     const owner = await sessionOf(await ownerOf(t));

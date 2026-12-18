@@ -21,6 +21,8 @@
  * @module domains/admin-search/admin-search
  */
 
+import { foldCase } from "@nextlyhq/adapter-drizzle/text-match";
+
 import {
   AUTHORIZATION_CONCURRENCY,
   readAccessCaller,
@@ -226,9 +228,13 @@ function matchOf(
   ) {
     return undefined;
   }
-  const lowered = title.toLowerCase();
-  const asked = q.toLowerCase();
-  if (!lowered.includes(asked)) return undefined;
+  // Folded as the database's `contains` folds case (`foldCase`), so a title
+  // it matched is never dropped here, nor ranked by another rule: a whole-
+  // string `toLowerCase()` keeps "İ" as two characters and a typed final
+  // sigma as "ς", where the database reads "i" and "σ".
+  const folded = foldCase(title);
+  const asked = foldCase(q);
+  if (!folded.includes(asked)) return undefined;
   const status = textOf(document.status);
   return {
     row: {
@@ -239,7 +245,7 @@ function matchOf(
       title,
       ...(type.keepsDrafts && status !== undefined ? { status } : {}),
     },
-    startsWith: lowered.startsWith(asked),
+    startsWith: folded.startsWith(asked),
   };
 }
 
