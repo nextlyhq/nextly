@@ -65,6 +65,7 @@ import { getCoreVersion } from "../../plugins/core-version";
 import type { PluginSiteFacts } from "../../plugins/declaration/fits-site";
 import type { PluginPackageDeclaration } from "../../plugins/declaration/format";
 import { readPluginPackageDeclaration } from "../../plugins/declaration/read";
+import { DEFAULT_TIMEOUT_SECONDS } from "../../plugins/runtime/outbound-timeout";
 import type { CommandContext } from "../context";
 import { exitWithError } from "../errors";
 import type { CliErrorCode } from "../errors";
@@ -354,7 +355,8 @@ const NO_LONGER = "it no longer ";
  * the plan's words, as the add compares two declarations: with no record,
  * everything `after` may access is new. What it no longer may access is not
  * new access. The time limit is compared on its own, since the add names it
- * only where nothing else differs: a longer one is new, a shorter one not.
+ * only where nothing else differs, as the fetch applies it (the default
+ * where none is declared): a longer one is new, a shorter one not.
  * Any other difference the add can only show as the whole access is new.
  */
 export function accessBeyond(
@@ -366,10 +368,13 @@ export function accessBeyond(
   const also = differences
     .filter(difference => difference.startsWith(ALSO))
     .map(difference => difference.slice(ALSO.length));
-  const was = before?.access?.timeoutSeconds;
-  const now = after?.access?.timeoutSeconds;
+  const was = effectiveLimit(before);
+  const now = effectiveLimit(after);
+  // Where nothing was approved, only a limit the newer version declares is
+  // named: the default that comes with a new host is part of calling it.
+  const declaredNow = after?.access?.timeoutSeconds !== undefined;
   const longer =
-    now !== undefined && (was === undefined || now > was)
+    now !== undefined && (was === undefined ? declaredNow : now > was)
       ? [`may run for up to ${now} seconds`]
       : [];
   // The add's whole-access line, for a difference in no word it names.
@@ -377,7 +382,24 @@ export function accessBeyond(
     difference =>
       !difference.startsWith(ALSO) && !difference.startsWith(NO_LONGER)
   );
-  return [...also, ...longer, ...(was === now ? otherwise : [])];
+  const sameLimit =
+    before?.access?.timeoutSeconds === after?.access?.timeoutSeconds;
+  return [...also, ...longer, ...(sameLimit ? otherwise : [])];
+}
+
+/**
+ * How long a plugin's outbound requests may run, as its fetch is given:
+ * the limit it declares, or the default where it calls any host without
+ * one; nothing for one that calls no host.
+ */
+function effectiveLimit(
+  declared: DeclaredAccess | undefined
+): number | undefined {
+  const access = declared?.access;
+  return (
+    access?.timeoutSeconds ??
+    ((access?.outbound?.length ?? 0) > 0 ? DEFAULT_TIMEOUT_SECONDS : undefined)
+  );
 }
 
 /**

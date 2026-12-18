@@ -960,6 +960,15 @@ describe("what access is new since the approved record", () => {
     ).toEqual(["may run for up to 120 seconds"]);
   });
 
+  it("names the default time limit where the newer version drops a shorter one it declared", () => {
+    expect(
+      accessBeyond(
+        record({ access: { outbound: ["a.example"], timeoutSeconds: 5 } }),
+        declared({ access: { outbound: ["a.example"] } }) as never
+      )
+    ).toEqual(["may run for up to 30 seconds"]);
+  });
+
   it("finds nothing new in a shorter time limit", () => {
     expect(
       accessBeyond(
@@ -1217,6 +1226,39 @@ describe("--all", () => {
       join(cwd, "nextly.config.ts"),
       `import { defineConfig } from "nextly/config";\n\nconst { notesPlugin } = await import("@acme/notes");\n\nexport default defineConfig({ plugins: [notesPlugin] });\n`
     );
+    const asked: string[] = [];
+    await runUpdateAll(
+      { cwd },
+      createContext({ noColor: true, quiet: true }),
+      async name => {
+        asked.push(name);
+        return { result: { plugins: [] }, exitCode: 0 };
+      }
+    );
+    expect(asked).toEqual(["@acme/notes"]);
+  });
+
+  it("reads a run-time import in a comment as no import at all", async () => {
+    await project(V1);
+    await writeFile(
+      join(cwd, "nextly.config.ts"),
+      `import { defineConfig } from "nextly/config";\nimport { notesPlugin } from "@acme/notes";\n\n// await import("@acme/unused") once it is ready.\nexport default defineConfig({ plugins: [notesPlugin] });\n`
+    );
+    const dir = join(cwd, "node_modules", "@acme", "unused");
+    await mkdir(dir, { recursive: true });
+    await writeFile(
+      join(dir, "package.json"),
+      JSON.stringify({
+        name: "@acme/unused",
+        version: "1.0.0",
+        nextly: declared(),
+      })
+    );
+    const manifest = JSON.parse(
+      await readFile(join(cwd, "package.json"), "utf8")
+    ) as { dependencies: Record<string, string> };
+    manifest.dependencies["@acme/unused"] = "1.0.0";
+    await writeFile(join(cwd, "package.json"), JSON.stringify(manifest));
     const asked: string[] = [];
     await runUpdateAll(
       { cwd },

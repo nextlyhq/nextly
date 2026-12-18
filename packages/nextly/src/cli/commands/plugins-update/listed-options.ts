@@ -250,8 +250,31 @@ async function follow(walk: Walk, from: string, source: string): Promise<void> {
     walk.queue.push({ file: local, sources: read.sources });
 }
 
-/** A call that imports a module only when the code runs: `import(...)` or `require(...)`. */
-const AT_RUN_TIME = /\bimport\s*\(|\brequire\s*\(/;
+/** Whether `node` is a call that imports a module only when the code runs: `import(...)` or `require(...)`. */
+function importsAtRunTime(node: { type?: unknown }): boolean {
+  if (node.type === "ImportExpression") return true;
+  if (node.type !== "CallExpression") return false;
+  const callee = (node as { callee?: { type?: unknown; name?: unknown } })
+    .callee;
+  return (
+    callee?.type === "Import" ||
+    (callee?.type === "Identifier" && callee.name === "require")
+  );
+}
+
+/** Whether any node of the parsed code, comments aside, imports a module only when it runs. */
+function hasRunTimeImport(node: unknown): boolean {
+  if (Array.isArray(node)) return node.some(hasRunTimeImport);
+  if (typeof node !== "object" || node === null) return false;
+  if (importsAtRunTime(node)) return true;
+  return Object.entries(node).some(
+    ([key, value]) =>
+      key !== "leadingComments" &&
+      key !== "trailingComments" &&
+      key !== "innerComments" &&
+      hasRunTimeImport(value)
+  );
+}
 
 /**
  * The sources `file` imports or re-exports a value from, and whether it
@@ -266,5 +289,8 @@ async function sourcesOf(
   if (text === undefined) return undefined;
   const program = readProgram(text, parser);
   if ("unread" in program) return undefined;
-  return { sources: sourcesIn(program), atRunTime: AT_RUN_TIME.test(text) };
+  return {
+    sources: sourcesIn(program),
+    atRunTime: hasRunTimeImport(program.body),
+  };
 }
