@@ -371,6 +371,68 @@ describe("the rows", () => {
     ).toBeTruthy();
   });
 
+  it("says a link with nowhere to go is left out of the menu, and Add a link opens its row", async () => {
+    render(
+      <Host
+        initial={[
+          { id: "nowhere", label: "Contact" },
+          {
+            id: "opener",
+            label: "Services",
+            children: [{ id: "shop", label: "Shop", href: "/shop" }],
+          },
+          {
+            id: "empty-opener",
+            label: "Parts",
+            children: [{ id: "nowhere-child", label: "Engines" }],
+          },
+        ]}
+      />
+    );
+    const nowhere = row("Contact");
+    expect(
+      within(nowhere).getByText(/No link · left out of the menu on the site/)
+    ).toBeTruthy();
+    // A top link with a sub-link drawn opens it by its label: it is drawn.
+    expect(
+      row("Services").querySelector(":scope > .nx-menu-links__standing")
+    ).toBeNull();
+    // One whose every sub-link is left out is left out with them.
+    expect(
+      within(row("Parts")).getAllByText(
+        /No link · left out of the menu on the site/
+      )
+    ).toHaveLength(2);
+    fireEvent.click(
+      within(nowhere).getByRole("button", { name: "Add a link" })
+    );
+    expect(await within(nowhere).findByLabelText("Label")).toBeTruthy();
+  });
+
+  it("says nothing of a top link whose sub-link stands in by its typed address for a page that's gone", async () => {
+    const { findSitePages } = sitePages(SITE);
+    render(
+      <Host
+        initial={[
+          {
+            id: "opener",
+            label: "Services",
+            children: [page("deleted", { label: "Repairs", href: "/repairs" })],
+          },
+        ]}
+        services={{ findSitePages }}
+      />
+    );
+    // The sub-link's own row says its page is gone, once read.
+    expect(
+      await within(row("Repairs")).findByText(/Page not found/)
+    ).toBeTruthy();
+    // Its typed address is drawn in the page's place, so the dropdown is.
+    expect(
+      row("Services").querySelector(":scope > .nx-menu-links__standing")
+    ).toBeNull();
+  });
+
   it("says nothing of a picked page's label until the page is read", async () => {
     const findSitePages = vi.fn(
       () => new Promise<{ pages: SitePage[] }>(() => undefined)

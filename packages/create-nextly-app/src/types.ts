@@ -127,8 +127,8 @@ export interface CreateNextlyOptions {
   skills?: boolean;
   /**
    * The coding tools the skills are for, which decide the folders they are
-   * written to: `.claude/skills/` for Claude Code, `.agents/skills/` for
-   * Codex and Cursor. Left out, both.
+   * written to (`skillHomesFor`): `.claude/skills/`, `.agents/skills/` or
+   * both. Left out, both.
    */
   agents?: readonly CodingTool[];
   /**

@@ -40,9 +40,9 @@ const SKILL_HOME_OF: Readonly<Record<CodingTool, AgentSkillHome>> = {
 
 /**
  * The folders the skills go to for `agents`, in {@link AGENT_SKILL_HOMES}'
- * order: only those the chosen tools read, so a project made for Codex has no
- * `.claude/` folder. Without a list, as when the skills are asked for with no
- * tools named, both.
+ * order: only those the chosen tools read, as {@link SKILL_HOME_OF} gives them, so a
+ * project whose tools all read one folder has no other. Without a list, as
+ * when the skills are asked for with no tools named, both.
  */
 export function skillHomesFor(
   agents: readonly CodingTool[] | undefined

@@ -330,9 +330,10 @@ export interface FieldEditContext {
  * step to show for it. The editor's own document at this moment is the copy
  * the op is applied to, so it is the one planned from.
  */
-export function componentNow(
-  context: Pick<FieldEditContext, "editor" | "component">
-): ComponentDocument {
+export function componentNow(context: {
+  readonly editor: Pick<EditorState, "documentNow">;
+  readonly component: ComponentDocument;
+}): ComponentDocument {
   return editedComponent(context.editor.documentNow()) ?? context.component;
 }
 
@@ -448,7 +449,8 @@ export function setShownByDefault(
   id: string,
   shown: boolean
 ): FieldEditOutcome {
-  const { editor, component } = context;
+  const { editor } = context;
+  const component = componentNow(context);
   return applyFieldEdit(
     editor,
     component,
