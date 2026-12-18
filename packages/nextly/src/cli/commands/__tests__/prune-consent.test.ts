@@ -195,3 +195,47 @@ describe("nextly prune and the data-loss consent", () => {
     );
   });
 });
+
+describe("nextly prune and the collections the migration history carries for a plugin", () => {
+  it("keeps one the history carries, whatever the departed plugins say, and drops the rest", async () => {
+    const { approve } = approvalFor(
+      resolveDataLossConsent({ flag: true, env: {} })
+    );
+    const db = orphanedDatabase();
+    const result = await runPrune({
+      registry: db.registry as never,
+      adapter: db.adapter as never,
+      currentSlugs: [],
+      lock: work => work(),
+      approve,
+      // The plugin is not among the departed, as once its uninstall is recorded.
+      departedPlugins: async () => new Set<string>(),
+      carriedForPlugins: async () => new Map([["a", "@acme/gone"]]),
+    });
+
+    expect(result.keptForPlugins).toEqual([
+      { slug: "a", plugin: "@acme/gone" },
+    ]);
+    expect(result.dropped).toEqual(["b"]);
+    expect(db.executed.join("\n")).not.toContain("dc_a");
+  });
+
+  it("drops every orphan where the site keeps no migration files", async () => {
+    const { approve } = approvalFor(
+      resolveDataLossConsent({ flag: true, env: {} })
+    );
+    const db = orphanedDatabase();
+    const result = await runPrune({
+      registry: db.registry as never,
+      adapter: db.adapter as never,
+      currentSlugs: [],
+      lock: work => work(),
+      approve,
+      departedPlugins: async () => new Set<string>(),
+      carriedForPlugins: async () => undefined,
+    });
+
+    expect(result.keptForPlugins).toEqual([]);
+    expect(result.dropped).toEqual(["a", "b"]);
+  });
+});
