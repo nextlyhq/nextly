@@ -500,3 +500,40 @@ describe("a kit from another tool, its colors in groups", () => {
     expect(again.tokens).toEqual(first.tokens);
   });
 });
+
+describe("a type size called Body, beside the built-in fonts", () => {
+  // A site's own `font-size.body` (and its line height) reads "Body", the most
+  // common name a type size has. The built-in `font.body` must not read
+  // "Body" too, or the site's own export is refused by a fresh site as giving
+  // two variables one name.
+  const SIZED: SiteTokenSet = resolveSiteTokens({
+    tokens: [
+      { name: "font-size.body", kind: "dimension", values: { light: "1rem" } },
+      { name: "line-height.body", kind: "number", values: { light: "1.5" } },
+      {
+        name: "font.body",
+        kind: "fontFamily",
+        values: { light: "Inter, system-ui, sans-serif" },
+      },
+    ],
+  });
+
+  it("imports into a fresh site with no name used twice", () => {
+    const files = exportDtcgWithTheme(SIZED, []).map(file => ({
+      name: file.filename,
+      text: file.text,
+    }));
+    const plan = planImport(files, FRESH);
+    if (!plan.ok) throw new Error(plan.error);
+    expect(plan.labelClashes).toEqual([]);
+    const applied = applyImport(plan, FRESH, new Map());
+    if (!applied.ok) throw new Error(applied.error);
+    const shown = (name: string) => {
+      const token = applied.tokens.tokens.find(token => token.name === name);
+      return token && tokenDisplayLabel(token);
+    };
+    expect(shown("font-size.body")).toBe("Body");
+    expect(shown("font.body")).toBe("Body font");
+    expect(shown("font.heading")).toBe("Headings font");
+  });
+});
