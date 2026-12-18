@@ -223,12 +223,6 @@ function byName(snapshot: NextlySchemaSnapshot): Map<string, TableSpec> {
  *
  * A dimension the desired table does not track (`undefined`) plans no drop,
  * so nothing in it needs keeping.
- *
- * An index that stands only on columns the desired state no longer has, none
- * of them kept, is not kept: it goes with the columns another owner's change
- * removes, which `removed-elements.ts` allows and names. One that also stands
- * on a column the table keeps is kept, and the change that would take its
- * other column is refused (`refuseChangesToKeptElements`).
  */
 export function keptElements(input: {
   rows: readonly OwnerRecord[];
@@ -238,7 +232,7 @@ export function keptElements(input: {
 }): KeptElement[] {
   const live = byName(input.live);
   const desired = byName(input.desired);
-  const kept = removedOwnersElements(input.rows, input.declaring)
+  return removedOwnersElements(input.rows, input.declaring)
     .filter(element => {
       const desiredTable = desired.get(element.table.toLowerCase());
       const wanted = elementsOf(desiredTable, element.kind);
@@ -252,44 +246,6 @@ export function keptElements(input: {
       ...element,
       table: desired.get(element.table.toLowerCase())?.name ?? element.table,
     }));
-  return kept.filter(
-    element =>
-      element.kind !== "index" ||
-      !goesWithItsColumns(
-        live.get(element.table.toLowerCase()),
-        desired.get(element.table.toLowerCase()),
-        kept,
-        element.name
-      )
-  );
-}
-
-/**
- * Whether a kept index stands only on columns the desired table no longer has and the push keeps
- * none of: the database drops it with them.
- */
-function goesWithItsColumns(
-  liveTable: TableSpec | undefined,
-  desiredTable: TableSpec | undefined,
-  kept: readonly KeptElement[],
-  index: string
-): boolean {
-  const columns =
-    liveTable?.indexes?.find(each => each.name === index)?.columns ?? [];
-  if (columns.length === 0) return false;
-  const staying = new Set(
-    [
-      ...(desiredTable?.columns ?? []).map(column => column.name),
-      ...kept
-        .filter(
-          element =>
-            element.kind === "column" &&
-            element.table.toLowerCase() === desiredTable?.name.toLowerCase()
-        )
-        .map(element => element.name),
-    ].map(name => name.toLowerCase())
-  );
-  return columns.every(column => !staying.has(column.toLowerCase()));
 }
 
 /**
@@ -488,21 +444,15 @@ export function refuseChangesToKeptElements(input: {
 }): void {
   refusePlannedChanges(
     input.operations,
-    removedOwnersElements(input.rows, input.declaring),
-    input.live
+    removedOwnersElements(input.rows, input.declaring)
   );
   refuseKeptOverDroppedColumns(input.operations, input.kept, input.live);
 }
 
-/**
- * Refuse an operation that changes one of `removed`. The drop of an index that stands only on
- * columns the same push drops is not refused: it goes with them (`keptElements`), and the push's
- * check of what it removes names it (`removed-elements.ts`).
- */
+/** Refuse an operation that changes one of `removed`. */
 function refusePlannedChanges(
   operations: readonly Operation[],
-  removed: readonly KeptElement[],
-  liveSnapshot: NextlySchemaSnapshot
+  removed: readonly KeptElement[]
 ): void {
   if (removed.length === 0) return;
   const key = (table: string, kind: ElementKind, name: string) =>
@@ -510,103 +460,12 @@ function refusePlannedChanges(
   const owners = new Map(
     removed.map(e => [key(e.table, e.kind, e.name), e.ownerId])
   );
-  const live = byName(liveSnapshot);
-  const dropped = droppedColumnsOf(operations);
   for (const op of operations) {
     const change = changeOf(op);
     if (change === undefined) continue;
     const owner = owners.get(key(change.table, change.kind, change.name));
-    if (owner === undefined) continue;
-    if (
-      change.kind === "index" &&
-      change.act === "drop" &&
-      goesWithDroppedColumns(
-        live.get(change.table.toLowerCase()),
-        change.name,
-        dropped.get(change.table.toLowerCase())
-      )
-    ) {
-      continue;
-    }
-    throw keptElementRefusal(change, owner);
+    if (owner !== undefined) throw keptElementRefusal(change, owner);
   }
-}
-
-/**
- * The indexes of plugins the configuration no longer lists that a push drops with the columns they
- * stand on alone (`goesWithDroppedColumns`): what its data-loss question names beside each column.
- */
-export function indexesGoingWithDrops(input: {
-  operations: readonly Operation[];
-  rows: readonly OwnerRecord[];
-  declaring: ReadonlySet<string>;
-  live: NextlySchemaSnapshot;
-}): { table: string; name: string; plugin: string; columns: string[] }[] {
-  const removed = removedOwnersElements(input.rows, input.declaring);
-  const live = byName(input.live);
-  const dropped = droppedColumnsOf(input.operations);
-  return input.operations.flatMap(op => {
-    if (op.type !== "drop_index") return [];
-    const name = op.index.name;
-    const owner = removed.find(
-      element =>
-        element.kind === "index" &&
-        element.name === name &&
-        element.table.toLowerCase() === op.tableName.toLowerCase()
-    );
-    const table = live.get(op.tableName.toLowerCase());
-    if (
-      owner === undefined ||
-      !goesWithDroppedColumns(
-        table,
-        name,
-        dropped.get(op.tableName.toLowerCase())
-      )
-    ) {
-      return [];
-    }
-    const columns =
-      table?.indexes?.find(each => each.name === name)?.columns ?? [];
-    return [
-      {
-        table: op.tableName,
-        name,
-        plugin: owner.ownerId,
-        columns: [...columns],
-      },
-    ];
-  });
-}
-
-/** The columns `operations` drop, lower-cased, by lower-cased table. */
-function droppedColumnsOf(
-  operations: readonly Operation[]
-): Map<string, Set<string>> {
-  const out = new Map<string, Set<string>>();
-  for (const op of operations) {
-    if (op.type !== "drop_column") continue;
-    const table = op.tableName.toLowerCase();
-    out.set(
-      table,
-      (out.get(table) ?? new Set()).add(op.columnName.toLowerCase())
-    );
-  }
-  return out;
-}
-
-/** Whether the live index stands only on columns in `dropped`. */
-function goesWithDroppedColumns(
-  table: TableSpec | undefined,
-  index: string,
-  dropped: ReadonlySet<string> | undefined
-): boolean {
-  if (dropped === undefined) return false;
-  const columns =
-    table?.indexes?.find(each => each.name === index)?.columns ?? [];
-  return (
-    columns.length > 0 &&
-    columns.every(column => dropped.has(column.toLowerCase()))
-  );
 }
 
 /**

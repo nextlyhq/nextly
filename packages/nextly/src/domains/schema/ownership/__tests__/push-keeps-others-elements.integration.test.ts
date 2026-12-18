@@ -76,16 +76,6 @@ type FieldList = Parameters<
 >[0]["collections"][string]["fields"];
 
 /** The plugin: an index on the collection's own `code` column. */
-/**
- * The plugin listed in the configuration whose index a case builds by hand: what it built on the
- * app's table is another owner's, which a change of the app's never takes. It declares nothing.
- */
-const listed = definePlugin({
-  name: PLUGIN,
-  version: "1.0.0",
-  nextly: ">=0.0.0",
-});
-
 const indexer = definePlugin({
   name: PLUGIN,
   version: "1.0.0",
@@ -396,7 +386,6 @@ describeEachDialect(
           dialect,
           localization: LOCALIZATION,
           collections: [defineCollection({ slug: SLUG, fields: first })],
-          plugins: [listed],
         });
         await buildMigratedIndex(handle, dialect, "code");
         const before = await shapeOf(handle, dialect);
@@ -409,12 +398,16 @@ describeEachDialect(
 
         expect(pushed.success, JSON.stringify(pushed)).toBe(false);
         const message = pushed.success ? "" : pushed.error.message;
+        // The plugin is in no configuration here, so the push keeps what it added and says so
+        // (`refuseChangesToKeptElements`), before this change's own check is asked.
         for (const part of [
           "code",
           PLUGIN,
           MIGRATED_INDEX,
           TABLE,
-          "Its owner removes it first",
+          "is no longer in the configuration",
+          "nothing was applied",
+          "keep the column it stands on",
         ]) {
           expect(message).toContain(part);
         }
@@ -542,7 +535,6 @@ describeEachDialect(
       handle = await createTestNextly({
         dialect,
         collections: [defineCollection({ slug: SLUG, fields: fields(true) })],
-        plugins: [listed],
       });
       await buildMigratedIndex(handle, dialect, "code");
       const before = await shapeOf(handle, dialect);
@@ -617,7 +609,6 @@ describeEachDialect(
         dialect,
         fieldGroups: [group(true)],
         collections: [posts],
-        plugins: [listed],
       });
       await buildMigratedIndex(handle, dialect, "code", groupTable);
       const shape = async () => {

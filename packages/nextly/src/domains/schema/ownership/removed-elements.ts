@@ -23,12 +23,6 @@
  * What an owner removes of its own takes its own elements with it: a still-configured plugin that
  * stops declaring a column has what it built on that column removed too.
  *
- * An index of a plugin no longer in the configuration that stands only on columns another owner's
- * change removes goes with them (`GoingWithColumn`): an index holds no data of its own, and its
- * owner is not there to remove it first. The caller names each one where it asks for the data-loss
- * consent. One that also stands on a column the change keeps is still refused, and so is a key from
- * the plugin's own table into a removed column, which is on a table the change does not touch.
- *
  * An element another owner keeps elsewhere on a table the change keeps does not stop it.
  *
  * @module domains/schema/ownership/removed-elements
@@ -96,10 +90,9 @@ export interface RemovedElementsSources {
   /**
    * The plugins the change's configuration lists, every one, whatever it declares
    * (`configuredPluginNames`): a plugin among them removes its own parts with the change; one not
-   * among them is gone from the configuration, and removes nothing. `undefined` where the caller
-   * does not know the configuration's plugins: none is then read as configured, and none as gone.
+   * among them is gone from the configuration, and removes nothing.
    */
-  configuredPlugins(): Promise<ReadonlySet<string> | undefined>;
+  configuredPlugins(): Promise<ReadonlySet<string>>;
   /** The element rows `nextly_schema_owners` keeps for these tables. */
   recordedElements(
     tables: readonly string[]
@@ -226,7 +219,7 @@ export function removedElementsSourcesOn(input: {
   dialect: SupportedDialect;
   extensions: ExtensionSchemaRecord | null;
   /** The plugins the configuration lists (`RemovedElementsSources.configuredPlugins`). */
-  configuredPlugins: ReadonlySet<string> | undefined;
+  configuredPlugins: ReadonlySet<string>;
   rows: readonly OwnerRecord[] | undefined;
 }): RemovedElementsSources {
   const { db, dialect, rows } = input;
@@ -419,26 +412,6 @@ interface Taken {
   column?: string;
   /** Its columns cannot be told, so it is refused rather than guessed about. */
   unknownColumns?: true;
-  /** Its owner is a plugin no longer in the configuration, which cannot remove it first. */
-  ownerGone?: true;
-  /** A key on its plugin's own table, which an app's change does not touch. */
-  onOwnersTable?: true;
-}
-
-/**
- * An index of a plugin no longer in the configuration that a change takes with the columns it
- * removes: the index stands on those columns alone, and they are another owner's. Named where the
- * change asks for the data-loss consent (`withIndexesGoingWith`).
- */
-export interface GoingWithColumn {
-  /** The table the index is on, as the owner record or the compiled schema names it. */
-  table: string;
-  /** The index. */
-  name: string;
-  /** The plugin that added it. */
-  plugin: string;
-  /** The removed columns it stands on. */
-  columns: readonly string[];
 }
 
 /**
@@ -458,7 +431,7 @@ export async function refuseRemovingOthersElements(args: {
   entity: string;
   /** The field a removed column, or a removed table such as a join table, belongs to. */
   fieldOf?: (table: string, column?: string) => string | undefined;
-}): Promise<GoingWithColumn[]> {
+}): Promise<void> {
   const tablesRemoved = new Set<string>();
   const columnsRemoved = new Map<string, Set<string>>();
   // Each table by its folded name, as the change wrote it: two of one name where it touches both.
@@ -477,9 +450,8 @@ export async function refuseRemovingOthersElements(args: {
     }
   }
   for (const table of tablesRemoved) columnsRemoved.delete(table);
-  if (written.size === 0) return [];
+  if (written.size === 0) return;
 
-  const going: GoingWithColumn[] = [];
   const taken = await readingOthersElements(args.entity, async () => {
     const schema = await args.sources.extensionSchema();
     const spellings = await tableSpellings(
@@ -506,14 +478,11 @@ export async function refuseRemovingOthersElements(args: {
     const found: Taken[] = [];
     for (const element of all) {
       if (element.owner.kind === "app") continue;
-      const one = await elementTaken(
-        args,
-        element,
-        schema,
-        removedBy,
-        { tablesRemoved, columnsRemoved, spellings },
-        going
-      );
+      const one = await elementTaken(args, element, schema, removedBy, {
+        tablesRemoved,
+        columnsRemoved,
+        spellings,
+      });
       if (one !== undefined) found.push(one);
     }
     found.push(
@@ -525,7 +494,7 @@ export async function refuseRemovingOthersElements(args: {
     );
     return found;
   });
-  if (taken.length === 0) return going;
+  if (taken.length === 0) return;
   throw NextlyError.conflict({
     message:
       `${args.entity}: this change would remove what another owner built on its tables, so nothing was changed. ` +
@@ -543,52 +512,6 @@ export async function refuseRemovingOthersElements(args: {
       })),
     },
   });
-}
-
-/**
- * `deletions` with each removed column that takes an index of a plugin no longer in the
- * configuration saying so (`reason`), so the data-loss consent names the index, its plugin and
- * that it goes. An index standing on several removed columns is named once, at the first of them.
- */
-export function withIndexesGoingWith(
-  deletions: readonly Deletion[],
-  going: readonly GoingWithColumn[]
-): Deletion[] {
-  if (going.length === 0) return [...deletions];
-  const named = new Set<GoingWithColumn>();
-  return deletions.map(deletion => {
-    if (deletion.kind !== "column" || deletion.core === true) return deletion;
-    const here = going.filter(
-      index =>
-        !named.has(index) &&
-        fold(index.table) === fold(deletion.table) &&
-        index.columns.some(column => fold(column) === fold(deletion.column))
-    );
-    if (here.length === 0) return deletion;
-    for (const index of here) named.add(index);
-    const said = describeGoingWith(here);
-    return {
-      ...deletion,
-      reason:
-        deletion.reason === undefined ? said : `${deletion.reason}; ${said}`,
-    };
-  });
-}
-
-/**
- * The indexes of plugins no longer in the configuration that a change takes with the columns it
- * removes, as one clause: "also removes the index "x" that the plugin "p" added, which is no longer
- * in the configuration".
- */
-export function describeGoingWith(going: readonly GoingWithColumn[]): string {
-  return `also removes ${going
-    .map(
-      index =>
-        `the index "${index.name}" that the plugin "${index.plugin}" added to ${index.table}`
-    )
-    .join(
-      ", "
-    )}, ${going.length === 1 ? "whose plugin is" : "whose plugins are"} no longer in the configuration`;
 }
 
 /** How one table the change names is spelled, for the lookups each reads it by. */
@@ -693,8 +616,6 @@ interface RemovedOwners {
    * longer declares it. Another owner's still declared, or a plugin no longer configured, is taken.
    */
   goesWithTable(element: ElementOnTable): boolean;
-  /** Whether `owner` is a plugin the configuration no longer lists. */
-  gone(owner: SchemaOwner | null): boolean;
 }
 
 /**
@@ -708,7 +629,7 @@ function removedOwners(
   recorded: ReadonlyMap<string, SchemaOwner>,
   spellings: ReadonlyMap<string, TableSpellings>,
   declared: readonly ElementOnTable[],
-  configuredPlugins: ReadonlySet<string> | undefined
+  configuredPlugins: ReadonlySet<string>
 ): RemovedOwners {
   const compiled = new Map(
     [...(schema?.owners ?? [])].map(([name, owner]) => [fold(name), owner])
@@ -716,7 +637,7 @@ function removedOwners(
   const tableOwner = (table: string) =>
     compiled.get(fold(table)) ?? recorded.get(fold(table));
   const configured = (owner: SchemaOwner) =>
-    owner.kind === "app" || configuredPlugins?.has(owner.id) === true;
+    owner.kind === "app" || configuredPlugins.has(owner.id);
   const declaredKeys = new Set(declared.map(elementKey));
   return {
     table: tableOwner,
@@ -726,10 +647,6 @@ function removedOwners(
       tableOwner(element.table) === undefined &&
       configured(element.owner) &&
       !declaredKeys.has(elementKey(element)),
-    gone: owner =>
-      owner?.kind === "plugin" &&
-      configuredPlugins !== undefined &&
-      !configuredPlugins.has(owner.id),
     column: (table, column) =>
       all.find(
         element =>
@@ -766,8 +683,7 @@ async function elementTaken(
   element: ElementOnTable,
   schema: ExtensionSchemaRecord | null,
   removedBy: RemovedOwners,
-  removal: Removal,
-  going: GoingWithColumn[]
+  removal: Removal
 ): Promise<Taken | undefined> {
   const { columnsRemoved } = removal;
   const at = removedTableOf(removal.spellings, element.table);
@@ -778,11 +694,7 @@ async function elementTaken(
       element.owner
     ) || removedBy.goesWithTable(element)
       ? undefined
-      : {
-          element,
-          ...fieldOf(args, element.table),
-          ...goneMark(removedBy, element.owner),
-        };
+      : { element, ...fieldOf(args, element.table) };
   }
   const removed = new Set(
     [...(columnsRemoved.get(at) ?? [])].filter(
@@ -794,63 +706,7 @@ async function elementTaken(
     )
   );
   if (removed.size === 0 || element.kind === "column") return undefined;
-  const found = await standsOnRemoved(args, element, schema, removed);
-  if (found === undefined) return undefined;
-  const goes = goingWithRemoved(element, found.stands, removed, removedBy);
-  if (goes !== undefined) {
-    going.push(goes);
-    return undefined;
-  }
-  return { ...found.taken, ...goneMark(removedBy, element.owner) };
-}
-
-/** The element as one that goes with the removed columns it stands on, or none (`goesWithRemovedColumns`). */
-function goingWithRemoved(
-  element: ElementOnTable,
-  stands: readonly string[] | undefined,
-  removed: ReadonlySet<string>,
-  removedBy: RemovedOwners
-): GoingWithColumn | undefined {
-  if (element.owner.kind !== "plugin") return undefined;
-  if (!goesWithRemovedColumns(element, stands, removed, removedBy)) {
-    return undefined;
-  }
-  return {
-    table: element.table,
-    name: element.name,
-    plugin: element.owner.id,
-    columns: stands ?? [],
-  };
-}
-
-/** `ownerGone` where the owner is a plugin the configuration no longer lists. */
-function goneMark(
-  removedBy: RemovedOwners,
-  owner: SchemaOwner | null
-): { ownerGone?: true } {
-  return removedBy.gone(owner) ? { ownerGone: true } : {};
-}
-
-/**
- * Whether an element the change would take goes with the columns it removes instead: an index of a
- * plugin no longer in the configuration, whose columns are all known and all removed, none of them
- * the plugin's own. Such an index holds no data of its own, and no owner is there to remove it
- * first. A key or a check, one on a column the change keeps, or one on the plugin's own column, is
- * still taken.
- */
-function goesWithRemovedColumns(
-  element: ElementOnTable,
-  stands: readonly string[] | undefined,
-  removed: ReadonlySet<string>,
-  removedBy: RemovedOwners
-): boolean {
-  if (element.kind !== "index" || !removedBy.gone(element.owner)) return false;
-  if (stands === undefined || stands.length === 0) return false;
-  return stands.every(
-    column =>
-      removed.has(fold(column)) &&
-      !sameOwner(removedBy.column(element.table, column), element.owner)
-  );
+  return standsOnRemoved(args, element, schema, removed);
 }
 
 /**
@@ -866,7 +722,7 @@ async function standsOnRemoved(
   element: ElementOnTable,
   schema: ExtensionSchemaRecord | null,
   removed: ReadonlySet<string>
-): Promise<{ taken: Taken; stands?: readonly string[] } | undefined> {
+): Promise<Taken | undefined> {
   const stands = await columnsOf(
     element,
     schema,
@@ -881,20 +737,15 @@ async function standsOnRemoved(
       column => fieldOf(args, element.table, column).field ?? []
     );
     return {
-      taken: {
-        element,
-        unknownColumns: true,
-        ...(fields.length > 0 ? { field: fields.join('", "') } : {}),
-      },
+      element,
+      unknownColumns: true,
+      ...(fields.length > 0 ? { field: fields.join('", "') } : {}),
     };
   }
   const column = stands.find(each => removed.has(fold(each)));
   return column === undefined
     ? undefined
-    : {
-        taken: { element, column, ...fieldOf(args, element.table, column) },
-        stands,
-      };
+    : { element, column, ...fieldOf(args, element.table, column) };
 }
 
 /**
@@ -973,19 +824,9 @@ async function keysIntoTaken(
     const owner = ownerOfKey(key, known, schema, tables);
     if (!countsKeyOf(owner, removed)) return [];
     const pointed = pointedAt(key, removed);
-    if (ownsWhatItPointsAt(owner, target, pointed, removedBy)) return [];
-    const onTable =
-      schema?.owners.get(key.table) ?? tables.get(fold(key.table));
-    return [
-      {
-        ...keyTaken(args, key, owner, spelled[0] ?? target, pointed),
-        ...goneMark(removedBy, owner),
-        // A key on its owner's own table: the app's change does not reach that table.
-        ...(owner?.kind === "plugin" && sameOwner(onTable, owner)
-          ? { onOwnersTable: true as const }
-          : {}),
-      },
-    ];
+    return ownsWhatItPointsAt(owner, target, pointed, removedBy)
+      ? []
+      : [keyTaken(args, key, owner, spelled[0] ?? target, pointed)];
   });
 }
 
@@ -1279,19 +1120,7 @@ async function foreignKeyColumns(
 }
 
 /** One taken element as a person reads it. */
-function describeTaken(taken: Taken): string {
-  const said = describeWhatIsTaken(taken);
-  if (taken.ownerGone !== true || taken.element.owner?.kind !== "plugin") {
-    return said;
-  }
-  const plugin = taken.element.owner.id;
-  return taken.onOwnersTable === true
-    ? `${said} The key is on the plugin "${plugin}"'s own table, which is no longer in the configuration, so it cannot go with the app's change.`
-    : `${said} The plugin "${plugin}" is no longer in the configuration, so it cannot remove it first.`;
-}
-
-/** What `describeTaken` says of the element and what takes it. */
-function describeWhatIsTaken({
+function describeTaken({
   element,
   pointsAt,
   field,

@@ -75,20 +75,16 @@ import {
 } from "../ownership/drop-guard";
 import {
   describeKept,
-  indexesGoingWithDrops,
   keptElements,
   pushElementOwners,
   refuseChangesToKeptElements,
   refuseRebuildsLosingKeptElements,
   withKeptElements,
-  type PushElementOwners,
 } from "../ownership/kept-elements";
 import {
   deletionsOfOperations,
-  describeGoingWith,
-  refuseRemovingOthersElements,
   removedElementsSourcesOn,
-  type GoingWithColumn,
+  refuseRemovingOthersElements,
 } from "../ownership/removed-elements";
 import { generateRuntimeSchema } from "../services/runtime-schema-generator";
 
@@ -1331,14 +1327,10 @@ export class PushSchemaPipeline {
 
         // The questions this change asks: its rename candidates, and the classifier's events less
         // each drop a candidate covers (`pushQuestionSet`).
-        // Each column drop names the removed plugin's index that goes with it (`namedGoingWith`).
-        const dispatchEvents = namedGoingWith(
-          pushQuestionSet({ candidates, events: classificationResult.events })
-            .events,
-          judged,
-          elementOwners,
-          liveSnapshot
-        );
+        const { events: dispatchEvents } = pushQuestionSet({
+          candidates,
+          events: classificationResult.events,
+        });
 
         const needsPrompt = candidates.length > 0 || dispatchEvents.length > 0;
         const dispatchResult = needsPrompt
@@ -1429,25 +1421,21 @@ export class PushSchemaPipeline {
         // Judged on the answered plan, so a table or column the answers renamed keeps what it
         // carries rather than reading as dropped; refused here, before anything runs
         // (`removed-elements.ts`).
-        // An index of a plugin no longer in the configuration that stands only on a removed column
-        // goes with it, and is named (`nameIndexesGoingWith`).
-        nameIndexesGoingWith(
-          await refuseRemovingOthersElements({
-            deletions: deletionsOfOperations(resolvedOps),
-            exactNames: true,
+        await refuseRemovingOthersElements({
+          deletions: deletionsOfOperations(resolvedOps),
+          exactNames: true,
+          dialect,
+          entity: "The schema change",
+          sources: removedElementsSourcesOn({
+            db,
             dialect,
-            entity: "The schema change",
-            sources: removedElementsSourcesOn({
-              db,
-              dialect,
-              extensions,
-              configuredPlugins,
-              rows: elementOwners?.rows,
-            }),
-            // A push has the fields' columns, not their definitions: each column names its field.
-            fieldOf: (_table, column) => column,
-          })
-        );
+            extensions,
+            configuredPlugins,
+            rows: elementOwners?.rows,
+          }),
+          // A push has the fields' columns, not their definitions: each column names its field.
+          fieldOf: (_table, column) => column,
+        });
 
         // A column made NOT NULL over rows no answer fills is refused here, before anything runs:
         // every column the answered plan makes NOT NULL, not only those the classifier raised.
@@ -3530,47 +3518,4 @@ async function boundSqliteWait(
         `PRAGMA busy_timeout = ${String(Number.isFinite(previous) ? previous : 0)}`
       )
       .catch(() => undefined);
-}
-
-/**
- * Names, in the push's output, each index of a plugin no longer in the configuration that the
- * push takes with the columns it removes (`refuseRemovingOthersElements`).
- */
-function nameIndexesGoingWith(going: readonly GoingWithColumn[]): void {
-  if (going.length === 0) return;
-  consoleLogger.info(`[Nextly schema] The change ${describeGoingWith(going)}.`);
-}
-
-/**
- * `events` with each column drop naming the indexes of plugins no longer in the configuration that
- * go with it (`indexesGoingWithDrops`), so the push's data-loss question names them before anyone
- * consents.
- */
-function namedGoingWith(
-  events: ClassifierEvent[],
-  operations: readonly Operation[],
-  owners: PushElementOwners | undefined,
-  live: NextlySchemaSnapshot
-): ClassifierEvent[] {
-  if (owners === undefined) return events;
-  const going = indexesGoingWithDrops({
-    operations,
-    rows: owners.rows,
-    declaring: owners.declaring,
-    live,
-  });
-  if (going.length === 0) return events;
-  return events.map(event => {
-    if (event.kind !== "destructive_drop") return event;
-    const here = going.filter(
-      index =>
-        index.table.toLowerCase() === event.tableName.toLowerCase() &&
-        index.columns.some(
-          column => column.toLowerCase() === event.columnName.toLowerCase()
-        )
-    );
-    return here.length === 0
-      ? event
-      : { ...event, goesWith: describeGoingWith(here) };
-  });
 }

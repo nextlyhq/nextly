@@ -23,8 +23,6 @@ import type {
 } from "../dependent-elements";
 import {
   refuseRemovingOthersElements,
-  withIndexesGoingWith,
-  type GoingWithColumn,
   type KeyInto,
   type RemovedElementsSources,
 } from "../removed-elements";
@@ -45,20 +43,12 @@ function sources(live: {
   /** A table's live spellings, where the database spells it other than the change does. */
   liveNames?: Record<string, string[]>;
   schema?: ExtensionSchemaRecord | null;
-  /**
-   * The plugins the configuration lists: the test's plugin unless given, `null` where the caller
-   * does not know them.
-   */
-  configured?: readonly string[] | null;
+  /** The plugins the configuration lists; none unless given. */
+  configured?: readonly string[];
 }): RemovedElementsSources {
   return {
     extensionSchema: () => Promise.resolve(live.schema ?? null),
-    configuredPlugins: () =>
-      Promise.resolve(
-        live.configured === null
-          ? undefined
-          : new Set(live.configured ?? [PLUGIN.id])
-      ),
+    configuredPlugins: () => Promise.resolve(new Set(live.configured ?? [])),
     // Matched by folded name, as the owner rows a push has read are (`removedElementsSourcesOn`).
     recordedElements: tables =>
       Promise.resolve(
@@ -272,7 +262,6 @@ describe("a key pointing at several removed columns", () => {
         columns("extra"),
         sources({
           schema,
-          configured: [],
           recorded: [ownKey, ownColumn],
           keysInto: [{ ...key, referencesColumns: ["extra"] }],
         })
@@ -309,11 +298,7 @@ describe("a change that drops an entity's table whole", () => {
   it("is refused over what a plugin no longer configured added there", async () => {
     const refused = await judged(
       dropped,
-      sources({
-        schema: DECLARING_NOTHING,
-        configured: [],
-        recorded: [recordedColumn],
-      })
+      sources({ schema: DECLARING_NOTHING, recorded: [recordedColumn] })
     );
     expect(refused?.publicMessage).toContain(PLUGIN.id);
     expect(refused?.publicMessage).toContain("plugin_note");
@@ -465,9 +450,6 @@ describe("two tables whose names differ only in letter case", () => {
         { kind: "table", table: "Dc_Posts" },
       ],
       sources({
-        // Not configured: what it added to a table dropped whole is refused (a configured plugin
-        // declaring none of it would have it go with the table).
-        configured: [],
         liveNames: {
           [TABLE]: [TABLE, "Dc_Posts"],
           Dc_Posts: [TABLE, "Dc_Posts"],
@@ -506,161 +488,5 @@ describe("two tables whose names differ only in letter case", () => {
     );
 
     expect(refused?.publicMessage).toContain('index "idx_code"');
-  });
-});
-
-describe("an index of a plugin no longer in the configuration, on a column the app's change removes", () => {
-  /** What the check let go with the removed columns, or the refusal. */
-  async function goingOrRefused(
-    deletions: Deletion[],
-    from: RemovedElementsSources
-  ): Promise<GoingWithColumn[] | NextlyError> {
-    try {
-      return await refuseRemovingOthersElements({
-        deletions,
-        sources: from,
-        dialect: "postgresql",
-        entity: "Collection 'posts'",
-      });
-    } catch (error) {
-      if (NextlyError.is(error)) return error;
-      throw error;
-    }
-  }
-
-  it("goes with the column where it stands on it alone, and is returned to be named", async () => {
-    const result = await goingOrRefused(
-      columns("code"),
-      sources({
-        configured: [],
-        recorded: [recordedIndex],
-        indexColumns: { idx_code: ["code"] },
-      })
-    );
-
-    expect(result).toEqual([
-      { table: TABLE, name: "idx_code", plugin: PLUGIN.id, columns: ["code"] },
-    ]);
-  });
-
-  it("goes where it stands on several columns the change removes, all of them", async () => {
-    const result = await goingOrRefused(
-      columns("code", "note"),
-      sources({
-        configured: [],
-        recorded: [recordedIndex],
-        indexColumns: { idx_code: ["code", "note"] },
-      })
-    );
-
-    expect(result).toEqual([
-      {
-        table: TABLE,
-        name: "idx_code",
-        plugin: PLUGIN.id,
-        columns: ["code", "note"],
-      },
-    ]);
-  });
-
-  it("is refused where it also stands on a column the change keeps", async () => {
-    const result = await goingOrRefused(
-      columns("code"),
-      sources({
-        configured: [],
-        recorded: [recordedIndex],
-        indexColumns: { idx_code: ["code", "note"] },
-      })
-    );
-
-    expect(result).toBeInstanceOf(NextlyError);
-    const said = (result as NextlyError).publicMessage;
-    expect(said).toContain('index "idx_code"');
-    expect(said).toContain(
-      `The plugin "${PLUGIN.id}" is no longer in the configuration, so it cannot remove it first.`
-    );
-  });
-
-  it("is refused where the column is the plugin's own", async () => {
-    const result = await goingOrRefused(
-      columns("plugin_note"),
-      sources({
-        configured: [],
-        recorded: [
-          recordedIndex,
-          { owner: PLUGIN, kind: "column", name: "plugin_note", table: TABLE },
-        ],
-        indexColumns: { idx_code: ["plugin_note"] },
-      })
-    );
-
-    expect(result).toBeInstanceOf(NextlyError);
-  });
-
-  it("is refused where the plugin is still configured, or the configuration's plugins are not known", async () => {
-    for (const configured of [[PLUGIN.id], null]) {
-      const result = await goingOrRefused(
-        columns("code"),
-        sources({
-          configured,
-          recorded: [recordedIndex],
-          indexColumns: { idx_code: ["code"] },
-        })
-      );
-
-      expect(result, String(configured)).toBeInstanceOf(NextlyError);
-    }
-  });
-
-  it("does not let a key from the plugin's own table go, and says the key is on that table", async () => {
-    const result = await goingOrRefused(
-      columns("code"),
-      sources({
-        configured: [],
-        recorded: [
-          recordedIndex,
-          { owner: PLUGIN, kind: "fk", name: "fk_links_code", table: "links" },
-        ],
-        indexColumns: { idx_code: ["code"] },
-        tableOwners: { links: PLUGIN },
-        keysInto: [
-          {
-            table: "links",
-            name: "fk_links_code",
-            columns: ["post_code"],
-            referencesColumns: ["code"],
-          },
-        ],
-      })
-    );
-
-    expect(result).toBeInstanceOf(NextlyError);
-    const said = (result as NextlyError).publicMessage;
-    expect(said).toContain('fk "fk_links_code"');
-    expect(said).toContain(
-      `The key is on the plugin "${PLUGIN.id}"'s own table, which is no longer in the configuration, so it cannot go with the app's change.`
-    );
-  });
-
-  it("is named in the consent beside the column it goes with, once", () => {
-    const going: GoingWithColumn[] = [
-      {
-        table: TABLE,
-        name: "idx_code",
-        plugin: PLUGIN.id,
-        columns: ["code", "note"],
-      },
-    ];
-
-    const named = withIndexesGoingWith(columns("code", "note"), going);
-
-    expect(
-      named.map(deletion =>
-        "reason" in deletion ? deletion.reason : undefined
-      )
-    ).toEqual([
-      `also removes the index "idx_code" that the plugin "${PLUGIN.id}" added to ${TABLE}, whose plugin is no longer in the configuration`,
-      undefined,
-    ]);
   });
 });
