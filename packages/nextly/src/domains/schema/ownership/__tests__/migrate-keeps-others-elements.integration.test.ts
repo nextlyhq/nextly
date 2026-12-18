@@ -1622,6 +1622,42 @@ describe.each(getConfiguredTestDialects())(
       }
     });
 
+    it("nextly migrate applies, on every dialect, an earlier pending file dropping the plugin's index and a later one, written where no database was read, removing its column", async () => {
+      _resetPerLanguageStorage();
+      const url = await emptyDatabase();
+      use(url);
+      wentThrough(await migrateCreate("add_posts", pluggedWith(true, true)));
+      wentThrough(await migrate(pluggedWith(true, true)));
+      expect((await shapeOf(url, TABLE)).indexes).toContain(DECLARED_INDEX);
+      // The plugin's next version, still configured, stops declaring its index: its own removal.
+      const stopped = defineConfig({
+        plugins: [stoppedDeclaring],
+        collections: [
+          defineCollection({
+            slug: SLUG,
+            access: { read: () => true },
+            fields: [text({ name: "title" }), number({ name: "code" })],
+          }),
+        ],
+        db: { migrationsDir: "./migrations" },
+      });
+      wentThrough(await migrateCreate("drop_plugin_index", stopped));
+      // Then the plugin is taken out and `code` removed, written where no database could be read.
+      use(absentDatabase());
+      wentThrough(
+        await migrateCreate("remove_code", pluggedWith(false, false))
+      );
+      use(url);
+
+      // The earlier file drops the index before the later one drops its column.
+      const ran = await migrate(pluggedWith(false, false));
+
+      wentThrough(ran);
+      const after = await shapeOf(url, TABLE);
+      expect(after.columns).not.toContain("code");
+      expect(after.indexes).not.toContain(DECLARED_INDEX);
+    });
+
     it("migrate:create turns translation on where it moves a field's column a removed plugin's index stands on, dropping the index first", async () => {
       setPerLanguageStorage(false);
       const url = await emptyDatabase();
