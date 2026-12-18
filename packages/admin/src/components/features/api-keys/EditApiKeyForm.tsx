@@ -150,6 +150,13 @@ export function EditApiKeyForm({
     });
   }, [apiKey.name, apiKey.description, apiKey.forAgent, form]);
 
+  // The mark goes with a save only when this admin moved its switch from
+  // the value the form loaded with (see EditApiKeySubmission).
+  const submitChanged = ({ forAgent, ...rest }: EditApiKeyFormValues) =>
+    onSubmit(
+      form.getFieldState("forAgent").isDirty ? { ...rest, forAgent } : rest
+    );
+
   const tokenTypeLabel =
     apiKey.tokenType === "role-based" && apiKey.role
       ? `${TOKEN_TYPE_LABELS[apiKey.tokenType]} (${apiKey.role.name})`
@@ -159,13 +166,7 @@ export function EditApiKeyForm({
     <Form {...form}>
       <form
         onSubmit={e => {
-          void form.handleSubmit(({ forAgent, ...rest }) =>
-            onSubmit(
-              form.getFieldState("forAgent").isDirty
-                ? { ...rest, forAgent }
-                : rest
-            )
-          )(e);
+          void form.handleSubmit(submitChanged)(e);
         }}
         className="space-y-6"
       >
