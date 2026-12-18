@@ -217,20 +217,47 @@ function plainContainer(value: object, place: Place): Json {
   }
 }
 
+/** An `@id` as a whole address, as a reader of the page resolves it. */
+type ResolveId = (id: string) => string;
+
 /**
- * Every `@id` `value` describes rather than only names: one on an object
- * that says more than its `@id`, at any depth. A bare `{ "@id": ... }` is a
- * reference, which any node may make.
+ * `@id`s resolved as JSON-LD resolves them in a page: against the page's own
+ * address, so `/#organization` and the site's whole `#organization` address
+ * name one node. A blank node (`_:b0`) stays as written.
  */
-function describedIds(value: Json, into: Set<string> = new Set()): Set<string> {
+function resolverFor(base: string | undefined): ResolveId {
+  return id => {
+    if (base === undefined || id.startsWith("_:")) return id;
+    try {
+      return new URL(id, base).href;
+    } catch {
+      return id;
+    }
+  };
+}
+
+/**
+ * Every `@id` `value` describes rather than only names, resolved: one on an
+ * object that says more than its `@id`, at any depth. A bare
+ * `{ "@id": ... }` is a reference, which any node may make.
+ */
+function describedIds(
+  value: Json,
+  resolve: ResolveId,
+  into: Set<string> = new Set()
+): Set<string> {
   if (Array.isArray(value)) {
-    for (const each of value) describedIds(each, into);
+    for (const each of value) describedIds(each, resolve, into);
     return into;
   }
   if (typeof value !== "object" || value === null) return into;
   const id = value["@id"];
-  if (typeof id === "string" && Object.keys(value).length > 1) into.add(id);
-  for (const inner of Object.values(value)) describedIds(inner, into);
+  if (typeof id === "string" && Object.keys(value).length > 1) {
+    into.add(resolve(id));
+  }
+  for (const inner of Object.values(value)) {
+    describedIds(inner, resolve, into);
+  }
   return into;
 }
 
@@ -279,7 +306,11 @@ type Checked =
  * The site's node `each` as plain JSON, refused where it is not an object,
  * JSON cannot state it, or it describes a node the graph already holds.
  */
-function checkedNode(each: unknown, at: string, taken: Set<string>): Checked {
+function checkedNode(
+  each: unknown,
+  at: string,
+  taken: { ids: Set<string>; resolve: ResolveId }
+): Checked {
   if (!isPlainObject(each)) return { refused: `${at} is not an object` };
   let plain: Json;
   try {
@@ -291,8 +322,8 @@ function checkedNode(each: unknown, at: string, taken: Set<string>): Checked {
       ? { refused: `${at} ${error.reason} (${error.at})` }
       : { refused: `${at} could not be read`, error };
   }
-  const ids = describedIds(plain);
-  const clash = [...ids].find(id => taken.has(id));
+  const ids = describedIds(plain, taken.resolve);
+  const clash = [...ids].find(id => taken.ids.has(id));
   return clash === undefined
     ? { node: plain as StructuredDataNode, ids }
     : {
@@ -309,8 +340,9 @@ function siteNodesFor(
   ctx: Pick<PluginContext, "logger">,
   graph: readonly StructuredDataNode[],
   given: unknown,
-  path: string | undefined
+  page: { path?: string; base?: string }
 ): StructuredDataNode[] {
+  const { path } = page;
   if (given === undefined) return [];
   if (!Array.isArray(given)) {
     ctx.logger.warn(
@@ -321,7 +353,8 @@ function siteNodesFor(
   }
   // The plugin's own nodes win: an `@id` any of them describes, nested ones
   // such as an article's author included, is taken.
-  const taken = describedIds([...graph]);
+  const resolve = resolverFor(page.base);
+  const taken = { ids: describedIds([...graph], resolve), resolve };
   const added: StructuredDataNode[] = [];
   given.forEach((each: unknown, index) => {
     const checked = checkedNode(each, `structuredData.nodes[${index}]`, taken);
@@ -332,7 +365,7 @@ function siteNodesFor(
       });
       return;
     }
-    for (const id of checked.ids) taken.add(id);
+    for (const id of checked.ids) taken.ids.add(id);
     added.push(checked.node);
   });
   return added;
@@ -353,6 +386,13 @@ function isRenderSignal(error: unknown): boolean {
   );
 }
 
+/** The address the page's `@id`s resolve against: its own, else the site's home. */
+function baseOf(
+  links: Pick<StructuredDataPage, "url" | "ids">
+): string | undefined {
+  return links.url ?? links.ids.website;
+}
+
 /**
  * `graph` with the nodes the site's function adds to it. The plugin's own
  * graph unchanged where the function adds none, or throws: the page is
@@ -366,11 +406,12 @@ export async function withSiteNodes(
 ): Promise<StructuredDataNode[]> {
   // A page with no graph has no site address, so nothing can be linked.
   if (nodes === undefined || graph.length === 0) return graph;
+  const links = pageLinksOf(graph);
   let given: unknown;
   try {
     given = await nodes({
       ...page,
-      ...pageLinksOf(graph),
+      ...links,
       // A copy, so the function cannot change the plugin's own nodes.
       graph: structuredClone(graph),
     });
@@ -386,9 +427,15 @@ export async function withSiteNodes(
     );
     return graph;
   }
+  const base = baseOf(links);
   let added: StructuredDataNode[];
   try {
-    added = siteNodesFor(ctx, graph, given, page.path);
+    // A script's `@id`s resolve against the page it is in; a graph with no
+    // page node is the site's alone, whose ids are the home's.
+    added = siteNodesFor(ctx, graph, given, {
+      ...(page.path === undefined ? {} : { path: page.path }),
+      ...(base === undefined ? {} : { base }),
+    });
   } catch (error) {
     // What was answered could not even be walked, such as a list behind a
     // proxy that throws: nothing of it is served.

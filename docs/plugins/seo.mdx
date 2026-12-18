@@ -2248,7 +2248,8 @@ seoPlugin({
 The plugin's own nodes are the ones every page agrees on, so they always win:
 
 - a node that describes an `@id` the page's graph already describes, or an earlier node of yours
-  does, is left out, at any depth: `{ "@id": ids.owner, "name": "..." }` inside your node describes
+  does, is left out, at any depth and with each `@id` resolved against the page's address as a
+  reader resolves it (`/#organization` is the organisation): `{ "@id": ids.owner, "name": "..." }` inside your node describes
   the organisation, while a bare `{ "@id": ids.owner }` only names it, which any node may do;
 - a node JSON cannot state the same way back (a `Date` object, an instance of a class, a number that
   is not finite, a list holding `undefined`, a node that holds itself, or one nested more than 32

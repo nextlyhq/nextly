@@ -178,6 +178,25 @@ describe("structuredData.nodes", () => {
     expect(logger.warn).toHaveBeenCalledTimes(3);
   });
 
+  it("compares @ids as the page resolves them, so a relative one cannot describe the plugin's node", async () => {
+    logger.warn.mockClear();
+    const answer = await resolverWith(() => [
+      {
+        "@type": "Organization",
+        "@id": "/#organization",
+        name: "Someone else",
+      },
+      { "@type": "Organization", "@id": "#organization", name: "Kept" },
+    ]).resolve(input);
+
+    const nodes = answer.structuredData ?? [];
+    expect(nodes.map(each => each.name)).not.toContain("Someone else");
+    // `#organization` on this page is the page's own address, a node of
+    // its own, so it may be described.
+    expect(nodes.map(each => each.name)).toContain("Kept");
+    expect(logger.warn).toHaveBeenCalledOnce();
+  });
+
   it("leaves out a node JSON cannot state, and drops keys holding undefined", async () => {
     logger.warn.mockClear();
     const cycle: Record<string, unknown> = { "@type": "Thing" };
