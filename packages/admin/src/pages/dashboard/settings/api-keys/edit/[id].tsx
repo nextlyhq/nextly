@@ -50,6 +50,11 @@ const EditApiKeyContent: React.FC<{ id: string }> = ({ id }) => {
           data: {
             name: values.name,
             description: values.description || null,
+            // Sent only when it moved, so a rename never records the mark
+            // as changed.
+            ...(apiKey !== null && values.forAgent !== apiKey.forAgent
+              ? { forAgent: values.forAgent }
+              : {}),
           },
         },
         {
@@ -67,7 +72,7 @@ const EditApiKeyContent: React.FC<{ id: string }> = ({ id }) => {
         }
       );
     },
-    [doUpdate, id]
+    [doUpdate, id, apiKey]
   );
 
   if (isError) {

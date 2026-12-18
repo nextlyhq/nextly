@@ -3,8 +3,8 @@
 /**
  * EditApiKeyForm
  *
- * Full-page form for editing an API key's name and description. Token type,
- * role, and expiry are set at creation and immutable — they are shown in a
+ * Full-page form for editing an API key's name, description and agent mark.
+ * Token type, role, and expiry are set at creation and immutable — they are shown in a
  * read-only section so the key's context is visible without being editable.
  * Uses the shared FieldShell layout so it matches the create
  * page and the rest of /admin/settings.
@@ -23,6 +23,8 @@ import { ROUTES } from "@admin/constants/routes";
 import { z } from "@admin/lib/forms/form-zod";
 import type { ApiKeyMeta } from "@admin/services/apiKeyApi";
 
+import { AgentKeyField } from "./AgentKeyField";
+
 // ============================================================
 // Schema
 // ============================================================
@@ -30,6 +32,7 @@ import type { ApiKeyMeta } from "@admin/services/apiKeyApi";
 const editApiKeySchema: z.ZodMiniObject<{
   name: z.ZodMiniString<string>;
   description: z.ZodMiniOptional<z.ZodMiniString<string>>;
+  forAgent: z.ZodMiniBoolean<boolean>;
 }> = z.object({
   name: z
     .string()
@@ -40,6 +43,7 @@ const editApiKeySchema: z.ZodMiniObject<{
   description: z.optional(
     z.string().check(z.maxLength(500, "Description is too long"))
   ),
+  forAgent: z.boolean(),
 });
 
 export type EditApiKeyFormValues = z.infer<typeof editApiKeySchema>;
@@ -121,6 +125,7 @@ export function EditApiKeyForm({
     defaultValues: {
       name: apiKey.name,
       description: apiKey.description ?? "",
+      forAgent: apiKey.forAgent,
     },
   });
 
@@ -131,8 +136,9 @@ export function EditApiKeyForm({
     form.reset({
       name: apiKey.name,
       description: apiKey.description ?? "",
+      forAgent: apiKey.forAgent,
     });
-  }, [apiKey.name, apiKey.description, form]);
+  }, [apiKey.name, apiKey.description, apiKey.forAgent, form]);
 
   const tokenTypeLabel =
     apiKey.tokenType === "role-based" && apiKey.role
@@ -187,6 +193,18 @@ export function EditApiKeyForm({
               </FieldShell>
             )}
           />
+
+          <FormField
+            control={form.control}
+            name="forAgent"
+            render={({ field }) => (
+              <AgentKeyField
+                checked={field.value}
+                onCheckedChange={field.onChange}
+                disabled={isPending}
+              />
+            )}
+          />
         </SettingsSection>
 
         {/* Key Properties (read-only) */}
@@ -210,8 +228,8 @@ export function EditApiKeyForm({
         </SettingsSection>
 
         <p className="text-xs text-muted-foreground">
-          Only the name and description can be changed. To change the token type
-          or role, revoke this key and create a new one.
+          Only the name, description and agent mark can be changed. To change
+          the token type or role, revoke this key and create a new one.
         </p>
 
         <FormActions dirty={form.formState.isDirty}>
