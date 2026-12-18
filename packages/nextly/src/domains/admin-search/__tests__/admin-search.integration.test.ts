@@ -475,6 +475,121 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     expect(readerRows.map(row => row.title)).toEqual(["Orchard post"]);
   });
 
+  it("reads a Single nobody has saved without making it", async () => {
+    const t = await boot();
+    const owner = await sessionOf(await ownerOf(t));
+    const singles = t.getService("singleEntryService") as unknown as {
+      get(
+        slug: string,
+        options: Record<string, unknown>
+      ): Promise<{ success: boolean; data?: unknown }>;
+    };
+    const stored = () =>
+      singles.get(ABOUT, { createIfMissing: false, overrideAccess: true });
+    // Nobody has saved it: it holds no document yet.
+    expect((await stored()).data).toBeUndefined();
+
+    await found("our company", owner);
+
+    // The search read it as it is, and wrote nothing: still no document.
+    const after = await stored();
+    expect(after.success).toBe(true);
+    expect(after.data).toBeUndefined();
+  });
+
+  it("ranks a shorter title from a later collection above the titles found before it", async () => {
+    // Ten collections in the menu: the first nine each hold a long title
+    // starting with the text, the tenth the text itself.
+    const many = Array.from({ length: 10 }, (_, i) =>
+      defineCollection({
+        slug: `shelf${String(i + 1).padStart(2, "0")}`,
+        fields: [text({ name: "title" })],
+      })
+    );
+    handle = await createTestNextly({ dialect, collections: many });
+    const owner = await sessionOf(await ownerOf(handle));
+    for (let i = 0; i < 9; i += 1) {
+      await create(handle, many[i]!.slug, {
+        title: `Homepage banner ${i + 1}`,
+      });
+    }
+    await create(handle, many[9]!.slug, { title: "Home" });
+
+    const response = await createDynamicHandlers({
+      config: sanitizeConfig({ collections: many }),
+    }).GET(
+      new Request(`${ORIGIN}/api/admin-search?q=home`, {
+        headers: { origin: ORIGIN, cookie: owner },
+      }),
+      { params: Promise.resolve({ params: ["admin-search"] }) }
+    );
+    const rows = ((await response.json()) as { items: FoundRow[] }).items;
+
+    expect(rows[0]).toMatchObject({ title: "Home", slug: "shelf10" });
+    expect(rows).toHaveLength(8);
+  });
+
+  it("finds the best title in a collection where many more titles than the answer holds contain the text", async () => {
+    const t = await boot();
+    const owner = await sessionOf(await ownerOf(t));
+    // Far more containing titles than the eight the answer holds, and the
+    // exact one among them, wherever the list's order puts it.
+    for (let i = 1; i <= 45; i += 1) {
+      await create(t, PAGES, { title: `Back home ${i}` });
+    }
+    await create(t, PAGES, { title: "Home" });
+
+    const rows = await found("home", owner);
+
+    expect(rows[0]).toMatchObject({ title: "Home", slug: PAGES });
+    expect(rows).toHaveLength(8);
+  });
+
+  it("still searches the Singles on a site with more collections than one answer reads", async () => {
+    const collections = Array.from({ length: 51 }, (_, i) =>
+      defineCollection({
+        slug: `crate${String(i + 1).padStart(2, "0")}`,
+        fields: [text({ name: "title" })],
+      })
+    );
+    handle = await createTestNextly({
+      dialect,
+      collections,
+      singles: [about],
+    });
+    const owner = await sessionOf(await ownerOf(handle));
+    const singles = handle.getService("singleEntryService") as unknown as {
+      update(
+        slug: string,
+        data: Record<string, unknown>,
+        options: Record<string, unknown>
+      ): Promise<{ success: boolean }>;
+    };
+    expect(
+      (
+        await singles.update(
+          ABOUT,
+          { title: "Nightingale company story", _overwrite: true },
+          { overrideAccess: true }
+        )
+      ).success
+    ).toBe(true);
+
+    const response = await createDynamicHandlers({
+      config: sanitizeConfig({ collections, singles: [about] }),
+    }).GET(
+      new Request(`${ORIGIN}/api/admin-search?q=nightingale`, {
+        headers: { origin: ORIGIN, cookie: owner },
+      }),
+      { params: Promise.resolve({ params: ["admin-search"] }) }
+    );
+    const rows = ((await response.json()) as { items: FoundRow[] }).items;
+
+    expect(rows).toEqual([
+      expect.objectContaining({ kind: "single", slug: ABOUT }),
+    ]);
+  });
+
   it("matches the title in the site's default content language, not another", async () => {
     handle = await createTestNextly({
       dialect,

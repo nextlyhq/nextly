@@ -4,14 +4,16 @@
  * reader may open, as the server decides it.
  *
  * Asked only from two characters, and a moment after the reader stops typing.
- * Each text is its own cached answer, and only the answer to the text now
- * typed is shown, so a slow answer to earlier text, arriving after the later
- * one, never replaces it.
+ * Each text is its own cached answer, and rows are given only when they answer
+ * the text typed right now: never while a newer text waits to be asked, and
+ * never an earlier text's answer, however late it arrives. A row on screen is
+ * always one found for what the reader sees typed, so Enter never opens an
+ * entry found for something else.
  *
  * @module hooks/queries/useAdminSearch
  */
 
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 
 import { useDebouncedValue } from "@admin/hooks/useDebouncedValue";
 import { protectedApi } from "@admin/lib/api/protectedApi";
@@ -49,7 +51,8 @@ export function useAdminSearch(text: string): {
   rows: AdminSearchRow[];
   searching: boolean;
 } {
-  const q = useDebouncedValue(text.trim(), ADMIN_SEARCH_DEBOUNCE_MS);
+  const typed = text.trim();
+  const q = useDebouncedValue(typed, ADMIN_SEARCH_DEBOUNCE_MS);
   const enabled = q.length >= ADMIN_SEARCH_MIN_LENGTH;
   const query = useQuery({
     queryKey: adminSearchKey(q),
@@ -60,11 +63,11 @@ export function useAdminSearch(text: string): {
       ),
     enabled,
     staleTime: ADMIN_SEARCH_STALE_MS,
-    // While a new text is searched, the last text's rows stay rather than
-    // blinking out; an answer is only ever drawn for its own key.
-    placeholderData: keepPreviousData,
   });
   if (!enabled) return { rows: [], searching: false };
+  // The text has changed since this answer's text was asked: its rows would
+  // be found for something no longer typed.
+  if (q !== typed) return { rows: [], searching: true };
   return {
     rows: Array.isArray(query.data?.items) ? query.data.items : [],
     searching: query.isFetching,

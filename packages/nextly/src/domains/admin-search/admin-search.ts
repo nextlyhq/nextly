@@ -40,10 +40,24 @@ export const ADMIN_SEARCH_MAX_LENGTH = 100;
 export const ADMIN_SEARCH_LIMIT = 8;
 
 /**
- * The most collections and Singles one answer reads, a bound on its work on a
- * site with very many types; the menu's order decides which come first.
+ * The most rows one collection is asked for: its titles that contain the
+ * text, in the list's order, all of them ranked against every other type's.
+ * Many more than the answer holds, so the best title in a collection is among
+ * them unless more than this many of its titles contain the text.
  */
-export const ADMIN_SEARCH_MAX_TYPES = 50;
+export const ADMIN_SEARCH_PER_COLLECTION = 50;
+
+/**
+ * The most collections one answer reads, a bound on its work on a site with
+ * very many; the menu's order decides which come first.
+ */
+export const ADMIN_SEARCH_MAX_COLLECTIONS = 50;
+
+/**
+ * The most Singles one answer reads, counted apart from the collections, so a
+ * site with many collections still has its Singles searched.
+ */
+export const ADMIN_SEARCH_MAX_SINGLES = 25;
 
 /** One entry or Single found by its title. */
 export interface AdminSearchRow {
@@ -123,6 +137,7 @@ function singleLabel(row: MenuRow, slug: string): string {
 function searchableTypes(menu: {
   collections: MenuRow[];
   singles: MenuRow[];
+  groups: readonly { items: readonly { kind: string; slug: string }[] }[];
 }): SearchableType[] {
   const types: SearchableType[] = [];
   for (const [kind, rows] of [
@@ -147,7 +162,28 @@ function searchableTypes(menu: {
       });
     }
   }
-  return types.slice(0, ADMIN_SEARCH_MAX_TYPES);
+  // In the menu's own order, headings and all, so each cap leaves out the
+  // types furthest down the menu.
+  const place = new Map<string, number>();
+  for (const item of menu.groups.flatMap(group => group.items)) {
+    const key = `${item.kind}:${item.slug}`;
+    if (!place.has(key)) place.set(key, place.size);
+  }
+  let collections = 0;
+  let singles = 0;
+  const placeOf = (type: SearchableType) =>
+    place.get(
+      `${type.kind === "entry" ? "collection" : "single"}:${type.slug}`
+    ) ?? Number.POSITIVE_INFINITY;
+  return types
+    .map((type, index) => ({ type, index }))
+    .sort((a, b) => placeOf(a.type) - placeOf(b.type) || a.index - b.index)
+    .map(({ type }) => type)
+    .filter(type =>
+      type.kind === "entry"
+        ? (collections += 1) <= ADMIN_SEARCH_MAX_COLLECTIONS
+        : (singles += 1) <= ADMIN_SEARCH_MAX_SINGLES
+    );
 }
 
 /** A found row, or nothing where the document's title does not contain `q`. */
@@ -248,7 +284,7 @@ async function searchCollection(
       [type.titleField]: true,
       ...(type.keepsDrafts ? { status: true } : {}),
     },
-    limit: ADMIN_SEARCH_LIMIT,
+    limit: ADMIN_SEARCH_PER_COLLECTION,
     depth: 0,
     // What the admin's list shows: drafts as well as published entries.
     status: "all",
@@ -278,14 +314,23 @@ async function searchSingle(
     ...(caller.authenticatedScope === undefined
       ? {}
       : { authenticatedScope: caller.authenticatedScope }),
+    // A search reads; it never makes a Single's first document, as a read of
+    // one nobody has saved yet would by default.
+    createIfMissing: false,
+    select: {
+      [type.titleField]: true,
+      ...(type.keepsDrafts ? { status: true } : {}),
+    },
     depth: 0,
     status: "all",
     ...(locale === undefined ? {} : { locale }),
   });
-  if (result.success !== true || result.data === undefined) {
+  if (result.success !== true) {
     logSkipped(type.slug, result);
     return [];
   }
+  // A Single nobody has saved holds no title to find.
+  if (result.data === undefined) return [];
   const match = matchOf(type, result.data, q);
   return match === undefined ? [] : [match];
 }
@@ -295,9 +340,9 @@ async function searchSingle(
  * `q`, best match first, that `caller` may open.
  *
  * `q` is the text as asked, already within its length bounds. Types are
- * searched a bounded number at a time, and the search stops once a batch
- * leaves enough titles starting with `q` that no later type could rank above
- * them.
+ * searched a bounded number at a time, every one of them up to the cap: a
+ * shorter title in a later type can still rank above every title found so
+ * far, so the search never stops early.
  */
 export async function searchAdminTitles(
   q: string,
@@ -328,9 +373,6 @@ export async function searchAdminTitles(
       })
     );
     for (const matches of answers) found.push(...matches);
-    if (found.filter(match => match.startsWith).length >= ADMIN_SEARCH_LIMIT) {
-      break;
-    }
   }
   return found
     .sort(byBestMatch)
