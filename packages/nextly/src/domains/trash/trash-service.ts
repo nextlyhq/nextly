@@ -25,7 +25,6 @@ import {
   type ReadAccessCaller,
 } from "../../auth/entity-read-access";
 import { actorForWrite, type RequestActor } from "../../auth/request-actor";
-import { canReadSystemResource } from "../../auth/resource-readable";
 import { getService } from "../../di/service-access";
 import { NextlyError } from "../../errors";
 import { getEventBus } from "../../events/event-bus";
@@ -49,12 +48,12 @@ import {
   COMPANION_LOCALE_COLUMN,
   COMPANION_PARENT_COLUMN,
 } from "../i18n/companion-columns";
+import { callerMayReadReleases } from "../releases/caller-may-read-releases";
 import {
   type ReleaseEventActor,
   SYSTEM_RELEASE_EVENT_ACTOR,
 } from "../releases/release-events";
 import { ReleasesRepository } from "../releases/releases-repository";
-import { RELEASES_RESOURCE } from "../releases/releases-resource";
 import { expandComponentFields } from "../webhooks/expand-component-fields";
 import { sensitiveFieldPaths } from "../webhooks/sensitive-fields";
 
@@ -1043,7 +1042,8 @@ export async function restoreFor(
 /**
  * A restore's answer as `caller` may see it: the releases it took the entry
  * and what was deleted with it out of are named only to a caller who may read
- * releases. Their ids are read in full before this, to revalidate them.
+ * releases, by the releases service's own decision. Their ids are read in
+ * full before this, to revalidate them.
  */
 async function answeredTo(
   caller: TrashCaller,
@@ -1051,16 +1051,7 @@ async function answeredTo(
 ): Promise<RestoreEntryResult> {
   if (!result.restored || result.notPutBack === undefined) return result;
   if (result.notPutBack.releases.length === 0) return result;
-  if (
-    caller.overrideAccess === true ||
-    (await canReadSystemResource(
-      RELEASES_RESOURCE,
-      caller.user?.id,
-      caller.authenticatedScope
-    ))
-  ) {
-    return result;
-  }
+  if (await callerMayReadReleases(caller)) return result;
   const notPutBack = { ...result.notPutBack, releases: [] };
   const { notPutBack: _all, ...rest } = result;
   return notPutBack.links > 0 || notPutBack.relationsCleared.length > 0
