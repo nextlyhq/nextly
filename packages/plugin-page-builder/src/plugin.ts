@@ -41,6 +41,7 @@ import {
 } from "./custom-css";
 import { customWordColoursRoutes } from "./custom-word-colours";
 import {
+  endSeedAtStart,
   installDefaultLayout,
   seedDefaultLayoutAtStart,
 } from "./default-layout/install";
@@ -445,9 +446,13 @@ export const pageBuilder = (
       const removed = removedSiteStyleOption(opts.siteStyle);
       if (removed !== undefined) ctx.logger.warn(removed);
     },
-    // The start's background work on the address store, stopped and waited
-    // for before the site's database closes under it (`stopAddressClaims`).
+    // The start's background work, ended before the services are cleared
+    // and the site's database closes under it: the seed of the default
+    // header and footer first (`endSeedAtStart`), whose writes may still
+    // reach the address store, then the address store's own passes
+    // (`stopAddressClaims`).
     destroy: async () => {
+      await endSeedAtStart();
       await stopAddressClaims(state);
     },
     // Seed the default Layout once the system is assembled, so a fresh site

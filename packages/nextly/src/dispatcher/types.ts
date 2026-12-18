@@ -70,6 +70,9 @@ export type ServiceType =
   // The command line's sign-in to a site and a person's list of them
   // (@experimental); its handler owns its auth.
   | "cliSignIn"
+  // The approval page's read and decision of a held request (@experimental);
+  // its handler owns its auth, a session only.
+  | "approvalPage"
   // Deleted entries: list, restore, empty (@experimental); its handler
   // authenticates and the trash service decides access.
   | "trash";

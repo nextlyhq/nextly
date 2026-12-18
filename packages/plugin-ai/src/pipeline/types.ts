@@ -72,6 +72,11 @@ export interface ModelRequest {
    * instruction part alone.
    */
   readonly shape?: AITaskJsonSchema;
+  /**
+   * The most tokens the answer may use, where a budget holds the run to the
+   * size it was priced at; absent, the provider's own limit applies.
+   */
+  readonly maxOutputTokens?: number;
 }
 
 /** The model's answer, before it is checked. */
@@ -137,6 +142,17 @@ export interface RunRecord {
 }
 
 /**
+ * What recording a run made of it: its ledger row's id, which is the run's
+ * id from then on, and the cost the row was given, estimated from the
+ * model's price. Both null where nothing was written (a refused run, or a
+ * site with no ledger), and the cost null where the model has no price.
+ */
+export interface RecordedRun {
+  readonly runId: string | null;
+  readonly estimatedCostMicroUsd: number | null;
+}
+
+/**
  * The steps of a run, in the order {@link runPipeline} takes them. Each is
  * one function so a step can be filled in, or stood in for by a test,
  * without the order changing.
@@ -156,6 +172,12 @@ export interface PipelineSteps {
     prepared: Prepared
   ): Promise<HandedAnswer | undefined>;
   request(run: PipelineRun, prepared: Prepared): ModelRequest;
+  /**
+   * May the run spend what `request` would: refuses before anything is
+   * sent; answers the request to send, its output capped where a budget
+   * applies.
+   */
+  spend(run: PipelineRun, request: ModelRequest): Promise<ModelRequest>;
   /** Asks the model; `span` is the run's, which each try's span sits inside. */
   call(
     run: PipelineRun,
@@ -173,6 +195,6 @@ export interface PipelineSteps {
   ): Promise<void>;
   /** Hands the result where the task says; answers what goes back to core. */
   result(run: PipelineRun, handed: HandedAnswer): Promise<unknown>;
-  /** Records the run, however it ended. */
-  usage(record: RunRecord): Promise<void>;
+  /** Records the run, however it ended; answers what the record made of it. */
+  usage(record: RunRecord): Promise<RecordedRun>;
 }
