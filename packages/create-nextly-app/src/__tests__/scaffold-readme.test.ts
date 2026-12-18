@@ -103,6 +103,17 @@ describe("a new app project's README", () => {
     expect(server).not.toContain("./data/nextly.db");
   });
 
+  it("says where the content model and secrets are, and what is left to do", async () => {
+    const readme = await scaffold("blank");
+    expect(readme).toContain("`nextly.config.ts`");
+    expect(readme).toContain("`.env`");
+    // The page builder's pages need a route the project adds itself.
+    expect(readme).toContain(
+      "https://nextlyhq.com/docs/page-builder#render-the-pages"
+    );
+    expect(readme).toContain("https://nextlyhq.com/docs/guides/deployment");
+  });
+
   it("keeps a README the folder already had", async () => {
     const target = path.join(workdir, "existing");
     await mkdir(target);

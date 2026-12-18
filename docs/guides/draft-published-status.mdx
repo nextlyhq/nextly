@@ -1,6 +1,6 @@
 ---
 title: Draft / Published Status
-description: Enable a Draft / Published lifecycle on collections and singles, with side-by-side examples for code-first config and the Visual Schema Builder.
+description: Enable a Draft / Published lifecycle on collections and singles, with side-by-side examples for code-first config and the Schema Builder.
 ---
 
 Nextly supports an opt-in Draft / Published lifecycle for collections and singles. When enabled, every record carries a `status` system column (`'draft'` or `'published'`); the admin entry create/edit page splits its primary action into **Save Draft** + **Publish** (or **Update**), and public-facing API queries can filter unpublished records out by default.
@@ -28,7 +28,7 @@ export const Posts = defineCollection({
 });
 ```
 
-### Visual Schema Builder
+### Schema Builder
 
 1. Open the collection in the Builder.
 2. Click the **Settings** icon in the toolbar.
@@ -65,7 +65,7 @@ export const Homepage = defineSingle({
 });
 ```
 
-In the Visual Schema Builder, the toggle lives in the same Settings → Advanced tab on the single's Builder page.
+In the Schema Builder, the toggle lives in the same Settings → Advanced tab on the single's Builder page.
 
 ## What a draft may hold
 
