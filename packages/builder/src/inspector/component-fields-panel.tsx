@@ -67,6 +67,7 @@ import {
   exposedSlotIds,
   exposeOffer,
   exposeProp,
+  componentNow,
   exposeStyle,
   exposeVisibility,
   fieldSource,
@@ -907,7 +908,15 @@ function RemoveFieldDialog({
   const [problem, setProblem] = useEditProblem();
   const noun = removal.kind === "field" ? "property" : "slot";
   const confirm = () => {
-    const outcome = applyFieldEdit(editor, component, planned);
+    // Planned again from the editor's document as it stands now, which the
+    // op replaces the whole property list of: the copy the dialog opened
+    // with would put back what was changed since (see `componentNow`).
+    const now = componentNow({ editor, component });
+    const outcome = applyFieldEdit(
+      editor,
+      now,
+      planFieldRemoval(now, removal, editor.limits)
+    );
     if (outcome.applied) onClose();
     else setProblem(outcome.reason);
   };
