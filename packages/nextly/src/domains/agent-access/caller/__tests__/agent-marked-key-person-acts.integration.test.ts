@@ -4,6 +4,10 @@
  * is to an unmarked key, and each goes through for the key's maker in their
  * own session.
  *
+ * The site's AI access is at Full, as it must be for an agent's key to be
+ * let in at all (`agent-marked-keys` shows it refused at Off), so every
+ * refusal below is the act's own.
+ *
  * The key is made through the key route by a super-admin, and the route's
  * answer must name it an agent's before anything else runs, so the suite
  * fails where no mark exists. A super-admin's full-access key holds every
@@ -57,10 +61,14 @@ import {
 } from "../../../../plugins/test-nextly";
 import { createDynamicHandlers } from "../../../../routeHandler";
 import type { CollectionsHandler } from "../../../../services/collections-handler";
+import { consoleLogger } from "../../../../shared/types";
+import { forgetAILock, recordAILock } from "../../../ai/ai-switch";
 import { sessionCookie } from "../../../audit/__tests__/security-rows-fixture";
+import { AI_ACCESS_META_KEY } from "../../../command-door/ai-access-level";
 import { valueFingerprint } from "../../../i18n/provenance/value-fingerprint";
 import { submitSuggestion } from "../../../i18n/pipeline/suggestions";
 import { fieldUnit } from "../../../i18n/pipeline/unit-address";
+import { MetaService } from "../../../meta/services/meta-service";
 import { workflowDefinitionHash } from "../../../workflows/hash";
 import {
   bootSteps,
@@ -215,6 +223,19 @@ for (const dialect of getConfiguredTestDialects()) {
       });
       // A PostgreSQL or MySQL leg that silently booted SQLite would prove nothing about it.
       expect(t.adapter.dialect).toBe(dialect);
+      // AI access at Full, with no lock: an agent's key is shut out at Off
+      // before any act is asked, so each refusal below is the act's own.
+      recordAILock({ environment: {} });
+      await new MetaService(t.adapter, consoleLogger).upsert(
+        AI_ACCESS_META_KEY,
+        {
+          changeId: "person-acts-full",
+          level: "full",
+          changedAt: new Date().toISOString(),
+          changedBy: null,
+          via: "settings",
+        }
+      );
       await account(t, "ada", "Ada", minute(1));
       await makeSuperAdmin(t, "ada");
       // A preview link is built under the site's address.
@@ -248,6 +269,7 @@ for (const dialect of getConfiguredTestDialects()) {
 
     afterAll(async () => {
       await t?.destroy();
+      forgetAILock();
     });
 
     it("refuses an agent's key an approval in a workflow, and leaves the part where it was; its maker approves", async () => {
