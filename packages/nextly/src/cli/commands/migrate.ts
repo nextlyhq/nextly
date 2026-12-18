@@ -86,6 +86,7 @@ import {
   SchemaEventsRepository,
   type SchemaEventRow,
 } from "../../domains/schema/events/schema-events-repository";
+import { configuredPluginNames } from "../../domains/schema/extension/active-schema";
 import type {
   ExtensionSchema,
   ServerConstructCapabilities,
@@ -1997,7 +1998,7 @@ async function previewCoreDeletions(
     keptElements: await keptPluginElementsOf(
       db,
       dialect,
-      new Set(args.plugins.map(plugin => plugin.name))
+      configuredPluginNames(args.plugins)
     ),
   });
   if (plan.unsupported !== undefined) {
@@ -2367,7 +2368,12 @@ async function recordElementOwners(
     "../../domains/schema/ownership/schema-owners-repository"
   );
   const owners = new OwnersRepo(deps.db, deps.dialect);
-  await recordEntityElementOwners(schema, deps.dialect, owners, contributors);
+  // What a plugin adds to an entity's or a core table is made by the app's migrations, so it is
+  // recorded only by a run that applied them: a run scoped to plugins' modules, as `nextly plugins
+  // install` runs, would claim an element the database does not hold yet.
+  if (contributors === undefined) {
+    await recordEntityElementOwners(schema, deps.dialect, owners);
+  }
   const elementOwners = schema.elementOwners;
   if (elementOwners.size === 0) return;
   // A plugin's applied schema version is the highest on any of its rows, and
@@ -2433,7 +2439,9 @@ async function recordElementOwners(
  * an element no row names yet is written, so a row an earlier run or a push wrote keeps its owner
  * and its version. Without them, a database `nextly migrate` alone set up had no record that a
  * plugin built there, and once the plugin left the configuration nothing kept a change from taking
- * it. `contributors`, when given, keeps those plugins' elements only.
+ * it. An element whose row names an owner that no longer adds it is refused before anything is
+ * written (`assertNoContributedOwnerChange`), as the push refuses it: another owner taking over what
+ * the first one added.
  */
 async function recordEntityElementOwners(
   schema: ExtensionSchema,
@@ -2441,31 +2449,24 @@ async function recordEntityElementOwners(
   owners: {
     read(tables?: readonly string[]): Promise<OwnerRecord[]>;
     upsert(rows: readonly OwnerRecord[]): Promise<void>;
-  },
-  contributors: ReadonlySet<string> | undefined
+  }
 ): Promise<void> {
-  const { contributedElements, ownerRowsToRecord } = await import(
-    "../../domains/schema/ownership/kept-elements"
-  );
+  const {
+    assertNoContributedOwnerChange,
+    contributedElements,
+    ownerRowsToRecord,
+  } = await import("../../domains/schema/ownership/kept-elements");
   // The extension tables' elements are recorded below with their contributor's stream and version.
   const onEntities = contributedElements(
     { ...schema, elementOwners: new Map() },
     dialect
-  ).filter(element =>
-    ofContributors(
-      element.owner.kind,
-      element.owner.kind === "plugin" ? element.owner.id : "",
-      contributors
-    )
   );
   if (onEntities.length === 0) return;
   const tables = [...new Set(onEntities.map(element => element.table))];
+  const existing = await owners.read(tables);
+  assertNoContributedOwnerChange(onEntities, existing);
   await owners.upsert(
-    ownerRowsToRecord(
-      onEntities,
-      new Set(schema.owners.keys()),
-      await owners.read(tables)
-    )
+    ownerRowsToRecord(onEntities, new Set(schema.owners.keys()), existing)
   );
 }
 

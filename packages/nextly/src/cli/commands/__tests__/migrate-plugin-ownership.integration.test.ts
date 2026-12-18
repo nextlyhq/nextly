@@ -16,7 +16,10 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { buildExtensionSchema } from "../../../domains/schema/extension/build-extension-schema";
+import {
+  buildExtensionSchema,
+  type ExtensionSchema,
+} from "../../../domains/schema/extension/build-extension-schema";
 import { col, defineTable } from "../../../domains/schema/extension/dsl";
 import { getSchemaEventsDdl } from "../../../domains/schema/events/schema-events-ddl";
 import { SchemaEventsRepository } from "../../../domains/schema/events/schema-events-repository";
@@ -39,7 +42,7 @@ import {
 } from "../../../plugins/test-nextly";
 import { CORE_TABLE_NAMES } from "../../../schemas/index";
 import { createLogger } from "../../utils/logger";
-import { runPluginPhase } from "../migrate";
+import { runPluginPhase, syncElementOwners } from "../migrate";
 
 const ALL = ["postgresql", "mysql", "sqlite"] as const;
 
@@ -127,9 +130,13 @@ describe.each(getConfiguredTestDialects())(
       await handle?.destroy();
     });
 
-    function runPhase(plugin: string, migrations: PluginMigration[]) {
+    function runPhase(
+      plugin: string,
+      migrations: PluginMigration[],
+      extensionSchema?: ExtensionSchema
+    ) {
       return runPluginPhase({
-        extensionSchema: undefined,
+        extensionSchema,
         dialect,
         db: handle.adapter.getDrizzle(),
         adapter: handle.adapter as unknown as Parameters<
@@ -333,6 +340,110 @@ describe.each(getConfiguredTestDialects())(
           .filter(row => row.ownerId === "stampb")
           .map(row => [row.tableName, row.migratedBy, row.schemaVersion])
       ).toEqual([["dc_stamped", "app", null]]);
+    });
+
+    it("records nothing of what the plugin adds to an entity's table when its modules run alone, as plugins install runs them", async () => {
+      // The plugin's own table, which its module makes, and a hidden column on a collection's
+      // table, which only the app's migrations make: the module generator leaves it out.
+      const module = await generate("entrow", "entrow", items);
+      const schema = await buildExtensionSchema({
+        dialect,
+        coreTableNames: CORE_TABLE_NAMES,
+        entities: [
+          {
+            name: "dc_entrow_posts",
+            slug: "entrow-posts",
+            entityKind: "collection",
+            columns: [{ name: "id", nullable: false }],
+          },
+        ],
+        pluginPrefixes: new Map([["entrow", "entrow"]]),
+        plugins: [
+          {
+            owner: { kind: "plugin", id: "entrow" },
+            tables: [items],
+            extend: [
+              ({ schema: draft }) => {
+                draft.extendTable("dc_entrow_posts", {
+                  columns: { entrow_marker: col.shortText({ nullable: true }) },
+                });
+              },
+            ],
+          },
+        ],
+      });
+
+      await runPhase("entrow", [module], schema);
+
+      const rows = (await owners().read()).filter(
+        row => row.ownerId === "entrow"
+      );
+      // The control: the phase recorded what the module made.
+      expect(rows.map(row => row.tableName)).toContain("entrow__items");
+      // The collection's column is not there until the app's migrations run, so no row names it.
+      expect(rows.filter(row => row.tableName === "dc_entrow_posts")).toEqual(
+        []
+      );
+    });
+
+    it("refuses, before writing a row, a plugin taking over an element another plugin recorded on an entity's table", async () => {
+      // The element as a push recorded it for one plugin.
+      await owners().upsert(
+        ownerRowsToRecord(
+          [
+            {
+              table: "dc_handoff",
+              elementKind: "column",
+              elementName: "shared_marker",
+              owner: { kind: "plugin", id: "hando" },
+            },
+          ],
+          new Set(),
+          []
+        )
+      );
+      // Now another plugin adds an element of that name, and the first adds it no more.
+      const schema = await buildExtensionSchema({
+        dialect,
+        coreTableNames: CORE_TABLE_NAMES,
+        entities: [
+          {
+            name: "dc_handoff",
+            slug: "handoff",
+            entityKind: "collection",
+            columns: [{ name: "id", nullable: false }],
+          },
+        ],
+        pluginPrefixes: new Map([["handn", "handn"]]),
+        plugins: [
+          {
+            owner: { kind: "plugin", id: "handn" },
+            extend: [
+              ({ schema: draft }) => {
+                draft.extendTable("dc_handoff", {
+                  columns: { shared_marker: col.shortText({ nullable: true }) },
+                });
+              },
+            ],
+          },
+        ],
+      });
+
+      await expect(
+        syncElementOwners({
+          db: handle.adapter.getDrizzle(),
+          dialect,
+          extensionSchema: schema,
+        } as Parameters<typeof syncElementOwners>[0])
+      ).rejects.toMatchObject({
+        logContext: { reason: "element-owner-would-change" },
+      });
+      // Nothing was written for the newcomer, and the first plugin's row is as it was.
+      expect(
+        (await owners().read())
+          .filter(row => row.tableName === "dc_handoff")
+          .map(row => row.ownerId)
+      ).toEqual(["hando"]);
     });
 
     it("passes the boot gate for a plugin whose modules own no table", async () => {
