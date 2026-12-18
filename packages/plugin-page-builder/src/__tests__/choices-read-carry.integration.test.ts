@@ -48,6 +48,7 @@ import {
   carryChoicesRead,
   CHOICES_READ_CARRIED_OPTION,
   type ChoicesReadCarryDirectApi,
+  choicesReadTargetCollection,
   lastCarryAtStart,
 } from "../choices-read-carry";
 import { COMPONENTS_SLUG } from "../collections/components";
@@ -57,22 +58,10 @@ import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
 import { pageBuilder } from "../plugin";
 import { siteOptions } from "../schema/tables";
 import { readSiteOption } from "../site-option-read";
+import { getDialectTables, loadDialectTables } from "nextly";
 import { person } from "./transfer-harness";
-import { permissions as mysqlPermissions } from "../../../nextly/src/schemas/rbac/mysql";
-import { permissions as postgresPermissions } from "../../../nextly/src/schemas/rbac/postgres";
-import { permissions as sqlitePermissions } from "../../../nextly/src/schemas/rbac/sqlite";
 
 const ORIGIN = "http://localhost";
-
-/** The permissions table of the dialect the probe booted, so the fixture
- * writes through the active dialect's own encoders. */
-function permissionsTableFor(dialect: TestDialect): unknown {
-  return dialect === "postgresql"
-    ? postgresPermissions
-    : dialect === "mysql"
-      ? mysqlPermissions
-      : sqlitePermissions;
-}
 
 /** What a probe plugin reaches: the page builder's own tables. */
 interface Probe {
@@ -110,6 +99,44 @@ function probePlugin(probe: Probe, hostCollection = false): PluginDefinition {
     },
   });
 }
+
+describe("the carry's target collection", () => {
+  it("is the host's own component store's collection, when one is set", () => {
+    expect(
+      choicesReadTargetCollection(
+        { componentReadiness: { collection: "site-components" } },
+        { collections: {} }
+      )
+    ).toBe("site-components");
+  });
+
+  it("follows a host's rename of the components collection", () => {
+    expect(
+      choicesReadTargetCollection(
+        {},
+        { collections: { [COMPONENTS_SLUG]: "host_components" } }
+      )
+    ).toBe("host_components");
+  });
+
+  it("is the plugin's own components collection when nothing is set", () => {
+    expect(choicesReadTargetCollection({}, { collections: {} })).toBe(
+      COMPONENTS_SLUG
+    );
+  });
+
+  it("is the collection the plugin's wiring names", async () => {
+    // The wiring passes the target to the carry. Its source is held to the
+    // helper, so a revert to a hand-written selection fails here rather
+    // than granting a read the choices route does not ask for.
+    const { readFile } = await import("node:fs/promises");
+    const source = await readFile(
+      new URL("../plugin.ts", import.meta.url),
+      "utf8"
+    );
+    expect(source).toContain("choicesReadTargetCollection(opts, ctx.self)");
+  });
+});
 
 describe.each(getConfiguredTestDialects())(
   "the components' read carried to the retired read's holders (%s)",
@@ -285,29 +312,28 @@ describe.each(getConfiguredTestDialects())(
       });
     }
 
-    /** A permission row as an upgrade leaves a retired one: owned by the
-     * package that declared it and marked orphaned, off the catalogue.
-     * Written through the active dialect's own table. */
-    async function seedOrphanedRead(row: {
-      id: string;
-      slug: string;
-      resource: string;
-      owner: string;
-      name: string;
-    }): Promise<void> {
+    /** Mark a permission row the way an upgrade leaves a retired one:
+     * orphaned — off the catalogue, still held by the roles that hold it. */
+    async function markRetired(
+      t: TestNextly,
+      permissionId: string
+    ): Promise<void> {
+      await loadDialectTables(dialect);
+      const tables = getDialectTables(dialect);
       await (
         db() as unknown as {
           raw: {
-            insert: (table: unknown) => {
-              values: (values: Record<string, unknown>) => Promise<unknown>;
+            update: (table: unknown) => {
+              set: (values: Record<string, unknown>) => {
+                where: (where: unknown) => Promise<unknown>;
+              };
             };
           };
         }
-      ).raw.insert(permissionsTableFor(probe.dialect!)).values({
-        action: "read",
-        orphanedAt: new Date(),
-        ...row,
-      });
+      ).raw
+        .update(tables.permissions)
+        .set({ orphanedAt: new Date() })
+        .where(eq(tables.permissions.id, permissionId));
     }
 
     it("grants the components' read to a role holding the retired read alone", async () => {
@@ -532,27 +558,28 @@ describe.each(getConfiguredTestDialects())(
       // was declared; the drop leaves the row owned by this plugin and
       // marked orphaned — off the catalogue, and only on the roles that
       // hold it. Laid down here as the upgraded site's row is.
-      const retiredId = crypto.randomUUID();
-      await seedOrphanedRead({
-        id: retiredId,
-        name: "Read Site layouts",
-        slug: "read-site_layouts",
-        resource: "site_layouts",
-        owner: PAGE_BUILDER_PLUGIN_NAME,
+      const retired = await t.nextly.permissions.create({
+        data: {
+          action: "read",
+          resource: "site_layouts",
+          name: "Read Site layouts",
+          slug: "read-site_layouts",
+        },
       });
       const alone = await t.nextly.roles.create({
         data: {
           name: "Renamed sets reader",
           slug: "renamed-sets-reader",
-          permissionIds: [retiredId],
+          permissionIds: [retired.item.id],
         },
       });
+      await markRetired(t, retired.item.id);
 
       await carryOn(t, COMPONENTS_SLUG, t.nextly);
 
       // The retired read is carried whatever the collection was called, and
       // the store's read reaches the role beside it.
-      const after = await held(t, alone.item.id);
+      const after = await held(t, alone.id);
       expect(after).toContain("read-site_layouts");
       expect(after).toContain("read-components");
       expect(await marker()).not.toBeNull();
@@ -564,27 +591,56 @@ describe.each(getConfiguredTestDialects())(
       // Another package's own retired read: orphan-marked like the layouts
       // read, owned by someone else. The carry carries the layouts read's
       // holders, not every holder of every retired read.
-      const otherId = crypto.randomUUID();
-      await seedOrphanedRead({
-        id: otherId,
-        name: "Read Other thing",
-        slug: "read-other_thing",
-        resource: "other_thing",
-        owner: "@other/plugin",
+      const other = await t.nextly.permissions.create({
+        data: {
+          action: "read",
+          resource: "other_thing",
+          name: "Read Other thing",
+          slug: "read-other_thing",
+        },
       });
       const alone = await t.nextly.roles.create({
         data: {
           name: "Other reader",
           slug: "other-reader",
-          permissionIds: [otherId],
+          permissionIds: [other.item.id],
         },
       });
+      await markRetired(t, other.item.id);
 
       await carryOn(t, COMPONENTS_SLUG, t.nextly);
 
       // Nothing carried to it: the read it holds was never the layouts
       // read, and the components' read is not granted beside it.
-      expect(await held(t, alone.item.id)).toEqual(["read-other_thing"]);
+      expect(await held(t, alone.id)).toEqual(["read-other_thing"]);
+      expect(await marker()).not.toBeNull();
+    });
+
+    it("carries nothing to a live collection whose name merely says layout", async () => {
+      const t = await boot();
+      await forgetCarry();
+      // A collection this install still declares, named as if it were the
+      // retired one's cousin: its read is live, on the catalogue, and no
+      // retired layouts read. A role holding it alone is carried nothing.
+      const cousin = await t.nextly.permissions.create({
+        data: {
+          action: "read",
+          resource: "layout_templates",
+          name: "Read Layout templates",
+          slug: "read-layout_templates",
+        },
+      });
+      const alone = await t.nextly.roles.create({
+        data: {
+          name: "Cousin reader",
+          slug: "cousin-reader",
+          permissionIds: [cousin.item.id],
+        },
+      });
+
+      await carryOn(t, COMPONENTS_SLUG, t.nextly);
+
+      expect(await held(t, alone.item.id)).toEqual(["read-layout_templates"]);
       expect(await marker()).not.toBeNull();
     });
   }

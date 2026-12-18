@@ -30,7 +30,10 @@ import {
   registerDeclaredBlocks,
   runningBlocks,
 } from "./blocks/registration-service";
-import { carryChoicesReadAtStart } from "./choices-read-carry";
+import {
+  carryChoicesReadAtStart,
+  choicesReadTargetCollection,
+} from "./choices-read-carry";
 import { clientRoles } from "./client-roles";
 import { collectionReach } from "./collection-reach";
 import { COMPONENTS_SLUG } from "./collections/components";
@@ -468,10 +471,7 @@ export const pageBuilder = (
       // own first, as `layoutChoicesAdmission` reads it — so the carried
       // read is the read that reaches the route.
       void carryChoicesReadAtStart({
-        components:
-          componentStoreOf(opts).collection ??
-          ctx.self.collections[COMPONENTS_SLUG] ??
-          COMPONENTS_SLUG,
+        components: choicesReadTargetCollection(opts, ctx.self),
         db: ctx.db,
         dialect: ctx.dialect,
         warn: (message, meta) => ctx.logger.warn(message, meta),

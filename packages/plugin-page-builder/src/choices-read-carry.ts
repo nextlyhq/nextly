@@ -46,6 +46,7 @@ import {
 } from "@nextlyhq/plugin-sdk/schema";
 import type { Nextly } from "nextly";
 
+import { COMPONENTS_SLUG } from "./collections/components";
 import { siteOptions } from "./schema/tables";
 import { readSiteOption } from "./site-option-read";
 
@@ -100,6 +101,26 @@ export type ChoicesReadCarryDirectApi = Omit<
     }): Promise<{ message: string; item: { added: boolean } }>;
   };
 };
+
+/**
+ * The collection whose read the choices route admits by — and whose read
+ * the carry therefore grants: the component store's own collection first,
+ * as `layoutChoicesAdmission` reads it, then the host's rename of the
+ * built-in Components collection, then the built-in slug.
+ */
+export function choicesReadTargetCollection(
+  opts: {
+    componentReadiness?: { collection?: string } | false;
+  },
+  self: { collections: Record<string, string | undefined> }
+): string {
+  const readiness = opts.componentReadiness;
+  const fromStore =
+    readiness === false || readiness === undefined
+      ? undefined
+      : readiness.collection;
+  return fromStore ?? self.collections[COMPONENTS_SLUG] ?? COMPONENTS_SLUG;
+}
 
 /**
  * Carry the components' read once the boot has finished. NOT awaited by the
@@ -166,7 +187,7 @@ export async function carryChoicesRead(
   // its action and resource and creates no row, so the read must be here
   // before any role is granted it.
   if ((await readComponentsRead(deps)) !== null) {
-    await carryToRoles(deps);
+    await carryToRoles({ ...deps, liveReads: await liveReadResources(deps) });
   }
   // LAST, in the seed's own order (`ensure-default`): a carry that fails
   // part way writes no marker, so the next start retries whole.
@@ -178,6 +199,32 @@ interface HeldRead {
   readonly id: string;
   readonly action: string;
   readonly resource: string;
+}
+
+/**
+ * The resources a live `read` permission names — the permissions this
+ * install still declares, from the catalogue's own list, whose orphaned
+ * rows stay off it. A retired collection's read is not here: an upgraded
+ * site's retired layouts read is named for whatever the collection was
+ * called when it was seeded, a host's rename included, and sits only on
+ * the roles that hold it.
+ */
+async function liveReadResources(
+  deps: ChoicesReadCarryDeps & { readonly nextly: ChoicesReadCarryDirectApi }
+): Promise<Set<string>> {
+  const live = new Set<string>();
+  for (let page = 1; ; page += 1) {
+    const found = await deps.nextly.permissions.find({
+      action: "read",
+      limit: PAGE,
+      page,
+      overrideAccess: true,
+    });
+    for (const permission of found.items) {
+      live.add(permission.resource.toLowerCase());
+    }
+    if (!found.meta.hasNext) return live;
+  }
 }
 
 /**
@@ -213,16 +260,20 @@ async function readComponentsRead(
  * permission list, but a role holding it is read as holding it, which is
  * the state an upgraded site's custom role is in.
  *
- * The retired read is known by what a role holding it holds, not by a
- * declared name: the layouts collection's permission was seeded under
- * whatever the collection was called when it was declared, a host's rename
- * included, so the resource a role holds keeps that name ("layouts" and
- * "site_layouts" are both it). A read names a layout when its resource does
- * — a retired read on anything else, another package's own retirement, is
- * not this one and grants nothing.
+ * The retired read is known by what a role holding it holds, narrowed by
+ * what this install declares: a read names a layout when its resource does
+ * and nothing live names it. The layouts collection's permission was seeded
+ * under whatever the collection was called when it was declared, a host's
+ * rename included, so the resource a role holds keeps that name ("layouts"
+ * and "site_layouts" are both retired reads). A live collection whose
+ * resource merely contains the word ("layout_templates") is not one, and
+ * its holders are carried nothing.
  */
 async function carryToRoles(
-  deps: ChoicesReadCarryDeps & { readonly nextly: ChoicesReadCarryDirectApi }
+  deps: ChoicesReadCarryDeps & {
+    readonly nextly: ChoicesReadCarryDirectApi;
+    readonly liveReads: ReadonlySet<string>;
+  }
 ): Promise<void> {
   for (let page = 1; ; page += 1) {
     const roles = await deps.nextly.roles.find({
@@ -239,7 +290,8 @@ async function carryToRoles(
         permission =>
           permission.action.toLowerCase() === "read" &&
           (permission.resource.toLowerCase() === RETIRED_LAYOUTS_RESOURCE ||
-            permission.resource.toLowerCase().includes("layout"))
+            (permission.resource.toLowerCase().includes("layout") &&
+              !deps.liveReads.has(permission.resource.toLowerCase())))
       );
       const heldComponentsRead = held.some(
         permission =>
