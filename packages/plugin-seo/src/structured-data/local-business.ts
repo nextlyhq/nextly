@@ -130,13 +130,43 @@ function dayOf(value: unknown): string | undefined {
   return day === undefined ? undefined : `https://schema.org/${day}`;
 }
 
-/** A time of day as `hh:mm`, from `8:00`, `08:00` or `08:00:00`. */
+/**
+ * A time Nextly's time picker stored: a date and time on any day, of which
+ * the time is meant, in UTC, as the picker stores it.
+ */
+function pickedTimeOf(value: unknown): string | undefined {
+  const date =
+    value instanceof Date
+      ? value
+      : typeof value === "string" && /^\d{4}-\d{2}-\d{2}T/.test(value)
+        ? new Date(value)
+        : undefined;
+  if (date === undefined || Number.isNaN(date.getTime())) return undefined;
+  return date.toISOString().slice(11, 16);
+}
+
+/**
+ * A time of day as `hh:mm` (or `hh:mm:ss` where seconds are given), from
+ * `8:00`, `08:00`, `08:00:00`, or a time Nextly's time picker stored. `24:00`
+ * is how closing at midnight is written; no other time past `23:59` is one.
+ */
 function timeOf(value: unknown): string | undefined {
-  const match = textOf(value)?.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+  return pickedTimeOf(value) ?? writtenTimeOf(textOf(value));
+}
+
+/** Whether `hh:mm:ss` is on a clock: `00:00` to `23:59`, or midnight as `24:00`. */
+function onTheClock(hours: number, minutes: number, seconds: number): boolean {
+  return hours < 24 || (hours === 24 && minutes === 0 && seconds === 0);
+}
+
+/** A time written as text, `8:00`, `08:00` or `08:00:00`, as `hh:mm[:ss]`. */
+function writtenTimeOf(text: string | undefined): string | undefined {
+  const match = text?.match(/^(\d{1,2}):([0-5]\d)(?::([0-5]\d))?$/);
   if (match === null || match === undefined) return undefined;
   const [, hours = "", minutes = "", seconds] = match;
-  // 24:00 is how a day's closing at midnight is written.
-  if (Number(hours) > 24 || Number(minutes) > 59) return undefined;
+  if (!onTheClock(Number(hours), Number(minutes), Number(seconds ?? 0))) {
+    return undefined;
+  }
   const time = `${hours.padStart(2, "0")}:${minutes}`;
   return seconds === undefined ? time : `${time}:${seconds}`;
 }
@@ -219,14 +249,15 @@ const LOCAL_BUSINESS_TYPES: readonly string[] = [
   "ArchiveOrganization",
   "ArtGallery",
   "Attorney",
+  "Audiology",
   "AutoBodyShop",
   "AutoDealer",
+  "AutomatedTeller",
+  "AutomotiveBusiness",
   "AutoPartsStore",
   "AutoRental",
   "AutoRepair",
   "AutoWash",
-  "AutomatedTeller",
-  "AutomotiveBusiness",
   "Bakery",
   "BankOrCreditUnion",
   "BarOrPub",
@@ -242,16 +273,20 @@ const LOCAL_BUSINESS_TYPES: readonly string[] = [
   "ChildCare",
   "ClothingStore",
   "ComedyClub",
+  "CommunityHealth",
   "ComputerStore",
   "ConvenienceStore",
   "CovidTestingFacility",
   "DaySpa",
   "Dentist",
   "DepartmentStore",
+  "Dermatology",
+  "DietNutrition",
   "Distillery",
   "DryCleaningOrLaundry",
   "Electrician",
   "ElectronicsStore",
+  "Emergency",
   "EmergencyService",
   "EmploymentAgency",
   "EntertainmentBusiness",
@@ -265,10 +300,11 @@ const LOCAL_BUSINESS_TYPES: readonly string[] = [
   "GardenStore",
   "GasStation",
   "GeneralContractor",
+  "Geriatric",
   "GolfCourse",
   "GovernmentOffice",
   "GroceryStore",
-  "HVACBusiness",
+  "Gynecologic",
   "HairSalon",
   "HardwareStore",
   "HealthAndBeautyBusiness",
@@ -280,6 +316,7 @@ const LOCAL_BUSINESS_TYPES: readonly string[] = [
   "Hostel",
   "Hotel",
   "HousePainter",
+  "HVACBusiness",
   "IceCreamShop",
   "IndividualPhysician",
   "InsuranceAgency",
@@ -293,6 +330,7 @@ const LOCAL_BUSINESS_TYPES: readonly string[] = [
   "MedicalBusiness",
   "MedicalClinic",
   "MensClothingStore",
+  "Midwifery",
   "MobilePhoneStore",
   "Motel",
   "MotorcycleDealer",
@@ -304,18 +342,31 @@ const LOCAL_BUSINESS_TYPES: readonly string[] = [
   "NailSalon",
   "NightClub",
   "Notary",
+  "Nursing",
+  "Obstetric",
   "OfficeEquipmentStore",
+  "Oncologic",
+  "Ophthalmology",
   "Optician",
+  "Optometric",
+  "Otolaryngologic",
   "OutletStore",
   "PawnShop",
+  "Pediatric",
   "PetStore",
   "Pharmacy",
   "Physician",
   "PhysiciansOffice",
+  "Physiotherapy",
+  "PlasticSurgery",
   "Plumber",
+  "Podiatric",
   "PoliceStation",
   "PostOffice",
+  "PrimaryCare",
   "ProfessionalService",
+  "Psychiatric",
+  "PublicHealth",
   "PublicSwimmingPool",
   "RadioStation",
   "RealEstateAgent",

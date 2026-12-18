@@ -4,8 +4,9 @@
  * What each case pins:
  * - an address group's state, postal code and second street line reach the
  *   PostalAddress, in the spellings content models use;
- * - rows of days and times become OpeningHoursSpecification, a row it
- *   cannot read is left out, and text hours stay text;
+ * - rows of days and times become OpeningHoursSpecification, times written
+ *   as text or stored by Nextly's time picker alike, a row it cannot read
+ *   is left out, and text hours stay text;
  * - a map point outside the globe, or missing half, is none;
  * - a kind of business is one of schema.org's LocalBusiness types, matched
  *   in any case, and anything else is none.
@@ -68,6 +69,35 @@ describe("openingHoursOf", () => {
         closes: "17:00:00",
       },
     ]);
+  });
+
+  it("reads a time Nextly's time picker stored, as the time it shows", () => {
+    expect(
+      openingHoursOf([
+        {
+          days: ["Mon"],
+          opens: "1970-01-01T08:00:00.000Z",
+          closes: new Date("1970-01-01T17:30:00.000Z"),
+        },
+      ])
+    ).toEqual([
+      {
+        "@type": "OpeningHoursSpecification",
+        dayOfWeek: "https://schema.org/Monday",
+        opens: "08:00",
+        closes: "17:30",
+      },
+    ]);
+  });
+
+  it("takes 24:00 as closing at midnight, and no other time past 23:59", () => {
+    const row = (closes: string) =>
+      openingHoursOf([{ days: "Fri", opens: "18:00", closes }]);
+
+    expect(row("24:00")).toHaveLength(1);
+    expect(row("24:30")).toBe(undefined);
+    expect(row("24:00:01")).toBe(undefined);
+    expect(row("23:60")).toBe(undefined);
   });
 
   it("leaves out a row it cannot read, and is none where no row is left", () => {

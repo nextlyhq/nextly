@@ -1889,7 +1889,7 @@ What each type states beyond what it needs, where the page has it:
 - a **local business** states its address, opening hours, phone, map location and image, and is
   written as its kind of business where one is given. See
   [A local business](#a-local-business);
-- a **service** states its name, description, address and image, provided by the organisation (the
+- a **service** states its name, description, page address and image, provided by the organisation (the
   person, on a person's site). Google shows no rich result for a service; search and answer engines
   still read what it is.
 
@@ -2006,17 +2006,19 @@ shapes content models keep them in:
 - **opening hours**: text in schema.org's form (`Mo-Fr 09:00-17:00`), one line or a list, or rows
   of days with an opening and a closing time, such as a repeater of
   `{ days: ["Mon", "Tue"], opens: "08:00", closes: "17:00" }`. A row's days may be written as
-  `Mon`, `Monday`, `mo` or the day's schema.org address, and its times as `8:00`, `08:00` or
-  `08:00:00`. Rows are stated as `openingHoursSpecification`, which Google reads for a business's
+  `Mon`, `Monday`, `mo` or the day's schema.org address, and its times as `8:00`, `08:00`,
+  `08:00:00` or a time field (`date()` with `pickerAppearance: "timeOnly"`). `24:00` is closing at
+  midnight. Rows are stated as `openingHoursSpecification`, which Google reads for a business's
   hours; a row with no day, or a time it cannot read, is left out;
 - **phone**: a field named `telephone`, `phone` or `phoneNumber`;
-- **map location**: a group named `geo`, `geoPoint` or `coordinates`, with `latitude` and
-  `longitude` (or `lat` and `lng`), as numbers or numbers written as text. A point outside the
+- **map location**: a group named `geo`, `geoPoint`, `coordinates` or `mapLocation`, with
+  `latitude` and `longitude` (or `lat` and `lng`, `lon` or `long`), as numbers or numbers written as text. A point outside the
   globe, or missing half, is left out;
 - **kind of business**: one of schema.org's
   [kinds of LocalBusiness](https://schema.org/LocalBusiness), such as `Store`, `AutoDealer` or
   `Dentist`, which the business is then written as. Every place of a type is usually one kind, so
-  give it as a fixed value. Any other value is ignored, and the business stays a `LocalBusiness`.
+  give it as a fixed value. Any other value is ignored, and the business stays a `LocalBusiness`, so
+  check the spelling: a misspelled kind is not reported.
 
 ```ts
 seoPlugin({
