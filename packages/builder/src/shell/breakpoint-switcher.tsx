@@ -209,27 +209,26 @@ export function deviceName(option: DeviceOption): string {
 }
 
 /**
- * A device button's own name and tooltip, and its item in the menu: its
- * screen size, then the width the canvas previews it at, "Tablet · up to
- * 1024px · previewed at 820px". The surfaces that list screen sizes rather
- * than preview them (Settings) use {@link deviceName}.
- */
-function deviceTip(option: DeviceOption): string {
-  return option.previewAt === undefined
-    ? deviceName(option)
-    : describeDevicePreview(deviceName(option), option.previewAt);
-}
-
-/**
  * What a device's item in the menu says beside its name, in the muted words
  * a menu item's detail takes: its range, then the width the canvas previews
- * it at, "up to 575px · previewed at 390px". The same parts, in the same
- * order, as {@link deviceTip} joins after the name.
+ * it at, "up to 575px · previewed at 390px". The one place those parts are
+ * joined: {@link deviceTip} is this after the device's label.
  */
 function deviceDetail(option: DeviceOption): string {
   return option.previewAt === undefined
     ? option.range
     : describeDevicePreview(option.range, option.previewAt);
+}
+
+/**
+ * A device button's own name and tooltip, and its item's name in the menu:
+ * its label, then {@link deviceDetail}, "Tablet · up to 1024px · previewed
+ * at 820px", joined as a screen size is ({@link deviceName}, its label and
+ * range). The surfaces that list screen sizes rather than preview them
+ * (Settings) use {@link deviceName}.
+ */
+function deviceTip(option: DeviceOption): string {
+  return describeScreenSize(option.label, deviceDetail(option));
 }
 
 /** Why the devices cannot be chosen yet, for a gate that is not open. */

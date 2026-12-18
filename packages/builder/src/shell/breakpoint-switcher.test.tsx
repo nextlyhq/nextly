@@ -516,6 +516,17 @@ describe("each device in the menu, one alone included", () => {
     );
   });
 
+  it("is named by its name and then its detail, the words it shows, for every device", () => {
+    mount({ breakpoints: devicesFor(7) });
+    for (const item of openMore()) {
+      const shown = [
+        item.querySelector("[data-device-name]")?.textContent,
+        item.querySelector("[data-device-range]")?.textContent,
+      ].join(" · ");
+      expect(item.getAttribute("aria-label")).toBe(shown);
+    }
+  });
+
   it("hides the button's tooltip while its menu is open", async () => {
     mount({ breakpoints: devicesFor(4) });
     const trigger = moreDevices();
