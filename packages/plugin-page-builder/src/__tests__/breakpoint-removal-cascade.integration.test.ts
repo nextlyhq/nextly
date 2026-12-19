@@ -2595,35 +2595,54 @@ describe.each(getConfiguredTestDialects())(
        * The next save of the page `slug` commits, and then loses its answer:
        * its transaction's caller is thrown the driver's error. `meanwhile`
        * runs between the two, before the save is made again. Answers how many
-       * times that happened, and how many saves the page was given.
+       * times that happened.
+       *
+       * The save's transaction is the one that holds the page changed as it
+       * ends, which no other can see yet: another one, the job's own
+       * bookkeeping, can end between the save's hook and its commit.
        */
-      function loseTheAnswerOf(
-        { t, probe }: Awaited<ReturnType<typeof stoppedHalfway>>,
+      async function loseTheAnswerOf(
+        { t, pages, probe }: Awaited<ReturnType<typeof stoppedHalfway>>,
         slug: string,
         meanwhile: () => Promise<unknown> = async () => undefined
       ) {
-        const seen = { lost: 0, saves: 0 };
+        const id = pages[["one", "two", "three"].indexOf(slug)] as string;
+        type Reads = Pick<typeof t.adapter, "select">;
+        const contentOn = async (db: Reads) => {
+          const [row] = await db.select<{ content: unknown }>("dc_pages", {
+            columns: ["content"],
+            where: { and: [{ column: "id", op: "=", value: id }] },
+          });
+          return JSON.stringify(row?.content);
+        };
+        const before = await contentOn(t.adapter);
+        const seen = { lost: 0 };
         const adapter = t.adapter as unknown as {
-          transaction: (...args: unknown[]) => Promise<unknown>;
+          transaction: (
+            work: (tx: Reads) => Promise<unknown>,
+            ...rest: unknown[]
+          ) => Promise<unknown>;
         };
         const real = adapter.transaction;
-        // The save's own transaction is the first to end after its hook.
         let armed = false;
         probe.pageSaving = saving => {
-          if (saving !== slug) return;
-          seen.saves += 1;
-          armed = seen.lost === 0;
+          if (saving === slug) armed = seen.lost === 0;
         };
-        adapter.transaction = async (...args) => {
-          const answer = await real.apply(t.adapter, args);
-          if (!armed) return answer;
+        adapter.transaction = async (work, ...rest) => {
+          let saved = false;
+          const answer = await real.call(
+            t.adapter,
+            async tx => {
+              const done = await work(tx);
+              saved = armed && (await contentOn(tx)) !== before;
+              return done;
+            },
+            ...rest
+          );
+          if (!saved) return answer;
           armed = false;
           seen.lost += 1;
-          delete probe.pageSaving;
           await meanwhile();
-          probe.pageSaving = saving => {
-            if (saving === slug) seen.saves += 1;
-          };
           throw Object.assign(new Error("the driver's words"), {
             code: lostAnswer,
           });
@@ -2648,7 +2667,7 @@ describe.each(getConfiguredTestDialects())(
           const [stuck] = (await holding()).sort() as [string];
           const slug = ["one", "two", "three"][pages.indexOf(stuck)] as string;
           const inBetween: string[] = [];
-          const lost = loseTheAnswerOf(halfway, slug, async () => {
+          const lost = await loseTheAnswerOf(halfway, slug, async () => {
             // CONTROL: the save did land, though nobody was told.
             inBetween.push(...(await holding()));
             if (!colleague) return;
@@ -2698,7 +2717,7 @@ describe.each(getConfiguredTestDialects())(
           const { t, cookie, jobPass, holding, pages, runId } = halfway;
           await jobPass();
           expect(await holding()).toEqual([]);
-          const lost = loseTheAnswerOf(halfway, "two", async () => {
+          const lost = await loseTheAnswerOf(halfway, "two", async () => {
             if (!colleague) return;
             await t.nextly.update({
               collection: "pages",
