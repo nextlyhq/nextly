@@ -138,6 +138,13 @@ function overEditsNotice(
   );
 }
 
+/** Whether a notice asks the editor about a change told over their edits. */
+function offersToLoad(notice: DocumentLockNotice | null): boolean {
+  return (
+    notice?.choices?.some(option => option.choice === "load-current") ?? false
+  );
+}
+
 /**
  * Keeps the edits and loads the current version over them, over a form
  * already withheld. When it cannot, nothing is awaited any more: a version
@@ -374,8 +381,7 @@ export function useHeldDocumentChange({
   );
 
   // Waiting on the editor: a change told over edits, offered to load.
-  const awaitingAnswer =
-    notice?.choices?.some(option => option.choice === "load-current") ?? false;
+  const awaitingAnswer = offersToLoad(notice);
 
   return {
     notice,

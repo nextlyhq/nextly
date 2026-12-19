@@ -912,9 +912,11 @@ function useAwayForLoad(
  * repeater's row, how to find that row again in any copy of the values.
  */
 function fieldViewProps(
-  editing: Extract<ViewFieldResolution<FieldConfig>, { kind: "field" }>,
+  editing: ViewFieldResolution<FieldConfig>,
   pathIn: FieldPathIn | undefined
 ): Partial<DocumentViewProps> {
+  // Nothing where the view edits no one field, or the question is open.
+  if (editing.kind !== "field") return {};
   return {
     field: editing.declaration,
     fieldPath: editing.formPath ?? editing.name,
@@ -1002,6 +1004,20 @@ function ViewHistory({
   );
 }
 
+/** The recovery offer above the view, unless the view's own save chip makes it. */
+function UnclaimedRecoveryOffer({
+  claimed,
+  ...offer
+}: {
+  claimed: boolean;
+} & Pick<
+  Parameters<typeof LiveDocumentRecoveryOffer>[0],
+  "recovery" | "viewingVersion"
+>): JSX.Element | null {
+  if (claimed) return null;
+  return <LiveDocumentRecoveryOffer {...offer} className="mx-6 mt-3" />;
+}
+
 export function DocumentViewBody({
   view,
   target,
@@ -1067,7 +1083,7 @@ export function DocumentViewBody({
     readOnly: lock.readOnly,
     ...lastingReadOnly(lock),
     exit,
-    ...(editing.kind === "field" ? fieldViewProps(editing, pathIn) : {}),
+    ...fieldViewProps(editing, pathIn),
   };
 
   return (
@@ -1097,13 +1113,11 @@ export function DocumentViewBody({
               onRetry={lock.retryLoad}
               onChoose={lock.answerChange}
             />
-            {recoveryOffer.claimed ? null : (
-              <LiveDocumentRecoveryOffer
-                recovery={offered.recovery}
-                viewingVersion={viewingVersion}
-                className="mx-6 mt-3"
-              />
-            )}
+            <UnclaimedRecoveryOffer
+              claimed={recoveryOffer.claimed}
+              recovery={offered.recovery}
+              viewingVersion={viewingVersion}
+            />
             <FormErrorSummary
               errors={errors}
               submitCount={submitCount}

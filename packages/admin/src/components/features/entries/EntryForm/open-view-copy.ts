@@ -49,7 +49,7 @@ export interface ViewContent {
  * a default the form filled in reads as a change. Anything else that differs
  * is a difference.
  */
-export function contentText(value: unknown): string | undefined {
+function contentText(value: unknown): string | undefined {
   if (value === undefined) return undefined;
   return JSON.stringify(value, (_key, inner: unknown) =>
     inner !== null && typeof inner === "object" && !Array.isArray(inner)
