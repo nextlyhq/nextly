@@ -103,6 +103,24 @@ describe("whether a block scrolls by its type's looks", () => {
     );
   });
 
+  it("is read from the looks a host states instead of the blocks' own", () => {
+    const blocks = drawnWith(at("base", "auto"));
+    const stated = { "core/box": at("base", "scroll") };
+    expect(scrollingOn({ blocks: NONE, blockBases: stated })(node("a"))).toBe(
+      true
+    );
+    // A type the host leaves out is compiled with no look, its code's included.
+    expect(scrollingOn({ blocks, blockBases: {} })(node("a"))).toBe(false);
+    expect(
+      scrollingOn({ blocks, blockBases: Object.create(stated) })(node("a"))
+    ).toBe(false);
+    // The site's edit is laid over the host's, as it is over the code's.
+    const namedClasses = [look("own", "hidden", { isDefault: true })];
+    expect(
+      scrollingOn({ blocks: NONE, blockBases: stated, namedClasses })(node("a"))
+    ).toBe(false);
+  });
+
   it("does where the site's edit of the type's own look leaves a phone's value", () => {
     const blocks = drawnWith(at("mobile", "auto"));
     const namedClasses = [look("own", "hidden", { isDefault: true })];
@@ -144,9 +162,7 @@ describe("the blocks marked", () => {
       }),
     ];
     const classes = { outer: "nx-pb-1", deep: "nx-pb-2", clips: "nx-pb-3" };
-    expect(
-      withScrollingMarked(classes, { nodes: tree }, undefined, NONE)
-    ).toEqual({
+    expect(withScrollingMarked(classes, { nodes: tree }, {}, NONE)).toEqual({
       outer: "nx-pb-1",
       deep: "nx-pb-2 nx-pb-scrolls",
       clips: "nx-pb-3",

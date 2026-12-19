@@ -520,4 +520,24 @@ describe("the stretched area", () => {
     expect(controls).toBeGreaterThan(container);
     expect(popovers).toBeGreaterThan(container);
   });
+
+  it.each([
+    ["the page's styles", "styleContext"],
+    ["the site's styles", "siteStyles"],
+  ] as const)(
+    "marks a block that scrolls by the look a host states in %s",
+    async (_where, prop) => {
+      const stated = {
+        breakpoints: { viewport: [], container: [] },
+        blockBases: { "core/text": { base: { base: { overflow: "auto" } } } },
+      };
+      const doc = await page(
+        [node("c", "core/box", { link: "/go" }, [words("t", "Long terms.")])],
+        undefined,
+        { [prop]: stated }
+      );
+      expect(rootOf(doc, "text").classList).toContain("nx-pb-scrolls");
+      expect(rootOf(doc, "box").classList).not.toContain("nx-pb-scrolls");
+    }
+  );
 });

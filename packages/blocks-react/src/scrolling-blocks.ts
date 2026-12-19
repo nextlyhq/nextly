@@ -58,7 +58,12 @@ function saysOfScrolling(
 /** What a site draws its blocks by, beside each block's own styles. */
 export interface ScrollingSources {
   /** The site's shared styles and block styles. */
-  readonly namedClasses?: readonly NamedClass[] | undefined;
+  readonly namedClasses?: readonly NamedClass[] | null | undefined;
+  /**
+   * The looks a host states for the block types, instead of the blocks' own:
+   * a type it leaves out then has none, as its page is compiled.
+   */
+  readonly blockBases?: Readonly<Record<string, NodeStyles>> | null | undefined;
   /** The blocks, for the look each type is drawn with before a site's. */
   readonly blocks: {
     get(type: string): { readonly baseStyles?: NodeStyles } | undefined;
@@ -81,6 +86,7 @@ export interface ScrollingSources {
  */
 export function scrollingOn({
   namedClasses,
+  blockBases,
   blocks,
 }: ScrollingSources): (node: BlockNode) => boolean {
   // Stored JSON, so what is no list, or no style in it, names nothing.
@@ -88,10 +94,14 @@ export function scrollingOn({
   const library = orderedNamedClasses(usableNamedClasses(stored)).reverse();
   const starred = starredLooksOf(library);
   const edited = blockDefaultsOf(stored);
+  const codeLook = (type: string): NodeStyles | undefined => {
+    if (blockBases == null) return blocks.get(type)?.baseStyles;
+    return Object.hasOwn(blockBases, type) ? blockBases[type] : undefined;
+  };
   // The type's own look as the page compiles it: the site's edit laid over
   // the code's, value by value, so what the edit leaves alone still counts.
   const ownLook = (type: string): NodeStyles | undefined => {
-    const base = blocks.get(type)?.baseStyles;
+    const base = codeLook(type);
     const edit = edited[type];
     return edit === undefined ? base : overlaidStyles(base, edit);
   };
@@ -132,11 +142,12 @@ function* everyBlock(nodes: readonly BlockNode[]): Generator<BlockNode> {
 export function withScrollingMarked(
   classes: Record<string, string>,
   page: { readonly nodes: readonly BlockNode[] },
-  /** What the page is compiled with, for the site's styles its blocks wear. */
-  site: Pick<ScrollingSources, "namedClasses"> | undefined,
+  /** The site's styles as both its sheets read them, whoever stated them. */
+  site: Omit<ScrollingSources, "blocks">,
   blocks: ScrollingSources["blocks"]
 ): Record<string, string> {
-  const scrolls = scrollingOn({ namedClasses: site?.namedClasses, blocks });
+  const { namedClasses, blockBases } = site;
+  const scrolls = scrollingOn({ namedClasses, blockBases, blocks });
   const marked: Record<string, string> = {};
   for (const node of everyBlock(page.nodes)) {
     if (!scrolls(node)) continue;
