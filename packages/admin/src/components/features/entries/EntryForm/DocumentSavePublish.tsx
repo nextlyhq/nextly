@@ -331,6 +331,7 @@ function HostedSaveAndPublish({
         </div>
         <PublishPlace
           reviewLead={reviewLead}
+          reviewStage={hosted.reviewPart?.stage ?? null}
           publish={publish}
           held={publishHeld}
           onPublish={() => {
@@ -364,6 +365,7 @@ function HostedSaveAndPublish({
  */
 function PublishPlace({
   reviewLead,
+  reviewStage,
   publish,
   held,
   onPublish,
@@ -371,6 +373,8 @@ function PublishPlace({
   danger,
 }: {
   reviewLead: Bound | undefined;
+  /** The stage the part on screen stands in, where it stands in one. */
+  reviewStage: string | null;
   publish: PublishButtonView | null;
   /** Why Publish can't run now, where it can't. */
   held: string | undefined;
@@ -378,9 +382,12 @@ function PublishPlace({
   options: Bound[];
   danger: Bound[];
 }): JSX.Element | null {
+  // An arrow only where it has a row to hold: one that opens empty reads
+  // as broken.
+  const hasRows = options.length + danger.length > 0;
   if (reviewLead !== undefined) {
     return (
-      <SettlingLead>
+      <SettlingLead place={leadPlaceOf(reviewLead, reviewStage, hasRows)}>
         <CompactLeadingAction
           primary={reviewLead}
           options={options}
@@ -390,9 +397,6 @@ function PublishPlace({
     );
   }
   if (publish === null) return null;
-  // An arrow only where it has a row to hold: one that opens empty reads
-  // as broken.
-  const hasRows = options.length + danger.length > 0;
   return (
     <div className="flex items-center" data-publish-split="">
       <WithTooltip
@@ -449,16 +453,40 @@ function saveActs(view: SaveButtonView, held: string | undefined): boolean {
 }
 
 /**
+ * Which review step leads in Publish's place, and how it is drawn: the step,
+ * the stage it leaves, its words and whether an arrow joins it. Its words
+ * alone don't say it became another step, since two stages can each be left
+ * by an "Approve"; nor does the step alone, since one step can leave more
+ * than one stage. Nothing here changes when the same step is drawn again, by
+ * an edit or by the review state read again.
+ */
+function leadPlaceOf(
+  lead: Bound,
+  stage: string | null,
+  hasRows: boolean
+): string {
+  return JSON.stringify([stage, lead.action.id, lead.action.label, hasRows]);
+}
+
+/**
  * A review step leading in Publish's place, refusing a pointer press as it
- * first appears, as Publish does: it can come where Save stood a moment
- * before. Pointer presses only: the step and its arrow keep the focus order
+ * appears, as Publish does, since it can come where Save stood a moment
+ * before; and as it becomes another step, so the second press of a double
+ * click on one doesn't take the next. Pointer presses only: the step and its arrow keep the focus order
  * and take a keyboard press at once. Meanwhile the browser passes the
  * pointer through it, which a script that waits for a control to take the
  * pointer before it clicks waits out; the capture below refuses what still
  * arrives.
  */
-function SettlingLead({ children }: { children: ReactNode }): JSX.Element {
-  const settling = useSettling("lead", { fromArrival: true });
+function SettlingLead({
+  place,
+  children,
+}: {
+  /** Which step leads, and how it is drawn; see `leadPlaceOf`. */
+  place: string;
+  children: ReactNode;
+}): JSX.Element {
+  const settling = useSettling(place, { fromArrival: true });
   return (
     <div
       className={cn("contents", settling && "pointer-events-none")}

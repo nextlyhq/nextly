@@ -287,3 +287,114 @@ describe("a leading step that just appeared", () => {
     ).toBe(false);
   });
 });
+
+describe("a leading step that becomes another step", () => {
+  type TakeStep = (step: string) => Promise<{ ok: true }>;
+
+  /** The pair with `lead` leading, in `stage`, over the settled step before it. */
+  async function movedTo(
+    before: { lead: ReviewStepState; stage: string },
+    after: { lead: ReviewStepState; stage: string; beside?: ReviewStepState[] }
+  ) {
+    can.mockImplementation(permission => !permission.startsWith("publish-"));
+    const takeStep = vi.fn<TakeStep>(async () => ({ ok: true }));
+    const at = (
+      { lead, stage }: { lead: ReviewStepState; stage: string },
+      beside: ReviewStepState[] = []
+    ) =>
+      drawnTree({
+        review: {
+          ...review([lead, ...beside], takeStep),
+          part: { ...inReview, stage },
+        },
+      });
+    const view = render(at(before));
+    await settled();
+    view.rerender(at(after, after.beside));
+    return { takeStep, label: after.lead.label };
+  }
+
+  /** The second press of a double click, refused, then one after it stood still. */
+  async function expectGuarded({
+    takeStep,
+    label,
+    runs,
+  }: {
+    takeStep: ReturnType<typeof vi.fn<TakeStep>>;
+    label: string;
+    runs: string;
+  }) {
+    const step = () => within(pair()).getByRole("button", { name: label });
+    await userEvent.click(step());
+    expect(takeStep).not.toHaveBeenCalled();
+
+    await settled();
+    await userEvent.click(step());
+    expect(takeStep).toHaveBeenCalledExactlyOnceWith(runs);
+  }
+
+  it("refuses a pointer press just after Submit for review becomes Approve, then takes one", async () => {
+    const moved = await movedTo(
+      { lead: SUBMIT, stage: "drafting" },
+      { lead: APPROVE, stage: "review" }
+    );
+    await expectGuarded({ ...moved, runs: "approve" });
+  });
+
+  it("refuses it where the next step has the same label", async () => {
+    const moved = await movedTo(
+      { lead: { ...APPROVE, name: "editor-approve" }, stage: "review" },
+      { lead: { ...APPROVE, name: "legal-approve" }, stage: "legal" }
+    );
+    await expectGuarded({ ...moved, runs: "legal-approve" });
+  });
+
+  it("refuses it where the same step leads from the next stage", async () => {
+    const moved = await movedTo(
+      { lead: APPROVE, stage: "review" },
+      { lead: APPROVE, stage: "legal" }
+    );
+    await expectGuarded({ ...moved, runs: "approve" });
+  });
+
+  it("refuses it where an arrow joins the step, which moves it along", async () => {
+    const moved = await movedTo(
+      { lead: APPROVE, stage: "review" },
+      { lead: APPROVE, stage: "review", beside: [REQUEST] }
+    );
+    await expectGuarded({ ...moved, runs: "approve" });
+  });
+
+  it("takes a keyboard press at once", async () => {
+    const { takeStep } = await movedTo(
+      { lead: SUBMIT, stage: "drafting" },
+      { lead: APPROVE, stage: "review" }
+    );
+    within(pair()).getByRole("button", { name: "Approve" }).focus();
+    await userEvent.keyboard("{Enter}");
+    expect(takeStep).toHaveBeenCalledExactlyOnceWith("approve");
+  });
+
+  it("stays settled when the same step is drawn again, as an edit does", async () => {
+    can.mockImplementation(permission => !permission.startsWith("publish-"));
+    const view = drawn({ review: review([SUBMIT]) });
+    await settled();
+
+    // New objects each time, as every render and re-read hands over.
+    const again: Partial<DocumentActionBindingsInput>[] = [
+      { review: review([{ ...SUBMIT }]) },
+      { review: review([{ ...SUBMIT }]), isDirty: true },
+      {
+        review: {
+          ...review([{ ...SUBMIT }]),
+          part: { ...inReview, revision: 2 },
+        },
+        isDirty: true,
+      },
+    ];
+    for (const input of again) {
+      view.rerender(drawnTree(input));
+      expect(document.querySelector("[data-settling]")).toBeNull();
+    }
+  });
+});
