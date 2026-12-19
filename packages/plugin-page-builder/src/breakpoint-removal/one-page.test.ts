@@ -60,6 +60,30 @@ describe("a page's save that failed for a moment", () => {
     expect(log).not.toHaveBeenCalled();
   });
 
+  it("says an earlier try may have landed, unless it was the one that did", async () => {
+    const answers = [
+      { kind: "changed" },
+      { kind: "forbidden" },
+      { kind: "refused", detail: "Not this page." },
+    ] as const;
+    for (const answer of answers) {
+      const after = heldToItsPage(
+        vi
+          .fn()
+          .mockRejectedValueOnce(raised("SQLITE_BUSY"))
+          .mockResolvedValue(answer),
+        { dialect: "sqlite", log: vi.fn() }
+      );
+      expect(await after(write)).toEqual({ ...answer, mayHaveLanded: true });
+
+      const atOnce = heldToItsPage(vi.fn().mockResolvedValue(answer), {
+        dialect: "sqlite",
+        log: vi.fn(),
+      });
+      expect(await atOnce(write)).toEqual(answer);
+    }
+  });
+
   it("is left, and logged once, where it keeps failing", async () => {
     const log = vi.fn();
     const save = vi.fn().mockRejectedValue(raised("SQLITE_BUSY"));

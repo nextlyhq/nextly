@@ -2584,6 +2584,145 @@ describe.each(getConfiguredTestDialects())(
         }
       );
 
+      /** What a connection lost after the commit raises, by the driver's code. */
+      const lostAnswer = {
+        sqlite: "ECONNRESET",
+        postgresql: "57P01",
+        mysql: "PROTOCOL_CONNECTION_LOST",
+      }[dialect];
+
+      /**
+       * The next save of the page `slug` commits, and then loses its answer:
+       * its transaction's caller is thrown the driver's error. `meanwhile`
+       * runs between the two, before the save is made again. Answers how many
+       * times that happened, and how many saves the page was given.
+       */
+      function loseTheAnswerOf(
+        { t, probe }: Awaited<ReturnType<typeof stoppedHalfway>>,
+        slug: string,
+        meanwhile: () => Promise<unknown> = async () => undefined
+      ) {
+        const seen = { lost: 0, saves: 0 };
+        const adapter = t.adapter as unknown as {
+          transaction: (...args: unknown[]) => Promise<unknown>;
+        };
+        const real = adapter.transaction;
+        // The save's own transaction is the first to end after its hook.
+        let armed = false;
+        probe.pageSaving = saving => {
+          if (saving !== slug) return;
+          seen.saves += 1;
+          armed = seen.lost === 0;
+        };
+        adapter.transaction = async (...args) => {
+          const answer = await real.apply(t.adapter, args);
+          if (!armed) return answer;
+          armed = false;
+          seen.lost += 1;
+          delete probe.pageSaving;
+          await meanwhile();
+          probe.pageSaving = saving => {
+            if (saving === slug) seen.saves += 1;
+          };
+          throw Object.assign(new Error("the driver's words"), {
+            code: lostAnswer,
+          });
+        };
+        return {
+          seen,
+          stop: () => {
+            adapter.transaction = real;
+            delete probe.pageSaving;
+          },
+        };
+      }
+
+      it.each([
+        ["nobody else saves it", false],
+        ["a colleague saves it before the save is made again", true],
+      ])(
+        "puts everything back on a page whose strip landed but lost its answer, where %s",
+        async (_, colleague) => {
+          const halfway = await stoppedHalfway();
+          const { t, cookie, jobPass, holding, pages, runId } = halfway;
+          const [stuck] = (await holding()).sort() as [string];
+          const slug = ["one", "two", "three"][pages.indexOf(stuck)] as string;
+          const inBetween: string[] = [];
+          const lost = loseTheAnswerOf(halfway, slug, async () => {
+            // CONTROL: the save did land, though nobody was told.
+            inBetween.push(...(await holding()));
+            if (!colleague) return;
+            await t.nextly.update({
+              collection: "pages",
+              id: stuck,
+              data: { title: "Theirs", status: "published", _overwrite: true },
+              overrideAccess: true,
+            });
+          });
+
+          await jobPass();
+          lost.stop();
+
+          expect(lost.seen.lost).toBe(1);
+          expect(inBetween).not.toContain(stuck);
+          expect(await holding()).toEqual([]);
+
+          const undone = await undo(cookie, runId);
+
+          expect(undone.body.item).toMatchObject({
+            removal: { finished: true, left: 0, undo: { skipped: [] } },
+          });
+          for (const id of pages) {
+            expect((await nodesOf(t, "pages", id))[0]).toEqual(
+              heading("a", styledAtMobile)
+            );
+          }
+          const title = (
+            (await t.nextly.findByID({
+              collection: "pages",
+              id: stuck,
+              overrideAccess: true,
+            })) as { title?: unknown }
+          ).title;
+          expect(title).toBe(colleague ? "Theirs" : slug);
+        }
+      );
+
+      it.each([
+        ["nobody else saves it", false],
+        ["a colleague saves it before the save is made again", true],
+      ])(
+        "counts nothing as missing where an undo's own save landed but lost its answer, and %s",
+        async (_, colleague) => {
+          const halfway = await stoppedHalfway();
+          const { t, cookie, jobPass, holding, pages, runId } = halfway;
+          await jobPass();
+          expect(await holding()).toEqual([]);
+          const lost = loseTheAnswerOf(halfway, "two", async () => {
+            if (!colleague) return;
+            await t.nextly.update({
+              collection: "pages",
+              id: pages[1] as string,
+              data: { title: "Theirs", status: "published", _overwrite: true },
+              overrideAccess: true,
+            });
+          });
+
+          const undone = await undo(cookie, runId);
+          lost.stop();
+
+          expect(lost.seen.lost).toBe(1);
+          expect(undone.body.item).toMatchObject({
+            removal: { finished: true, left: 0, undo: { skipped: [] } },
+          });
+          for (const id of pages) {
+            expect((await nodesOf(t, "pages", id))[0]).toEqual(
+              heading("a", styledAtMobile)
+            );
+          }
+        }
+      );
+
       it("undoes a removal that left a page whose save breaks, with nothing missing and nothing to report", async () => {
         const { t, cookie, jobPass, holding, pages, probe, runId } =
           await stoppedHalfway();

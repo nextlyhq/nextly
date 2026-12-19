@@ -136,11 +136,21 @@ export interface HostWrite {
 /** What a write came to. Anything unexpected is thrown. */
 export type WriteResult =
   | { readonly kind: "written" }
-  | { readonly kind: "changed" }
-  | { readonly kind: "forbidden" }
-  | { readonly kind: "refused"; readonly detail: string }
+  | (NotWritten & { readonly kind: "changed" })
+  | (NotWritten & { readonly kind: "forbidden" })
+  | (NotWritten & { readonly kind: "refused"; readonly detail: string })
   /** It broke, with an error the writer holds to this host (`save-failed`). */
-  | { readonly kind: "failed"; readonly detail: string };
+  | (NotWritten & { readonly kind: "failed"; readonly detail: string });
+
+/** What a write that was not made says beside why. */
+interface NotWritten {
+  /**
+   * Set where the write was made more than once and an earlier try lost its
+   * answer: that one may have landed, and be what this answer met. Whatever
+   * was kept in case the write landed is then still needed.
+   */
+  readonly mayHaveLanded?: true;
+}
 
 /** Makes one write as the person the run belongs to. */
 export type HostWriter = (write: HostWrite) => Promise<WriteResult>;

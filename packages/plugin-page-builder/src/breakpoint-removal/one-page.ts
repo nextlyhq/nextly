@@ -88,11 +88,16 @@ export function heldToItsPage(write: HostWriter, hold: PageHold): HostWriter {
   const { dialect, log, deadline, within = inner => inner } = hold;
   // Safe to make again whatever became of the one before: each is made only
   // where the page still holds what was read, so one that did land is
-  // answered `changed`, and the page is read again.
+  // answered `changed`, and the page is read again. Whether one landed is not
+  // known: a connection lost after the commit fails as one lost before it. So
+  // the answer says an earlier try may have (`mayHaveLanded`).
   const tried: HostWriter = async each => {
     for (let attempt = 1; ; attempt += 1) {
       try {
-        return await write(each);
+        const result = await write(each);
+        return attempt === 1 || result.kind === "written"
+          ? result
+          : { ...result, mayHaveLanded: true };
       } catch (cause) {
         const again =
           attempt < SAVE_ATTEMPTS &&
