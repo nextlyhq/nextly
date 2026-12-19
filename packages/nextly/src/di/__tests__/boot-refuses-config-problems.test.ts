@@ -36,6 +36,9 @@ const { defineCollection } = await import(
 );
 const { defineSingle } = await import("../../singles/config/define-single");
 const { isServicesRegistered } = await import("../service-access");
+const { _resetPerLanguageStorage, setPerLanguageStorage } = await import(
+  "../../domains/i18n/per-language-storage"
+);
 
 /** The refusal `registerServices` ends with, or undefined when it ends with none. */
 async function refusalOf(
@@ -122,6 +125,113 @@ describe("a start given an entity written as a plain object with a problem", () 
     ).toBe(true);
     expect(created.adapters).toBe(1);
     expect(isServicesRegistered()).toBe(true);
+  });
+});
+
+describe("a start given a define* collection with an index on a text field kept per language", () => {
+  // The index can never be made, its column being in the `_locales` table, and a site declaring
+  // one on a collection that is not translated starts without it. So the start says so, and goes
+  // on; every command refuses the configuration.
+  const declaring = (over: Record<string, unknown> = {}) =>
+    ({
+      collections: [
+        defineCollection({
+          slug: "watches",
+          fields: [
+            { name: "account", type: "text" },
+            { name: "n", type: "number" },
+          ],
+          indexes: [{ fields: ["account", "n"] }],
+          ...over,
+        } as Parameters<typeof defineCollection>[0]),
+      ],
+      db: DB,
+    }) as unknown as Parameters<typeof registerServices>[0];
+
+  let warned: string[];
+  beforeEach(() => {
+    setPerLanguageStorage(true);
+    warned = [];
+    vi.spyOn(console, "warn").mockImplementation((...parts: unknown[]) => {
+      warned.push(parts.map(String).join(" "));
+    });
+  });
+  afterEach(() => _resetPerLanguageStorage());
+
+  it("warns of it, with its place and the fix, and starts", async () => {
+    const refused = await refusalOf(declaring());
+
+    expect(refused).toBeUndefined();
+    const said = warned.filter(line =>
+      line.includes("collections[0].indexes[0].fields[0]")
+    );
+    expect(said, warned.join("\n")).toHaveLength(1);
+    expect(said[0]).toContain('add localized: false to "account"');
+    expect(said[0]).toContain("Every nextly command refuses");
+    expect(isServicesRegistered()).toBe(true);
+  });
+
+  it("warns of one a plugin adds to the app's collection, and starts", async () => {
+    const config = declaring({ indexes: undefined });
+    const refused = await refusalOf({
+      ...config,
+      plugins: [
+        {
+          name: "@test/indexer",
+          version: "1.0.0",
+          nextly: ">=0.0.0",
+          contributes: {
+            transforms: [
+              {
+                target: "watches",
+                transform: (entity: object) => ({
+                  ...entity,
+                  indexes: [{ fields: ["account", "n"] }],
+                }),
+              },
+            ],
+          },
+        },
+      ],
+    } as unknown as Parameters<typeof registerServices>[0]);
+
+    expect(refused).toBeUndefined();
+    expect(
+      warned.filter(line =>
+        line.includes("collections[0].indexes[0].fields[0]")
+      ),
+      warned.join("\n")
+    ).toHaveLength(1);
+  });
+
+  it("still refuses it beside a problem that stops a start, naming both", async () => {
+    const refused = await refusalOf(declaring({ slug: "My Watches" }));
+
+    expect(refused).toMatchObject({
+      code: "VALIDATION_ERROR",
+      logContext: { reason: "config-invalid" },
+    });
+    const paths = (
+      (refused as { publicData?: { errors?: Array<{ path?: string }> } })
+        .publicData?.errors ?? []
+    ).map(problem => problem.path);
+    expect(paths).toEqual([
+      "collections[0].slug",
+      "collections[0].indexes[0].fields[0]",
+    ]);
+    expect(created.adapters).toBe(0);
+  });
+
+  // A translated collection's index on such a field has always stopped the start, so no running
+  // site declares one.
+  it("still refuses it on a translated collection", async () => {
+    const refused = await refusalOf(declaring({ localized: true }));
+
+    expect(refused).toMatchObject({
+      code: "VALIDATION_ERROR",
+      logContext: { reason: "config-invalid" },
+    });
+    expect(created.adapters).toBe(0);
   });
 });
 

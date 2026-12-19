@@ -34,12 +34,48 @@
   margin-block-start: calc(var(--nx-builder-line-height) + 0.25rem);
 }
 
+/*
+ * In a component's own view the label's line is as tall as the expose icon
+ * drawn on it (`inspector-fields.css`), so the button moves down with the
+ * control.
+ */
+.nx-inspector__prop
+  .nx-binding-row:has(
+    > .nx-binding-row__field > [data-row="above"],
+    > .nx-binding-row__field > .nx-inspector__held > [data-row="above"]
+  )
+  > .nx-binding-row__bind {
+  margin-block-start: calc(var(--nx-expose-toggle-size) + 0.25rem);
+}
+
 .nx-binding-row > .nx-binding-note {
   grid-column: 1 / -1;
 }
 
+/*
+ * A row of a placement's "Make this a property of the component": the prop's
+ * name, then the component mark that makes it a property and the bind button
+ * that makes it one connected to a field, each in an end slot of its own.
+ * Drawn at rest, unlike a field's bind button: they are the row's only
+ * controls, and a row showing them only on hover read as a name alone.
+ */
+.nx-make-setting {
+  display: grid;
+  grid-template-columns:
+    minmax(0, 1fr) var(--nx-field-end-slot)
+    var(--nx-field-end-slot);
+  column-gap: 0.25rem;
+  align-items: center;
+}
+
+.nx-make-setting__name {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
 /* The bind button, and the image Fallback's library button drawn as it. */
 .nx-binding-row__bind,
+.nx-make-setting__expose,
 .nx-image-fallback__library {
   display: inline-grid;
   place-items: center;
@@ -60,13 +96,31 @@
   background: color-mix(in oklch, var(--nx-builder-bound) 8%, transparent);
 }
 
+/* The component mark, in the component's hue as the expose icon is. */
+.nx-make-setting__expose:hover {
+  color: var(--nx-builder-component);
+  border-color: color-mix(
+    in oklch,
+    var(--nx-builder-component) 35%,
+    transparent
+  );
+  background: color-mix(in oklch, var(--nx-builder-component) 8%, transparent);
+}
+
 .nx-binding-row__bind:focus-visible,
+.nx-make-setting__expose:focus-visible,
 .nx-binding-chip:focus-visible {
   outline: 2px solid var(--nx-ring);
   outline-offset: 1px;
 }
 
 .nx-binding-row__bind:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+/* The component mark held while a setting is being made, as the bind is. */
+.nx-make-setting__expose:disabled {
   cursor: not-allowed;
   opacity: 0.5;
 }
