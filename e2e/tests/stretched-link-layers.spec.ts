@@ -66,7 +66,8 @@ const picture = (id: string, alt: string, styles?: Styles, props = {}) =>
 
 /**
  * Every style that draws a block on a layer of its own, over the link of the
- * card around it: the effects, and a Position with an overlap order.
+ * card around it: the effects, and a Position with an overlap order either
+ * way.
  */
 const LAYERS: Readonly<Record<string, Styles>> = {
   faded: { opacity: 0.6 },
@@ -83,6 +84,7 @@ const LAYERS: Readonly<Record<string, Styles>> = {
     },
   },
   raised: at("relative", 99),
+  lowered: at("relative", -1),
 };
 
 /** A linked card of each layer's own: words and a button in a block on it. */
@@ -102,6 +104,54 @@ const LAYER_CARDS = Object.entries(LAYERS).map(([name, styles], index) =>
       ]),
     ]
   )
+);
+
+/** A box that scrolls, as its card lays it out, and drawn on a layer of its own. */
+const SCROLLERS: Readonly<Record<string, Styles>> = {
+  "in place": {},
+  positioned: at("relative"),
+};
+
+/**
+ * A linked card for each: a title, then the box that scrolls, holding a
+ * button, words too long for it, and a linked box of its own.
+ */
+const SCROLL_CARDS = Object.entries(SCROLLERS).map(([name, styles], index) =>
+  node(`scroll-card-${index}`, "box", { link: `#scroll-card-${index}` }, {}, [
+    node(`scroll-title-${index}`, "heading", {
+      text: `Above, ${name}`,
+      level: "h2",
+    }),
+    node(
+      `scroller-${index}`,
+      "box",
+      {},
+      { ...styles, overflow: "auto", height: "120px" },
+      [
+        node(`scroll-button-${index}`, "button", {
+          label: `Scrolls, ${name}`,
+          href: `#scroll-button-${index}`,
+        }),
+        node(`scroll-words-${index}`, "text", {
+          text: `Words ${name} that scroll. `.repeat(60),
+        }),
+        node(
+          `scroll-inner-${index}`,
+          "box",
+          { link: `#scroll-inner-${index}` },
+          undefined,
+          [
+            node(
+              `scroll-inner-words-${index}`,
+              "text",
+              { text: `Linked, ${name}` },
+              at("relative", 4)
+            ),
+          ]
+        ),
+      ]
+    ),
+  ])
 );
 
 const DOCUMENT = {
@@ -154,6 +204,7 @@ const DOCUMENT = {
       ]),
     ]),
     ...LAYER_CARDS,
+    ...SCROLL_CARDS,
   ],
 };
 
@@ -295,6 +346,36 @@ for (const engine of ENGINES) {
       });
     }
 
+    for (const [index, name] of Object.keys(SCROLLERS).entries()) {
+      test(`leaves a box that scrolls, ${name}, its wheel and what is in it`, async () => {
+        const button = page.getByRole("link", { name: `Scrolls, ${name}` });
+        expect(await leadsTo(page, button)).toBe(`#scroll-button-${index}`);
+        const words = page.getByText(new RegExp(`^Words ${name} that`));
+        const scrolled = () =>
+          words.evaluate(element => element.parentElement?.scrollTop ?? -1);
+        const box = await words.evaluate(element =>
+          element.parentElement?.getBoundingClientRect().toJSON()
+        );
+        expect(await scrolled()).toBe(0);
+        await page.mouse.move(box.x + box.width / 2, box.y + box.height - 20);
+        await page.mouse.wheel(0, 60);
+        await expect.poll(scrolled).toBeGreaterThan(0);
+        // Scrolling is what a press in it is for: it opens nothing.
+        expect(await leadsTo(page, words)).toBe("");
+        // The rest of the card opens its link, and a linked box inside what
+        // scrolls its own, from words raised over it.
+        expect(
+          await leadsTo(
+            page,
+            page.getByRole("heading", { name: `Above, ${name}` })
+          )
+        ).toBe(`#scroll-card-${index}`);
+        expect(
+          await leadsTo(page, page.getByText(`Linked, ${name}`).last())
+        ).toBe(`#scroll-inner-${index}`);
+      });
+    }
+
     test("leaves each control inside its own press", async () => {
       expect(
         await leadsTo(page, page.getByRole("link", { name: "Its own button" }))
@@ -414,6 +495,19 @@ for (const engine of ENGINES) {
           );
         });
         if (stop !== stops.at(-1)) stops.push(stop);
+        if (stop === "#card") {
+          // Its ring is drawn over the card's blocks, round all of it.
+          const ring = await page.evaluate(() => {
+            const card = document.querySelector("[data-nx-linked]");
+            if (card === null) return null;
+            const { outlineStyle, outlineWidth } = getComputedStyle(
+              card,
+              "::after"
+            );
+            return `${outlineStyle} ${outlineWidth}`;
+          });
+          expect(ring).toBe("solid 2px");
+        }
       }
       expect(stops).toEqual([
         "#card",

@@ -53,6 +53,7 @@ import {
   type PreparedDocument,
 } from "./prepare-document";
 import { registeredBlocks, type BlockResolver } from "./resolver";
+import { withScrollingMarked } from "./scrolling-blocks";
 import {
   blockPartsFor,
   drawlessTestFor,
@@ -1214,7 +1215,7 @@ export function PageRenderer({
         nodes={bound.nodes}
         context={drawnContext}
         blocks={resolver}
-        classes={classes}
+        classes={withScrollingMarked(classes, bound.nodes, compileContext)}
         fallback={blockFallback}
         {...(blockPolicy === undefined ? {} : { hostPolicy: blockPolicy })}
         {...(nodeAttribute === undefined ? {} : { nodeAttribute })}

@@ -425,6 +425,19 @@ export const LINK_NAME_WORDS = {
 } as const;
 
 /**
+ * Under a linked Box, Card or Column's Link, where a block inside it scrolls
+ * and so keeps its clicks; "Show me" selects that block.
+ */
+export const LINK_SCROLL_WORDS = {
+  showMe: "Show me",
+} as const;
+
+/** The line naming the block that scrolls inside a linked container. */
+export function scrollKeepsClicks(block: string, container: string): string {
+  return `${block} scrolls, so a click on it doesn't open this ${container}'s link.`;
+}
+
+/**
  * The link toggle of a value set on four sides as one, a border's width:
  * pressed, one value sets all four; not pressed, each side is set on its
  * own, and the row says when they differ.

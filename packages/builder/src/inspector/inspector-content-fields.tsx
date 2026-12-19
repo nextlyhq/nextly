@@ -11,16 +11,28 @@
 import {
   authoredText,
   findNode,
+  getBlock,
   type BlockDocument,
   type BlockNode,
   type BuilderOp,
 } from "@nextlyhq/blocks-engine";
-import { stretchedLinkName, writtenLinkName } from "@nextlyhq/blocks-react";
-import { detectApplePlatform, Input } from "@nextlyhq/ui";
+import {
+  drawsStretchedLink,
+  stretchedLinkName,
+  stylesScroll,
+  writtenLinkName,
+} from "@nextlyhq/blocks-react";
+import { Button, detectApplePlatform, Input } from "@nextlyhq/ui";
 import * as React from "react";
 
 import { BindableField } from "../bindings/binding-controls";
-import { LINK_HINT_WORDS, LINK_NAME_WORDS } from "../glossary/editor-words";
+import {
+  LINK_HINT_WORDS,
+  LINK_NAME_WORDS,
+  LINK_SCROLL_WORDS,
+  scrollKeepsClicks,
+} from "../glossary/editor-words";
+import { layerLabel } from "../panels/layers/layers";
 import { keyHint, spokenKeyHint } from "../shell/key-hint";
 import {
   useVisitorUnreadable,
@@ -161,17 +173,75 @@ function isLinkLabel(
 }
 
 /**
- * The lines under "Screen reader label": the setting's own hint, and the line
- * asking for link text where nothing names the link.
+ * The first block inside a linked container, in page order, that scrolls. A
+ * click on one keeps to it, as scrolling it needs, where a click on any other
+ * block goes through to the container's link. What an inner linked container
+ * holds is that one's to say.
+ */
+function scrollerInside(container: BlockNode): BlockNode | undefined {
+  for (const child of Object.values(container.slots ?? {}).flat()) {
+    if (drawsStretchedLink(getBlock(child.type), child.props)) continue;
+    if (stylesScroll(child.styles)) return child;
+    const deeper = scrollerInside(child);
+    if (deeper !== undefined) return deeper;
+  }
+  return undefined;
+}
+
+/**
+ * Under a linked container's Link: the block inside that scrolls, so a click
+ * on it doesn't follow the link, and "Show me", which selects it. Nothing
+ * where the container draws no link or nothing in it scrolls.
+ */
+function LinkScrollNote({
+  node,
+  onShow,
+}: {
+  node: BlockNode | undefined;
+  onShow: ((nodeId: string) => void) | undefined;
+}): React.JSX.Element | null {
+  if (node === undefined) return null;
+  const definition = getBlock(node.type);
+  if (!drawsStretchedLink(definition, node.props)) return null;
+  const scroller = scrollerInside(node);
+  if (scroller === undefined) return null;
+  const container = (definition?.editor?.label ?? "block").toLowerCase();
+  return (
+    <div className="nx-inspector__entry-content" data-link-scroll="">
+      <p className="nx-inspector__note">
+        {scrollKeepsClicks(layerLabel(scroller), container)}
+      </p>
+      {onShow === undefined ? null : (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => onShow(scroller.id)}
+        >
+          {LINK_SCROLL_WORDS.showMe}
+        </Button>
+      )}
+    </div>
+  );
+}
+
+/**
+ * The lines under "Screen reader label": the setting's own hint, the line
+ * asking for link text where nothing names the link, and a block inside that
+ * scrolls and so keeps its clicks.
  */
 function LinkLabelNotes({
   hintId,
   hint,
   unnamed,
+  node,
+  onShow,
 }: {
   hintId: string;
   hint: string | undefined;
   unnamed: boolean;
+  node: BlockNode | undefined;
+  onShow: ((nodeId: string) => void) | undefined;
 }): React.JSX.Element {
   return (
     <>
@@ -183,6 +253,7 @@ function LinkLabelNotes({
       {unnamed ? (
         <p className="nx-inspector__note">{LINK_NAME_WORDS.addLinkText}</p>
       ) : null}
+      <LinkScrollNote node={node} onShow={onShow} />
     </>
   );
 }
@@ -199,8 +270,11 @@ function LinkLabelField({
   services,
   disabled,
   onCommit,
+  onShow,
 }: {
   prop: EditableProp;
+  /** Select a block, for "Show me" under the Link. */
+  onShow: ((nodeId: string) => void) | undefined;
   /** The block's props, for the link the label names. */
   props: readonly EditableProp[];
   /** The container, for the name its link has without a label. */
@@ -269,7 +343,13 @@ function LinkLabelField({
           commitOnEnter(event, send);
         }}
       />
-      <LinkLabelNotes hintId={`${id}-hint`} hint={hint} unnamed={unnamed} />
+      <LinkLabelNotes
+        hintId={`${id}-hint`}
+        hint={hint}
+        unnamed={unnamed}
+        node={node}
+        onShow={onShow}
+      />
     </FieldRow>
   );
 }
@@ -317,6 +397,7 @@ export function ContentFields({
   document,
   listView,
   onApply,
+  onShow,
 }: {
   inspection: BlockInspection;
   /**
@@ -327,6 +408,11 @@ export function ContentFields({
   rows: readonly EditableProp[];
   /** Apply one op as an edit: a binding's, which writes props and bindings at once. */
   onApply: (op: BuilderOp) => boolean;
+  /**
+   * Select a block, for a line that points at another one ("Show me" under a
+   * linked container's Link). Left out, the line is drawn with no button.
+   */
+  onShow?: ((nodeId: string) => void) | undefined;
   /** The document the block is in, for a group that reads around it. */
   document: BlockDocument;
   /** Whether the canvas draws this block's empty state, and the switch. */
@@ -512,6 +598,7 @@ export function ContentFields({
                 services={services}
                 disabled={!writable(prop.name)}
                 onCommit={onCommit}
+                onShow={onShow}
               />
             ) : (
               <PropField

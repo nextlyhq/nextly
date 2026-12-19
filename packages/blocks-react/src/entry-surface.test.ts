@@ -55,6 +55,7 @@ import * as prepareModule from "./prepare-document";
 import * as readPageModule from "./read-page";
 import * as resolverModule from "./resolver";
 import * as sanitizeModule from "./sanitize";
+import * as scrollingBlocksModule from "./scrolling-blocks";
 import * as sharedStyleInputsModule from "./shared-style-inputs";
 import * as stylesModule from "./styles";
 import * as visibilityModule from "./visibility";
@@ -228,6 +229,13 @@ const SOURCE_MODULES: ReadonlyArray<{
       "STRETCHED_LINK_CSS",
       "STRETCHED_LINK_STYLE_KEY",
     ],
+  },
+  {
+    name: "scrolling-blocks",
+    module: scrollingBlocksModule,
+    // Whether styles scroll is public, for the editor's note under a linked
+    // card; the mark and the pass that puts it on are the renderer's own.
+    internal: ["SCROLLS_CLASS", "withScrollingMarked"],
   },
   {
     name: "form-sent",
@@ -913,6 +921,7 @@ describe("the root entry", () => {
       // the editor shows in its empty label and Page checks judge by.
       "stretchedLinkName",
       "styleTextForInjection",
+      "stylesScroll",
       // The render's own discovery, asked from outside the render. Public so a
       // publish-time check reports the components a VISITOR will not see,
       // rather than walking stored documents for ids the resolver never
