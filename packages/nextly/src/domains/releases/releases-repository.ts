@@ -98,6 +98,7 @@ import { releaseRevalidationIntent } from "./release-revalidation";
 import { endSetAsideReleaseIn, type ReleaseRunEnds } from "./release-run-rows";
 import { NO_DECISIONS } from "./release-scope";
 import type { ReleaseDecisions } from "./release-scope";
+import { instantOn, mayBeShown } from "./release-shown";
 import { RELEASE_STOPPED_NOTICE } from "./release-stopped-notice";
 import {
   RELEASE_MEMBERS_TABLE as MEMBERS,
@@ -1561,38 +1562,51 @@ export class ReleasesRepository {
   }
 
   /**
-   * Flush the tags of every document this release names.
+   * Flush the tags of every document this release names, where the change just
+   * written may change what visitors see ({@link revalidateReleases}).
    *
    * Best-effort and never throws: a schedule that committed must not be
-   * reported as failed because a cache could not be reached, and the bound
-   * computed at the next read is a second line of defence for exactly this.
+   * reported as failed because a cache could not be reached.
+   *
+   * @param had - the instant the release had before the change, where the
+   *   change moved it
    */
-  private async revalidateMembersOf(releaseId: string): Promise<void> {
+  private async revalidateMembersOf(
+    releaseId: string,
+    had?: Date | null
+  ): Promise<void> {
     // The flush of many releases, asked of one, so the two cannot differ.
-    await this.revalidateReleases([releaseId]);
+    await this.revalidateReleases([releaseId], had);
   }
 
   /**
-   * Flush the documents of these releases without moving them: for a
-   * component kept scheduled while a hold keeps it from going further. A
-   * reader is shown nothing more of such a component from then on, so a page
-   * cached with what it projected must not outlive the change. Best-effort
-   * and never throws, as every flush here is.
+   * Flush the documents of these releases after a change to them, such as a
+   * stop, or a hold that keeps a component scheduled from going further: a
+   * reader is shown nothing more of it from then on, so a page cached with
+   * what it projected must not outlive the change. Best-effort and never
+   * throws, as every flush here is.
+   *
+   * A release whose instant is still to come has nothing of it on any page,
+   * so its documents are left alone (`release-shown`), whatever was changed.
    */
-  async revalidateReleases(ids: readonly string[]): Promise<void> {
-    // Drop the shared transition memo FIRST, and unconditionally. Flushing tags
-    // re-renders the page, and the re-render reads that memo — a stale one
-    // hands it the same "nothing scheduled" bound it had before, so the page is
-    // cached tag-only again against a release the schedule already knows about.
-    // Done even with no revalidator wired: the memo is wrong either way.
+  async revalidateReleases(
+    ids: readonly string[],
+    had?: Date | null
+  ): Promise<void> {
+    // Drop the shared transition memo FIRST, and unconditionally: a page drawn
+    // from now on reads it, and a stale one would hand it the bound it had
+    // before this change. Done even with nothing to flush, or no revalidator
+    // wired: the memo is wrong either way.
     invalidateTransitionCacheFor(this.db);
 
     if (this.revalidator === undefined || ids.length === 0) return;
     try {
+      const shown = await this.mayBeShownOf(ids, had);
+      if (shown.length === 0) return;
       // Every release's members in runs of ids (`listMembersOf`), and one flush
       // for all of them, however many releases a component holds.
       const intent = await this.revalidationIntentFor(
-        await this.listMembersOf([...ids])
+        await this.listMembersOf(shown)
       );
       if (intent !== null) await this.revalidator.flush([intent]);
     } catch (error) {
@@ -1600,6 +1614,31 @@ export class ReleasesRepository {
       // stale says why.
       logReleaseFlushFailure(error);
     }
+  }
+
+  /**
+   * Of these releases, the ones that may be on a visitor's page now, by the
+   * instant each has, and the one it `had`. One that can't be found counts:
+   * expiring it costs a rebuild, missing it an old page.
+   */
+  private async mayBeShownOf(
+    ids: readonly string[],
+    had: Date | null | undefined
+  ): Promise<string[]> {
+    const has = new Map<string, Date | null>();
+    for (const some of idBatches([...ids])) {
+      const rows = await this.db.select<Pick<ReleaseRow, "id" | "scheduledAt">>(
+        RELEASES,
+        {
+          columns: ["id", "scheduledAt"],
+          where: { and: [{ column: "id", op: "IN", value: some }] },
+        }
+      );
+      for (const row of rows) has.set(row.id, row.scheduledAt ?? null);
+    }
+    return [...new Set(ids)].filter(
+      id => !has.has(id) || mayBeShown([has.get(id), had])
+    );
   }
 
   /**
@@ -1661,7 +1700,7 @@ export class ReleasesRepository {
     // Before the transaction, for the reason `blockReleases` gives, so the
     // move can fix the alerts of a release it sorts (`scheduleOn`).
     await this.noticesReady();
-    const moved = await this.db.transaction(async tx => {
+    const before = await this.db.transaction(async tx => {
       await this.lockActor(tx, by);
       return this.scheduleOn(
         tx,
@@ -1674,8 +1713,8 @@ export class ReleasesRepository {
         intent
       );
     });
-    if (!moved) return false;
-    await this.revalidateMembersOf(id);
+    if (before === undefined) return false;
+    await this.revalidateMembersOf(id, before.scheduledAt);
     return true;
   }
 
@@ -1694,7 +1733,7 @@ export class ReleasesRepository {
     expectedRevision: number,
     by: ReleaseEventActor,
     intent: "schedule" | "publish-now"
-  ): Promise<boolean> {
+  ): Promise<Pick<ReleaseRow, "state" | "scheduledAt"> | undefined> {
     // Locked before it is read, so what this move replaces is the row the
     // fence below compares against.
     await tx.lockRow(RELEASES, id);
@@ -1705,11 +1744,11 @@ export class ReleasesRepository {
         where: { and: [{ column: "id", op: "=", value: id }] },
       }
     );
-    if (before === undefined) return false;
+    if (before === undefined) return undefined;
     if (
       !(await this.moveSchedule(tx, id, at, timezone, from, expectedRevision))
     ) {
-      return false;
+      return undefined;
     }
     await this.recordEvent(tx, id, {
       ...scheduleEvent(before, at, timezone, intent),
@@ -1721,7 +1760,7 @@ export class ReleasesRepository {
     if (before.state === "blocked" || before.state === "scheduled") {
       await this.fixSortedAlerts(tx, id);
     }
-    return true;
+    return before;
   }
 
   /** The fenced write of a schedule, on `tx`; whether it matched. */
@@ -2629,10 +2668,9 @@ export class ReleasesRepository {
       return advanced;
     });
     if (moved === null) return false;
-    // AFTER THE COMMIT, for the reason `blockReleases` gives. Cancelling
-    // changes what a read returns just as scheduling does: a page
-    // cached with a lifetime derived from this release is now bounded by an
-    // instant that will never arrive.
+    // AFTER THE COMMIT, for the reason `blockReleases` gives. Cancelling a
+    // release already due changes what a read returns: its documents go back
+    // to what they store.
     await this.revalidateMembersOf(id);
     return true;
   }
@@ -2783,7 +2821,9 @@ export class ReleasesRepository {
     });
     if (removed === null) return null;
     // AFTER THE COMMIT, for the reason `blockReleases` gives.
-    await this.flushMembers(removed.members);
+    await this.flushMembers(
+      mayBeShown([removed.release.scheduledAt]) ? removed.members : []
+    );
     return removed.release;
   }
 
@@ -2792,8 +2832,9 @@ export class ReleasesRepository {
    * for members the caller has already removed and read.
    *
    * For a write after which the members can no longer be listed from the
-   * release, so `revalidateMembersOf` would find nothing. Best-effort and
-   * never throws, for the reason that method gives.
+   * release, so `revalidateMembersOf` would find nothing. The caller gives
+   * none where visitors see nothing of the release. Best-effort and never
+   * throws, for the reason that method gives.
    */
   private async flushMembers(
     members: readonly ReleaseMemberRow[]
@@ -3728,10 +3769,8 @@ export class ReleasesRepository {
       throw error;
     }
     // AFTER THE COMMIT, never inside it, for the reason `blockReleases` gives.
-    // Membership can change AFTER a release is scheduled, and then this
-    // document's cached pages are bounded by a schedule that did not include
-    // it. Flushed here for the same reason scheduling flushes: a bound computed
-    // at read time cannot reach into an entry that already exists.
+    // Membership can change once a release is already due, and then this
+    // document's cached pages show it without the release.
     await this.revalidateMembersOf(input.releaseId);
     return row;
   }
@@ -3865,6 +3904,7 @@ export class ReleasesRepository {
   ): Promise<void> {
     let fenceMissed = false;
     let removed: ReleaseMemberRow | undefined;
+    let instant: Date | null | undefined;
     try {
       removed = await this.db.transaction(async tx => {
         await this.lockActor(tx, by);
@@ -3890,6 +3930,7 @@ export class ReleasesRepository {
         });
         // A member already gone removes nothing, and records nothing.
         if (row !== undefined) {
+          instant = await instantOn(tx, member.releaseId);
           await tx.delete(MEMBERS, where);
           await this.recordEvent(tx, member.releaseId, {
             kind: "documentRemoved",
@@ -3906,8 +3947,10 @@ export class ReleasesRepository {
       throw error;
     }
 
-    // After the commit, as for an add.
-    await this.flushMembers(removed === undefined ? [] : [removed]);
+    // After the commit, as for an add, and where the release may be shown.
+    await this.flushMembers(
+      removed !== undefined && mayBeShown([instant]) ? [removed] : []
+    );
   }
 
   /**
@@ -4032,6 +4075,7 @@ export class ReleasesRepository {
     };
     let fenceMissed = false;
     let outcome: { row: ReleaseMemberRow; wrote: boolean } | undefined;
+    let instant: Date | null | undefined;
     try {
       outcome = await this.db.transaction(async tx => {
         await this.lockActor(tx, by);
@@ -4049,6 +4093,7 @@ export class ReleasesRepository {
           fenceMissed = true;
           throw releaseMovedConflict(member.releaseId, "change-member-action");
         }
+        instant = await instantOn(tx, member.releaseId);
         await tx.updateCount(MEMBERS, { action }, where);
         await this.recordEvent(tx, member.releaseId, {
           kind: "documentActionChanged",
@@ -4076,9 +4121,11 @@ export class ReleasesRepository {
         },
       });
     }
-    // After the commit: the document's cached pages were bounded by the
-    // action it had. Nothing to drop when nothing was written.
-    if (outcome.wrote) await this.flushMembers([outcome.row]);
+    // After the commit, where the release may be shown: the document's cached
+    // pages show the action it had. Nothing to drop when nothing was written.
+    if (outcome.wrote) {
+      await this.flushMembers(mayBeShown([instant]) ? [outcome.row] : []);
+    }
     return outcome.row;
   }
 
