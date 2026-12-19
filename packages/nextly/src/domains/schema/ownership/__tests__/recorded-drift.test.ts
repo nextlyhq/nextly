@@ -8,6 +8,9 @@ import type {
   NextlySchemaSnapshot,
   TableSpec,
 } from "../../pipeline/diff/types";
+import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
+
+import { guardedIndexDropStatements } from "../../migrate-create/leftover-unique-indexes";
 import { ownerRowsToRecord, type ContributedElement } from "../kept-elements";
 import { withoutRecordedPluginElements } from "../recorded-drift";
 
@@ -272,5 +275,86 @@ describe("withoutRecordedPluginElements", () => {
         })
       )
     ).toEqual({ columns: ["id", "title"], indexes: ["title_idx"] });
+  });
+});
+
+describe("withoutRecordedPluginElements, for an index that goes with the column a file removes", () => {
+  // The plugin's index stands on the app's `title` alone, which the file removes; the history
+  // describes neither the index nor, after the file, the column.
+  const live = (): TableSpec => ({
+    name: "dc_posts",
+    columns: [column("id"), column("title")],
+    indexes: [{ name: "plugin_title_idx", columns: ["title"], unique: true }],
+    foreignKeys: [],
+    checks: [],
+  });
+  const rows = ownerRowsToRecord(
+    [
+      {
+        table: "dc_posts",
+        elementKind: "index",
+        elementName: "plugin_title_idx",
+        owner: PLUGIN,
+      },
+    ],
+    new Set(),
+    []
+  );
+  const before: TableSpec = { ...live(), indexes: [] };
+  const target: TableSpec = { ...before, columns: [column("id")] };
+  const judged = (
+    dialect: SupportedDialect,
+    statements: string[],
+    over: { before?: TableSpec; target?: TableSpec; live?: TableSpec } = {}
+  ) =>
+    (
+      withoutRecordedPluginElements({
+        live: snapshot(over.live ?? live()),
+        rows,
+        before: snapshot(over.before ?? before),
+        target: snapshot(over.target ?? target),
+        statements,
+        dialect,
+      }).tables[0]?.indexes ?? []
+    ).map(index => index.name);
+  /** The file's statements: the generated file's drop of the index, then the column's. */
+  const dropped = (dialect: SupportedDialect) => [
+    ...guardedIndexDropStatements(dialect, "dc_posts", {
+      name: "plugin_title_idx",
+      columns: ["title"],
+      unique: true,
+    }).flatMap(statement => statement.split(/;\s+/)),
+    'ALTER TABLE "dc_posts" DROP COLUMN "title"',
+  ];
+
+  it.each<SupportedDialect>(["postgresql", "mysql", "sqlite"])(
+    "leaves it out where the file drops it as a generated file does, on %s",
+    dialect => {
+      expect(judged(dialect, dropped(dialect))).toEqual([]);
+    }
+  );
+
+  it("keeps it where a statement written by hand names it", () => {
+    expect(
+      judged("postgresql", [
+        'DROP INDEX "plugin_title_idx"',
+        'ALTER TABLE "dc_posts" DROP COLUMN "title"',
+      ])
+    ).toEqual(["plugin_title_idx"]);
+  });
+
+  it("keeps it where the file keeps its column, or it stands on another column too", () => {
+    expect(
+      judged("postgresql", dropped("postgresql"), { target: before })
+    ).toEqual(["plugin_title_idx"]);
+    const wider: TableSpec = {
+      ...live(),
+      indexes: [
+        { name: "plugin_title_idx", columns: ["title", "id"], unique: true },
+      ],
+    };
+    expect(
+      judged("postgresql", dropped("postgresql"), { live: wider })
+    ).toEqual(["plugin_title_idx"]);
   });
 });

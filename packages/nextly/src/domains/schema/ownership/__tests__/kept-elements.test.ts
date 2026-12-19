@@ -15,6 +15,7 @@ import {
   configuredOwners,
   contributedElements,
   keptElements,
+  keptThroughRenames,
   ownerRowsToRecord,
   refuseChangesToKeptElements,
   refuseRebuildsLosingKeptElements,
@@ -580,5 +581,85 @@ describe("refuseChangesToKeptElements, by operation", () => {
         live,
       })
     ).not.toThrow();
+  });
+});
+
+describe("keptThroughRenames", () => {
+  // A removed plugin's index on the app's `code`, which the change takes out of the configuration.
+  const code = { name: "code", type: "integer", nullable: true };
+  const codeIndex = { name: "idx_code", columns: ["code"], unique: true };
+  const liveWithCode: NextlySchemaSnapshot = {
+    tables: [{ name: POSTS, columns: [headline, code], indexes: [codeIndex] }],
+  };
+  const renamedTo: NextlySchemaSnapshot = {
+    tables: [
+      {
+        name: POSTS,
+        columns: [headline, { ...code, name: "renamed" }],
+        indexes: [],
+      },
+    ],
+  };
+  const rows = [row("@t/gone", "index", "idx_code")];
+  const dropIndex: Operation = {
+    type: "drop_index",
+    tableName: POSTS,
+    index: codeIndex,
+  };
+
+  it("keeps the index, on the column's new name, where the answers renamed its column", () => {
+    const renamed = keptThroughRenames({
+      operations: [
+        dropIndex,
+        {
+          type: "rename_column",
+          tableName: POSTS,
+          fromColumn: "code",
+          toColumn: "renamed",
+        } as Operation,
+      ],
+      desired: renamedTo,
+      owners: { rows, declaring: new Set(["app"]) },
+      live: liveWithCode,
+    });
+
+    expect(renamed.operations.map(op => op.type)).toEqual(["rename_column"]);
+    expect(renamed.desired.tables[0].indexes).toEqual([
+      { ...codeIndex, columns: ["renamed"] },
+    ]);
+  });
+
+  it("lets the index go where the answered plan still drops its column", () => {
+    const operations: Operation[] = [
+      dropIndex,
+      {
+        type: "drop_column",
+        tableName: POSTS,
+        columnName: "code",
+      } as Operation,
+    ];
+
+    const kept = keptThroughRenames({
+      operations,
+      desired: renamedTo,
+      owners: { rows, declaring: new Set(["app"]) },
+      live: liveWithCode,
+    });
+
+    expect(kept.operations).toEqual(operations);
+    expect(kept.desired).toBe(renamedTo);
+  });
+
+  it("leaves a still-configured plugin's drop as planned", () => {
+    const operations: Operation[] = [dropIndex];
+
+    const kept = keptThroughRenames({
+      operations,
+      desired: renamedTo,
+      owners: { rows, declaring: new Set(["app", "@t/gone"]) },
+      live: liveWithCode,
+    });
+
+    expect(kept.operations).toEqual(operations);
   });
 });

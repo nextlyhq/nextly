@@ -326,9 +326,11 @@ import {
 import { withoutRecordedPluginElements } from "../../domains/schema/ownership/recorded-drift";
 import type { KeptPluginElement } from "../../domains/schema/ownership/recorded-plugins";
 import {
+  indexesGoingWithRemoval,
   readingOthersElements,
   refuseRunRemovingOthersElements,
   removedElementsSourcesOn,
+  withIndexesGoingWith,
 } from "../../domains/schema/ownership/removed-elements";
 import { SchemaOwnersRepository } from "../../domains/schema/ownership/schema-owners-repository";
 import {
@@ -4705,7 +4707,14 @@ async function judgeFileDeletions(
     true
   )) {
     const source = deletionSource(unit.label, unit.text);
-    for (const deletion of deletions) sources.set(deletion, source);
+    for (const deletion of await withIndexesGoingWithFile(
+      deps,
+      unit,
+      deletions,
+      fileUnits
+    )) {
+      sources.set(deletion, source);
+    }
   }
   // A refusal, or a no at the terminal (`DATA_LOSS_DECLINED`, exit 1),
   // throws before anything changes.
@@ -4726,6 +4735,42 @@ async function judgeFileDeletions(
     fileUnits.map(unit => [unit.label, textDigest(unit.text)])
   );
   return { agreement, files, leftovers: leftovers.map(left => left.table) };
+}
+
+/**
+ * An app file's deletions, each removed column that takes an index of a plugin no longer in the
+ * configuration saying so, so the consent names the index and its plugin. Read against the
+ * database before the run's plugin modules have run, so it refuses nothing: an element the change
+ * would take does not stop the naming (`indexesGoingWithRemoval`), since a module may remove it
+ * first, and the run's own check, made once the modules have applied and before the first app file
+ * (`refuseRunRemovingOthersElements`), decides. Where the record cannot be read, the deletions are
+ * returned as they are, and that check refuses. A plugin module's deletions are its own plugin's,
+ * and are returned as they are.
+ */
+async function withIndexesGoingWithFile(
+  deps: MigrateCoreDeps,
+  unit: RunUnit,
+  deletions: readonly Deletion[],
+  appFiles: readonly RunUnit[]
+): Promise<readonly Deletion[]> {
+  if (!appFiles.includes(unit) || deletions.length === 0) return deletions;
+  const going = await indexesGoingWithRemoval({
+    deletions,
+    dialect: deps.dialect,
+    entity: `Migration ${unit.label}`,
+    sources: removedElementsSourcesOn({
+      db: deps.db,
+      dialect: deps.dialect,
+      extensions: deps.extensionSchema ?? null,
+      configuredPlugins: deps.declaredPlugins,
+      rows: undefined,
+    }),
+    // A file has the fields' columns, not their definitions: each column names its field.
+    fieldOf: (_table, column) => column,
+  }).catch(() => undefined);
+  return going === undefined
+    ? deletions
+    : withIndexesGoingWith(deletions, going);
 }
 
 /** The database's default language, as the run was given it or as Settings stores it. */
@@ -6382,7 +6427,7 @@ export async function runFileMigrations(args: {
   /**
    * Every plugin the configuration lists, whatever it declares (`MigrateCoreDeps.declaredPlugins`):
    * a plugin among them removes its own parts with a file, one not among them is gone and removes
-   * nothing. None given, no plugin is read as configured.
+   * nothing. None given, no plugin is read as configured, and none as gone.
    */
   configuredPlugins?: ReadonlySet<string>;
   /** As `MigrateCoreDeps.defaultLanguage`. */
@@ -6495,7 +6540,7 @@ export async function runFileMigrations(args: {
       db,
       dialect,
       extensions: args.extensionSchema ?? null,
-      configuredPlugins: args.configuredPlugins ?? new Set(),
+      configuredPlugins: args.configuredPlugins,
       rows: fileOwnerRows,
     }),
   });

@@ -602,6 +602,20 @@ database migrated before this release, run the upgraded `nextly migrate` once
 with the plugin still in the config before you take it out, or no record names
 the column as the plugin's.
 
+An index a plugin added to a collection's, Single's or field group's table
+stays with the column it stands on. Removing an app field whose column it
+stands on is refused, naming the plugin and the index
+([`FOREIGN_ELEMENT_REMOVED`](/docs/cli/errors/foreign-element-removed)): its
+owner removes it first. Once the plugin is out of the config it cannot, so an
+index of its, unique or not, that stands on that column alone goes with the
+column. The development push, `nextly migrate:create` and `nextly migrate`
+name it, with its plugin, in the data-loss consent; a Schema Builder save's
+review asks about the field. Where the history does not record the index (a
+development push made it), the file `nextly migrate:create` writes drops it
+before the column, only where it stands, and makes it again on the way down.
+A departed plugin's index that also stands on another column, and a foreign
+key from the plugin's own table into the column, are still refused.
+
 It reaches the row's id and the columns the CALLER contributed, and nothing
 else: naming the table's own columns, or a column another plugin contributed,
 is refused before anything runs. On `audit_log` and `activity_log` it reads
