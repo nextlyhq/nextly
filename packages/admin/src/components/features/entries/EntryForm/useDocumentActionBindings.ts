@@ -59,6 +59,7 @@ import {
   type StoringGate,
   type TrackedWritesVerdict,
 } from "./useStoringGate";
+import type { ConflictSettled } from "./useVersionConflict";
 
 /** The actions this editor builds in, which a contribution may still take over. */
 type BuiltInActionId =
@@ -179,6 +180,11 @@ export interface DocumentActionBindingsInput {
   isInvalid?: boolean;
   /** Whether the form has unsaved changes. */
   isDirty?: boolean;
+  /**
+   * How the form's last refused save was settled (`useVersionConflict`):
+   * the failure kept from it then goes, as the work was stored or replaced.
+   */
+  conflictSettled?: ConflictSettled | null;
   /**
    * The form this editor's save submits.
    *
@@ -707,6 +713,7 @@ export function useDocumentActionBindings({
   isSubmitting = false,
   isInvalid = false,
   isDirty = false,
+  conflictSettled = null,
   formId = "entry-form",
   entry,
   collectionSlug,
@@ -743,7 +750,10 @@ export function useDocumentActionBindings({
 
   // What a storing action waits for, and what the last one came to, for this
   // document in this language.
-  const gate = useStoringGate(storingScope(collectionSlug, entry, locale));
+  const gate = useStoringGate(
+    storingScope(collectionSlug, entry, locale),
+    conflictSettled
+  );
   const { storing } = gate;
   // "Copy ID" in the title's menu: the panel button's own copy.
   const copyId = useCopyIdAction(entry?.id);
