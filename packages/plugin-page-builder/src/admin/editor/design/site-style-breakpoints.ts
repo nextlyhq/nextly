@@ -9,6 +9,10 @@ import type { BreakpointSet } from "@nextlyhq/blocks-engine";
 import { useCallback } from "react";
 
 import { emptiedSetRefusal, type SiteStyleData } from "../../../site-style";
+import {
+  savedWith,
+  type BreakpointsSaveAnswer,
+} from "../../site-breakpoints-write";
 import { useSaveSiteStyle } from "../../site-style-client";
 
 /**
@@ -29,18 +33,25 @@ import { useSaveSiteStyle } from "../../site-style-client";
  */
 export function useBreakpointWriter(
   configSiteStyle: SiteStyleData | undefined
-): (next: BreakpointSet, from: BreakpointSet) => Promise<string | undefined> {
+): (
+  next: BreakpointSet,
+  from: BreakpointSet
+) => Promise<BreakpointsSaveAnswer> {
   const { save: saveSiteStyle } = useSaveSiteStyle();
 
   return useCallback(
     async (
       next: BreakpointSet,
       from: BreakpointSet
-    ): Promise<string | undefined> => {
+    ): Promise<BreakpointsSaveAnswer> => {
       const refused = emptiedSetRefusal(next, configSiteStyle);
       if (refused !== undefined) return refused;
       const result = await saveSiteStyle("breakpoints", next, { base: from });
-      if (result.saved) return undefined;
+      // The list as stored, with what someone else added since: what Settings
+      // shows until its own read brings it.
+      if (result.saved) {
+        return savedWith(result.stored as BreakpointSet | null | undefined);
+      }
       const reasons = Object.values(result.issues);
       // `issues` can be empty on a refusal the transport could not describe.
       // Answering `undefined` there would report a save that did not happen,

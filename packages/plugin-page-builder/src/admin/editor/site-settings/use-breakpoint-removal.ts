@@ -38,6 +38,10 @@ import {
   readBreakpointRemoval,
   readRemovals,
 } from "../../breakpoint-removal-client";
+import {
+  savedWith,
+  type BreakpointsSaveAnswer,
+} from "../../site-breakpoints-write";
 
 import {
   droppedIds,
@@ -119,7 +123,7 @@ export interface BreakpointRemovalOptions {
   readonly save: (
     next: BreakpointSet,
     from: BreakpointSet
-  ) => Promise<string | null | undefined>;
+  ) => Promise<BreakpointsSaveAnswer>;
   /** The removals the tab's read reports, or `undefined` where it reports none. */
   readonly removals: readonly SiteBreakpointRemovalStatus[] | undefined;
   /** The removal the tab's read offers to undo, as it reports it. */
@@ -268,7 +272,7 @@ export interface BreakpointRemoval {
   readonly save: (
     next: BreakpointSet,
     from: BreakpointSet
-  ) => Promise<string | null | undefined>;
+  ) => Promise<BreakpointsSaveAnswer>;
   /** Back to the draft, from checking or confirm. */
   readonly back: () => void;
   /** Remove, from confirm. */
@@ -372,10 +376,8 @@ export function useBreakpointRemoval({
   // Each step begun, numbered: an answer for an earlier one changes nothing.
   const turn = useRef(0);
   // The editor's save, answered when the step ends.
-  const answer = useRef<((value: string | null | undefined) => void) | null>(
-    null
-  );
-  const answerEditor = (value: string | null | undefined): void => {
+  const answer = useRef<((value: BreakpointsSaveAnswer) => void) | null>(null);
+  const answerEditor = (value: BreakpointsSaveAnswer): void => {
     const pending = answer.current;
     answer.current = null;
     pending?.(value);
@@ -485,8 +487,8 @@ export function useBreakpointRemoval({
       saved => {
         refreshStyle();
         reread();
-        // Stored: the editor closes on the set it saved.
-        answerEditor(undefined);
+        // Stored: the editor closes on the set the site holds now.
+        answerEditor(savedWith(saved.breakpoints));
         if (turn.current === asked) afterSave(asked, saved, dryRun);
       },
       (error: unknown) => {
@@ -523,7 +525,7 @@ export function useBreakpointRemoval({
   const saveThrough = (
     next: BreakpointSet,
     from: BreakpointSet
-  ): Promise<string | null | undefined> => {
+  ): Promise<BreakpointsSaveAnswer> => {
     // What the author took out of the set they began from: one someone else
     // added since is not theirs to drop, and the save keeps it.
     const dropped = droppedIds(from, next);

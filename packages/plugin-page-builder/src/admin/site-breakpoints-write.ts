@@ -26,6 +26,25 @@ export interface BreakpointsWritten {
 }
 
 /**
+ * What a save of the sizes answers the editor: why it was refused (a string),
+ * that it was left for the draft (`null`), or the list the site holds now,
+ * which may hold a size someone else added. `undefined` where the route said
+ * no list: the one sent is then the one stored.
+ */
+export type BreakpointsSaveAnswer =
+  | string
+  | null
+  | undefined
+  | { readonly stored: BreakpointSet };
+
+/** The answer of a save that went through, from the list the route stored. */
+export function savedWith(
+  stored: BreakpointSet | null | undefined
+): BreakpointsSaveAnswer {
+  return stored === null || stored === undefined ? undefined : { stored };
+}
+
+/**
  * Store `value`, made from `base`. Answers the two lists, or `undefined`
  * where the route said no list it replaced.
  */

@@ -727,6 +727,39 @@ test.describe("Removing a breakpoint in Settings", () => {
         mine.getByRole("listitem").filter({ hasText: "Tablet" })
       ).toContainText("up to 900px");
       expect((await storedTextStyles(page.request, id))[small]).toBeUndefined();
+
+      // The other person adds Large while a draft without it is open, and the
+      // connection coming back has Settings read it under that draft.
+      await mine.getByRole("button", { name: "Edit screen sizes" }).click();
+      await theirs
+        .getByRole("button", { name: "Reload screen sizes" })
+        .or(theirs.getByRole("button", { name: "Edit screen sizes" }))
+        .first()
+        .click();
+      await theirs
+        .getByRole("button", { name: "Add screen size" })
+        .first()
+        .click();
+      await theirs.getByLabel("Name", { exact: true }).last().fill("Large");
+      await theirs.getByLabel("up to", { exact: true }).last().fill("1400");
+      await saveBreakpoints(otherPage, theirs);
+      const readAgain = page.waitForResponse(
+        response =>
+          new URL(response.url()).pathname.endsWith("/site/settings") &&
+          response.ok()
+      );
+      await page.context().setOffline(true);
+      await page.context().setOffline(false);
+      await readAgain;
+
+      // Saved unchanged, the draft keeps theirs, and Settings lists it.
+      await saveBreakpoints(page, mine);
+      const listed = mine.getByRole("listitem").filter({ hasText: "Large" });
+      await expect(listed).toContainText("up to 1400px");
+      await mine.getByRole("button", { name: "Edit screen sizes" }).click();
+      await expect(
+        mine.getByRole("button", { name: "Remove Large" })
+      ).toBeVisible();
     } finally {
       await other.context.close();
       await storeSiteBreakpoints(page.request, null);

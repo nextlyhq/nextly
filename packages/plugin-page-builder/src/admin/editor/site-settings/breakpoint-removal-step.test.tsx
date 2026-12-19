@@ -694,6 +694,31 @@ describe("removing a breakpoint in Settings", () => {
     expect(writes).toEqual([]);
   });
 
+  it("lists a size someone else added once an unchanged draft is saved, and drafts it next time", async () => {
+    show();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Edit screen sizes" })
+    );
+    // Someone adds Large, and Settings reads it under the open draft.
+    const large = { id: "large", label: "Large", maxWidth: 1400 };
+    const withTheirs = { ...SET, viewport: [large, ...SET.viewport] };
+    siteRead = { ...siteRead, breakpoints: withTheirs };
+    reshow();
+    // The save keeps it, so the stored set is the one already read.
+    writer.mockResolvedValueOnce({ stored: withTheirs });
+    await userEvent.click(
+      screen.getByRole("button", { name: "Save screen sizes" })
+    );
+    await waitFor(() => expect(writer).toHaveBeenCalledWith(SET, SET));
+    reshow();
+
+    expect(await screen.findByText("Large")).toBeTruthy();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Edit screen sizes" })
+    );
+    expect(screen.getByRole("button", { name: "Remove Large" })).toBeTruthy();
+  });
+
   it("reads the finished run's own status, past any cap on the tab's list", async () => {
     confirmAnswer = saved(true, 2);
     statusRead = reads([

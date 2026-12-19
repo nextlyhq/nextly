@@ -74,6 +74,7 @@ import {
   settingsIntro,
   type SettingsTab,
 } from "../../settings/settings-words";
+import type { BreakpointsSaveAnswer } from "../../site-breakpoints-write";
 
 import { RemovalStatusRow, RemovalStepPanel } from "./breakpoint-removal-step";
 import { undoableHint } from "./breakpoint-undo-flow";
@@ -517,7 +518,7 @@ export function SiteSettingsTabs({
     onSave: async (next, from) => {
       const answer = await breakpoints.onSave(next, from);
       site.refetch();
-      return typeof answer === "string" ? answer : undefined;
+      return answer ?? undefined;
     },
     refresh: breakpoints.refresh,
   };
@@ -627,7 +628,7 @@ function ScreenSizesTab({
   const removal = useBreakpointRemoval({
     save: async (next, from) => {
       const answer = await manager.onSave(next, from);
-      return typeof answer === "string" ? answer : undefined;
+      return answer ?? undefined;
     },
     removals: read.removals,
     undoable: read.undoable,
@@ -737,7 +738,7 @@ function ScreenSizesFromCode({
   fromCode: SiteSettingsRead["breakpointsFromCode"];
   showTag: boolean;
   disabled: boolean;
-  save: (next: BreakpointSet) => Promise<string | null | undefined>;
+  save: (next: BreakpointSet) => Promise<BreakpointsSaveAnswer>;
 }): JSX.Element | null {
   const [refused, setRefused] = useState<string | null>(null);
   const code = fromCode?.code;

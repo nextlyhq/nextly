@@ -273,6 +273,64 @@ describe("the breakpoint trigger", () => {
     await waitFor(() => expect(listed()).toBe(1));
   });
 
+  it("shows a size someone else added, after a save that left the stored set as it was read", async () => {
+    // Opened on two sizes. The read then brings the one someone else added,
+    // and the draft, which doesn't have it, is saved as it is: the save keeps
+    // theirs, so the stored set is the one already read, and no read after it
+    // will ever differ.
+    const large = { id: "large", label: "Large", maxWidth: 1400 };
+    const withTheirs = (): BreakpointSet => ({
+      ...defined(),
+      viewport: [large, ...defined().viewport],
+    });
+    const onSave = vi.fn((_next: BreakpointSet, _from: BreakpointSet) =>
+      Promise.resolve({ stored: withTheirs() })
+    );
+    const shown = (value: BreakpointSet) => (
+      <BreakpointManager value={value} onSave={onSave} status="ready" />
+    );
+    const { rerender } = render(shown(defined()));
+    fireEvent.click(trigger());
+    rerender(shown(withTheirs()));
+
+    fireEvent.click(screen.getByRole("button", { name: /save screen sizes/i }));
+    await waitFor(() => expect(editorShown()).toBe(false));
+    // CONTROL: the draft saved was the one without it.
+    expect(onSave.mock.calls[0]?.[0].viewport.map(size => size.id)).toEqual([
+      "tablet",
+      "mobile",
+    ]);
+    rerender(shown(withTheirs()));
+
+    expect(screen.getByText("Large")).toBeTruthy();
+    expect(listed()).toBe(3);
+    // Opened again, the draft starts from all three.
+    fireEvent.click(trigger());
+    expect(screen.getByRole("button", { name: "Remove Large" })).toBeTruthy();
+  });
+
+  it("shows what the save stored until the read brings it, theirs included", async () => {
+    const large = { id: "large", label: "Large", maxWidth: 1400 };
+    const stored: BreakpointSet = {
+      viewport: [large, { id: "tablet", label: "Tablet", maxWidth: 991 }],
+      container: [],
+    };
+    render(
+      <BreakpointManager
+        value={defined()}
+        onSave={() => Promise.resolve({ stored })}
+        status="ready"
+      />
+    );
+    fireEvent.click(trigger());
+    fireEvent.click(screen.getByRole("button", { name: "Remove Mobile" }));
+    fireEvent.click(screen.getByRole("button", { name: /save screen sizes/i }));
+
+    // The read has not moved: the stored set, not the two-size draft.
+    await waitFor(() => expect(screen.getByText("Large")).toBeTruthy());
+    expect(listed()).toBe(2);
+  });
+
   it("does not resurrect an old write when the read returns to its old value", async () => {
     /*
      * The optimistic hold has to be CLEARED, not merely stopped being consulted.

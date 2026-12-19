@@ -85,6 +85,7 @@ import {
   type PageRenderInputs,
 } from "../../page-render-inputs";
 import type { LibraryReadState } from "../../pattern-library-client";
+import type { BreakpointsSaveAnswer } from "../../site-breakpoints-write";
 import { useDrawnSiteCss } from "../../site-css-read";
 import { useSiteStyle } from "../../site-style-client";
 import { useStoredSiteStyle } from "../../site-style-read";
@@ -312,7 +313,7 @@ export type SiteStyleInputs = {
   saveBreakpoints: (
     next: BreakpointSet,
     from: BreakpointSet
-  ) => Promise<string | undefined>;
+  ) => Promise<BreakpointsSaveAnswer>;
   /** Read the stored site style again. */
   refreshSiteStyle: () => void;
 };

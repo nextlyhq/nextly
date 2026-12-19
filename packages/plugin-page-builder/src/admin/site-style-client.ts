@@ -219,7 +219,7 @@ export interface SiteStyleSaveResult {
    * stored copy: the author's change with every other save since kept. A
    * studio adopts it, so what someone else saved appears and the next save
    * builds on it. Absent for a save not merged (one the server gave no
-   * version to merge onto, or the breakpoints).
+   * version to merge onto).
    */
   readonly stored?: unknown;
   /**
@@ -670,10 +670,12 @@ export function useSaveSiteStyle(): SiteStyleWrite {
           // The document is read again after, as the Single's own update
           // leaves it.
           await refetch();
-          return {
-            result: { saved: true, issues: {} },
-            ...(merged === undefined ? {} : { merged }),
-          };
+          return merged === undefined
+            ? { result: { saved: true, issues: {} } }
+            : {
+                result: { saved: true, issues: {}, stored: merged.stored },
+                merged,
+              };
         }
         const latest = newest(section);
         if (latest === undefined) {
