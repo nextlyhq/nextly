@@ -334,18 +334,11 @@ test("a reader who may only read the Homepage opens it in the page editor, View 
       }
     });
     await page.setViewportSize({ width: 1440, height: 900 });
-    // A reader of Singles alone is sent to the Singles table, beside the
-    // same Content panel; the Homepage opens in the page editor, as for
+    // The Singles address leads where Content opens, which for a reader of
+    // the Homepage alone is the Homepage: in the page editor, as for
     // everyone, marked View only.
     await gotoAdmin(page, "/singles");
-    await waitForShellAnswers(page);
-    const link = contentList(page).getByRole("link", {
-      name: "Homepage",
-      exact: true,
-    });
-    await expect(link).toHaveAttribute("href", BUILDER_URL);
-    await link.click();
-    await expect(page).toHaveURL(BUILDER_URL);
+    await expect(page).toHaveURL(BUILDER_URL, { timeout: 30_000 });
     await builderOpen(page);
     const mark = page.getByTestId("builder-view-only");
     await expect(mark).toBeVisible({ timeout: 60_000 });
