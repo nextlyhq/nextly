@@ -10,6 +10,8 @@ import {
   COMPONENT_INSTANCE_TYPE,
   DOCUMENT_FORMAT_VERSION,
   applyOps,
+  findNode,
+  layersLockBreak,
   type BlockDocument,
   type BuilderOp,
   type ComponentDocument,
@@ -180,6 +182,22 @@ afterEach(() => {
   for (const render of asked.splice(0)) clearTimeout(render);
 });
 
+/** The Layers lock an edit would break, by the engine's rule, as the editor answers it. */
+function lockOn(document: BlockDocument, ops: readonly BuilderOp[]) {
+  for (const op of ops) {
+    const broken = layersLockBreak(document.nodes, op);
+    if (broken === undefined) continue;
+    const locked = findNode(document.nodes, broken.lockedId);
+    return {
+      code: "layers-locked",
+      label: locked?.name ?? "",
+      relation: broken.where === "around" ? "around" : "self",
+      verb: "edit",
+    } as const;
+  }
+  return undefined;
+}
+
 /**
  * The hook over an editor whose document the test moves. An edit made here is
  * drawn a task later, as React draws one made outside an event: `drawn` is
@@ -190,6 +208,7 @@ function mount(document: BlockDocument, stored?: BlockDocument) {
   const drawn = { document };
   const editor = {
     document,
+    lockRefusalFor: (ops: BuilderOp[]) => lockOn(editor.document, ops),
     applyAll: vi.fn((ops: BuilderOp[]) => {
       editor.document = applyOps(editor.document, ops).document;
       asked.push(setTimeout(() => hook.rerender({ doc: editor.document }), 0));
@@ -884,7 +903,11 @@ describe("the page's Save", () => {
     const applyAll = vi.fn();
     const hook = renderHook(() =>
       useHeldComponentSettings({
-        editor: { document: header, applyAll },
+        editor: {
+          document: header,
+          applyAll,
+          lockRefusalFor: () => undefined,
+        },
         componentLibrary: {
           definitions: new Map([["card", CARD]]),
           components: [],
@@ -901,6 +924,140 @@ describe("the page's Save", () => {
     expect(applyAll).not.toHaveBeenCalled();
     expect(toastWarning).not.toHaveBeenCalled();
   });
+
+  /** A page of two placements of the card, each storing its own values. */
+  const placing = (
+    ...placed: { overrides?: Record<string, unknown>; locked?: boolean }[]
+  ): BlockDocument =>
+    ({
+      ...pageWith(),
+      nodes: placed.map(({ overrides, locked }, index) => ({
+        id: `p${String(index)}`,
+        type: COMPONENT_INSTANCE_TYPE,
+        name: `Card ${String(index + 1)}`,
+        version: 1,
+        props: {
+          componentId: "card",
+          ...(overrides === undefined ? {} : { overrides }),
+        },
+        ...(locked === true ? { locked } : {}),
+      })),
+    }) as BlockDocument;
+
+  it("refuses the Save for a value a lock keeps, naming the block to unlock, and takes off the others", async () => {
+    const { editor, drawn } = mount(
+      placing(
+        { overrides: { ghost: "a" }, locked: true },
+        { overrides: { ghost: "b" } }
+      ),
+      placing({}, {})
+    );
+    const refused = await whileDrawn(async () => {
+      try {
+        await form.before?.("save", settled);
+        return undefined;
+      } catch (error) {
+        return error;
+      }
+    });
+    expect(refused).toBeInstanceOf(Error);
+    // The lock kept the first; the second's came off.
+    expect(drawn.document.nodes.map(node => node.props.overrides)).toEqual([
+      { ghost: "a" },
+      undefined,
+    ]);
+    expect(editor.applyAll).toHaveBeenCalledTimes(1);
+    const [words, options] = toastError.mock.calls[0] as [
+      string,
+      { action: { label: string; onClick: () => void } },
+    ];
+    expect(words).toContain("“Card 1” has a value of a property that Card");
+    expect(words).toContain("Unlock Card 1, then save again.");
+    expect(options.action.label).toBe("Save again");
+    options.action.onClick();
+    expect(form.run).toHaveBeenCalledWith("save");
+  });
+
+  it("names the block around a placement where that is the one locked", async () => {
+    const inner = placing({ overrides: { ghost: "a" } }).nodes;
+    const around = (children: unknown): BlockDocument =>
+      ({
+        ...pageWith(),
+        nodes: [
+          {
+            id: "row",
+            type: "core/box",
+            name: "Offers",
+            version: 1,
+            locked: true,
+            props: {},
+            slots: { children },
+          },
+        ],
+      }) as BlockDocument;
+    const { hook } = mount(around(inner), around(placing({}).nodes));
+    expect(
+      await whileDrawn(() => hook.result.current.writeHeldBeforeLeaving())
+    ).toBe(false);
+    const [words] = toastError.mock.calls[0] as [string];
+    expect(words).toContain("“Card 1”");
+    expect(words).toContain("Unlock Offers, then save again.");
+  });
+
+  for (const way of ["leaving for the form", "the page's Save"] as const) {
+    it(`takes a value off again where an Undo put it back during ${way}`, async () => {
+      answers("ok");
+      const { hook, editor, drawn } = mount(
+        placing({ overrides: { ghost: "a" } }, {}),
+        placing({}, {})
+      );
+      await act(async () => {
+        await hook.result.current.makeComponentSetting(ASK);
+      });
+      // Another placement stores the property held, which is written first.
+      const before = placing(
+        { overrides: { ghost: "a" } },
+        { overrides: { title: "Mine" } }
+      );
+      editor.document = before;
+      hook.rerender({ doc: before });
+      const written = route.answer;
+      let release: () => void = () => undefined;
+      const out = new Promise<void>(resolve => {
+        release = resolve;
+      });
+      route.answer = body => out.then(() => written(body));
+      let ending: Promise<unknown> | undefined;
+      act(() => {
+        ending = Promise.resolve(
+          way === "the page's Save"
+            ? form.before?.("save", settled)
+            : hook.result.current.writeHeldBeforeLeaving()
+        );
+      });
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 0));
+      });
+      expect(drawn.document.nodes[0]?.props.overrides).toBeUndefined();
+      // Undone while the other property's write is out.
+      editor.document = before;
+      hook.rerender({ doc: before });
+      release();
+      let handed: BlockDocument | undefined;
+      void ending?.then(() => {
+        handed = drawn.document;
+      });
+      for (let task = 0; task < 3; task += 1) {
+        await act(async () => {
+          await new Promise(resolve => setTimeout(resolve, 0));
+        });
+      }
+      expect(handed?.nodes.map(node => node.props.overrides)).toEqual([
+        undefined,
+        { title: "Mine" },
+      ]);
+    });
+  }
 
   it("writes the setting to the component's draft with a page's Publish too", async () => {
     // Publishing it here would publish the component's other unpublished
