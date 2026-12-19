@@ -352,6 +352,7 @@
       "TimeseriesInterval",
       "TrustedHtml",
       "TxOption",
+      "UnrecoverableJobError",
       "UnvalidatedAddressableField",
       "UserCreatedPayload",
       "UserDeletedPayload",
@@ -564,6 +565,9 @@
       "archiveTestKit",
       "findSeededSecrets",
       "runWidgetLoad"
+    ],
+    "@nextlyhq/plugin-sdk/testing/admin": [
+      "iconsTheAdminCannotDraw"
     ],
     "@nextlyhq/plugin-sdk/client": [
       "Can",
