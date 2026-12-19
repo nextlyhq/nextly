@@ -1044,6 +1044,16 @@ function UnclaimedRecoveryOffer({
   return <LiveDocumentRecoveryOffer {...offer} className="mx-6 mt-3" />;
 }
 
+/** What happens to the view between two copies of its document; whether it is away. */
+function useViewBetweenCopies(
+  form: UseFormReturn<Record<string, unknown>>,
+  lock: DocumentViewBodyProps["lock"],
+  version: DocumentViewBodyProps["version"]
+): boolean {
+  useCopyLeftBehind(form, version.documents);
+  return useAwayForLoad(lock, version);
+}
+
 export function DocumentViewBody({
   view,
   target,
@@ -1056,8 +1066,7 @@ export function DocumentViewBody({
   banner,
   version,
 }: DocumentViewBodyProps): JSX.Element {
-  const away = useAwayForLoad(lock, version);
-  useCopyLeftBehind(form, version.documents);
+  const away = useViewBetweenCopies(form, lock, version);
   /*
    * The view takes the window, less the primary rail. `canExit` is false
    * because this body renders no way back of its own — the view is handed
