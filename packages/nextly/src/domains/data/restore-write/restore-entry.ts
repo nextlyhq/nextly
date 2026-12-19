@@ -16,6 +16,7 @@
 import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 
 import { getService } from "../../../di/service-access";
+import { compareBeforeTransaction } from "../../schema/builder-save/left-save-fields";
 import { holdingFor } from "../held-effects/held-run";
 
 import { restoreWriteKey } from "./restore-write-key";
@@ -27,18 +28,26 @@ import type { RestoredEntry, RestoreRun, RestoreWriteAnswer } from "./types";
  * table and its field groups' (`warmLocalizedReadiness`), and each Single's
  * table and translation table (`prepareSingleRestore`). A restore into a
  * collection or Single with languages that was not prepared is refused, since inside the
- * transaction its translations cannot be told usable.
+ * transaction its translations cannot be told usable. What a Builder save left part-way holds of
+ * each is compared here too (`compareBeforeTransaction`), as inside the transaction the tables are
+ * not read for it.
  */
 export async function prepareRestore(
   targets: Iterable<Pick<RestoredEntry, "kind" | "slug">>
 ): Promise<void> {
   const entries = getService("collectionsHandler").getEntryService();
   const singles = getService("singleEntryService");
+  const adapter = getService("adapter");
   const prepared = new Set<string>();
   for (const target of targets) {
     const key = `${target.kind}:${target.slug}`;
     if (prepared.has(key)) continue;
     prepared.add(key);
+    await compareBeforeTransaction({
+      adapter,
+      kind: target.kind,
+      slug: target.slug,
+    });
     if (target.kind === "collection") {
       await entries.warmLocalizedReadiness(target.slug);
     } else {
