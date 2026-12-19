@@ -29,4 +29,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-Password fields are now left out of the copy of an entry that plugins get with content events. A plugin that read the stored value there no longer gets it. If one of your plugins stores or forwards whole events, check what it has kept: its own tables, its durable events and its jobs.
+Content events are being changed to leave password fields out of the copy of an entry that plugins get, starting with this release. A plugin must not rely on reading one there. If one of your plugins stores or forwards whole events, check what it has kept: its own tables, its durable events and its jobs.
