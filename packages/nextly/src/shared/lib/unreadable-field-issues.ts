@@ -25,6 +25,7 @@
  */
 import {
   withRuleLanguage,
+  writeLanguagesFor,
   type RuleLanguage,
 } from "../../auth/access/rule-language";
 import type { AuthenticatedScope } from "../../auth/authenticated-scope";
@@ -33,9 +34,11 @@ import {
   liveFieldGroupReadPass,
   type FieldGroupFieldsSource,
 } from "../../domains/field-groups/live-read-access";
+import { appLocalization } from "../../domains/i18n/configured-locales";
 import { resolveComponentFieldMap } from "../../domains/versions/tag-component-types";
 import { consoleLogger } from "../types";
 
+import { droppedContextOf, type DroppedContext } from "./dropped-issue-context";
 import { issueOrigin, type ValidationIssue } from "./entry-validation";
 import {
   applyFieldReadAccess,
@@ -183,6 +186,65 @@ export async function issuesTheReaderMaySee(
   if (issues.length === 0 || args.reader.overrideAccess === true) {
     return issues;
   }
+  // An issue about a dropped field is judged against the stored containers
+  // it was found in, laid over the document, not the row that now holds its
+  // place (`dropped-issue-context`).
+  const plain: ValidationIssue[] = [];
+  const dropped = new Map<DroppedContext, ValidationIssue[]>();
+  for (const issue of issues) {
+    const context = droppedContextOf(issue);
+    if (context === undefined) plain.push(issue);
+    else dropped.set(context, [...(dropped.get(context) ?? []), issue]);
+  }
+  if (dropped.size === 0) return judgedIssues(issues, args);
+  const told = plain.length === 0 ? [] : await judgedIssues(plain, args);
+  for (const [{ stored, language, mixed }, found] of dropped) {
+    // A judged document that mixes the write's values with the stored
+    // containers lets a rule reading a sibling decide on a value the writer
+    // sent. Where a NEVER-SHOWN STORED VALUE could decide the outcome — the
+    // same issues judged against the stored containers alone come back
+    // withheld — nothing of what they name is told: the one
+    // unreadable-field issue, with no details. Where the stored containers
+    // alone name the issues, the writer was shown what they held, and the
+    // mixed judgment stands.
+    if (mixed === true) {
+      const fromStored = await judgedIssues(found, {
+        ...args,
+        document: stored,
+        ...(language === undefined
+          ? {}
+          : { readLanguage: writeLanguagesFor(appLocalization(), language) }),
+      });
+      if (
+        fromStored.some(issue => issue.code === UNREADABLE_FIELD_ISSUE.code)
+      ) {
+        told.push(UNREADABLE_FIELD_ISSUE);
+        continue;
+      }
+    }
+    told.push(
+      ...(await judgedIssues(found, {
+        ...args,
+        document: { ...args.document, ...stored },
+        // Found in another language's stored value: judged by its rules.
+        ...(language === undefined
+          ? {}
+          : { readLanguage: writeLanguagesFor(appLocalization(), language) }),
+      }))
+    );
+  }
+  // One word of the fields withheld, however many judgements withheld some.
+  return told.filter(
+    (issue, at) =>
+      issue !== UNREADABLE_FIELD_ISSUE || told.indexOf(issue) === at
+  );
+}
+
+/** {@link issuesTheReaderMaySee} for issues judged against one document. */
+async function judgedIssues(
+  issues: ValidationIssue[],
+  args: IssueJudgement
+): Promise<ValidationIssue[]> {
   // Judged by the field that found each issue, which a plugin type's
   // validator may tell somewhere else.
   const located = issues.map(issue => ({

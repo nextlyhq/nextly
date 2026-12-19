@@ -91,9 +91,9 @@ A collection can let visitors write, through the Public role. Their writes are j
 the permissions Public holds, as a person's are by their role: give Public the six, or the
 ones visitors should have, alongside the collection's own level.
 
-## Not checked yet
+## Repeaters and groups
 
-Dropping a whole repeater row, or clearing a group, that holds a Page Builder field isn't
-judged yet, so a person can remove a block kind they couldn't edit that way. Layers locks
-are affected the same way. A Page Builder field at the top of a collection, as the pages
-collection has it, is always judged.
+A Page Builder field inside a repeater row or a group is judged as one at the top is.
+Dropping it with what holds it (removing the row, clearing the group, or saving the row
+without it) takes its blocks away, so it needs **Build with approved sections and
+components**, and a locked block can't be dropped that way by anyone.

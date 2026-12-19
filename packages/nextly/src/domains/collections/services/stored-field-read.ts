@@ -61,6 +61,7 @@ import type {
   PluginStoredValueTarget,
 } from "../../../plugins/contributions";
 import { addressableFields } from "../../../shared/addressable-fields";
+import type { StoredContainers } from "../../../shared/lib/dropped-container-fields";
 import type { EntryWriteContext } from "../../../shared/lib/entry-validation";
 import type { LocalizedFieldRef } from "../../i18n/companion-join";
 import {
@@ -75,7 +76,9 @@ import {
   cachedCompanionReadiness,
   resolveCompanionSchemaReadiness,
 } from "../../i18n/runtime/companion-readiness";
+import { withComponentShapes } from "../../i18n/runtime/component-shapes";
 import {
+  assembleSharedStructure,
   splitStoredValue,
   type SharedStructureShape,
 } from "../../i18n/shared-structure";
@@ -149,7 +152,65 @@ export function entryWriteContext(args: {
       readStoredField(args.connection, allowedType, target, records),
     readStoredOf: (allowedType, target) =>
       readStoredFieldOf(args.connection, allowedType, target, records),
+    readStoredContainers: (fields, locale) =>
+      readStoredContainers(args, fields, locale, records),
   };
+}
+
+/** Top-level repeaters and groups, which a container read may answer. */
+const CONTAINERS: FieldScope = {
+  only: "Only top-level repeaters and groups can be read here.",
+  admits: field => field.type === "repeater" || field.type === "group",
+};
+
+/**
+ * The entry's top-level containers `fields` as its newest stored form holds
+ * them, from one read of its row and its working draft, on the write's own
+ * connection. A read refused (a container kept per language whose store is
+ * not ready, one the path rule refuses) is `unreadable`, so what the write
+ * drops is refused rather than passed; any other failure fails the write.
+ */
+async function readStoredContainers(
+  write: {
+    kind: EntryWriteContext["kind"];
+    slug: string;
+    id?: string;
+    connection: StoredFieldConnection;
+  },
+  fields: readonly string[],
+  locale: string | undefined,
+  records: RegistryRecords
+): Promise<StoredContainers> {
+  if (write.kind === "collection" && write.id === undefined) return new Map();
+  const document =
+    write.kind === "single"
+      ? { single: write.slug }
+      : { collection: write.slug, id: write.id as string };
+  try {
+    const read = await readStoredFieldsOn(
+      write.connection,
+      CONTAINERS,
+      {
+        ...document,
+        fields: [...fields],
+        form: "draft",
+        ...(locale === undefined ? {} : { locale }),
+      },
+      // The one reader asking for a whole container in its language: a drop
+      // is judged on the text the language holds, read on the write's own
+      // connection, inside its transaction.
+      { records, wholeInLanguage: true }
+    );
+    return read.values;
+  } catch (error) {
+    if (
+      error instanceof NextlyError &&
+      (error.code === "INVALID_INPUT" || error.code === "SERVICE_UNAVAILABLE")
+    ) {
+      return "unreadable";
+    }
+    throw error;
+  }
 }
 
 /** What {@link storedReadsOn} answers. */
@@ -463,6 +524,15 @@ interface StoredRowsOptions {
   records?: RegistryRecords;
   askDraft?: boolean;
   askState?: boolean;
+  /**
+   * Read a container shared by every language whole, as that language holds
+   * it: its structure with the language's text laid over it
+   * (`assembleSharedStructure`), each row's text by the row's own id.
+   * Otherwise a whole one is read as its structure alone, as it always was.
+   * Set by `readStoredContainers` alone, for the check of fields dropped with
+   * their container; every other reader leaves it unset.
+   */
+  wholeInLanguage?: boolean;
 }
 
 /**
@@ -481,7 +551,13 @@ async function readStoredRows(
   const records = options.records ?? registryRecords(connection);
   const fields = [...new Set(target.fields)];
   const entity = await storedEntity(connection, records, target, scope);
-  const placed = placedFields(entity, target, scope, fields);
+  const placed =
+    options.wholeInLanguage === true
+      ? await shapedPlacements(
+          placedFields(entity, target, scope, fields),
+          connection.executor
+        )
+      : placedFields(entity, target, scope, fields);
   const locale = target.locale ?? connection.defaultLocale ?? null;
   const state =
     options.askState === true
@@ -518,7 +594,13 @@ async function readStoredRows(
     const language = languages.get(id) ?? NO_LANGUAGE_ROW;
     reads.set(id, {
       found: true,
-      values: shownValues(placed, row, language.values, shownDraft(id)),
+      values: shownValues(
+        placed,
+        row,
+        language.values,
+        shownDraft(id),
+        options.wholeInLanguage === true
+      ),
       workingDraft: drafts.has(id),
       ...liveStateOf(state, row, language),
     });
@@ -561,6 +643,45 @@ interface PlacedField {
    * overlay column, which holds the language's text inside it.
    */
   readonly perLanguage: CompanionField | undefined;
+}
+
+/**
+ * `placed` with each container placing a component carrying the shape the
+ * component's fields give it, read on `executor`, the caller's transaction
+ * handle where it holds one (`withComponentShapes`); the others as they are.
+ * The companion ref's own shape is what the container translates of itself,
+ * so assembling a whole read by it would leave a translated value inside the
+ * component out, and a drop judged from that read would never be refused for
+ * it. Only the whole read asks here; every other reader keeps the base
+ * shape, as it always was.
+ */
+async function shapedPlacements(
+  placed: readonly PlacedField[],
+  executor: unknown
+): Promise<PlacedField[]> {
+  const kept = placed.filter(
+    (at): at is PlacedField & { perLanguage: CompanionField } =>
+      at.perLanguage !== undefined
+  );
+  if (kept.length === 0) return [...placed];
+  const upgraded = await withComponentShapes(
+    kept.map(at => at.perLanguage.field),
+    executor
+  );
+  const shaped = new Map(
+    kept.map((at, at2) => [at.field, upgraded[at2] ?? at.perLanguage.field])
+  );
+  return placed.map(at => {
+    const field = shaped.get(at.field);
+    if (
+      field === undefined ||
+      at.perLanguage === undefined ||
+      field === at.perLanguage.field
+    ) {
+      return at;
+    }
+    return { ...at, perLanguage: { ...at.perLanguage, field } };
+  });
 }
 
 /**
@@ -656,7 +777,9 @@ function shownValues(
   placed: readonly PlacedField[],
   row: Record<string, unknown>,
   translated: ReadonlyMap<string, unknown>,
-  draft: PendingDraft | undefined
+  draft: PendingDraft | undefined,
+  /** See `StoredRowsOptions.wholeInLanguage`. */
+  wholeInLanguage = false
 ): Map<string, PluginStoredValue> {
   const values = new Map<string, PluginStoredValue>();
   for (const { field, path, perLanguage } of placed) {
@@ -679,6 +802,7 @@ function shownValues(
             overlays: drafted ? [drafted.overlay, live] : [live],
             shape,
             within: path.within,
+            wholeInLanguage,
           }),
           path
         )
@@ -713,7 +837,13 @@ function valueInSharedStructure(at: {
   readonly overlays: readonly unknown[];
   readonly shape: SharedStructureShape;
   readonly within: readonly string[];
+  readonly wholeInLanguage?: boolean;
 }): { value: unknown } | undefined {
+  if (at.wholeInLanguage === true && at.within.length === 0) {
+    return {
+      value: assembleSharedStructure(at.structure, at.overlays, at.shape),
+    };
+  }
   if (!translatedWithin(at.shape, at.within)) {
     return valueWithin(at.structure, at.within);
   }

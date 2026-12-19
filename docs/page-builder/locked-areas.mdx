@@ -137,6 +137,10 @@ Some saves can't be checked, and are kept with a line in the server log saying s
 - a blocks field inside a group or a repeater, whose stored value can't be read;
 - a localized blocks field whose language can't be read yet.
 
+Removing a repeater row or clearing a group is different: what it held is read, and a
+locked block in it can't be dropped. Where what it held can't be read, such as a
+language that can't be read yet, the save is refused, since a locked block may be in it.
+
 ## Components and locks
 
 A lock inside a component holds on every page that places it. A placement cannot use an

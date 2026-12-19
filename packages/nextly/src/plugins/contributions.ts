@@ -734,7 +734,28 @@ export interface PluginFieldValidateArgs {
    * make without a write, and a validator judging who writes should refuse it.
    */
   notAnEntryWrite?: true;
+  /**
+   * @experimental Set where the write drops this field with what holds it: a
+   * repeater row it leaves out, a group it clears, or a row or group it
+   * writes without this field. The value is then the empty value, and this
+   * says what the newest stored form held there, read on the write's own
+   * connection. Only a type that sets `validateEmpty` is told.
+   *
+   * Where a container shared by every language holds this field kept per
+   * language, removing its row takes the field's value in each language, so
+   * the stored containers are read once for each site language and the type
+   * may be told of one path once for each, with that language's value.
+   *
+   * `readable: false` where the stored container could not be read (a
+   * language store not ready): the type refuses what it can't judge.
+   */
+  dropped?: PluginDroppedValue;
 }
+
+/** @experimental What a dropped field held; see `PluginFieldValidateArgs.dropped`. */
+export type PluginDroppedValue =
+  | { readonly readable: true; readonly stored: unknown }
+  | { readonly readable: false };
 
 /**
  * @experimental The entry write a field value is validated for: which entry,

@@ -27,6 +27,15 @@ export function pageLockMessage(change: LayersLockChange): string {
 }
 
 /**
+ * A field dropped with its row or group whose stored value can't be read, as
+ * a language whose store is not ready yet: whether it held a locked block
+ * can't be told, so the drop is refused.
+ */
+export function unreadableDropLockMessage(): string {
+  return "this write removes it with its row or group, and what it holds can't be read to check for blocks locked in Layers. Save again once every language of the page can be read.";
+}
+
+/**
  * A block a placed component locks. The page cannot unlock it, so the way on
  * is to stop giving it a value, or to have the component unlock it.
  */

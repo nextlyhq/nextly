@@ -487,6 +487,19 @@ _Experimental:_ a type that sets `validateEmpty: true` is also handed a value a 
 empties (`null` or `""`), for content a write must not drop unasked, such as the
 blocks an author locked. Its `required` issue is still reported as before.
 
+The same goes for a field dropped with what holds it: a repeater row an update leaves
+out, a group it clears, a row or group it writes without the field, a row of a repeater
+inside a row it keeps, a component held in any of those, or a component instance the
+write removes from the entry (its field cleared, or the instance left out of its list).
+Rows and instances are paired as the write stores them, so one that moves is kept. Your `validate` is handed the empty value with `args.dropped`: `{ readable: true,
+stored }`, what the newest stored form held there, or `{ readable: false }` where it
+could not be read, which you should refuse rather than pass. Core reads the containers
+on the write's own connection, inside its transaction where it has one: once for the
+write, or, where a container shared by every language holds a field kept per language,
+once for each site language, since removing its row takes that field's value in each.
+Your `validate` may then be called for the same path once for each language that held
+a value there, each with that language's `stored`.
+
 #### Judging a value against stored rows: `write.readStored`
 
 Some rules are about the rows around a value rather than the value alone — a
