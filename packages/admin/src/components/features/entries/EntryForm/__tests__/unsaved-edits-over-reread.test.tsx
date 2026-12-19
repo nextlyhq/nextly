@@ -47,22 +47,17 @@ vi.mock("@admin/hooks/useCan", () => ({ useCan: () => true }));
 vi.mock("@admin/hooks/queries/useUpdateEntry", () => ({
   useUpdateEntry: () => ({ mutateAsync: update, isPending: false }),
 }));
-vi.mock("@admin/hooks/queries/useDiscardWorkingDraft", async original => ({
-  ...(await original<
-    typeof import("@admin/hooks/queries/useDiscardWorkingDraft")
-  >()),
-  useDiscardWorkingDraft: () => ({ mutateAsync: discard, isPending: false }),
-}));
-vi.mock("@admin/hooks/queries/useDiscardSingleWorkingDraft", () => ({
-  useDiscardSingleWorkingDraft: () => ({
-    mutateAsync: discard,
-    isPending: false,
-  }),
-}));
 vi.mock("@admin/services/versionApi", async importOriginal => {
   const actual =
     await importOriginal<typeof import("@admin/services/versionApi")>();
-  return { ...actual, versionApi: { ...actual.versionApi, saveAutosave } };
+  return {
+    ...actual,
+    versionApi: {
+      ...actual.versionApi,
+      saveAutosave,
+      discardWorkingDraft: discard,
+    },
+  };
 });
 
 import type { DocumentLockChangeNotice } from "@admin/hooks/queries/useDocumentLock";
@@ -198,9 +193,11 @@ function Page({ kind }: { kind: Kind }): ReactElement {
   );
 }
 
+let client = createTestQueryClient();
+
 function Providers({ children }: { children: ReactNode }): ReactElement {
   return (
-    <QueryClientProvider client={createTestQueryClient()}>
+    <QueryClientProvider client={client}>
       <ShortcutProvider isApple={false}>{children}</ShortcutProvider>
     </QueryClientProvider>
   );
@@ -236,6 +233,7 @@ const beat = (name: string) =>
 
 beforeEach(() => {
   vi.clearAllMocks();
+  client = createTestQueryClient();
   registerComponent(VIEW, BuilderView as never);
   claimed = { change: null };
   useDocumentLock.mockImplementation(claim);
@@ -539,10 +537,13 @@ describe.each([
       await typedOver({ heading: "Opened + mine" });
       await expectTaken("Opened + mine");
     });
+  });
 
-    it("after the author discarded the pending change, whatever was unsaved", async () => {
-      await open(kind, timeMoves, PENDING);
+  describe("when the author discards the pending change", () => {
+    /** Discard it, with a title and a canvas unsaved, and see it through. */
+    async function discarded(): Promise<void> {
       discard.mockImplementation(async () => ({
+        message: "Discarded",
         item: stored({ heading: "Live", _isWorkingDraft: false }),
       }));
       await userEvent.type(heading(), " + mine");
@@ -554,10 +555,48 @@ describe.each([
           /discard/i.test(each.textContent ?? "")
         ) as HTMLElement
       );
-      await waitFor(() => expect(discard).toHaveBeenCalled());
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    }
+
+    it("loads its copy over whatever was unsaved, and tells of no change", async () => {
+      await open(kind, timeMoves, PENDING);
+      await discarded();
       act(() => readAgain());
+
       await waitFor(() => expect(heading().value).toBe("Live"));
       expect(strip()).toBe("");
+    });
+
+    it("does so where the copy reaches the form before the discard settles", async () => {
+      await open(kind, timeMoves, PENDING);
+      // The moment the answer enters the cache, which the page reads from.
+      const seed = client.setQueriesData.bind(client);
+      vi.spyOn(client, "setQueriesData").mockImplementation((...written) => {
+        const result = seed(...written);
+        act(() => readAgain());
+        expect(heading().value).toBe("Live");
+        expect(strip()).toBe("");
+        return result;
+      });
+      await discarded();
+      // The page reads it again after a discard, unchanged.
+      act(() => readAgain());
+
+      expect(client.setQueriesData).toHaveBeenCalled();
+      expect(heading().value).toBe("Live");
+      expect(strip()).toBe("");
+    });
+
+    it("keeps what was typed since when somebody else's version is read in place of its copy", async () => {
+      await open(kind, timeMoves, PENDING);
+      await discarded();
+      await userEvent.type(heading(), " + since");
+      const typed = heading().value;
+      stored({ heading: "The key's" });
+      act(() => readAgain());
+
+      expect(heading().value).toBe(typed);
+      expect(strip()).toContain("This document changed.");
     });
   });
 

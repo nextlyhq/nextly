@@ -49,9 +49,13 @@ export interface OwnWrites {
   stored?: StoredCopy;
   ownChange?: OwnChange;
   /**
-   * The author threw their pending change away: the next copy read replaces
-   * everything on screen, a field's own unsaved work included.
+   * The version the author's discard of their pending change answered: the
+   * copy of exactly that version replaces everything on screen, a field's own
+   * unsaved work included. Any other is judged as usual, so somebody else's
+   * newer version is never taken for the discard's.
    */
+  discarded?: string;
+  /** A refused publish is being recovered: its read replaces everything. */
   replaces?: boolean;
 }
 
@@ -125,6 +129,7 @@ export function resetDecision(
   if (last === undefined) return "full";
   if (last.id !== next.id || last.place !== next.place) return "full";
   if (ownSave.replaces === true) return "full";
+  if (isVersionMade(ownSave.discarded, next.rev)) return "full";
   // The exact version, asked before the times are: those can be equal, and a
   // copy passed over as the one on screen leaves the next save going out from
   // the version before the change.

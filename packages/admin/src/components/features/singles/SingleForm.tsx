@@ -195,6 +195,7 @@ import { useTakeoverLayout } from "@admin/hooks/useTakeoverLayout";
 import { editsOffered, useUpdateAnswer } from "@admin/hooks/useUpdateAnswer";
 import {
   versionForLanguage,
+  versionOf,
   type ShownCopy,
   type ShownCopyHandle,
 } from "@admin/lib/document-version";
@@ -1179,6 +1180,9 @@ export function SingleForm({
     slug: schema.slug,
     documentId: document.id,
     locale,
+    onAnswered: ({ item }) => {
+      ownSave.current.discarded = versionOf(item);
+    },
   });
   // A save or a discard in flight.
   const writePending = isSubmitting || discardMutation.isPending;
@@ -1772,7 +1776,6 @@ export function SingleForm({
       // With the version the copy started from: a discard moves the Single's
       // version, so the copy then starts from the one it answered.
       const result = await discardMutation.mutateAsync(version.startedFrom());
-      ownSave.current.replaces = true;
       version.adoptRead(result.item, {
         values: singleFormDefaults(schema, result.item as SingleDocumentData),
       });

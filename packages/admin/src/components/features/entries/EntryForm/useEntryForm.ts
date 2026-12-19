@@ -39,6 +39,7 @@ import {
   documentRecordingKey,
 } from "@admin/hooks/useDocumentAutosave";
 import { collectionSingularLabel } from "@admin/lib/collection-label";
+import { versionOf } from "@admin/lib/document-version";
 import {
   generateClientSchema,
   permissiveDocumentSchema,
@@ -1028,6 +1029,9 @@ export function useEntryForm({
     // document's discard falls to the default language, throwing away a pending
     // change the author is not looking at and leaving the one they are.
     locale,
+    onAnswered: ({ item }) => {
+      ownSave.current.discarded = versionOf(item);
+    },
   });
 
   // Singular label for UI
@@ -1270,7 +1274,6 @@ export function useEntryForm({
       // With the version the copy started from: a discard moves the entry's
       // version, so the copy then starts from the one it answered.
       const result = await discardMutation.mutateAsync(version.startedFrom());
-      ownSave.current.replaces = true;
       const live = getDefaultValues(fields, result.item);
       version.adoptRead(result.item, { values: live });
       form.reset(live);

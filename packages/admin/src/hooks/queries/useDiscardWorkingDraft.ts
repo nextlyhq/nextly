@@ -49,6 +49,11 @@ export interface UseDiscardWorkingDraftOptions {
    * default language, which the editor addresses without naming it.
    */
   locale?: string | null;
+  /**
+   * Called with the answer before any cache holds it, so an editor knows the
+   * copy for its own discard's however soon that copy reaches it.
+   */
+  onAnswered?: (response: DiscardWorkingDraftResponse) => void;
   /** Callback fired on a successful discard, with the live published document. */
   onSuccess?: (data: DiscardWorkingDraftResponse) => void;
   /** Callback fired on error. */
@@ -61,6 +66,7 @@ export function useDiscardWorkingDraft({
   collectionSlug,
   entryId,
   locale,
+  onAnswered,
   onSuccess,
   onError,
   showToast = true,
@@ -86,6 +92,7 @@ export function useDiscardWorkingDraft({
       ),
 
     onSuccess: data => {
+      onAnswered?.(data);
       // Seed the authoritative live row the discard returned into every scoped
       // variant of this entry's detail cache BEFORE invalidating. Otherwise the
       // cache keeps the now-deleted working draft (and `_isWorkingDraft: true`)

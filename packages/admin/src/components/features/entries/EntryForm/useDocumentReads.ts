@@ -166,7 +166,7 @@ export function useDocumentReads({
       shown.current = identity;
       shownDocument.current = document;
       heldOff.current = false;
-      ownSave.current.replaces = false;
+      ownSave.current.discarded = undefined;
       adoptRead(document, { values, another });
       form.reset(values);
       // Nothing a copy put into the form is in it any more.
