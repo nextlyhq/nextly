@@ -2164,9 +2164,22 @@ export abstract class DrizzleAdapter {
       // absence. Neither is a driver representation to decode.
       if (value == null || value instanceof Date) continue;
       decoded ??= { ...(row as Record<string, unknown>) };
-      decoded[jsName] = colDef.mapFromDriverValue(value);
+      // A date's wall clock is resolved on its own (`applyWallClockAliases`).
+      const given = isDateColumn(colDef)
+        ? value
+        : this.normalizeDriverValue(colDef, value);
+      decoded[jsName] = colDef.mapFromDriverValue(given);
     }
     return (decoded as T | undefined) ?? row;
+  }
+
+  /**
+   * What a dialect's own Drizzle driver does to a column's value before the
+   * column decodes it: its codecs, which hold some types' whole conversion, a
+   * MySQL boolean's for one. Nothing, unless the dialect says otherwise.
+   */
+  protected normalizeDriverValue(_column: unknown, value: unknown): unknown {
+    return value;
   }
 
   /**

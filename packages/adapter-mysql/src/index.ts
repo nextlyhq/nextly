@@ -78,6 +78,7 @@ import {
 } from "@nextlyhq/adapter-drizzle/version-check";
 import { and, eq, getColumns } from "drizzle-orm";
 import type { AnyRelations, Column, SQL } from "drizzle-orm";
+import { CodecsCollection } from "drizzle-orm/codecs";
 import {
   getTableConfig,
   mysqlTable,
@@ -85,6 +86,7 @@ import {
   type MySqlTable,
 } from "drizzle-orm/mysql-core";
 import { drizzle, type MySql2Database } from "drizzle-orm/mysql2";
+import { mysql2Codecs } from "drizzle-orm/mysql2/codecs";
 import type {
   Pool as CallbackPool,
   Connection as CallbackConnection,
@@ -393,6 +395,9 @@ function errnoOf(error: unknown): number | undefined {
   }
   return undefined;
 }
+
+/** The codecs a query of this adapter reads its rows through, for a row a raw statement returned. */
+const ROW_CODECS = new CodecsCollection(undefined as never, mysql2Codecs);
 
 /**
  * MySQL database adapter for Nextly.
@@ -1658,6 +1663,14 @@ export class MySqlAdapter extends DrizzleAdapter {
     return and(
       ...parts.map(([name, column]) => eq(column, record[name] as never))
     );
+  }
+
+  /** A column's value as this driver's own Drizzle queries read it: through the same codecs. */
+  protected override normalizeDriverValue(
+    column: unknown,
+    value: unknown
+  ): unknown {
+    return ROW_CODECS.apply(column as never, "normalize", value);
   }
 
   /** A `Date` on an undeclared key is spelled as a date field's column spells it. */

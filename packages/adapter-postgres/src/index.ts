@@ -97,6 +97,7 @@ import {
 } from "@nextlyhq/adapter-drizzle/types";
 import { checkDialectVersion } from "@nextlyhq/adapter-drizzle/version-check";
 import type { AnyRelations, SQL } from "drizzle-orm";
+import { CodecsCollection } from "drizzle-orm/codecs";
 import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import {
   getTableConfig,
@@ -481,6 +482,9 @@ function resolvedHost(client: object): string | undefined {
     ? client.host
     : undefined;
 }
+
+/** The codecs a query of this adapter reads its rows through, for a row a raw statement returned. */
+const ROW_CODECS = new CodecsCollection(undefined as never, postgresCodecs);
 
 /**
  * PostgreSQL database adapter for Nextly.
@@ -1238,7 +1242,7 @@ export class PostgresAdapter extends DrizzleAdapter {
 
     // Refused as the single-row insert is: a table this instance never
     // registered may not match what its code would write.
-    this.resolvedTableObject(table);
+    const tableObj = this.resolvedTableObject(table);
 
     // Build multi-row INSERT
     const columns = Object.keys(data[0]);
@@ -1272,7 +1276,10 @@ export class PostgresAdapter extends DrizzleAdapter {
     }
 
     try {
-      return await this.executeQuery<T>(sql, params);
+      // The driver hands a decimal and a big integer over as text. A read
+      // decodes them through the column, so this does too.
+      const rows = await this.executeQuery<T>(sql, params);
+      return rows.map(row => this.mapRowFromRawSql(tableObj, row));
     } catch (error) {
       throw this.handleQueryError(error, "insertMany", table);
     }
@@ -1281,6 +1288,14 @@ export class PostgresAdapter extends DrizzleAdapter {
   // ============================================================
   // Protected Helper Methods
   // ============================================================
+
+  /** A column's value as this driver's own Drizzle queries read it: through the same codecs. */
+  protected override normalizeDriverValue(
+    column: unknown,
+    value: unknown
+  ): unknown {
+    return ROW_CODECS.apply(column as never, "normalize", value);
+  }
 
   /**
    * Ensures pool is connected and returns it.
