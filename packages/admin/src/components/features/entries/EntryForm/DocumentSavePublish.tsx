@@ -68,16 +68,24 @@ import {
 import { useHostedRecoveryOffer } from "./RecoveryOfferContext";
 import { ReviewStageMark } from "./ReviewStageMark";
 import {
+  CHECKING_ACCESS,
   LAST_VISIT_NOTICE,
   NOTHING_TO_SAVE,
   goesLiveText,
   publishButtonView,
+  publishPlace,
   saveButtonView,
   type PublishButtonView,
   type SaveButtonView,
   type ScheduledPublish,
 } from "./save-publish-state";
 import { LastVisitChip, RecoveryOfferChip } from "./SaveStateIndicator";
+import {
+  inertWhen,
+  pressRefused,
+  settlingMark,
+  useSettling,
+} from "./settled-press";
 import {
   NOTHING_CHANGED_REASON,
   type DocumentActionBindings,
@@ -262,6 +270,7 @@ function HostedSaveAndPublish({
         }
       />
     ) : null;
+  const savePlace = savePlaceOf(publish, reviewLead, hasRows);
 
   return (
     <FailureNotice failure={failure}>
@@ -302,6 +311,7 @@ function HostedSaveAndPublish({
                   view={save}
                   leads={saveLeads}
                   joined={saveArrow !== null}
+                  place={savePlace}
                 />
               }
             />
@@ -313,6 +323,7 @@ function HostedSaveAndPublish({
                 joined={saveArrow !== null}
                 held={held}
                 onPress={runSave}
+                place={savePlace}
               />
             </WithTooltip>
           )}
@@ -320,6 +331,7 @@ function HostedSaveAndPublish({
         </div>
         <PublishPlace
           reviewLead={reviewLead}
+          reviewStage={hosted.reviewPart?.stage ?? null}
           publish={publish}
           held={publishHeld}
           onPublish={() => {
@@ -353,6 +365,7 @@ function HostedSaveAndPublish({
  */
 function PublishPlace({
   reviewLead,
+  reviewStage,
   publish,
   held,
   onPublish,
@@ -360,6 +373,8 @@ function PublishPlace({
   danger,
 }: {
   reviewLead: Bound | undefined;
+  /** The stage the part on screen stands in, where it stands in one. */
+  reviewStage: string | null;
   publish: PublishButtonView | null;
   /** Why Publish can't run now, where it can't. */
   held: string | undefined;
@@ -367,19 +382,21 @@ function PublishPlace({
   options: Bound[];
   danger: Bound[];
 }): JSX.Element | null {
-  if (reviewLead !== undefined) {
-    return (
-      <CompactLeadingAction
-        primary={reviewLead}
-        options={options}
-        danger={danger}
-      />
-    );
-  }
-  if (publish === null) return null;
   // An arrow only where it has a row to hold: one that opens empty reads
   // as broken.
   const hasRows = options.length + danger.length > 0;
+  if (reviewLead !== undefined) {
+    return (
+      <SettlingLead place={leadPlaceOf(reviewLead, reviewStage, hasRows)}>
+        <CompactLeadingAction
+          primary={reviewLead}
+          options={options}
+          danger={danger}
+        />
+      </SettlingLead>
+    );
+  }
+  if (publish === null) return null;
   return (
     <div className="flex items-center" data-publish-split="">
       <WithTooltip
@@ -407,6 +424,85 @@ function PublishPlace({
   );
 }
 
+/**
+ * What decides where Save is drawn: what stands after it (Publish and its
+ * words, a review step leading in its place, the arrow beside either or
+ * beside Save). A press on Save just as that changes is not taken: see
+ * `useSettling`.
+ */
+function savePlaceOf(
+  publish: PublishButtonView | null,
+  reviewLead: Bound | undefined,
+  hasRows: boolean
+): string {
+  // Publish's words only where Publish is drawn: a review step leading takes
+  // its place, and Publish's words changing beside it then move nothing.
+  const after =
+    reviewLead === undefined ? (publish?.label ?? "") : reviewLead.action.label;
+  return [after, reviewLead === undefined, hasRows].join("|");
+}
+
+/**
+ * Whether a press on Save acts. Changes from the last visit still open their
+ * offer while Save is held: Discard stays the author's, and the offer's Save
+ * says why it waits.
+ */
+function saveActs(view: SaveButtonView, held: string | undefined): boolean {
+  if (view.kind === "offered") return true;
+  return (view.kind === "save" || view.kind === "retry") && held === undefined;
+}
+
+/**
+ * Which review step leads in Publish's place, and how it is drawn: the step,
+ * the stage it leaves, its words and whether an arrow joins it. Its words
+ * alone don't say it became another step, since two stages can each be left
+ * by an "Approve"; nor does the step alone, since one step can leave more
+ * than one stage. Nothing here changes when the same step is drawn again, by
+ * an edit or by the review state read again.
+ */
+function leadPlaceOf(
+  lead: Bound,
+  stage: string | null,
+  hasRows: boolean
+): string {
+  return JSON.stringify([stage, lead.action.id, lead.action.label, hasRows]);
+}
+
+/**
+ * A review step leading in Publish's place, refusing a pointer press as it
+ * appears, as Publish does, since it can come where Save stood a moment
+ * before; and as it becomes another step, so the second press of a double
+ * click on one doesn't take the next. Pointer presses only: the step and its arrow keep the focus order
+ * and take a keyboard press at once. Meanwhile the browser passes the
+ * pointer through it, which a script that waits for a control to take the
+ * pointer before it clicks waits out; the capture below refuses what still
+ * arrives.
+ */
+function SettlingLead({
+  place,
+  children,
+}: {
+  /** Which step leads, and how it is drawn; see `leadPlaceOf`. */
+  place: string;
+  children: ReactNode;
+}): JSX.Element {
+  const settling = useSettling(place, { fromArrival: true });
+  return (
+    <div
+      className={cn("contents", settling && "pointer-events-none")}
+      {...settlingMark(settling)}
+      onClickCapture={event => {
+        if (pressRefused(true, settling, event)) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+      }}
+    >
+      {children}
+    </div>
+  );
+}
+
 /** The arrow beside a quiet Save that leads: no fill, as Save has none. */
 const ARROW_QUIET =
   "border-input border-l-input bg-transparent text-foreground hover:bg-muted";
@@ -417,6 +513,9 @@ const ARROW_QUIET =
  * the page), or that nothing here can publish what is on screen.
  */
 function publishReason(hosted: DocumentActionBindings): string | undefined {
+  // Held in its place while the person's access is asked: see
+  // `publishPlace`.
+  if (publishPlace(hosted.lifecycle) === "held") return CHECKING_ACCESS;
   if (hosted.publishLatest === undefined) return CANT_PUBLISH;
   const offered = hosted.actions.find(action => action.id === "publish");
   return offered?.disabledReason ?? hosted.bindings.publish?.disabledReason;
@@ -522,16 +621,16 @@ const SaveButton = forwardRef<
     /** Why it can't save now, where it otherwise would. */
     held?: string | undefined;
     onPress?: () => void;
+    /** What decides where it is drawn; see `useSettling`. */
+    place: string;
   } & ComponentPropsWithoutRef<"button">
 >(function SaveButton(
-  { view, leads, joined, held, onPress, onClick, ...trigger },
+  { view, leads, joined, held, onPress, place, onClick, ...trigger },
   ref
 ) {
-  // Changes from the last visit still open their offer while Save is held:
-  // Discard stays the author's, and the offer's Save says why it waits.
-  const acts =
-    view.kind === "offered" ||
-    ((view.kind === "save" || view.kind === "retry") && held === undefined);
+  // Only a move counts: Save drawn as the page opens is where it was aimed.
+  const settling = useSettling(place, { fromArrival: false });
+  const acts = saveActs(view, held);
   const quiet = view.kind === "saved" || view.kind === "saving";
   return (
     <Button
@@ -542,8 +641,9 @@ const SaveButton = forwardRef<
       data-action="save"
       data-state-kind={view.kind}
       {...trigger}
-      aria-disabled={acts ? undefined : true}
+      aria-disabled={inertWhen(!acts, settling)}
       aria-busy={view.kind === "saving" ? true : undefined}
+      {...settlingMark(settling)}
       {...(held === undefined || view.kind === "offered"
         ? {}
         : { "aria-description": held })}
@@ -555,7 +655,7 @@ const SaveButton = forwardRef<
         trigger.className
       )}
       onClick={event => {
-        if (!acts) {
+        if (pressRefused(acts, settling, event)) {
           event.preventDefault();
           return;
         }
@@ -604,6 +704,12 @@ const PublishButton = forwardRef<
   { view, onPress, reason, joined, onClick, ...trigger },
   ref
 ) {
+  // Arriving counts too: a Publish that appears where Save stood a moment
+  // ago is exactly the press to refuse. Its words and its arrow decide its
+  // width, so where its edge is.
+  const settling = useSettling(`${view.label}|${joined}`, {
+    fromArrival: true,
+  });
   const acts = publishActs(view);
   const held = acts && reason !== undefined;
   const quiet = publishQuiet(view);
@@ -617,8 +723,9 @@ const PublishButton = forwardRef<
       data-primary="true"
       data-state-kind={view.kind}
       {...trigger}
-      aria-disabled={!acts || held ? true : undefined}
+      aria-disabled={inertWhen(!acts, held, settling)}
       aria-busy={view.kind === "publishing" ? true : undefined}
+      {...settlingMark(settling)}
       {...(held ? { "aria-description": reason } : {})}
       className={cn(
         "gap-1.5",
@@ -628,7 +735,7 @@ const PublishButton = forwardRef<
         trigger.className
       )}
       onClick={event => {
-        if (!acts || held) {
+        if (held || pressRefused(acts, settling, event)) {
           event.preventDefault();
           return;
         }

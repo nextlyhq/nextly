@@ -1,5 +1,30 @@
 # @nextlyhq/adapter-sqlite
 
+## 0.0.2-alpha.101
+
+### Patch Changes
+
+- [#6283](https://github.com/nextlyhq/nextly/pull/6283) [`86bd428`](https://github.com/nextlyhq/nextly/commit/86bd428178eb3a3f4d27e51db7579e69e3bbdbba) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - In the page builder, a page that still holds a value for a component property that was never made now says what to do wherever its Save is refused. A locked placement no longer keeps the values of every other placement on the page: those come off, and the message names the block to unlock. An Undo pressed while the page is being saved, or closed to its form, no longer puts such a value back into what is saved. And where the page is saved without the builder, from its plain form or by an API call, the refusal names the placement, the component and the property to remove, and says that opening the page in the page builder and saving it there takes the value off.
+
+- [#6281](https://github.com/nextlyhq/nextly/pull/6281) [`4e1a37c`](https://github.com/nextlyhq/nextly/commit/4e1a37c4b81b01e7db6a60f1de713324c976bb27) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - Accounts: a confirmation email no longer disappears when the job queue runs late. An email that waited longer than its code lasts (10 minutes by default) now goes out with its link, which still works, and says nothing of a code; before, nothing was sent and the job showed as succeeded. The same goes for confirming a new address. When the link itself has expired, the job shows as failed with `ACCOUNTS_EMAIL_LINK_EXPIRED`, for password resets and invitations too.
+
+  These late emails have two templates of their own: "Verify an address, sent after its code expired" and "Confirm a new address, sent after its code expired". If you translated or branded the first email of either, edit its second one too: it doesn't take the first one's wording, sender, reply-to, email provider or chosen layout. Switching the first one off switches its second one off too. Run the job queue at least every 5 minutes, so visitors get their code.
+
+  Email: a template that Nextly or a running plugin ships now sends before its first start has stored it, or where the database takes no writes, instead of failing as not found. A plugin can mark a template as sent in place of another of its own with `sentInPlaceOf` (experimental), so it is off whenever that one is.
+
+  Jobs: a handler can throw the new `UnrecoverableJobError` (experimental) with a code to end its job as failed at once, without spending its retries.
+
+- [#6286](https://github.com/nextlyhq/nextly/pull/6286) [`f540056`](https://github.com/nextlyhq/nextly/commit/f54005660a76064bb4a42a5aa6e55c48ab2c5870) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - In the page builder, "Load current version" now loads it. When your save was refused because someone else had changed the page, choosing it closed the message but left your own layout on the canvas, and your next save then replaced their work without asking. The canvas now shows their version, and your edits are kept in a recovery point you can restore.
+
+  A save from the page builder can also no longer go over someone else's newer layout because the page was read again in the background, after a deploy or a lost connection for example. It is refused, and you choose what to do. The same holds for components, sections, templates and Singles edited in the builder, for Publish, and after you leave the builder for the form.
+
+  You can now also be asked about a change of your own. If a plugin's panel changes the very field you are editing, your next save is refused rather than going over it, and the message says it may have been you, from another tab or another action on the page.
+
+- [#6287](https://github.com/nextlyhq/nextly/pull/6287) [`0f57632`](https://github.com/nextlyhq/nextly/commit/0f5763297867a1bd0b11522f33dd9d5f88b72ff1) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - Saving a shared style no longer makes the page-builder canvas drop the site's fonts for a moment. The canvas kept the font rules in the same style element as everything else, so each saved style had the browser load every font again and draw the words in another one meanwhile. They now have an element of their own, written again only when the fonts change.
+
+- Updated dependencies [[`86bd428`](https://github.com/nextlyhq/nextly/commit/86bd428178eb3a3f4d27e51db7579e69e3bbdbba), [`4e1a37c`](https://github.com/nextlyhq/nextly/commit/4e1a37c4b81b01e7db6a60f1de713324c976bb27), [`f540056`](https://github.com/nextlyhq/nextly/commit/f54005660a76064bb4a42a5aa6e55c48ab2c5870), [`0f57632`](https://github.com/nextlyhq/nextly/commit/0f5763297867a1bd0b11522f33dd9d5f88b72ff1)]:
+  - @nextlyhq/adapter-drizzle@0.0.2-alpha.101
+
 ## 0.0.2-alpha.100
 
 ### Patch Changes
