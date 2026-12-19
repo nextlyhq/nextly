@@ -15,6 +15,7 @@ import { expect, type APIRequestContext, type Page } from "@playwright/test";
 
 import { openEditorWith } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
+import { entryWrite, publishFromBar } from "./support/entry-writes";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 import { canvasFrame } from "./support/canvas-frame";
@@ -83,7 +84,7 @@ async function openDraftPage(page: Page): Promise<string> {
 async function unpublish(page: Page, id: string): Promise<void> {
   await end(page).getByRole("button", { name: "More ways to publish" }).click();
   await page.getByRole("menuitem", { name: "Unpublish" }).click();
-  const unpublished = pageWrite(page, id);
+  const unpublished = entryWrite(page, id);
   await page
     .getByRole("alertdialog")
     .getByRole("button", { name: "Unpublish" })
@@ -121,16 +122,6 @@ async function arrowRows(page: Page, arrow: string): Promise<string[]> {
   return rows;
 }
 
-/** The write of this page, and not the other requests under its path. */
-function pageWrite(page: Page, id: string) {
-  return page.waitForResponse(
-    response =>
-      new URL(response.url()).pathname.endsWith(`/entries/${id}`) &&
-      ["PATCH", "PUT"].includes(response.request().method()) &&
-      response.ok()
-  );
-}
-
 test.describe("the top bar's far end", () => {
   test.describe.configure({ timeout: 240_000 });
 
@@ -163,16 +154,13 @@ test.describe("the top bar's far end", () => {
     await expect(saveButton(page)).toHaveText("Save");
     await expect(publishButton(page)).toHaveText("Publish");
 
-    const saved = pageWrite(page, id);
+    const saved = entryWrite(page, id);
     await saveButton(page).click();
     await saved;
     await expect(saveButton(page)).toHaveText("Saved");
     await expect(status(page)).toHaveText("Page status: Draft");
 
-    const published = pageWrite(page, id);
-    await publishButton(page).click();
-    await published;
-    await expect(publishButton(page)).toHaveText("Published");
+    await publishFromBar(page, id);
     await expect(status(page)).toHaveText("Page status: Published");
 
     // Unpublished with nothing saved beside it: Publish, and Draft.
@@ -181,13 +169,10 @@ test.describe("the top bar's far end", () => {
     await expect(status(page)).toHaveText("Page status: Draft");
 
     // Published again, then an edit saved beside the live page.
-    const again = pageWrite(page, id);
-    await publishButton(page).click();
-    await again;
-    await expect(publishButton(page)).toHaveText("Published");
+    await publishFromBar(page, id);
     await removeBlock(page, "bar-first");
     await expect(publishButton(page)).toHaveText("Publish changes");
-    const kept = pageWrite(page, id);
+    const kept = entryWrite(page, id);
     await saveButton(page).click();
     await kept;
     await expect(saveButton(page)).toHaveText("Saved");
@@ -227,7 +212,7 @@ test.describe("the top bar's far end", () => {
     );
 
     await page.unroute(write);
-    const saved = pageWrite(page, id);
+    const saved = entryWrite(page, id);
     await saveButton(page).click();
     await saved;
     await expect(saveButton(page)).toHaveText("Saved");
