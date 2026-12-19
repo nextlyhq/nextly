@@ -11,7 +11,10 @@
  */
 import { afterEach, describe, expect, it } from "vitest";
 
-import { grantTo } from "../../../__tests__/fixtures/permission-holders";
+import {
+  grantTo,
+  userWhoMay,
+} from "../../../__tests__/fixtures/permission-holders";
 import {
   checkbox,
   defineCollection,
@@ -66,6 +69,20 @@ const fields = (required: boolean) => [
     fields: [text({ name: "note", required }), number({ name: "rank" })],
   }),
   fieldGroup({ name: "card", component: "card" }),
+  group({
+    name: "wrap",
+    fields: [
+      text({ name: "note" }),
+      fieldGroup({ name: "inside", component: "card" }),
+    ],
+  }),
+  repeater({
+    name: "items",
+    fields: [
+      number({ name: "rank" }),
+      fieldGroup({ name: "inside", component: "card" }),
+    ],
+  }),
 ];
 
 /**
@@ -88,9 +105,19 @@ const values = (locale: string, inside = locale): Doc => ({
     label: `label ${inside}`,
     featured: true,
     chart: { caption: `chart ${inside}` },
-    box: { line: `line ${inside}`, wide: true },
-    steps: [{ id: "s1", step: `step ${inside}`, done: true }],
   },
+  // A field group placed inside a group, and inside a repeater's row.
+  wrap: {
+    note: `note ${inside}`,
+    inside: { label: `in a group ${inside}`, featured: true },
+  },
+  items: [
+    {
+      id: "i1",
+      rank: 1,
+      inside: { label: `in a row ${inside}`, featured: true },
+    },
+  ],
 });
 
 interface Door {
@@ -218,14 +245,6 @@ async function boot(
           // A value of any shape kept whole per language, as a plugin's
           // field keeps one.
           json({ name: "chart", localized: true }),
-          group({
-            name: "box",
-            fields: [text({ name: "line" }), checkbox({ name: "wide" })],
-          }),
-          repeater({
-            name: "steps",
-            fields: [text({ name: "step" }), checkbox({ name: "done" })],
-          }),
         ],
       }),
     ],
@@ -357,25 +376,60 @@ describeEachDialect("a shared field's change goes live", dialect => {
     describe.each([{ locales: ["en"] }, { locales: ["en", "de"] }])(
       "an entry with $locales",
       ({ locales }) => {
-        it("published from the list", async () => {
-          const d = await published(entryDoor, "entry", locales);
-          await d.save({ author: "Ada" }, "en");
-          const done = await (
-            t!.getService("collectionsHandler") as CollectionsHandler
-          )
-            .getEntryService()
-            .bulkUpdateEntries({
-              collectionName: SLUG,
-              ids: [d.id],
-              data: { status: "published", _overwrite: true },
-              ...TRUSTED,
+        it.each([
+          ["one field", () => ({ author: "Ada" })],
+          ["the whole form", () => ({ ...held("en"), author: "Ada" })],
+        ])(
+          "published from the list after %s was saved",
+          async (_sent, sends) => {
+            const d = await published(entryDoor, "entry", locales);
+            await d.save(sends(), "en");
+            const done = await (
+              t!.getService("collectionsHandler") as CollectionsHandler
+            )
+              .getEntryService()
+              .bulkUpdateEntries({
+                collectionName: SLUG,
+                ids: [d.id],
+                data: { status: "published", _overwrite: true },
+                ...TRUSTED,
+              });
+            expect(done, JSON.stringify(done)).toMatchObject({
+              successCount: 1,
+              failedCount: 0,
             });
-          expect(done, JSON.stringify(done)).toMatchObject({
-            successCount: 1,
-            failedCount: 0,
-          });
-          await expectKept(d, locales);
-        });
+            await expectKept(d, locales);
+          }
+        );
+
+        it.each([
+          ["one field", () => ({ author: "Ada" })],
+          ["the whole form", () => ({ ...held("en"), author: "Ada" })],
+        ])(
+          "published by somebody who may only publish, after %s was saved",
+          async (_sent, sends) => {
+            const d = await published(entryDoor, "entry", locales);
+            await d.save(sends(), "en");
+            const publisher = await userWhoMay(t!, "publisher", "publish", [
+              SLUG,
+            ]);
+            await grantTo(t!, publisher, "read", [SLUG]);
+            dataOf(
+              await (t!.getService("collectionsHandler") as CollectionsHandler)
+                .getEntryService()
+                .updateEntry(
+                  {
+                    collectionName: SLUG,
+                    entryId: d.id,
+                    locale: "en",
+                    user: { id: publisher },
+                  },
+                  { status: "published", _overwrite: true }
+                )
+            );
+            await expectKept(d, locales);
+          }
+        );
 
         it("published by a scheduled release", async () => {
           const d = await published(entryDoor, "entry", locales);

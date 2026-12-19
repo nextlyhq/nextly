@@ -428,7 +428,6 @@ import {
 } from "../../i18n/runtime/component-shapes";
 import {
   sameSharedStructure,
-  splitSharedStructure,
   type SharedStructureShape,
 } from "../../i18n/shared-structure";
 import { stopReleasesHolding } from "../../releases/early-stop";
@@ -538,7 +537,6 @@ import {
   storePartDrafts,
   translatedWhenSharedChanged,
   withPendingChange,
-  type PartKeys,
 } from "../../versions/part-drafts";
 import {
   judgeSharedValues,
@@ -1345,22 +1343,6 @@ function withTranslation(
     if (value !== undefined || !(name in entry)) entry[name] = value;
   }
   return entry;
-}
-
-/** `values` with no text: each repeater, group and component as every language shares it. */
-function structuresAlone(
-  values: Record<string, unknown>,
-  keys: PartKeys
-): Record<string, unknown> {
-  return Object.fromEntries(
-    Object.entries(values).map(([name, value]) => {
-      const shape = keys.structured.get(name);
-      return [
-        name,
-        shape ? splitSharedStructure(value, shape).structure : value,
-      ];
-    })
-  );
 }
 
 /**
@@ -12298,9 +12280,7 @@ export class CollectionMutationService extends BaseService {
               ? translation
               : null,
           ...(sharedKeys ? { structuresFrom: folded.localizedUpdate } : {}),
-          componentFieldData: sharedKeys
-            ? structuresAlone(folded.componentFieldData, sharedKeys)
-            : folded.componentFieldData,
+          componentFieldData: folded.componentFieldData,
           manyToManyData: folded.manyToManyData,
           // The promoted document with what the write lifted out of it put
           // back, as a publish of this language alone hands it on.
@@ -13547,6 +13527,7 @@ export class CollectionMutationService extends BaseService {
                     promotion?.context.manyToManyFields ?? manyToManyFields,
                   componentFieldData: promoted.componentFieldData,
                   componentLocale: promoted.locale ?? undefined,
+                  sharedPartAlone: promoted.structuresFrom !== undefined,
                   manyToManyData: promoted.manyToManyData,
                   caller: params,
                   // The publish's write in this language, on its transaction.
@@ -13565,7 +13546,12 @@ export class CollectionMutationService extends BaseService {
                 const componentLocale =
                   promoted.translation?.writeLocale ??
                   this.componentSnapshotLocale(promoted.locale ?? undefined);
-                if (componentLocale !== null) {
+                // The shared part's own change wrote no language's text, so
+                // there is none whose origin it could record.
+                if (
+                  componentLocale !== null &&
+                  promoted.structuresFrom === undefined
+                ) {
                   await this.recordComponentProvenance(tx, {
                     entryId: params.entryId,
                     locale: componentLocale,
@@ -17403,6 +17389,8 @@ export class CollectionMutationService extends BaseService {
        * translatable values in, to its own companion.
        */
       componentLocale: string | undefined;
+      /** See `SaveComponentDataParams.sharedPartAlone`. */
+      sharedPartAlone?: boolean;
       manyToManyData: Record<string, string[]>;
       /** Who the write is made as, for each instance's own field rules. */
       caller: {
@@ -17429,6 +17417,7 @@ export class CollectionMutationService extends BaseService {
         fields: args.fields as unknown as FieldConfig[],
         data: componentData,
         locale: args.componentLocale,
+        ...(args.sharedPartAlone ? { sharedPartAlone: true } : {}),
         // A component instance is validated by its own pass inside the
         // field-group service, so the request has to travel with it for a
         // field rule nested in a field group to see the same `user` a
