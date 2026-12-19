@@ -29,4 +29,6 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-Nextly recognises a duplicate record by the code the database gives, not by the words of its error. Those words change with the server's language and version. A start that registers Singles and collections from code no longer takes another failure for a registration that is already there because its text speaks of a duplicate.
+A failure while Nextly registers the collections and Singles in your code is now reported even where its text mentions "duplicate" or "already exists". Where the collection or Single was there already, such a failure was taken for a registration made earlier and stayed hidden. Nextly now recognises a duplicate by the code the database gives, not by the words, which change with the server's language and version.
+
+If a start stops on such an error for the first time after this update, the problem was there before. The error names the collection or Single: fix what it says, or run `nextly migrate` if it names a missing table or column, and start again.
