@@ -18,8 +18,10 @@
 import {
   expect,
   type APIRequestContext,
+  type JSHandle,
   type Locator,
   type Page,
+  type Request,
 } from "@playwright/test";
 
 import { block, clickBlock, selection } from "./canvas/editor-driver";
@@ -125,13 +127,35 @@ async function typeInHeading(page: Page, words: string): Promise<Locator> {
   return text;
 }
 
-/** The write of this page, and not the other requests under its path. */
+/**
+ * Every set of words the bar's button says from now on, each once it changes.
+ * Read off the bar, since the button is drawn as another element where its
+ * tooltip comes or goes.
+ */
+function wordsSaid(
+  page: Page,
+  action: "save" | "publish"
+): Promise<JSHandle<string[]>> {
+  return bar(page).evaluateHandle((end, name) => {
+    const now = () =>
+      end.querySelector(`[data-action="${name}"]`)?.textContent ?? "gone";
+    const said = [now()];
+    new MutationObserver(() => {
+      if (said.at(-1) !== now()) said.push(now());
+    }).observe(end, { subtree: true, childList: true, characterData: true });
+    return said;
+  }, action);
+}
+
+/** Whether a request writes this page, and not something under its path. */
+const isPageWrite = (request: Request, id: string): boolean =>
+  new URL(request.url()).pathname.endsWith(`/entries/${id}`) &&
+  ["PATCH", "PUT"].includes(request.method());
+
+/** The write of this page, once it is stored. */
 function pageWrite(page: Page, id: string) {
   return page.waitForResponse(
-    response =>
-      new URL(response.url()).pathname.endsWith(`/entries/${id}`) &&
-      ["PATCH", "PUT"].includes(response.request().method()) &&
-      response.ok(),
+    response => isPageWrite(response.request(), id) && response.ok(),
     { timeout: 30_000 }
   );
 }
@@ -253,13 +277,10 @@ test.describe("a value still being typed in the panel", () => {
         // Settled after the first keystroke's change, so the press alone
         // decides.
         await expect(bar(page).locator("[data-settling]")).toHaveCount(0);
-        const words = await button.evaluateHandle(drawn => {
-          const said = [drawn.textContent];
-          new MutationObserver(() => said.push(drawn.textContent)).observe(
-            drawn,
-            { subtree: true, childList: true, characterData: true }
-          );
-          return said;
+        const words = await wordsSaid(page, action);
+        const writes: Request[] = [];
+        page.on("request", request => {
+          if (isPageWrite(request, id)) writes.push(request);
         });
         const box = (await button.boundingBox())!;
         const x = { start: 8, middle: box.width / 2, end: box.width - 8 }[part];
@@ -274,6 +295,16 @@ test.describe("a value still being typed in the panel", () => {
           ? publishedWords(page, id)
           : savedWords(page, id));
         expect(kept.label, part).toBe("Names");
+        await expect(button).toHaveText(
+          action === "publish" ? "Published" : "Saved"
+        );
+        // One press, one write: publishing only from Publish.
+        expect(
+          writes.map(
+            write => (write.postDataJSON() as { status?: string }).status
+          ),
+          part
+        ).toEqual([action === "publish" ? "published" : undefined]);
         // From its own words to what the press does, and nothing between.
         const said = (await words.jsonValue()).slice(0, 2);
         expect(said, part).toEqual(
@@ -293,17 +324,9 @@ test.describe("a value still being typed in the panel", () => {
     await typeInLabel(page, "s");
     const save = saveButton(page);
     await expect(save).toHaveText("Save");
-    const words = await save.evaluateHandle(drawn => {
-      const said = new Set([drawn.textContent]);
-      new MutationObserver(() => said.add(drawn.textContent)).observe(drawn, {
-        subtree: true,
-        childList: true,
-        characterData: true,
-      });
-      return said;
-    });
+    const words = await wordsSaid(page, "save");
     await typeInHeading(page, "s");
-    expect(await words.evaluate(said => [...said])).toEqual(["Save"]);
+    expect(await words.jsonValue()).toEqual(["Save"]);
 
     const written = pageWrite(page, id);
     await page.keyboard.press("Control+s");
