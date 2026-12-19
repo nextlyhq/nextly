@@ -14586,14 +14586,16 @@ export class CollectionMutationService extends BaseService {
       columns: ["status"],
       where: this.whereEq("id", args.entryId),
     });
-    if (row === null || row === undefined) return false;
+    // Its own status settles it for an entry that is public, the usual case,
+    // without reading its languages.
+    const own = { lifecycle: true, status: row?.status, languages: [] };
+    if (!isUnpublished(own)) return false;
     const companion = await this.fileManager.loadCompanionSchema(
       args.collectionName,
       tx.getDrizzle()
     );
     return isUnpublished({
-      lifecycle: true,
-      status: row.status,
+      ...own,
       languages: await this.languageStatusesOn(current, companion, args),
     });
   }
