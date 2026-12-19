@@ -81,6 +81,7 @@ import {
   applyFieldReadAccess,
   callerAccessGrants,
 } from "../shared/lib/field-level-registry";
+import { withRecordedTypes } from "../shared/lib/recorded-values";
 
 import { requireRouteCollectionAccess } from "./route-auth";
 
@@ -678,6 +679,10 @@ export async function redactSnapshotForUser(
   // place where absence must stop the read.
   const { fields, componentFields } =
     schema ?? (await currentRedactionSchema(scopeKind, slug));
+  // A first version recorded before rows were put in their fields' types holds
+  // a checkbox as 0 or 1. Read as a later version is, and before any rule is
+  // asked, since a rule may compare the value.
+  Object.assign(entry, withRecordedTypes(entry, fields));
   if (fields.length > 0) {
     stripPasswordsThroughComponents(entry, fields, componentFields);
   }

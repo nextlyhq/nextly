@@ -18,6 +18,8 @@
 
 import type { FieldConfig } from "../../collections/fields/types";
 import { IMMUTABLE_SYSTEM_FIELDS_ANY_ENTITY } from "../../lib/immutable-system-fields";
+import { withRecordedTypes } from "../../shared/lib/recorded-values";
+import { topLevelFields } from "../../shared/lib/top-level-fields";
 import { fieldGroupSlugList } from "../field-groups/storage/field-group-field-type";
 import {
   currentFieldGroupTypeKey,
@@ -313,33 +315,6 @@ function containsLocalizedField(
           );
     });
   });
-}
-
-/**
- * Fields addressable at the document's top level.
- *
- * A group with no name is presentational: it exists to lay fields out, and its
- * children are stored at this level rather than under the group. Treating it as
- * one key would drop every field inside it as unknown.
- */
-function topLevelFields(fields: FieldConfig[]): Map<string, FieldConfig> {
-  const byName = new Map<string, FieldConfig>();
-
-  const walk = (list: FieldConfig[]): void => {
-    for (const field of list) {
-      if (typeof field.name === "string" && field.name.length > 0) {
-        byName.set(field.name, field);
-        continue;
-      }
-
-      // Presentational groups nest, so flattening one level would leave a
-      // grandchild's key looking like a field the schema no longer has.
-      if (field.type === "group") walk(inlineChildren(field) ?? []);
-    }
-  };
-
-  walk(fields);
-  return byName;
 }
 
 /**
@@ -649,6 +624,9 @@ export function buildRestorePayload(
 
   const known = topLevelFields(fields);
   const { componentSchemas } = context;
+  // A first version recorded before rows were put in their fields' types holds
+  // a checkbox as 0 or 1 and a decimal as text, which the write would refuse.
+  const stored = withRecordedTypes(snapshot as Record<string, unknown>, fields);
 
   /** System columns that exist only when the entity actually has them. */
   const systemColumns = new Map<string, boolean>([
@@ -660,7 +638,7 @@ export function buildRestorePayload(
   const payload: Record<string, unknown> = {};
   const droppedFields: string[] = [];
 
-  for (const [key, value] of Object.entries(snapshot)) {
+  for (const [key, value] of Object.entries(stored)) {
     if (IMMUTABLE_FIELDS.has(key)) continue;
 
     const field = known.get(key);

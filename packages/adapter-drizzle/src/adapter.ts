@@ -302,6 +302,24 @@ function isDateColumn(colDef: unknown): colDef is DecodableColumn {
 }
 
 /**
+ * Matches the `dataType` of a column whose driver value can be another JS type
+ * than a Drizzle query gives: a boolean a database keeps as 1 or 0, a decimal
+ * or a big integer a driver answers as text, and a date. In the bare form and
+ * the object-qualified one, as {@link DATE_DATA_TYPE}.
+ */
+const DECODED_DATA_TYPE = /(?:^|\s)(?:date|boolean|number)$/;
+
+/** Whether a column's driver value is to be decoded as a Drizzle query decodes it. */
+function isDecodedColumn(colDef: unknown): colDef is DecodableColumn {
+  if (!colDef || typeof colDef !== "object") return false;
+  const candidate = colDef as Partial<DecodableColumn>;
+  return (
+    typeof candidate.mapFromDriverValue === "function" &&
+    DECODED_DATA_TYPE.test(String(candidate.dataType))
+  );
+}
+
+/**
  * Whether a date column records the zone its value belongs to.
  *
  * A column declared WITH a time zone stores an instant, so a driver reading it
@@ -2110,20 +2128,23 @@ export abstract class DrizzleAdapter {
   }
 
   /**
-   * Decode a raw-SQL result row's DATE column values the way a Drizzle query
-   * would, so a write answers with the same representation a read of the same
-   * column gives.
+   * Decode a raw-SQL result row's date, boolean and number values the way a
+   * Drizzle query would, so a write answers with the same representation a
+   * read of the same column gives.
    *
    * A Drizzle query path runs every value through its column definition; a
-   * raw-SQL path does not, so a dialect that stores a timestamp as a number
-   * answers a write with that number while every read answers a `Date`. Only
-   * date columns are touched, and a value that is already a `Date` is left
-   * alone, so a driver that decodes on its own is unaffected.
+   * raw-SQL path does not, so a dialect that stores a timestamp or a boolean
+   * as a number, or a driver that hands a decimal over as text, answers a
+   * write with that while every read answers a `Date`, `true` or `12.5`. The
+   * column's own decoder is what both use, so the two cannot differ. Only
+   * these columns are touched: any other is handed on as the driver gave it. A
+   * value that is already a `Date` is left alone, so a driver that decodes on
+   * its own is unaffected.
    *
    * Runs after {@link mapRowKeysToJs}: keys are Drizzle property names by then,
    * which is what the table definition is keyed by.
    */
-  protected mapDateValuesFromDriver<T = unknown>(tableObj: unknown, row: T): T {
+  protected mapValuesFromDriver<T = unknown>(tableObj: unknown, row: T): T {
     if (
       !tableObj ||
       typeof tableObj !== "object" ||
@@ -2137,7 +2158,7 @@ export abstract class DrizzleAdapter {
     for (const [jsName, colDef] of Object.entries(
       tableObj as Record<string, unknown>
     )) {
-      if (!isDateColumn(colDef)) continue;
+      if (!isDecodedColumn(colDef)) continue;
       const value = (row as Record<string, unknown>)[jsName];
       // `undefined` means the column was not projected; `null` is a stored
       // absence. Neither is a driver representation to decode.
@@ -2306,7 +2327,7 @@ export abstract class DrizzleAdapter {
     row: T,
     aliases: ReadonlyArray<{ alias: string; jsName: string }> = []
   ): T {
-    const mapped = this.mapDateValuesFromDriver(
+    const mapped = this.mapValuesFromDriver(
       tableObj,
       this.mapRowKeysToJs(tableObj, row)
     );
