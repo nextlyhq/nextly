@@ -47,6 +47,7 @@ import { useCopyIdAction } from "./DocumentIdCopy";
 import { effectiveEntryStatus, everPublishedOnRecord } from "./entry-address";
 import { keepRefusalOf, type KeepRefusal } from "./keep-refusals";
 import { usePublishPermissions } from "./publish-permissions";
+import { useSavedPending } from "./saved-pending";
 import type {
   DeleteOutcome,
   SubmitOutcome,
@@ -815,9 +816,13 @@ export function useDocumentActionBindings({
   // collection that stopped holding drafts can still hold one saved before,
   // which the editor must be able to see and discard (the server refuses to
   // publish it, since it names no language).
-  const hasWorkingDraft =
+  // From a save until the entry is read again, what that save left.
+  const savedPending = useSavedPending(
+    entry,
     (entry as { _isWorkingDraft?: boolean } | null | undefined)
-      ?._isWorkingDraft === true;
+      ?._isWorkingDraft === true
+  );
+  const hasWorkingDraft = savedPending.pending;
   // The "Discard draft" revert is offered for a Changed document (a pending
   // working draft over a published row). The server authorizes it as an update,
   // and the working-draft split is code-first only, so update can be granted by a
@@ -884,13 +889,13 @@ export function useDocumentActionBindings({
     draftsEnabled,
     onSaveDraft,
     onSaveChanges,
-    onSaveWorkingDraft,
+    onSaveWorkingDraft: savedPending.noting(true, onSaveWorkingDraft),
   });
   const builtIn = builtInPerformers({
     hasStatus,
     runSave,
     onSubmit,
-    onPublish,
+    onPublish: savedPending.noting(false, onPublish),
     publishDefersGoingLive,
     storing,
     onDuplicate,

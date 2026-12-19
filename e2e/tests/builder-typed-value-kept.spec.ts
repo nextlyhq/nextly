@@ -18,8 +18,10 @@
 import {
   expect,
   type APIRequestContext,
+  type JSHandle,
   type Locator,
   type Page,
+  type Request,
 } from "@playwright/test";
 
 import { block, clickBlock, selection } from "./canvas/editor-driver";
@@ -125,13 +127,35 @@ async function typeInHeading(page: Page, words: string): Promise<Locator> {
   return text;
 }
 
-/** The write of this page, and not the other requests under its path. */
+/**
+ * Every set of words the bar's button says from now on, each once it changes.
+ * Read off the bar, since the button is drawn as another element where its
+ * tooltip comes or goes.
+ */
+function wordsSaid(
+  page: Page,
+  action: "save" | "publish"
+): Promise<JSHandle<string[]>> {
+  return bar(page).evaluateHandle((end, name) => {
+    const now = () =>
+      end.querySelector(`[data-action="${name}"]`)?.textContent ?? "gone";
+    const said = [now()];
+    new MutationObserver(() => {
+      if (said.at(-1) !== now()) said.push(now());
+    }).observe(end, { subtree: true, childList: true, characterData: true });
+    return said;
+  }, action);
+}
+
+/** Whether a request writes this page, and not something under its path. */
+const isPageWrite = (request: Request, id: string): boolean =>
+  new URL(request.url()).pathname.endsWith(`/entries/${id}`) &&
+  ["PATCH", "PUT"].includes(request.method());
+
+/** The write of this page, once it is stored. */
 function pageWrite(page: Page, id: string) {
   return page.waitForResponse(
-    response =>
-      new URL(response.url()).pathname.endsWith(`/entries/${id}`) &&
-      ["PATCH", "PUT"].includes(response.request().method()) &&
-      response.ok(),
+    response => isPageWrite(response.request(), id) && response.ok(),
     { timeout: 30_000 }
   );
 }
@@ -232,6 +256,86 @@ test.describe("a value still being typed in the panel", () => {
       );
     });
   }
+
+  for (const action of ["publish", "save"] as const) {
+    test(`${action} takes a mouse press straight from the field, wherever on the button it lands`, async ({
+      page,
+    }) => {
+      // Leaving the field is the press's own first half. Between its two
+      // halves the page was drawn once as if nothing were unsaved: the button
+      // changed its words, and so its width, under the pointer.
+      const button = bar(page).locator(`[data-action="${action}"]`);
+      for (const part of ["start", "middle", "end"] as const) {
+        const { id } = await createPage(
+          page.request,
+          `Typed press ${part}`,
+          "published"
+        );
+        await openBuilder(page, id);
+        await typeInLabel(page, "s");
+        await expect(saveButton(page)).toHaveText("Save");
+        // Settled after the first keystroke's change, so the press alone
+        // decides.
+        await expect(bar(page).locator("[data-settling]")).toHaveCount(0);
+        const words = await wordsSaid(page, action);
+        const writes: Request[] = [];
+        page.on("request", request => {
+          if (isPageWrite(request, id)) writes.push(request);
+        });
+        const box = (await button.boundingBox())!;
+        const x = { start: 8, middle: box.width / 2, end: box.width - 8 }[part];
+        const written = pageWrite(page, id);
+        // The pointer alone: a locator's click would wait for the button.
+        await page.mouse.move(box.x + x, box.y + box.height / 2);
+        await page.mouse.down();
+        await page.mouse.up();
+        await written;
+
+        const kept = await (action === "publish"
+          ? publishedWords(page, id)
+          : savedWords(page, id));
+        expect(kept.label, part).toBe("Names");
+        await expect(button).toHaveText(
+          action === "publish" ? "Published" : "Saved"
+        );
+        // One press, one write: publishing only from Publish.
+        expect(
+          writes.map(
+            write => (write.postDataJSON() as { status?: string }).status
+          ),
+          part
+        ).toEqual([action === "publish" ? "published" : undefined]);
+        // From its own words to what the press does, and nothing between.
+        const said = (await words.jsonValue()).slice(0, 2);
+        expect(said, part).toEqual(
+          action === "publish"
+            ? ["Publish changes", "Publishing…"]
+            : ["Save", "Saving…"]
+        );
+      }
+    });
+  }
+
+  test("leaving one field for another keeps both values, and Save stays offered throughout", async ({
+    page,
+  }) => {
+    const { id } = await createPage(page.request, "Typed across", "published");
+    await openBuilder(page, id);
+    await typeInLabel(page, "s");
+    const save = saveButton(page);
+    await expect(save).toHaveText("Save");
+    const words = await wordsSaid(page, "save");
+    await typeInHeading(page, "s");
+    expect(await words.jsonValue()).toEqual(["Save"]);
+
+    const written = pageWrite(page, id);
+    await page.keyboard.press("Control+s");
+    await written;
+    expect(await savedWords(page, id)).toEqual({
+      heading: "Typed headings",
+      label: "Names",
+    });
+  });
 
   test("Preview from the field previews what it shows", async ({
     page,
