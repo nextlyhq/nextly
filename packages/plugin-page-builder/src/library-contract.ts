@@ -833,6 +833,14 @@ export interface SiteBreakpointUndo {
  */
 export interface SiteBreakpointsSaved {
   readonly breakpoints: BreakpointSet | null;
+  /**
+   * The list this save found stored and replaced, `null` for the code's:
+   * what undoing the save alone puts back, someone else's change since the
+   * list it was made from included. Absent where the save read nothing.
+   *
+   * @experimental
+   */
+  readonly replaced?: BreakpointSet | null;
   /** @experimental */
   readonly removal?: SiteBreakpointRemoval;
 }

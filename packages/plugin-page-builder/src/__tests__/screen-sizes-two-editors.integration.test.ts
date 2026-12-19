@@ -154,6 +154,8 @@ describe.each(getConfiguredTestDialects())(
       expect((await stored())?.viewport).toHaveLength(3);
       // What it answers is what is stored, the other's size included.
       expect(second.item?.breakpoints).toEqual(await stored());
+      // And what it replaced, their size included, for undoing it alone.
+      expect(second.item?.replaced).toEqual(setOf(LARGE, TABLET, MOBILE));
     });
 
     it.each([

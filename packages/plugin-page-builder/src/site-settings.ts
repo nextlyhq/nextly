@@ -921,6 +921,8 @@ async function saveBreakpoints(
   // makes the write stale and it is refused, so a check made against the runs
   // and the set as read cannot be acted on once either has changed.
   const breakpoints = breakpointsToStore(asked, stored, removal);
+  const replaced =
+    checkStoredBreakpoints(readStoredJson(stored.breakpoints)).value ?? null;
   const now = siteBreakpoints(currentStyle(removal, stored));
   const after = breakpointsAfter(removal, breakpoints);
   refuseReadding(await service.holding(), now, after);
@@ -935,6 +937,7 @@ async function saveBreakpoints(
     await writeSiteStyle(nextly, ctx, { breakpoints }, versionToWrite(stored));
     return respondMutation<SiteBreakpointsSaved>(SAVED.finished, {
       breakpoints,
+      replaced,
     });
   }
   refuseUnshownRemoval(confirmation, stored);
@@ -967,7 +970,7 @@ async function saveBreakpoints(
   }
   return removalAnswer(
     SAVED,
-    (removal): SiteBreakpointsSaved => ({ breakpoints, removal }),
+    (removal): SiteBreakpointsSaved => ({ breakpoints, replaced, removal }),
     run.id,
     report
   );
