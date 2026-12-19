@@ -168,6 +168,8 @@ function OwnCopyView({ control }: { control: Control }): ReactElement {
 
 /** The document is read again, for whatever reason the page has. */
 let readAgain: () => void = () => {};
+/** The form is handed another document, or the same one in another language. */
+let showInstead: (document: Doc, locale?: string) => void = () => {};
 /** The author leaves the view for the form. */
 let leaveView: () => void = () => {};
 
@@ -177,7 +179,14 @@ function Page({ kind }: { kind: "entry" | "single" }): ReactElement {
   readAgain = () =>
     setRead(last => ({ document: { ...server.doc }, at: last.at + 1 }));
   leaveView = () => setOpen(false);
+  const [locale, setLocale] = useState<string>();
+  showInstead = (document, language) => {
+    server.doc = document;
+    setLocale(language);
+    setRead(last => ({ document, at: last.at + 1 }));
+  };
   const shared = {
+    ...(locale === undefined ? {} : { locale }),
     ...(open
       ? {
           documentView: {
@@ -539,6 +548,72 @@ describe.each(CASES)(
       act(() => readAgain());
 
       expect(canvas()).toBe(shown);
+    });
+  }
+);
+
+describe.each(["entry", "single"] as const)(
+  "another document or language in the same form, with the view open, on a %s",
+  kind => {
+    const first = {
+      id: "p1",
+      layout: "Opened",
+      summary: "kept",
+      status: "draft",
+      updatedAt: "2026-12-01T09:00:00.000Z",
+      _rev: "3",
+    };
+    /** Edits and saves twice, with nobody else writing. */
+    async function savesTwice(began: string): Promise<void> {
+      await waitFor(() => expect(canvas().value).toBe(began));
+      await edit();
+      await press("save");
+      await waitFor(() => expect(server.doc.layout).toBe(`${began} + mine`));
+      act(() => readAgain());
+      await edit();
+      await press("save");
+      await waitFor(() =>
+        expect(server.doc.layout).toBe(`${began} + mine + mine`)
+      );
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+    }
+
+    it.each([
+      ["another layout", "Geöffnet"],
+      ["the same layout", "Opened"],
+    ])(
+      "saves in the language moved to, with %s, and in the first on returning",
+      async (_name, layout) => {
+        await open(kind, first, true);
+        act(() => showInstead({ ...first, layout, _rev: "7" }, "de"));
+        await savesTwice(layout);
+
+        act(() => showInstead({ ...first, _rev: "8" }, "en"));
+        await savesTwice("Opened");
+      }
+    );
+
+    it("never hands the language left to the one moved to", async () => {
+      await open(kind, first, true);
+      await edit();
+      act(() => showInstead({ ...first, layout: "Geöffnet", _rev: "7" }, "de"));
+      await waitFor(() => expect(canvas().value).toBe("Geöffnet"));
+      await editSummary();
+      await press("save");
+      await settledSave();
+
+      expect(server.doc.layout).toBe("Geöffnet");
+    });
+
+    it("saves in another document moved to, and in the first on returning", async () => {
+      await open(kind, first, true);
+      act(() =>
+        showInstead({ ...first, id: "p2", layout: "Second", _rev: "1" })
+      );
+      await savesTwice("Second");
+
+      act(() => showInstead(first));
+      await savesTwice("Opened");
     });
   }
 );

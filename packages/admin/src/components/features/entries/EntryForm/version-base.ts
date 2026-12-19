@@ -44,6 +44,11 @@ export interface Read {
    * keeps is the author's own doing.
    */
   ownChange?: boolean;
+  /**
+   * The read is of another document, or of this one in another language: the
+   * form starts again from it, and there is nothing of it to be older than.
+   */
+  another?: boolean;
 }
 
 /** What an open view holds a copy of, read out of a document's values. */

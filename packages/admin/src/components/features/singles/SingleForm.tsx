@@ -1026,6 +1026,7 @@ export function SingleForm({
       }
       return;
     }
+    const another = !sameDocument && lastResetPlaceRef.current !== null;
     lastResetKeyRef.current = resetKey;
     lastResetPlaceRef.current = place;
     const echoOfOwnSave =
@@ -1034,7 +1035,7 @@ export function SingleForm({
     // A read replaces the copy: its version is what the copy starts from. An
     // echo of this author's own save keeps the version that save answered.
     if (!echoOfOwnSave) {
-      adoptRead(document, { values: defaultValuesRef.current });
+      adoptRead(document, { values: defaultValuesRef.current, another });
     }
     form.reset(defaultValuesRef.current, { keepDirtyValues: echoOfOwnSave });
     // Another document or language, or a version not this author's, starts afresh: nothing a

@@ -30,6 +30,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -161,7 +162,10 @@ export interface DocumentViewBodyProps {
    */
   lock: DocumentLockSurface & { readonly loadingCurrent: boolean };
   /** The version the editor's saves name, which is the view's copy's. */
-  version: Pick<VersionConflictState, "viewOpened" | "awaitingRead">;
+  version: Pick<
+    VersionConflictState,
+    "viewOpened" | "awaitingRead" | "documents"
+  >;
   /** The editor's own recovery state. */
   recovery: UseAutosaveRecoveryResult;
   /** The past version on screen, which withholds the recovery offer. */
@@ -819,6 +823,7 @@ function ViewArea({
   withdrawn,
   generation,
   reloads,
+  documents,
   component,
   viewProps,
   copy,
@@ -829,6 +834,8 @@ function ViewArea({
   /** The recovery restores and the version restores, each drawing it afresh. */
   generation: string;
   reloads: number;
+  /** The documents and languages the form moved to, each drawing it afresh. */
+  documents: number;
   component: string;
   viewProps: DocumentViewProps;
   copy: OpenViewCopyArgs;
@@ -854,7 +861,7 @@ function ViewArea({
   if (withdrawn) return null;
   return (
     <OpenView
-      key={`${generation}:${reloads}`}
+      key={`${generation}:${reloads}:${documents}`}
       copy={copy}
       component={component}
       viewProps={viewProps}
@@ -886,6 +893,25 @@ function OpenView({
       fallback={<MissingDocumentViewComponent path={component} />}
     />
   );
+}
+
+/**
+ * Drops what a view handed over as the form moved to another document or
+ * language: as it closes it gives back its unsaved copy of the document left,
+ * which by then would land in the one moved to. Whether to leave that work was
+ * asked before the move.
+ */
+function useCopyLeftBehind(
+  form: UseFormReturn<Record<string, unknown>>,
+  documents: number
+): void {
+  const shown = useRef(documents);
+  // After the view left has closed and before the next can be typed in.
+  useLayoutEffect(() => {
+    if (shown.current === documents) return;
+    shown.current = documents;
+    form.reset();
+  }, [form, documents]);
 }
 
 /**
@@ -1031,6 +1057,7 @@ export function DocumentViewBody({
   version,
 }: DocumentViewBodyProps): JSX.Element {
   const away = useAwayForLoad(lock, version);
+  useCopyLeftBehind(form, version.documents);
   /*
    * The view takes the window, less the primary rail. `canExit` is false
    * because this body renders no way back of its own — the view is handed
@@ -1147,6 +1174,7 @@ export function DocumentViewBody({
                       editing,
                       refusal,
                       reloads: lock.reloads,
+                      documents: version.documents,
                       component: view.component,
                       viewProps,
                     }}

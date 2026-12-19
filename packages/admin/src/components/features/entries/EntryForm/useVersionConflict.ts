@@ -94,6 +94,11 @@ export interface VersionConflictState {
   awaitingRead: boolean;
   setAwaitingRead: (awaiting: boolean) => void;
   /**
+   * Counts the documents and languages the form has moved to: a document view
+   * is drawn afresh for each, over the values read for it.
+   */
+  documents: number;
+  /**
    * Called as a write starts: what its outcomes do. Each applies only while
    * the copy the write was made from is still the one on screen; a read that
    * replaced it since, of another entry or language, holds that document's
@@ -198,6 +203,7 @@ interface Tracked {
   /** A read the form took while something older than it would still be sent. */
   untaken: Read | null;
   setAwaitingRead: (awaiting: boolean) => void;
+  setDocuments: (count: (documents: number) => number) => void;
   setConflict: (conflict: VersionConflict | null) => void;
   setSettled: (settled: ConflictSettled) => void;
 }
@@ -269,10 +275,14 @@ function adoptRead(
   given: Omit<Read, "version"> = {}
 ): void {
   const read: Read = { ...given, version: versionOf(doc) };
+  // Another document or language: the view open now shows the one left, so it
+  // is told to open again, and its copy goes with it.
+  if (read.another === true) tracked.setDocuments(count => count + 1);
   // The form's first read, and one of the version already named.
   const first = tracked.copy === 0;
   if (
     first ||
+    read.another === true ||
     read.version === tracked.startedFrom ||
     nothingOlder(read, tracked.base, tracked.values(), tracked.view)
   ) {
@@ -378,7 +388,10 @@ function release(tracked: Tracked, settled: ConflictSettled): void {
 /** A form's version actions, over what `tracked` holds. */
 function actionsOver(
   tracked: Tracked
-): Omit<VersionConflictState, "conflict" | "settled" | "awaitingRead"> {
+): Omit<
+  VersionConflictState,
+  "conflict" | "settled" | "awaitingRead" | "documents"
+> {
   return {
     pinned: () => tracked.pin !== null,
     startedFrom: () => startedFromNow(tracked),
@@ -411,6 +424,7 @@ export function useVersionConflict(
   const [conflict, setConflict] = useState<VersionConflict | null>(null);
   const [settled, setSettled] = useState<ConflictSettled | null>(null);
   const [awaitingRead, setAwaitingRead] = useState(false);
+  const [documents, setDocuments] = useState(0);
   const valuesNow = useRef(values);
   valuesNow.current = values;
   // Made once, so every action is stable for the form's life and a form's
@@ -425,6 +439,7 @@ export function useVersionConflict(
       view: null,
       untaken: null,
       setAwaitingRead,
+      setDocuments,
       setConflict,
       setSettled,
     })
@@ -432,7 +447,7 @@ export function useVersionConflict(
   // One object while neither changes, so a form's effects can
   // depend on it without running again on every render.
   return useMemo(
-    () => ({ conflict, settled, awaitingRead, ...actions }),
-    [conflict, settled, awaitingRead, actions]
+    () => ({ conflict, settled, awaitingRead, documents, ...actions }),
+    [conflict, settled, awaitingRead, documents, actions]
   );
 }

@@ -427,7 +427,10 @@ export interface UseEntryFormReturn {
   /** How the last refused save was settled; see `useVersionConflict`. */
   conflictSettled: ConflictSettled | null;
   /** The version's hold on an open document view; see `open-view-copy`. */
-  viewVersion: Pick<VersionConflictState, "viewOpened" | "awaitingRead">;
+  viewVersion: Pick<
+    VersionConflictState,
+    "viewOpened" | "awaitingRead" | "documents"
+  >;
   /**
    * Save the refused edits over the newer version, on purpose. Rejects, with
    * the conflict left open and saying why, when the save does not go through.
@@ -649,6 +652,8 @@ function useConflictHold(
       unsaved: readonly string[];
       /** See `Read.ownChange`. */
       ownChange: boolean;
+      /** See `Read.another`. */
+      another: boolean;
     }
   ) => void;
 } {
@@ -705,15 +710,16 @@ function useConflictHold(
         values: Record<string, unknown>;
         unsaved: readonly string[];
         ownChange: boolean;
+        another: boolean;
       }
     ) => {
       // A plugin's own change is a read too: its version is what the copy
       // starts from, where the edits kept over it are not older than it.
       if (decision === "keep-unsaved") return;
-      const { values, unsaved: keeps, ownChange } = taken;
+      const { values, unsaved: keeps, ownChange, another } = taken;
       adoptRead(
         read,
-        decision === "full" ? { values } : { values, keeps, ownChange }
+        decision === "full" ? { values, another } : { values, keeps, ownChange }
       );
     },
     [adoptRead]
@@ -1054,11 +1060,14 @@ export function useEntryForm({
     if (ownChangeEnds(ownSave.current.ownChange, next, decision)) {
       ownSave.current.ownChange = undefined;
     }
+    const another =
+      resetKey.current !== undefined && resetKey.current.scope !== next.scope;
     resetKey.current = next;
     resetBy(entry, decision, {
       values: defaultValues,
       unsaved: unsavedFields(form),
       ownChange,
+      another,
     });
     form.reset(defaultValues, decision === "full" ? undefined : KEEP_UNSAVED);
     // A form started afresh, on another entry or language or a version not this author's, holds

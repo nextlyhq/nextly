@@ -300,3 +300,20 @@ describe("the author's own work, with nobody else writing", () => {
     expect(await saved()).toMatchObject({ title: "Mine", _rev: "3" });
   });
 });
+
+describe("a new entry's first save and the one after it", () => {
+  it("starts from the version the first save made", async () => {
+    const { rerender } = render(
+      <Page read={undefined as never} view={false} />
+    );
+    act(() => rerender(<Page read={at(1)} view />));
+    type("layout", "First");
+    expect(await saved(at(2, { layout: "First" }))).toMatchObject({
+      _rev: "1",
+    });
+    act(() => rerender(<Page read={at(2, { layout: "First" })} view />));
+    type("layout", "Second");
+
+    expect(await saved()).toMatchObject({ layout: "Second", _rev: "2" });
+  });
+});
