@@ -233,6 +233,87 @@ test.describe("a value still being typed in the panel", () => {
     });
   }
 
+  for (const action of ["publish", "save"] as const) {
+    test(`${action} takes a mouse press straight from the field, wherever on the button it lands`, async ({
+      page,
+    }) => {
+      // Leaving the field is the press's own first half. Between its two
+      // halves the page was drawn once as if nothing were unsaved: the button
+      // changed its words, and so its width, under the pointer.
+      const button = bar(page).locator(`[data-action="${action}"]`);
+      for (const part of ["start", "middle", "end"] as const) {
+        const { id } = await createPage(
+          page.request,
+          `Typed press ${part}`,
+          "published"
+        );
+        await openBuilder(page, id);
+        await typeInLabel(page, "s");
+        await expect(saveButton(page)).toHaveText("Save");
+        // Settled after the first keystroke's change, so the press alone
+        // decides.
+        await expect(bar(page).locator("[data-settling]")).toHaveCount(0);
+        const words = await button.evaluateHandle(drawn => {
+          const said = [drawn.textContent];
+          new MutationObserver(() => said.push(drawn.textContent)).observe(
+            drawn,
+            { subtree: true, childList: true, characterData: true }
+          );
+          return said;
+        });
+        const box = (await button.boundingBox())!;
+        const x = { start: 8, middle: box.width / 2, end: box.width - 8 }[part];
+        const written = pageWrite(page, id);
+        // The pointer alone: a locator's click would wait for the button.
+        await page.mouse.move(box.x + x, box.y + box.height / 2);
+        await page.mouse.down();
+        await page.mouse.up();
+        await written;
+
+        const kept = await (action === "publish"
+          ? publishedWords(page, id)
+          : savedWords(page, id));
+        expect(kept.label, part).toBe("Names");
+        // From its own words to what the press does, and nothing between.
+        const said = (await words.jsonValue()).slice(0, 2);
+        expect(said, part).toEqual(
+          action === "publish"
+            ? ["Publish changes", "Publishing…"]
+            : ["Save", "Saving…"]
+        );
+      }
+    });
+  }
+
+  test("leaving one field for another keeps both values, and Save stays offered throughout", async ({
+    page,
+  }) => {
+    const { id } = await createPage(page.request, "Typed across", "published");
+    await openBuilder(page, id);
+    await typeInLabel(page, "s");
+    const save = saveButton(page);
+    await expect(save).toHaveText("Save");
+    const words = await save.evaluateHandle(drawn => {
+      const said = new Set([drawn.textContent]);
+      new MutationObserver(() => said.add(drawn.textContent)).observe(drawn, {
+        subtree: true,
+        childList: true,
+        characterData: true,
+      });
+      return said;
+    });
+    await typeInHeading(page, "s");
+    expect(await words.evaluate(said => [...said])).toEqual(["Save"]);
+
+    const written = pageWrite(page, id);
+    await page.keyboard.press("Control+s");
+    await written;
+    expect(await savedWords(page, id)).toEqual({
+      heading: "Typed headings",
+      label: "Names",
+    });
+  });
+
   test("Preview from the field previews what it shows", async ({
     page,
     context,

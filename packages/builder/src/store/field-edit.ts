@@ -86,17 +86,27 @@ interface FieldEditHandle {
  * out. A draft whose commit wrote nothing (`2px ` trimmed back to the `2px`
  * stored, or a value refused) moves no stored value, so without this its
  * record would stay, and the page would report unsaved work it does not have.
+ *
+ * 🔴 Heard on the window, the last to hear it, and not on the field. The field
+ * writes its draft in React's own listener, further out than the field: ended
+ * before that, the page was drawn once with neither the draft held nor its
+ * value written, as if nothing were unsaved. Publish then changed its words
+ * and back between the press and the release of a mouse leaving the field.
  */
 function beginFieldEdit(edit: FieldEdit): FieldEditHandle {
   setCurrent(edit);
   const { element } = edit;
+  const view = element?.ownerDocument.defaultView ?? null;
+  const left = (event: FocusEvent): void => {
+    if (element?.contains(event.target as Node) === true) end();
+  };
   const end = (): void => {
-    element?.removeEventListener("focusout", end);
+    view?.removeEventListener("focusout", left);
     if (current === edit) setCurrent(null);
   };
   if (element !== null) {
     putBack.delete(element);
-    element.addEventListener("focusout", end);
+    view?.addEventListener("focusout", left);
   }
   return { end, held: () => current === edit };
 }

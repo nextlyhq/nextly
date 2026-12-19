@@ -13,6 +13,7 @@ import {
   screen,
 } from "@testing-library/react";
 import * as React from "react";
+import { flushSync } from "react-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -359,5 +360,99 @@ describe("a field of the document that writes as it is typed", () => {
 
     act(() => finishFieldEdit());
     expect(onWrite).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a draft of the document's, as its field is left", () => {
+  it("counts as unsaved work until the document holds it, with no moment between", () => {
+    const drawn: boolean[] = [];
+    function Page(): React.JSX.Element {
+      const [stored, setStored] = React.useState("Before");
+      // As the page counts its unsaved work: what it has recorded, or a draft
+      // still held.
+      const unsaved = useFieldDraftHeld() || stored !== "Before";
+      React.useLayoutEffect(() => {
+        drawn.push(unsaved);
+      });
+      return (
+        <FieldsOfDocument.Provider value>
+          <Field label="Text" stored={stored} onCommit={setStored} />
+        </FieldsOfDocument.Provider>
+      );
+    }
+    render(<Page />);
+    const field = screen.getByLabelText<HTMLInputElement>("Text");
+    typeInto(field, "Typed");
+    // A browser lets React draw between one listener of an event and the next,
+    // which a blur made from a script doesn't.
+    field.addEventListener("focusout", () => flushSync(() => {}));
+    drawn.length = 0;
+
+    act(() => field.blur());
+
+    expect(drawn.length).toBeGreaterThan(0);
+    expect(drawn).not.toContain(false);
+  });
+
+  it("counts throughout as one field is left for another", () => {
+    const drawn: boolean[] = [];
+    function Page(): React.JSX.Element {
+      const [first, setFirst] = React.useState("Before");
+      const unsaved = useFieldDraftHeld() || first !== "Before";
+      React.useLayoutEffect(() => {
+        drawn.push(unsaved);
+      });
+      return (
+        <FieldsOfDocument.Provider value>
+          <Field label="First" stored={first} onCommit={setFirst} />
+          <Field label="Second" stored="Other" onCommit={() => undefined} />
+        </FieldsOfDocument.Provider>
+      );
+    }
+    render(<Page />);
+    const first = screen.getByLabelText<HTMLInputElement>("First");
+    typeInto(first, "Typed");
+    first.addEventListener("focusout", () => flushSync(() => {}));
+    drawn.length = 0;
+
+    act(() => screen.getByLabelText("Second").focus());
+
+    expect(drawn.length).toBeGreaterThan(0);
+    expect(drawn).not.toContain(false);
+  });
+
+  it("leaves no mark behind in a field that was only looked at", () => {
+    let held = false;
+    function Page(): React.JSX.Element {
+      held = useFieldDraftHeld();
+      return (
+        <FieldsOfDocument.Provider value>
+          <Field label="Text" stored="Before" onCommit={() => undefined} />
+        </FieldsOfDocument.Provider>
+      );
+    }
+    render(<Page />);
+    const field = screen.getByLabelText<HTMLInputElement>("Text");
+    act(() => field.focus());
+    act(() => field.blur());
+    expect(held).toBe(false);
+  });
+
+  it("no longer counts once its field wrote nothing on the way out", () => {
+    let held = false;
+    function Page(): React.JSX.Element {
+      held = useFieldDraftHeld();
+      return (
+        <FieldsOfDocument.Provider value>
+          <Field label="Text" stored="Before" onCommit={() => undefined} />
+        </FieldsOfDocument.Provider>
+      );
+    }
+    render(<Page />);
+    const field = screen.getByLabelText<HTMLInputElement>("Text");
+    typeInto(field, "Refused");
+    expect(held).toBe(true);
+    act(() => field.blur());
+    expect(held).toBe(false);
   });
 });
