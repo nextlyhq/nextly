@@ -392,6 +392,58 @@ describe("right after a Save on a live page", () => {
     expect(publish().textContent).toBe("Published");
   });
 
+  it.each([
+    [
+      "the page as a colleague has just published it",
+      { entry: { ...livePage, title: "Theirs" } },
+      "Published",
+    ],
+    [
+      "another language, with nothing waiting",
+      { entry: { ...livePage, title: "Seite" }, locale: "de" },
+      "Published",
+    ],
+  ])(
+    "leaves it to a newer copy that arrives before the Save has answered: %s",
+    async (_what, next, words) => {
+      let answer: () => void = () => {};
+      const redraw = draw({
+        isDirty: true,
+        onSaveWorkingDraft: async () => {
+          await new Promise<void>(done => {
+            answer = done;
+          });
+          return ok;
+        },
+      });
+      await settled();
+      await press(button("save"), { start: 4 });
+      redraw({ ...next, isDirty: false });
+      await act(async () => answer());
+
+      await waitFor(() => expect(button("save").textContent).toBe("Saved"));
+      expect(publish().textContent).toBe(words);
+    }
+  );
+
+  it("keeps another page's waiting changes through a Publish that answers after the move", async () => {
+    let answer: () => void = () => {};
+    const redraw = draw({
+      entry: { ...livePage, _isWorkingDraft: true },
+      onPublish: async () => {
+        await new Promise<void>(done => {
+          answer = done;
+        });
+        return ok;
+      },
+    });
+    await settled();
+    await press(publish(), { end: 10 });
+    redraw({ entry: { ...livePage, id: "p2", _isWorkingDraft: true } });
+    await act(async () => answer());
+    await waitFor(() => expect(publish().textContent).toBe("Publish changes"));
+  });
+
   it("says Published at once after its own Publish, and Publish changes where it was only saved on the way", async () => {
     const pending = { ...livePage, _isWorkingDraft: true };
     const redraw = draw({ entry: pending, onPublish: async () => ok });

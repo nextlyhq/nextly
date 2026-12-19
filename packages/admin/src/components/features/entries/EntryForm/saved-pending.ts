@@ -49,9 +49,13 @@ export function useSavedPending(
   } | null>(null);
   const shown = useRef(document);
   shown.current = document;
-  const note = (leaves: boolean, outcome: DocumentActionOutcome) => {
+  const note = (
+    over: unknown,
+    leaves: boolean,
+    outcome: DocumentActionOutcome
+  ) => {
     const pending = outcome.ok ? leaves : outcome.stored;
-    if (pending !== undefined) setStored({ over: shown.current, pending });
+    if (pending !== undefined) setStored({ over, pending });
   };
   return {
     pending:
@@ -59,9 +63,12 @@ export function useSavedPending(
     noting: (leaves, store) =>
       store &&
       ((...args) => {
+        // The copy the store was made from. One that replaces it before the
+        // answer, read again or another document's, has the last word.
+        const over = shown.current;
         const running = store(...args);
         return running?.then(outcome => {
-          note(leaves, outcome);
+          note(over, leaves, outcome);
           return outcome;
         });
       }),
