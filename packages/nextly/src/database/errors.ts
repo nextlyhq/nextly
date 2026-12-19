@@ -312,13 +312,41 @@ const MYSQL_TOO_MANY_CONNECTIONS: ReadonlySet<string> = new Set([
   "ER_CON_COUNT_ERROR",
 ]);
 
+/**
+ * MySQL's errors for a value a unique key already holds, by number and by
+ * name: ER_DUP_ENTRY, the one a write meets, and the three beside it.
+ */
+const MYSQL_DUPLICATES: ReadonlySet<string> = new Set([
+  "1022",
+  "ER_DUP_KEY",
+  "1062",
+  "ER_DUP_ENTRY",
+  "1169",
+  "ER_DUP_UNIQUE",
+  "1586",
+  "ER_DUP_ENTRY_WITH_KEY_NAME",
+]);
+
+/**
+ * Whether a driver's code says a unique key already holds the value, whatever
+ * the dialect: their codes do not overlap (`isUnreachedDatabaseCode`). Read
+ * from the mappings here, so it never disagrees with `toDbError`.
+ */
+export function isUniqueViolationCode(code: string | undefined): boolean {
+  return [
+    mapPostgresCodeToKind(code),
+    mapMySqlCodeToKind(code),
+    mapSqliteCodeToKind(code),
+  ].includes("unique-violation");
+}
+
 function mapMySqlCodeToKind(code?: string): DbErrorKind {
   if (!code) return "internal";
   const c = code.toUpperCase();
   // Numeric variants sometimes come through as strings
   if (c === "1213" || c === "ER_LOCK_DEADLOCK") return "deadlock";
   if (c === "1205" || c === "ER_LOCK_WAIT_TIMEOUT") return "timeout";
-  if (c === "1062" || c === "ER_DUP_ENTRY") return "unique-violation";
+  if (MYSQL_DUPLICATES.has(c)) return "unique-violation";
   if (c === "23000") return "constraint"; // Integrity constraint violation (generic SQLSTATE)
   if (c === "1064" || c === "ER_PARSE_ERROR") return "syntax";
   if (c === "1452" || c === "ER_NO_REFERENCED_ROW_2") return "fk-violation";
@@ -338,6 +366,7 @@ function mapSqliteCodeToKind(code?: string): DbErrorKind {
   if (c === "SQLITE_LOCKED") return "deadlock";
   if (c === "SQLITE_CONSTRAINT_UNIQUE") return "unique-violation";
   if (c === "SQLITE_CONSTRAINT_PRIMARYKEY") return "unique-violation";
+  if (c === "SQLITE_CONSTRAINT_ROWID") return "unique-violation";
   if (c === "SQLITE_CONSTRAINT_FOREIGNKEY") return "fk-violation";
   if (c === "SQLITE_CONSTRAINT_NOTNULL") return "not-null-violation";
   if (c === "SQLITE_INTERRUPT") return "timeout";
