@@ -98,7 +98,7 @@ export interface PatternLibraryRead {
  * wrong.
  */
 /**
- * Where a library read stands, for either tier.
+ * Where a library read stands, for either tier, and the site style's read.
  *
  * Four states rather than "data or not", because the empty ones ask for
  * opposite things and the failed ones say different things. A pending read
