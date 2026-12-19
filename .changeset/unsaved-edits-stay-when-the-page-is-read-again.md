@@ -37,4 +37,6 @@ While the editor asks, "Schedule…" and the other ways to publish on the menu w
 
 When the document is deleted, or your access ends, while you have unsaved edits, the page says up to when they are kept as a recovery point, or that they weren't. The editor also shows the time of the last recovery point, which it could not read before.
 
+Edits kept by "Load current version" are now always offered with the warning that they began from an older version, whoever made the newer one: a colleague, an API key, a plugin, a release, or you in another window. In the page builder that warning could be missing.
+
 When "Choose what to publish…" or discarding a draft is refused because the document changed, the message now says nothing was published or discarded, instead of saying that the current version is on screen.
