@@ -494,6 +494,7 @@ export function EntryForm({
     recovering,
     isDirty,
     versionConflict,
+    conflictSettled,
     saveAnyway,
     loadCurrentVersion,
     versionStartedFrom,
@@ -1341,6 +1342,7 @@ export function EntryForm({
     // Includes work a field holds, so Save is offered for it — and Mod+S,
     // which runs Save — while the page builder holds the change.
     isDirty: hasUnsavedWork,
+    conflictSettled,
     entry,
     collectionSlug: collection.name,
     locale,

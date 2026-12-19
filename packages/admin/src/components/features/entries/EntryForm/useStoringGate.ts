@@ -26,6 +26,7 @@ import type {
   GoingLiveStep,
   StoreReadiness,
 } from "./useDocumentActionBindings";
+import type { ConflictSettled } from "./useVersionConflict";
 
 /** What the last storing action came to. */
 export type LastStore =
@@ -88,6 +89,10 @@ export interface StoringGate {
  *   the last store came to belongs to that scope alone: a failed Publish of one
  *   translation offers its Retry only while that translation is on screen, and
  *   a Retry that ran in another would store, or publish, the wrong one.
+ * @param conflictSettled How the form's last refused save was settled. The
+ *   author's choices there store or replace the work without a storing
+ *   action, so a failure kept from the refusal is no longer about anything:
+ *   its Retry would store the document again.
  */
 /**
  * How many rounds of tracked writes a store waits through. Each round awaits
@@ -161,7 +166,10 @@ function isAbort(error: unknown): boolean {
   );
 }
 
-export function useStoringGate(scope: string): StoringGate {
+export function useStoringGate(
+  scope: string,
+  conflictSettled: ConflictSettled | null = null
+): StoringGate {
   const beforeActions = useRef(new Set<BeforeDocumentAction>());
   const registerBeforeAction = useCallback((handler: BeforeDocumentAction) => {
     beforeActions.current.add(handler);
@@ -374,24 +382,11 @@ export function useStoringGate(scope: string): StoringGate {
       return stillWriting;
     };
 
-  /*
-   * What the last storing action came to, for the save state. Busy and
-   * cancelled are not answers about the work, so they leave it as it was.
-   */
-  const [lastStore, setLastStore] = useState<LastStore>({ kind: "none" });
+  const [lastStore, setLastStore] = useLastStore(scope, conflictSettled);
   const [readying, setReadying] = useState(0);
   // Which action is storing, for a surface that says so on that action's own
   // control ("Publishing…" rather than "Saving…").
   const [storingAction, setStoringAction] = useState<string | null>(null);
-  // Another document or language clears it, and coming back does not bring it
-  // back: the answer was about the work as it stood, and that work has since
-  // been replaced on screen. Cleared while rendering, so no render offers a
-  // stale Retry in the new scope.
-  const [scopeShown, setScopeShown] = useState(scope);
-  if (scopeShown !== scope) {
-    setScopeShown(scope);
-    setLastStore({ kind: "none" });
-  }
   // This visit to the document and language: a new one each time the scope
   // changes, so going away and coming back is a move too, as the form has
   // started afresh from that language's values in between.
@@ -481,6 +476,41 @@ function saidOnceDone(
     return outcome;
   }
   return reportedAfterMove(outcome);
+}
+
+/**
+ * What the last storing action came to, for the save state. Busy and
+ * cancelled are not answers about the work, so they leave it as it was.
+ *
+ * Another document or language clears it, and coming back does not bring it
+ * back: the answer was about the work as it stood, and that work has since
+ * been replaced on screen. So does settling a refused save. Both are taken in
+ * while rendering, so no render offers a stale Retry beside the document it
+ * is no longer about.
+ */
+function useLastStore(
+  scope: string,
+  conflictSettled: ConflictSettled | null
+): [LastStore, (lastStore: LastStore) => void] {
+  const [lastStore, setLastStore] = useState<LastStore>({ kind: "none" });
+  const [scopeShown, setScopeShown] = useState(scope);
+  if (scopeShown !== scope) {
+    setScopeShown(scope);
+    setLastStore({ kind: "none" });
+  }
+  const [settledShown, setSettledShown] = useState(conflictSettled);
+  if (settledShown !== conflictSettled) {
+    setSettledShown(conflictSettled);
+    setLastStore(storeAfter(conflictSettled));
+  }
+  return [lastStore, setLastStore];
+}
+
+/** What the last store came to, once a refused save has been settled. */
+function storeAfter(settled: ConflictSettled | null): LastStore {
+  return settled?.kind === "saved"
+    ? { kind: "stored", at: settled.at }
+    : { kind: "none" };
 }
 
 function firstFailure(

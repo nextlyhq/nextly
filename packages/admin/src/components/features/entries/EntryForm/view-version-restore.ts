@@ -49,8 +49,11 @@ export interface ViewVersionRestoreDeps {
   versionFor:
     | ((locale: string | null) => Promise<string | undefined>)
     | undefined;
-  /** Read the document back, as the author's own change. */
-  takeOwnChange: (() => Promise<void>) | undefined;
+  /**
+   * Read the document back, as the author's own change: the version the
+   * restore made, where its answer said, is theirs and no other.
+   */
+  takeOwnChange: ((made?: string) => Promise<void>) | undefined;
   /**
    * The document's version as the editor last read it (`_rev`): the view is
    * drawn again once the read-back of the restore's own version has reached
@@ -167,7 +170,7 @@ export function useViewVersionRestore(
       // Work the author chose not to keep goes, so the read-back replaces it.
       if (choice === "discard") form.reset();
       setAwaiting({ before: form.formState.defaultValues, version: restored });
-      await takeOwnChange?.();
+      await takeOwnChange?.(restored);
       return { ok: true };
     },
     [drawAgain]
@@ -186,7 +189,10 @@ export function useDocumentViewRestore(
   form: UseFormReturn<Record<string, unknown>>,
   /** How the restored draft is read back; absent, the view has no history. */
   history:
-    | { takeOwnChange: () => Promise<void>; readVersion: string | undefined }
+    | {
+        takeOwnChange: (made?: string) => Promise<void>;
+        readVersion: string | undefined;
+      }
     | undefined
 ): ViewVersionRestore & { unsaved: () => boolean } {
   const actions = useHostedDocumentActions();
