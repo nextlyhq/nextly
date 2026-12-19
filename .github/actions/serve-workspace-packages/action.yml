@@ -54,6 +54,9 @@ runs:
             access: $all
             publish: $all
             proxy: npmjs
+        # A publish sends the tarball inside JSON, a third larger than the file. `nextly`
+        # is 8.4 MB packed, which passed verdaccio's default limit of 10mb.
+        max_body_size: 100mb
         log: { type: stdout, format: pretty, level: warn }
         YAML
 
