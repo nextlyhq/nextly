@@ -56,8 +56,15 @@ let current: TestNextly | undefined;
 let flushed: string[] = [];
 /** The same tags, one list for each flush. */
 let flushes: string[][] = [];
+/**
+ * Whether an expiry a release sends for itself fails, as a cache out of reach
+ * at that moment would make it. Told apart from a write's by the entry's
+ * address, which a release doesn't know.
+ */
+let releaseExpiryFails = false;
 
 afterEach(async () => {
+  releaseExpiryFails = false;
   delete process.env.DB_POOL_MAX;
   await current?.destroy();
   current = undefined;
@@ -78,6 +85,10 @@ async function boot(
 ): Promise<TestNextly> {
   container.registerSingleton<CacheRevalidator>("cacheRevalidator", () => ({
     flush: (intents: RevalidationIntent[]) => {
+      const addressed = intents.some(intent =>
+        intent.tags.some(tag => tag.startsWith(`${TAG}:slug:`))
+      );
+      if (releaseExpiryFails && !addressed) throw new Error("unreachable");
       flushed.push(...intents.flatMap(intent => intent.tags));
       flushes.push(intents.flatMap(intent => intent.tags));
     },
@@ -466,6 +477,58 @@ describe.each(getConfiguredTestDialects())(
         await ownFlushOf(later, () => remove(t, later)),
         "still to come"
       ).not.toContain(TAG);
+    });
+
+    it("expires it by itself for every write that stops a due release, whose own expiry fails", async () => {
+      const t = await boot(dialect);
+      await releaseAuthor(t);
+      const access = { collectionName: "posts", overrideAccess: true };
+      const due = async (slug: string) => {
+        const id = await created(t, { title: slug, slug });
+        await inRelease(t, id, PAST);
+        return id;
+      };
+      const [saved, savedMany, gone, goneMany] = [
+        await due("saved"),
+        await due("saved-many"),
+        await due("gone"),
+        await due("gone-many"),
+      ];
+      // Turned off in the table, past what would stop the releases at once:
+      // the next write of each entry finds its release can't run and stops
+      // it, before that write's own expiry is sent.
+      await t.adapter.update(
+        "users",
+        { isActive: false },
+        { and: [{ column: "id", op: "=", value: "author-1" }] }
+      );
+      releaseExpiryFails = true;
+      const change = { title: "Changed", _overwrite: true };
+      expect(
+        await expiredBy(() => update(t, saved, change)),
+        "a save"
+      ).toContain(TAG);
+      expect(
+        await expiredBy(() =>
+          entriesOf(t).updateEntries(access, [{ id: savedMany, data: change }])
+        ),
+        "a batch save"
+      ).toContain(TAG);
+      expect(await expiredBy(() => remove(t, gone)), "a delete").toContain(TAG);
+      expect(
+        await expiredBy(() =>
+          entriesOf(t).bulkDeleteEntries({ ...access, ids: [goneMany] })
+        ),
+        "a batch delete"
+      ).toContain(TAG);
+      // Each write did stop its release: without that this shows nothing.
+      const releases = await t.adapter.select<{ state: string }>(
+        "nextly_releases",
+        { columns: ["state"] }
+      );
+      expect(releases.map(release => release.state)).toEqual(
+        Array.from({ length: 4 }, () => "blocked")
+      );
     });
 
     it("expires it when a draft's save and the job publishing it run at once", async () => {
