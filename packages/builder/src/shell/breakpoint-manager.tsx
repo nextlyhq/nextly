@@ -36,7 +36,7 @@ import { deviceName, deviceOptions, tierIcon } from "./breakpoint-switcher";
  * changes over what it held by then, so another person's size may be in it.
  * @experimental
  */
-export interface SavedBreakpointSet {
+interface SavedBreakpointSet {
   readonly stored: BreakpointSet;
 }
 
