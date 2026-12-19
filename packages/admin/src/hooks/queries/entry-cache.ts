@@ -10,6 +10,7 @@
  */
 import type { QueryClient } from "@tanstack/react-query";
 
+import { refreshRecentItems } from "@admin/hooks/queries/useRecentItems";
 import { entryKeys } from "@admin/services/entryApi";
 
 /**
@@ -37,7 +38,8 @@ export async function refreshAfterEntryChange(
 /**
  * An entry was deleted: its lists and the counts refetch, its own read is
  * dropped rather than refetched (there is nothing left to read), and the
- * dashboard refetches.
+ * dashboard and the person's recent items refetch, so the Content panel's
+ * Recent no longer offers a link to it.
  */
 export function refreshAfterEntryDelete(
   queryClient: QueryClient,
@@ -52,4 +54,5 @@ export function refreshAfterEntryDelete(
     queryKey: entryKeys.detail(collectionSlug, entryId),
   });
   void queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+  refreshRecentItems(queryClient);
 }

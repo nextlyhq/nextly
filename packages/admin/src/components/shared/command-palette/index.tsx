@@ -28,8 +28,14 @@ import {
   usePluginMenuAction,
 } from "@admin/components/layout/sidebar/plugin-user-menu";
 import { ROUTES } from "@admin/constants/routes";
+import {
+  recentTargetOf,
+  useRecentItems,
+  useRecordPick,
+} from "@admin/hooks/queries/useRecentItems";
 import { useCurrentUserPermissions } from "@admin/hooks/useCurrentUserPermissions";
 import { navigateTo } from "@admin/lib/navigation";
+import { useDocumentAddress } from "@admin/lib/navigation/useDocumentAddress";
 
 import { openableSettingsHrefs, type PaletteRow } from "./palette-results";
 import {
@@ -41,6 +47,11 @@ import {
   subscribePalette,
   takeReturnFocus,
 } from "./palette-store";
+import {
+  RECENTLY_VISITED_IN_PALETTE,
+  recentlyVisitedRows,
+  recentRowId,
+} from "./recently-visited";
 import { usePaletteResults } from "./use-palette-results";
 import { UserSearchResults } from "./UserSearchResults";
 
@@ -289,8 +300,29 @@ function PaletteResultsList({
 }): JSX.Element {
   const results = usePaletteResults();
   const { hasPermission } = useCurrentUserPermissions();
+  // The person's recently visited items, for the empty box: read again each
+  // time the palette opens (this is drawn only while it is open), so an item
+  // deleted or retitled since shows as it is now; drawn only while nothing
+  // is typed.
+  const recent = useRecentItems({ readOnMount: true });
+  const addressOf = useDocumentAddress();
+  const recordPick = useRecordPick();
+  const recentItems =
+    search === ""
+      ? (recent.data ?? []).slice(0, RECENTLY_VISITED_IN_PALETTE)
+      : [];
+  const recentRows = recentlyVisitedRows(
+    recentItems,
+    addressOf,
+    slug =>
+      results.collections.find(row => row.id === `collection:${slug}`)?.label
+  );
   const pick = (row: PaletteRow) =>
     onSelect(() => {
+      // A recently visited item is recorded again as it is opened, whatever
+      // it opens in.
+      const picked = recentItems.find(item => recentRowId(item) === row.id);
+      if (picked !== undefined) recordPick(recentTargetOf(picked));
       if (row.pluginAction) {
         onPluginAction(row.pluginAction);
       } else if (row.external) {
@@ -301,8 +333,9 @@ function PaletteResultsList({
       }
     });
   // Entries found by title get their own heading first, once the admin can
-  // search titles; recently visited items fill the empty box.
+  // search titles; recently visited items lead the empty box.
   const groups: { heading: string; rows: PaletteRow[] }[] = [
+    { heading: "Recently visited", rows: recentRows },
     { heading: "Collections", rows: results.collections },
     { heading: "Singles", rows: results.singles },
     { heading: "Pages", rows: results.pages },

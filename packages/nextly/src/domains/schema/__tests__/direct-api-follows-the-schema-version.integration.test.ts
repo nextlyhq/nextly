@@ -76,6 +76,7 @@ function versionReads(texts: readonly string[]): string[] {
 const NO_TABLES: DashboardTables = {
   dashboardPinsPresent: false,
   mediaUsagePresent: false,
+  recentItemsPresent: false,
 };
 
 describe.each(getConfiguredTestDialects())(

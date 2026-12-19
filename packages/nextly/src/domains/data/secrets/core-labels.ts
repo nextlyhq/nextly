@@ -841,6 +841,17 @@ export const CORE_LABELS: Readonly<Record<string, TableLabels>> = {
       "pinned_at",
     ]),
   },
+  nextly_recent_items: {
+    why: "what each person opened last",
+    columns: each("personal", [
+      "id",
+      "user_id",
+      "target_type",
+      "target_slug",
+      "entry_id",
+      "opened_at",
+    ]),
+  },
   nextly_dashboard_preferences: {
     why: "each person's dashboard preferences",
     columns: each("personal", [
