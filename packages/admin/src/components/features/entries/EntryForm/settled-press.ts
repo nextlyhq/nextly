@@ -16,7 +16,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 
 /** How long a control stands still before a pointer press on it counts. */
-const SETTLE_MS = 600;
+export const SETTLE_MS = 600;
 
 /**
  * Whether a control is still settling into its place, named by `place` (what
@@ -63,17 +63,19 @@ export function useSettling(
 
 /**
  * Whether a press is refused: on a control that does not act now, or a
- * pointer's on one still settling. A keyboard press (Enter or Space on a
+ * pointer's on one still settling, unless it landed where that control already
+ * stood (`aimed`, see `pair-places`). A keyboard press (Enter or Space on a
  * focused button, which carries no click count) acts on a settling control:
  * the author moved the focus there themselves.
  */
 export function pressRefused(
   acts: boolean,
   settling: boolean,
-  event: { detail: number }
+  event: { detail: number },
+  aimed: () => boolean
 ): boolean {
   if (!acts) return true;
-  return settling && event.detail !== 0;
+  return settling && event.detail !== 0 && !aimed();
 }
 
 /** `aria-disabled` for a control that is inert when any reason holds. */
