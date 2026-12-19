@@ -3,7 +3,9 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { SERVER_UNREACHED, submitFailed } from "../submit-outcome";
+import { SERVER_UNREACHED } from "@admin/lib/api/no-answer";
+
+import { submitFailed } from "../submit-outcome";
 
 const said = (error: unknown): string => {
   const outcome = submitFailed(error);

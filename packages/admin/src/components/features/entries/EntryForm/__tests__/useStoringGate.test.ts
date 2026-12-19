@@ -11,11 +11,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const toast = vi.hoisted(() => ({ error: vi.fn() }));
 vi.mock("@admin/components/ui", () => ({ toast }));
 
+import { SERVER_UNREACHED } from "@admin/lib/api/no-answer";
+
 import type {
   DocumentActionOutcome,
   StoreReadiness,
 } from "../useDocumentActionBindings";
-import { SERVER_UNREACHED } from "../submit-outcome";
 import { useStoringGate } from "../useStoringGate";
 
 beforeEach(() => {

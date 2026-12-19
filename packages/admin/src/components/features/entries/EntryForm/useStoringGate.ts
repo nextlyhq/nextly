@@ -16,8 +16,9 @@
 import { useCallback, useRef, useState } from "react";
 
 import { toast } from "@admin/components/ui";
+import { failureWords } from "@admin/lib/api/no-answer";
 
-import { failureWords, MOVED_MESSAGE, submitBusy } from "./submit-outcome";
+import { MOVED_MESSAGE, submitBusy } from "./submit-outcome";
 import type {
   BeforeDocumentAction,
   DocumentActionOutcome,

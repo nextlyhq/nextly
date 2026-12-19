@@ -11,7 +11,7 @@
  *
  * @module components/features/entries/EntryForm/submit-outcome
  */
-import { apiErrorMessage } from "@admin/lib/api/parseApiError";
+import { failureWords } from "@admin/lib/api/no-answer";
 
 /** Why a submission stored nothing. */
 export type SubmitRefusal =
@@ -76,49 +76,6 @@ export const submitInvalid: SubmitOutcome = {
   message: "Some fields need attention before this can be saved.",
 };
 
-/**
- * What a request with no answer says beside "Not saved" or "Not published".
- * Not that nothing was stored: the request may have arrived and its answer
- * been lost, and nothing here can tell.
- */
-export const SERVER_UNREACHED =
-  "The server couldn't be reached. Check your connection, then try again.";
-
-/**
- * What `fetch` rejects with in each browser when a request gets no answer
- * (refused, dropped, or the browser offline): read from each by making such
- * requests, with Chromium 156, Firefox 157 and WebKit 27.2.
- */
-const NO_ANSWER: ReadonlySet<string> = new Set([
-  // Chromium: Chrome, Edge.
-  "Failed to fetch",
-  // Firefox.
-  "NetworkError when attempting to fetch resource.",
-  // WebKit: Safari, and every browser on an iPhone.
-  "Load failed",
-]);
-
-/**
- * Whether a request got no answer at all. Told by the browser's whole
- * message: a mistake in code throws a `TypeError` too, and may well say
- * "fetch" in it.
- */
-function gotNoAnswer(error: unknown): boolean {
-  return error instanceof TypeError && NO_ANSWER.has(error.message);
-}
-
-/**
- * Why a save or publish failed, in words for the notice: that the server was
- * never reached, the server's own reason, or `fallback` where there is none.
- * For every request on the way to a store, not the store's own alone: the
- * checks made before a publish meet a lost connection first.
- */
-export function failureWords(error: unknown, fallback: string): string {
-  return gotNoAnswer(error)
-    ? SERVER_UNREACHED
-    : apiErrorMessage(error, fallback);
-}
-
 /** A request the server refused, in its words, or one it never answered. */
 export function submitFailed(error: unknown): SubmitOutcome {
   return {
@@ -149,6 +106,6 @@ export function deleteFailed(error: unknown): DeleteOutcome {
   return {
     ok: false,
     reason: "failed",
-    message: apiErrorMessage(error, "The document couldn't be deleted."),
+    message: failureWords(error, "The document couldn't be deleted."),
   };
 }
