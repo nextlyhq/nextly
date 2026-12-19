@@ -72,6 +72,7 @@ import type { SiteTextMap } from "./site-text";
 import { checkTokenKind, tokenKindExample } from "./site-token-kind";
 import type { TokenPurpose } from "./token-purpose";
 import { typeSizeDefaultTokens } from "./type-size-defaults";
+import type { WordStyle } from "./word-styles";
 
 /** The marker a host sets to choose a mode, written with the dark sheet. */
 export { DARK_MODE_ATTRIBUTE } from "./dark-mode-sheet";
@@ -211,6 +212,8 @@ export interface SiteTokenSet {
    * @experimental
    */
   siteText?: SiteTextMap;
+  /** The site's word styles (`style/word-styles`), beside its text. @experimental */
+  wordStyles?: readonly WordStyle[];
   /**
    * The site's colours in the order its authors put them, by identity.
    * Colours it does not name follow in the set's own order, so a site that
@@ -750,6 +753,8 @@ export function resolveSiteTokens(override?: SiteTokenSet): SiteTokenSet {
     ...(override?.siteText === undefined
       ? {}
       : { siteText: override.siteText }),
+    // And its word styles, which the site sheet writes as classes.
+    ...(override?.wordStyles && { wordStyles: override.wordStyles }),
     // Site-wide as well: the order the site's colours are listed in.
     ...(override?.order === undefined ? {} : { order: override.order }),
     // And whether the built-in colours it does not use are listed.

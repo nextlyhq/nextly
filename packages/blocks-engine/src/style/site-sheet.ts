@@ -42,6 +42,7 @@ import {
   resolveTokenPrefix,
   tokenIdentity,
 } from "./site-tokens";
+import { wordStylesCss } from "./word-styles";
 
 /** Everything the shared sheet is built from. All of it is site configuration, not document content. */
 export interface SiteSheetInput {
@@ -438,6 +439,12 @@ function compileBreakpointIndependentTiers(
   // compiling a set that omits it arrives here with the property undeclared,
   // and a rule reading a width nothing declares contains nothing.
   blocks.push(emitContentWidth(declaredTokens, tokenPrefix));
+
+  // The site's word styles, one class each: after the tokens their colours
+  // read, and in the token sheet too, so a stored page's words keep their
+  // look wherever its `var()`s are resolved. Breakpoint-free by nature: a
+  // style's size is relative to the text around the words.
+  blocks.push(wordStylesCss(input.tokens?.wordStyles, tokenPrefix));
 
   return { blocks, warnings, tokenPrefix };
 }

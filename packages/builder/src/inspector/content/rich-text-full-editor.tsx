@@ -39,6 +39,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@nextlyhq/ui";
+import { ChevronDown } from "lucide-react";
 import * as React from "react";
 
 import { useAdminThemeAt } from "../../canvas/admin-theme";
@@ -60,6 +61,13 @@ import {
   type FormatSelection,
   type WordColourAction,
 } from "../../canvas/format-bar-state";
+import {
+  useCanvasTokens,
+  useWordStyleChoices,
+  WORD_STYLE_DRAWING,
+  WordStyleChoices,
+  wordStylePreviewCss,
+} from "../../canvas/format-word-style";
 import { richTextChanged } from "../../canvas/inline-rich-text";
 import {
   useCustomWordColours,
@@ -67,6 +75,7 @@ import {
   useWordColourForms,
   WordColourChoices,
 } from "../../canvas/word-colours";
+import { WORD_STYLE_WORDS } from "../../glossary/word-style-words";
 import { useModalKeyboardHold } from "../../shell/modal-keyboard-hold";
 import { BUILDER_TOKENS_CLASS } from "../../shell-state";
 
@@ -250,6 +259,7 @@ export function RichTextFullEditor({
         if (gone) return;
         const attachment = editor.attach(element, passage, {
           onSelection: setSelection,
+          wordStyles: WORD_STYLE_DRAWING,
           ...(styles === undefined ? {} : { styles }),
         });
         if (attachment.status === "refused") {
@@ -304,6 +314,7 @@ export function RichTextFullEditor({
           <DialogDescription>{FULL_EDITOR_WORDS.description}</DialogDescription>
         </DialogHeader>
         <FullEditorToolbar session={ready} selection={selection} page={page} />
+        <WordStylesOnPage />
         <div
           ref={setPage}
           className="nx-rich-text-editor__page"
@@ -329,6 +340,22 @@ export function RichTextFullEditor({
       </DialogContent>
     </Dialog>
   );
+}
+
+/** Where the full editor's words are drawn, which its word styles are drawn in. */
+const PAGE_SCOPE = ".nx-rich-text-editor__page";
+
+/**
+ * The site's word styles, drawn on the words of the full editor's page as
+ * the canvas draws them, since the canvas's sheet does not reach the dialog.
+ */
+function WordStylesOnPage(): React.JSX.Element | null {
+  const tokens = useCanvasTokens();
+  const css = React.useMemo(
+    () => wordStylePreviewCss(tokens, PAGE_SCOPE),
+    [tokens]
+  );
+  return css === "" ? null : <style>{css}</style>;
 }
 
 /** Whether `target` is in the toolbar's open address or colour choices. */
@@ -376,6 +403,8 @@ function FullEditorToolbar({
 }): React.JSX.Element {
   const mode = useAdminThemeAt(page);
   const [linking, setLinking] = React.useState(false);
+  const [styling, setStyling] = React.useState(false);
+  const choices = useWordStyleChoices();
   const [colouring, setColouring] = React.useState<WordColourAction | null>(
     null
   );
@@ -391,7 +420,7 @@ function FullEditorToolbar({
   const disabled = session === null;
   const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>): void => {
     // The address and the open choices take their own keys.
-    if (linking || colouring !== null) return;
+    if (linking || styling || colouring !== null) return;
     const to = movedTo(event.key, stop, actions.length);
     if (to === undefined) return;
     event.preventDefault();
@@ -418,16 +447,40 @@ function FullEditorToolbar({
           tabbable={index === stop}
           onFocus={() => setStop(index)}
           onLink={() => {
+            setStyling(false);
             setColouring(null);
             setLinking(true);
+          }}
+          styling={styling}
+          onStyle={() => {
+            setLinking(false);
+            setColouring(null);
+            setStyling(true);
           }}
           colouring={colouring}
           onColour={colour => {
             setLinking(false);
+            setStyling(false);
             setColouring(colour);
           }}
         />
       ))}
+      {styling && session !== null ? (
+        <WordStyleChoices
+          choices={choices}
+          current={selection?.wordStyles}
+          classPrefix="nx-rich-text-editor"
+          onClose={() => {
+            setStyling(false);
+            session.focus();
+          }}
+          onChoose={id => {
+            session.wordStyle?.(id);
+            setStyling(false);
+            session.focus();
+          }}
+        />
+      ) : null}
       {linking && session !== null ? (
         <LinkForm
           session={session}
@@ -472,6 +525,8 @@ function ToolbarButton({
   tabbable,
   onFocus,
   onLink,
+  styling,
+  onStyle,
   colouring,
   onColour,
 }: {
@@ -482,6 +537,8 @@ function ToolbarButton({
   tabbable: boolean;
   onFocus: () => void;
   onLink: () => void;
+  styling: boolean;
+  onStyle: () => void;
   /** Which colour's choices are open, if either's. */
   colouring: WordColourAction | null;
   onColour: (colour: WordColourAction) => void;
@@ -541,6 +598,16 @@ function ToolbarButton({
       </button>
     );
   }
+  if (action === "wordStyle") {
+    return (
+      <WordStyleButton
+        common={common}
+        selection={selection}
+        styling={styling}
+        onStyle={onStyle}
+      />
+    );
+  }
   if (!isBlockAction(action)) return null;
   const { face, name } = BLOCK_BUTTON_FACES[action];
   return (
@@ -580,6 +647,40 @@ function MarkButton({
       onClick={() => session?.format?.(mark)}
     >
       {bold ? FORMAT_BAR_WORDS.bold : FORMAT_BAR_WORDS.italic}
+    </button>
+  );
+}
+
+/**
+ * "Word style": opens the site's word styles under the toolbar. Only selected
+ * words take one, as on the canvas, so with a caret alone it says so and
+ * opens nothing.
+ */
+function WordStyleButton({
+  common,
+  selection,
+  styling,
+  onStyle,
+}: {
+  common: React.ButtonHTMLAttributes<HTMLButtonElement>;
+  selection: FormatSelection | null;
+  styling: boolean;
+  onStyle: () => void;
+}): React.JSX.Element {
+  const caretOnly = selection === null || selection.collapsed;
+  return (
+    <button
+      {...common}
+      aria-haspopup="menu"
+      aria-expanded={styling}
+      aria-disabled={caretOnly ? true : undefined}
+      title={caretOnly ? WORD_STYLE_WORDS.selectFirst : undefined}
+      onClick={() => {
+        if (!caretOnly) onStyle();
+      }}
+    >
+      {WORD_STYLE_WORDS.wordStyle}
+      <ChevronDown aria-hidden="true" size={12} />
     </button>
   );
 }

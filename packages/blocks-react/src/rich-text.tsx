@@ -3,6 +3,7 @@ import {
   isFollowedLink,
   isRichTextNode,
   isRichTextValue,
+  wordStyleOf,
   type RichTextNode,
 } from "@nextlyhq/blocks-engine";
 import type { ReactNode } from "react";
@@ -605,11 +606,14 @@ function RichTextNodeView({
   }
 
   if (typeof node.text === "string")
+    // The word style by the engine's one reading of the mark, so only an id
+    // the format can draw ever reaches a class name.
     return formatted(
       node.text,
       node.format,
       node.style,
-      draw.host?.tokenPrefix
+      draw.host?.tokenPrefix,
+      wordStyleOf(node)
     );
 
   // Unknown node: keep the words, lose the wrapper. See the module docblock.

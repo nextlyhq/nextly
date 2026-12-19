@@ -1,0 +1,158 @@
+/**
+ * Word styles in the shared inline editor: a named look a site gives a few
+ * words ("Accent", "Small print"), set on the selected words and drawn on
+ * them while they are edited.
+ *
+ * ## Kept in the text node's own state
+ *
+ * A word style is stored on the words by an id, in Lexical's per-node state
+ * (`"$": { "wordStyle": "accent" }`), the format's place for data a node
+ * carries beside its text, format and style. Lexical keeps it through
+ * splitting and typing, and never joins two runs whose state differs, so
+ * marked words stay marked and the words beside them stay plain.
+ *
+ * What a style looks like is the site's, not the editor's: this module never
+ * learns a size or a colour. The host hands in how a style's id is drawn
+ * ({@link InlineWordStyles.classOf}), and the editor puts that class on the
+ * words while they are edited, so the canvas's own sheet draws them as the
+ * page does. A general capability of the one editor: any host that names its
+ * own styles can offer them.
+ *
+ * @module lib/rich-text/inline-word-style
+ */
+
+import type * as Lexical from "lexical";
+import type { LexicalEditor, LexicalNode } from "lexical";
+
+type LexicalModule = typeof Lexical;
+
+/**
+ * The key a text node's word style is kept under in its per-node state. The
+ * stored format's own name for it (`WORD_STYLE_STATE_KEY` in the blocks
+ * engine, which this package does not depend on); a test here holds the two
+ * to one spelling.
+ */
+export const INLINE_WORD_STYLE_KEY = "wordStyle";
+
+/** How a host draws its word styles while words are edited. */
+export interface InlineWordStyles {
+  /**
+   * The class the words wearing `id` are drawn with, or `undefined` for an
+   * id the host does not draw.
+   */
+  readonly classOf: (id: string) => string | undefined;
+}
+
+/**
+ * The word styles the selected words wear, each once, in reading order:
+ * an id, or `null` for words wearing none. One entry where they all wear the
+ * same; a caret's is the style of the words it sits in.
+ */
+export type InlineWordStyleState = readonly (string | null)[];
+
+/** The word-style verbs, bound to one Lexical module. */
+export interface WordStyleTools {
+  /**
+   * Inside an update: give the selected words the style `id`, or take their
+   * style off with `null`. The runs at the selection's edges are split
+   * first, so only the selected characters change. Nothing for a caret.
+   */
+  readonly $apply: (id: string | null) => void;
+  /** Inside a read: the selected words' styles, as {@link InlineWordStyleState}. */
+  readonly $current: () => InlineWordStyleState;
+  /**
+   * Draw each text node's style as the host's class on its element while
+   * the passage is attached; answers how to stop.
+   */
+  readonly register: (
+    editor: LexicalEditor,
+    styles: InlineWordStyles
+  ) => () => void;
+}
+
+/** The word-style verbs for the editor built from `lexical`. */
+export function wordStyleTools(lexical: LexicalModule): WordStyleTools {
+  // One state config for the editor's life: Lexical reads a node's state by
+  // its key, and keeps a value equal to the default (none) out of the JSON.
+  const state = lexical.createState(INLINE_WORD_STYLE_KEY, {
+    parse: (value: unknown): string | undefined =>
+      typeof value === "string" && value !== "" ? value : undefined,
+  });
+
+  const $styleOf = (node: LexicalNode): string | null =>
+    lexical.$getState(node, state) ?? null;
+
+  const $apply = (id: string | null): void => {
+    const selection = lexical.$getSelection();
+    if (!lexical.$isRangeSelection(selection) || selection.isCollapsed()) {
+      return;
+    }
+    for (const node of selection.extract()) {
+      if (!lexical.$isTextNode(node)) continue;
+      lexical.$setState(node, state, id ?? undefined);
+    }
+  };
+
+  const $current = (): InlineWordStyleState => {
+    const selection = lexical.$getSelection();
+    if (!lexical.$isRangeSelection(selection)) return [null];
+    if (selection.isCollapsed()) return [$styleOf(selection.anchor.getNode())];
+    // A run the selection only touches, ending at its very end or starting
+    // at its very start, holds none of the selected characters, so its style
+    // is not one the selected words wear.
+    const [start, end] = selection.isBackward()
+      ? [selection.focus, selection.anchor]
+      : [selection.anchor, selection.focus];
+    const touchedOnly = (node: Lexical.TextNode): boolean =>
+      (start.type === "text" &&
+        start.key === node.getKey() &&
+        start.offset === node.getTextContentSize()) ||
+      (end.type === "text" && end.key === node.getKey() && end.offset === 0);
+    const found = new Set<string | null>();
+    for (const node of selection.getNodes()) {
+      if (lexical.$isTextNode(node) && !touchedOnly(node))
+        found.add($styleOf(node));
+    }
+    return found.size === 0 ? [null] : [...found];
+  };
+
+  const register = (
+    editor: LexicalEditor,
+    styles: InlineWordStyles
+  ): (() => void) => {
+    // The class this module put on each element, so a changed style takes
+    // its own class off and never one the theme or the format put there.
+    const drawn = new WeakMap<HTMLElement, string>();
+    const draw = (key: string): void => {
+      const element = editor.getElementByKey(key);
+      const node = lexical.$getNodeByKey(key);
+      if (element === null || node === null) return;
+      const id = $styleOf(node);
+      const next = id === null ? undefined : styles.classOf(id);
+      const was = drawn.get(element);
+      if (was === next) return;
+      if (was !== undefined) element.classList.remove(was);
+      if (next === undefined) {
+        drawn.delete(element);
+        return;
+      }
+      element.classList.add(next);
+      drawn.set(element, next);
+    };
+    return editor.registerMutationListener(
+      lexical.TextNode,
+      mutations => {
+        editor.getEditorState().read(() => {
+          for (const [key, kind] of mutations) {
+            if (kind !== "destroyed") draw(key);
+          }
+        });
+      },
+      // Called at once for the words already there, so a passage opened with
+      // marked words draws them from the first frame.
+      { skipInitialization: false }
+    );
+  };
+
+  return { $apply, $current, register };
+}

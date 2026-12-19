@@ -92,6 +92,11 @@ import {
   type InlineStyleProperty,
   type InlineStyleValue,
 } from "./inline-styles";
+import {
+  wordStyleTools,
+  type InlineWordStyles,
+  type InlineWordStyleState,
+} from "./inline-word-style";
 
 export type {
   InlineStyleForms,
@@ -168,6 +173,12 @@ export interface InlineRichTextSession {
    */
   clearFormatting(): void;
   /**
+   * Give the selected words the word style `id`, or take theirs off with
+   * `null` (`inline-word-style`). Only the selected characters change; a
+   * caret alone changes nothing.
+   */
+  wordStyle(id: string | null): void;
+  /**
    * Give the selected words a value for one property of their own style, as the
    * passage stores it ({@link InlineStyleForms}), or take it off with `null`.
    *
@@ -226,6 +237,8 @@ export interface InlineSelectionState {
   readonly collapsed: boolean;
   readonly bold: boolean;
   readonly italic: boolean;
+  /** The word styles the selected words wear, each once; `null` for none. */
+  readonly wordStyles: InlineWordStyleState;
   /** The link the selection is in, if any. */
   readonly link: { readonly url: string; readonly newTab: boolean } | null;
   /** What the selected words hold of each property a toolbar sets. */
@@ -288,6 +301,11 @@ export interface InlineAttachOptions {
    * `onSelection` instead.
    */
   readonly onSelection?: (state: InlineSelectionState) => void;
+  /**
+   * How the host draws its word styles while the words are edited; without
+   * it, marked words keep their mark and draw plain here.
+   */
+  readonly wordStyles?: InlineWordStyles;
 }
 
 /** Why the editor would not take a passage. */
@@ -717,6 +735,8 @@ async function build(): Promise<InlineRichTextEditor> {
   // own styles draw it, as they draw the published page.
   const { nodes } = kit.richTextEditorKit();
   const theme = kit.RICH_TEXT_INLINE_THEME;
+  // The word-style verbs, on this editor's own Lexical.
+  const wordStyles = wordStyleTools(lexical);
   /**
    * Whether the editor reported a problem since this was last cleared.
    *
@@ -953,6 +973,7 @@ async function build(): Promise<InlineRichTextEditor> {
           collapsed: true,
           bold: false,
           italic: false,
+          wordStyles: [null],
           link: null,
           styles: { color: null, "background-color": null },
           block: "paragraph",
@@ -966,6 +987,7 @@ async function build(): Promise<InlineRichTextEditor> {
         collapsed: selection.isCollapsed(),
         bold: selection.hasFormat("bold"),
         italic: selection.hasFormat("italic"),
+        wordStyles: wordStyles.$current(),
         link: links.$isLinkNode(found)
           ? { url: found.getURL(), newTab: found.getTarget() === "_blank" }
           : null,
@@ -1571,6 +1593,11 @@ async function build(): Promise<InlineRichTextEditor> {
       const stopCodeHighlighting = whenFull(() =>
         registerCodeHighlighting(editor)
       );
+      const drawStyles = options?.wordStyles;
+      const stopWordStyles =
+        drawStyles === undefined
+          ? noop
+          : wordStyles.register(editor, drawStyles);
       const stopHistory = history.registerHistory(
         editor,
         history.createEmptyHistoryState(),
@@ -1588,6 +1615,7 @@ async function build(): Promise<InlineRichTextEditor> {
         stopTableSelection();
         stopTable();
         stopCodeHighlighting();
+        stopWordStyles();
         stopHistory();
         editor.setRootElement(null);
         unmarkRoot(element, marks);
@@ -1629,6 +1657,13 @@ async function build(): Promise<InlineRichTextEditor> {
           editor.update(() => {
             $restoreRange();
             $clearWordFormats();
+          }, DISCRETE);
+        },
+        wordStyle(id) {
+          if (!owns()) return;
+          editor.update(() => {
+            $restoreRange();
+            wordStyles.$apply(id);
           }, DISCRETE);
         },
         setStyle(property, value) {
