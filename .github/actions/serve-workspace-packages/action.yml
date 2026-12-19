@@ -233,16 +233,32 @@ runs:
         # it writes the literal string `alpha` as the spec rather than a range. A local registry
         # carrying only `latest` cannot satisfy that, and the leg would fail on an unavailable
         # tag instead of testing the new package.
+        #
+        # Both commands write to a log, so a failing one says nothing by itself, and the
+        # step used to stop at the first package without a reason. The first failure names
+        # the package and prints what npm and the registry said.
+        registry_said() {
+          echo "$1"
+          echo "--- npm, last 40 lines"
+          tail -40 /tmp/local-registry/publish.log
+          echo "--- the local registry, last 20 lines"
+          tail -20 /tmp/local-registry/server.log
+          exit 1
+        }
+        : > /tmp/local-registry/publish.log
         published=0
         for f in /tmp/nextly-workspace-packs/*.tgz; do
           (cd /tmp && npm publish "$f" \
             --registry http://localhost:4873 --tag latest --provenance=false) \
-            >> /tmp/local-registry/publish.log 2>&1 && published=$((published + 1))
+            >> /tmp/local-registry/publish.log 2>&1 \
+            || registry_said "could not publish $(basename "$f") to the local registry"
+          published=$((published + 1))
 
           meta=$(tar -xzOf "$f" package/package.json)
           spec=$(node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>{const m=JSON.parse(d);console.log(m.name+'@'+m.version)})" <<<"$meta")
           (cd /tmp && npm dist-tag add "$spec" alpha --registry http://localhost:4873) \
-            >> /tmp/local-registry/publish.log 2>&1
+            >> /tmp/local-registry/publish.log 2>&1 \
+            || registry_said "could not tag $spec alpha in the local registry"
         done
 
         expected=$(ls /tmp/nextly-workspace-packs/*.tgz | wc -l | tr -d ' ')
