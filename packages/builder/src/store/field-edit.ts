@@ -60,10 +60,35 @@ let current: FieldEdit | null = null;
 /** Told whenever the edit in progress changes. */
 const listeners = new Set<() => void>();
 
-/** Make `next` the edit in progress, telling whoever is listening. */
+/** The window an edit's field is in. */
+const windowOf = (edit: FieldEdit | null): Window | null =>
+  edit?.element?.ownerDocument.defaultView ?? null;
+
+/** Focus left the field the edit in progress is in, so that edit is over. */
+function leaveCurrent(event: FocusEvent): void {
+  if (current?.element?.contains(event.target as Node) === true) {
+    setCurrent(null);
+  }
+}
+
+/**
+ * Make `next` the edit in progress, telling whoever is listening.
+ *
+ * The one place that starts and stops hearing a field left, so however an
+ * edit ends (stored, put back by Escape, displaced by another field's, its
+ * field gone) nothing of it stays on the window.
+ *
+ * 🔴 Heard on the window, the last to hear it, and not on the field. The field
+ * writes its draft in React's own listener, further out than the field: ended
+ * before that, the page was drawn once with neither the draft held nor its
+ * value written, as if nothing were unsaved. Publish then changed its words
+ * and back between the press and the release of a mouse leaving the field.
+ */
 function setCurrent(next: FieldEdit | null): void {
   if (current === next) return;
+  windowOf(current)?.removeEventListener("focusout", leaveCurrent);
   current = next;
+  windowOf(current)?.addEventListener("focusout", leaveCurrent);
   for (const listener of listeners) listener();
 }
 
@@ -86,29 +111,16 @@ interface FieldEditHandle {
  * out. A draft whose commit wrote nothing (`2px ` trimmed back to the `2px`
  * stored, or a value refused) moves no stored value, so without this its
  * record would stay, and the page would report unsaved work it does not have.
- *
- * 🔴 Heard on the window, the last to hear it, and not on the field. The field
- * writes its draft in React's own listener, further out than the field: ended
- * before that, the page was drawn once with neither the draft held nor its
- * value written, as if nothing were unsaved. Publish then changed its words
- * and back between the press and the release of a mouse leaving the field.
  */
 function beginFieldEdit(edit: FieldEdit): FieldEditHandle {
   setCurrent(edit);
-  const { element } = edit;
-  const view = element?.ownerDocument.defaultView ?? null;
-  const left = (event: FocusEvent): void => {
-    if (element?.contains(event.target as Node) === true) end();
+  if (edit.element !== null) putBack.delete(edit.element);
+  return {
+    end: () => {
+      if (current === edit) setCurrent(null);
+    },
+    held: () => current === edit,
   };
-  const end = (): void => {
-    view?.removeEventListener("focusout", left);
-    if (current === edit) setCurrent(null);
-  };
-  if (element !== null) {
-    putBack.delete(element);
-    view?.addEventListener("focusout", left);
-  }
-  return { end, held: () => current === edit };
 }
 
 /**

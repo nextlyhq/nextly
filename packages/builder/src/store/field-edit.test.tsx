@@ -456,3 +456,99 @@ describe("a draft of the document's, as its field is left", () => {
     expect(held).toBe(false);
   });
 });
+
+describe("the listener that hears a field left", () => {
+  /** How many `focusout` listeners the window holds, from here on. */
+  function countListeners(): () => number {
+    const held = new Set<unknown>();
+    const add = window.addEventListener.bind(window);
+    const remove = window.removeEventListener.bind(window);
+    vi.spyOn(window, "addEventListener").mockImplementation(
+      (type: string, listener: EventListenerOrEventListenerObject) => {
+        if (type === "focusout") held.add(listener);
+        add(type, listener);
+      }
+    );
+    vi.spyOn(window, "removeEventListener").mockImplementation(
+      (type: string, listener: EventListenerOrEventListenerObject) => {
+        if (type === "focusout") held.delete(listener);
+        remove(type, listener);
+      }
+    );
+    return () => held.size;
+  }
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const escape = (field: Element) =>
+    act(() => {
+      escapeFieldEdit(field);
+    });
+
+  it.each([
+    [
+      "a field holding a stored draft",
+      () => <DocumentField onCommit={() => undefined} />,
+      "Text",
+    ],
+    [
+      "a field that writes as it is typed",
+      () => <LiveField onWrite={() => undefined} />,
+      "Live",
+    ],
+  ])("is gone once Escape put %s back and it went", (_what, field, label) => {
+    const listeners = countListeners();
+    const { unmount } = render(field());
+    for (let press = 0; press < 10; press++) {
+      const input = screen.getByLabelText<HTMLInputElement>(label);
+      typeInto(input, `Typed ${String(press)}`);
+      expect(listeners()).toBe(1);
+      escape(input);
+      expect(listeners()).toBe(0);
+    }
+    // Gone without ever losing focus.
+    unmount();
+    expect(listeners()).toBe(0);
+  });
+
+  it("is the other field's alone once that one is being edited", () => {
+    const listeners = countListeners();
+    const { unmount } = render(
+      <FieldsOfDocument.Provider value>
+        <Field label="First" stored="One" onCommit={() => undefined} />
+        <Field label="Second" stored="Two" onCommit={() => undefined} />
+      </FieldsOfDocument.Provider>
+    );
+    typeInto(screen.getByLabelText<HTMLInputElement>("First"), "Typed");
+    typeInto(screen.getByLabelText<HTMLInputElement>("Second"), "Typed");
+    expect(listeners()).toBe(1);
+    unmount();
+    expect(listeners()).toBe(0);
+  });
+
+  it("hears a field typed in again after Escape, and ends that edit once its value is written", () => {
+    const order: string[] = [];
+    const listeners = countListeners();
+    let held = false;
+    function Page(): React.JSX.Element {
+      const now = useFieldDraftHeld();
+      if (held && !now) order.push("let go");
+      held = now;
+      return <DocumentField onCommit={value => order.push(`wrote ${value}`)} />;
+    }
+    render(<Page />);
+    const field = screen.getByLabelText<HTMLInputElement>("Text");
+    typeInto(field, "Half typed");
+    escape(field);
+    order.length = 0;
+
+    fireEvent.change(field, { target: { value: "Typed again" } });
+    expect(held).toBe(true);
+    expect(listeners()).toBe(1);
+    act(() => field.blur());
+
+    expect(order).toEqual(["wrote Typed again", "let go"]);
+    expect(listeners()).toBe(0);
+  });
+});
