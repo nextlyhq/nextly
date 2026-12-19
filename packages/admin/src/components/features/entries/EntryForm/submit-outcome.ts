@@ -85,16 +85,26 @@ export const SERVER_UNREACHED =
   "The server couldn't be reached. Check your connection, then try again.";
 
 /**
- * Whether a request got no answer at all. `fetch` then rejects with its own
- * `TypeError`, which each browser words for a developer: "Failed to fetch",
- * "NetworkError when attempting to fetch resource.", "Load failed". Read by
- * those words, since a mistake in code throws a `TypeError` too.
+ * What `fetch` rejects with in each browser when a request gets no answer
+ * (refused, dropped, or the browser offline): read from each by making such
+ * requests, with Chromium 156, Firefox 157 and WebKit 27.2.
+ */
+const NO_ANSWER: ReadonlySet<string> = new Set([
+  // Chromium: Chrome, Edge.
+  "Failed to fetch",
+  // Firefox.
+  "NetworkError when attempting to fetch resource.",
+  // WebKit: Safari, and every browser on an iPhone.
+  "Load failed",
+]);
+
+/**
+ * Whether a request got no answer at all. Told by the browser's whole
+ * message: a mistake in code throws a `TypeError` too, and may well say
+ * "fetch" in it.
  */
 function gotNoAnswer(error: unknown): boolean {
-  return (
-    error instanceof TypeError &&
-    /\bfetch\b|networkerror|^load failed/i.test(error.message)
-  );
+  return error instanceof TypeError && NO_ANSWER.has(error.message);
 }
 
 /** A request the server refused, in its words, or one it never answered. */

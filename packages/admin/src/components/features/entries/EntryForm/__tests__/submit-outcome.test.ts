@@ -23,7 +23,7 @@ describe("what a failed save or publish says", () => {
     );
   });
 
-  it("keeps the server's own reason, and any other failure's", () => {
+  it("keeps the server's own reason", () => {
     expect(
       said(
         Object.assign(new Error("Title is required."), {
@@ -32,9 +32,13 @@ describe("what a failed save or publish says", () => {
         })
       )
     ).toBe("Title is required.");
-    // A mistake in code is no network failure.
-    expect(said(new TypeError("x is not a function"))).toBe(
-      "x is not a function"
-    );
+  });
+
+  it.each([
+    "fetch is not a function",
+    "Cannot read properties of undefined (reading 'fetch')",
+    "x is not a function",
+  ])("is no network failure for a mistake in code: %s", message => {
+    expect(said(new TypeError(message))).toBe(message);
   });
 });
