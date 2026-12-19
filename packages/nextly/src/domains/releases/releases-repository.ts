@@ -4385,18 +4385,6 @@ export class ReleasesRepository {
   }
 
   /**
-   * Of the given releases, those in `states`, keyed by id.
-   *
-   * The states are the CALLER'S, and there is no default. Two callers reach
-   * here wanting different answers — a content read must see only what may
-   * change a page, a document's banner must also see what stopped — and a
-   * shared constant baked in here would silently decide for both. It did once:
-   * this filtered `scheduled` alone, so the banner's wider list sat one layer
-   * above a query that had already dropped every row it named, and the widening
-   * could not fire. Requiring the argument makes that a compile error rather
-   * than a screen that quietly says nothing.
-   */
-  /**
    * Of these entries, the ones a release whose time has come holds, whatever
    * state it is in now: each may have been shown to visitors by it while still
    * storing `draft`. For the expiry of a write that changed no public status,
@@ -4454,6 +4442,18 @@ export class ReleasesRepository {
       .map(member => member.entryId);
   }
 
+  /**
+   * Of the given releases, those in `states`, keyed by id.
+   *
+   * The states are the CALLER'S, and there is no default. Two callers reach
+   * here wanting different answers — a content read must see only what may
+   * change a page, a document's banner must also see what stopped — and a
+   * shared constant baked in here would silently decide for both. It did once:
+   * this filtered `scheduled` alone, so the banner's wider list sat one layer
+   * above a query that had already dropped every row it named, and the widening
+   * could not fire. Requiring the argument makes that a compile error rather
+   * than a screen that quietly says nothing.
+   */
   private async loadReleasesInStates(
     ids: string[],
     states: readonly ReleaseState[]
