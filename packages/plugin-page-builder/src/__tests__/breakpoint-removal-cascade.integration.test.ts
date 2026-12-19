@@ -183,6 +183,7 @@ function probePlugin(holder: Probe): PluginDefinition {
     init(ctx) {
       holder.runs = removalRunStore(ctx.db, ctx.dialect);
       holder.fragments = fragmentStore(ctx.db);
+      ctx.hooks.on("afterUpdate", "pages", () => holder.pageSaved?.());
       holder.age = async (runId, days) => {
         const t = ctx.db.table(breakpointRemovalFragments);
         await ctx.db
@@ -234,8 +235,10 @@ function probePlugin(holder: Probe): PluginDefinition {
   });
 }
 
-/** What the probe hands the tests. */
+/** What the probe hands the tests, and what a test has it do. */
 interface Probe {
+  /** Called as each page is saved, the walk's own saves included. */
+  pageSaved?: () => void;
   runs?: RemovalRunStore;
   fragments?: FragmentStore;
   /** Make every kept row of a removal `days` old. */
@@ -283,6 +286,7 @@ describe.each(getConfiguredTestDialects())(
       raced: (afterRead: () => Promise<void>) => RemovalRunStore;
       jobPass: () => Promise<unknown>;
       owner: string;
+      probe: Probe;
     }> {
       const plugin = pageBuilder(siteStyle === undefined ? {} : { siteStyle });
       builder = plugin;
@@ -361,6 +365,7 @@ describe.each(getConfiguredTestDialects())(
         },
         jobPass: removalJobPass(plugin),
         owner: await sessionOf(owner.item.id, owner.item.email, "Owner"),
+        probe,
       };
     }
 
@@ -2136,6 +2141,78 @@ describe.each(getConfiguredTestDialects())(
         expect((await nodesOf(t, "pages", live))[0]).toEqual(
           heading("a", styledAtMobile)
         );
+      });
+
+      it("finishes a removal whose server stopped halfway through the pages, and then undoes all of it", async () => {
+        const { t, svc, cookie, jobPass, probe } = await boot();
+        const pages: string[] = [];
+        for (const slug of ["one", "two", "three"]) {
+          pages.push(
+            await create(t, "pages", {
+              title: slug,
+              slug,
+              status: "published",
+              content: doc("page", [heading("a", styledAtMobile)]),
+            })
+          );
+        }
+        /** The pages still holding Mobile's styles. */
+        const holding = async (): Promise<number> => {
+          const all = await Promise.all(
+            pages.map(async id => (await nodesOf(t, "pages", id))[0])
+          );
+          return all.filter(node => JSON.stringify(node).includes('"mobile"'))
+            .length;
+        };
+        const classesBefore = await storedClasses(t);
+        expect(await holding()).toBe(3);
+
+        // Its time runs out as the first page is stripped, so it stops there,
+        // as it would with the server.
+        const clock = vi.spyOn(Date, "now");
+        const started = Date.now();
+        probe.pageSaved = () => {
+          clock.mockReturnValue(started + 60 * 60 * 1000);
+        };
+        const saved = await save(cookie, [TABLET]);
+        delete probe.pageSaved;
+        clock.mockRestore();
+        expect(saved.body.item).toMatchObject({ removal: { finished: false } });
+        const runId = runIdOf(saved);
+
+        // The list and the shared styles are stored; pages are left to do.
+        const without = { viewport: [TABLET], container: [] };
+        expect(await storedList()).toEqual(without);
+        expect(await holding()).toBe(2);
+        expect(await svc.openRun()).toMatchObject({ id: runId });
+
+        // Saving the same draft again changes nothing, and the rest can't be
+        // undone before it is done.
+        const again = await post(cookie, ["site", "breakpoints"], {
+          base: WITH_MOBILE,
+          breakpoints: without,
+        });
+        expect(again.status).toBe(200);
+        expect(await holding()).toBe(2);
+        expect((await undo(cookie, runId)).status).toBe(409);
+        expect(await storedList()).toEqual(without);
+
+        // Nobody asks: the background job finishes it.
+        await jobPass();
+        expect(await holding()).toBe(0);
+        expect(await svc.openRun()).toBeNull();
+
+        const undone = await undo(cookie, runId);
+        expect(undone.body.item).toMatchObject({
+          removal: { finished: true, left: 0, undo: { skipped: [] } },
+        });
+        expect(await storedList()).toEqual(WITH_MOBILE);
+        for (const id of pages) {
+          expect((await nodesOf(t, "pages", id))[0]).toEqual(
+            heading("a", styledAtMobile)
+          );
+        }
+        expect(await storedClasses(t)).toEqual(classesBefore);
       });
 
       it("refuses an undo of a removal that is not the newest, or undone already, or past its window", async () => {
