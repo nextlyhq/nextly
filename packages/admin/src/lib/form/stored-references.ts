@@ -130,7 +130,7 @@ function mergeReference(populated: unknown, stored: unknown): unknown {
 }
 
 /** The fields nested inside a group or a repeater. */
-function nestedFields(field: FieldConfig): FieldConfig[] {
+export function nestedFields(field: FieldConfig): FieldConfig[] {
   const fields = (field as { fields?: unknown }).fields;
   return Array.isArray(fields) ? (fields as FieldConfig[]) : [];
 }
@@ -140,7 +140,10 @@ function nestedFields(field: FieldConfig): FieldConfig[] {
  * field: its component's under `componentFields`, or, in a dynamic zone, those
  * of the type the instance names, under `componentSchemas`.
  */
-function instanceFields(field: FieldConfig, instance: Doc): FieldConfig[] {
+export function instanceFields(
+  field: FieldConfig,
+  instance: Doc
+): FieldConfig[] {
   const enriched = field as {
     componentFields?: unknown;
     componentSchemas?: Record<string, { fields?: unknown } | undefined>;
