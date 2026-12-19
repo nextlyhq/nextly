@@ -1,5 +1,26 @@
 # playground
 
+## 0.1.2-alpha.45
+
+### Patch Changes
+
+- Updated dependencies [[`86bd428`](https://github.com/nextlyhq/nextly/commit/86bd428178eb3a3f4d27e51db7579e69e3bbdbba), [`4e1a37c`](https://github.com/nextlyhq/nextly/commit/4e1a37c4b81b01e7db6a60f1de713324c976bb27), [`f540056`](https://github.com/nextlyhq/nextly/commit/f54005660a76064bb4a42a5aa6e55c48ab2c5870), [`0f57632`](https://github.com/nextlyhq/nextly/commit/0f5763297867a1bd0b11522f33dd9d5f88b72ff1)]:
+  - nextly@0.0.2-alpha.101
+  - @nextlyhq/admin@0.0.2-alpha.101
+  - @nextlyhq/blocks-engine@0.0.2-alpha.101
+  - @nextlyhq/blocks-react@0.0.2-alpha.101
+  - @nextlyhq/ui@0.0.2-alpha.101
+  - @nextlyhq/adapter-drizzle@0.0.2-alpha.101
+  - @nextlyhq/adapter-postgres@0.0.2-alpha.101
+  - @nextlyhq/adapter-mysql@0.0.2-alpha.101
+  - @nextlyhq/adapter-sqlite@0.0.2-alpha.101
+  - @nextlyhq/plugin-form-builder@0.0.2-alpha.101
+  - @nextlyhq/plugin-mcp@0.0.2-alpha.101
+  - @nextlyhq/plugin-page-builder@0.0.2-alpha.101
+  - @nextlyhq/plugin-seo@0.0.2-alpha.101
+  - @nextlyhq/plugin-sdk@0.0.2-alpha.101
+  - @nextlyhq/builder@0.0.2-alpha.101
+
 ## 0.1.2-alpha.44
 
 ### Patch Changes
