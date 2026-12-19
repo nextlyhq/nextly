@@ -9,7 +9,7 @@ import type {
 } from "@nextlyhq/blocks-engine";
 import { describe, expect, it } from "vitest";
 
-import { stylesScroll, withScrollingMarked } from "./scrolling-blocks";
+import { scrollingOn, withScrollingMarked } from "./scrolling-blocks";
 
 const at = (device: string, overflow: string): NodeStyles => ({
   base: { [device]: { overflow } },
@@ -22,19 +22,54 @@ const node = (id: string, rest: Partial<BlockNode> = {}): BlockNode => ({
   ...rest,
 });
 
-describe("whether styles scroll", () => {
+/** A shared style at this place in the site's order. */
+const pane = (
+  id: string,
+  orderIndex: number,
+  styles: NodeStyles
+): NamedClass => ({ id, slug: id, orderIndex, styles });
+
+describe("whether a block scrolls by its own styles", () => {
+  const scrolls = scrollingOn(undefined);
+
   it.each(["auto", "scroll", "hidden auto", " Auto "])("%s does", value => {
-    expect(stylesScroll(at("base", value))).toBe(true);
+    expect(scrolls(node("a", { styles: at("base", value) }))).toBe(true);
   });
 
   it.each(["visible", "hidden", "clip", "hidden clip"])("%s doesn't", value => {
-    expect(stylesScroll(at("base", value))).toBe(false);
+    expect(scrolls(node("a", { styles: at("base", value) }))).toBe(false);
   });
 
   it("is asked of every device, and answered no without any", () => {
-    expect(stylesScroll(at("mobile", "auto"))).toBe(true);
-    expect(stylesScroll(undefined)).toBe(false);
-    expect(stylesScroll({})).toBe(false);
+    expect(scrolls(node("a", { styles: at("mobile", "auto") }))).toBe(true);
+    expect(scrolls(node("a"))).toBe(false);
+  });
+});
+
+describe("whether a block scrolls by the shared styles it wears", () => {
+  const scrolls = scrollingOn([
+    pane("pane", 0, at("base", "auto")),
+    pane("cut", 1, at("base", "hidden")),
+    pane("plain", 2, {}),
+  ]);
+
+  it("does where one scrolls, and not where it wears none that does", () => {
+    expect(scrolls(node("a", { classes: ["pane"] }))).toBe(true);
+    expect(scrolls(node("a", { classes: ["plain"] }))).toBe(false);
+  });
+
+  it("doesn't where its own value, or a later shared style's, replaces that", () => {
+    const worn = { classes: ["pane"] };
+    expect(scrolls(node("a", { ...worn, styles: at("base", "hidden") }))).toBe(
+      false
+    );
+    // The site's order decides, whichever way the block lists them.
+    expect(scrolls(node("a", { classes: ["cut", "pane"] }))).toBe(false);
+  });
+
+  it("does where its own value is for a phone alone", () => {
+    const own = node("a", { classes: ["pane"], styles: at("mobile", "clip") });
+    expect(scrolls(own)).toBe(true);
   });
 });
 

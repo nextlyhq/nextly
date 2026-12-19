@@ -233,7 +233,7 @@ const SOURCE_MODULES: ReadonlyArray<{
   {
     name: "scrolling-blocks",
     module: scrollingBlocksModule,
-    // Whether styles scroll is public, for the editor's note under a linked
+    // Whether a block scrolls is public, for the editor's note under a linked
     // card; the mark and the pass that puts it on are the renderer's own.
     internal: ["SCROLLS_CLASS", "withScrollingMarked"],
   },
@@ -914,6 +914,7 @@ describe("the root entry", () => {
       // A stored document made sound to walk, as the renderer makes it: public
       // so the editor judges conditions on the tree the renderer draws.
       "sanitizeDocument",
+      "scrollingOn",
       "sharedStyleInputs",
       // The mark a site-bound value carries, read by the routes.
       "siteCopyOf",
@@ -921,7 +922,6 @@ describe("the root entry", () => {
       // the editor shows in its empty label and Page checks judge by.
       "stretchedLinkName",
       "styleTextForInjection",
-      "stylesScroll",
       // The render's own discovery, asked from outside the render. Public so a
       // publish-time check reports the components a VISITOR will not see,
       // rather than walking stored documents for ids the resolver never

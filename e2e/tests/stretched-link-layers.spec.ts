@@ -239,13 +239,47 @@ test.beforeAll(async () => {
 
 /** Open the drawn page, at an address of its own so a `#` link stays on it. */
 async function serve(page: Page): Promise<void> {
-  await page.route("http://page.test/", route =>
+  // For its context, so a tab a link opens is answered too.
+  const served = page.context();
+  await served.route("http://page.test/", route =>
     route.fulfill({ contentType: "text/html", body: html })
   );
-  await page.route("http://page.test/photo.svg", route =>
+  await served.route("http://page.test/photo.svg", route =>
     route.fulfill({ contentType: "image/svg+xml", body: PICTURE })
   );
   await page.goto("http://page.test/");
+}
+
+/**
+ * Hold a finger on the middle of an element until the browser opens its menu,
+ * and read what the menu was opened on: a link's address, or `null`. Through
+ * Chromium's own input, as no other engine lets a test hold a touch.
+ */
+async function heldOn(page: Page, target: Locator): Promise<string | null> {
+  await target.scrollIntoViewIfNeeded();
+  const box = await target.boundingBox();
+  if (box === null) throw new Error("[e2e] nothing to hold");
+  const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  const menu = page.evaluate(
+    () =>
+      new Promise<string | null>(resolve => {
+        document.addEventListener(
+          "contextmenu",
+          event => {
+            const on = event.target as Element;
+            resolve(on.closest("a")?.getAttribute("href") ?? null);
+          },
+          { once: true }
+        );
+      })
+  );
+  const input = await page.context().newCDPSession(page);
+  await input.send("Input.synthesizeTapGesture", {
+    ...point,
+    duration: 1_000,
+    gestureSourceType: "touch",
+  });
+  return menu;
 }
 
 /** Press the middle of an element, whatever is drawn over it there. */
@@ -457,9 +491,100 @@ for (const engine of ENGINES) {
         expect(
           await tap(phone.getByRole("link", { name: "Its own button" }))
         ).toBe("#button");
+        if (engine.name === "chromium") {
+          expect(
+            await heldOn(
+              phone,
+              phone.getByRole("heading", { name: "A raised title" })
+            )
+          ).toBe("#card");
+        }
       } finally {
         await touch.close();
       }
+    });
+
+    test("is a link to everything a browser does with one, from words and a picture", async () => {
+      const raised = page.getByRole("heading", { name: "A raised title" });
+      const picture = page.getByRole("img", { name: "A positioned picture" });
+      for (const target of [raised, picture]) {
+        await target.scrollIntoViewIfNeeded();
+        const at = await target.boundingBox();
+        if (at === null) throw new Error("[e2e] nothing to press on");
+        const [x, y] = [at.x + at.width / 2, at.y + at.height / 2] as const;
+        // A middle-click, and a click with the key that opens a new tab. The
+        // WebKit a test drives opens none for either, so there what is read
+        // is the link the browser is handed the press on.
+        for (const button of ["middle", "left"] as const) {
+          const landed = page.evaluate(
+            () =>
+              new Promise<string | null>(resolve => {
+                for (const kind of ["click", "auxclick"]) {
+                  document.addEventListener(
+                    kind,
+                    event =>
+                      resolve(
+                        (event.target as Element)
+                          .closest("a")
+                          ?.getAttribute("href") ?? null
+                      ),
+                    { once: true }
+                  );
+                }
+              })
+          );
+          const tab =
+            engine.name === "webkit"
+              ? undefined
+              : page.context().waitForEvent("page");
+          if (button === "left") await page.keyboard.down("ControlOrMeta");
+          await page.mouse.click(x, y, { button });
+          if (button === "left") await page.keyboard.up("ControlOrMeta");
+          expect(await landed, button).toBe("#card");
+          const opened = await tab;
+          if (opened !== undefined) {
+            await expect
+              .poll(() => opened.url(), button)
+              .toBe("http://page.test/#card");
+            await opened.close();
+            // The page itself stays where it is.
+            expect(await page.evaluate(() => window.location.hash)).toBe("");
+          }
+        }
+        // A browser's menu offers what it is opened on: the link.
+        const offered = page.evaluate(
+          () =>
+            new Promise<string | null>(resolve => {
+              document.addEventListener(
+                "contextmenu",
+                event => {
+                  event.preventDefault();
+                  const on = event.target as Element;
+                  resolve(on.closest("a")?.getAttribute("href") ?? null);
+                },
+                { once: true }
+              );
+            })
+        );
+        await target.click({ button: "right", force: true });
+        expect(await offered).toBe("#card");
+      }
+    });
+
+    test("is one link to a screen reader, named by its heading", async () => {
+      await expect(
+        page.getByRole("link", { name: "A raised title", exact: true })
+      ).toHaveCount(1);
+      await expect(
+        page.getByRole("link", { name: "A raised title", exact: true })
+      ).toHaveAttribute("href", "#card");
+      // The words and the picture are read as themselves, beside the link.
+      await expect(
+        page.getByRole("heading", { name: "A raised title" })
+      ).toHaveCount(1);
+      await expect(
+        page.getByRole("link").filter({ hasText: "Plain words" })
+      ).toHaveCount(0);
     });
 
     test("never reaches over what the page lays on top of it", async () => {

@@ -263,9 +263,9 @@ export {
   type StretchedLinkNaming,
 } from "./blocks/stretched-link";
 
-// Whether a block's styles make it scroll, which the editor asks to say that a
+// Whether a block scrolls, by its own styles and the site's, which the editor asks to say that a
 // click on one inside a linked card doesn't open the card's link.
-export { stylesScroll } from "./scrolling-blocks";
+export { scrollingOn } from "./scrolling-blocks";
 
 export { BlockBoundary, BlockList } from "./block-boundary";
 // `NODE_ID_ATTRIBUTE` is published deliberately: an editor hit-testing on the

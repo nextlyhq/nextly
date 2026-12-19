@@ -27,12 +27,36 @@ import {
   within,
 } from "@testing-library/react";
 import * as React from "react";
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
 import { useEditorState, type EditorState } from "../store/editor-state";
 import { LINK_SCROLL_WORDS, scrollKeepsClicks } from "../glossary/editor-words";
 
 import { InspectorPanel } from "./inspector-panel";
+
+/** The site's shared styles, as the canvas hands them to the inspector. */
+const SITE = {
+  classes: [
+    {
+      id: "pane",
+      slug: "pane",
+      orderIndex: 0,
+      styles: { base: { base: { overflow: "auto" } } },
+    },
+  ],
+};
+vi.mock("../canvas/canvas-inputs", async original => ({
+  ...(await original<object>()),
+  useCanvasInputs: () => ({ siteStyles: SITE }),
+}));
 
 beforeAll(() => {
   const element = window.Element.prototype as unknown as Record<
@@ -131,6 +155,21 @@ const PAGE: BlockDocument = {
         }),
       ]),
     ]),
+    // By a shared style it wears, and by one its own value replaces.
+    nodeOf("card-shared", "core/card", { link: "/shared" }, [
+      {
+        ...nodeOf("inner-shared", "core/box", {}, [words("t-shared")]),
+        classes: ["pane"],
+      },
+    ]),
+    nodeOf("card-replaced", "core/card", { link: "/replaced" }, [
+      {
+        ...nodeOf("inner-replaced", "core/box", {}, [words("t-replaced")], {
+          overflow: "hidden",
+        }),
+        classes: ["pane"],
+      },
+    ]),
     // No link, so nothing it keeps from one.
     nodeOf("card-unlinked", "core/card", {}, [
       nodeOf("inner-unlinked", "core/box", {}, [words("t-unlinked")], {
@@ -168,7 +207,7 @@ function scrollLine(link: HTMLElement): HTMLElement | null {
 }
 
 describe("a block that scrolls inside a linked container", () => {
-  it.each(["auto", "scroll", "one-axis", "mobile", "deep"])(
+  it.each(["auto", "scroll", "one-axis", "mobile", "deep", "shared"])(
     "is said under the Link: %s",
     id => {
       expect(scrollLine(linkOf("card-" + id))?.textContent).toContain(
@@ -197,6 +236,7 @@ describe("a block that scrolls inside a linked container", () => {
     ["a block clipped without scrolling", "card-clipped"],
     ["an effect, a Position or an overlap order", "card-effects"],
     ["what an inner linked Box holds", "card-nested"],
+    ["a shared style that scrolls, replaced on the block", "card-replaced"],
   ])("is not said for %s", (_, id) => {
     expect(scrollLine(linkOf(id))).toBeNull();
   });

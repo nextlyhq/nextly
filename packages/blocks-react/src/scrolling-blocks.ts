@@ -12,47 +12,73 @@
  *
  * @module scrolling-blocks
  */
-import type {
-  BlockNode,
-  NamedClass,
-  NodeStyles,
+import {
+  BASE_BREAKPOINT,
+  orderedNamedClasses,
+  usableNamedClasses,
+  type BlockNode,
+  type NamedClass,
+  type NodeStyles,
 } from "@nextlyhq/blocks-engine";
 
 /** The class a block that scrolls wears beside its own. */
 export const SCROLLS_CLASS = "nx-pb-scrolls";
 
+/** A stored `overflow` that scrolls on either axis, read as a keyword is. */
+function overflowScrolls(overflow: unknown): boolean {
+  return (
+    typeof overflow === "string" &&
+    overflow
+      .trim()
+      .toLowerCase()
+      .split(/\s+/)
+      .some(axis => axis === "auto" || axis === "scroll")
+  );
+}
+
+/** What one source of styles says of scrolling, in the Normal state. */
+function saysOfScrolling(
+  styles: NodeStyles | undefined
+): "scrolls" | "doesn't" | "nothing" {
+  const devices = styles?.base ?? {};
+  if (Object.values(devices).some(each => overflowScrolls(each?.overflow))) {
+    return "scrolls";
+  }
+  // Said for every device only at the base one: a value on a phone alone
+  // leaves the rest to the sources below.
+  return devices[BASE_BREAKPOINT]?.overflow === undefined
+    ? "nothing"
+    : "doesn't";
+}
+
 /**
- * Whether these styles let a visitor scroll what wears them, on either axis
- * and at any device, in its Normal state. Read of a stored value as the
- * compiler reads a keyword: in any case, trimmed.
+ * How to ask whether a block scrolls on a site with these shared styles: by
+ * its own styles, else by the shared styles it wears, the last in the site's
+ * order first, as the page's cascade reads them. A value that doesn't scroll
+ * so hides one beneath it that does. At any device, so a block that scrolls
+ * on a phone alone is one that scrolls.
+ *
+ * The one reading of the question: the page marks its blocks by it, and the
+ * editor says under a linked card's Link which one keeps its clicks.
  *
  * @experimental Settles with linked containers.
  */
-export function stylesScroll(styles: NodeStyles | undefined): boolean {
-  return Object.values(styles?.base ?? {}).some(
-    values =>
-      typeof values?.overflow === "string" &&
-      values.overflow
-        .trim()
-        .toLowerCase()
-        .split(/\s+/)
-        .some(axis => axis === "auto" || axis === "scroll")
-  );
-}
-
-/** The shared styles that make what wears them scroll, by id. */
-function scrollingStyles(shared: unknown): ReadonlySet<string> {
-  // Stored JSON, so what is no list names nothing.
-  const library = Array.isArray(shared) ? (shared as NamedClass[]) : [];
-  return new Set(
-    library.flatMap(entry => (stylesScroll(entry?.styles) ? [entry.id] : []))
-  );
-}
-
-/** Whether a block scrolls, by its own styles or by a shared style it wears. */
-function blockScrolls(node: BlockNode, shared: ReadonlySet<string>): boolean {
-  if (stylesScroll(node.styles)) return true;
-  return Array.isArray(node.classes) && node.classes.some(id => shared.has(id));
+export function scrollingOn(
+  shared: readonly NamedClass[] | undefined
+): (node: BlockNode) => boolean {
+  // Stored JSON, so what is no list, or no style in it, names nothing.
+  const library = orderedNamedClasses(
+    usableNamedClasses(Array.isArray(shared) ? shared : [])
+  ).reverse();
+  return node => {
+    const worn = Array.isArray(node.classes) ? node.classes : [];
+    const sources = [
+      node.styles,
+      ...library.filter(({ id }) => worn.includes(id)).map(each => each.styles),
+    ];
+    const said = sources.map(saysOfScrolling).find(each => each !== "nothing");
+    return said === "scrolls";
+  };
 }
 
 /**
@@ -80,10 +106,10 @@ export function withScrollingMarked(
   /** What the page is compiled with, for the shared styles its blocks wear. */
   site: { readonly namedClasses?: readonly NamedClass[] } | undefined
 ): Record<string, string> {
-  const shared = scrollingStyles(site?.namedClasses);
+  const scrolls = scrollingOn(site?.namedClasses);
   const marked: Record<string, string> = {};
   for (const node of everyBlock(nodes)) {
-    if (!blockScrolls(node, shared)) continue;
+    if (!scrolls(node)) continue;
     const own = classes[node.id];
     marked[node.id] =
       own === undefined ? SCROLLS_CLASS : `${own} ${SCROLLS_CLASS}`;

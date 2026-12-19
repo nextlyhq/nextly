@@ -18,14 +18,15 @@ import {
 } from "@nextlyhq/blocks-engine";
 import {
   drawsStretchedLink,
+  scrollingOn,
   stretchedLinkName,
-  stylesScroll,
   writtenLinkName,
 } from "@nextlyhq/blocks-react";
 import { Button, detectApplePlatform, Input } from "@nextlyhq/ui";
 import * as React from "react";
 
 import { BindableField } from "../bindings/binding-controls";
+import { useCanvasInputs } from "../canvas/canvas-inputs";
 import {
   LINK_HINT_WORDS,
   LINK_NAME_WORDS,
@@ -178,11 +179,14 @@ function isLinkLabel(
  * block goes through to the container's link. What an inner linked container
  * holds is that one's to say.
  */
-function scrollerInside(container: BlockNode): BlockNode | undefined {
+function scrollerInside(
+  container: BlockNode,
+  scrolls: (node: BlockNode) => boolean
+): BlockNode | undefined {
   for (const child of Object.values(container.slots ?? {}).flat()) {
     if (drawsStretchedLink(getBlock(child.type), child.props)) continue;
-    if (stylesScroll(child.styles)) return child;
-    const deeper = scrollerInside(child);
+    if (scrolls(child)) return child;
+    const deeper = scrollerInside(child, scrolls);
     if (deeper !== undefined) return deeper;
   }
   return undefined;
@@ -200,10 +204,16 @@ function LinkScrollNote({
   node: BlockNode | undefined;
   onShow: ((nodeId: string) => void) | undefined;
 }): React.JSX.Element | null {
+  // The site's shared styles as the canvas draws them, which a block may
+  // scroll by; a canvas not drawn yet leaves its own styles to say.
+  const site = useCanvasInputs()?.siteStyles;
   if (node === undefined) return null;
   const definition = getBlock(node.type);
   if (!drawsStretchedLink(definition, node.props)) return null;
-  const scroller = scrollerInside(node);
+  const scroller = scrollerInside(
+    node,
+    scrollingOn(typeof site === "object" ? site.classes : undefined)
+  );
   if (scroller === undefined) return null;
   const container = (definition?.editor?.label ?? "block").toLowerCase();
   return (
