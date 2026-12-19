@@ -28,7 +28,6 @@ import {
   TooltipTrigger,
 } from "@nextlyhq/ui";
 import {
-  createContext,
   forwardRef,
   useContext,
   useEffect,
@@ -37,6 +36,7 @@ import {
   type ComponentPropsWithoutRef,
   type JSX,
   type MouseEvent,
+  type PointerEvent,
   type ReactNode,
 } from "react";
 
@@ -63,12 +63,8 @@ import {
 import { useDocumentIdentity } from "./EntryFormContext";
 import { reofferedNotice } from "./keep-refusals";
 import { pairRows } from "./pair-arrow";
-import {
-  PairChanges,
-  PLACE_ATTRIBUTE,
-  usePairPlaces,
-  type PairPlaces,
-} from "./pair-places";
+import { PairChanges, PLACE_ATTRIBUTE } from "./pair-places";
+import { PairContext, usePair, usePairPress } from "./pair-press";
 import {
   LIFE_STAGE_LABEL,
   lifeStage,
@@ -91,9 +87,9 @@ import {
 import { LastVisitChip, RecoveryOfferChip } from "./SaveStateIndicator";
 import {
   inertWhen,
-  pressRefused,
   settlingMark,
   useSettling,
+  type Settling,
 } from "./settled-press";
 import {
   NOTHING_CHANGED_REASON,
@@ -261,7 +257,7 @@ function HostedSaveAndPublish({
     { name: "document-nothing-to-save" }
   );
 
-  const places = usePairPlaces();
+  const pair = usePair();
   // An arrow only where it has a row to hold: one that opens empty reads
   // as broken.
   const hasRows = options.length + danger.length > 0;
@@ -286,9 +282,9 @@ function HostedSaveAndPublish({
   const reviewStage = hosted.reviewPart?.stage ?? null;
 
   return (
-    <PairPlacesContext.Provider value={places}>
+    <PairContext.Provider value={pair}>
       <PairChanges
-        places={places}
+        places={pair.places}
         drawn={JSON.stringify([
           save.label,
           canSave,
@@ -299,7 +295,7 @@ function HostedSaveAndPublish({
       >
         <FailureNotice failure={failure}>
           <div
-            ref={places.pair}
+            ref={pair.places.pair}
             className="flex shrink-0 items-center gap-1.5"
             data-testid="document-save-publish"
           >
@@ -386,19 +382,9 @@ function HostedSaveAndPublish({
           </div>
         </FailureNotice>
       </PairChanges>
-    </PairPlacesContext.Provider>
+    </PairContext.Provider>
   );
 }
-
-/** The pair's places, for each control to judge a press by. */
-const PairPlacesContext = createContext<PairPlaces | null>(null);
-
-/** Whether a press landed where its control already stood; see `pair-places`. */
-function useAimed(): PairPlaces["aimedAt"] {
-  const places = useContext(PairPlacesContext);
-  return places?.aimedAt ?? neverAimed;
-}
-const neverAimed = () => false;
 
 /**
  * What stands in Publish's place: the review's leading action where it
@@ -432,6 +418,7 @@ function PublishPlace({
       <SettlingLead
         step={leadStepOf(reviewLead, reviewStage)}
         place={[reviewLead.action.label, hasRows].join("|")}
+        held={reviewLead.action.disabledReason !== undefined}
       >
         <CompactLeadingAction
           primary={reviewLead}
@@ -523,26 +510,33 @@ function leadStepOf(lead: Bound, stage: string | null): string {
  * the step and its arrow keep the focus order and take a keyboard press at
  * once.
  *
- * As a step arrives, the browser passes the pointer through it, which a script
- * that waits for a control to take the pointer before it clicks waits out.
+ * As a step arrives, its group is said to be disabled, which a script that
+ * waits for a control to be enabled before it clicks waits out. The pointer
+ * still reaches it: the page kept busy would pass a press through it for
+ * longer than it settles.
  */
 function SettlingLead({
   step,
   place,
+  held,
   children,
 }: {
   /** Which step leads; see `leadStepOf`. */
   step: string;
   /** What decides where it is drawn. */
   place: string;
+  /** Whether its press says why it waits, rather than taking the step. */
+  held: boolean;
   children: ReactNode;
 }): JSX.Element {
   const arriving = useSettling(step, { fromArrival: true });
   const moving = useSettling(place, { fromArrival: false });
   return (
     <SettlingPart
-      settling={arriving || moving}
-      className={cn("contents", arriving && "pointer-events-none")}
+      settling={[arriving, moving]}
+      does={held ? "explain" : "take"}
+      className="contents"
+      {...(arriving.drawn ? { role: "group", "aria-disabled": true } : {})}
       {...{ [PLACE_ATTRIBUTE]: `step:${step}` }}
     >
       {children}
@@ -562,45 +556,53 @@ function SettlingArrow({
   place: string;
   children: ReactNode;
 }): JSX.Element {
-  const places = useContext(PairPlacesContext);
+  const pair = useContext(PairContext);
   const settling = useSettling(place, {
-    fromArrival: places?.pair.current != null,
+    fromArrival: pair?.places.pair.current != null,
   });
   return (
-    <SettlingPart settling={settling} className="contents">
+    <SettlingPart settling={[settling]} does="open" className="contents">
       {children}
     </SettlingPart>
   );
 }
 
 /**
- * Controls drawn elsewhere, refusing what `pressRefused` does while they
+ * Controls drawn elsewhere, refusing what `usePairPress` does while they
  * settle. Both halves of a press: a menu's arrow opens on the first, before
  * any click.
  */
 function SettlingPart({
   settling,
+  does,
   children,
   ...part
 }: {
-  settling: boolean;
+  settling: readonly Settling[];
+  /** What a press on them does now; see `usePairPress`. */
+  does: string;
   children: ReactNode;
 } & ComponentPropsWithoutRef<"div">): JSX.Element {
-  const aimed = useAimed();
-  const refuse = (event: MouseEvent, detail: number) => {
+  const press = usePairPress({ settling, does });
+  const guarded = <E extends MouseEvent>(
+    event: E,
+    refused: (e: E) => boolean
+  ) => {
     // An open menu's rows are drawn elsewhere on the page and have not moved,
     // though their events come through here.
     if (!event.currentTarget.contains(event.target as Node)) return;
-    if (!pressRefused(true, settling, { detail }, () => aimed(event))) return;
+    if (!refused(event)) return;
     event.preventDefault();
     event.stopPropagation();
   };
   return (
     <div
       {...part}
-      {...settlingMark(settling)}
-      onPointerDownCapture={event => refuse(event, 1)}
-      onClickCapture={event => refuse(event, event.detail)}
+      {...settlingMark(settling.some(each => each.drawn))}
+      onPointerDownCapture={(event: PointerEvent) =>
+        guarded(event, e => !press.down(e))
+      }
+      onClickCapture={event => guarded(event, press.refuses)}
     >
       {children}
     </div>
@@ -734,7 +736,11 @@ const SaveButton = forwardRef<
 ) {
   // Only a move counts: Save drawn as the page opens is where it was aimed.
   const settling = useSettling(place, { fromArrival: false });
-  const aimed = useAimed();
+  const press = usePairPress({
+    settling: [settling],
+    does: view.kind,
+    unedited: view.kind === "save" ? "saved" : undefined,
+  });
   const acts = saveActs(view, held);
   const quiet = view.kind === "saved" || view.kind === "saving";
   return (
@@ -746,9 +752,9 @@ const SaveButton = forwardRef<
       data-action="save"
       data-state-kind={view.kind}
       {...trigger}
-      aria-disabled={inertWhen(!acts, settling)}
+      aria-disabled={inertWhen(!acts, settling.drawn)}
       aria-busy={view.kind === "saving" ? true : undefined}
-      {...settlingMark(settling)}
+      {...settlingMark(settling.drawn)}
       {...(held === undefined || view.kind === "offered"
         ? {}
         : { "aria-description": held })}
@@ -759,8 +765,9 @@ const SaveButton = forwardRef<
         joined && "rounded-r-none",
         trigger.className
       )}
+      onPointerDownCapture={press.down}
       onClick={event => {
-        if (pressRefused(acts, settling, event, () => aimed(event))) {
+        if (press.refuses(event) || !acts) {
           event.preventDefault();
           return;
         }
@@ -815,7 +822,11 @@ const PublishButton = forwardRef<
   const settling = useSettling(`${view.label}|${joined}`, {
     fromArrival: true,
   });
-  const aimed = useAimed();
+  const press = usePairPress({
+    settling: [settling],
+    does: view.kind,
+    unedited: view.kind === "publish-changes" ? "published" : undefined,
+  });
   const acts = publishActs(view);
   const held = acts && reason !== undefined;
   const quiet = publishQuiet(view);
@@ -829,9 +840,9 @@ const PublishButton = forwardRef<
       data-primary="true"
       data-state-kind={view.kind}
       {...trigger}
-      aria-disabled={inertWhen(!acts, held, settling)}
+      aria-disabled={inertWhen(!acts, held, settling.drawn)}
       aria-busy={view.kind === "publishing" ? true : undefined}
-      {...settlingMark(settling)}
+      {...settlingMark(settling.drawn)}
       {...(held ? { "aria-description": reason } : {})}
       className={cn(
         "gap-1.5",
@@ -840,8 +851,9 @@ const PublishButton = forwardRef<
         joined && "rounded-r-none",
         trigger.className
       )}
+      onPointerDownCapture={press.down}
       onClick={event => {
-        if (held || pressRefused(acts, settling, event, () => aimed(event))) {
+        if (press.refuses(event) || held || !acts) {
           event.preventDefault();
           return;
         }

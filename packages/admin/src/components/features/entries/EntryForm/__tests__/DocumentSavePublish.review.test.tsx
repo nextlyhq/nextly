@@ -10,7 +10,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactElement, ReactNode } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createTestQueryClient } from "@admin/__tests__/utils";
 import type { PartReview } from "@admin/types/workflows";
@@ -290,6 +290,9 @@ describe("a leading step that just appeared", () => {
 
 describe("a leading step that becomes another step", () => {
   type TakeStep = (step: string) => Promise<{ ok: true }>;
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
 
   /** The pair with `lead` leading, in `stage`, over the settled step before it. */
   async function movedTo(
@@ -310,24 +313,31 @@ describe("a leading step that becomes another step", () => {
       });
     const view = render(at(before));
     await settled();
+    // The clock stands still from the move on, so the press comes just after it
+    // however busy the machine is.
+    const moved = performance.now();
+    const clock = vi.spyOn(performance, "now").mockReturnValue(moved);
     view.rerender(at(after, after.beside));
-    return { takeStep, label: after.lead.label };
+    return { takeStep, label: after.lead.label, clock };
   }
 
   /** The second press of a double click, refused, then one after it stood still. */
   async function expectGuarded({
     takeStep,
     label,
+    clock,
     runs,
   }: {
     takeStep: ReturnType<typeof vi.fn<TakeStep>>;
     label: string;
+    clock: { mockRestore: () => void };
     runs: string;
   }) {
     const step = () => within(pair()).getByRole("button", { name: label });
     await userEvent.click(step());
     expect(takeStep).not.toHaveBeenCalled();
 
+    clock.mockRestore();
     await settled();
     await userEvent.click(step());
     expect(takeStep).toHaveBeenCalledExactlyOnceWith(runs);
