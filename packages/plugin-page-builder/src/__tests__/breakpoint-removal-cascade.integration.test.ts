@@ -2707,6 +2707,8 @@ describe.each(getConfiguredTestDialects())(
         }
       );
 
+      // A guard, not the proof of what keeps a removal's styles: the undo's own
+      // walk keeps none to lose, so these hold without that as well.
       it.each([
         ["nobody else saves it", false],
         ["a colleague saves it before the save is made again", true],
