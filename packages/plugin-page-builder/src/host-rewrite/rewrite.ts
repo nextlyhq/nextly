@@ -138,7 +138,9 @@ export type WriteResult =
   | { readonly kind: "written" }
   | { readonly kind: "changed" }
   | { readonly kind: "forbidden" }
-  | { readonly kind: "refused"; readonly detail: string };
+  | { readonly kind: "refused"; readonly detail: string }
+  /** It broke, with an error the writer holds to this host (`save-failed`). */
+  | { readonly kind: "failed"; readonly detail: string };
 
 /** Makes one write as the person the run belongs to. */
 export type HostWriter = (write: HostWrite) => Promise<WriteResult>;
@@ -620,6 +622,9 @@ function writtenBy(
   }
   if (result.kind === "refused") {
     return { kind: "left", reason: "write-refused", detail: result.detail };
+  }
+  if (result.kind === "failed") {
+    return { kind: "left", reason: "save-failed", detail: result.detail };
   }
   return written(decision);
 }

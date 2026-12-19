@@ -77,12 +77,16 @@ export function Actions({
   );
 }
 
-/** The rows a save keeps, with the ones it drops struck through. */
+/**
+ * The rows the author's save keeps, with the ones they took out struck
+ * through: from the list they began with, so a size someone else added since
+ * is never shown as one they remove.
+ */
 function CheckedRows({
-  current,
+  from,
   next,
 }: {
-  current: BreakpointSet;
+  from: BreakpointSet;
   next: BreakpointSet;
 }): JSX.Element {
   const kept = new Set(
@@ -91,8 +95,8 @@ function CheckedRows({
   // Every authored row: the viewport's base has no width and is not one,
   // while the container axis may hold one unbounded definition of its own.
   const rows = [
-    ...current.viewport.filter(def => def.maxWidth !== undefined),
-    ...current.container,
+    ...from.viewport.filter(def => def.maxWidth !== undefined),
+    ...from.container,
   ];
   return (
     <ul className="nx-pb-bp-step__sizes">
@@ -149,7 +153,6 @@ export function RemovalStepPanel(props: StepProps): JSX.Element {
 /** What a step is drawn from. */
 interface StepProps {
   removal: BreakpointRemoval;
-  current: BreakpointSet;
   /** What the base breakpoint is called on the device buttons. */
   baseLabel: string;
   /** Close Settings: the removal carries on without it. */
@@ -159,7 +162,6 @@ interface StepProps {
 /** The step itself, by its kind. */
 function StepBody({
   removal,
-  current,
   baseLabel,
   onClose,
 }: StepProps): JSX.Element | null {
@@ -167,7 +169,7 @@ function StepBody({
   if (step.kind === "checking") {
     return (
       <div className="nx-pb-bp-step" data-breakpoint-removal="checking">
-        <CheckedRows current={current} next={step.next} />
+        <CheckedRows from={step.from} next={step.next} />
         <p role="status" className="nx-pb-bp-step__checking">
           <Loader2
             className="nx-pb-setting__icon nx-pb-setting__icon--working"
@@ -193,7 +195,10 @@ function StepBody({
     );
   }
   if (step.kind === "confirm") {
-    const words = confirmWords(step.dryRun, current, step.next, baseLabel);
+    // What the pages show instead is read from the list the site would store,
+    // which holds what someone else saved since; a `null` is the code's.
+    const stored = step.dryRun.breakpoints ?? step.next;
+    const words = confirmWords(step.dryRun, step.from, stored, baseLabel);
     return (
       <div className="nx-pb-bp-step" data-breakpoint-removal="confirm">
         <section

@@ -154,6 +154,16 @@ export interface RemovalRunStore extends RunStore {
     reason: string,
     limit: number
   ): Promise<{ runId: string; documentKey: string }[]>;
+  /**
+   * Open a done run again for the documents it left for one of `reasons`, each
+   * marked pending with `as` for its reason, in one transaction. Answers that
+   * run, or `null`, changing nothing, where no done run left one, or another
+   * run holds the one open slot.
+   */
+  reopenFor(
+    reasons: readonly string[],
+    as: string
+  ): Promise<BreakpointRun | null>;
 }
 
 /**
@@ -544,6 +554,37 @@ export function removalRunStore(
       return all
         .filter(run => run.open || reasons.has(run.id))
         .map(run => ({ run, leftReasons: reasons.get(run.id) ?? [] }));
+    },
+    reopenFor: async (reasons, as) => {
+      const done = (await runs()).filter(run => !run.open).map(run => run.id);
+      if (done.length === 0) return null;
+      const owedBy = (handle: Pick<RunHandle, "table">, ids: string[]) => {
+        const h = handle.table(componentDeletionHosts);
+        return both(
+          both(inArray(h.deletionId, ids), eq(h.state, "left")),
+          inArray(h.reason, [...reasons])
+        );
+      };
+      const owed = await db
+        .select(componentDeletionHosts)
+        .where(owedBy(db, done))
+        .first();
+      if (owed === null) return null;
+      const runId = owed.deletionId;
+      try {
+        await db.transaction(async tx => {
+          // The slot first: where another run holds it, this fails and the
+          // documents stay as they were recorded.
+          await reopenDone(tx, runId);
+          await tx
+            .update(componentDeletionHosts, { state: "pending", reason: as })
+            .where(owedBy(tx, [runId]));
+        });
+      } catch (error) {
+        if (!isUniqueViolation(dialect, error)) throw error;
+        return null;
+      }
+      return oneRun(runId);
     },
     reopen: async runId => {
       try {

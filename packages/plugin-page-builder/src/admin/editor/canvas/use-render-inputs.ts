@@ -309,7 +309,10 @@ export type SiteStyleInputs = {
   classes: ClassSurface;
   remotePatterns: readonly RemotePattern[] | undefined;
   stylePolicy: HostFetchPolicy;
-  saveBreakpoints: (next: BreakpointSet) => Promise<string | undefined>;
+  saveBreakpoints: (
+    next: BreakpointSet,
+    from: BreakpointSet
+  ) => Promise<string | undefined>;
   /** Read the stored site style again. */
   refreshSiteStyle: () => void;
 };

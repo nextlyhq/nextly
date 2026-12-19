@@ -311,6 +311,7 @@ describe("removing a breakpoint in Settings", () => {
     ).toHaveProperty("disabled", true);
     expect(sent("dryRun")[0]?.body).toEqual({
       breakpoints: WITHOUT_MOBILE,
+      base: SET,
       dryRun: true,
     });
 
@@ -354,6 +355,7 @@ describe("removing a breakpoint in Settings", () => {
     expect(screen.getByText("Its styles are gone from 14 pages.")).toBeTruthy();
     expect(sent("confirmRemoval")[0]?.body).toEqual({
       breakpoints: WITHOUT_MOBILE,
+      base: SET,
       confirmRemoval: true,
       version: "v7",
     });
@@ -365,6 +367,77 @@ describe("removing a breakpoint in Settings", () => {
     expect(
       screen.getByRole("button", { name: "Edit screen sizes" })
     ).toBeTruthy();
+  });
+
+  it("names only the size its author removed, where someone else added one meanwhile", async () => {
+    let answer: (value: unknown) => void = () => {};
+    dryRunAnswer = () => new Promise(resolve => (answer = resolve));
+    show();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Edit screen sizes" })
+    );
+    // Someone adds Large, and Settings reads it under the open draft.
+    const large = { id: "large", label: "Large", maxWidth: 1400 };
+    siteRead = {
+      ...siteRead,
+      breakpoints: { ...SET, viewport: [large, ...SET.viewport] },
+    };
+    reshow();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Remove Mobile" })
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Save screen sizes" })
+    );
+
+    const removed = () =>
+      [...stepOf("checking").querySelectorAll("li")]
+        .filter(row => row.textContent?.includes("(removed)"))
+        .map(row => row.textContent);
+    expect(stepOf("checking").textContent).not.toContain("Large");
+    expect(removed()).toHaveLength(1);
+    expect(removed()[0]).toContain("Mobile");
+    // Made from the list the draft began as, not the one read since.
+    expect(sent("dryRun")[0]?.body.base).toEqual(SET);
+
+    answer(await dryRun(STORED)());
+    await screen.findByRole("heading", {
+      name: "Remove Mobile and the styles set for it?",
+    });
+    expect(stepOf("confirm").textContent).not.toContain("Large");
+    expect(
+      screen.getByRole("button", { name: "Remove Mobile and its styles" })
+    ).toBeTruthy();
+  });
+
+  it("keeps the draft on screen when its save is refused, however the site is read since", async () => {
+    const said =
+      'Someone else changed "Tablet" while you were editing, so nothing was saved. Reload to see their change, then make yours again.';
+    writer.mockResolvedValueOnce(said as never);
+    show();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Edit screen sizes" })
+    );
+    const name = screen.getAllByLabelText("Name")[0] as HTMLInputElement;
+    await userEvent.clear(name);
+    await userEvent.type(name, "iPad");
+    await userEvent.click(
+      screen.getByRole("button", { name: "Save screen sizes" })
+    );
+    expect(await screen.findByText(said)).toBeTruthy();
+    siteRead = {
+      ...siteRead,
+      breakpoints: {
+        ...SET,
+        viewport: [{ ...SET.viewport[0]!, maxWidth: 900 }, SET.viewport[1]!],
+      },
+    };
+    reshow();
+    expect(
+      (screen.getAllByLabelText("Name")[0] as HTMLInputElement).value
+    ).toBe("iPad");
+    expect(screen.getByText(said)).toBeTruthy();
+    expect(writes).toEqual([]);
   });
 
   it("follows a removal its save did not finish, and says what it left", async () => {
@@ -449,7 +522,9 @@ describe("removing a breakpoint in Settings", () => {
     });
     show();
     await removeMobile();
-    await waitFor(() => expect(writer).toHaveBeenCalledWith(WITHOUT_MOBILE));
+    await waitFor(() =>
+      expect(writer).toHaveBeenCalledWith(WITHOUT_MOBILE, SET)
+    );
     expect(sent("confirmRemoval")).toEqual([]);
     expect(await screen.findByText("Saved")).toBeTruthy();
   });
@@ -615,7 +690,7 @@ describe("removing a breakpoint in Settings", () => {
     await userEvent.click(
       screen.getByRole("button", { name: "Save screen sizes" })
     );
-    await waitFor(() => expect(writer).toHaveBeenCalledWith(SET));
+    await waitFor(() => expect(writer).toHaveBeenCalledWith(SET, SET));
     expect(writes).toEqual([]);
   });
 
@@ -862,11 +937,15 @@ describe("removing a breakpoint in Settings", () => {
       <RemovalStepPanel
         removal={
           {
-            step: { kind: "checking", next: SET, labels: ["Card"] },
+            step: {
+              kind: "checking",
+              next: SET,
+              from: current,
+              labels: ["Card"],
+            },
             back: vi.fn(),
           } as unknown as BreakpointRemoval
         }
-        current={current}
         baseLabel="Desktop"
         onClose={vi.fn()}
       />

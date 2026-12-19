@@ -270,7 +270,12 @@ describe("a confirmed removal's write of the shared styles", () => {
     const updateSingle = vi.fn(async () => ({}));
     await expect(
       writeSiteBreakpoints(
-        post({ breakpoints: SET, confirmRemoval: true, version: "v1" }),
+        post({
+          breakpoints: SET,
+          base: CHANGED,
+          confirmRemoval: true,
+          version: "v1",
+        }),
         route({ caller: holding("manage-page-builder-site").caller }) as never,
         { updateSingle } as never,
         removal

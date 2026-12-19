@@ -32,7 +32,11 @@ import {
   makeNode,
   type BlockNode,
 } from "@nextlyhq/blocks-engine";
-import { definePlugin, type PluginDefinition } from "@nextlyhq/plugin-sdk";
+import {
+  definePlugin,
+  NextlyError,
+  type PluginDefinition,
+} from "@nextlyhq/plugin-sdk";
 import { eq } from "@nextlyhq/plugin-sdk/db";
 import {
   createTestNextly,
@@ -64,7 +68,10 @@ import { asDocument } from "../component-store-source";
 import { blocks } from "../fields/blocksHelper";
 import { documentKeyOf, type RewriteReport } from "../host-rewrite/contract";
 import { documentHasWorkingDraft } from "../host-rewrite/site";
-import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
+import {
+  PAGE_BUILDER_PLUGIN_NAME,
+  type SiteSettingsRead,
+} from "../library-contract";
 import { blockRegistry, blocksOf } from "../index";
 import { pageBuilder } from "../plugin";
 import { breakpointRemovalFragments } from "../schema/tables";
@@ -75,6 +82,7 @@ import {
   SITE_SETTINGS_WRITE_CONTEXT,
   SITE_STYLE_SLUG,
 } from "../site-style-storage";
+import { readStoredJson } from "../stored-json";
 
 const ORIGIN = "http://localhost";
 const CSRF = "c".repeat(64);
@@ -182,6 +190,12 @@ function probePlugin(holder: Probe): PluginDefinition {
     init(ctx) {
       holder.runs = removalRunStore(ctx.db, ctx.dialect);
       holder.fragments = fragmentStore(ctx.db);
+      ctx.hooks.on("beforeUpdate", "pages", context =>
+        holder.pageSaving?.(
+          (context.originalData as { slug?: unknown } | undefined)?.slug
+        )
+      );
+      ctx.hooks.on("afterUpdate", "pages", () => holder.pageSaved?.());
       holder.age = async (runId, days) => {
         const t = ctx.db.table(breakpointRemovalFragments);
         await ctx.db
@@ -233,8 +247,12 @@ function probePlugin(holder: Probe): PluginDefinition {
   });
 }
 
-/** What the probe hands the tests. */
+/** What the probe hands the tests, and what a test has it do. */
 interface Probe {
+  /** Called as each page is saved, the walk's own saves included. */
+  pageSaved?: () => void;
+  /** Called with a page's slug before it is saved; throwing fails the save. */
+  pageSaving?: (slug: unknown) => void;
   runs?: RemovalRunStore;
   fragments?: FragmentStore;
   /** Make every kept row of a removal `days` old. */
@@ -282,6 +300,7 @@ describe.each(getConfiguredTestDialects())(
       raced: (afterRead: () => Promise<void>) => RemovalRunStore;
       jobPass: () => Promise<unknown>;
       owner: string;
+      probe: Probe;
     }> {
       const plugin = pageBuilder(siteStyle === undefined ? {} : { siteStyle });
       builder = plugin;
@@ -360,6 +379,7 @@ describe.each(getConfiguredTestDialects())(
         },
         jobPass: removalJobPass(plugin),
         owner: await sessionOf(owner.item.id, owner.item.email, "Owner"),
+        probe,
       };
     }
 
@@ -432,7 +452,19 @@ describe.each(getConfiguredTestDialects())(
       return response.status;
     }
 
-    /** One of the plugin's site routes, through the real dispatcher. */
+    /** The list a save is made from: the stored one, or `null` for the code's. */
+    async function storedList(): Promise<unknown> {
+      const row = (await current?.nextly.findSingle({
+        slug: SITE_STYLE_SLUG,
+        overrideAccess: true,
+      })) as Record<string, unknown> | undefined;
+      return readStoredJson(row?.breakpoints) ?? null;
+    }
+
+    /**
+     * One of the plugin's site routes, through the real dispatcher. A save of
+     * the screen sizes goes with the list it was made from, as Settings sends.
+     */
     async function post(
       cookie: string,
       route: string[],
@@ -452,7 +484,11 @@ describe.each(getConfiguredTestDialects())(
             origin: ORIGIN,
             "content-type": "application/json",
           },
-          body: JSON.stringify(body),
+          body: JSON.stringify(
+            route.join("/") === "site/breakpoints"
+              ? { base: await storedList(), ...(body as object) }
+              : body
+          ),
         }),
         { params: Promise.resolve({ params: path }) }
       );
@@ -1736,6 +1772,22 @@ describe.each(getConfiguredTestDialects())(
       }
     }
 
+    /** What Settings reads of the site, as the person managing it. */
+    async function readSettings(cookie: string): Promise<SiteSettingsRead> {
+      const path = [
+        "plugins",
+        ...PAGE_BUILDER_PLUGIN_NAME.split("/"),
+        "site",
+        "settings",
+      ];
+      const response = await createDynamicHandlers().GET(
+        new Request(`${ORIGIN}/api/${path.join("/")}`, { headers: { cookie } }),
+        { params: Promise.resolve({ params: path }) }
+      );
+      expect(response.status).toBe(200);
+      return (await response.json()) as SiteSettingsRead;
+    }
+
     /** Undo a removal through its route, as the person managing the site. */
     const undo = (cookie: string, runId: string) =>
       post(cookie, ["site", "breakpoints", "removal", "undo"], { runId });
@@ -2119,6 +2171,443 @@ describe.each(getConfiguredTestDialects())(
         expect((await nodesOf(t, "pages", live))[0]).toEqual(
           heading("a", styledAtMobile)
         );
+      });
+
+      /**
+       * Mobile removed from three published pages styled for it, stopped as
+       * the first was stripped: its time runs out there, as it would with the
+       * server.
+       */
+      async function stoppedHalfway() {
+        const booted = await boot();
+        const { t, cookie, probe } = booted;
+        const pages: string[] = [];
+        for (const slug of ["one", "two", "three"]) {
+          pages.push(
+            await create(t, "pages", {
+              title: slug,
+              slug,
+              status: "published",
+              content: doc("page", [heading("a", styledAtMobile)]),
+            })
+          );
+        }
+        /** The pages still holding Mobile's styles. */
+        const holding = async (): Promise<string[]> => {
+          const held: string[] = [];
+          for (const id of pages) {
+            const [node] = await nodesOf(t, "pages", id);
+            if (JSON.stringify(node).includes('"mobile"')) held.push(id);
+          }
+          return held;
+        };
+        const classesBefore = await storedClasses(t);
+        expect(await holding()).toHaveLength(3);
+        const clock = vi.spyOn(Date, "now");
+        const started = Date.now();
+        probe.pageSaved = () => {
+          clock.mockReturnValue(started + 60 * 60 * 1000);
+        };
+        const saved = await save(cookie, [TABLET]);
+        delete probe.pageSaved;
+        clock.mockRestore();
+        expect(saved.body.item).toMatchObject({ removal: { finished: false } });
+        const left = await holding();
+        expect(left).toHaveLength(2);
+        return {
+          ...booted,
+          pages,
+          holding,
+          classesBefore,
+          runId: runIdOf(saved),
+          /** A page the removal hasn't reached yet. */
+          unreached: left[0] as string,
+        };
+      }
+
+      it("finishes a removal whose server stopped halfway through the pages, and then undoes all of it", async () => {
+        const {
+          t,
+          svc,
+          cookie,
+          jobPass,
+          pages,
+          holding,
+          classesBefore,
+          runId,
+        } = await stoppedHalfway();
+
+        // The list and the shared styles are stored; pages are left to do.
+        const without = { viewport: [TABLET], container: [] };
+        expect(await storedList()).toEqual(without);
+        expect(await holding()).toHaveLength(2);
+        expect(await svc.openRun()).toMatchObject({ id: runId });
+
+        // Saving the same draft again changes nothing, and the rest can't be
+        // undone before it is done.
+        const again = await post(cookie, ["site", "breakpoints"], {
+          base: WITH_MOBILE,
+          breakpoints: without,
+        });
+        expect(again.status).toBe(200);
+        expect(await holding()).toHaveLength(2);
+        expect((await undo(cookie, runId)).status).toBe(409);
+        expect(await storedList()).toEqual(without);
+
+        // Nobody asks: the background job finishes it.
+        await jobPass();
+        expect(await holding()).toEqual([]);
+        expect(await svc.openRun()).toBeNull();
+
+        const undone = await undo(cookie, runId);
+        expect(undone.body.item).toMatchObject({
+          removal: { finished: true, left: 0, undo: { skipped: [] } },
+        });
+        expect(await storedList()).toEqual(WITH_MOBILE);
+        for (const id of pages) {
+          expect((await nodesOf(t, "pages", id))[0]).toEqual(
+            heading("a", styledAtMobile)
+          );
+        }
+        expect(await storedClasses(t)).toEqual(classesBefore);
+      });
+
+      it("never brings the removed styles back under a size added again before it has finished", async () => {
+        const { t, svc, cookie, jobPass, holding, unreached } =
+          await stoppedHalfway();
+        // The same id, as the editor gives the same name: it waits.
+        const refused = await save(cookie, [TABLET, MOBILE]);
+        expect(refused.status).toBe(409);
+        expect(JSON.stringify(refused.body)).toContain(
+          "A screen size in this set is still being removed. Try again when its removal has finished."
+        );
+        expect(await storedList()).toEqual({
+          viewport: [TABLET],
+          container: [],
+        });
+
+        // The same name and width under an id of its own is another size. The
+        // page still holds the old one's styles, and none of them are its.
+        const again = { ...MOBILE, id: "mobile-again" };
+        expect((await save(cookie, [TABLET, again])).status).toBe(200);
+        const held = (await nodesOf(t, "pages", unreached))[0];
+        expect(JSON.stringify(held)).not.toContain("mobile-again");
+        // Someone styles the page for it, before the removal gets there.
+        const own = { "mobile-again": { color: "#00ff00" } };
+        const styled = (
+          (held as { styles?: { base?: Record<string, unknown> } }).styles ?? {}
+        ).base;
+        await t.nextly.update({
+          collection: "pages",
+          id: unreached,
+          data: {
+            content: doc("page", [
+              heading("a", {
+                ...styledAtMobile,
+                styles: { base: { ...styled, ...own } },
+              }),
+            ]),
+            status: "published",
+            _overwrite: true,
+          },
+          overrideAccess: true,
+        });
+
+        await jobPass();
+
+        expect(await svc.openRun()).toBeNull();
+        expect(await holding()).toEqual([]);
+        const after = JSON.stringify((await nodesOf(t, "pages", unreached))[0]);
+        expect(after).toContain('"mobile-again":{"color":"#00ff00"}');
+        expect(after).not.toContain('"mobile":');
+
+        // Finished, the first id can be added again. It starts empty, and what
+        // is made for it stays, however often the job runs.
+        expect((await save(cookie, [TABLET, again, MOBILE])).status).toBe(200);
+        expect(
+          JSON.stringify((await nodesOf(t, "pages", unreached))[0])
+        ).not.toContain('"mobile":');
+        await t.nextly.update({
+          collection: "pages",
+          id: unreached,
+          data: {
+            content: doc("page", [heading("a", styledAtMobile)]),
+            status: "published",
+            _overwrite: true,
+          },
+          overrideAccess: true,
+        });
+        await jobPass();
+        expect((await nodesOf(t, "pages", unreached))[0]).toEqual(
+          heading("a", styledAtMobile)
+        );
+      });
+
+      it("takes a save of a page it hasn't reached yet, and keeps the author's change without the removed styles", async () => {
+        const { t, jobPass, svc, unreached } = await stoppedHalfway();
+        // Open in the builder since before the removal: its copy still holds
+        // Mobile's styles, and the author adds a heading.
+        const opened = (await t.nextly.findByID({
+          collection: "pages",
+          id: unreached,
+          overrideAccess: true,
+          depth: 0,
+        })) as unknown as { _rev?: unknown };
+        const edited = {
+          content: doc("page", [
+            heading("a", styledAtMobile),
+            heading("added"),
+          ]),
+          status: "published",
+        };
+        const saved = await t.nextly.update({
+          collection: "pages",
+          id: unreached,
+          data: { ...edited, _rev: opened._rev },
+          overrideAccess: true,
+        });
+        expect(saved.item).toMatchObject({ id: unreached });
+
+        await jobPass();
+        expect(await svc.openRun()).toBeNull();
+        expect(await nodesOf(t, "pages", unreached)).toEqual([
+          heading("a", styledAfter),
+          heading("added"),
+        ]);
+
+        // Saved again from the copy opened first, now that the removal has
+        // been there: an older copy, so it is refused as any other is, and
+        // the removed styles don't come back.
+        await expect(
+          t.nextly.update({
+            collection: "pages",
+            id: unreached,
+            data: { ...edited, _rev: opened._rev },
+            overrideAccess: true,
+          })
+        ).rejects.toMatchObject({ code: "STALE_VERSION" });
+        expect((await nodesOf(t, "pages", unreached))[0]).toEqual(
+          heading("a", styledAfter)
+        );
+      });
+
+      it.each([
+        [
+          "refuses the save",
+          () =>
+            NextlyError.validation({
+              errors: [
+                { path: "title", code: "INVALID", message: "Not this page." },
+              ],
+            }),
+        ],
+        ["breaks every time", () => new Error("a broken hook")],
+      ])(
+        "finishes the other pages where one page %s, and says it isn't all done",
+        async (_, failure) => {
+          const { cookie, jobPass, holding, pages, probe, runId, t } =
+            await stoppedHalfway();
+          // The one the removal comes to first, so another waits behind it.
+          const [stuck] = (await holding()).sort();
+          const slug = ["one", "two", "three"][pages.indexOf(stuck as string)];
+          probe.pageSaving = saving => {
+            if (saving === slug) throw failure();
+          };
+          for (let pass = 0; pass < 3; pass += 1) {
+            await jobPass().catch(() => undefined);
+          }
+          expect(await holding()).toEqual([stuck]);
+          // Settings says so, "Mobile was removed, except from 1 entry it
+          // couldn't change", and the other screen sizes can be changed.
+          const read = await readSettings(cookie);
+          expect(read.removals).toMatchObject([
+            { runId, labels: ["Mobile"], open: false, left: 1 },
+          ]);
+          const wider = { ...TABLET, maxWidth: 950 };
+          expect((await save(cookie, [wider])).status).toBe(200);
+
+          // Added again, the size would bring that page's old styles back, so
+          // it waits for the page.
+          const tooSoon = await save(cookie, [wider, MOBILE]);
+          expect(tooSoon.status).toBe(409);
+          expect(JSON.stringify(tooSoon.body)).toContain(
+            "Some content still holds styles for that screen size that could not be removed yet."
+          );
+          expect(await storedList()).toEqual({
+            viewport: [wider],
+            container: [],
+          });
+
+          // The page mended and saved, the removal finishes there too, with
+          // nobody asking.
+          delete probe.pageSaving;
+          await t.nextly.update({
+            collection: "pages",
+            id: stuck as string,
+            data: { title: "Mended", status: "published", _overwrite: true },
+            overrideAccess: true,
+          });
+          await jobPass();
+          expect(await holding()).toEqual([]);
+          expect((await nodesOf(t, "pages", stuck as string))[0]).toEqual(
+            heading("a", styledAfter)
+          );
+          expect((await readSettings(cookie)).removals).toEqual([]);
+          // Now it can be added again, and starts empty there.
+          expect((await save(cookie, [wider, MOBILE])).status).toBe(200);
+          expect((await nodesOf(t, "pages", stuck as string))[0]).toEqual(
+            heading("a", styledAfter)
+          );
+        }
+      );
+
+      /** What each database's driver raises for a moment, by its own code. */
+      const momentary = {
+        sqlite: ["SQLITE_BUSY", "SQLITE_LOCKED"],
+        postgresql: ["40P01", "40001", "57P01"],
+        mysql: ["ER_LOCK_DEADLOCK", "ER_LOCK_WAIT_TIMEOUT"],
+      }[dialect];
+
+      it.each(momentary)(
+        "finishes a page whose save the database ended for a moment (%s), in the same walk",
+        async code => {
+          const { jobPass, holding, pages, probe, svc } =
+            await stoppedHalfway();
+          const [stuck] = (await holding()).sort();
+          const slug = ["one", "two", "three"][pages.indexOf(stuck as string)];
+          let failures = 2;
+          let saves = 0;
+          probe.pageSaving = saving => {
+            if (saving !== slug) return;
+            saves += 1;
+            if (failures > 0) {
+              failures -= 1;
+              // Nothing in its words says what it was.
+              throw Object.assign(new Error("the driver's words"), { code });
+            }
+          };
+
+          await jobPass();
+
+          // Its third save is the one that landed, before the walk went on.
+          expect(saves).toBe(3);
+          expect(await holding()).toEqual([]);
+          expect(await svc.openRun()).toBeNull();
+        }
+      );
+
+      it.each([
+        ["broke", () => new Error("a hook whose service was away")],
+        [
+          "ended as a conflict",
+          () => NextlyError.conflict({ reason: "state", message: "Busy." }),
+        ],
+      ])(
+        "goes back by itself to a page whose save %s for a whole walk",
+        async (_, failure) => {
+          const { cookie, jobPass, holding, pages, probe, runId } =
+            await stoppedHalfway();
+          const [stuck] = (await holding()).sort();
+          const slug = ["one", "two", "three"][pages.indexOf(stuck as string)];
+          probe.pageSaving = saving => {
+            if (saving === slug) throw failure();
+          };
+          await jobPass();
+          expect(await holding()).toEqual([stuck]);
+          delete probe.pageSaving;
+
+          // Nobody saves the page, and nobody asks.
+          await jobPass();
+
+          expect(await holding()).toEqual([]);
+          expect((await readSettings(cookie)).removals).toEqual([]);
+          // What it took out the second time can still be put back.
+          const undone = await undo(cookie, runId);
+          expect(undone.body.item).toMatchObject({
+            removal: { finished: true, left: 0, undo: { skipped: [] } },
+          });
+          expect(await holding()).toEqual(pages);
+        }
+      );
+
+      it.each([
+        [
+          "once to a page whose save breaks every time",
+          1,
+          () => new Error("a broken hook"),
+        ],
+        [
+          "once to a page whose save the database ends every time",
+          1,
+          () =>
+            Object.assign(new Error("the driver's words"), {
+              code: momentary[0],
+            }),
+        ],
+        [
+          "never to a page whose save is refused",
+          0,
+          () =>
+            NextlyError.validation({
+              errors: [
+                { path: "title", code: "INVALID", message: "Not this page." },
+              ],
+            }),
+        ],
+      ])(
+        "goes back %s, however often the job runs",
+        async (_, times, failure) => {
+          const { cookie, jobPass, holding, pages, probe, runId, svc } =
+            await stoppedHalfway();
+          const [stuck] = (await holding()).sort();
+          const slug = ["one", "two", "three"][pages.indexOf(stuck as string)];
+          let saves = 0;
+          probe.pageSaving = saving => {
+            if (saving !== slug) return;
+            saves += 1;
+            throw failure();
+          };
+          await jobPass();
+          const inOneWalk = saves;
+          expect(inOneWalk).toBeGreaterThan(0);
+
+          for (let pass = 0; pass < 3; pass += 1) await jobPass();
+
+          expect(saves).toBe(inOneWalk * (1 + times));
+          // It is left again, and holds no slot another removal needs.
+          expect(await holding()).toEqual([stuck]);
+          expect(await svc.openRun()).toBeNull();
+          // And Settings still says one entry wasn't cleaned.
+          expect((await readSettings(cookie)).removals).toMatchObject([
+            { runId, labels: ["Mobile"], open: false, left: 1 },
+          ]);
+        }
+      );
+
+      it("undoes a removal that left a page whose save breaks, with nothing missing and nothing to report", async () => {
+        const { t, cookie, jobPass, holding, pages, probe, runId } =
+          await stoppedHalfway();
+        const [stuck] = (await holding()).sort();
+        const slug = ["one", "two", "three"][pages.indexOf(stuck as string)];
+        probe.pageSaving = saving => {
+          if (saving === slug) throw new Error("a broken hook");
+        };
+        await jobPass();
+        expect(await holding()).toEqual([stuck]);
+
+        // Still broken: that page was never stripped, so nothing is owed it.
+        const undone = await undo(cookie, runId);
+
+        expect(undone.status).toBe(200);
+        expect(undone.body.item).toMatchObject({
+          removal: { finished: true, left: 0, undo: { skipped: [] } },
+        });
+        for (const id of pages) {
+          expect((await nodesOf(t, "pages", id))[0]).toEqual(
+            heading("a", styledAtMobile)
+          );
+        }
+        expect((await readSettings(cookie)).removals).toEqual([]);
       });
 
       it("refuses an undo of a removal that is not the newest, or undone already, or past its window", async () => {

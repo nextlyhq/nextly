@@ -40,9 +40,13 @@ export interface BreakpointManagerProps {
   value: BreakpointSet;
   /**
    * Persist the edited set. See {@link BreakpointEditorProps.onSave} — a promise
-   * is awaited and a resolved string is shown as a refusal.
+   * is awaited and a resolved string is shown as a refusal, and `from` is the
+   * set the author began editing.
    */
-  onSave: (next: BreakpointSet) => void | Promise<string | null | undefined>;
+  onSave: (
+    next: BreakpointSet,
+    from: BreakpointSet
+  ) => void | Promise<string | null | undefined>;
   /**
    * What the SAVED set's read has actually done — not merely whether it is done.
    *
@@ -262,11 +266,12 @@ export function BreakpointManager({
   const authored = authoredBreakpoints(held.shown);
 
   const persist = async (
-    next: BreakpointSet
+    next: BreakpointSet,
+    from: BreakpointSet
   ): Promise<string | null | undefined> => {
     // Narrowed rather than passed through: `onSave` may return nothing at all,
     // and `void` is not `undefined` to the checker even though it is at runtime.
-    const answered = await onSave(next);
+    const answered = await onSave(next, from);
     const outcome =
       typeof answered === "string" || answered === null ? answered : undefined;
     // Held only on success. A refused write changed nothing, so there is no

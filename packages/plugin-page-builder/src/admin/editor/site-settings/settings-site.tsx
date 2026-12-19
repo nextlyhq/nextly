@@ -514,8 +514,8 @@ export function SiteSettingsTabs({
     // Not while the read is refreshing: a cached set opened as a draft and
     // saved later would overwrite a newer one.
     status: site.fetching ? "loading" : "ready",
-    onSave: async next => {
-      const answer = await breakpoints.onSave(next);
+    onSave: async (next, from) => {
+      const answer = await breakpoints.onSave(next, from);
       site.refetch();
       return typeof answer === "string" ? answer : undefined;
     },
@@ -625,9 +625,8 @@ function ScreenSizesTab({
 }): JSX.Element {
   const { refresh, ...manager } = breakpoints;
   const removal = useBreakpointRemoval({
-    current: manager.value,
-    save: async next => {
-      const answer = await manager.onSave(next);
+    save: async (next, from) => {
+      const answer = await manager.onSave(next, from);
       return typeof answer === "string" ? answer : undefined;
     },
     removals: read.removals,
@@ -680,7 +679,6 @@ function ScreenSizesTab({
         <BreakpointSteps
           removal={steps}
           undo={undo}
-          current={manager.value}
           onClose={onClose}
           onEditBreakpoints={() => setEditRequest(value => value + 1)}
         />
@@ -712,7 +710,9 @@ function ScreenSizesTab({
             // lost a size the code has says it here.
             showTag={changedTags.size === 0}
             disabled={saving || manager.status !== "ready"}
-            save={removal.save}
+            // Put back from the list on screen, so a size someone else added
+            // since, which it doesn't show, is kept.
+            save={next => removal.save(next, manager.value)}
           />
         </div>
       </section>
@@ -861,13 +861,11 @@ function undoes(step: UndoStep, runId: string): boolean {
 function BreakpointSteps({
   removal,
   undo,
-  current,
   onClose,
   onEditBreakpoints,
 }: {
   removal: BreakpointRemoval;
   undo: BreakpointUndo;
-  current: BreakpointSet;
   onClose: () => void;
   onEditBreakpoints: () => void;
 }): JSX.Element {
@@ -875,7 +873,6 @@ function BreakpointSteps({
     return (
       <RemovalStepPanel
         removal={removal}
-        current={current}
         baseLabel={BASE_DEVICE_LABEL}
         onClose={onClose}
       />
