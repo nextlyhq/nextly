@@ -29,6 +29,6 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-Entries whose field groups are declared with `fieldGroup` or `fieldGroups` can be restored from the trash again. Since alpha.90, a site that declares them that way, rather than with `component` or `components`, had the restore of every entry holding one refused, with a message saying the field had changed. The trash kept those entries whole, so after the update they come back as they were, in every language. Nothing was lost unless the trash was emptied. An entry still leaves the trash 30 days after its delete, so update, and restore what you need, before then.
+Entries whose field groups are declared with `fieldGroup` or `fieldGroups` can be restored from the trash again. Since alpha.90, a site that declares them that way, rather than with `component` or `components`, had the restore of every entry holding one refused, with a message saying the field had changed. The trash kept those entries whole, so after the update they come back as they were, in every language. Nothing was lost unless the trash was emptied by hand, which takes a person who may empty it: over the REST API, with `nextly trash empty` on their own machine's database, or in the site's own code through the Direct API. An entry still leaves the trash 30 days after its delete, so update, and restore what you need, before then.
 
 Where a field really was renamed, removed or changed since the delete, the refusal now names the field and its field group, and says how to get the entry back.
