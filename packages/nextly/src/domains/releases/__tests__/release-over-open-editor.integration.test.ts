@@ -57,7 +57,7 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
       defineCollection({
         slug: POSTS,
         status: true,
-        versions: { drafts: { enabled: true, autosave: true } },
+        versions: { drafts: { autosave: true } },
         access,
         fields: [text({ name: "layout" })],
       }),
@@ -66,7 +66,7 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
       defineSingle({
         slug: BANNER,
         status: true,
-        versions: { drafts: { enabled: true, autosave: true } },
+        versions: { drafts: { autosave: true } },
         access: { read: open, update: open },
         fields: [text({ name: "layout" })],
       }),
