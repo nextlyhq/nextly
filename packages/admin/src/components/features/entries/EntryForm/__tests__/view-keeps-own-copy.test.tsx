@@ -257,7 +257,17 @@ afterEach(() => {
 
 const button = (action: "save" | "publish") =>
   document.querySelector<HTMLButtonElement>(`[data-action="${action}"]`);
+/**
+ * Waits until a control that just moved or changed its words stands still:
+ * until then it refuses a pointer press.
+ */
+const standsStill = (action: "save" | "publish") =>
+  waitFor(
+    () => expect(button(action)?.hasAttribute("data-settling")).not.toBe(true),
+    { timeout: 2_000 }
+  );
 async function press(action: "save" | "publish"): Promise<void> {
+  await standsStill(action);
   const drawn = button(action);
   if (drawn === null) throw new Error(`${action} is not drawn`);
   await userEvent.click(drawn);
@@ -342,6 +352,7 @@ describe.each(CASES)(
         await waitFor(() =>
           expect(screen.queryByRole("alertdialog")).toBeNull()
         );
+        await standsStill(action);
         if (button(action)?.getAttribute("aria-disabled") !== "true") {
           await press(action);
         }

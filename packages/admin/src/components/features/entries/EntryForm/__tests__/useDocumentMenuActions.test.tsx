@@ -22,6 +22,10 @@ const { can } = vi.hoisted(() => ({
 vi.mock("@admin/hooks/useCan", () => ({
   useCan: (permission: string) => can(permission),
 }));
+// The answers behind those permissions are in hand.
+vi.mock("@admin/hooks/usePermissionKnown", () => ({
+  usePermissionKnown: () => true,
+}));
 
 const saved = { ok: true as const, item: { id: "p1" } };
 

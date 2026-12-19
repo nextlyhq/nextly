@@ -407,6 +407,13 @@ type CurrentUserPermissions = AnswerState & {
    * included, and any other slug from the permission list.
    */
   can: (permission: string) => boolean;
+  /**
+   * Whether an answer that decides `permission` is in hand, so `can`'s
+   * `false` is a refusal rather than "not known yet": false while it is
+   * first asked, after a change invalidated it, while another language's is
+   * kept on screen, and after a failed first request.
+   */
+  knows: (permission: string) => boolean;
 };
 
 /**
@@ -1019,6 +1026,12 @@ export function useCurrentUserPermissions(): CurrentUserPermissions {
       : answer.data?.isSuperAdmin === true;
   };
 
+  // Which answer `can` reads for a slug, in hand or not.
+  const knows = (permission: string): boolean =>
+    entityPermission(permission) === null
+      ? permissionsState.hasAnswer
+      : content.hasAnswer;
+
   return {
     capabilities,
     permissions,
@@ -1026,6 +1039,7 @@ export function useCurrentUserPermissions(): CurrentUserPermissions {
     isSuperAdmin,
     ...permissionsState,
     content,
+    knows,
     retry: (): void => {
       void refetch();
       void refetchAnswer();
