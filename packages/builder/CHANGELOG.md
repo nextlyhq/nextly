@@ -1,5 +1,47 @@
 # @nextlyhq/builder
 
+## 0.0.2-alpha.102
+
+### Patch Changes
+
+- [#6306](https://github.com/nextlyhq/nextly/pull/6306) [`ef13bc9`](https://github.com/nextlyhq/nextly/commit/ef13bc94233c98033748430049850c508644e913) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - Content events are being changed to leave password fields out of the copy of an entry that plugins get, starting with this release. A plugin must not rely on reading one there. If one of your plugins stores or forwards whole events, check what it has kept: its own tables, its durable events and its jobs.
+
+- [#6304](https://github.com/nextlyhq/nextly/pull/6304) [`c340854`](https://github.com/nextlyhq/nextly/commit/c34085451abf78b6992d1bd9de7f9b34343562d3) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - Entries whose field groups are declared with `fieldGroup` or `fieldGroups` can be restored from the trash again. Since alpha.90, a site that declares them that way, rather than with `component` or `components`, had the restore of every entry holding one refused, with a message saying the field had changed. The trash kept those entries whole, so after the update they come back as they were, in every language. Nothing was lost unless the trash was emptied by hand, which takes a person who may empty it: over the REST API, with `nextly trash empty` on their own machine's database, or in the site's own code through the Direct API. An entry still leaves the trash 30 days after its delete, so update, and restore what you need, before then.
+
+  Where a field really was renamed, removed or changed since the delete, the refusal now names the field and its field group, and says how to get the entry back.
+
+- [#6305](https://github.com/nextlyhq/nextly/pull/6305) [`9687268`](https://github.com/nextlyhq/nextly/commit/96872683f788bc4b3e5327e47de388aa0f107ff7) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - In the page builder, a quick click on Publish right after a Save counts. On a live page, Publish used to read "Published" for a moment after a Save, until the page had been read again, though the change just saved was still waiting to go live, and a click in that moment did nothing. It now keeps reading "Publish changes" throughout. A failed or refused Save, and a colleague's publish meanwhile, change it as before.
+
+  The same holds for a click on Publish or Save straight from a field in the block's settings. Leaving the field made the page look saved for a moment, so the button changed under the pointer and the click did nothing.
+
+  While Save or Publish has just changed its words or moved, a click, tap or pen press on it counts at once where that same button already stood. One on a spot that belonged to another button, or to nothing, a moment before is still ignored, as it can publish a page you meant to save. The arrow beside a button is judged on its own, and so is a review step: one that has just become another step is never taken by the second click of a double-click.
+
+- [#6257](https://github.com/nextlyhq/nextly/pull/6257) [`28342ed`](https://github.com/nextlyhq/nextly/commit/28342edf51937ec0b568c38b46ae4385fafef5fa) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - In the page builder, Save and Publish keep their places at the end of the top bar. Before, a moment in which the editor did not know whether you may publish, as while it asked again after a change to the site, removed Publish and put Save in its spot. When the answer came back, Publish appeared there again, so a click meant for Save could publish a half-built page. Now, while that answer is on its way, Publish keeps its place, held, with "Checking your access…"; it goes only once the answer says you may not publish. A click on Save or Publish just after it appears or moves under the pointer is also ignored for a moment (600 ms); assistive technology is told the button is unavailable meanwhile. So is a click on a review step that has just become another one: a double-click on Submit for review no longer also takes the Approve that follows it. A keyboard press still acts at once.
+
+- [#6290](https://github.com/nextlyhq/nextly/pull/6290) [`7f4d0b6`](https://github.com/nextlyhq/nextly/commit/7f4d0b6bccad4e7ef46030edd74438d92a05f2e5) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - Saving a draft no longer makes the next visitor wait for public pages to be built again.
+
+  **Who is affected:** an app that caches a read which returns drafts too (a list for its own team, say) and tags it only with `nextlyTags("posts")`. That read no longer refreshes when a draft is saved. Reads that return only published entries need no change.
+
+  **What to add:** a tag of the collection's own for that read, which every save still expires:
+
+  ```ts
+  // the collection's config
+  revalidate: { tags: ["posts-with-drafts"] },
+
+  // the read
+  tags: [...nextlyTags("posts"), "posts-with-drafts"],
+  ```
+
+  Before, every save expired the collection's tag, so each page carrying it was thrown away, though a draft changes nothing a visitor can see. Now a save of an entry that no visitor can read, before it or after it, expires only the entry's own id and address tags and the collection's `revalidate.tags`. Publishing, unpublishing, and saving or deleting a published entry expire the collection's tag as before. So does a save of an entry published in any of its languages, one a due release already shows, one with a status Nextly doesn't know, and any save in a collection without drafts.
+
+- [#6294](https://github.com/nextlyhq/nextly/pull/6294) [`6548d94`](https://github.com/nextlyhq/nextly/commit/6548d9483e416281e34ce2a53194c6a1585ceaf1) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - The page builder's top bar no longer disappears when a row far down a panel is scrolled into view, by the keyboard or by a link to a setting, leaving a blank strip at the bottom until a reload. A component's property connected to a field now has the whole width of the right panel for the field, its Fallback and its Format, so they no longer run off the panel's edge and make it scroll sideways. The notes above the canvas have the same space at their sides as the panel's. When Save or Publish can't reach the server, the editor says "The server couldn't be reached. Check your connection, then try again." instead of the browser's "Failed to fetch".
+
+- Updated dependencies [[`ef13bc9`](https://github.com/nextlyhq/nextly/commit/ef13bc94233c98033748430049850c508644e913), [`c340854`](https://github.com/nextlyhq/nextly/commit/c34085451abf78b6992d1bd9de7f9b34343562d3), [`9687268`](https://github.com/nextlyhq/nextly/commit/96872683f788bc4b3e5327e47de388aa0f107ff7), [`28342ed`](https://github.com/nextlyhq/nextly/commit/28342edf51937ec0b568c38b46ae4385fafef5fa), [`7f4d0b6`](https://github.com/nextlyhq/nextly/commit/7f4d0b6bccad4e7ef46030edd74438d92a05f2e5), [`6548d94`](https://github.com/nextlyhq/nextly/commit/6548d9483e416281e34ce2a53194c6a1585ceaf1)]:
+  - @nextlyhq/blocks-engine@0.0.2-alpha.102
+  - @nextlyhq/blocks-react@0.0.2-alpha.102
+  - @nextlyhq/ui@0.0.2-alpha.102
+  - @nextlyhq/plugin-sdk@0.0.2-alpha.102
+
 ## 0.0.2-alpha.101
 
 ### Patch Changes

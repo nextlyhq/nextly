@@ -1,5 +1,26 @@
 # playground
 
+## 0.1.2-alpha.46
+
+### Patch Changes
+
+- Updated dependencies [[`ef13bc9`](https://github.com/nextlyhq/nextly/commit/ef13bc94233c98033748430049850c508644e913), [`c340854`](https://github.com/nextlyhq/nextly/commit/c34085451abf78b6992d1bd9de7f9b34343562d3), [`9687268`](https://github.com/nextlyhq/nextly/commit/96872683f788bc4b3e5327e47de388aa0f107ff7), [`28342ed`](https://github.com/nextlyhq/nextly/commit/28342edf51937ec0b568c38b46ae4385fafef5fa), [`7f4d0b6`](https://github.com/nextlyhq/nextly/commit/7f4d0b6bccad4e7ef46030edd74438d92a05f2e5), [`6548d94`](https://github.com/nextlyhq/nextly/commit/6548d9483e416281e34ce2a53194c6a1585ceaf1)]:
+  - nextly@0.0.2-alpha.102
+  - @nextlyhq/admin@0.0.2-alpha.102
+  - @nextlyhq/blocks-engine@0.0.2-alpha.102
+  - @nextlyhq/blocks-react@0.0.2-alpha.102
+  - @nextlyhq/ui@0.0.2-alpha.102
+  - @nextlyhq/adapter-drizzle@0.0.2-alpha.102
+  - @nextlyhq/adapter-postgres@0.0.2-alpha.102
+  - @nextlyhq/adapter-mysql@0.0.2-alpha.102
+  - @nextlyhq/adapter-sqlite@0.0.2-alpha.102
+  - @nextlyhq/plugin-form-builder@0.0.2-alpha.102
+  - @nextlyhq/plugin-mcp@0.0.2-alpha.102
+  - @nextlyhq/plugin-page-builder@0.0.2-alpha.102
+  - @nextlyhq/plugin-seo@0.0.2-alpha.102
+  - @nextlyhq/plugin-sdk@0.0.2-alpha.102
+  - @nextlyhq/builder@0.0.2-alpha.102
+
 ## 0.1.2-alpha.45
 
 ### Patch Changes

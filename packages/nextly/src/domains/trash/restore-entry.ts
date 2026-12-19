@@ -37,6 +37,11 @@ import { VERSION_VIEWS_TABLE } from "../../schemas/version-views";
 import { VERSIONS_TABLE } from "../../schemas/versions/types";
 import { reopenEndedLife } from "../content-events/reopen-life";
 import { recordWriteEvent } from "../content-events/write-event";
+import {
+  extractFieldGroupReferences,
+  fieldGroupSlugList,
+  isFieldGroupFieldType,
+} from "../field-groups/storage/field-group-field-type";
 import { COMPANION_PARENT_COLUMN } from "../i18n/companion-columns";
 import { isTextKind } from "../i18n/migration/companion-unique-indexes";
 import { fieldToLocalizedColumnSpec } from "../i18n/migration/field-to-column-spec";
@@ -60,6 +65,7 @@ import {
 import { keptValueAnswerable } from "./field-read-rule";
 import { keptColumn, rowGivenBack } from "./kept-values";
 import { putBackLanguageRevisions } from "./language-revisions";
+import { TRASH_KEEP_DAYS } from "./move-to-trash";
 import {
   idsPresent,
   putBackIncoming,
@@ -642,21 +648,17 @@ function rowToPutBack(
   return row;
 }
 
-/** The field groups one field holds: its group, or a dynamic zone's groups. */
-function groupSlugsOf(field: {
-  type?: unknown;
-  component?: unknown;
-  components?: unknown;
-}): Set<string> {
-  const slugs = new Set<string>();
-  if (field.type !== STORAGE_FORMAT.fieldType) return slugs;
-  if (typeof field.component === "string") slugs.add(field.component);
-  if (Array.isArray(field.components)) {
-    for (const each of field.components) {
-      if (typeof each === "string") slugs.add(each);
-    }
-  }
-  return slugs;
+/**
+ * The field groups one field holds: its group, or a dynamic zone's groups.
+ * A field definition may name them in more than one spelling, so they are
+ * read where every other reader of a definition reads them.
+ */
+function groupSlugsOf(field: object): Set<string> {
+  return new Set(
+    isFieldGroupFieldType((field as { type?: unknown }).type)
+      ? fieldGroupSlugList(field)
+      : []
+  );
 }
 
 /** The field groups a field holds, and whether it holds one row of them. */
@@ -682,19 +684,17 @@ function groupsHeldIn(fields: readonly RestoreField[]): Map<string, GroupSlot> {
         name,
         fields: nested,
         repeatable,
-        components,
       } = field as {
         name?: unknown;
         fields?: unknown;
         repeatable?: unknown;
-        components?: unknown;
       };
       if (typeof name === "string") {
         held.set(name, {
           slugs: groupSlugsOf(field),
           single:
             repeatable !== true &&
-            !(Array.isArray(components) && components.length > 0),
+            extractFieldGroupReferences(field).many === undefined,
         });
       }
       if (Array.isArray(nested)) walk(nested);
@@ -703,6 +703,9 @@ function groupsHeldIn(fields: readonly RestoreField[]): Map<string, GroupSlot> {
   walk(fields);
   return held;
 }
+
+/** How long a refused entry can still be restored, for a refusal to end on. */
+const LEAVES_THE_TRASH = `It stays in the trash, and is removed for good ${TRASH_KEEP_DAYS} days after the delete.`;
 
 /**
  * Counts a kept row of a field group in a slot that holds one row: a second
@@ -726,7 +729,7 @@ function countInSingleSlot(
   counted.set(key, seen);
   if (seen < 2) return;
   throw NextlyError.conflict({
-    message: `This entry kept more than one "${slot.field}" field group, which holds one now (changed since the delete), so it cannot be restored as it was. It stays in the trash.`,
+    message: `This entry kept a list in its field "${slot.field}", which holds only one field group now: the field was changed after the delete. Nothing was restored. Let the field hold a list again, then restore the entry. ${LEAVES_THE_TRASH}`,
     logContext: {
       trashId,
       table: slot.table,
@@ -790,7 +793,7 @@ function refuseRowNotHeld(
 ): void {
   if (slot?.slugs.has(slug) === true) return;
   throw NextlyError.conflict({
-    message: `A field group of this entry was kept under "${at.field}", which no longer holds that group (renamed, removed or changed since the delete), so it cannot be restored as it was. It stays in the trash.`,
+    message: `This entry kept the field group "${slug}" in its field "${at.field}", which doesn't hold that group now: the field was renamed, removed or changed after the delete. Nothing was restored. Declare "${at.field}" with that field group again, then restore the entry. ${LEAVES_THE_TRASH}`,
     logContext: {
       trashId,
       table: at.table,
