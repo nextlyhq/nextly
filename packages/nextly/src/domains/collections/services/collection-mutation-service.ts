@@ -83,6 +83,11 @@ import { withOriginalError } from "../../../errors/original-error";
 import type { ValidationPublicData } from "../../../errors/public-data";
 import { emitDocumentEvent } from "../../../events/domain-events";
 import { getEventBus } from "../../../events/event-bus";
+import {
+  detachedForListeners,
+  entryForListeners,
+  type ListenerEntry,
+} from "../../../events/listener-entry";
 // A working draft as an after-hook compares against it (`markedDraft`): marked
 // as the draft it is diffed with is, so a repeat draft save does not report the
 // marker as changing. Shared with the in-transaction phase, which marks one the
@@ -760,7 +765,8 @@ export { isWriteIntegrityFailure };
  * hooks run inline, before the commit, so there they come first. Use a hook
  * (in-transaction) to modify/abort; use this to react.
  *
- * Listeners are handed detached copies of the row and the user: they are
+ * Listeners are handed detached copies of the row and the user, the row's
+ * without its passwords (`entryForListeners`): they are
  * called synchronously, before the after-hooks, and a listener that changed a
  * nested value it was handed would otherwise change what those hooks, and the
  * write's caller, are handed.
@@ -768,14 +774,14 @@ export { isWriteIntegrityFailure };
 function emitCollectionEvent(
   action: CollectionEventAction,
   collection: string,
-  data: Record<string, unknown>,
+  data: ListenerEntry,
   user: unknown,
   changedFields?: readonly string[]
 ): void {
   deliverCollectionEvent(
     action,
     collection,
-    detachedForListeners(data),
+    data,
     detachedForListeners(user),
     collectionEventFacts(changedFields)
   );
@@ -818,7 +824,7 @@ function collectionEventFacts(
 interface CollectionEventPayload {
   collection: string;
   id: unknown;
-  data: Record<string, unknown>;
+  data: ListenerEntry;
   user: unknown;
   locale?: string;
   locales?: string[];
@@ -833,7 +839,7 @@ interface CollectionEventPayload {
 function deliverCollectionEvent(
   action: CollectionEventAction,
   collection: string,
-  data: Record<string, unknown>,
+  data: ListenerEntry,
   user: unknown,
   facts: CollectionEventFacts
 ): void {
@@ -853,20 +859,6 @@ function deliverCollectionEvent(
     getEventBus().emit(`collection.${collection}.${action}`, payload);
   } catch {
     // Best-effort — never surface event-dispatch failures to the caller.
-  }
-}
-
-/**
- * A copy of `value` sharing nothing with it, for an event's listeners. A
- * value the structured clone refuses (one holding a function, say) is copied
- * one level deep instead, which still keeps a listener from replacing or
- * removing its fields.
- */
-function detachedForListeners<T>(value: T): T {
-  try {
-    return structuredClone(value);
-  } catch {
-    return value !== null && typeof value === "object" ? { ...value } : value;
   }
 }
 
@@ -3980,7 +3972,7 @@ export class CollectionMutationService extends BaseService {
   private transitionStatus(args: {
     collection: string;
     id: unknown;
-    data: Record<string, unknown>;
+    data: ListenerEntry;
     user?: UserContext;
     previousStatus: string | null;
     status: string;
@@ -7998,11 +7990,11 @@ export class CollectionMutationService extends BaseService {
       ]);
       if (done.liveRow) {
         const liveRow = done.liveRow;
-        await this.afterCommit(() => {
+        await this.afterCommit(async () => {
           emitCollectionEvent(
             "updated",
             params.collectionName,
-            liveRow,
+            await this.forListeners(liveRow, fields),
             params.user
           );
         });
@@ -11347,7 +11339,7 @@ export class CollectionMutationService extends BaseService {
         emitCollectionEvent(
           "created",
           params.collectionName,
-          committed,
+          await this.forListeners(committed, fields),
           params.user,
           createdChangedFields
         );
@@ -11390,7 +11382,7 @@ export class CollectionMutationService extends BaseService {
           this.transitionStatus({
             collection: params.collectionName,
             id: (committed as { id?: unknown }).id,
-            data: { ...committed },
+            data: await this.forListeners(committed, fields),
             user: params.user,
             previousStatus: null,
             status: "published",
@@ -14244,10 +14236,13 @@ export class CollectionMutationService extends BaseService {
           this.transitionStatus({
             collection: params.collectionName,
             id: params.entryId,
-            data: publishedParentRow ?? {
-              ...(existingEntry as Record<string, unknown>),
-              status: direction.nextStatus,
-            },
+            data: await this.forListeners(
+              publishedParentRow ?? {
+                ...(existingEntry as Record<string, unknown>),
+                status: direction.nextStatus,
+              },
+              fields
+            ),
             user: params.user,
             previousStatus: lockedPreviousStatus,
             status: direction.nextStatus,
@@ -14262,7 +14257,7 @@ export class CollectionMutationService extends BaseService {
           this.transitionStatus({
             collection: params.collectionName,
             id: params.entryId,
-            data: transition.data,
+            data: await this.forListeners(transition.data, fields),
             user: params.user,
             previousStatus: transition.from,
             status: direction.nextStatus,
@@ -14286,7 +14281,10 @@ export class CollectionMutationService extends BaseService {
             emitCollectionEvent(
               "updated",
               params.collectionName,
-              updated as Record<string, unknown>,
+              await this.forListeners(
+                updated as Record<string, unknown>,
+                fields
+              ),
               params.user,
               publishChangedFields
             );
@@ -22594,7 +22592,7 @@ export class CollectionMutationService extends BaseService {
           emitCollectionEvent(
             "updated",
             params.collectionName,
-            updatedAtCommit,
+            await this.forListeners(updatedAtCommit, fields),
             params.user,
             updatedChangedFields
           );
@@ -22663,7 +22661,7 @@ export class CollectionMutationService extends BaseService {
           this.transitionStatus({
             collection: params.collectionName,
             id: (updatedAtCommit as { id?: unknown }).id,
-            data: { ...updatedAtCommit },
+            data: await this.forListeners(updatedAtCommit, fields),
             user: params.user,
             previousStatus,
             status: nextStatus,
@@ -22688,7 +22686,7 @@ export class CollectionMutationService extends BaseService {
           this.transitionStatus({
             collection: params.collectionName,
             id: (updatedAtCommit as { id?: unknown }).id,
-            data: { ...updatedAtCommit },
+            data: await this.forListeners(updatedAtCommit, fields),
             user: params.user,
             previousStatus: localizedPreviousStatus,
             status: localizedNextStatus,
@@ -22705,7 +22703,7 @@ export class CollectionMutationService extends BaseService {
           this.transitionStatus({
             collection: params.collectionName,
             id: (updatedAtCommit as { id?: unknown }).id,
-            data: replay.data,
+            data: await this.forListeners(replay.data, fields),
             user: params.user,
             previousStatus: replay.from,
             status: replay.data.status as string,
@@ -24968,7 +24966,7 @@ export class CollectionMutationService extends BaseService {
         emitCollectionEvent(
           "deleted",
           params.collectionName,
-          deleted,
+          await this.forListeners(deleted, snapshotFields),
           params.user,
           deletedChangedFields
         );
@@ -25793,9 +25791,11 @@ export class CollectionMutationService extends BaseService {
       // The collection event, held for the caller's commit. Announced whether
       // or not hooks run: it is not a hook, as the outbox event is not.
       await this.announceAtCommit(
+        tx,
         "created",
         params.collectionName,
         entry as Record<string, unknown>,
+        fields,
         params.user,
         createEffects.changedFields
       );
@@ -27603,6 +27603,18 @@ export class CollectionMutationService extends BaseService {
     );
   }
 
+  /** A row as its collection's in-process events hand it to their listeners. */
+  private forListeners(
+    row: Record<string, unknown>,
+    fields: FieldDefinition[],
+    /** The open transaction, where the copy is made inside one. */
+    tx?: TransactionContext
+  ): Promise<ListenerEntry> {
+    return entryForListeners(row, fields, () =>
+      this.passwordReach(fields, tx?.getDrizzle())
+    );
+  }
+
   /**
    * Announce a write made on a caller's transaction once that transaction
    * commits, as a write that opens its own transaction announces itself: the
@@ -27618,19 +27630,24 @@ export class CollectionMutationService extends BaseService {
    * and redaction) is not what subscribers are handed, and what a subscriber
    * does to its copy reaches neither the caller nor anything else.
    */
-  private announceAtCommit(
+  private async announceAtCommit(
+    tx: TransactionContext,
     action: CollectionEventAction,
     collectionName: string,
     row: Record<string, unknown>,
+    /** The collection's fields, by which the listeners' copy is made. */
+    fields: FieldDefinition[],
     user: unknown,
     /** The fields the write's outbox event names as changed (`eventChangedFields`). */
     changedFields: readonly string[]
   ): Promise<void> {
-    const committed = detachedForListeners(row);
+    // Copied at this call, then read on the write's own transaction.
+    const copied = this.forListeners(row, fields, tx);
     const by = detachedForListeners(user);
     // The languages read now, inside the write, rather than when the caller's
     // transaction commits, which may happen outside the write's languages.
     const facts = collectionEventFacts(changedFields);
+    const committed = await copied;
     return this.afterCommit(() =>
       deliverCollectionEvent(action, collectionName, committed, by, facts)
     );
@@ -29442,9 +29459,11 @@ export class CollectionMutationService extends BaseService {
       // a write that opens its own transaction skips it.
       if (!workingDraftDocument) {
         await this.announceAtCommit(
+          tx,
           "updated",
           params.collectionName,
           updated as Record<string, unknown>,
+          fields,
           params.user,
           // From the same two documents and the same sanitizing as the
           // outbox event recorded above.
@@ -30003,9 +30022,11 @@ export class CollectionMutationService extends BaseService {
       // The collection event, held for the caller's commit, as on create: the
       // row as it stood before the delete, which the after-hooks are handed.
       await this.announceAtCommit(
+        tx,
         "deleted",
         params.collectionName,
         entry,
+        snapshotFields,
         params.user,
         // From the document and the sanitizing the outbox event used.
         eventChangedFields({ data: deletedDocument, fields: deleteEventFields })
