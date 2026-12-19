@@ -163,6 +163,29 @@ test.describe("a placement's setting bound to data", () => {
     await expect
       .poll(() => canvasTitles(page), { timeout: 30_000 })
       .toEqual(posts);
+
+    // Connected, the row keeps inside the panel: its chip says the field, its
+    // Fallback has room to type in, and nothing makes the panel scroll
+    // sideways.
+    const panel = page.getByRole("complementary", { name: "Right panel" });
+    const chip = panel.getByRole("button", {
+      name: /^Headline: connected to/,
+    });
+    const fallback = panel.getByLabel("Fallback");
+    for (const control of [chip, fallback]) {
+      expect((await control.boundingBox())?.width ?? 0).toBeGreaterThan(150);
+    }
+    expect(
+      await panel.evaluate(root =>
+        [root, ...root.querySelectorAll("*")]
+          .filter(
+            each =>
+              each.scrollWidth > each.clientWidth + 1 &&
+              ["auto", "scroll"].includes(getComputedStyle(each).overflowX)
+          )
+          .map(each => each.className)
+      )
+    ).toEqual([]);
   });
 
   test("a published page fills a placement's bound setting from each entry", async ({
