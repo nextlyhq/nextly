@@ -112,7 +112,7 @@ describe.each(
                 localized: false,
                 fields: [
                   ...held("groupPass"),
-                  fieldGroup({ name: "inBox", fieldGroup: "access-part" }),
+                  fieldGroup({ name: "inBox", component: "access-part" }),
                 ],
               }),
               repeater({
@@ -120,7 +120,7 @@ describe.each(
                 localized: false,
                 fields: held("rowPass"),
               }),
-              fieldGroup({ name: "part", fieldGroup: "access-part" }),
+              fieldGroup({ name: "part", component: "access-part" }),
             ],
           }),
         ],
@@ -248,6 +248,15 @@ describe.each(
       );
       await step(() => handler.duplicateEntry({ ...at, entryId: id }));
       await step(() => ok(handler.deleteEntry({ ...at, entryId: id })));
+      const restored = await step(() => t.nextly.trash.restore({ id }));
+      // The whole entry comes back in its event: its field groups beside the
+      // rest, one directly on it and one inside a group.
+      expect(restored.map(({ name }) => name)).toEqual([
+        `collection.${SLUG}.created`,
+      ]);
+      expect(
+        keysIn(restored[0]?.payload).filter(key => key === "partPassNote")
+      ).toHaveLength(2);
 
       expect([...all].sort()).toEqual(
         [

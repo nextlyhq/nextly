@@ -29,6 +29,10 @@ import { getService } from "../../di/service-access";
 import { NextlyError } from "../../errors";
 import { getEventBus } from "../../events/event-bus";
 import {
+  entryForListeners,
+  type ListenerEntry,
+} from "../../events/listener-entry";
+import {
   buildEntryRevalidationIntent,
   buildSingleRevalidationIntent,
   readRevalidateConfig,
@@ -389,6 +393,25 @@ async function collectionOf(
 }
 
 /**
+ * The restored document as its event hands it on, by the rule every content
+ * event follows: the document holds its field groups' values whole, so those
+ * directly on the entry are followed too.
+ */
+async function restoredForListeners(
+  collection: string,
+  document: Record<string, unknown>
+): Promise<ListenerEntry> {
+  const fields = (await collectionOf(collection))?.fields ?? [];
+  return entryForListeners(document, fields, async () => {
+    const groups = await fieldGroups();
+    return {
+      fieldsOf: slug => groups.find(group => group.slug === slug)?.fields,
+      direct: true,
+    };
+  });
+}
+
+/**
  * The in-process `collection.<slug>.created` event of a committed restore,
  * as a create announces one, so what reacted to the delete (a search index,
  * say) learns the entry is back. Its data is the document the restore wrote,
@@ -400,7 +423,7 @@ async function collectionOf(
 function announceRestored(
   collection: string,
   id: string,
-  document: Record<string, unknown>,
+  document: ListenerEntry,
   user: UserContext | undefined
 ): void {
   try {
@@ -1088,7 +1111,14 @@ export async function restoreFor(
       );
     }
     if (document !== undefined) {
-      announceRestored(result.collection, result.id, document, caller.user);
+      await bestEffort(async () =>
+        announceRestored(
+          result.collection,
+          result.id,
+          await restoredForListeners(result.collection, document),
+          caller.user
+        )
+      );
     }
     await invalidateTouchedSources(kept?.stored.incoming ?? [], sources);
   }
