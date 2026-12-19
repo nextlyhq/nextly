@@ -26,7 +26,31 @@ import {
   moduleWithKey,
   shortestPath,
   tableFileDialect,
+  unreadableShape,
 } from "./module-budget-reporter";
+
+describe("unreadableShape", () => {
+  const recordsOf = (record: unknown, version = 2) => ({
+    version,
+    projects: {
+      nextly: { modules: ["src/a.ts"], files: { "a.test.ts": record } },
+    },
+  });
+
+  it("reads the records as Vitest writes them: when, and the modules loaded", () => {
+    expect(unreadableShape(recordsOf({ at: 1, deps: [0] }))).toBeUndefined();
+  });
+
+  it("names another shape as that, not as a file without a record", () => {
+    expect(unreadableShape(recordsOf([0]))).toContain(
+      'Vitest\'s record has another shape: the one of a.test.ts lists no modules under "deps"'
+    );
+    expect(unreadableShape(recordsOf({ at: 1, deps: [0] }, 3))).toContain(
+      "Vitest's record has another shape: version 3, and this reads version 2"
+    );
+    expect(unreadableShape(null)).toContain("another shape");
+  });
+});
 
 describe("measure", () => {
   it("counts a file as heavy only past the line, not at it", () => {

@@ -336,13 +336,41 @@ function describeMeasured(measured: Measured, budget?: typeof BUDGET): string {
   );
 }
 
-/** Vitest's dependency records: per project, the files and what each loaded. */
+/** The version of Vitest's record format that {@link Records} describes. */
+const RECORDS_VERSION = 2;
+
+/**
+ * Vitest's dependency records: per project, the files, when each was recorded
+ * and the modules it loaded, as indexes into the project's `modules`.
+ */
 interface Records {
   version: number;
   projects: Record<
     string,
-    { modules: string[]; files: Record<string, number[]> }
+    { modules: string[]; files: Record<string, { at: number; deps: number[] }> }
   >;
+}
+
+/**
+ * Why `records` cannot be read as {@link Records}, or undefined when they can.
+ * Asked before a file's record is looked up, so a Vitest that writes them
+ * another way is named as that, and not as a file without a record.
+ */
+export function unreadableShape(records: unknown): string | undefined {
+  const { version, projects } = (records ?? {}) as Partial<Records>;
+  const advice =
+    "correct Records and what reads it in src/__tests__/module-budget-reporter.ts";
+  if (version !== RECORDS_VERSION) {
+    return `Vitest's record has another shape: version ${String(version)}, and this reads version ${RECORDS_VERSION}; ${advice}`;
+  }
+  for (const project of Object.values(projects ?? {})) {
+    for (const [file, record] of Object.entries(project.files ?? {})) {
+      if (!Array.isArray((record as Partial<typeof record> | null)?.deps)) {
+        return `Vitest's record has another shape: the one of ${file} lists no modules under "deps"; ${advice}`;
+      }
+    }
+  }
+  return undefined;
 }
 
 /**
@@ -637,14 +665,17 @@ export default class ModuleBudgetReporter implements Reporter {
     if (statSync(path).mtimeMs < this.started) {
       return `module budget: the whole suite ran but its dependency records at ${path} predate this run, so this run wrote none; ${advice}`;
     }
-    const records = JSON.parse(readFileSync(path, "utf8")) as Records;
+    const written: unknown = JSON.parse(readFileSync(path, "utf8"));
+    const unreadable = unreadableShape(written);
+    if (unreadable) return `module budget: ${unreadable}`;
+    const records = written as Records;
     const root = this.vitest.config.root;
     const counted: Counted[] = [];
     for (const module of testModules) {
       const count =
         records.projects[module.project.name]?.files[
           recordKey(root, module.moduleId)
-        ]?.length;
+        ]?.deps.length;
       if (count === undefined) {
         return `module budget: the whole suite ran but ${relative(root, module.moduleId)} has no dependency record`;
       }
