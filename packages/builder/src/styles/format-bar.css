@@ -150,6 +150,7 @@
  * and dark, and a colour is judged against the same ground in both.
  */
 .nx-format-bar__choices > .nx-style-inspector__variables {
+  position: relative;
   /* With the picker open under the list, the two scroll as one, on screen. */
   max-height: min(32rem, 70vh);
   overflow-y: auto;
@@ -316,6 +317,7 @@
 
 /* The page: tall enough for long work, scrolling past that. */
 .nx-rich-text-editor__page {
+  position: relative;
   min-height: 50vh;
   max-height: 65vh;
   overflow-y: auto;
