@@ -443,7 +443,7 @@ describe.each([
     await waitFor(() => expect(strip()).toBe(""));
   });
 
-  it("holds Schedule while it asks, since that ships what is stored, unseen", async () => {
+  it("holds Schedule while it asks, since a schedule names no version to refuse", async () => {
     await open(kind, timeMoves);
     await typedOver();
     await run("schedule-publish");

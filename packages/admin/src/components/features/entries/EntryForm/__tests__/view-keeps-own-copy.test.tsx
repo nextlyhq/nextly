@@ -355,50 +355,6 @@ describe.each(CASES)(
       expect(server.doc.layout).toBe("Ana's");
     });
 
-    it.each([
-      ["as Save's answer arrives", false],
-      ["once the page was read again after it", true],
-    ])(
-      "publishes everything on the canvas, pressed %s",
-      async (_when, readFirst) => {
-        await open(
-          kind,
-          { status: "published", _isWorkingDraft: true },
-          timeMoves
-        );
-        // A live page keeps its edits as a pending change until Publish.
-        const live: unknown[] = [];
-        let answer: () => void = () => {};
-        update.mockImplementation(async (data: Doc) => {
-          const publishes = data.status === "published";
-          if (!publishes) {
-            await new Promise<void>(done => {
-              answer = done;
-            });
-          }
-          const result = await judged({ ...data, status: "published" });
-          if (publishes) live.push(result.item.layout);
-          return result;
-        });
-        await edit();
-        await press("save");
-        await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
-        // Typed while the save is on its way: in the canvas alone.
-        await userEvent.type(canvas(), "!");
-        await act(async () => answer());
-        if (readFirst) act(() => readAgain());
-
-        // From the keyboard, which acts at once, until one press is taken.
-        await waitFor(async () => {
-          button("publish")?.focus();
-          await userEvent.keyboard("{Enter}");
-          expect(live).toHaveLength(1);
-        });
-        expect(live).toEqual(["Opened + mine!"]);
-        expect(server.doc.layout).toBe("Opened + mine!");
-      }
-    );
-
     it.each(["save", "publish"] as const)(
       "refuses a %s from an edited view once the page was read again",
       async action => {

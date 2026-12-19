@@ -1846,8 +1846,8 @@ export function SingleForm({
     // page withholds only the edits, through `canEdit`.
     documentLocked: lock.actionsDisabled,
     changeAwaitingAnswer: lock.changeAwaitingAnswer,
-    // Told to a contribution when it is chosen: a schedule ships what is
-    // stored, and says which edits that leaves out.
+    // Told to a contribution when it is chosen: a schedule says that unsaved
+    // edits aren't part of it.
     currentDirty: () => hasUnsavedWork || form.formState.isDirty,
     canEdit: mayEdit,
     writesRefused: removedFromCode,

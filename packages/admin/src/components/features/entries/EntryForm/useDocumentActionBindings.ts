@@ -1583,9 +1583,9 @@ const CHANGED_REASON =
  *
  * A colleague holds the document, as for Publish: scheduling it or adding it
  * to a release publishes it later, which is a write the lock withholds. Or
- * somebody changed it and the author has not answered yet: a schedule names
- * no version and ships what is stored when it runs, so the server has nothing
- * to refuse, and the author would ship a version they were only just told of.
+ * somebody changed it and the author has not answered yet: a schedule names no
+ * version the author began from, so the server has nothing to refuse, and they
+ * would schedule a version they were only just told of.
  */
 function publishingHold(
   documentLocked: boolean,
