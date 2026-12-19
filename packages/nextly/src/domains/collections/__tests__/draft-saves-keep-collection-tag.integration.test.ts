@@ -38,7 +38,6 @@ import type {
   CacheRevalidator,
   RevalidationIntent,
 } from "../../../revalidation/types";
-import type { CollectionsHandler } from "../../../services/collections-handler";
 import { applyDueReleases } from "../../releases/apply-due-releases";
 import { createReleaseMutations } from "../../releases/release-mutations";
 import { ReleasesRepository } from "../../releases/releases-repository";
@@ -119,7 +118,7 @@ async function boot(
 }
 
 const entriesOf = (t: TestNextly) =>
-  t.getService<CollectionsHandler>("collectionsHandler").getEntryService();
+  t.getService("collectionsHandler").getEntryService();
 
 async function created(
   t: TestNextly,
