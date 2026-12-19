@@ -16,6 +16,7 @@
  *
  * @module components/features/entries/EntryForm/useDocumentReads
  */
+import type { FieldConfig } from "nextly/config";
 import { useCallback, useRef, useState, type RefObject } from "react";
 import type { UseFormReturn } from "react-hook-form";
 
@@ -87,22 +88,44 @@ function tookDown(last: EntryData | null, next: EntryData): boolean {
 }
 
 /**
- * The fields the document was read with before and not now: the author may no
- * longer read them, so what they held leaves the screen with the read.
+ * The fields, by their paths, the document was read with before and not now:
+ * the author may no longer read them, so what they held leaves the screen.
+ * Looked for in declared groups too, and nowhere deeper: a key gone from
+ * inside a field's own value is somebody's edit of it.
  */
-function withheldSince(last: EntryData | null, next: EntryData): string[] {
-  if (last === null) return [];
-  return Object.keys(last).filter(name => !(name in next));
+function withheldSince(
+  fields: readonly FieldConfig[],
+  last: Values,
+  next: Values,
+  under = ""
+): string[] {
+  return fields.flatMap(field => {
+    const name = "name" in field ? field.name : undefined;
+    if (name === undefined || !(name in last)) return [];
+    const path = `${under}${name}`;
+    if (!(name in next)) return [path];
+    const [had, has] = [last[name], next[name]];
+    return field.type === "group" && isRecord(had) && isRecord(has)
+      ? withheldSince(field.fields as FieldConfig[], had, has, `${path}.`)
+      : [];
+  });
+}
+
+function isRecord(value: unknown): value is Values {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 export function useDocumentReads({
   form,
+  fields,
   version,
   ownSave,
   fieldWork,
   recovering,
 }: {
   form: UseFormReturn<Values>;
+  /** The document's declared fields. */
+  fields: readonly FieldConfig[];
   version: VersionConflictState;
   ownSave: RefObject<OwnWrites>;
   /**
@@ -120,8 +143,8 @@ export function useDocumentReads({
   // Set when the author chose to load the current version before the read
   // that brings it arrived: the next one newer than their edits replaces them.
   const awaiting = useRef(false);
-  const asked = useRef({ fieldWork, recovering });
-  asked.current = { fieldWork, recovering };
+  const asked = useRef({ fieldWork, recovering, fields });
+  asked.current = { fieldWork, recovering, fields };
   const {
     pinned,
     refusedFrom,
@@ -158,9 +181,12 @@ export function useDocumentReads({
    */
   const holdOff = useCallback(
     ({ document, identity }: DocumentRead) => {
-      for (const name of withheldSince(shownDocument.current, document)) {
-        if (form.getValues(name) !== undefined) form.setValue(name, undefined);
-      }
+      const withheld = withheldSince(
+        asked.current.fields,
+        shownDocument.current ?? {},
+        document
+      );
+      for (const path of withheld) form.setValue(path, undefined);
       const unpublished = tookDown(shownDocument.current, document);
       shown.current = identity;
       shownDocument.current = document;
@@ -172,38 +198,79 @@ export function useDocumentReads({
     [form, holdForRead]
   );
 
-  const take = useCallback(
-    (read: DocumentRead): boolean => {
-      const { document, identity, values } = read;
-      const last = shown.current;
-      const another = last !== undefined && last.scope !== identity.scope;
-      if (another && (pinned() || awaiting.current)) {
+  /**
+   * What the hold or the awaited version makes of `read`, where either has a
+   * say: "waiting" leaves the form as it is, "taken" loaded it. Undefined
+   * where the read is judged as any other.
+   */
+  const outranked = useCallback(
+    (read: DocumentRead, another: boolean): "waiting" | "taken" | undefined => {
+      if (!pinned() && !awaiting.current) return undefined;
+      if (another) {
         // A read of another document or language: the hold was about the one
         // left, and keeping it would leave the form showing and saving that
         // document's values.
         stopAwaiting();
         letGo();
-      } else if (awaiting.current) {
-        // The read the author asked for is newer than the version their edits
-        // began from, which are kept as a recovery point.
-        if (versionOf(document) === refusedFrom()) return false;
-        stopAwaiting();
-        letGo();
-        startFrom(read, false);
-        return true;
-      } else if (pinned()) {
-        holdOff(read);
-        return false;
+        return undefined;
       }
+      if (!awaiting.current) {
+        holdOff(read);
+        return "waiting";
+      }
+      // The read the author asked for is newer than the version their edits
+      // began from, which are kept as a recovery point.
+      if (versionOf(read.document) === refusedFrom()) return "waiting";
+      stopAwaiting();
+      letGo();
+      startFrom(read, false);
+      return "taken";
+    },
+    [holdOff, letGo, pinned, refusedFrom, startFrom, stopAwaiting]
+  );
+
+  /** Take `read` in under what is unsaved, which stays. */
+  const takeUnder = useCallback(
+    (
+      { document, identity, values }: DocumentRead,
+      { own, ownChange }: { own: boolean; ownChange: boolean }
+    ) => {
+      // The copy on screen read again, while a field holds work the form
+      // lacks: there is nothing to take, and a new value for that field would
+      // start it again under the author.
+      const last = shown.current;
+      const nothingNew =
+        last !== undefined &&
+        isSameCopy(last, identity) &&
+        asked.current.fieldWork();
+      shown.current = identity;
+      shownDocument.current = document;
+      // The author's own change is a read too: its version is what the copy
+      // starts from, where the edits kept over it are not older than it. The
+      // echo of their own save keeps the version that save answered.
+      if (own) {
+        adoptRead(document, { values, keeps: unsavedFields(form), ownChange });
+      }
+      if (!nothingNew) form.reset(values, KEEP_UNSAVED);
+    },
+    [adoptRead, form]
+  );
+
+  const take = useCallback(
+    (read: DocumentRead): boolean => {
+      const { identity, values } = read;
+      const last = shown.current;
+      const another = last !== undefined && last.scope !== identity.scope;
+      const held = outranked(read, another);
+      if (held !== undefined) return held === "taken";
       const own = ownSave.current;
-      const fieldWork = asked.current.fieldWork();
       const decision = resetDecision(
         last,
         identity,
         asked.current.recovering() ? { ...own, replaces: true } : own,
         {
           startedFrom: startedFrom(),
-          unsaved: hasUnsavedWork(form, values, fieldWork),
+          unsaved: hasUnsavedWork(form, values, asked.current.fieldWork()),
         }
       );
       const ownChange = isVersionMade(own.ownChange?.made, identity.rev);
@@ -211,42 +278,12 @@ export function useDocumentReads({
       if (ownChangeEnds(own.ownChange, identity, decision)) {
         own.ownChange = undefined;
       }
-      if (decision === "hold") {
-        holdOff(read);
-        return false;
-      }
-      if (decision === "full") {
-        startFrom(read, another);
-        return true;
-      }
-      shown.current = identity;
-      shownDocument.current = document;
-      // The author's own change is a read too: its version is what the copy
-      // starts from, where the edits kept over it are not older than it. The
-      // echo of their own save keeps the version that save answered.
-      if (decision === "own-change") {
-        adoptRead(document, { values, keeps: unsavedFields(form), ownChange });
-      }
-      // The copy on screen read again, while a field holds work the form
-      // lacks: there is nothing to take, and a new value for that field would
-      // start it again under the author.
-      const nothingNew =
-        fieldWork && last !== undefined && isSameCopy(last, identity);
-      if (!nothingNew) form.reset(values, KEEP_UNSAVED);
-      return true;
+      if (decision === "hold") holdOff(read);
+      else if (decision === "full") startFrom(read, another);
+      else takeUnder(read, { own: decision === "own-change", ownChange });
+      return decision !== "hold";
     },
-    [
-      adoptRead,
-      form,
-      holdOff,
-      letGo,
-      ownSave,
-      pinned,
-      refusedFrom,
-      startFrom,
-      startedFrom,
-      stopAwaiting,
-    ]
+    [form, holdOff, outranked, ownSave, startFrom, startedFrom, takeUnder]
   );
 
   const load = useCallback(

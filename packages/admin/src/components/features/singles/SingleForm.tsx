@@ -897,6 +897,7 @@ export function SingleForm({
   const recoveringNow = useRef(false);
   const reads = useDocumentReads({
     form,
+    fields: schema.fields,
     version,
     ownSave,
     fieldWork: () => fieldWorkNow.current,

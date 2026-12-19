@@ -427,6 +427,12 @@ describe("a change a read brought before the lock told of it", () => {
     expect(result.current.notice?.message).toMatch(/^Bea changed/);
   });
 
+  it("keeps the name where the lock and a later read arrive at once", () => {
+    const { result, options, rerender } = setup(true);
+    act(() => rerender({ ...options, read: read("3"), change: notice() }));
+    expect(result.current.notice?.message).toMatch(/^Ana changed/);
+  });
+
   it("still loads the current version on taking the document back", async () => {
     const { result, options, calls, rerender } = setup(true);
     act(() => rerender({ ...options, read: read() }));

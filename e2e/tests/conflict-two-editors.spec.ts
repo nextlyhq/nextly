@@ -305,6 +305,58 @@ test.describe(
       }
     });
 
+    test("Page Builder screen: a title typed and not saved stays when the page is read again with a colleague's, and the save is refused", async ({
+      page,
+      context,
+      baseURL,
+    }) => {
+      // The page reads its entry again on its own, as after a lost
+      // connection. That read used to put the stored title over the typed one
+      // with nothing said.
+      const tag = uniqueTag();
+      const id = await createEntry(page.request, "pages", {
+        title: `Opened ${tag}`,
+        slug: `reread-${tag}`,
+        content: { formatVersion: 1, kind: "page", nodes: [] },
+      });
+      const entry = `/admin/api/collections/pages/entries/${id}`;
+      await gotoAdmin(page, `/collections/pages/${id}/builder?field=content`);
+      const title = page
+        .getByRole("textbox", { name: "Title", exact: true })
+        .first();
+      await expect(title).toHaveValue(`Opened ${tag}`, { timeout: 30_000 });
+
+      const other = await colleague(page.request, baseURL);
+      try {
+        await title.fill("My unsaved title");
+        const written = await other.api.patch(entry, {
+          data: { title: "Theirs", _overwrite: true },
+        });
+        expect(written.ok(), await written.text()).toBe(true);
+        const readAgain = page.waitForResponse(
+          response =>
+            response.request().method() === "GET" &&
+            new URL(response.url()).pathname === entry
+        );
+        await context.setOffline(true);
+        await context.setOffline(false);
+        expect((await readAgain).ok()).toBe(true);
+
+        // Asked, with the typed title still there.
+        await expect(
+          page.getByRole("button", { name: "Load current version" })
+        ).toBeVisible({ timeout: 30_000 });
+        await expect(title).toHaveValue("My unsaved title");
+
+        await pressSave(page);
+        await expect(conflict(page)).toBeVisible({ timeout: 30_000 });
+        const read = await page.request.get(`${entry}?status=all`);
+        expect(await read.json()).toMatchObject({ title: "Theirs" });
+      } finally {
+        await other.api.dispose();
+      }
+    });
+
     test("Page Builder screen: a stale save is shown as a conflict", async ({
       page,
       baseURL,

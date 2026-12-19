@@ -43,6 +43,15 @@ const collection = {
     { name: "title", type: "text", label: "Title" },
     { name: "summary", type: "text", label: "Summary" },
     { name: "layout", type: "blocks", label: "Layout" },
+    {
+      name: "seo",
+      type: "group",
+      label: "SEO",
+      fields: [
+        { name: "words", type: "text", label: "Words" },
+        { name: "note", type: "text", label: "Note" },
+      ],
+    },
   ],
 } as never;
 const entry = {
@@ -313,22 +322,32 @@ describe("when the entry arrives again", () => {
     expect(result.current.changeRead).toBeNull();
   });
 
-  it("takes a field the author may no longer read off the screen, over kept edits too", () => {
+  it("takes what the author may no longer read off the screen, over kept edits too", () => {
     const { summary: _withheld, ...readable } = saved;
-    const { result, rerender } = renderWith({ ...saved, _rev: "3" } as never);
+    const { result, rerender } = renderWith({
+      ...saved,
+      seo: { words: "Words", note: "Private" },
+      _rev: "3",
+    } as never);
     act(() => {
       result.current.form.setValue("title", "Unsaved", { shouldDirty: true });
     });
     rerender({
       current: {
         ...readable,
+        // A key gone from inside a document is an edit, not a field withheld.
+        layout: { formatVersion: 1, kind: "page" },
+        seo: { words: "Words" },
         _rev: "9",
         updatedAt: "2026-10-17T12:09:00.000Z",
       } as never,
     });
 
-    expect(result.current.form.getValues("title")).toBe("Unsaved");
-    expect(result.current.form.getValues("summary")).toBeUndefined();
+    const { getValues } = result.current.form;
+    expect(getValues("title")).toBe("Unsaved");
+    expect(getValues("summary")).toBeUndefined();
+    expect(getValues("seo")).toEqual({ words: "Words", note: undefined });
+    expect(getValues("layout")).toEqual(saved.layout);
   });
 
   it("starts clean for a different entry", () => {

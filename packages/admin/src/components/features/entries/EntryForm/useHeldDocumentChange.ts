@@ -25,7 +25,13 @@
  */
 
 import type { DocumentLockChange } from "nextly/document-lock";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 
 import type { DocumentLockChangeNotice } from "@admin/hooks/queries/useDocumentLock";
 import type { DocumentLatest } from "@admin/hooks/queries/useStoredReferences";
@@ -202,6 +208,15 @@ async function replaceWithCurrent(
 
 const neverOwn = () => false;
 
+/** Whether the strip told of `changed` already, and no longer asks. */
+function isAnswered(
+  last: ToldChange | null,
+  asking: boolean,
+  changed: DocumentLockChange
+): boolean {
+  return !asking && last?.change.currentVersion === changed.currentVersion;
+}
+
 /** `changed`, with what a read of the same version showed of it. */
 function toldAs(
   last: ToldChange | null,
@@ -214,6 +229,91 @@ function toldAs(
     whileAway,
     unpublished: same && last?.unpublished === true,
   };
+}
+
+/**
+ * What a read that brought a change adds to the strip, which last told of
+ * `last` and is, or is not, still asking about it; null where nothing.
+ */
+function toldByRead(
+  last: ToldChange | null,
+  asking: boolean,
+  { currentVersion, unpublished }: ChangeRead
+): ToldChange | null {
+  // While the strip asks about an earlier change it keeps naming who made
+  // that one, until the lock names this one's: both are over the same edits.
+  if (asking && last !== null) {
+    return unpublished && !last.unpublished ? { ...last, unpublished } : null;
+  }
+  if (last?.change.currentVersion === currentVersion) return null;
+  return { change: { currentVersion }, whileAway: false, unpublished };
+}
+
+/**
+ * Whether the form is withheld while the current version loads, and how to
+ * withhold it.
+ */
+function useWithheldForm(): {
+  holding: boolean;
+  setHolding: (holding: boolean) => void;
+  /** Withholds the form; resolves once it has rendered withheld. */
+  withhold: () => Promise<void>;
+} {
+  const [holding, setHolding] = useState(false);
+  // 🔴 Withheld before anything is kept. A field that holds its own work,
+  // the page builder's store, hands it to the form as it unmounts, so the
+  // recovery point is taken once the form has been withheld and rendered
+  // without it, not in the turn that asked.
+  const withheldNow = useRef(false);
+  const whenWithheld = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    withheldNow.current = holding;
+    if (holding) {
+      whenWithheld.current?.();
+      whenWithheld.current = null;
+    }
+  }, [holding]);
+  const withhold = useCallback(
+    (): Promise<void> =>
+      withheldNow.current
+        ? Promise.resolve()
+        : new Promise<void>(resolve => {
+            whenWithheld.current = resolve;
+            setHolding(true);
+          }),
+    []
+  );
+  return { holding, setHolding, withhold };
+}
+
+/** What the strip learns other than from the lock or the editor's answer. */
+function useToldOtherwise({
+  read,
+  settled,
+  answering,
+  asking,
+  ask,
+  setNotice,
+}: {
+  read: ChangeRead | null;
+  settled: ConflictSettled | null;
+  answering: RefObject<ToldChange | null>;
+  asking: RefObject<boolean>;
+  ask: (told: ToldChange) => void;
+  setNotice: (notice: null) => void;
+}): void {
+  useEffect(() => {
+    if (read === null) return;
+    const told = toldByRead(answering.current, asking.current, read);
+    if (told !== null) ask(told);
+  }, [read, answering, asking, ask]);
+
+  // The hold ended some other way than by answering here: the edits were
+  // saved over the change on purpose, or the refused save's dialog loaded the
+  // current version. Nothing is left to ask about.
+  useEffect(() => {
+    if (settled !== null && asking.current) setNotice(null);
+  }, [settled, asking, setNotice]);
 }
 
 export function useHeldDocumentChange({
@@ -232,7 +332,6 @@ export function useHeldDocumentChange({
   me,
 }: HeldDocumentChangeOptions): HeldDocumentChange {
   const [notice, setNotice] = useState<DocumentLockNotice | null>(null);
-  const [holding, setHolding] = useState(false);
   // The form's pieces as they are now, read when a change or a choice
   // arrives, so a new callback from the form does not answer a change again.
   const pieces = useRef({
@@ -262,29 +361,7 @@ export function useHeldDocumentChange({
   const asking = useRef(false);
   asking.current = offersToLoad(notice);
 
-  // 🔴 Withheld before anything is kept. A field that holds its own work,
-  // the page builder's store, hands it to the form as it unmounts, so the
-  // recovery point is taken once the form has been withheld and rendered
-  // without it, not in the turn that asked.
-  const withheldNow = useRef(false);
-  const whenWithheld = useRef<(() => void) | null>(null);
-  useEffect(() => {
-    withheldNow.current = holding;
-    if (holding) {
-      whenWithheld.current?.();
-      whenWithheld.current = null;
-    }
-  }, [holding]);
-  const withhold = useCallback(
-    (): Promise<void> =>
-      withheldNow.current
-        ? Promise.resolve()
-        : new Promise<void>(resolve => {
-            whenWithheld.current = resolve;
-            setHolding(true);
-          }),
-    []
-  );
+  const { holding, setHolding, withhold } = useWithheldForm();
 
   /**
    * Read the current version into the form. 🔴 Its version is taken from that
@@ -305,7 +382,7 @@ export function useHeldDocumentChange({
   const loadCurrentNow = useCallback(async (): Promise<void> => {
     await withhold();
     await replaceWithCurrent(pieces.current, () => setHolding(false));
-  }, [withhold]);
+  }, [withhold, setHolding]);
   const keepAndLoad = useCallback(
     () =>
       loadCurrentNow().then(
@@ -348,7 +425,7 @@ export function useHeldDocumentChange({
         setHolding(false);
       }
     },
-    [reloadCurrent]
+    [reloadCurrent, setHolding]
   );
 
   /** What the strip says when the edits could not be kept, and the copy stays. */
@@ -365,6 +442,7 @@ export function useHeldDocumentChange({
   /** Ask about a change over the edits, as far as it is known now. */
   const ask = useCallback((told: ToldChange) => {
     answering.current = told;
+    asking.current = true;
     setNotice(
       overEditsNotice(told, pieces.current.keepsEdits(), pieces.current.me)
     );
@@ -380,9 +458,7 @@ export function useHeldDocumentChange({
     if (pieces.current.isOwnChange(changed.currentVersion)) return;
     const said = changedSentence(changed);
     const told = toldAs(answering.current, changed, whileAway);
-    const answered =
-      answering.current?.change.currentVersion === changed.currentVersion &&
-      !asking.current;
+    const answered = isAnswered(answering.current, asking.current, changed);
     if (!pieces.current.dirty()) {
       answering.current = told;
       void refreshClean(said, changed);
@@ -419,26 +495,7 @@ export function useHeldDocumentChange({
   }, [change, settleChange, ask, keepAndLoad, refreshClean, notKept]);
 
   // 🔴 After the lock's own, above: told both at once, the lock's says who.
-  useEffect(() => {
-    if (read === null) return;
-    const last = answering.current;
-    const { currentVersion, unpublished } = read;
-    const known = last?.change.currentVersion === currentVersion;
-    // While the strip asks about an earlier change it keeps naming who made
-    // that one, until the lock names this one's: both are over the same edits.
-    if (asking.current && last !== null) {
-      if (unpublished && !last.unpublished) ask({ ...last, unpublished });
-      return;
-    }
-    if (known) return;
-    ask({ change: { currentVersion }, whileAway: false, unpublished });
-  }, [read, ask]);
-
-  // The edits were stored after all, over the change on purpose: nothing is
-  // left to ask about.
-  useEffect(() => {
-    if (settled?.kind === "saved" && asking.current) setNotice(null);
-  }, [settled]);
+  useToldOtherwise({ read, settled, answering, asking, ask, setNotice });
 
   const choose = useCallback(
     (choice: HeldChangeChoice) => {

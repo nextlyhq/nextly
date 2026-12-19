@@ -27,6 +27,7 @@ import {
   createTestQueryClient,
   screen,
   waitFor,
+  within,
 } from "@admin/__tests__/utils";
 import {
   clearRegistry,
@@ -401,6 +402,19 @@ describe.each([
     await userEvent.type(heading(), "!");
     await run("save");
     await waitFor(() => expect(server.doc.heading).toBe("Opened + mine!"));
+  });
+
+  it("stops asking once the refused save's dialog loaded the current version", async () => {
+    await open(kind, timeMoves);
+    await typedOver();
+    await run("save");
+    const dialog = await screen.findByRole("alertdialog");
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Load current version" })
+    );
+
+    await waitFor(() => expect(heading().value).toBe("The key's"));
+    await waitFor(() => expect(strip()).toBe(""));
   });
 
   describe("takes the newer version at once", () => {

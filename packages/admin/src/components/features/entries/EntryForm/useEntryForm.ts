@@ -582,6 +582,7 @@ const noSaveWithoutPublishing: RefObject<undefined> = { current: undefined };
  */
 function useEntryWriteGate(gate: {
   form: UseFormReturn<Record<string, unknown>>;
+  fields: FieldConfig[];
   defaultValues: Record<string, unknown>;
   collection: string;
   entry: EntryData | null;
@@ -602,6 +603,7 @@ function useEntryWriteGate(gate: {
   const recoveringNow = useRef(false);
   const reads = useDocumentReads({
     form: gate.form,
+    fields: gate.fields,
     version,
     ownSave: gate.ownSave,
     fieldWork: gate.fieldWork,
@@ -912,6 +914,7 @@ export function useEntryForm({
   const { submissionLatch, scopeNow, refusedForm, recovering, version, reads } =
     useEntryWriteGate({
       form,
+      fields,
       defaultValues,
       collection: collection.name,
       entry,
