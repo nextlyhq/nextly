@@ -80,7 +80,6 @@ import {
   useFrameGroundClick,
 } from "./canvas-pointer";
 import type { CanvasProps } from "./canvas-props";
-import { useSiteFonts } from "./canvas-site-fonts";
 import { siteSurface, useSiteSurfaceMarks } from "./canvas-site-surface";
 import { isElement } from "./dom-kind";
 import {
@@ -368,12 +367,10 @@ export function Canvas({
     drawnBreakpoints(render, siteStyles),
     conditionsApplied === undefined
   );
-  // Its fonts apart, so saving a style doesn't load them again.
-  const site = useSiteFonts(siteStyles);
   const { drawn, page } = useDrawnPage({
     regions,
     rendered: entryDrawing.render,
-    sheet: site.sheet,
+    siteStyles,
     document: deviceHidden.document,
     environment,
     applied: conditionsApplied,
@@ -515,7 +512,6 @@ export function Canvas({
       onPointerMove={hover.onPointerMove}
       onPointerLeave={hover.onPointerLeave}
     >
-      {site.fonts}
       <RegionsAround
         drawn={drawn}
         rendered={render}
