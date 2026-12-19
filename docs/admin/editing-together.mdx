@@ -42,6 +42,7 @@ Someone can still change a document you are editing, for example a program or a 
 | --- | --- | --- |
 | "Ana changed this document at …, so it now shows the latest version." | You had nothing unsaved, so the editor loaded Ana's change at once. | Choose **Dismiss**, and carry on from the latest version. |
 | "Ana changed this document at …. Your unsaved edits are still here." | Your edits stay on screen, and nothing replaces them until you choose. When the document keeps no recovery points, it adds "Loading the current version discards them." | Choose **Load current version** to see Ana's change, with your edits kept as a recovery point you can restore where the document keeps them. Or choose **Keep editing**: your next save is refused, and the [conflict dialog](#when-your-save-is-refused) asks again. |
+| "This document changed. Your unsaved edits are still here." | The editor read a newer version before it heard who made it, for example because you came back to the tab. Nothing on screen is replaced. The strip names the person once it knows, usually within 15 seconds. When the change took a published document down, it adds "It is no longer published." | As above: **Load current version** or **Keep editing**. |
 | "Ana changed this document at …. Your unsaved edits are still here: they could not be kept as a recovery point, so the latest version was not loaded." | Loading the latest version would have lost your edits, so it did not happen. | Choose **Load current version** to try again, or **Keep editing**. Keeping editing also stops a load still on its way from replacing your edits when it arrives. |
 | "Ana changed this document at …. This copy could not be updated to the latest version." | You had nothing unsaved, but the latest version could not be loaded. You can keep typing, but a save from this copy is refused, so it can't replace Ana's change. | Choose **Try again**. If you have typed since, it asks first, as above: **Load current version**, with your edits kept as a recovery point, or **Keep editing**. |
 
@@ -79,6 +80,8 @@ If someone takes over while you are typing, nothing you typed is thrown away. It
 
 If you take the document back after someone changed it, the editor loads the latest version before you can type, and keeps your edits as a recovery point: "Ana changed this document at … while you were away. It now shows the latest version, and your unsaved edits are kept as a recovery point." Restore them from the recovery offer if you still want them. Where the document keeps no recovery points, the editor doesn't load the latest version until you choose: loading it discards your edits.
 
+If someone deletes the document, or your access to it ends, while you have unsaved edits, the editor closes and the page says why. It also says up to when your edits are kept as a recovery point, or that they weren't kept. A deleted document waits in the [trash](/docs/guides/trash) with its recovery points, so once it is restored, the editor offers your edits when you open it.
+
 ## When your save is refused
 
 Every save remembers the version of the document you started editing. If someone else saved it after you started, your save is refused and nothing is written, so neither of you loses work without knowing. A dialog opens, titled "This document changed since you started editing". It says who changed it and when, "Ana changed it at Nov 5, 2026 10:42 AM.", or "Someone else saved it after you started." when there is nobody to name, then "Your edits are still here, not saved."
@@ -97,10 +100,12 @@ The same dialog appears for Singles and in the Visual Page Builder.
 
 A recovery point remembers which version its edits began from. When you restore one after someone else changed the document, the offer says so: "These edits began from an older version. Ana changed the document at Nov 5, 2026 10:42 AM. Restoring them replaces those changes." For a recovery point saved before Nextly kept versions, it says "The version these edits began from is unknown." Restored edits are saved as edits of the version they began from, so saving them after someone else's change opens the same dialog.
 
+While the editor asks what to do about someone's change, **Schedule…** and the other ways to publish on the menu beside Publish wait, saying "This document changed. Load the current version or keep editing first." Your unsaved edits aren't part of a schedule, so you choose first whether to look at the change.
+
 A few actions are refused the same way and tell you in a short message instead of a dialog:
 
-- **Publish every language:** "This document changed since you opened it. It now shows the current version; publish again if you still want to."
-- **Discarding a draft:** the same, ending "discard again if you still want to."
+- **Publish every language:** "This document changed since you opened it, so nothing was published. Look at the current version, then publish again if you still want to."
+- **Discarding a draft:** the same, with "discarded" and "discard again".
 - **Restore a version from the history:** "Someone changed this document since you opened it. Load its current version, then restore again."
 
 ## Two tabs

@@ -15,8 +15,10 @@ export interface EntryIdentity {
   version: string | null;
   /** The version a save of the copy is judged by, its `_rev`. */
   rev: string | undefined;
-  /** The language and read it was loaded for, and a working draft's overlay. */
+  /** The language and the read it was loaded for. */
   place: string;
+  /** Whether a working draft is laid over the published copy. */
+  pending: boolean;
   /** The entry and language, which a refused save's conflict is about. */
   scope: string;
 }
@@ -30,24 +32,42 @@ export function entryIdentity(
     id: entry.id,
     version: typeof entry.updatedAt === "string" ? entry.updatedAt : null,
     rev: versionOf(entry),
-    place: JSON.stringify([
-      locale ?? null,
-      readDraft ?? null,
-      entry._isWorkingDraft === true,
-    ]),
+    place: JSON.stringify([locale ?? null, readDraft ?? null]),
+    pending: entry._isWorkingDraft === true,
     scope: JSON.stringify([entry.id, locale ?? null]),
   };
 }
 
 /**
  * What the form knows of its own writes, which decides how a newer copy of
- * the entry is taken in: a save in flight, the version the last save stored,
- * and whether the author has just changed the entry outside the form.
+ * the entry is taken in: a save in flight, what the last save stored, whether
+ * the author has just changed the entry outside the form, and whether they
+ * asked for the stored copy in place of what they have.
  */
 export interface OwnWrites {
   inFlight: boolean;
-  storedVersion?: string;
+  stored?: StoredCopy;
   ownChange?: OwnChange;
+  /**
+   * The author threw their pending change away: the next copy read replaces
+   * everything on screen, a field's own unsaved work included.
+   */
+  replaces?: boolean;
+}
+
+/** What a save stored, for recognising its copy when it is read back. */
+export interface StoredCopy {
+  /** When, its `updatedAt`. */
+  version: string | null;
+  rev: string | undefined;
+}
+
+/** What a save's answer stored. */
+export function storedCopyOf(row: EntryData): StoredCopy {
+  return {
+    version: typeof row.updatedAt === "string" ? row.updatedAt : null,
+    rev: versionOf(row),
+  };
 }
 
 /**
@@ -57,56 +77,99 @@ export interface OwnWrites {
 export interface OwnChange {
   /** The entry it was made on. */
   id: EntryIdentity["id"];
-  /** The version on screen when it was made. */
+  /** The copy on screen when it was made: its time and its version. */
   over: string | null;
+  overRev?: string | undefined;
   /** The version (`_rev`) it made, where its answer says. */
   made: string | undefined;
 }
 
-export type ResetDecision = "keep-unsaved" | "own-change" | "full";
+/** The copy on screen, as a newer one is judged against it. */
+export interface CopyOnScreen {
+  /** The version it began from, which the next save names. */
+  startedFrom: string | undefined;
+  /** Whether it holds work of the author's own that is not saved. */
+  unsaved: boolean;
+}
 
 /**
- * How far an arriving entry resets the form. A different entry, language, read
- * or working-draft overlay starts it again; so does a new version, unless it is
- * this author's own save coming back (while the save is in flight, or matching
- * the version it stored). The same identity again — a save's own optimistic
- * copy or rollback, or newer content a working-draft save left the version of
- * unchanged — and this author's own echo both keep what is unsaved.
+ * - `keep-unsaved`: the same version, or the author's own save: what is
+ *   unsaved stays over it.
+ * - `own-change`: the author's own change from elsewhere: the same, and the
+ *   copy starts from it.
+ * - `hold`: somebody else's newer version, while the author has unsaved work:
+ *   nothing on screen changes, and the author is asked.
+ * - `full`: the form starts again from it.
+ */
+export type ResetDecision = "keep-unsaved" | "own-change" | "hold" | "full";
+
+/**
+ * How far an arriving entry resets the form.
  *
- * 🔴 `rev` is compared only with the version the author's own change made,
- * never to tell a newer copy from the one on screen. Two copies can share an
- * `updatedAt`, and telling them apart here by `rev` would start the form
- * again from a colleague's copy and drop the author's unsaved edits. Kept
- * instead, the edits still go out from the version they began from, so the
- * server refuses the save and the author is asked.
+ * 🔴 Somebody else's newer version never replaces unsaved work: the author may
+ * not have seen it, and nothing says it was there. It is held off instead, and
+ * the copy on screen keeps the version it began from, so the next save is
+ * refused by the server and asked about, as any save over a newer version is.
+ *
+ * That needs both versions. A copy that names none is sent with none, and the
+ * server then has nothing to refuse: holding it off would put the older fields
+ * over the newer ones unasked, so the form starts again from it, as it always
+ * has.
  */
 export function resetDecision(
   last: EntryIdentity | undefined,
   next: EntryIdentity,
-  ownSave: OwnWrites
+  ownSave: OwnWrites,
+  copy: CopyOnScreen
 ): ResetDecision {
   if (last === undefined) return "full";
   if (last.id !== next.id || last.place !== next.place) return "full";
+  if (ownSave.replaces === true) return "full";
   // The exact version, asked before the times are: those can be equal, and a
   // copy passed over as the one on screen leaves the next save going out from
   // the version before the change.
   if (isCopyMade(next, ownSave.ownChange)) return "own-change";
-  if (last.version === next.version) return "keep-unsaved";
-  const ownEcho =
-    ownSave.inFlight ||
-    (next.version !== null && next.version === ownSave.storedVersion);
-  if (ownEcho) return "keep-unsaved";
+  if (isSameCopy(last, next)) return "keep-unsaved";
+  if (isOwnSave(next, ownSave, copy)) return "keep-unsaved";
   // A version newer than the one on screen when the author's own plugin
   // surface changed the entry: unsaved edits stay over it, as over their own
   // save, and the copy starts from it. A read that started before the change
   // brings no newer version and is judged as it always was.
-  return newerThan(next, ownSave.ownChange) ? "own-change" : "full";
+  if (newerThan(next, ownSave.ownChange)) return "own-change";
+  const refusable = copy.startedFrom !== undefined && next.rev !== undefined;
+  return copy.unsaved && refusable ? "hold" : "full";
+}
+
+/**
+ * Whether `next` is the copy last taken in, read again. Its version says so
+ * where both name one: a pending change keeps the published copy's time, and
+ * a time kept to the second is shared by two writes made in that second.
+ */
+export function isSameCopy(last: EntryIdentity, next: EntryIdentity): boolean {
+  return (
+    last.version === next.version &&
+    last.pending === next.pending &&
+    (last.rev === undefined || next.rev === undefined || last.rev === next.rev)
+  );
+}
+
+/** Whether `next` is what the author's own save stored, or is storing. */
+function isOwnSave(
+  next: EntryIdentity,
+  { inFlight, stored }: OwnWrites,
+  { startedFrom }: CopyOnScreen
+): boolean {
+  if (inFlight) return true;
+  if (next.rev !== undefined && next.rev === startedFrom) return true;
+  if (stored === undefined) return false;
+  return stored.rev !== undefined && next.rev !== undefined
+    ? stored.rev === next.rev
+    : stored.version !== null && stored.version === next.version;
 }
 
 /**
  * Whether the author's own change is no longer awaited once `next` has been
- * taken in: it was that change's copy, however far it reset the form (a
- * change that makes the first pending one starts the form again), or it is
+ * taken in: it was that change's copy, however far it reset the form, or it is
  * another entry. Still awaited after that, somebody else's newer version
  * would pass for the author's own, and a save would go over it unseen.
  */
@@ -162,5 +225,14 @@ function newerThan(
   if (ownChange === undefined || ownChange.made !== undefined) return false;
   if (next.version === null) return false;
   if (ownChange.over === null) return true;
+  // The same time and another version: the change was made in that second, or
+  // is a pending one, which keeps the published copy's time.
+  if (next.version === ownChange.over) {
+    return (
+      next.rev !== undefined &&
+      ownChange.overRev !== undefined &&
+      next.rev !== ownChange.overRev
+    );
+  }
   return Date.parse(next.version) > Date.parse(ownChange.over);
 }
