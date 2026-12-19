@@ -27,7 +27,7 @@ import {
   type LeftReason,
   type RewriteReport,
 } from "../host-rewrite/contract";
-import { progressStore } from "../host-rewrite/progress";
+import { progressStore, type ProgressStore } from "../host-rewrite/progress";
 import { rewriteHosts } from "../host-rewrite/rewrite";
 import {
   documentHasWorkingDraft,
@@ -67,6 +67,7 @@ import {
   type BreakpointRun,
   type HoldingRun,
 } from "./run-store";
+import { reopenForSecondTry, withSecondTry } from "./second-try";
 import {
   emittedBreakpoints,
   removalOf,
@@ -179,8 +180,9 @@ export interface BreakpointRemovalService {
    * Carry on whatever removal is owed a walk, within `budget`: the open one;
    * or else a done one a write brought values back to while another was open
    * (`WRITTEN_BACK`); or else a done one that left a page for its pending
-   * draft, once that draft is gone (discarded, which runs no write hook).
-   * Nothing when none is.
+   * draft, once that draft is gone (discarded, which runs no write hook);
+   * or else one that left pages for an error, once (`second-try`). Nothing
+   * when none is.
    */
   carryOn(budget: WalkBudget): Promise<void>;
   /**
@@ -352,6 +354,14 @@ async function resolvedDraftRun(
   return undefined;
 }
 
+/** A walk's record of its pages, which tells a page gone back to already. */
+function walkProgress(installed: RemovalInstall): ProgressStore {
+  return withSecondTry(
+    progressStore(installed.db, installed.dialect),
+    installed.db
+  );
+}
+
 /** The left reason a published page with a pending draft is recorded with. */
 export const PENDING_DRAFT: LeftReason = "pending-draft";
 
@@ -388,13 +398,14 @@ async function walkRestore(
   return rewriteHosts(
     {
       fence: store,
-      progress: progressStore(installed.db, installed.dialect),
+      progress: walkProgress(installed),
       source: fragmentSource(kept),
       read: siteHostReader(installed.site),
-      write: heldToItsPage(
-        systemHostWriter(installed.site),
-        installed.logError
-      ),
+      write: heldToItsPage(systemHostWriter(installed.site), {
+        dialect: installed.dialect,
+        log: installed.logError,
+        ...(budget.deadline === undefined ? {} : { deadline: budget.deadline }),
+      }),
     },
     { runId: run.runId, step: restoreStep(kept), ...budgetOf(budget) }
   );
@@ -605,14 +616,17 @@ export function breakpointRemovalService(
     return rewriteHosts(
       {
         fence: store,
-        progress: progressStore(installed.db, installed.dialect),
+        progress: walkProgress(installed),
         source: siteWalkSource(installed.site),
         read: siteHostReader(installed.site),
-        write: heldToItsPage(
-          systemHostWriter(installed.site),
-          installed.logError,
-          inner => capture.writer(inner)
-        ),
+        write: heldToItsPage(systemHostWriter(installed.site), {
+          dialect: installed.dialect,
+          log: installed.logError,
+          within: inner => capture.writer(inner),
+          ...(budget.deadline === undefined
+            ? {}
+            : { deadline: budget.deadline }),
+        }),
       },
       {
         runId,
@@ -706,7 +720,8 @@ export function breakpointRemovalService(
         (await store.holding()).find(held =>
           held.leftReasons.includes(WRITTEN_BACK)
         )?.run ??
-        (await resolvedDraftRun(store, install().site));
+        (await resolvedDraftRun(store, install().site)) ??
+        (await reopenForSecondTry(store));
       if (owed === null || owed === undefined) return;
       await walk(owed.id, budget);
     },

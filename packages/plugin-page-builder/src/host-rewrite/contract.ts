@@ -96,6 +96,9 @@ export type HostStep = (
  *   (inside a repeater, or under a named group), and the step would change it.
  * - `changed`: it kept changing under the rewrite until the retries ran out.
  * - `write-refused`: the write was refused by the field's own rules.
+ * - `save-failed`: its save broke with an error that refuses nothing (a hook
+ *   that threw, a database that kept failing), where the walk's writer holds
+ *   such an error to the host rather than stopping the walk.
  * - `layout`: a Layout names the component, which only its own editor changes.
  * - `site-default`: the site uses the component as its default header or
  *   footer, which only the site's settings change.
@@ -108,6 +111,7 @@ export type LeftReason =
   | "unaddressable"
   | "changed"
   | "write-refused"
+  | "save-failed"
   | "layout"
   | "site-default";
 

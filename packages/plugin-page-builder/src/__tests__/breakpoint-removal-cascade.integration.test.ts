@@ -2461,6 +2461,129 @@ describe.each(getConfiguredTestDialects())(
         }
       );
 
+      /** What each database's driver raises for a moment, by its own code. */
+      const momentary = {
+        sqlite: ["SQLITE_BUSY", "SQLITE_LOCKED"],
+        postgresql: ["40P01", "40001", "57P01"],
+        mysql: ["ER_LOCK_DEADLOCK", "ER_LOCK_WAIT_TIMEOUT"],
+      }[dialect];
+
+      it.each(momentary)(
+        "finishes a page whose save the database ended for a moment (%s), in the same walk",
+        async code => {
+          const { jobPass, holding, pages, probe, svc } =
+            await stoppedHalfway();
+          const [stuck] = (await holding()).sort();
+          const slug = ["one", "two", "three"][pages.indexOf(stuck as string)];
+          let failures = 2;
+          let saves = 0;
+          probe.pageSaving = saving => {
+            if (saving !== slug) return;
+            saves += 1;
+            if (failures > 0) {
+              failures -= 1;
+              // Nothing in its words says what it was.
+              throw Object.assign(new Error("the driver's words"), { code });
+            }
+          };
+
+          await jobPass();
+
+          // Its third save is the one that landed, before the walk went on.
+          expect(saves).toBe(3);
+          expect(await holding()).toEqual([]);
+          expect(await svc.openRun()).toBeNull();
+        }
+      );
+
+      it.each([
+        ["broke", () => new Error("a hook whose service was away")],
+        [
+          "ended as a conflict",
+          () => NextlyError.conflict({ reason: "state", message: "Busy." }),
+        ],
+      ])(
+        "goes back by itself to a page whose save %s for a whole walk",
+        async (_, failure) => {
+          const { cookie, jobPass, holding, pages, probe, runId } =
+            await stoppedHalfway();
+          const [stuck] = (await holding()).sort();
+          const slug = ["one", "two", "three"][pages.indexOf(stuck as string)];
+          probe.pageSaving = saving => {
+            if (saving === slug) throw failure();
+          };
+          await jobPass();
+          expect(await holding()).toEqual([stuck]);
+          delete probe.pageSaving;
+
+          // Nobody saves the page, and nobody asks.
+          await jobPass();
+
+          expect(await holding()).toEqual([]);
+          expect((await readSettings(cookie)).removals).toEqual([]);
+          // What it took out the second time can still be put back.
+          const undone = await undo(cookie, runId);
+          expect(undone.body.item).toMatchObject({
+            removal: { finished: true, left: 0, undo: { skipped: [] } },
+          });
+          expect(await holding()).toEqual(pages);
+        }
+      );
+
+      it.each([
+        [
+          "once to a page whose save breaks every time",
+          1,
+          () => new Error("a broken hook"),
+        ],
+        [
+          "once to a page whose save the database ends every time",
+          1,
+          () =>
+            Object.assign(new Error("the driver's words"), {
+              code: momentary[0],
+            }),
+        ],
+        [
+          "never to a page whose save is refused",
+          0,
+          () =>
+            NextlyError.validation({
+              errors: [
+                { path: "title", code: "INVALID", message: "Not this page." },
+              ],
+            }),
+        ],
+      ])(
+        "goes back %s, however often the job runs",
+        async (_, times, failure) => {
+          const { cookie, jobPass, holding, pages, probe, runId, svc } =
+            await stoppedHalfway();
+          const [stuck] = (await holding()).sort();
+          const slug = ["one", "two", "three"][pages.indexOf(stuck as string)];
+          let saves = 0;
+          probe.pageSaving = saving => {
+            if (saving !== slug) return;
+            saves += 1;
+            throw failure();
+          };
+          await jobPass();
+          const inOneWalk = saves;
+          expect(inOneWalk).toBeGreaterThan(0);
+
+          for (let pass = 0; pass < 3; pass += 1) await jobPass();
+
+          expect(saves).toBe(inOneWalk * (1 + times));
+          // It is left again, and holds no slot another removal needs.
+          expect(await holding()).toEqual([stuck]);
+          expect(await svc.openRun()).toBeNull();
+          // And Settings still says one entry wasn't cleaned.
+          expect((await readSettings(cookie)).removals).toMatchObject([
+            { runId, labels: ["Mobile"], open: false, left: 1 },
+          ]);
+        }
+      );
+
       it("undoes a removal that left a page whose save breaks, with nothing missing and nothing to report", async () => {
         const { t, cookie, jobPass, holding, pages, probe, runId } =
           await stoppedHalfway();
