@@ -40,6 +40,7 @@ const collection = {
   fields: [
     { name: "title", type: "text", label: "Title" },
     { name: "layout", type: "textarea", label: "Layout" },
+    { name: "summary", type: "text", label: "Summary" },
   ],
 } as never;
 
@@ -48,6 +49,7 @@ const at = (rev: number, over: Record<string, unknown> = {}) => ({
   id: "p1",
   title: "Page",
   layout: "A",
+  summary: "kept",
   status: "draft",
   updatedAt: `2026-12-01T09:0${String(rev)}:00.000Z`,
   _rev: String(rev),
@@ -239,5 +241,62 @@ describe("a recovery point restored over an untaken read", () => {
     page.own(at(4, { title: "Ana's" }));
 
     expect(await saved()).toMatchObject({ _rev: "2" });
+  });
+});
+
+describe("the author's own work, with nobody else writing", () => {
+  it("is saved after a plugin's panel wrote a field they are not editing", async () => {
+    const page = opened();
+    type("title", "Mine");
+    type("layout", "A, mine");
+    page.own(at(4, { summary: "The plugin's" }));
+
+    expect(await saved()).toMatchObject({
+      title: "Mine",
+      layout: "A, mine",
+      summary: "The plugin's",
+      _rev: "4",
+    });
+  });
+
+  it("is saved after it wrote the very value they had typed", async () => {
+    const page = opened();
+    type("title", "Mine");
+    page.own(at(4, { title: "Mine" }));
+
+    expect(await saved()).toMatchObject({ title: "Mine", _rev: "4" });
+  });
+
+  it("is saved after they restored a version from History and edited it", async () => {
+    const page = opened();
+    // The view is away while the restore runs, and opens on what it made.
+    page.closeView();
+    act(() => editor.expectOwnChange("4"));
+    page.read(at(4, { title: "Old", layout: "Old" }));
+    page.openView();
+    type("layout", "Old, mine");
+    type("title", "Mine");
+
+    expect(await saved()).toMatchObject({ layout: "Old, mine", _rev: "4" });
+  });
+
+  it("is saved after they published chosen parts, which stores their edits first", async () => {
+    const page = opened();
+    type("layout", "B");
+    // Publishing parts with unsaved edits saves them, then publishes: the
+    // version moves again, by a write that tells the form nothing.
+    await saved(at(4, { layout: "B" }));
+    page.read(at(5, { layout: "B", status: "published" }));
+    type("layout", "B, more");
+
+    expect(await saved()).toMatchObject({ layout: "B, more", _rev: "5" });
+  });
+
+  it("is refused where the plugin's panel changed the very field being edited", async () => {
+    const page = opened();
+    type("title", "Mine");
+    page.own(at(4, { title: "The plugin's" }));
+
+    expect(await saved()).toMatchObject({ title: "Mine", _rev: "3" });
   });
 });

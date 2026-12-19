@@ -32,3 +32,5 @@
 In the page builder, "Load current version" now loads it. When your save was refused because someone else had changed the page, choosing it closed the message but left your own layout on the canvas, and your next save then replaced their work without asking. The canvas now shows their version, and your edits are kept in a recovery point you can restore.
 
 A save from the page builder can also no longer go over someone else's newer layout because the page was read again in the background, after a deploy or a lost connection for example. It is refused, and you choose what to do. The same holds for components, sections, templates and Singles edited in the builder, for Publish, and after you leave the builder for the form.
+
+You can now also be asked about a change of your own. If a plugin's panel changes the very field you are editing, your next save is refused rather than going over it, and the message says it may have been you, from another tab or another action on the page.
