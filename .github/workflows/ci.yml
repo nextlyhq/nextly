@@ -3158,6 +3158,9 @@ jobs:
             Scaffold build / First deploy (blank, postgresql)
             Scaffold build / First deploy (blank, mysql)
             Scaffold build / First deploy (blank, sqlite)
+            Scaffold build / First deploy (website, postgresql)
+            Scaffold build / First deploy (website, mysql)
+            Scaffold build / First deploy (website, sqlite)
             Scaffold build / First deploy on Windows (blank, sqlite)
           token: ${{ github.token }}
 
