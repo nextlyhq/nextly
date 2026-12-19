@@ -88,7 +88,7 @@ const values = (locale: string, inside = locale): Doc => ({
     label: `label ${inside}`,
     featured: true,
     chart: { caption: `chart ${inside}` },
-    inner: { line: `line ${inside}`, wide: true },
+    box: { line: `line ${inside}`, wide: true },
     steps: [{ id: "s1", step: `step ${inside}`, done: true }],
   },
 });
@@ -219,7 +219,7 @@ async function boot(
           // field keeps one.
           json({ name: "chart", localized: true }),
           group({
-            name: "inner",
+            name: "box",
             fields: [text({ name: "line" }), checkbox({ name: "wide" })],
           }),
           repeater({
