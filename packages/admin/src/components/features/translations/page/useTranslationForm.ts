@@ -284,7 +284,7 @@ export function useTranslationForm({
   });
   const { isDirty, isSubmitting } = form.formState;
   const restore = useFormRestore(form);
-  const version = useVersionConflict();
+  const version = useVersionConflict(() => form.getValues());
   const { send, isPending } = useSendTranslation(document, target.code);
 
   // A newer read replaces a form nobody has written in. One being written in

@@ -14,7 +14,7 @@
  * The form keeps its own rules for when a read resets it; it asks `pinned`
  * before applying one, and `adoptRead` when it does.
  */
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 
 import {
   DOCUMENT_OVERWRITE_KEY,
@@ -25,7 +25,13 @@ import {
 } from "@admin/lib/document-version";
 import { versionApi, type VersionScope } from "@admin/services/versionApi";
 
-import type { ViewContent } from "./open-view-copy";
+import {
+  nothingOlder,
+  storedAs,
+  type Base,
+  type Read,
+  type ViewContent,
+} from "./version-base";
 
 /** A refused save, as the conflict dialog shows it. */
 export interface VersionConflict {
@@ -74,18 +80,13 @@ export interface VersionConflictState {
   /** `payload` with the version the copy started from, when it has one. */
   withVersion: <T extends Record<string, unknown>>(payload: T) => T;
   /**
-   * The copy was replaced by `doc`, as read, whose values the form now holds
-   * as `values`; `kept` names the fields whose unsaved edits stay over it.
-   * Under an open document view the version moves only where nothing the next
-   * save sends is older than `doc` (see `open-view-copy`).
+   * The form takes in `doc`, as read; `read` says its values and what the
+   * form keeps over them. The version moves only where nothing the next save
+   * sends is older than `doc` (see `version-base`).
    */
-  adoptRead: (
-    doc: unknown,
-    values?: Record<string, unknown>,
-    kept?: KeptFields
-  ) => void;
+  adoptRead: (doc: unknown, read?: Omit<Read, "version">) => void;
   /** A document view opened over the form, with its own copy; returns its close. */
-  viewOpened: (content: ViewContent) => () => void;
+  viewOpened: (view: ViewContent) => () => void;
   /**
    * Whether the current version the author chose to load is still being read:
    * until it is, a document view is not drawn over the copy it replaces.
@@ -134,12 +135,6 @@ export interface VersionConflictState {
   release: () => void;
 }
 
-/** The fields whose unsaved edits stay over a read, and whether it changed them. */
-export interface KeptFields {
-  /** Whether the read left every one of them as stored before. */
-  unchanged: boolean;
-}
-
 /** `payload` naming `version` as the one it began from, when there is one. */
 function withStartingVersion<T extends Record<string, unknown>>(
   payload: T,
@@ -152,8 +147,12 @@ function withStartingVersion<T extends Record<string, unknown>>(
 
 /** One write's outcomes, bound to the copy it was made from; see `writeFor`. */
 export interface VersionWrite {
-  /** The write's answer stored `item`: its version is the copy's now. */
-  answered: (item: unknown) => void;
+  /**
+   * The write's answer stored `item`: its version is the copy's now. `sent`
+   * is the form's values the write was made from, where it carried them; a
+   * write of the status alone left the content as it stood.
+   */
+  answered: (item: unknown, sent?: Record<string, unknown>) => void;
   /**
    * The write went through: a hold on the copy it was made from no longer
    * holds it. A copy shown since keeps its own hold.
@@ -185,20 +184,19 @@ interface Tracked {
   /** Counts the copies the form has held, each read or restore a new one. */
   copy: number;
   pin: Pinned | null;
+  /** The form's values now: what the next save is made from. */
+  values: () => Record<string, unknown>;
   /**
-   * The open view's copy: how its content is read, and the content it began
-   * from, unsaved edits aside: as it opened, or as its last save stored it.
+   * The form's values as they stood at `startedFrom`: what every later read
+   * is judged against, and moved only when that version is. Null while they
+   * are not known, as for edits from a recovery point, and then no read moves
+   * the version.
    */
-  view: { content: ViewContent; began: ReadonlySet<string> } | null;
-  /**
-   * A read the form took that a view's copy did not: its version is not
-   * named until the form holds nothing older, with `content` to ask that of.
-   */
-  untaken: {
-    version: string | undefined;
-    values: Record<string, unknown> | undefined;
-    content: ViewContent;
-  } | null;
+  base: Base | null;
+  /** The open view, whose own copy the next save sends. */
+  view: ViewContent | null;
+  /** A read the form took while something older than it would still be sent. */
+  untaken: Read | null;
   setAwaitingRead: (awaiting: boolean) => void;
   setConflict: (conflict: VersionConflict | null) => void;
   setSettled: (settled: ConflictSettled) => void;
@@ -207,84 +205,51 @@ interface Tracked {
 function adoptAnswered(
   tracked: Tracked,
   item: unknown,
-  handed: string | undefined
+  sent: Record<string, unknown> | undefined
 ): void {
-  // Accepted over the version stored, so the view's copy is the current one:
-  // what it handed over, and what the server made of it.
-  tracked.untaken = null;
-  if (tracked.view !== null) {
-    tracked.view.began = known(
-      handed,
-      tracked.view.content.of(item as Record<string, unknown>)
-    );
-  }
   // A write that answers with no version (an older server) leaves the copy
   // where it was rather than unversioned.
   tracked.startedFrom = versionOf(item) ?? tracked.startedFrom;
+  // Accepted, so nothing read and left untaken is newer than the copy. What
+  // it sent is stored now; one that sent no content changed none.
+  tracked.untaken = null;
+  if (sent !== undefined) tracked.base = storedAs(sent, item);
+}
+
+/** Names `read`'s version, with its values as the base from then on. */
+function name(tracked: Tracked, read: Read): void {
+  tracked.startedFrom = read.version;
+  tracked.base = read.values === undefined ? null : { values: read.values };
+  tracked.untaken = null;
+  tracked.copy += 1;
 }
 
 /**
- * Whether the form's own copy of the view's content is the untaken read's: no
- * view holds an older one any more, and none was handed back as it closed.
+ * Names an untaken read once nothing the form would send is older than it: a
+ * view that closed handed back its older copy or none, and an edit kept over
+ * a value that changed may have been taken back.
  */
-function formHoldsUntaken({ untaken }: Tracked): boolean {
-  if (untaken?.values === undefined) return false;
-  const inForm = untaken.content.inForm();
-  return inForm !== undefined && inForm === untaken.content.of(untaken.values);
-}
-
-/** Names an untaken read's version once the form holds nothing older than it. */
 function takeUntaken(tracked: Tracked): void {
-  if (tracked.untaken === null || !formHoldsUntaken(tracked)) return;
-  tracked.startedFrom = tracked.untaken.version;
-  tracked.copy += 1;
-  tracked.untaken = null;
+  const { untaken, base } = tracked;
+  if (untaken === null) return;
+  const held = { ...untaken, keeps: Object.keys(tracked.values()) };
+  if (nothingOlder(held, base, tracked.values(), null)) name(tracked, untaken);
 }
 
 /** The version a save names now. */
 function startedFromNow(tracked: Tracked): string | undefined {
-  // Asked as it is read: a view that closed handed back its copy, or nothing.
+  // Asked as it is read, and not under an open view, whose own copy the save
+  // sends: that moves with the view.
   if (tracked.view === null) takeUntaken(tracked);
   return tracked.startedFrom;
 }
 
-function viewOpened(tracked: Tracked, content: ViewContent): () => void {
+function viewOpened(tracked: Tracked, view: ViewContent): () => void {
   takeUntaken(tracked);
-  const view = { content, began: known(content.inForm()) };
   tracked.view = view;
   return () => {
     if (tracked.view === view) tracked.view = null;
   };
-}
-
-/** The contents known among `contents`: one that could not be read is none. */
-function known(...contents: (string | undefined)[]): ReadonlySet<string> {
-  return new Set(contents.filter(content => content !== undefined));
-}
-
-/**
- * Whether a read may move the version under the open view: nothing the next
- * save sends is older than it. The view's content as read is what the view
- * began from, so its unsaved edits still stand on the current content, and
- * every field whose edits were kept is as it was stored before; the form
- * took every other field from the read.
- *
- * Compared with what the view began from, not with what it shows: an edited
- * view never shows what was read. A content that could not be read is never
- * the same, so a doubt is a save refused rather than one over somebody's
- * work. And only while this editor has held the document since the view
- * opened: after a takeover or a claim that lapsed, anybody may have written.
- */
-function viewIsCurrent(
-  view: NonNullable<Tracked["view"]>,
-  values: Record<string, unknown> | undefined,
-  kept: KeptFields | undefined
-): boolean {
-  if (values === undefined || kept?.unchanged === false) return false;
-  const read = view.content.of(values);
-  return (
-    read !== undefined && view.began.has(read) && view.content.heldThroughout()
-  );
 }
 
 function adoptRecovered(tracked: Tracked, recovered: string | undefined): void {
@@ -292,32 +257,33 @@ function adoptRecovered(tracked: Tracked, recovered: string | undefined): void {
   // taken for it. A point saved before versions keeps the version on screen.
   tracked.copy += 1;
   if (recovered !== undefined) tracked.startedFrom = recovered;
+  // What the document held at that version is not known here, so nothing read
+  // before or after is taken for unchanged: the next save says.
+  tracked.base = null;
+  tracked.untaken = null;
 }
 
 function adoptRead(
   tracked: Tracked,
   doc: unknown,
-  values?: Record<string, unknown>,
-  kept?: KeptFields
+  given: Omit<Read, "version"> = {}
 ): void {
-  const version = versionOf(doc);
-  const { view } = tracked;
+  const read: Read = { ...given, version: versionOf(doc) };
+  // The form's first read, and one of the version already named.
+  const first = tracked.copy === 0;
   if (
-    view !== null &&
-    version !== tracked.startedFrom &&
-    !viewIsCurrent(view, values, kept)
+    first ||
+    read.version === tracked.startedFrom ||
+    nothingOlder(read, tracked.base, tracked.values(), tracked.view)
   ) {
-    tracked.untaken = { version, values, content: view.content };
+    name(tracked, read);
     return;
   }
-  tracked.untaken = null;
-  tracked.startedFrom = version;
-  tracked.copy += 1;
+  tracked.untaken = read;
 }
 
 function writeFor(tracked: Tracked): VersionWrite {
   const copy = tracked.copy;
-  const handed = tracked.view?.content.inForm();
   const shownStill = () => tracked.copy === copy;
   const refused = (
     error: unknown,
@@ -325,8 +291,8 @@ function writeFor(tracked: Tracked): VersionWrite {
     shown?: Record<string, unknown>
   ) => shownStill() && pinRefusal(tracked, error, payload, shown);
   return {
-    answered: item => {
-      if (shownStill()) adoptAnswered(tracked, item, handed);
+    answered: (item, sent) => {
+      if (shownStill()) adoptAnswered(tracked, item, sent);
     },
     released: () => {
       if (shownStill()) release(tracked, { kind: "saved", at: new Date() });
@@ -418,8 +384,8 @@ function actionsOver(
     startedFrom: () => startedFromNow(tracked),
     withVersion: <T extends Record<string, unknown>>(payload: T): T =>
       withStartingVersion(payload, startedFromNow(tracked)),
-    adoptRead: (doc, values, kept) => adoptRead(tracked, doc, values, kept),
-    viewOpened: content => viewOpened(tracked, content),
+    adoptRead: (doc, read) => adoptRead(tracked, doc, read),
+    viewOpened: view => viewOpened(tracked, view),
     setAwaitingRead: tracked.setAwaitingRead,
     writeFor: () => {
       startedFromNow(tracked);
@@ -438,10 +404,15 @@ function actionsOver(
   };
 }
 
-export function useVersionConflict(): VersionConflictState {
+export function useVersionConflict(
+  /** The form's values now, read when a version is judged. */
+  values: () => Record<string, unknown>
+): VersionConflictState {
   const [conflict, setConflict] = useState<VersionConflict | null>(null);
   const [settled, setSettled] = useState<ConflictSettled | null>(null);
   const [awaitingRead, setAwaitingRead] = useState(false);
+  const valuesNow = useRef(values);
+  valuesNow.current = values;
   // Made once, so every action is stable for the form's life and a form's
   // effects can depend on them.
   const [actions] = useState(() =>
@@ -449,6 +420,8 @@ export function useVersionConflict(): VersionConflictState {
       startedFrom: undefined,
       copy: 0,
       pin: null,
+      values: () => valuesNow.current(),
+      base: null,
       view: null,
       untaken: null,
       setAwaitingRead,

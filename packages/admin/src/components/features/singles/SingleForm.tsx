@@ -81,7 +81,7 @@ import { EntryFormPlace } from "@admin/components/features/entries/EntryForm/Ent
 import { EntryFormSidebar } from "@admin/components/features/entries/EntryForm/EntryFormSidebar";
 import { EntryMetaStrip } from "@admin/components/features/entries/EntryForm/EntryMetaStrip";
 import { FormErrorSummary } from "@admin/components/features/entries/EntryForm/FormErrorSummary";
-import { keptOver } from "@admin/components/features/entries/EntryForm/open-view-copy";
+import { unsavedFields } from "@admin/components/features/entries/EntryForm/open-view-copy";
 import {
   PanelBesideDetails,
   PanelSectionsAboveForm,
@@ -921,7 +921,7 @@ export function SingleForm({
   // The version the copy on screen started from, sent with every write, and
   // the conflict a write refused because the Single changed since opens; the
   // same rules as the entry editor's.
-  const version = useVersionConflict();
+  const version = useVersionConflict(() => form.getValues());
   const {
     pinned: versionPinned,
     refusedFrom,
@@ -981,7 +981,7 @@ export function SingleForm({
       releaseConflict();
       lastResetKeyRef.current = resetKey;
       lastResetPlaceRef.current = place;
-      adoptRead(document, defaultValuesRef.current);
+      adoptRead(document, { values: defaultValuesRef.current });
       form.reset(defaultValuesRef.current);
       // The refused edits are kept as a recovery point; the form itself starts afresh, holding
       // nothing a copy put into it.
@@ -1006,11 +1006,11 @@ export function SingleForm({
       ownSave.current.made = undefined;
       lastResetKeyRef.current = resetKey;
       lastResetPlaceRef.current = place;
-      adoptRead(
-        document,
-        defaultValuesRef.current,
-        keptOver(form, defaultValuesRef.current)
-      );
+      adoptRead(document, {
+        values: defaultValuesRef.current,
+        keeps: unsavedFields(form),
+        ownChange: true,
+      });
       form.reset(defaultValuesRef.current, { keepDirtyValues: true });
       return;
     }
@@ -1021,7 +1021,7 @@ export function SingleForm({
       // Not while a field holds work the form's values lack, such as an open
       // page builder: starting afresh would re-seed the field under it.
       if (!hasUnsavedWorkNow.current) {
-        adoptRead(document, defaultValuesRef.current);
+        adoptRead(document, { values: defaultValuesRef.current });
         form.reset(defaultValuesRef.current);
       }
       return;
@@ -1033,7 +1033,9 @@ export function SingleForm({
       (ownSave.current.inFlight || resetKey === ownSave.current.storedKey);
     // A read replaces the copy: its version is what the copy starts from. An
     // echo of this author's own save keeps the version that save answered.
-    if (!echoOfOwnSave) adoptRead(document, defaultValuesRef.current);
+    if (!echoOfOwnSave) {
+      adoptRead(document, { values: defaultValuesRef.current });
+    }
     form.reset(defaultValuesRef.current, { keepDirtyValues: echoOfOwnSave });
     // Another document or language, or a version not this author's, starts afresh: nothing a
     // copy put into the form is in it any more. An echo of their own save keeps unsaved work.
@@ -1288,12 +1290,17 @@ export function SingleForm({
   // A save the server stored: counted, its version adopted as the copy's,
   // and no change told before held over it, since the copy is now current.
   const adoptSaved = useCallback(
-    (stored: Awaited<ReturnType<typeof onSubmit>>, write: VersionWrite) => {
+    (
+      stored: Awaited<ReturnType<typeof onSubmit>>,
+      write: VersionWrite,
+      /** The form's values the write carried, where it carried them. */
+      sent?: Record<string, unknown>
+    ) => {
       setSavedCount(n => n + 1);
       if (stored) {
         ownSave.current.storedKey = singleResetKey(stored, locale);
         // As the write that answered it asked, when it started.
-        write.answered(stored);
+        write.answered(stored, sent);
       }
       write.released();
     },
@@ -1414,7 +1421,10 @@ export function SingleForm({
               .finally(() => {
                 ownSave.current.inFlight = false;
               });
-            if (stored) write.answered(stored);
+            // An unpublish sends its status alone, whatever the form holds.
+            if (stored) {
+              write.answered(stored, intent === "unpublish" ? undefined : data);
+            }
             // Saved, so the copy is the current version: nothing a change
             // told before still holds it.
             write.released();
@@ -1492,7 +1502,7 @@ export function SingleForm({
     const write = version.writeFor();
     try {
       const stored = await onSubmit(payload, refusedForm);
-      adoptSaved(stored, write);
+      adoptSaved(stored, write, sent);
       if (sent !== undefined) {
         form.reset(
           stored && !holdsPlaceholders(schema.fields, sent)
@@ -1553,7 +1563,7 @@ export function SingleForm({
           locale ?? null,
         ]);
         version.release();
-        version.adoptRead(current, defaultValuesRef.current);
+        version.adoptRead(current, { values: defaultValuesRef.current });
         form.reset(defaultValuesRef.current);
         copiedValuesFor(form.control).clear();
         return;
@@ -1857,10 +1867,9 @@ export function SingleForm({
       // With the version the copy started from: a discard moves the Single's
       // version, so the copy then starts from the one it answered.
       const result = await discardMutation.mutateAsync(version.startedFrom());
-      version.adoptRead(
-        result.item,
-        singleFormDefaults(schema, result.item as SingleDocumentData)
-      );
+      version.adoptRead(result.item, {
+        values: singleFormDefaults(schema, result.item as SingleDocumentData),
+      });
     } finally {
       submissionLatch.current = false;
     }
