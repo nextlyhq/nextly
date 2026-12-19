@@ -655,6 +655,84 @@ function placeCount(dialog: Locator, place: string): Locator {
 }
 
 test.describe("Removing a breakpoint in Settings", () => {
+  test("keeps two people's changes apart: a size the other renamed isn't removed, and a question out of date is asked again", async ({
+    browser,
+    page,
+  }, testInfo) => {
+    const baseURL = testInfo.project.use.baseURL;
+    if (baseURL === undefined) throw new Error("[e2e] No baseURL configured.");
+    const small = "small-two";
+    await storeSiteBreakpoints(page.request, setWith(small));
+    const other = await signInAsLimitedUser(browser, page.request, baseURL, [
+      "read-pages",
+      "update-pages",
+      ...PAGE_EDITOR_PERMISSIONS,
+      "manage-page-builder-site",
+    ]);
+    try {
+      const { id } = await createStyledPage(page.request, small);
+      await openEditor(page, id);
+      const mine = await editBreakpoints(page);
+
+      // The other person, in a page of their own, from the same list, names
+      // Small "Phone".
+      const otherPage = await other.context.newPage();
+      await openEditor(otherPage, (await createPage(page.request)).id);
+      const theirs = await editBreakpoints(otherPage);
+      await theirs.getByLabel("Name", { exact: true }).last().fill("Phone");
+      await saveBreakpoints(otherPage, theirs);
+
+      // Removing it from the older list is refused, naming it.
+      await mine.getByRole("button", { name: "Remove Small" }).click();
+      await mine.getByRole("button", { name: "Save screen sizes" }).click();
+      await expect(
+        step(mine, "refused").getByText(
+          'Someone else changed "Phone" while you were editing, so nothing was saved. Reload to see their change, then make yours again.'
+        )
+      ).toBeVisible();
+      expect((await storedTextStyles(page.request, id))[small]).toBeDefined();
+
+      // Reloaded, it is there under its new name, and can be removed.
+      await mine.getByRole("button", { name: "Reload screen sizes" }).click();
+      await mine.getByRole("button", { name: "Edit screen sizes" }).click();
+      await mine.getByRole("button", { name: "Remove Phone" }).click();
+      await mine.getByRole("button", { name: "Save screen sizes" }).click();
+      const remove = mine.getByRole("button", {
+        name: "Remove Phone and its styles",
+      });
+      await expect(remove).toBeVisible();
+
+      // The other person changes Tablet while the question is on screen.
+      await theirs.getByRole("button", { name: "Edit screen sizes" }).click();
+      await theirs.getByLabel("up to", { exact: true }).first().fill("900");
+      await saveBreakpoints(otherPage, theirs);
+      await remove.click();
+      await expect(
+        step(mine, "refused").getByText(
+          "The site's screen sizes changed after you checked what removing them drops. Check again before removing them."
+        )
+      ).toBeVisible();
+      expect((await storedTextStyles(page.request, id))[small]).toBeDefined();
+
+      // Back in the same draft, saving asks again, and then removes it alone.
+      await step(mine, "refused")
+        .getByRole("button", { name: "Cancel" })
+        .click();
+      await mine.getByRole("button", { name: "Save screen sizes" }).click();
+      await remove.click();
+      await expect(mine.getByText("Phone was removed")).toBeVisible({
+        timeout: 60_000,
+      });
+      await expect(
+        mine.getByRole("listitem").filter({ hasText: "Tablet" })
+      ).toContainText("up to 900px");
+      expect((await storedTextStyles(page.request, id))[small]).toBeUndefined();
+    } finally {
+      await other.context.close();
+      await storeSiteBreakpoints(page.request, null);
+    }
+  });
+
   test("asks before removing a styled breakpoint, goes back to the draft, then follows the removal to done", async ({
     page,
   }) => {

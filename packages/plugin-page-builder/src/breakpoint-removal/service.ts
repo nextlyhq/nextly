@@ -50,6 +50,7 @@ import {
   type StoredFragment,
 } from "./fragments";
 import type { OpenWork, ValueRestore } from "./lock-acceptance";
+import { heldToItsPage, type PageErrorLog } from "./one-page";
 import {
   fragmentSource,
   keptDocuments,
@@ -258,6 +259,8 @@ export interface RemovalInstall {
    * asked: how recovery tells an undo's own set landed from another save's.
    */
   readonly breakpointsNow: () => Promise<unknown>;
+  /** Told of each page a walk left because its save broke. */
+  readonly logError: PageErrorLog;
 }
 
 /** What a call on a run its save has not published yet answers: nothing done. */
@@ -388,7 +391,10 @@ async function walkRestore(
       progress: progressStore(installed.db, installed.dialect),
       source: fragmentSource(kept),
       read: siteHostReader(installed.site),
-      write: systemHostWriter(installed.site),
+      write: heldToItsPage(
+        systemHostWriter(installed.site),
+        installed.logError
+      ),
     },
     { runId: run.runId, step: restoreStep(kept), ...budgetOf(budget) }
   );
@@ -602,7 +608,11 @@ export function breakpointRemovalService(
         progress: progressStore(installed.db, installed.dialect),
         source: siteWalkSource(installed.site),
         read: siteHostReader(installed.site),
-        write: capture.writer(systemHostWriter(installed.site)),
+        write: heldToItsPage(
+          systemHostWriter(installed.site),
+          installed.logError,
+          inner => capture.writer(inner)
+        ),
       },
       {
         runId,
