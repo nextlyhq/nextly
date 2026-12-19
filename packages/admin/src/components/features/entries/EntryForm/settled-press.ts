@@ -13,10 +13,18 @@
  *
  * @module components/features/entries/EntryForm/settled-press
  */
-import { useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 
 /** How long a control stands still before a pointer press on it counts. */
 export const SETTLE_MS = 600;
+
+/** Whether a control is settling, to draw it by and to judge a press by. */
+export interface Settling {
+  /** Whether to draw it as settling: a draw behind the clock at times. */
+  drawn: boolean;
+  /** Whether it was settling at a moment on the page's clock. */
+  at: (moment: number) => boolean;
+}
 
 /**
  * Whether a control is still settling into its place, named by `place` (what
@@ -28,54 +36,54 @@ export const SETTLE_MS = 600;
  * the bar on every move. It is marked `aria-disabled`, so assistive technology
  * hears that it does not act yet, and a script that waits for a control to be
  * enabled before it clicks, as browser tests do, waits out the move too. A
- * keyboard press still acts: see `pressRefused`.
+ * keyboard press still acts: see `usePairPress`.
+ *
+ * One clock answers both: the moment of the last move. A page kept busy draws
+ * the end of it late, so a press is judged by `at`, never by what is drawn;
+ * and it is drawn settled only once the clock says so.
  */
 export function useSettling(
   place: string,
   { fromArrival }: { fromArrival: boolean }
-): boolean {
-  const [settling, setSettling] = useState(fromArrival);
+): Settling {
+  const [drawn, setDrawn] = useState(fromArrival);
   // The place last seen, and when the control last arrived or moved: kept
   // across an effect run again for the same place (React's development
   // check runs each effect twice), which then settles only what is left.
   const seen = useRef<string | null>(null);
   const since = useRef<number | null>(null);
+  const left = useCallback(
+    (moment: number) =>
+      since.current === null ? 0 : SETTLE_MS - (moment - since.current),
+    []
+  );
   useLayoutEffect(() => {
     if (seen.current !== place) {
       const arriving = seen.current === null;
       seen.current = place;
       if (!arriving || fromArrival) since.current = performance.now();
     }
-    const left =
-      since.current === null
-        ? 0
-        : SETTLE_MS - (performance.now() - since.current);
-    if (left <= 0) {
-      setSettling(false);
-      return;
-    }
-    setSettling(true);
-    const timer = setTimeout(() => setSettling(false), left);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const draw = () => {
+      const wait = left(performance.now());
+      setDrawn(wait > 0);
+      if (wait > 0) timer = setTimeout(draw, wait);
+    };
+    draw();
     return () => clearTimeout(timer);
-  }, [place, fromArrival]);
-  return settling;
+  }, [place, fromArrival, left]);
+  const at = useCallback((moment: number) => left(moment) > 0, [left]);
+  return { drawn, at };
 }
 
 /**
- * Whether a press is refused: on a control that does not act now, or a
- * pointer's on one still settling, unless it landed where that control already
- * stood (`aimed`, see `pair-places`). A keyboard press (Enter or Space on a
- * focused button, which carries no click count) acts on a settling control:
- * the author moved the focus there themselves.
+ * When the person did this, on the page's clock: a page kept busy hears a
+ * press late, and what it was aimed at is what was drawn as it was made, not
+ * what has come since. Never later than now, for an event that tells its time
+ * by another clock.
  */
-export function pressRefused(
-  acts: boolean,
-  settling: boolean,
-  event: { detail: number },
-  aimed: () => boolean
-): boolean {
-  if (!acts) return true;
-  return settling && event.detail !== 0 && !aimed();
+export function momentOf(event: { timeStamp: number }): number {
+  return Math.min(event.timeStamp, performance.now());
 }
 
 /** `aria-disabled` for a control that is inert when any reason holds. */
