@@ -207,6 +207,32 @@
 }
 
 /*
+ * A placement row connected to a field: its chip, Fallback and Format go under
+ * its name across the whole row. In the control's column they had about 100px
+ * at the panel's usual width, so the chip showed no field and the Fallback ran
+ * off the panel, which then scrolled sideways. The name on the row's left
+ * already names them, so the bound field's own isn't drawn a second time.
+ */
+.nx-inspector__field--exposed:has(> .nx-inspector__exposed .nx-binding)
+  > .nx-inspector__exposed {
+  grid-column: 1 / -1;
+  grid-row: 2;
+}
+
+.nx-inspector__field--exposed:has(> .nx-inspector__exposed .nx-binding)
+  > .nx-style-inspector__colour-notes {
+  grid-row: 3;
+}
+
+.nx-inspector__exposed .nx-binding[data-bound] {
+  display: block;
+}
+
+.nx-inspector__exposed .nx-binding > .nx-inspector__field-name {
+  display: none;
+}
+
+/*
  * Where a row's value came from, as a quiet line under the field ("From the
  * component", "Set on this page") in sentence case at the panel's small size,
  * where a 10px capitalised tag read as an internal term. Muted for the

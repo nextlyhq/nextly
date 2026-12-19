@@ -76,12 +76,35 @@ export const submitInvalid: SubmitOutcome = {
   message: "Some fields need attention before this can be saved.",
 };
 
-/** A request the server or the network refused, in the words the toast uses. */
+/**
+ * What a request with no answer says beside "Not saved" or "Not published".
+ * Not that nothing was stored: the request may have arrived and its answer
+ * been lost, and nothing here can tell.
+ */
+export const SERVER_UNREACHED =
+  "The server couldn't be reached. Check your connection, then try again.";
+
+/**
+ * Whether a request got no answer at all. `fetch` then rejects with its own
+ * `TypeError`, which each browser words for a developer: "Failed to fetch",
+ * "NetworkError when attempting to fetch resource.", "Load failed". Read by
+ * those words, since a mistake in code throws a `TypeError` too.
+ */
+function gotNoAnswer(error: unknown): boolean {
+  return (
+    error instanceof TypeError &&
+    /\bfetch\b|networkerror|^load failed/i.test(error.message)
+  );
+}
+
+/** A request the server refused, in its words, or one it never answered. */
 export function submitFailed(error: unknown): SubmitOutcome {
   return {
     ok: false,
     reason: "failed",
-    message: apiErrorMessage(error, "The document couldn't be saved."),
+    message: gotNoAnswer(error)
+      ? SERVER_UNREACHED
+      : apiErrorMessage(error, "The document couldn't be saved."),
   };
 }
 
