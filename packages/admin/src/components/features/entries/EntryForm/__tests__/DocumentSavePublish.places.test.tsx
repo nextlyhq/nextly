@@ -77,7 +77,20 @@ function boxOf(wanted: Element): DOMRect {
   return new DOMRect();
 }
 
+/**
+ * Leaves the focus nowhere, as on a page just opened. As the button pressed by
+ * the test before is removed, jsdom gives the focus to the body, and the next
+ * press then reads as one that left a field: a browser's body never tells so.
+ */
+function focusNothing(): void {
+  const field = document.body.appendChild(document.createElement("input"));
+  field.focus();
+  field.blur();
+  field.remove();
+}
+
 beforeEach(() => {
+  focusNothing();
   can.mockImplementation(() => true);
   Object.assign(bar, { end: 1_000, rtl: false, scrolled: 0 });
   vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(
@@ -208,10 +221,11 @@ async function pressHeld(
 
 /**
  * Stops the page's clock, which then moves only as told, while its timers run
- * as ever: what a timer draws comes late, as on a page kept busy.
+ * as ever: what a timer draws comes late, as on a page kept busy. Stopped
+ * `ahead` ms from now, what came before is that much longer past.
  */
-function stoppedClock() {
-  const from = performance.now();
+function stoppedClock(ahead = 0) {
+  const from = performance.now() + ahead;
   let passed = 0;
   vi.spyOn(performance, "now").mockImplementation(() => from + passed);
   return {
@@ -529,7 +543,9 @@ describe("a press on a page kept busy", () => {
     const onPublish = vi.fn(async () => ok);
     const redraw = draw({ onPublish });
     await settled();
-    const clock = stoppedClock();
+    // The page itself was drawn long before: a press made just before the
+    // change is made on buttons that stand still.
+    const clock = stoppedClock(1_000);
     redraw({ isDirty: true });
     return { onPublish, clock };
   }

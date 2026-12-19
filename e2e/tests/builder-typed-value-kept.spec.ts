@@ -12,7 +12,8 @@
  * 3. Preview previews what the field shows.
  * 4. Save and Publish take a press straight from the field as people make one,
  *    held for a moment, wherever on the button it lands; one that lands where
- *    another control stood until just before is ignored.
+ *    another control stood until just before is ignored. From a field that
+ *    tells of its edit only as it is left, neither does the other's work.
  * 5. Opening another page from the Pages panel asks about the unsaved work,
  *    and Keep Editing comes back to the value as typed.
  *
@@ -104,11 +105,13 @@ async function select(page: Page, id: string): Promise<void> {
 async function typeInLabel(page: Page, words: string): Promise<Locator> {
   await select(page, FORM);
   await openPanelSection(page, "Content", "Fields");
-  await inspector(page)
-    .getByRole("list", { name: "Fields" })
-    .getByRole("button", { name: /^Name/ })
-    .click();
   const label = inspector(page).getByLabel("Label", { exact: true });
+  const field = inspector(page)
+    .getByRole("list", { name: "Fields" })
+    .getByRole("button", { name: /^Name/ });
+  await expect(field).toBeVisible();
+  // Its row folds shut again on a second press.
+  if (!(await label.isVisible())) await field.click();
   await label.click();
   await label.press("End");
   await label.pressSequentially(words, { delay: 40 });
@@ -463,6 +466,54 @@ test.describe("a value still being typed in the panel", () => {
     await expect.poll(() => writes.length).toBe(2);
     expect((await publishedWords(page, id)).label).toBe("Namess");
   });
+
+  for (const action of ["publish", "save"] as const) {
+    test(`a held press on ${action}, straight from a field that tells of its edit only as it is left, never does the other`, async ({
+      page,
+    }) => {
+      const { id } = await createPage(page.request, "Typed CSS", "published");
+      await openBuilder(page, id);
+      const writes = writesOf(page, id);
+      await select(page, HEADING);
+      await page.getByRole("tab", { name: "Advanced" }).click();
+      await openPanelSection(page, "Advanced", "Custom CSS");
+      const css = page
+        .getByRole("tabpanel", { name: "Advanced" })
+        .getByRole("textbox", { name: "Custom CSS" });
+      for (const part of ["start", "middle", "end"] as const) {
+        await test.step(part, async () => {
+          await published(page);
+          await css.click();
+          await css.press("ControlOrMeta+End");
+          await css.pressSequentially("selector{opacity:.9}", { delay: 10 });
+          // Nothing tells of the edit yet.
+          await expect(button(page, "save")).toHaveText("Saved");
+          await expect(button(page, "publish")).toHaveText("Published");
+          const before = writes.length;
+          await pressOn(page, action, part, 100);
+          // Past the moment in which a moved control takes no press.
+          await page.waitForTimeout(700);
+          const done = writes.slice(before).map(statusOf);
+          if (action === "publish") {
+            expect(done).toEqual(["published"]);
+            await expect(button(page, "publish")).toHaveText("Published");
+            return;
+          }
+          // Publish grows as the box is left and may push Save from under the
+          // pointer. Then nothing is sent, and Save says it waits.
+          expect(done.filter(status => status !== undefined)).toEqual([]);
+          await expect(button(page, "save")).toHaveText(
+            done.length === 0 ? "Save" : "Saved"
+          );
+          await expect(button(page, "publish")).toHaveText("Publish changes");
+          test.info().annotations.push({
+            type: "save from a silent field",
+            description: `${part}: ${done.length} sent`,
+          });
+        });
+      }
+    });
+  }
 
   test.describe("by touch", () => {
     test.use({ hasTouch: true });
