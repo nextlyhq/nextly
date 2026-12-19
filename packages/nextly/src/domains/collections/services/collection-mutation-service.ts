@@ -126,6 +126,7 @@ import {
   unknownStatusRefusal,
 } from "../../../lib/status-transition";
 import { immutableSystemColumnNames } from "../../../lib/system-columns";
+import { forUnpublishedEntry } from "../../../revalidation/compute-tags";
 import {
   buildEntryRevalidationIntent,
   readRevalidateConfig,
@@ -3839,13 +3840,6 @@ export class CollectionMutationService extends BaseService {
           // Without it the locale-specific tag for this id is never flushed,
           // so the new translation stays behind a cached miss.
           ...(args.localeTag ? { locale: args.localeTag } : {}),
-          // A new entry was readable by nobody before.
-          unpublished: await this.entryUnpublishedOn(tx, {
-            collection: args.collection,
-            collectionName: args.collectionName,
-            tableName: args.tableName,
-            entryId,
-          }),
         }
       ),
     };
@@ -14597,6 +14591,32 @@ export class CollectionMutationService extends BaseService {
     return isUnpublished({
       ...own,
       languages: await this.languageStatusesOn(current, companion, args),
+    });
+  }
+
+  /**
+   * The intent of a write on the caller's transaction, whose hooks run on it too and may publish the
+   * entry: asked once they are done, so it is the write as it ends that is judged. Until then the
+   * intent expires the collection's tag, and so does that of a write whose hook failed.
+   */
+  private async intentAtEnd(
+    tx: TransactionContext,
+    intent: RevalidationIntent | undefined,
+    args: {
+      collection: unknown;
+      collectionName: string;
+      tableName: string;
+      entryId: string;
+      /** Whether no visitor could read the entry before the write. */
+      wasUnpublished: boolean;
+    }
+  ): Promise<RevalidationIntent | undefined> {
+    if (intent === undefined || !args.wasUnpublished) return intent;
+    if (!(await this.entryUnpublishedOn(tx, args))) return intent;
+    return forUnpublishedEntry(intent, {
+      collection: args.collectionName,
+      id: args.entryId,
+      extraTags: readRevalidateConfig(args.collection)?.tags,
     });
   }
 
@@ -25998,7 +26018,14 @@ export class CollectionMutationService extends BaseService {
         message: "Entry created successfully",
         data: entry,
         eventRecorded,
-        revalidationIntent,
+        revalidationIntent: await this.intentAtEnd(tx, revalidationIntent, {
+          collection,
+          collectionName: params.collectionName,
+          tableName,
+          entryId: (entry as { id: string }).id,
+          // Readable by nobody before it was made.
+          wasUnpublished: true,
+        }),
       };
     } catch (error: unknown) {
       // Carry the intent (set only once the row was written) so a committed item
@@ -28967,9 +28994,6 @@ export class CollectionMutationService extends BaseService {
           ...(localizedUpdate?.writeLocale
             ? { locale: localizedUpdate.writeLocale }
             : {}),
-          unpublished:
-            wasUnpublished &&
-            (await this.entryUnpublishedOn(tx, asUnpublished)),
         }
       );
 
@@ -29695,7 +29719,10 @@ export class CollectionMutationService extends BaseService {
         message: "Entry updated successfully",
         data: response,
         eventRecorded,
-        revalidationIntent,
+        revalidationIntent: await this.intentAtEnd(tx, revalidationIntent, {
+          ...asUnpublished,
+          wasUnpublished,
+        }),
       };
     } catch (error: unknown) {
       // Carry the intent (set only once the row was updated) so a committed item

@@ -17,6 +17,7 @@ process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
   "test-secret-must-be-at-least-32-characters-long!!";
 
+import { sql, type SQL } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
@@ -31,6 +32,8 @@ import {
   type TestDialect,
   type TestNextly,
 } from "../../../plugins/test-nextly";
+import { registerHook, unregisterHook } from "../../../hooks";
+import type { HookHandler } from "../../../hooks/types";
 import type {
   CacheRevalidator,
   RevalidationIntent,
@@ -322,6 +325,47 @@ describe.each(getConfiguredTestDialects())(
         );
       expect(await gone(draft), "a draft deleted").not.toContain(TAG);
       expect(await gone(live), "a live one deleted").toContain(TAG);
+    });
+
+    it("expires it where a hook of the write itself publishes the entry", async () => {
+      const t = await boot(dialect);
+      const access = { collectionName: "posts", overrideAccess: true };
+      const id = await created(t, { title: "One", slug: "one" });
+      // On the write's own transaction, as a hook given its connection may.
+      const publish: HookHandler = async context => {
+        const row = context.data as { id: string };
+        const statement = sql`UPDATE ${sql.identifier("dc_posts")} SET ${sql.identifier("status")} = ${"published"} WHERE ${sql.identifier("id")} = ${row.id}`;
+        const connection = context.executor as Record<
+          "run" | "execute",
+          ((statement: SQL) => unknown) | undefined
+        >;
+        // SQLite's handle runs a statement; the other two execute one.
+        await (dialect === "sqlite"
+          ? connection.run?.(statement)
+          : connection.execute?.(statement));
+        return undefined;
+      };
+      registerHook("afterUpdate", "posts", publish);
+      registerHook("afterCreate", "posts", publish);
+      try {
+        expect(
+          await expiredBy(() =>
+            entriesOf(t).updateEntries(access, [
+              { id, data: { title: "Two", _overwrite: true } },
+            ])
+          ),
+          "updated"
+        ).toContain(TAG);
+        expect(
+          await expiredBy(() =>
+            entriesOf(t).createEntries(access, [{ title: "B", slug: "b" }])
+          ),
+          "created"
+        ).toContain(TAG);
+      } finally {
+        unregisterHook("afterUpdate", "posts", publish);
+        unregisterHook("afterCreate", "posts", publish);
+      }
     });
 
     it("expires it for a save in a language not yet published, of an entry published in another", async () => {

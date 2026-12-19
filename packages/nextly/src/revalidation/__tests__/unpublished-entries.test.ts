@@ -53,6 +53,15 @@ describe("an unpublished entry's intent", () => {
     ]);
   });
 
+  it("keeps the collection tag where the collection names it among its own", () => {
+    const named = buildEntryRevalidationIntent(
+      "posts",
+      { tags: [" nextly:posts "] },
+      { id: "1", unpublished: true }
+    );
+    expect(named).toEqual({ tags: ["nextly:posts", "nextly:posts:id:1"] });
+  });
+
   it("gets the collection tag back where a due release shows the entry, or where that can't be told", async () => {
     if (intent === undefined) throw new Error("no intent");
     const tagsWith = async (revealed: () => Promise<readonly string[]>) =>

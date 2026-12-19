@@ -172,13 +172,7 @@ export function computeEntryRevalidation(
     unpublished,
   } = input;
 
-  const everyList = collectionTag(collection);
-  const tags = [
-    // A list of the collection changes only where the entry was, or is now,
-    // one a visitor may read.
-    ...(unpublished === true ? [] : [everyList]),
-    entryIdTag(collection, id),
-  ];
+  const tags = [collectionTag(collection), entryIdTag(collection, id)];
 
   // Locale variant only when the write actually applied to a locale, so a
   // non-localized collection never emits a stray `:{locale}` tag.
@@ -210,11 +204,30 @@ export function computeEntryRevalidation(
 
   tags.push(...normalizeExtraTags(extraTags));
 
+  const intent = { tags: unique(tags) };
+  return unpublished === true ? forUnpublishedEntry(intent, input) : intent;
+}
+
+/**
+ * `intent` for an entry no visitor could read before its write or after it:
+ * without the collection tag, as a list of the collection changes only where
+ * the entry was, or is now, one a visitor may read. Kept where the collection
+ * names that tag among its own (`revalidate.tags`), which every write expires.
+ */
+export function forUnpublishedEntry(
+  intent: RevalidationIntent,
+  entry: Pick<EntryRevalidationInput, "collection" | "id" | "extraTags">
+): RevalidationIntent {
+  const everyList = collectionTag(entry.collection);
+  if (normalizeExtraTags(entry.extraTags).includes(everyList)) return intent;
   return {
-    tags: unique(tags),
-    ...(unpublished === true
-      ? { unpublished: { collection, id, collectionTag: everyList } }
-      : {}),
+    ...intent,
+    tags: intent.tags.filter(tag => tag !== everyList),
+    unpublished: {
+      collection: entry.collection,
+      id: entry.id,
+      collectionTag: everyList,
+    },
   };
 }
 
