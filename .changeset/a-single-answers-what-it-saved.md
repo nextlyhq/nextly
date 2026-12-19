@@ -35,7 +35,7 @@ Saving a live Single in the editor, and then publishing it, no longer empties it
 
 **When:** a change to a live Single was saved as a pending change. The form then showed empty fields and the old values of shared fields, such as the author, and could record that by itself. "Publish changes" in that form put the empty fields live.
 
-**Until you update:** after saving a Single, reload the page before you publish. Saving, reloading and then publishing kept every value.
+**Until you update:** after saving a Single, reload the page before you publish. Saving, reloading and then publishing kept every value. If the page offers unsaved changes after the reload, don't restore them: they can be the empty fields. After updating, such an offer says how many fields it would empty.
 
 **How to find and restore lost values:** update first, then restore. Look for live Singles with empty texts or an empty title. In their history, restore the version before that publish, check it, then publish. Where the history no longer goes back that far, the values have to be entered again.
 

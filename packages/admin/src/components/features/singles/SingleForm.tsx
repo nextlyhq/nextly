@@ -1832,6 +1832,8 @@ export function SingleForm({
       // The language the form shows: a point recorded in another is never
       // taken for the document.
       locale: locale ?? null,
+      // What the offer counts the fields it would empty by.
+      fields: schema.fields,
       savedCount,
       // A save of restored edits is judged by the version they began from.
       onRestored: version.adoptRecovered,
