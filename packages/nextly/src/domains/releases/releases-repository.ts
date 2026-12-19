@@ -4396,6 +4396,64 @@ export class ReleasesRepository {
    * could not fire. Requiring the argument makes that a compile error rather
    * than a screen that quietly says nothing.
    */
+  /**
+   * Of these entries, the ones a release whose time has come holds, whatever
+   * state it is in now: each may have been shown to visitors by it while still
+   * storing `draft`. For the expiry of a write that changed no public status,
+   * asked once the write is made. Wider than {@link findDueDecisions}, which
+   * says what a visitor is shown at this moment: a delete, and some saves,
+   * stop the release before this can be asked, and a stopped release shows
+   * nothing. More entries only expire more.
+   */
+  async heldByDueRelease(input: {
+    scopeKind: VersionScopeKind;
+    scopeSlug: string;
+    entryIds: readonly string[];
+    now: Date;
+  }): Promise<readonly string[]> {
+    if (input.entryIds.length === 0) return [];
+    const members = await this.db.select<
+      Pick<ReleaseMemberRow, "releaseId" | "entryId">
+    >(MEMBERS, {
+      columns: ["releaseId", "entryId"],
+      where: {
+        and: [
+          { column: "scopeKind", op: "=", value: input.scopeKind },
+          { column: "scopeSlug", op: "=", value: input.scopeSlug },
+          { column: "entryId", op: "IN", value: [...new Set(input.entryIds)] },
+        ],
+      },
+    });
+    if (members.length === 0) return [];
+    const releases = await this.db.select<{
+      id: string;
+      scheduledAt: Date | null;
+    }>(RELEASES, {
+      columns: ["id", "scheduledAt"],
+      where: {
+        and: [
+          {
+            column: "id",
+            op: "IN",
+            value: [...new Set(members.map(member => member.releaseId))],
+          },
+        ],
+      },
+    });
+    const due = new Set(
+      releases
+        .filter(
+          release =>
+            release.scheduledAt !== null &&
+            new Date(release.scheduledAt).getTime() <= input.now.getTime()
+        )
+        .map(release => release.id)
+    );
+    return members
+      .filter(member => due.has(member.releaseId))
+      .map(member => member.entryId);
+  }
+
   private async loadReleasesInStates(
     ids: string[],
     states: readonly ReleaseState[]

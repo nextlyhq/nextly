@@ -54,6 +54,8 @@ const FUTURE = new Date("2099-01-01T00:00:00Z");
 
 let current: TestNextly | undefined;
 let flushed: string[] = [];
+/** The same tags, one list for each flush. */
+let flushes: string[][] = [];
 
 afterEach(async () => {
   delete process.env.DB_POOL_MAX;
@@ -77,6 +79,7 @@ async function boot(
   container.registerSingleton<CacheRevalidator>("cacheRevalidator", () => ({
     flush: (intents: RevalidationIntent[]) => {
       flushed.push(...intents.flatMap(intent => intent.tags));
+      flushes.push(intents.flatMap(intent => intent.tags));
     },
   }));
   current = await createTestNextly({
@@ -129,6 +132,27 @@ async function expiredBy(write: () => Promise<unknown>): Promise<string[]> {
   // nothing would pass for the wrong reason.
   expect(flushed.length).toBeGreaterThan(0);
   return flushed;
+}
+
+/**
+ * The tags the delete of `id` itself expired. A release that loses its entry is
+ * stopped, which expires the release's own documents in a flush of its own:
+ * told apart by the address tag, which only the write's flush carries.
+ */
+async function ownFlushOf(
+  id: string,
+  write: () => Promise<unknown>
+): Promise<string[]> {
+  flushes = [];
+  const answer = (await write()) as { success?: boolean; message?: string };
+  expect(answer?.success, answer?.message).not.toBe(false);
+  const own = flushes.filter(
+    tags =>
+      tags.includes(`${TAG}:id:${id}`) &&
+      tags.some(tag => tag.startsWith(`${TAG}:slug:`))
+  );
+  expect(own).toHaveLength(1);
+  return own[0] ?? [];
 }
 
 const update = (
@@ -408,6 +432,40 @@ describe.each(getConfiguredTestDialects())(
       expect(
         await expiredBy(() => update(t, due, { title: "Due two" }))
       ).toContain(TAG);
+    });
+
+    it("expires it for deleting a draft a due release already shows, one by one and in a batch, and not for one still to come", async () => {
+      const t = await boot(dialect);
+      await releaseAuthor(t);
+      const inOne = (at: Date) => async (slug: string) => {
+        const id = await created(t, { title: slug, slug });
+        await inRelease(t, id, at);
+        return id;
+      };
+      const due = inOne(PAST);
+      // Visitors see it in the lists, so its going changes them.
+      const single = await due("due-single");
+      expect(
+        await ownFlushOf(single, () => remove(t, single)),
+        "one"
+      ).toContain(TAG);
+      const batched = await due("due-batched");
+      expect(
+        await ownFlushOf(batched, () =>
+          entriesOf(t).bulkDeleteEntries({
+            collectionName: "posts",
+            overrideAccess: true,
+            ids: [batched],
+          })
+        ),
+        "a batch"
+      ).toContain(TAG);
+
+      const later = await inOne(FUTURE)("later");
+      expect(
+        await ownFlushOf(later, () => remove(t, later)),
+        "still to come"
+      ).not.toContain(TAG);
     });
 
     it("expires it when a draft's save and the job publishing it run at once", async () => {

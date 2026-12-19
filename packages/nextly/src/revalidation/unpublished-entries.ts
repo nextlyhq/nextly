@@ -9,7 +9,8 @@
  *   publish, an unpublish or another save in between is never missed.
  * - {@link withRevealedEntries}, of a release that is due, after the commit: it
  *   shows an entry whose stored status still says "draft" until the release
- *   runs. Its lookup uses the pool, which a transaction holding the last
+ *   runs, or until this very write stops it, as deleting the entry does. Its
+ *   lookup uses the pool, which a transaction holding the last
  *   connection could never be given.
  *
  * Every doubt counts as public: expiring a tag for nothing costs a rebuild, and
@@ -44,17 +45,28 @@ export function isUnpublished(args: {
 
 /**
  * `intents`, with the collection tag back on each whose entry a due release
- * shows to visitors (`revealedIn`, the ids it shows of a collection). Where
- * that can't be answered, the tag is put back too.
+ * shows to visitors, or may have until this write (`revealedIn`, which of a
+ * collection's entries). Where that can't be answered, the tag is put back too.
  */
 export async function withRevealedEntries(
   intents: readonly RevalidationIntent[],
-  revealedIn: (collection: string) => Promise<readonly string[]>
+  revealedIn: (
+    collection: string,
+    ids: readonly string[]
+  ) => Promise<readonly string[]>
 ): Promise<RevalidationIntent[]> {
+  const idsOf = new Map<string, string[]>();
+  for (const { unpublished } of intents) {
+    if (unpublished === undefined) continue;
+    const ids = idsOf.get(unpublished.collection) ?? [];
+    idsOf.set(unpublished.collection, [...ids, unpublished.id]);
+  }
+  // Asked once for each collection, however many entries a batch wrote.
   const asked = new Map<string, Promise<readonly string[] | null>>();
   const shown = (collection: string) => {
     const answer =
-      asked.get(collection) ?? revealedIn(collection).catch(() => null);
+      asked.get(collection) ??
+      revealedIn(collection, idsOf.get(collection) ?? []).catch(() => null);
     asked.set(collection, answer);
     return answer;
   };

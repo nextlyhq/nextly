@@ -788,19 +788,14 @@ export class CollectionEntryService extends BaseService {
       await revalidator.flush(
         // Asked now, as the expiry is sent, so a release that fell due since
         // the write is counted; and outside its transaction, as the lookup
-        // takes a connection of its own. Of the table itself, every due
-        // release's entries, where a read asks a memo this process keeps and
-        // leaves out what is held back: more entries are only expired more.
-        await withRevealedEntries(
-          intents,
-          async collection =>
-            (
-              await this.dueReleases.findDueDecisions({
-                scopeKind: "collection",
-                scopeSlug: collection,
-                now: new Date(),
-              })
-            ).reveal
+        // takes a connection of its own.
+        await withRevealedEntries(intents, (collection, entryIds) =>
+          this.dueReleases.heldByDueRelease({
+            scopeKind: "collection",
+            scopeSlug: collection,
+            entryIds,
+            now: new Date(),
+          })
         )
       );
     } catch (error) {
