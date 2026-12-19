@@ -2426,6 +2426,18 @@ describe.each(getConfiguredTestDialects())(
           const wider = { ...TABLET, maxWidth: 950 };
           expect((await save(cookie, [wider])).status).toBe(200);
 
+          // Added again, the size would bring that page's old styles back, so
+          // it waits for the page.
+          const tooSoon = await save(cookie, [wider, MOBILE]);
+          expect(tooSoon.status).toBe(409);
+          expect(JSON.stringify(tooSoon.body)).toContain(
+            "Some content still holds styles for that screen size that could not be removed yet."
+          );
+          expect(await storedList()).toEqual({
+            viewport: [wider],
+            container: [],
+          });
+
           // The page mended and saved, the removal finishes there too, with
           // nobody asking.
           delete probe.pageSaving;
@@ -2441,6 +2453,11 @@ describe.each(getConfiguredTestDialects())(
             heading("a", styledAfter)
           );
           expect((await readSettings(cookie)).removals).toEqual([]);
+          // Now it can be added again, and starts empty there.
+          expect((await save(cookie, [wider, MOBILE])).status).toBe(200);
+          expect((await nodesOf(t, "pages", stuck as string))[0]).toEqual(
+            heading("a", styledAfter)
+          );
         }
       );
 
