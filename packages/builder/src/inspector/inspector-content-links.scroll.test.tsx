@@ -53,9 +53,11 @@ const SITE = {
     },
   ],
 };
+/** What the canvas is drawn with; a case replaces it. */
+let canvas: { siteStyles: unknown; render?: unknown } = { siteStyles: SITE };
 vi.mock("../canvas/canvas-inputs", async original => ({
   ...(await original<object>()),
-  useCanvasInputs: () => ({ siteStyles: SITE }),
+  useCanvasInputs: () => canvas,
 }));
 
 beforeAll(() => {
@@ -78,6 +80,7 @@ beforeEach(() => registerBlocks(coreBlocks as never, { source: "core" }));
 afterEach(() => {
   cleanup();
   clearBlocks();
+  canvas = { siteStyles: SITE };
 });
 
 function nodeOf(
@@ -215,6 +218,37 @@ describe("a block that scrolls inside a linked container", () => {
       );
     }
   );
+
+  const look = { "core/box": { base: { base: { overflow: "auto" } } } };
+  it.each([
+    [
+      "its type's look, stated for the site",
+      "card-effects",
+      { siteStyles: { blockBases: look } },
+    ],
+    [
+      "its type's look, stated for the page",
+      "card-effects",
+      { siteStyles: {}, render: { styleContext: { blockBases: look } } },
+    ],
+    [
+      "a shared style the page is drawn with, whatever the site's are",
+      "card-shared",
+      {
+        siteStyles: { classes: [] },
+        render: { styleContext: { namedClasses: SITE.classes } },
+      },
+    ],
+  ])("is said where it scrolls by %s", (_, id, drawnWith) => {
+    // The control: without those styles, it doesn't scroll.
+    canvas = { siteStyles: {} };
+    expect(scrollLine(linkOf(id))).toBeNull();
+    cleanup();
+    canvas = drawnWith;
+    expect(scrollLine(linkOf(id))?.textContent).toContain(
+      scrollKeepsClicks("Box", "card")
+    );
+  });
 
   it("is said in the decided words", () => {
     expect(scrollKeepsClicks("Box", "card")).toBe(

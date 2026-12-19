@@ -19,6 +19,7 @@ import {
 import {
   drawsStretchedLink,
   scrollingOn,
+  sharedStyleInputs,
   stretchedLinkName,
   writtenLinkName,
 } from "@nextlyhq/blocks-react";
@@ -204,18 +205,21 @@ function LinkScrollNote({
   node: BlockNode | undefined;
   onShow: ((nodeId: string) => void) | undefined;
 }): React.JSX.Element | null {
-  // The site's shared styles as the canvas draws them, which a block may
-  // scroll by; a canvas not drawn yet leaves its own styles to say.
-  const site = useCanvasInputs()?.siteStyles;
+  // The styles a block may scroll by beside its own, reconciled as the
+  // renderer reads them to mark it; a canvas not drawn yet leaves the block's
+  // own, and its type's, to say.
+  const inputs = useCanvasInputs();
   if (node === undefined) return null;
   const definition = getBlock(node.type);
   if (!drawsStretchedLink(definition, node.props)) return null;
+  const site = inputs?.siteStyles;
+  const { namedClasses, blockBases } = sharedStyleInputs(
+    inputs?.render?.styleContext,
+    typeof site === "object" ? site : undefined
+  );
   const scroller = scrollerInside(
     node,
-    scrollingOn({
-      namedClasses: typeof site === "object" ? site.classes : undefined,
-      blocks: { get: getBlock },
-    })
+    scrollingOn({ namedClasses, blockBases, blocks: { get: getBlock } })
   );
   if (scroller === undefined) return null;
   const container = (definition?.editor?.label ?? "block").toLowerCase();
