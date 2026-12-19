@@ -40,6 +40,42 @@ import {
 const LEFT_BOUNDS = PANEL_BOUNDS.left;
 const INSPECTOR_BOUNDS = PANEL_BOUNDS.inspector;
 
+/**
+ * A row scrolled into view (by a keyboard, by a link to a setting) moves its
+ * own panel and nothing else. The words a row hides for screen readers are
+ * absolute boxes: placed outside the panel, they made the editor's frame as
+ * tall as the list, and the frame then scrolled the top bar off the screen,
+ * with no scrollbar to bring it back.
+ */
+test.describe("a panel's row scrolled into view", () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+
+  test("leaves the top bar where it is", async ({ page }) => {
+    const shell = createShellDriver(page);
+    await shell.goto();
+    const topBar = page.getByTestId("top-bar-slot");
+    const before = await topBar.boundingBox();
+    const hidden = page.getByTestId("hidden-words");
+    const start = (await hidden.boundingBox())?.y ?? 0;
+    // CONTROL: below the window, so there is something to scroll.
+    expect(start).toBeGreaterThan(900);
+
+    await hidden.evaluate(element =>
+      element.scrollIntoView({ block: "start" })
+    );
+
+    expect(await topBar.boundingBox()).toEqual(before);
+    expect((await hidden.boundingBox())?.y ?? start).toBeLessThan(900);
+    // Nor can anything else scroll the frame.
+    expect(
+      await page.locator(".nx-builder-chrome").evaluate(frame => {
+        frame.scrollTop = 200;
+        return frame.scrollTop;
+      })
+    ).toBe(0);
+  });
+});
+
 test.describe("the shell's regions", () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 

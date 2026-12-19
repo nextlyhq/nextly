@@ -1065,6 +1065,10 @@ are the things that remove a key first.
 A value returned from `afterChange` reshapes the response and does not change
 what was stored.
 
+**Password fields in hooks.** `beforeChange` gets the password as it was typed,
+in plain text, because core hashes it after the last pre-write hook. Hooks that
+run later get the stored hash. Don't log either one or send it on.
+
 Core still normalises the record between the last pre-write hook and the
 write: passwords are hashed and relationship and upload values reduced to ids
 on collections and Singles alike, and a collection's `slug` is re-sanitised,
