@@ -24,10 +24,11 @@ const SETTLE_MS = 600;
  * {@link SETTLE_MS} after `place` changes, and after the control first
  * appears where `fromArrival` is set; otherwise only a move counts.
  *
- * A settling control is drawn inert (`aria-disabled`), so the press is
- * refused visibly rather than dropped, and so a script that waits for a
- * control to be enabled before it clicks, as browser tests do, waits out
- * the move too. A keyboard press still acts: see `pressRefused`.
+ * A settling control looks as it will: dimming it for the moment would flash
+ * the bar on every move. It is marked `aria-disabled`, so assistive technology
+ * hears that it does not act yet, and a script that waits for a control to be
+ * enabled before it clicks, as browser tests do, waits out the move too. A
+ * keyboard press still acts: see `pressRefused`.
  */
 export function useSettling(
   place: string,
