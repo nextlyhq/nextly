@@ -199,7 +199,7 @@ test.describe("the top bar's far end", () => {
     await expect(status(page)).toHaveText("Page status: Draft");
   });
 
-  test("Save, then Publish with the mouse as soon as the save has answered, publishes", async ({
+  test("Save, then Publish with the mouse as soon as Save reads Saved, publishes", async ({
     page,
   }) => {
     // A live page's Publish kept its words only once the page had been read
@@ -227,6 +227,8 @@ test.describe("the top bar's far end", () => {
     const saved = pageWrite(page, id);
     await saveButton(page).click();
     await saved;
+    // Until then the Save is still running, and a press meanwhile is ignored.
+    await expect(saveButton(page)).toHaveText("Saved");
     // By the pointer alone, where the button stood before the save: a
     // locator's own click would first wait until the button takes one.
     await page.mouse.click(box.x + box.width - 8, box.y + box.height / 2);
