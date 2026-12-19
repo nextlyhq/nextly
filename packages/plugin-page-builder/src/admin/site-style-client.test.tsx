@@ -752,51 +752,59 @@ describe("a save merged onto the newest stored copy", () => {
     expect(writes.at(-1)).toEqual({ classes: [mine, theirHero], _rev: "9" });
   });
 
-  it("takes back a screen size change and puts it forward again, keeping the size someone else added", async () => {
-    // Mine renamed Mobile in a list opened before another author added Large,
-    // which the site kept. Undo and Redo move my change alone.
-    const tablet = { id: "tablet", label: "Tablet", maxWidth: 900 };
-    const mobile = { id: "mobile", label: "Mobile", maxWidth: 600 };
-    const large = { id: "large", label: "Large", maxWidth: 1400 };
-    const phone = { ...mobile, label: "Phone" };
-    const setOf = (...viewport: (typeof tablet)[]) => ({
-      viewport,
-      container: [],
-    });
-    // The site's side: the route's own merge, onto the list as it stands.
-    let site = setOf(tablet, mobile, large);
-    writeBehaviour = async () => {
-      const { body } = routeWrites.at(-1) as {
-        body: { breakpoints: typeof site; base: typeof site };
-      };
-      const merged = mergeBreakpoints(body.base, body.breakpoints, site);
-      if ("refused" in merged) throw new Error(merged.refused);
-      const replaced = site;
-      site = merged.set as typeof site;
-      return { message: "Saved.", item: { breakpoints: site, replaced } };
-    };
-    const { steps, wrapper } = keptSteps();
-    readAnswer = {
-      data: { breakpoints: site, _rev: "6" },
-      isPending: false,
-      error: null,
-    };
-    const { result } = renderHook(() => useSaveSiteStyle(), { wrapper });
-    await act(async () => {
-      await result.current.save("breakpoints", setOf(tablet, phone), {
-        base: setOf(tablet, mobile),
+  const tablet = { id: "tablet", label: "Tablet", maxWidth: 900 };
+  const mobile = { id: "mobile", label: "Mobile", maxWidth: 600 };
+  const large = { id: "large", label: "Large", maxWidth: 1400 };
+  it.each([
+    ["added a size", [tablet], [large]],
+    ["renamed one", [{ ...tablet, label: "iPad" }], []],
+    ["gave one a new width", [{ ...tablet, maxWidth: 1000 }], []],
+    ["removed one", [], []],
+  ])(
+    "takes back a screen size change and puts it forward again, where someone else %s meanwhile",
+    async (_, theirTablet, added) => {
+      // Mine renamed Mobile in a list opened before their change, which the
+      // site kept. Undo and Redo move my change alone.
+      const phone = { ...mobile, label: "Phone" };
+      const setOf = (...viewport: (typeof tablet)[]) => ({
+        viewport,
+        container: [],
       });
-    });
-    expect(site.viewport).toEqual([tablet, phone, large]);
-    await act(async () => {
-      await steps[0]?.undo();
-    });
-    expect(site.viewport).toEqual([tablet, mobile, large]);
-    await act(async () => {
-      await steps[0]?.redo();
-    });
-    expect(site.viewport).toEqual([tablet, phone, large]);
-  });
+      // The site's side: the route's own merge, onto the list as it stands.
+      let site = setOf(...theirTablet, mobile, ...added);
+      writeBehaviour = async () => {
+        const { body } = routeWrites.at(-1) as {
+          body: { breakpoints: typeof site; base: typeof site };
+        };
+        const merged = mergeBreakpoints(body.base, body.breakpoints, site);
+        if ("refused" in merged) throw new Error(merged.refused);
+        const replaced = site;
+        site = merged.set as typeof site;
+        return { message: "Saved.", item: { breakpoints: site, replaced } };
+      };
+      const { steps, wrapper } = keptSteps();
+      readAnswer = {
+        data: { breakpoints: site, _rev: "6" },
+        isPending: false,
+        error: null,
+      };
+      const { result } = renderHook(() => useSaveSiteStyle(), { wrapper });
+      await act(async () => {
+        await result.current.save("breakpoints", setOf(tablet, phone), {
+          base: setOf(tablet, mobile),
+        });
+      });
+      expect(site.viewport).toEqual([...theirTablet, phone, ...added]);
+      await act(async () => {
+        await steps[0]?.undo();
+      });
+      expect(site.viewport).toEqual([...theirTablet, mobile, ...added]);
+      await act(async () => {
+        await steps[0]?.redo();
+      });
+      expect(site.viewport).toEqual([...theirTablet, phone, ...added]);
+    }
+  );
 
   it("writes the section alone, unmerged, when the read gives no version", async () => {
     // A server that issues no versions: the write is made as it always was.
