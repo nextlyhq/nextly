@@ -16,7 +16,7 @@
 import { useCallback, useRef, useState } from "react";
 
 import { toast } from "@admin/components/ui";
-import { apiErrorMessage } from "@admin/lib/api/parseApiError";
+import { failureWords } from "@admin/lib/api/no-answer";
 
 import { MOVED_MESSAGE, submitBusy } from "./submit-outcome";
 import type {
@@ -204,7 +204,7 @@ export function useStoringGate(
           if (isLatest()) {
             tracked.failed.set(
               label,
-              apiErrorMessage(error, "it couldn't be saved.")
+              failureWords(error, "it couldn't be saved.")
             );
           }
         }
@@ -284,7 +284,7 @@ export function useStoringGate(
       return {
         ok: false,
         reason: "failed",
-        message: apiErrorMessage(error, "An open edit couldn't be committed."),
+        message: failureWords(error, "An open edit couldn't be committed."),
         beforeWrite: true,
       };
     }

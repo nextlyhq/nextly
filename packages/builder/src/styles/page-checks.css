@@ -104,6 +104,7 @@
 
 /* The groups scroll between the heading and the note. */
 .nx-page-checks__groups {
+  position: relative;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
