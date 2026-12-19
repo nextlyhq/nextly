@@ -75,6 +75,7 @@ import {
   SITE_SETTINGS_WRITE_CONTEXT,
   SITE_STYLE_SLUG,
 } from "../site-style-storage";
+import { readStoredJson } from "../stored-json";
 
 const ORIGIN = "http://localhost";
 const CSRF = "c".repeat(64);
@@ -432,7 +433,19 @@ describe.each(getConfiguredTestDialects())(
       return response.status;
     }
 
-    /** One of the plugin's site routes, through the real dispatcher. */
+    /** The list a save is made from: the stored one, or `null` for the code's. */
+    async function storedList(): Promise<unknown> {
+      const row = (await current?.nextly.findSingle({
+        slug: SITE_STYLE_SLUG,
+        overrideAccess: true,
+      })) as Record<string, unknown> | undefined;
+      return readStoredJson(row?.breakpoints) ?? null;
+    }
+
+    /**
+     * One of the plugin's site routes, through the real dispatcher. A save of
+     * the screen sizes goes with the list it was made from, as Settings sends.
+     */
     async function post(
       cookie: string,
       route: string[],
@@ -452,7 +465,11 @@ describe.each(getConfiguredTestDialects())(
             origin: ORIGIN,
             "content-type": "application/json",
           },
-          body: JSON.stringify(body),
+          body: JSON.stringify(
+            route.join("/") === "site/breakpoints"
+              ? { base: await storedList(), ...(body as object) }
+              : body
+          ),
         }),
         { params: Promise.resolve({ params: path }) }
       );

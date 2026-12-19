@@ -193,6 +193,8 @@ describe.each(getConfiguredTestDialects())(
       const cookie = await holding(t, "manage-page-builder-site");
       const answer = await call("POST", plugin("site", "breakpoints"), cookie, {
         breakpoints: TABLET,
+        // The list the site's code states: the one in force until now.
+        base: null,
       });
       expect(answer.status).toBe(200);
       expect(await storedBreakpoints(t)).toMatchObject(TABLET);
@@ -736,6 +738,7 @@ describe.each(getConfiguredTestDialects())(
           cookie,
           {
             breakpoints: TABLET,
+            base: CODE_TABLET,
           }
         );
         expect(saved.status).toBe(200);
@@ -748,6 +751,7 @@ describe.each(getConfiguredTestDialects())(
         // a later code value reaches the site.
         const back = await call("POST", plugin("site", "breakpoints"), cookie, {
           breakpoints: CODE_TABLET,
+          base: TABLET,
         });
         expect(back.status).toBe(200);
         expect(await storedBreakpoints(t)).toBeNull();

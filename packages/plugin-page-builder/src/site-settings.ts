@@ -77,7 +77,10 @@ import {
   type SiteBreakpointUndo,
   type StoredSiteStyle,
 } from "./library-contract";
-import { mergeBreakpoints } from "./site-breakpoints-merge";
+import {
+  mergeBreakpoints,
+  unsaidChangeRefusal,
+} from "./site-breakpoints-merge";
 import {
   emptiedSetRefusal,
   resolveSiteStyle,
@@ -328,41 +331,43 @@ interface SentBreakpoints {
   readonly base: SiteBreakpointsRequest["base"];
 }
 
-/** What a save changing a size someone else changed since is told. */
-function changedByBoth(names: readonly string[]): string {
-  const sizes = names.map(name => `"${name}"`).join(", ");
-  return `Someone else changed ${sizes} while you were editing, so nothing was saved. Reload to see their change, then make yours again.`;
-}
-
 /**
  * The list a save stores on the site as `stored` has it: what the person
- * changed made on the list as it is now, where they said which they began
- * from (`mergeBreakpoints`), else their list as sent. Refused where someone
- * else changed the same size since. `null` where that is the code's own list.
+ * changed made on the list as it is now (`mergeBreakpoints`). `null` where
+ * that is the code's own list. Refused where someone else changed the same
+ * size since, and, for a list sent without the one it was made from, where it
+ * would take out or change a size stored now: nobody can tell whether its
+ * sender meant to. A `null` is no list made from another, but the stored one
+ * cleared on purpose, so it needs none.
  */
 function breakpointsToStore(
   { sent, base }: SentBreakpoints,
   stored: StoredSiteStyle,
   removal: BreakpointRemoval
 ): SiteBreakpointsRequest["breakpoints"] {
-  if (base === undefined) return leftToTheCode(sent, removal.defaults);
+  const now = siteBreakpoints(currentStyle(removal, stored));
+  if (base === undefined) {
+    const refused = sent === null ? undefined : unsaidChangeRefusal(sent, now);
+    if (refused !== undefined) {
+      throw NextlyError.validation({
+        errors: [{ path: "base", code: "REQUIRED", message: refused }],
+      });
+    }
+    return leftToTheCode(sent, removal.defaults);
+  }
   // A cleared list is the code's, which the site then draws with.
   const code = siteBreakpoints(removal.defaults);
-  const merge = mergeBreakpoints(
-    base ?? code,
-    sent ?? code,
-    siteBreakpoints(currentStyle(removal, stored))
-  );
-  if ("clashes" in merge) {
+  const merge = mergeBreakpoints(base ?? code, sent ?? code, now);
+  if ("refused" in merge) {
     throw NextlyError.conflict({
       reason: "state",
-      message: changedByBoth(merge.clashes),
+      message: merge.refused,
       logContext: { reason: "breakpoints-changed-by-both" },
     });
   }
-  // Two lists each allowed can make one too long.
-  const { issues } = checkStoredBreakpoints(merge.set);
-  if (issues.length > 0) throw invalidBreakpoints(issues);
+  // Two people removing a size each can leave none, as one may not.
+  const emptied = emptiedSetRefusal(merge.set, removal.defaults);
+  if (emptied !== undefined) throw invalidBreakpoints([emptied]);
   return leftToTheCode(merge.set, removal.defaults);
 }
 

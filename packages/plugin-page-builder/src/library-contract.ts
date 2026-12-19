@@ -641,11 +641,17 @@ export const SITE_BREAKPOINTS_ROUTE_PATH = "/site/breakpoints";
 export interface SiteBreakpointsRequest {
   readonly breakpoints: BreakpointSet | null;
   /**
-   * The list `breakpoints` was made from, as the person was shown it. The
-   * save then changes only what they changed, on the list as it is stored by
-   * then, and is refused where someone else changed the same size since.
-   * `null` is the list the site's code states, as it is for `breakpoints`.
-   * Without it `breakpoints` is stored whole, whatever is there.
+   * The list `breakpoints` was made from: what Settings showed, or what
+   * {@link SITE_SETTINGS_ROUTE_PATH} answered. The save then makes only the
+   * changes between the two, on the list as it is stored by then, and is
+   * refused where someone else changed the same size since. So a size is
+   * removed on purpose by stating it here and leaving it out of
+   * `breakpoints`. `null` is the list the site's code states, as it is for
+   * `breakpoints`.
+   *
+   * Without it a list can only add sizes: one that leaves out or changes a
+   * size stored now is refused, naming it. Clearing the stored list (a
+   * `null`) needs none.
    *
    * @experimental
    */

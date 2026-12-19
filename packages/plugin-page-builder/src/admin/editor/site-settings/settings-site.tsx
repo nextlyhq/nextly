@@ -679,7 +679,6 @@ function ScreenSizesTab({
         <BreakpointSteps
           removal={steps}
           undo={undo}
-          current={manager.value}
           onClose={onClose}
           onEditBreakpoints={() => setEditRequest(value => value + 1)}
         />
@@ -862,13 +861,11 @@ function undoes(step: UndoStep, runId: string): boolean {
 function BreakpointSteps({
   removal,
   undo,
-  current,
   onClose,
   onEditBreakpoints,
 }: {
   removal: BreakpointRemoval;
   undo: BreakpointUndo;
-  current: BreakpointSet;
   onClose: () => void;
   onEditBreakpoints: () => void;
 }): JSX.Element {
@@ -876,7 +873,6 @@ function BreakpointSteps({
     return (
       <RemovalStepPanel
         removal={removal}
-        current={current}
         baseLabel={BASE_DEVICE_LABEL}
         onClose={onClose}
       />

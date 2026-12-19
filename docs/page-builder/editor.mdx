@@ -1721,7 +1721,8 @@ see it only if your role may manage the page builder's site settings.
   **Edit screen sizes** opens the editor in place. **Save screen sizes** stores your
   changes at once, after checking them, and **Cancel** leaves the sizes as they were. If
   someone else saved while you were editing, their changes are kept beside yours; where you
-  both changed the same size, nothing is saved and the message names it. If you close
+  both changed the same size, or the two lists can't go together, nothing is saved, the
+  message says why, and your changes stay on screen until you reload. If you close
   Site settings with an edit open, it asks before throwing the edit away.
 - **Site header** and **Site footer** choose what every page that doesn't choose its own header
   or footer shows, or **None** (see
@@ -1729,6 +1730,32 @@ see it only if your role may manage the page builder's site settings.
 
 The site's screen sizes (breakpoints) change only here. A write to the site style that changes them
 any other way, through the API or the site style's own form, is refused.
+
+A script of your own changes them as Settings does (`@experimental`), with a `POST` to
+`/admin/api/plugins/@nextlyhq/plugin-page-builder/site/breakpoints` from a session that may manage the
+page builder's site settings:
+
+```json
+{
+  "base": {
+    "viewport": [
+      { "id": "tablet", "label": "Tablet", "maxWidth": 1024 },
+      { "id": "mobile", "label": "Mobile", "maxWidth": 640 }
+    ],
+    "container": []
+  },
+  "breakpoints": {
+    "viewport": [{ "id": "tablet", "label": "Tablet", "maxWidth": 1024 }],
+    "container": []
+  }
+}
+```
+
+`base` is the list your change starts from: the `breakpoints` a `GET` of `site/settings`, beside that
+address, answers. `breakpoints` is the list you want. Only the difference is saved, so this removes
+Mobile and keeps a size someone added in the meantime. Without `base` a list can only add sizes: one
+that leaves out or changes a size the site has is refused, and the message names it. Send
+`"breakpoints": null` to go back to the sizes your code sets.
 
 ### A plugin's tab in Settings
 

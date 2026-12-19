@@ -163,10 +163,16 @@ const ctx: BreakpointsRouteContext = {
   caller: { authMethod: "session", can: async () => true } as never,
 };
 
-const post = (breakpoints: unknown) =>
+/** A confirmed save of `breakpoints`, made from `base`, as Settings sends it. */
+const post = (breakpoints: unknown, base: unknown = set(DESKTOP, TABLET)) =>
   new Request("http://local/site/breakpoints", {
     method: "POST",
-    body: JSON.stringify({ breakpoints, confirmRemoval: true, version: "1" }),
+    body: JSON.stringify({
+      breakpoints,
+      base,
+      confirmRemoval: true,
+      version: "1",
+    }),
   });
 
 async function refusal(run: Promise<unknown>): Promise<unknown> {
@@ -259,7 +265,11 @@ describe("a breakpoint save racing another save of the site style", () => {
       writeSiteBreakpoints(post(set(DESKTOP)), ctx, single.nextly, removal)
     );
 
-    expect(refused).toMatchObject({ code: "STALE_VERSION" });
+    // Read once more, the site is no longer the one the person was shown.
+    expect(refused).toMatchObject({
+      code: "CONFLICT",
+      publicMessage: expect.stringContaining("Check again") as string,
+    });
     expect(single.nextly.updateSingle).toHaveBeenCalledTimes(3);
     expect(single.doc.breakpoints).toEqual(set(DESKTOP, TABLET));
     expect(abandon).toHaveBeenCalledWith("run-1");
@@ -462,7 +472,7 @@ describe("a re-add whose old runs cannot give up their claim", () => {
 
     await expect(
       writeSiteBreakpoints(
-        post(set(DESKTOP, TABLET)),
+        post(set(DESKTOP, TABLET), set(DESKTOP)),
         ctx,
         single.nextly,
         removal

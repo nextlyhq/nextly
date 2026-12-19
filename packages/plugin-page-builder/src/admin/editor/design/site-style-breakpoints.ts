@@ -29,21 +29,17 @@ import { useSaveSiteStyle } from "../../site-style-client";
  */
 export function useBreakpointWriter(
   configSiteStyle: SiteStyleData | undefined
-): (next: BreakpointSet, from?: BreakpointSet) => Promise<string | undefined> {
+): (next: BreakpointSet, from: BreakpointSet) => Promise<string | undefined> {
   const { save: saveSiteStyle } = useSaveSiteStyle();
 
   return useCallback(
     async (
       next: BreakpointSet,
-      from?: BreakpointSet
+      from: BreakpointSet
     ): Promise<string | undefined> => {
       const refused = emptiedSetRefusal(next, configSiteStyle);
       if (refused !== undefined) return refused;
-      const result = await saveSiteStyle(
-        "breakpoints",
-        next,
-        from === undefined ? undefined : { base: from }
-      );
+      const result = await saveSiteStyle("breakpoints", next, { base: from });
       if (result.saved) return undefined;
       const reasons = Object.values(result.issues);
       // `issues` can be empty on a refusal the transport could not describe.

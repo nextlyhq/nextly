@@ -53,6 +53,8 @@ export type RemovalStep =
   | {
       readonly kind: "checking";
       readonly next: BreakpointSet;
+      /** The set the author began from, which the rows are listed from. */
+      readonly from: BreakpointSet;
       readonly labels: readonly string[];
       /**
        * Whether the save it found nothing stored for is out: then it can no
@@ -533,6 +535,7 @@ export function useBreakpointRemoval({
     setOwn({
       kind: "checking",
       next,
+      from,
       labels: dropped.map(id => named.get(id) ?? id),
     });
     return new Promise(resolve => {
