@@ -719,6 +719,38 @@ describe("removing a breakpoint in Settings", () => {
     expect(screen.getByRole("button", { name: "Remove Large" })).toBeTruthy();
   });
 
+  it("lists the code's own sizes once a removal leaves the site with those", async () => {
+    // Large was added here; someone else takes it out under the open draft,
+    // and this draft takes Mobile out: what is left is the code's own list,
+    // which the route stores as nothing.
+    const large = { id: "large", label: "Large", maxWidth: 1400 };
+    siteRead = {
+      ...siteRead,
+      breakpoints: { ...SET, viewport: [large, ...SET.viewport] },
+      breakpointsFromCode: {
+        code: WITHOUT_MOBILE,
+        changed: true,
+        locked: false,
+      },
+    };
+    confirmAnswer = async () => ({
+      message: "Saved.",
+      item: { breakpoints: null, replaced: SET },
+    });
+    show();
+    await removeMobile();
+    await userEvent.click(
+      await screen.findByRole("button", {
+        name: "Remove Mobile and its styles",
+      })
+    );
+    await waitFor(() => expect(sent("confirmRemoval")).toHaveLength(1));
+
+    // Before Settings' own read brings it.
+    await waitFor(() => expect(screen.queryByText("Large")).toBeNull());
+    expect(screen.getAllByText("Tablet").length).toBeGreaterThan(0);
+  });
+
   it("reads the finished run's own status, past any cap on the tab's list", async () => {
     confirmAnswer = saved(true, 2);
     statusRead = reads([

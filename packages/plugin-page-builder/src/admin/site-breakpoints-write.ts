@@ -37,11 +37,18 @@ export type BreakpointsSaveAnswer =
   | undefined
   | { readonly stored: BreakpointSet };
 
-/** The answer of a save that went through, from the list the route stored. */
+/**
+ * The answer of a save that went through, from the list the route stored.
+ * `null` there is the code's own list in use again, so the answer names
+ * `code`, the sizes the site has with nothing stored: taken for no answer,
+ * the list sent would stay on screen, with a size the site no longer has.
+ */
 export function savedWith(
-  stored: BreakpointSet | null | undefined
+  stored: BreakpointSet | null | undefined,
+  code: BreakpointSet | undefined
 ): BreakpointsSaveAnswer {
-  return stored === null || stored === undefined ? undefined : { stored };
+  const now = stored === null ? code : stored;
+  return now === undefined ? undefined : { stored: now };
 }
 
 /**

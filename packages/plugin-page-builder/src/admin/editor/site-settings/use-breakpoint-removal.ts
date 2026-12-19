@@ -132,6 +132,8 @@ export interface BreakpointRemovalOptions {
   readonly reread: () => void;
   /** Read the site's style again, so the canvas draws the stored set. */
   readonly refreshStyle: () => void;
+  /** The sizes the site has with none stored, where the tab's read says. */
+  readonly codeSizes: BreakpointSet | undefined;
 }
 
 /** How long to wait between calls carrying a removal on. */
@@ -370,6 +372,7 @@ export function useBreakpointRemoval({
   undoable,
   reread,
   refreshStyle,
+  codeSizes,
 }: BreakpointRemovalOptions): BreakpointRemoval {
   const [own, setOwn] = useState<RemovalStep>({ kind: "idle" });
   const [generation, setGeneration] = useState(0);
@@ -488,7 +491,7 @@ export function useBreakpointRemoval({
         refreshStyle();
         reread();
         // Stored: the editor closes on the set the site holds now.
-        answerEditor(savedWith(saved.breakpoints));
+        answerEditor(savedWith(saved.breakpoints, codeSizes));
         if (turn.current === asked) afterSave(asked, saved, dryRun);
       },
       (error: unknown) => {

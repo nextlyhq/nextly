@@ -62,6 +62,7 @@ import {
 import { createPortal } from "react-dom";
 
 import type { SiteSettingsRead } from "../../../library-contract";
+import { siteBreakpoints } from "../../../site-style";
 import type { SiteFontsTab as SiteFontsTabPart } from "../../fonts/fonts-tab";
 import { lazyPart } from "../../lazy-part";
 import { GeneralTab } from "../../settings/general-tab";
@@ -625,6 +626,9 @@ function ScreenSizesTab({
   onClose: () => void;
 }): JSX.Element {
   const { refresh, ...manager } = breakpoints;
+  // Where the sizes come from when the site's code sets them: each size
+  // changed here is tagged, and a set the code locks is not edited here.
+  const fromCode = read.breakpointsFromCode;
   const removal = useBreakpointRemoval({
     save: async (next, from) => {
       const answer = await manager.onSave(next, from);
@@ -634,6 +638,10 @@ function ScreenSizesTab({
     undoable: read.undoable,
     reread,
     refreshStyle: refresh,
+    codeSizes:
+      fromCode === undefined
+        ? undefined
+        : siteBreakpoints({ breakpoints: fromCode.code }),
   });
   const undo = useBreakpointUndo({
     undoable: read.undoable,
@@ -654,9 +662,6 @@ function ScreenSizesTab({
   useEffect(() => {
     onSavingBreakpoints(saving);
   }, [saving, onSavingBreakpoints]);
-  // Where the sizes come from when the site's code sets them: each size
-  // changed here is tagged, and a set the code locks is not edited here.
-  const fromCode = read.breakpointsFromCode;
   const changedTags = changedHereTags(manager.value, fromCode);
   const locked = fromCode?.locked === true;
   // Reloaded, the editor starts again from the stored set, with no draft.

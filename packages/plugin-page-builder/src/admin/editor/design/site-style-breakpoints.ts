@@ -8,7 +8,11 @@
 import type { BreakpointSet } from "@nextlyhq/blocks-engine";
 import { useCallback } from "react";
 
-import { emptiedSetRefusal, type SiteStyleData } from "../../../site-style";
+import {
+  emptiedSetRefusal,
+  siteBreakpoints,
+  type SiteStyleData,
+} from "../../../site-style";
 import {
   savedWith,
   type BreakpointsSaveAnswer,
@@ -50,7 +54,10 @@ export function useBreakpointWriter(
       // The list as stored, with what someone else added since: what Settings
       // shows until its own read brings it.
       if (result.saved) {
-        return savedWith(result.stored as BreakpointSet | null | undefined);
+        return savedWith(
+          result.stored as BreakpointSet | null | undefined,
+          siteBreakpoints(configSiteStyle)
+        );
       }
       const reasons = Object.values(result.issues);
       // `issues` can be empty on a refusal the transport could not describe.
