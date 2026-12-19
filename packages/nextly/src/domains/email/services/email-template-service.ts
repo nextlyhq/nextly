@@ -1740,16 +1740,39 @@ export class EmailTemplateService extends BaseService {
     template: EmailTemplateRecord | null;
     preferCode: boolean;
   }> {
-    const row = await this.getRowBySlug(slug);
-    const template = row ? this.toRecord(row) : this.shippedCopy(slug);
-    const preferCode = row ? prefersCode(row) : true;
+    this.learnOwners();
+    const asked = await this.storedOrShipped(slug);
+    // Nobody can say whether a plugin's template follows another's switch
+    // while the running plugins are unknown. Refused rather than sent against
+    // it: the caller sees a failed send, which it can try again.
+    if (!this.registry.complete && asked.template?.owner.kind === "plugin") {
+      throw NextlyError.internal({
+        logContext: { reason: "email-template-owners-unknown", slug },
+      });
+    }
     const replaced = this.registry.owned.get(slug)?.sentInPlaceOf;
-    if (template === null || replaced === undefined)
-      return { template, preferCode };
-    return {
-      template: offWith(template, await this.getRowBySlug(replaced)),
-      preferCode,
-    };
+    if (asked.template === null || replaced === undefined) return asked;
+    const { template: other } = await this.storedOrShipped(replaced);
+    return { ...asked, template: offWith(asked.template, other) };
+  }
+
+  /**
+   * Register the running owners where this process has not yet: a start does
+   * so after it begins answering, and a send or a read can come first.
+   */
+  private learnOwners(): void {
+    if (!this.registry.complete) this.configureOwnershipFromConfig();
+  }
+
+  /** A template's row, or with none, its owner's shipped copy; and whether the site's code comes first. */
+  private async storedOrShipped(slug: string): Promise<{
+    template: EmailTemplateRecord | null;
+    preferCode: boolean;
+  }> {
+    const row = await this.getRowBySlug(slug);
+    return row
+      ? { template: this.toRecord(row), preferCode: prefersCode(row) }
+      : { template: this.shippedCopy(slug), preferCode: true };
   }
 
   /**
@@ -1757,9 +1780,6 @@ export class EmailTemplateService extends BaseService {
    * row of it; null for a slug no running owner has. Nothing is written.
    */
   private shippedCopy(slug: string): EmailTemplateRecord | null {
-    // The process may not have registered its owners yet, as it stores no
-    // template before it does.
-    if (!this.registry.complete) this.configureOwnershipFromConfig();
     const entry = this.registry.owned.get(slug);
     return entry
       ? this.toRecord(this.ownedRow(entry, shippedId(slug), new Date()))
@@ -2739,7 +2759,7 @@ export class EmailTemplateService extends BaseService {
   private async reconcileStoredTemplates(): Promise<
     EngineMarks | null | undefined
   > {
-    if (!this.registry.complete) this.configureOwnershipFromConfig();
+    this.learnOwners();
     await this.migrateLegacyLayout();
 
     await this.backfillTemplateKinds();
@@ -3238,6 +3258,7 @@ export class EmailTemplateService extends BaseService {
    * there are.
    */
   async brandReach(): Promise<BrandReach[]> {
+    this.learnOwners();
     const rows = (await this.db
       .select()
       .from(this.emailTemplates)
@@ -3260,7 +3281,9 @@ export class EmailTemplateService extends BaseService {
         await this.reachOf(row, records[i], {
           find: id => byId.get(id) ?? null,
           defaultLayout,
-          bySlug: slug => records.find(other => other.slug === slug) ?? null,
+          bySlug: slug =>
+            records.find(other => other.slug === slug) ??
+            this.shippedCopy(slug),
           kept,
         })
       );

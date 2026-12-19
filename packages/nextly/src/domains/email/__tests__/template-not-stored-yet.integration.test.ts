@@ -12,8 +12,14 @@
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
+import { container } from "../../../di/container";
 import type { PluginEmailTemplate } from "../../../plugins/contributions";
-import { ownershipFromConfig, sendSource } from "../template-ownership";
+import type { EmailTemplateService } from "../services/email-template-service";
+import {
+  ownershipFromConfig,
+  sendSource,
+  type TemplateOwnerRegistry,
+} from "../template-ownership";
 
 import {
   openTemplateStore,
@@ -159,15 +165,29 @@ describe.each(TEMPLATE_STORE_DIALECTS.filter(({ url }) => url !== null))(
       });
     });
 
+    const SHORT: PluginEmailTemplate = {
+      ...NOTE,
+      slug: "shop-note-short",
+      sentInPlaceOf: NOTE.slug,
+    };
+
+    /** Both stored by an earlier start, and the first since switched off by the site. */
+    async function firstSwitchedOff(): Promise<void> {
+      const earlier = running(NOTE, SHORT);
+      await earlier.ensureBuiltInTemplates();
+      const first = await earlier.getTemplateBySlug(NOTE.slug);
+      await earlier.updateTemplate(String(first?.id), { isActive: false });
+    }
+
+    /** Why the brand settings don't reach the short one, as the admin says it. */
+    const shortReach = async (service: EmailTemplateService) =>
+      (await service.brandReach()).find(({ slug }) => slug === SHORT.slug)
+        ?.reason;
+
     it("is off while the one it is sent in place of is, stored or not", async () => {
-      const short: PluginEmailTemplate = {
-        ...NOTE,
-        slug: "shop-note-short",
-        sentInPlaceOf: NOTE.slug,
-      };
-      const service = running(NOTE, short);
+      const service = running(NOTE, SHORT);
       const isOn = async () => {
-        const { template } = await service.resolveForSend(short.slug);
+        const { template } = await service.resolveForSend(SHORT.slug);
         return template?.isActive;
       };
       const set = async (slug: string, isActive: boolean) => {
@@ -184,7 +204,7 @@ describe.each(TEMPLATE_STORE_DIALECTS.filter(({ url }) => url !== null))(
       // The row of the short one gone, its shipped copy is off as well.
       await store.exec(
         `DELETE FROM ${store.q("email_templates")} WHERE ${store.q("slug")} = ?`,
-        [short.slug]
+        [SHORT.slug]
       );
       expect(await isOn()).toBe(false);
 
@@ -192,11 +212,70 @@ describe.each(TEMPLATE_STORE_DIALECTS.filter(({ url }) => url !== null))(
       await set(NOTE.slug, true);
       expect(await isOn()).toBe(true);
       // And its own switch is still its own.
-      await set(short.slug, false);
+      await set(SHORT.slug, false);
       expect(await isOn()).toBe(false);
       expect((await service.resolveForSend(NOTE.slug)).template?.isActive).toBe(
         true
       );
+    });
+
+    it("follows the other's switch before this process has registered its owners", async () => {
+      await firstSwitchedOff();
+
+      container.registerSingleton("config", () => ({
+        plugins: [
+          { name: "shop", contributes: { emailTemplates: [NOTE, SHORT] } },
+        ],
+      }));
+      try {
+        // A new process's service each time, with nothing registered yet.
+        expect(
+          (await store.newService().resolveForSend(SHORT.slug)).template
+        ).toMatchObject({ slug: SHORT.slug, isActive: false });
+        expect(await shortReach(store.newService())).toBe("inactive");
+      } finally {
+        container.clear();
+      }
+    });
+
+    it("is not sent at all while nobody can say which plugins run, and is once they can", async () => {
+      await firstSwitchedOff();
+      const service = store.newService();
+
+      await expect(service.resolveForSend(SHORT.slug)).rejects.toMatchObject({
+        code: "INTERNAL_ERROR",
+      });
+
+      service.configureOwnership({
+        plugins: [{ name: "shop", templates: [NOTE, SHORT] }],
+      });
+      expect(
+        (await service.resolveForSend(SHORT.slug)).template?.isActive
+      ).toBe(false);
+    });
+
+    it("follows the switch its owner ships the other with, while that one is not stored", async () => {
+      const service = running(NOTE, SHORT);
+      // No plugin can ship a template switched off yet, so its default is
+      // set here as one that could would leave it.
+      const { owned } = (
+        service as unknown as { registry: TemplateOwnerRegistry }
+      ).registry;
+      const first = owned.get(NOTE.slug);
+      if (first === undefined) throw new Error("expected the template");
+      first.defaults.isActive = false;
+
+      expect(
+        (await service.resolveForSend(SHORT.slug)).template?.isActive
+      ).toBe(false);
+
+      // Nor does the admin say otherwise, once the short one alone is stored.
+      await service.ensureBuiltInTemplates();
+      await store.exec(
+        `DELETE FROM ${store.q("email_templates")} WHERE ${store.q("slug")} = ?`,
+        [NOTE.slug]
+      );
+      expect(await shortReach(service)).toBe("inactive");
     });
 
     it("still gives way to the site's code version", async () => {
