@@ -23,6 +23,9 @@ const FOLDERS = [
   resolve(STYLES, "../../../builder/src/styles"),
 ];
 
+/** The positions that make an element hold the absolute boxes inside it. */
+const HOLDS = new Set(["relative", "absolute", "fixed", "sticky"]);
+
 /** Each rule that scrolls down its content, and whether it is positioned. */
 function scrollers(css: string): { rule: string; positioned: boolean }[] {
   const found: { rule: string; positioned: boolean }[] = [];
@@ -40,7 +43,7 @@ function scrollers(css: string): { rule: string; positioned: boolean }[] {
     if (scrolls) {
       found.push({
         rule: generate(node.prelude),
-        positioned: declared.has("position"),
+        positioned: HOLDS.has(declared.get("position") ?? "static"),
       });
     }
   });
@@ -56,6 +59,15 @@ describe("a part of the editor that scrolls", () => {
 
   it("is found in the sheets", () => {
     expect(all.length).toBeGreaterThan(20);
+  });
+
+  it("is told from one with no position, or with one that holds nothing", () => {
+    const read = (position: string) =>
+      scrollers(`.list{${position}overflow-y:auto}`)[0]?.positioned;
+    expect(read("position:relative;")).toBe(true);
+    expect(read("position:sticky;")).toBe(true);
+    expect(read("position:static;")).toBe(false);
+    expect(read("")).toBe(false);
   });
 
   it("is positioned, so the words its rows hide scroll with them", () => {

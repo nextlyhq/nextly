@@ -213,13 +213,12 @@
  * off the panel, which then scrolled sideways. The name on the row's left
  * already names them, so the bound field's own isn't drawn a second time.
  */
-.nx-inspector__field--exposed:has(> .nx-inspector__exposed .nx-binding)
-  > .nx-inspector__exposed {
+.nx-inspector__field--exposed:has(.nx-binding) > .nx-inspector__exposed {
   grid-column: 1 / -1;
   grid-row: 2;
 }
 
-.nx-inspector__field--exposed:has(> .nx-inspector__exposed .nx-binding)
+.nx-inspector__field--exposed:has(.nx-binding)
   > .nx-style-inspector__colour-notes {
   grid-row: 3;
 }
