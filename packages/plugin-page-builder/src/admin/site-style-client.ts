@@ -93,6 +93,10 @@ import {
 } from "../site-style-versioned-save";
 
 import { KEPT_CHANGING_WORDS } from "./conflict-words";
+import {
+  libraryReadState,
+  type LibraryReadState,
+} from "./pattern-library-client";
 import { useStoredSiteStyle } from "./site-style-read";
 import { changedThrough, type StoredHalves } from "./site-style-route-step";
 
@@ -139,6 +143,13 @@ export interface SiteStyleRead {
   readonly pending: boolean;
   /** Why the read failed, when it did. */
   readonly error: Error | null;
+  /**
+   * What the read has done, telling a failure with nothing to show
+   * (`unavailable`) from one that kept an earlier answer (`stale`), which
+   * `error` alone does not: a surface that only draws can go on drawing from
+   * the second.
+   */
+  readonly state: LibraryReadState;
   /** Whether the stored tier is the site as it is now, as the read reports. */
   readonly current: boolean;
 }
@@ -190,6 +201,7 @@ export function useSiteStyle(defaults?: SiteStyleData): SiteStyleRead {
     unreadableFonts,
     pending: isPending,
     error: error ?? null,
+    state: libraryReadState({ data, pending: isPending, error: error ?? null }),
     current,
   };
 }
