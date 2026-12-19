@@ -212,8 +212,8 @@ describe("after a save that sent a link the editor cannot see", () => {
 /*
  * The stored row a save puts in the cache comes back to the form as a new
  * entry. That echo of the author's own save keeps what they typed since; any
- * other arrival — a restored version, a colleague's change — resets the form
- * to it, as Restore promises when it warns that unsaved work is discarded.
+ * other arrival, a colleague's save or an API key's, resets the form to it only
+ * where nothing is unsaved: it was never announced, so it takes nobody's work.
  */
 describe("when the entry arrives again", () => {
   const saved = { ...entry, updatedAt: "2026-10-17T12:00:00.000Z" };
@@ -253,23 +253,82 @@ describe("when the entry arrives again", () => {
     expect(result.current.form.getValues("title")).toBe("Saved");
   });
 
-  it("resets to any other arrival of the same entry, discarding unsaved edits", () => {
-    const { result, rerender } = renderWith(saved);
+  /** A version nobody here saved, over an unsaved summary. */
+  function readOver(typed: string, over: Partial<typeof saved>, rev?: string) {
+    const named = rev === undefined ? {} : { _rev: rev };
+    const view = renderWith({ ...saved, ...named });
     act(() => {
-      result.current.form.setValue("summary", "Unsaved", { shouldDirty: true });
+      view.result.current.form.setValue("summary", typed, {
+        shouldDirty: true,
+      });
     });
+    view.rerender({
+      current: {
+        ...saved,
+        updatedAt: "2026-10-17T12:09:00.000Z",
+        ...(rev === undefined ? {} : { _rev: "9" }),
+        ...over,
+      },
+    });
+    return view.result;
+  }
 
-    // A restored version: a new row nobody here saved.
+  it("keeps unsaved edits over any other arrival of the same entry, and tells of it", () => {
+    const result = readOver("Unsaved", { summary: "Somebody's" }, "3");
+
+    expect(result.current.form.getValues("summary")).toBe("Unsaved");
+    expect(result.current.form.formState.isDirty).toBe(true);
+    expect(result.current.changeRead).toEqual({
+      currentVersion: "9",
+      unpublished: false,
+    });
+    // The next save is refused, and recovery points say where they began.
+    expect(result.current.versionStartedFrom()).toBe("3");
+  });
+
+  it("resets to it where the entry names no version, which no save could be refused for", () => {
+    const result = readOver("Unsaved", { summary: "Somebody's" });
+
+    expect(result.current.form.getValues("summary")).toBe("Somebody's");
+    expect(result.current.form.formState.isDirty).toBe(false);
+    expect(result.current.changeRead).toBeNull();
+  });
+
+  it("resets to it where only the form filled a field, not the author", () => {
+    const { result, rerender } = renderWith({ ...saved, _rev: "3" } as never);
+    act(() => {
+      // As a derived slug's first value is written: not marked as a change.
+      result.current.form.setValue("summary", "Filled in");
+    });
     rerender({
       current: {
         ...saved,
-        summary: "Restored",
+        _rev: "9",
+        summary: "Somebody's",
         updatedAt: "2026-10-17T12:09:00.000Z",
-      },
+      } as never,
     });
 
-    expect(result.current.form.getValues("summary")).toBe("Restored");
-    expect(result.current.form.formState.isDirty).toBe(false);
+    expect(result.current.form.getValues("summary")).toBe("Somebody's");
+    expect(result.current.changeRead).toBeNull();
+  });
+
+  it("takes a field the author may no longer read off the screen, over kept edits too", () => {
+    const { summary: _withheld, ...readable } = saved;
+    const { result, rerender } = renderWith({ ...saved, _rev: "3" } as never);
+    act(() => {
+      result.current.form.setValue("title", "Unsaved", { shouldDirty: true });
+    });
+    rerender({
+      current: {
+        ...readable,
+        _rev: "9",
+        updatedAt: "2026-10-17T12:09:00.000Z",
+      } as never,
+    });
+
+    expect(result.current.form.getValues("title")).toBe("Unsaved");
+    expect(result.current.form.getValues("summary")).toBeUndefined();
   });
 
   it("starts clean for a different entry", () => {

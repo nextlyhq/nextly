@@ -376,6 +376,97 @@ describe("someone else's change to a document this editor holds", () => {
   });
 });
 
+describe("a change a read brought before the lock told of it", () => {
+  const read = (currentVersion = "2", unpublished = false) => ({
+    currentVersion,
+    unpublished,
+  });
+
+  it("names nobody until the lock does, in the one strip", async () => {
+    const { result, options, rerender } = setup(true);
+    act(() => rerender({ ...options, read: read() }));
+    expect(result.current.notice?.message).toBe(
+      "This document changed. Your unsaved edits are still here."
+    );
+    expect(result.current.awaitingAnswer).toBe(true);
+
+    act(() => rerender({ ...options, read: read(), change: notice() }));
+    expect(result.current.notice?.message).toMatch(
+      /^Ana changed this document at .+\. Your unsaved edits are still here\.$/
+    );
+  });
+
+  it("says nothing when the lock told of that version already, answered or not", async () => {
+    const { result, options, rerender } = setup(true);
+    act(() => rerender({ ...options, change: notice() }));
+    const told = result.current.notice;
+    act(() => rerender({ ...options, read: read() }));
+    expect(result.current.notice).toBe(told);
+
+    act(() => result.current.choose("keep-editing"));
+    act(() => rerender({ ...options, read: read() }));
+    expect(result.current.notice).toBeNull();
+  });
+
+  it("keeps naming who made the last one until the lock names the next", async () => {
+    const { result, options, rerender } = setup(true);
+    act(() => rerender({ ...options, change: notice() }));
+    act(() => rerender({ ...options, read: read("3") }));
+    expect(result.current.notice?.message).toMatch(/^Ana changed/);
+
+    act(() =>
+      rerender({
+        ...options,
+        read: read("3"),
+        change: notice({
+          currentVersion: "3",
+          changedBy: { kind: "person", name: "Bea" },
+        }),
+      })
+    );
+    expect(result.current.notice?.message).toMatch(/^Bea changed/);
+  });
+
+  it("still loads the current version on taking the document back", async () => {
+    const { result, options, calls, rerender } = setup(true);
+    act(() => rerender({ ...options, read: read() }));
+    act(() => result.current.choose("keep-editing"));
+    act(() => rerender({ ...options, read: read(), change: notice({}, true) }));
+
+    await waitFor(() => expect(calls).toContain("loadCurrent"));
+  });
+
+  it("stops asking once the edits were saved over the change", () => {
+    const { result, options, rerender } = setup(true);
+    act(() => rerender({ ...options, read: read() }));
+    act(() =>
+      rerender({ ...options, settled: { kind: "saved", at: new Date() } })
+    );
+    expect(result.current.notice).toBeNull();
+    expect(result.current.awaitingAnswer).toBe(false);
+  });
+});
+
+describe("the editor's own change", () => {
+  it("is not told as anybody's while its copy is still being read", () => {
+    const { result, options, tell } = setup(true, {
+      isOwnChange: version => version === "2",
+    });
+    tell(notice());
+    expect(result.current.notice).toBeNull();
+    expect(options.hold).not.toHaveBeenCalled();
+    expect(options.settleChange).toHaveBeenCalled();
+  });
+
+  it("is said to be possibly theirs where it carries their name", () => {
+    const { result, tell } = setup(true, { me: "Ana" });
+    tell(notice());
+    expect(result.current.notice?.message).toContain(
+      "If that was you, it was from another tab or another action on this document."
+    );
+  });
+});
+
 describe("the lock's affordances with someone else's change", () => {
   const held: DocumentLockAffordances = {
     readOnly: false,

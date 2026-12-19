@@ -47,8 +47,21 @@ export interface VersionConflict {
  */
 export type ConflictSettled = { kind: "saved"; at: Date } | { kind: "loaded" };
 
+/**
+ * Somebody else's newer version, read while the form holds unsaved work and
+ * so kept off it. A read names nobody: who made the change, and when, is the
+ * lock's to say.
+ */
+export interface ChangeRead {
+  currentVersion: string;
+  /** Whether it took a published document down. */
+  unpublished: boolean;
+}
+
 interface Pinned {
   stale: StaleVersion;
+  /** The newest version known of, so one told already isn't told again. */
+  newest: string;
   /**
    * The refused write, without its version; null for a hold on a change the
    * lock told of, where no write was refused and there is nothing to replay.
@@ -120,6 +133,14 @@ export interface VersionConflictState {
    * A form already held keeps the hold it has.
    */
   holdForChange: (stale: StaleVersion) => void;
+  /**
+   * Hold the form on somebody else's newer version, just read: as
+   * `holdForChange`, with the change to tell the author of. A version the
+   * form is already held on, or a save was refused for, is not told again.
+   */
+  holdForRead: (read: ChangeRead) => void;
+  /** What `holdForRead` last held the form on, until the hold ends. */
+  changeRead: ChangeRead | null;
   /** The refused write again, saving over the newer version on purpose. */
   overwrite: () => Record<string, unknown> | null;
   /**
@@ -203,6 +224,7 @@ interface Tracked {
   /** A read the form took while something older than it would still be sent. */
   untaken: Read | null;
   setAwaitingRead: (awaiting: boolean) => void;
+  setChangeRead: (read: ChangeRead | null) => void;
   setDocuments: (count: (documents: number) => number) => void;
   setConflict: (conflict: VersionConflict | null) => void;
   setSettled: (settled: ConflictSettled) => void;
@@ -326,6 +348,7 @@ function pinRefusal(
   const { [DOCUMENT_VERSION_KEY]: _sent, ...rest } = payload;
   tracked.pin = {
     stale,
+    newest: stale.currentVersion,
     payload: rest,
     startedFrom: tracked.startedFrom,
     ...(shown === undefined ? {} : { shown }),
@@ -372,9 +395,26 @@ async function keepEdits(
 }
 
 function holdForChange(tracked: Tracked, stale: StaleVersion): void {
-  if (tracked.pin !== null) return;
+  if (tracked.pin !== null) {
+    tracked.pin.newest = stale.currentVersion;
+    return;
+  }
   // No refused write to replay: a save made later sends its own.
-  tracked.pin = { stale, payload: null, startedFrom: tracked.startedFrom };
+  tracked.pin = {
+    stale,
+    newest: stale.currentVersion,
+    payload: null,
+    startedFrom: tracked.startedFrom,
+  };
+}
+
+function holdForRead(tracked: Tracked, read: ChangeRead): void {
+  const { currentVersion } = read;
+  // The copy's own version is nobody's change.
+  if (currentVersion === tracked.startedFrom) return;
+  if (tracked.pin?.newest === currentVersion) return;
+  holdForChange(tracked, { currentVersion });
+  tracked.setChangeRead(read);
 }
 
 function release(tracked: Tracked, settled: ConflictSettled): void {
@@ -383,6 +423,7 @@ function release(tracked: Tracked, settled: ConflictSettled): void {
   if (tracked.pin !== null) tracked.setSettled(settled);
   tracked.pin = null;
   tracked.setConflict(null);
+  tracked.setChangeRead(null);
 }
 
 /** A form's version actions, over what `tracked` holds. */
@@ -390,7 +431,7 @@ function actionsOver(
   tracked: Tracked
 ): Omit<
   VersionConflictState,
-  "conflict" | "settled" | "awaitingRead" | "documents"
+  "conflict" | "settled" | "awaitingRead" | "documents" | "changeRead"
 > {
   return {
     pinned: () => tracked.pin !== null,
@@ -408,6 +449,7 @@ function actionsOver(
       adoptRecovered(tracked, recovered),
     refusedValues: () => tracked.pin?.shown,
     holdForChange: (stale: StaleVersion) => holdForChange(tracked, stale),
+    holdForRead: (read: ChangeRead) => holdForRead(tracked, read),
     overwrite: () => overwriteOf(tracked),
     keepEdits: (scope, values, locale) =>
       keepEdits(tracked, scope, values, locale),
@@ -425,6 +467,7 @@ export function useVersionConflict(
   const [settled, setSettled] = useState<ConflictSettled | null>(null);
   const [awaitingRead, setAwaitingRead] = useState(false);
   const [documents, setDocuments] = useState(0);
+  const [changeRead, setChangeRead] = useState<ChangeRead | null>(null);
   const valuesNow = useRef(values);
   valuesNow.current = values;
   // Made once, so every action is stable for the form's life and a form's
@@ -439,6 +482,7 @@ export function useVersionConflict(
       view: null,
       untaken: null,
       setAwaitingRead,
+      setChangeRead,
       setDocuments,
       setConflict,
       setSettled,
@@ -447,7 +491,14 @@ export function useVersionConflict(
   // One object while neither changes, so a form's effects can
   // depend on it without running again on every render.
   return useMemo(
-    () => ({ conflict, settled, awaitingRead, documents, ...actions }),
-    [conflict, settled, awaitingRead, documents, actions]
+    () => ({
+      conflict,
+      settled,
+      awaitingRead,
+      documents,
+      changeRead,
+      ...actions,
+    }),
+    [conflict, settled, awaitingRead, documents, changeRead, actions]
   );
 }

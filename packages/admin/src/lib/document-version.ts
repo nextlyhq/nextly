@@ -94,11 +94,11 @@ export interface ShownCopyHandle {
 }
 
 /**
- * What a write held back because the document changed since says, once the
- * document is read again.
+ * What a write held back because the document changed since says. Not that the
+ * editor now shows the current version: over unsaved edits it doesn't.
  */
 const CHANGED_SINCE_OPENED =
-  "This document changed since you opened it. It now shows the current version; publish again if you still want to.";
+  "This document changed since you opened it, so nothing was published. Look at the current version, then publish again if you still want to.";
 
 /** A write held back: the language on screen changed since the editor opened it. */
 class ChangedSinceOpened extends Error {
@@ -193,12 +193,9 @@ export function refusedAsChangedSince(error: unknown): boolean {
   );
 }
 
-/**
- * What a discard refused because the document changed since says, once the
- * document is read again.
- */
+/** What a discard refused because the document changed since says. */
 export const DISCARD_CHANGED_SINCE =
-  "This document changed since you opened it. It now shows the current version; discard again if you still want to.";
+  "This document changed since you opened it, so nothing was discarded. Look at the current version, then discard again if you still want to.";
 
 /**
  * What a refusal of a save made from an older version says, from the error a
@@ -267,6 +264,19 @@ export function changerName(changedBy: VersionChanger | undefined): string {
     default:
       return "Someone";
   }
+}
+
+/**
+ * Whether a change carries the name of `person`, the signed-in one. "Names",
+ * since a name is all a change gives, and two people can share one.
+ */
+export function namesPerson(
+  changedBy: VersionChanger | undefined,
+  person: string | undefined
+): boolean {
+  const name =
+    changedBy?.kind === "person" ? changedBy.name?.trim() : undefined;
+  return name !== undefined && name !== "" && name === person?.trim();
 }
 
 /**

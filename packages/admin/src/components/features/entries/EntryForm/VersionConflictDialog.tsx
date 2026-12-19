@@ -33,8 +33,13 @@ import { Loader2 } from "@admin/components/icons";
 import { Link } from "@admin/components/ui/link";
 import { useDashboardUser } from "@admin/hooks/useDashboardUser";
 import { formatDateTime } from "@admin/lib/dates/format";
-import { changerName, type VersionChanger } from "@admin/lib/document-version";
+import {
+  changerName,
+  namesPerson,
+  type VersionChanger,
+} from "@admin/lib/document-version";
 
+import { OWN_CHANGE_NOTE } from "./useHeldDocumentChange";
 import type { VersionConflict } from "./useVersionConflict";
 
 export interface VersionConflictDialogProps {
@@ -59,10 +64,8 @@ function changedSentence(conflict: VersionConflict): string {
 }
 
 /**
- * Said where the change carries the reader's own name: their own write from
- * somewhere else, a restore whose answer was lost or a plugin's panel, reads
- * as a stranger's otherwise. "If", since a name is all the refusal gives, and
- * two people can share one.
+ * Said where the change carries the reader's own name. "If", since a name is
+ * all the refusal gives, and two people can share one.
  */
 function OwnChangeNote({
   changedBy,
@@ -70,15 +73,8 @@ function OwnChangeNote({
   changedBy: VersionChanger | undefined;
 }): JSX.Element | null {
   const { user } = useDashboardUser();
-  const name =
-    changedBy?.kind === "person" ? changedBy.name?.trim() : undefined;
-  if (!name || name !== user?.name.trim()) return null;
-  return (
-    <p className="text-sm text-muted-foreground">
-      If that was you, it was from another tab or another action on this
-      document.
-    </p>
-  );
+  if (!namesPerson(changedBy, user?.name)) return null;
+  return <p className="text-sm text-muted-foreground">{OWN_CHANGE_NOTE}</p>;
 }
 
 /** Whose changes saving anyway replaces, and when, as a sentence. */

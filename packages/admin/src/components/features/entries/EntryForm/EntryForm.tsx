@@ -472,6 +472,7 @@ export function EntryForm({
   // and the version on screen are known. Read by the form when a refused
   // publish's recovery runs, which writes like the handlers below do.
   const writesHeldNow = useRef(false);
+  const fieldWorkNow = useRef(false);
   // Read when a plugin asks whether it may write, which can be long after the
   // render that drew it: a dialog stays open while the document changes hands.
   const pluginWritesHeldNow = useRef(false);
@@ -503,6 +504,8 @@ export function EntryForm({
     holdForVersionChange,
     releaseVersionHold,
     stopAwaitingCurrentVersion,
+    changeRead,
+    isOwnChange,
     expectOwnChange,
   } = useEntryForm({
     collection,
@@ -511,6 +514,7 @@ export function EntryForm({
     locale,
     readDraft,
     writesHeld: () => writesHeldNow.current,
+    hasFieldWork: () => fieldWorkNow.current,
     // The quick-edit modal renders no document actions, so nothing hands its
     // Save up: a recovery there refuses and points to the document.
     saveWithoutPublishing: embedded ? quickEditSave : saveWithoutPublishing,
@@ -900,6 +904,9 @@ export function EntryForm({
       hold: holdForVersionChange,
       latest,
       release: releaseVersionHold,
+      changeRead,
+      isOwnChange,
+      settled: conflictSettled,
     }
   );
   useEffect(() => {
@@ -1119,6 +1126,7 @@ export function EntryForm({
   // The page builder's own store included, which the form's values do not
   // hold: what someone else's change is judged against.
   lock.now.hasUnsavedWork = hasUnsavedWork;
+  fieldWorkNow.current = unsavedWork.hasFieldWork;
 
   const autosave = useDocumentAutosave({
     scope: autosaveScope,

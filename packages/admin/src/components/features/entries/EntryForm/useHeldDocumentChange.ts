@@ -8,7 +8,9 @@
  *   says whose change the form now shows. Nothing typed can be lost, and the
  *   next edit starts from the current copy instead of heading for a conflict.
  * - **Unsaved edits:** they stay on screen, and the form is held so no read
- *   replaces them before the editor chooses: load the current version (the
+ *   replaces them before the editor chooses (a read that brings the change
+ *   before the lock tells of it holds it the same way, `useDocumentReads`,
+ *   and is said here until the lock names who made it): load the current version (the
  *   edits kept as a recovery point, as a refused save's "Load current" keeps
  *   them, by the same function), or keep editing (a later save is refused, and
  *   the conflict dialog says it again with every choice).
@@ -27,8 +29,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { DocumentLockChangeNotice } from "@admin/hooks/queries/useDocumentLock";
 import type { DocumentLatest } from "@admin/hooks/queries/useStoredReferences";
+import { useDashboardUser } from "@admin/hooks/useDashboardUser";
 import { formatDateTime } from "@admin/lib/dates/format";
-import { changerName } from "@admin/lib/document-version";
+import { changerName, namesPerson } from "@admin/lib/document-version";
 
 import type {
   DocumentLockAffordances,
@@ -36,6 +39,7 @@ import type {
   HeldChangeChoice,
 } from "./document-lock-affordances";
 import type { DocumentLockSurface } from "./useDocumentLockSurface";
+import type { ChangeRead, ConflictSettled } from "./useVersionConflict";
 
 export interface HeldDocumentChangeOptions {
   /** The change the lock told of, not yet answered. */
@@ -66,6 +70,19 @@ export interface HeldDocumentChangeOptions {
    * yet read no longer replaces the edits when it arrives.
    */
   stopLoading: () => void;
+  /**
+   * Somebody else's newer version that a read brought, held off the form
+   * because it holds unsaved work (`useDocumentReads`). Null while the editor
+   * can't be told, as while a colleague holds the document: taking it back
+   * tells of the change then.
+   */
+  read?: ChangeRead | null;
+  /** Whether a version is the editor's own change, still being read back. */
+  isOwnChange?: (version: string) => boolean;
+  /** How the form's last hold ended; see `ConflictSettled`. */
+  settled?: ConflictSettled | null;
+  /** The signed-in person's name, as a change made by them carries it. */
+  me?: string | undefined;
 }
 
 export interface HeldDocumentChange {
@@ -101,6 +118,21 @@ function changedSentence(change: DocumentLockChange): string {
     : `This document changed${when}`;
 }
 
+/** A change over unsaved edits, as far as it is known. */
+interface ToldChange {
+  change: DocumentLockChange;
+  whileAway: boolean;
+  /** Whether it took a published document down, where a read showed it. */
+  unpublished: boolean;
+}
+
+/**
+ * Said where the change carries the editor's own name: a restore whose answer
+ * was lost, a plugin's panel or another tab reads as a stranger's otherwise.
+ */
+export const OWN_CHANGE_NOTE =
+  "If that was you, it was from another tab or another action on this document.";
+
 const LOAD_CURRENT = {
   choice: "load-current",
   label: "Load current version",
@@ -123,19 +155,19 @@ function changeNotice(
  * document keeps no recovery points, saying that loading discards them.
  */
 function overEditsNotice(
-  said: string,
-  whileAway: boolean,
-  keepsEdits: boolean
+  { change, whileAway, unpublished }: ToldChange,
+  keepsEdits: boolean,
+  me: string | undefined
 ): DocumentLockNotice {
   const away = whileAway ? " while you were away" : "";
-  const discards = keepsEdits
-    ? ""
-    : " Loading the current version discards them.";
-  return changeNotice(
-    "changed",
-    `${said}${away}. Your unsaved edits are still here.${discards}`,
-    [LOAD_CURRENT, KEEP_EDITING]
-  );
+  const said = [
+    `${changedSentence(change)}${away}.`,
+    ...(unpublished ? ["It is no longer published."] : []),
+    ...(namesPerson(change.changedBy, me) ? [OWN_CHANGE_NOTE] : []),
+    "Your unsaved edits are still here.",
+    ...(keepsEdits ? [] : ["Loading the current version discards them."]),
+  ];
+  return changeNotice("changed", said.join(" "), [LOAD_CURRENT, KEEP_EDITING]);
 }
 
 /** Whether a notice asks the editor about a change told over their edits. */
@@ -168,6 +200,22 @@ async function replaceWithCurrent(
   }
 }
 
+const neverOwn = () => false;
+
+/** `changed`, with what a read of the same version showed of it. */
+function toldAs(
+  last: ToldChange | null,
+  changed: DocumentLockChange,
+  whileAway: boolean
+): ToldChange {
+  const same = last?.change.currentVersion === changed.currentVersion;
+  return {
+    change: changed,
+    whileAway,
+    unpublished: same && last?.unpublished === true,
+  };
+}
+
 export function useHeldDocumentChange({
   change,
   settleChange,
@@ -178,6 +226,10 @@ export function useHeldDocumentChange({
   keepsEdits,
   release,
   stopLoading,
+  read = null,
+  isOwnChange = neverOwn,
+  settled = null,
+  me,
 }: HeldDocumentChangeOptions): HeldDocumentChange {
   const [notice, setNotice] = useState<DocumentLockNotice | null>(null);
   const [holding, setHolding] = useState(false);
@@ -191,6 +243,8 @@ export function useHeldDocumentChange({
     keepsEdits,
     release,
     stopLoading,
+    isOwnChange,
+    me,
   });
   pieces.current = {
     dirty,
@@ -200,11 +254,13 @@ export function useHeldDocumentChange({
     keepsEdits,
     release,
     stopLoading,
+    isOwnChange,
+    me,
   };
-  // The change being answered: what the strip says of it, and its version.
-  const answering = useRef<{ said: string; change: DocumentLockChange } | null>(
-    null
-  );
+  // The change being answered, and whether the strip still asks about it.
+  const answering = useRef<ToldChange | null>(null);
+  const asking = useRef(false);
+  asking.current = offersToLoad(notice);
 
   // 🔴 Withheld before anything is kept. A field that holds its own work,
   // the page builder's store, hands it to the form as it unmounts, so the
@@ -306,24 +362,44 @@ export function useHeldDocumentChange({
     );
   }, []);
 
+  /** Ask about a change over the edits, as far as it is known now. */
+  const ask = useCallback((told: ToldChange) => {
+    answering.current = told;
+    setNotice(
+      overEditsNotice(told, pieces.current.keepsEdits(), pieces.current.me)
+    );
+  }, []);
+
   useEffect(() => {
     // Nothing told, or nothing a lock that knows no version could tell.
     if (!change) return;
     settleChange();
     const { change: changed, whileAway } = change;
+    // The editor's own change, told before the read that brings it: that
+    // read takes it in, and nobody else is to be named for it.
+    if (pieces.current.isOwnChange(changed.currentVersion)) return;
     const said = changedSentence(changed);
-    answering.current = { said, change: changed };
+    const told = toldAs(answering.current, changed, whileAway);
+    const answered =
+      answering.current?.change.currentVersion === changed.currentVersion &&
+      !asking.current;
     if (!pieces.current.dirty()) {
+      answering.current = told;
       void refreshClean(said, changed);
       return;
     }
     pieces.current.hold(changed);
+    // A read brought it first, and the editor has answered: the lock only
+    // names who made it. Not once the document was taken back, whose form
+    // unlocks over the current version.
+    if (answered && !whileAway) return;
     // 🔴 Where nothing can keep the edits, loading the current version
     // discards them, so it waits for the editor, taken back or not.
     if (!whileAway || !pieces.current.keepsEdits()) {
-      setNotice(overEditsNotice(said, whileAway, pieces.current.keepsEdits()));
+      ask(told);
       return;
     }
+    answering.current = told;
     // Taken back: the edits could not be saved while away, and the form
     // unlocks only over the current version. Said once it has.
     setNotice(null);
@@ -340,7 +416,29 @@ export function useHeldDocumentChange({
         )
       );
     });
-  }, [change, settleChange, keepAndLoad, refreshClean, notKept]);
+  }, [change, settleChange, ask, keepAndLoad, refreshClean, notKept]);
+
+  // 🔴 After the lock's own, above: told both at once, the lock's says who.
+  useEffect(() => {
+    if (read === null) return;
+    const last = answering.current;
+    const { currentVersion, unpublished } = read;
+    const known = last?.change.currentVersion === currentVersion;
+    // While the strip asks about an earlier change it keeps naming who made
+    // that one, until the lock names this one's: both are over the same edits.
+    if (asking.current && last !== null) {
+      if (unpublished && !last.unpublished) ask({ ...last, unpublished });
+      return;
+    }
+    if (known) return;
+    ask({ change: { currentVersion }, whileAway: false, unpublished });
+  }, [read, ask]);
+
+  // The edits were stored after all, over the change on purpose: nothing is
+  // left to ask about.
+  useEffect(() => {
+    if (settled?.kind === "saved" && asking.current) setNotice(null);
+  }, [settled]);
 
   const choose = useCallback(
     (choice: HeldChangeChoice) => {
@@ -351,12 +449,10 @@ export function useHeldDocumentChange({
         // chooses, as over any edits.
         if (pieces.current.dirty()) {
           pieces.current.hold(current.change);
-          setNotice(
-            overEditsNotice(current.said, false, pieces.current.keepsEdits())
-          );
+          ask({ ...current, whileAway: false });
           return;
         }
-        void refreshClean(current.said, current.change);
+        void refreshClean(changedSentence(current.change), current.change);
         return;
       }
       if (choice === "keep-editing") {
@@ -374,10 +470,10 @@ export function useHeldDocumentChange({
       }
       void keepAndLoad().then(loaded => {
         if (loaded) setNotice(null);
-        else if (current) notKept(current.said);
+        else if (current) notKept(changedSentence(current.change));
       });
     },
-    [keepAndLoad, refreshClean, notKept]
+    [ask, keepAndLoad, refreshClean, notKept]
   );
 
   // Waiting on the editor: a change told over edits, offered to load.
@@ -462,6 +558,10 @@ export function useLockWithHeldChange<T extends DocumentLockAffordances>(
     latest: DocumentLatest | undefined;
     /** Let go of a hold nothing unsaved needs any more. */
     release: () => void;
+    /** See `HeldDocumentChangeOptions.read`. */
+    changeRead: ChangeRead | null;
+    isOwnChange: (version: string) => boolean;
+    settled: ConflictSettled | null;
   }
 ): ReturnType<typeof withHeldChange<T>> & {
   /** Set by the editor where it knows each, and read by the held change. */
@@ -475,6 +575,7 @@ export function useLockWithHeldChange<T extends DocumentLockAffordances>(
     keepEditsAndLoad: async () => {},
     stopLoadingCurrent: () => {},
   });
+  const { user } = useDashboardUser();
   const held = useHeldDocumentChange({
     change: editor.surface.change,
     settleChange: editor.surface.settleChange,
@@ -485,6 +586,10 @@ export function useLockWithHeldChange<T extends DocumentLockAffordances>(
     keepsEdits: () => now.current.keepsEdits,
     release: editor.release,
     stopLoading: () => now.current.stopLoadingCurrent(),
+    read: lock.readOnly ? null : editor.changeRead,
+    isOwnChange: editor.isOwnChange,
+    settled: editor.settled,
+    me: user?.name,
   });
   return { ...withHeldChange(lock, held), now: now.current };
 }

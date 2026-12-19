@@ -42,6 +42,7 @@ Someone can still change a document you are editing, for example a program or a 
 | --- | --- | --- |
 | "Ana changed this document at …, so it now shows the latest version." | You had nothing unsaved, so the editor loaded Ana's change at once. | Choose **Dismiss**, and carry on from the latest version. |
 | "Ana changed this document at …. Your unsaved edits are still here." | Your edits stay on screen, and nothing replaces them until you choose. When the document keeps no recovery points, it adds "Loading the current version discards them." | Choose **Load current version** to see Ana's change, with your edits kept as a recovery point you can restore where the document keeps them. Or choose **Keep editing**: your next save is refused, and the [conflict dialog](#when-your-save-is-refused) asks again. |
+| "This document changed. Your unsaved edits are still here." | The editor read a newer version before it heard who made it, for example because you came back to the tab. Nothing on screen is replaced. The strip names the person once it knows, usually within 15 seconds. When the change took a published document down, it adds "It is no longer published." | As above: **Load current version** or **Keep editing**. |
 | "Ana changed this document at …. Your unsaved edits are still here: they could not be kept as a recovery point, so the latest version was not loaded." | Loading the latest version would have lost your edits, so it did not happen. | Choose **Load current version** to try again, or **Keep editing**. Keeping editing also stops a load still on its way from replacing your edits when it arrives. |
 | "Ana changed this document at …. This copy could not be updated to the latest version." | You had nothing unsaved, but the latest version could not be loaded. You can keep typing, but a save from this copy is refused, so it can't replace Ana's change. | Choose **Try again**. If you have typed since, it asks first, as above: **Load current version**, with your edits kept as a recovery point, or **Keep editing**. |
 
@@ -99,8 +100,8 @@ A recovery point remembers which version its edits began from. When you restore 
 
 A few actions are refused the same way and tell you in a short message instead of a dialog:
 
-- **Publish every language:** "This document changed since you opened it. It now shows the current version; publish again if you still want to."
-- **Discarding a draft:** the same, ending "discard again if you still want to."
+- **Publish every language:** "This document changed since you opened it, so nothing was published. Look at the current version, then publish again if you still want to."
+- **Discarding a draft:** the same, with "discarded" and "discard again".
 - **Restore a version from the history:** "Someone changed this document since you opened it. Load its current version, then restore again."
 
 ## Two tabs
