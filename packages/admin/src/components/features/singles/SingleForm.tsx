@@ -70,6 +70,7 @@ import {
   editedLanguageUntranslated,
   effectiveEntryStatus,
 } from "@admin/components/features/entries/EntryForm/entry-address";
+import { isVersionMade } from "@admin/components/features/entries/EntryForm/entry-reset";
 import { useSingleViewHistory } from "@admin/components/features/entries/EntryForm/entry-view-history";
 import { EntryFormContent } from "@admin/components/features/entries/EntryForm/EntryFormContent";
 import {
@@ -907,9 +908,15 @@ export function SingleForm({
   // Which document, in which language, the form was last reset to: a new
   // version of that is the case an own-save echo can be.
   const lastResetPlaceRef = useRef<string | null>(null);
-  const ownSave = useRef<{ inFlight: boolean; storedKey?: string }>({
-    inFlight: false,
-  });
+  // `made`: the version a restore from History made, until its copy is read.
+  const ownSave = useRef<{
+    inFlight: boolean;
+    storedKey?: string;
+    made?: string;
+  }>({ inFlight: false });
+  const expectOwnChange = useCallback((made: string): void => {
+    ownSave.current.made = made;
+  }, []);
   // The version the copy on screen started from, sent with every write, and
   // the conflict a write refused because the Single changed since opens; the
   // same rules as the entry editor's.
@@ -984,6 +991,21 @@ export function SingleForm({
       lastResetPlaceRef.current = place;
       return;
     }
+    const sameDocument = lastResetPlaceRef.current === place;
+    if (
+      sameDocument &&
+      isVersionMade(ownSave.current.made, versionOf(document))
+    ) {
+      // The author's own restore, read back. Told by its version: its key can
+      // be the one on screen, or the last save's, since a pending change keeps
+      // the published copy's time. Taken in over what is unsaved, as a save's.
+      ownSave.current.made = undefined;
+      lastResetKeyRef.current = resetKey;
+      lastResetPlaceRef.current = place;
+      adoptRead(document);
+      form.reset(defaultValuesRef.current, { keepDirtyValues: true });
+      return;
+    }
     if (lastResetKeyRef.current === resetKey) {
       // The same key can carry newer content: a pending-change save, or the
       // live values a refused publish's recovery takes, keep it. A form
@@ -996,7 +1018,6 @@ export function SingleForm({
       }
       return;
     }
-    const sameDocument = lastResetPlaceRef.current === place;
     lastResetKeyRef.current = resetKey;
     lastResetPlaceRef.current = place;
     const echoOfOwnSave =
@@ -1185,6 +1206,7 @@ export function SingleForm({
     editingLocale: editingLocale ?? null,
     mayEdit,
     writesRefused: removedFromCode,
+    expectOwnChange,
     document,
   });
   // The version's values are read over every declared field, the withheld
@@ -1884,6 +1906,7 @@ export function SingleForm({
     // Includes work a field holds, so Save is offered for it — and Mod+S,
     // which runs Save — while the page builder holds the change.
     isDirty: hasUnsavedWork,
+    conflictSettled: version.settled,
     entry: entryLike,
     collectionSlug: schema.slug,
     /* The active language, whose row's status the save actions act on — a
