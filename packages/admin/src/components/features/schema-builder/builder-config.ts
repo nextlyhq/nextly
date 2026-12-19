@@ -40,14 +40,19 @@ export type BasicsField =
   | "description"
   | "icon"
   /**
+   * The Content menu group the entity is listed under, drawn in the icon's
+   * row and saved as `admin.group`.
+   */
+  | "group"
+  /**
    * Which field a NEW entity starts with. Renders only in create mode, and only
    * when a plugin contributes something to choose between — a control with one
    * answer is worse than no control.
    */
   | "startingField";
 
-// tab. Server-side `admin.group` / `admin.order` still work for code-first
-// users; only the in-builder UI affordance is gone.
+// tab. Server-side `admin.order` still works for code-first users; the
+// Content menu group is a Basics row (`group`).
 export type AdvancedField =
   | "category"
   | "status"

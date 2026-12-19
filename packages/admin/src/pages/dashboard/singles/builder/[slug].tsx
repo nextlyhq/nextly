@@ -25,6 +25,7 @@ import {
   type ActiveOverlay,
   type BuilderSettingsValues,
 } from "@admin/components/features/schema-builder";
+import { savedContentMenuGroup } from "@admin/components/features/schema-builder/builder-settings-modal/ContentMenuGroupField";
 import {
   keepsDrafts,
   namedWorkflowOf,
@@ -38,6 +39,7 @@ import {
   useSingleSchema,
   useUpdateSingle,
 } from "@admin/hooks/queries";
+import { useContentMenuSingles } from "@admin/hooks/queries/useContentMenu";
 import { useBuilderEntityState } from "@admin/hooks/useBuilderEntityState";
 import { useBuilderFieldActions } from "@admin/hooks/useBuilderFieldActions";
 import { useBuilderSettingsChange } from "@admin/hooks/useBuilderSettingsChange";
@@ -94,17 +96,23 @@ function singleName(single: ApiSingle): string {
  * a resolved config, so an absent opt-out and a null config both mean the
  * default is in force, and only an explicit `false` turns the switch off.
  */
-function singleSettings(single: ApiSingle): BuilderSettingsValues {
+function singleSettings(
+  single: ApiSingle,
+  menu: readonly { slug?: unknown; admin?: unknown }[] | undefined
+): BuilderSettingsValues {
   const adminBlock = (single.admin ?? {}) as Record<string, unknown>;
   return {
     singularName: singleName(single),
     slug: single.slug,
     description: single.description || "",
     icon: (adminBlock.icon as string | undefined) || "FileText",
+    // The Content menu group as the menu shows it, an older `sidebarGroup`
+    // included, so a save writes back the group it showed.
+    group: savedContentMenuGroup(single.slug, menu),
     // The Draft/Published flag; false for Singles written before the column
-    // existed. `admin.group` / `admin.order` are deliberately absent: the
-    // server still honours them from code-first config, and round-tripping
-    // them through this modal would let a settings save wipe them.
+    // existed. `admin.order` is deliberately absent: the server still honours
+    // it from code-first config, and round-tripping it through this modal
+    // would let a settings save wipe it.
     status: single.status === true,
     i18n: (single as { localized?: boolean }).localized === true,
     versions:
@@ -166,6 +174,12 @@ export default function SingleBuilderEditPage({
   );
   // The tab names the Single being edited once it has arrived.
   useDocumentTitle(single ? singleName(single) : undefined);
+  // The settings open with the group the server resolves for the Single's
+  // row in the Content menu's answer, so the page waits for that answer
+  // (usually read already, by the sidebar). Where it fails the settings open
+  // with no group, and a save that leaves it so keeps the grouping as it was.
+  const contentMenu = useContentMenuSingles();
+  const groupReadable = contentMenu.data !== undefined || contentMenu.isError;
   const addressOf = useDocumentAddress();
 
   const builder = useFieldBuilder<FormData>({
@@ -197,11 +211,12 @@ export default function SingleBuilderEditPage({
     moveAddress,
   } = useBuilderEntityState({
     kind: "single",
-    entity: single,
+    entity: groupReadable ? single : undefined,
     builder,
     toFields: loaded => loaded.fields ?? [],
     // An unsaved Single opens with what the dialog set.
-    toSettings: loaded => unsaved?.settings ?? singleSettings(loaded),
+    toSettings: loaded =>
+      unsaved?.settings ?? singleSettings(loaded, contentMenu.data),
     onLoad: loaded => builder.form.reset({ singularName: singleName(loaded) }),
     // A saved Single is known by its slug, which an unsaved one shares; its
     // id tells them apart, so once saved the editor loads the server's afresh.
@@ -288,12 +303,15 @@ export default function SingleBuilderEditPage({
       await mirrorSchemaFile(
         () =>
           schemaFileApi.writeSingle(
-            singleEntityFromSettings(slug, settings, fieldDefinitions)
+            singleEntityFromSettings(slug, settings, fieldDefinitions, {
+              admin: single?.admin,
+              changes: pending.settingChanges,
+            })
           ),
         "Single applied to the database"
       );
     },
-    [slug, settings, pinFields, afterApply]
+    [slug, settings, pinFields, afterApply, single, pending.settingChanges]
   );
 
   // No-schema-change path: persist labels/settings only.
@@ -323,7 +341,10 @@ export default function SingleBuilderEditPage({
             void mirrorSchemaFile(
               () =>
                 schemaFileApi.writeSingle(
-                  singleEntityFromSettings(slug, settings, fieldDefinitions)
+                  singleEntityFromSettings(slug, settings, fieldDefinitions, {
+                    admin: single?.admin,
+                    changes: pending.settingChanges,
+                  })
                 ),
               "Single updated"
             );
@@ -346,6 +367,7 @@ export default function SingleBuilderEditPage({
       pinSettings,
       groupsFirst,
       pending.settingChanges,
+      single,
     ]
   );
 

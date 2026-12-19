@@ -29,6 +29,7 @@
  */
 import type { BuilderSettingsValues } from "../../components/features/schema-builder";
 
+import type { SettingChange } from "./settings-changes";
 import {
   collectionToManifestEntity,
   type BuilderFieldInput,
@@ -83,6 +84,9 @@ const CARRIED_BY_THE_MANIFEST: {
   // instead, so projecting them here would invent a key the schema rejects.
   icon: [],
   category: [],
+  // The Content menu group, as `admin.group`, in the whole admin block the
+  // entity projections build (`wholeAdminBlock`).
+  group: ENTRY_KINDS,
 
   singularName: EVERY_KIND,
   // A single and a component are one thing each; only a collection has a plural.
@@ -164,6 +168,7 @@ export function manifestSettingsFrom(
     // settings form, so this projection and the create/update request cannot
     // disagree about a value with spaces around it.
     description: settings.description || undefined,
+    group: when("group", settings.group || undefined),
     status: settings.status === true,
     localized: settings.i18n === true,
     versions: when("versions", settings.versions === true),
@@ -173,28 +178,85 @@ export function manifestSettingsFrom(
   };
 }
 
+/** The presentation settings an admin block keeps from what is stored, besides its icon and group. */
+const KEPT_ADMIN_KEYS = [
+  "useAsTitle",
+  "defaultColumns",
+  "hidden",
+  "order",
+] as const;
+
+/** A saved entity as a save's mirror needs it: its stored admin block and what the save changed. */
+export interface SavedEntityState {
+  admin: object | null | undefined;
+  /** The setting changes the save made, as its review listed them. */
+  changes: readonly SettingChange[];
+}
+
+/**
+ * The definition's whole admin block for a collection or Single: the stored
+ * presentation settings and the icon the settings hold, with the Content menu
+ * group the settings hold where there is one (replacing the older
+ * `sidebarGroup`), none where the save cleared it, and the stored `group` and
+ * `sidebarGroup` as they were where the save left the group alone. Wherever
+ * the definition is replayed the block replaces the stored one, so a partial
+ * block would erase the rest (a hidden collection shown again), and a block
+ * left out could not clear a group.
+ */
+function wholeAdminBlock(
+  settings: BuilderSettingsValues,
+  saved: SavedEntityState | undefined
+): NonNullable<ManifestEntity["admin"]> {
+  const stored = (saved?.admin ?? {}) as Record<string, unknown>;
+  const kept: Record<string, unknown> = {};
+  for (const key of KEPT_ADMIN_KEYS) {
+    if (stored[key] !== undefined) kept[key] = stored[key];
+  }
+  const groupChanged =
+    saved?.changes.some(change => change.key === "group") ?? false;
+  if (settings.group) {
+    kept.group = settings.group;
+  } else if (!groupChanged) {
+    for (const key of ["group", "sidebarGroup"] as const) {
+      if (stored[key] !== undefined) kept[key] = stored[key];
+    }
+  }
+  return {
+    ...(kept as NonNullable<ManifestEntity["admin"]>),
+    icon: settings.icon,
+  };
+}
+
 export function collectionEntityFromSettings(
   slug: string,
   settings: BuilderSettingsValues,
-  fields: BuilderFieldInput[]
+  fields: BuilderFieldInput[],
+  /** The saved collection and what the save changed, where it is saved already. */
+  saved?: SavedEntityState
 ): ManifestEntity {
-  return collectionToManifestEntity({
+  const entity = collectionToManifestEntity({
     slug,
     settings: manifestSettingsFrom(settings, "collection"),
     fields,
   });
+  entity.admin = wholeAdminBlock(settings, saved);
+  return entity;
 }
 
 export function singleEntityFromSettings(
   slug: string,
   settings: BuilderSettingsValues,
-  fields: BuilderFieldInput[]
+  fields: BuilderFieldInput[],
+  /** The saved Single and what the save changed, where it is saved already. */
+  saved?: SavedEntityState
 ): ManifestEntity {
-  return singleToManifestEntity({
+  const entity = singleToManifestEntity({
     slug,
     settings: manifestSettingsFrom(settings, "single"),
     fields,
   });
+  entity.admin = wholeAdminBlock(settings, saved);
+  return entity;
 }
 
 /**

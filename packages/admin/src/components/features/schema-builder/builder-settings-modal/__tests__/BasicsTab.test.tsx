@@ -12,6 +12,12 @@ import type { BuilderSettingsValues } from "../../BuilderSettingsModal";
 import type { BasicsField, BuilderKind } from "../../builder-config";
 import { BasicsTab, descriptionTooLong } from "../BasicsTab";
 
+vi.mock("@admin/hooks/queries/useContentMenu", () => ({
+  useContentMenuGroups: () => ({
+    data: [{ kind: "group", key: "blog", name: "Blog", items: [] }],
+  }),
+}));
+
 function Controlled(props: {
   fields: readonly BasicsField[];
   kind?: BuilderKind;
@@ -298,5 +304,36 @@ describe("the description limit, counted as a person counts it", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(
       /Keep the description to 255/i
     );
+  });
+
+  // The group sits in the icon's row: a Single's second row is the icon and
+  // the group; a collection's slug and icon row is followed by the group.
+  it.each([
+    ["single", ["singularName", "slug", "icon", "group"]],
+    ["collection", ["singularName", "pluralName", "slug", "icon", "group"]],
+  ] as const)(
+    "shows the Content menu group in a %s's settings, in the icon's grid",
+    async (kind, fields) => {
+      const onChange = vi.fn();
+      render(<Controlled kind={kind} fields={fields} onChange={onChange} />);
+      const group = screen.getByRole("combobox", {
+        name: "Content menu group",
+      });
+      const iconGrid = screen.getByText("Icon").closest(".grid");
+      expect(iconGrid).not.toBeNull();
+      expect(iconGrid).toContainElement(group);
+
+      await userEvent.selectOptions(group, "Blog");
+      expect(onChange).toHaveBeenLastCalledWith(
+        expect.objectContaining({ group: "Blog" })
+      );
+    }
+  );
+
+  it("leaves the group out where the config does not list it", () => {
+    render(<Controlled fields={["singularName", "slug", "icon"]} />);
+    expect(
+      screen.queryByRole("combobox", { name: "Content menu group" })
+    ).not.toBeInTheDocument();
   });
 });

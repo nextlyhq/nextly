@@ -36,13 +36,30 @@ export type UpdateSettings = Pick<
   | "hooks"
 >;
 
+/**
+ * An admin block after an update that names a Content menu group, or as it
+ * was when the update names none. The group is kept as shown, with only its
+ * surrounding spaces dropped, and an empty one is no group: the default
+ * heading. A named group replaces the older `sidebarGroup`, which is only read
+ * as its alias from then on.
+ */
+export function withContentMenuGroup<T extends Record<string, unknown>>(
+  admin: T,
+  group: string | undefined
+): Record<string, unknown> {
+  if (group === undefined) return admin;
+  const { group: _group, sidebarGroup: _sidebarGroup, ...rest } = admin;
+  const shown = group.trim();
+  return shown === "" ? rest : { ...rest, group: shown };
+}
+
 /** `previous` after the update: each named setting replaced, its fields as they are now. */
 export function entityAfterUpdate(
   previous: UiSchemaEntity,
   update: UpdateSettings,
   fields: readonly FieldDefinition[]
 ): UiSchemaEntity {
-  const admin: Record<string, unknown> = { ...previous.admin };
+  const adminSettings: Record<string, unknown> = { ...previous.admin };
   for (const key of [
     "useAsTitle",
     "icon",
@@ -50,10 +67,9 @@ export function entityAfterUpdate(
     "order",
     "sidebarGroup",
   ] as const) {
-    if (update[key] !== undefined) admin[key] = update[key];
+    if (update[key] !== undefined) adminSettings[key] = update[key];
   }
-  // The Content menu group is shown as written: only surrounding spaces go.
-  if (update.group !== undefined) admin.group = update.group.trim();
+  const admin = withContentMenuGroup(adminSettings, update.group);
   const named: Record<string, unknown> = {};
   for (const key of [
     "description",

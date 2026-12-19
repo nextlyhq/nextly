@@ -163,7 +163,16 @@ export interface ManifestEntity {
    * description cannot propagate through a migration.
    */
   description?: string;
-  admin?: { useAsTitle?: string; defaultColumns?: string[]; group?: string };
+  admin?: {
+    useAsTitle?: string;
+    defaultColumns?: string[];
+    group?: string;
+    icon?: string;
+    hidden?: boolean;
+    order?: number;
+    /** The older group alias, kept only where a save left the group alone. */
+    sidebarGroup?: string;
+  };
   status?: boolean;
   /** i18n: collection has translatable fields. */
   localized?: boolean;

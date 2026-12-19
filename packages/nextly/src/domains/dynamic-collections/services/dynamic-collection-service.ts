@@ -52,6 +52,7 @@ import {
   storesPerLanguage,
 } from "../../i18n/per-language-storage";
 import { companionHasStatusColumn } from "../../i18n/runtime/companion-io";
+import { withContentMenuGroup } from "../../schema/builder-save/update-save";
 import {
   declinedRename,
   refuseUnansweredRename,
@@ -1433,19 +1434,19 @@ export class DynamicCollectionService extends BaseService {
       updates.order !== undefined ||
       updates.sidebarGroup !== undefined
     ) {
-      const nextAdmin: Record<string, unknown> = {
+      let nextAdmin: Record<string, unknown> = {
         ...(collection.admin || {}),
       };
 
       if (updates.icon !== undefined) nextAdmin.icon = updates.icon;
-      // Kept as written but for surrounding spaces: it is the shown name.
-      if (updates.group !== undefined) nextAdmin.group = updates.group?.trim();
       if (updates.useAsTitle !== undefined)
         nextAdmin.useAsTitle = updates.useAsTitle;
       if (updates.hidden !== undefined) nextAdmin.hidden = updates.hidden;
       if (updates.order !== undefined) nextAdmin.order = updates.order;
       if (updates.sidebarGroup !== undefined)
         nextAdmin.sidebarGroup = updates.sidebarGroup;
+      // The group as the definition the save writes records it.
+      nextAdmin = withContentMenuGroup(nextAdmin, updates.group ?? undefined);
 
       metadataUpdates.admin = nextAdmin;
     }

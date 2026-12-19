@@ -4,7 +4,8 @@
 // - Singles HAVE slug (used for the public route).
 // - Advanced has Status + i18n placeholder. NO useAsTitle (only one row),
 //   NO timestamps (Singles have updatedAt only, managed automatically),
-//   Advanced tab; code-first admin.group / admin.order still work.
+//   Advanced tab; code-first admin.order still works, and admin.group is
+//   the Content menu group row in Basics.
 // - Hooks button visible (Singles support hooks).
 // - Schema-change preview disabled per audit — Singles update via the
 //   direct mutation path; the new BuilderToolbar's Save schema button
@@ -19,6 +20,7 @@ export const SINGLE_BUILDER_CONFIG: BuilderConfig = {
     "slug",
     "description",
     "icon",
+    "group",
     "startingField",
   ],
   // showSystemFields added in PR B so singles can also surface the toggle.
