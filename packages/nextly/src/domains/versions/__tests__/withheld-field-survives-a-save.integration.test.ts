@@ -53,7 +53,9 @@ const fieldsOf = (writable: boolean) => [
     name: "box",
     fields: [text({ name: "shown" }), withheld("inBox", writable)],
   }),
-  group({ fields: [withheld("inLayout", writable)] }),
+  // Without a name, which `group` asks for: a layout, its field stored beside
+  // the document's own.
+  { type: "group", fields: [withheld("inLayout", writable)] } as never,
 ];
 
 const FULL = {
