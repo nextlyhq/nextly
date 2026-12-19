@@ -55,6 +55,7 @@ import * as prepareModule from "./prepare-document";
 import * as readPageModule from "./read-page";
 import * as resolverModule from "./resolver";
 import * as sanitizeModule from "./sanitize";
+import * as scrollingBlocksModule from "./scrolling-blocks";
 import * as sharedStyleInputsModule from "./shared-style-inputs";
 import * as stylesModule from "./styles";
 import * as visibilityModule from "./visibility";
@@ -228,6 +229,13 @@ const SOURCE_MODULES: ReadonlyArray<{
       "STRETCHED_LINK_CSS",
       "STRETCHED_LINK_STYLE_KEY",
     ],
+  },
+  {
+    name: "scrolling-blocks",
+    module: scrollingBlocksModule,
+    // Whether a block scrolls is public, for the editor's note under a linked
+    // card; the mark and the pass that puts it on are the renderer's own.
+    internal: ["SCROLLS_CLASS", "withScrollingMarked"],
   },
   {
     name: "form-sent",
@@ -906,6 +914,7 @@ describe("the root entry", () => {
       // A stored document made sound to walk, as the renderer makes it: public
       // so the editor judges conditions on the tree the renderer draws.
       "sanitizeDocument",
+      "scrollingOn",
       "sharedStyleInputs",
       // The mark a site-bound value carries, read by the routes.
       "siteCopyOf",
