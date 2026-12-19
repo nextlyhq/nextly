@@ -95,6 +95,12 @@ plugins through `nextlyhq-plugin-accounts.invitation.accepted`.
 
 ## Before you use it
 
+- **Run the job queue at least every 5 minutes.** Every email goes out from a background job, and
+  the code in a confirmation email works for 10 minutes by default. An email that waited longer is
+  sent with its link alone, by a second template ("…, sent after its code expired"): edit it too
+  if you translated or branded the first. Once the link has expired, the job fails with
+  `ACCOUNTS_EMAIL_LINK_EXPIRED` instead. See
+  [Sending its emails](https://nextlyhq.com/docs/plugins/accounts#sending-its-emails).
 - **Sign-up is open by default.** With `signUp: "closed"`, every sign-up is refused with
   `ACCOUNTS_SIGN_UP_CLOSED` (403) before anything sent is read. Accounts made earlier keep
   signing in, and `invite` works either way.
