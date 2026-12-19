@@ -78,6 +78,7 @@
 }
 
 .nx-menu-pages__list {
+  position: relative;
   display: grid;
   gap: 0.125rem;
   inline-size: 100%;

@@ -257,7 +257,17 @@ afterEach(() => {
 
 const button = (action: "save" | "publish") =>
   document.querySelector<HTMLButtonElement>(`[data-action="${action}"]`);
+/**
+ * Waits until a control that just moved or changed its words stands still:
+ * until then it refuses a pointer press.
+ */
+const standsStill = (action: "save" | "publish") =>
+  waitFor(
+    () => expect(button(action)?.hasAttribute("data-settling")).not.toBe(true),
+    { timeout: 2_000 }
+  );
 async function press(action: "save" | "publish"): Promise<void> {
+  await standsStill(action);
   const drawn = button(action);
   if (drawn === null) throw new Error(`${action} is not drawn`);
   await userEvent.click(drawn);
@@ -342,6 +352,7 @@ describe.each(CASES)(
         await waitFor(() =>
           expect(screen.queryByRole("alertdialog")).toBeNull()
         );
+        await standsStill(action);
         if (button(action)?.getAttribute("aria-disabled") !== "true") {
           await press(action);
         }
@@ -373,6 +384,57 @@ describe.each(CASES)(
       expect(canvas().value).toBe("Opened + mine");
       expect(server.doc.layout).toBe("Ana's");
     });
+
+    it.each([
+      ["keyboard", "as Save's answer arrives", false],
+      ["keyboard", "once the page was read again after it", true],
+      ["mouse", "as Save's answer arrives", false],
+      ["mouse", "once the page was read again after it", true],
+    ])(
+      "publishes everything on the canvas, pressed by %s %s",
+      async (by, _when, readFirst) => {
+        await open(
+          kind,
+          { status: "published", _isWorkingDraft: true },
+          timeMoves
+        );
+        // A live page keeps its edits as a pending change until Publish.
+        const live: unknown[] = [];
+        let answer: () => void = () => {};
+        update.mockImplementation(async (data: Doc) => {
+          const publishes = data.status === "published";
+          if (!publishes) {
+            await new Promise<void>(done => {
+              answer = done;
+            });
+          }
+          const result = await judged({ ...data, status: "published" });
+          if (publishes) live.push(result.item.layout);
+          return result;
+        });
+        await settled();
+        await edit();
+        await press("save");
+        await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+        // Typed while the save is on its way: in the canvas alone.
+        await userEvent.type(canvas(), "!");
+        await act(async () => answer());
+        if (readFirst) act(() => readAgain());
+
+        // Publish said the same throughout, so it never has to settle.
+        expect(button("publish")?.hasAttribute("data-settling")).toBe(false);
+        await waitFor(async () => {
+          if (by === "mouse") await userEvent.click(button("publish")!);
+          else {
+            button("publish")?.focus();
+            await userEvent.keyboard("{Enter}");
+          }
+          expect(live).toHaveLength(1);
+        });
+        expect(live).toEqual(["Opened + mine!"]);
+        expect(server.doc.layout).toBe("Opened + mine!");
+      }
+    );
 
     it.each(["save", "publish"] as const)(
       "refuses a %s from an edited view once the page was read again",

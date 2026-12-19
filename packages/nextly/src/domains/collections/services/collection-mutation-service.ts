@@ -83,6 +83,11 @@ import { withOriginalError } from "../../../errors/original-error";
 import type { ValidationPublicData } from "../../../errors/public-data";
 import { emitDocumentEvent } from "../../../events/domain-events";
 import { getEventBus } from "../../../events/event-bus";
+import {
+  detachedForListeners,
+  entryForListeners,
+  type ListenerEntry,
+} from "../../../events/listener-entry";
 // A working draft as an after-hook compares against it (`markedDraft`): marked
 // as the draft it is diffed with is, so a repeat draft save does not report the
 // marker as changing. Shared with the in-transaction phase, which marks one the
@@ -126,12 +131,14 @@ import {
   unknownStatusRefusal,
 } from "../../../lib/status-transition";
 import { immutableSystemColumnNames } from "../../../lib/system-columns";
+import { forUnpublishedEntry } from "../../../revalidation/compute-tags";
 import {
   buildEntryRevalidationIntent,
   readRevalidateConfig,
   readStringField,
 } from "../../../revalidation/intent-builders";
 import type { RevalidationIntent } from "../../../revalidation/types";
+import { isUnpublished } from "../../../revalidation/unpublished-entries";
 import {
   bumpSchemaVersion,
   servedSchemaVersion,
@@ -760,7 +767,8 @@ export { isWriteIntegrityFailure };
  * hooks run inline, before the commit, so there they come first. Use a hook
  * (in-transaction) to modify/abort; use this to react.
  *
- * Listeners are handed detached copies of the row and the user: they are
+ * Listeners are handed detached copies of the row and the user, the row's
+ * without its passwords (`entryForListeners`): they are
  * called synchronously, before the after-hooks, and a listener that changed a
  * nested value it was handed would otherwise change what those hooks, and the
  * write's caller, are handed.
@@ -768,14 +776,14 @@ export { isWriteIntegrityFailure };
 function emitCollectionEvent(
   action: CollectionEventAction,
   collection: string,
-  data: Record<string, unknown>,
+  data: ListenerEntry,
   user: unknown,
   changedFields?: readonly string[]
 ): void {
   deliverCollectionEvent(
     action,
     collection,
-    detachedForListeners(data),
+    data,
     detachedForListeners(user),
     collectionEventFacts(changedFields)
   );
@@ -818,7 +826,7 @@ function collectionEventFacts(
 interface CollectionEventPayload {
   collection: string;
   id: unknown;
-  data: Record<string, unknown>;
+  data: ListenerEntry;
   user: unknown;
   locale?: string;
   locales?: string[];
@@ -833,7 +841,7 @@ interface CollectionEventPayload {
 function deliverCollectionEvent(
   action: CollectionEventAction,
   collection: string,
-  data: Record<string, unknown>,
+  data: ListenerEntry,
   user: unknown,
   facts: CollectionEventFacts
 ): void {
@@ -853,20 +861,6 @@ function deliverCollectionEvent(
     getEventBus().emit(`collection.${collection}.${action}`, payload);
   } catch {
     // Best-effort — never surface event-dispatch failures to the caller.
-  }
-}
-
-/**
- * A copy of `value` sharing nothing with it, for an event's listeners. A
- * value the structured clone refuses (one holding a function, say) is copied
- * one level deep instead, which still keeps a listener from replacing or
- * removing its fields.
- */
-function detachedForListeners<T>(value: T): T {
-  try {
-    return structuredClone(value);
-  } catch {
-    return value !== null && typeof value === "object" ? { ...value } : value;
   }
 }
 
@@ -3980,7 +3974,7 @@ export class CollectionMutationService extends BaseService {
   private transitionStatus(args: {
     collection: string;
     id: unknown;
-    data: Record<string, unknown>;
+    data: ListenerEntry;
     user?: UserContext;
     previousStatus: string | null;
     status: string;
@@ -7998,11 +7992,11 @@ export class CollectionMutationService extends BaseService {
       ]);
       if (done.liveRow) {
         const liveRow = done.liveRow;
-        await this.afterCommit(() => {
+        await this.afterCommit(async () => {
           emitCollectionEvent(
             "updated",
             params.collectionName,
-            liveRow,
+            await this.forListeners(liveRow, fields),
             params.user
           );
         });
@@ -10889,6 +10883,8 @@ export class CollectionMutationService extends BaseService {
       const webhookFields = await this.webhookFieldTree(fields);
 
       const entry: Record<string, unknown> = {};
+      // Whether no visitor can read the entry this makes.
+      let leftUnpublished = false;
       // Whether the outbox event was actually appended (false when the
       // collection opted out of recording), so the post-commit fast drain is
       // scheduled only for a write that recorded something.
@@ -11300,6 +11296,14 @@ export class CollectionMutationService extends BaseService {
             user: params.user,
             context: sharedContext,
           });
+          // Once every write of this transaction is made: a new entry was
+          // readable by nobody before.
+          leftUnpublished = await this.entryUnpublishedOn(tx, {
+            collection,
+            collectionName: params.collectionName,
+            tableName,
+            entryId: entry.id as string,
+          });
           // What the gate's verdict on a create that publishes started is settled now the create is
           // written, before it commits; a gate that throws takes the create back.
           if (settleCreateGate) await settleCreateGate();
@@ -11334,6 +11338,7 @@ export class CollectionMutationService extends BaseService {
           id: entry.id as string,
           slug: readStringField(entry, "slug"),
           locale: localizedWrite?.writeLocale,
+          unpublished: leftUnpublished,
         }
       );
 
@@ -11347,7 +11352,7 @@ export class CollectionMutationService extends BaseService {
         emitCollectionEvent(
           "created",
           params.collectionName,
-          committed,
+          await this.forListeners(committed, fields),
           params.user,
           createdChangedFields
         );
@@ -11390,7 +11395,7 @@ export class CollectionMutationService extends BaseService {
           this.transitionStatus({
             collection: params.collectionName,
             id: (committed as { id?: unknown }).id,
-            data: { ...committed },
+            data: await this.forListeners(committed, fields),
             user: params.user,
             previousStatus: null,
             status: "published",
@@ -14244,10 +14249,13 @@ export class CollectionMutationService extends BaseService {
           this.transitionStatus({
             collection: params.collectionName,
             id: params.entryId,
-            data: publishedParentRow ?? {
-              ...(existingEntry as Record<string, unknown>),
-              status: direction.nextStatus,
-            },
+            data: await this.forListeners(
+              publishedParentRow ?? {
+                ...(existingEntry as Record<string, unknown>),
+                status: direction.nextStatus,
+              },
+              fields
+            ),
             user: params.user,
             previousStatus: lockedPreviousStatus,
             status: direction.nextStatus,
@@ -14262,7 +14270,7 @@ export class CollectionMutationService extends BaseService {
           this.transitionStatus({
             collection: params.collectionName,
             id: params.entryId,
-            data: transition.data,
+            data: await this.forListeners(transition.data, fields),
             user: params.user,
             previousStatus: transition.from,
             status: direction.nextStatus,
@@ -14286,7 +14294,10 @@ export class CollectionMutationService extends BaseService {
             emitCollectionEvent(
               "updated",
               params.collectionName,
-              updated as Record<string, unknown>,
+              await this.forListeners(
+                updated as Record<string, unknown>,
+                fields
+              ),
               params.user,
               publishChangedFields
             );
@@ -14541,6 +14552,90 @@ export class CollectionMutationService extends BaseService {
         .map(([locale]) => locale),
       shared: args.mainStatus === "published",
     };
+  }
+
+  /**
+   * Whether no visitor can read the entry as `tx` finds it now, by the status it stores in every
+   * language (`isUnpublished`). Asked under the write's row lock, before the write and after it, of
+   * the rows rather than of what the caller asked for, so a status a hook or the database changed
+   * counts. Read on `tx` alone, as everything under that lock is.
+   */
+  private async entryUnpublishedOn(
+    tx: TransactionContext,
+    args: {
+      collection: unknown;
+      collectionName: string;
+      tableName: string;
+      entryId: string;
+    }
+  ): Promise<boolean> {
+    // Without drafts every entry is public, and nothing needs reading.
+    if (!hasLifecycle(args.collection)) return false;
+    // As committed now: on MySQL a plain read answers from the transaction's
+    // first snapshot, which a publish that this write waited for is not in.
+    const current = lockingReads(tx, this.dialect);
+    const row = await current.selectOne<{ status?: unknown }>(args.tableName, {
+      columns: ["status"],
+      where: this.whereEq("id", args.entryId),
+    });
+    // Its own status settles it for an entry that is public, the usual case,
+    // without reading its languages.
+    const own = { lifecycle: true, status: row?.status, languages: [] };
+    if (!isUnpublished(own)) return false;
+    const companion = await this.fileManager.loadCompanionSchema(
+      args.collectionName,
+      tx.getDrizzle()
+    );
+    return isUnpublished({
+      ...own,
+      languages: await this.languageStatusesOn(current, companion, args),
+    });
+  }
+
+  /**
+   * The intent of a write on the caller's transaction, whose hooks run on it too and may publish the
+   * entry: asked once they are done, so it is the write as it ends that is judged. Until then the
+   * intent expires the collection's tag, and so does that of a write whose hook failed.
+   */
+  private async intentAtEnd(
+    tx: TransactionContext,
+    intent: RevalidationIntent | undefined,
+    args: {
+      collection: unknown;
+      collectionName: string;
+      tableName: string;
+      entryId: string;
+      /** Whether no visitor could read the entry before the write. */
+      wasUnpublished: boolean;
+    }
+  ): Promise<RevalidationIntent | undefined> {
+    if (intent === undefined || !args.wasUnpublished) return intent;
+    if (!(await this.entryUnpublishedOn(tx, args))) return intent;
+    return forUnpublishedEntry(intent, {
+      collection: args.collectionName,
+      id: args.entryId,
+      extraTags: readRevalidateConfig(args.collection)?.tags,
+    });
+  }
+
+  /** Each stored language's status; none where the entry keeps one for all, undefined if unreadable. */
+  private async languageStatusesOn(
+    tx: TransactionContext,
+    companion: CompanionSchema | null,
+    args: { collectionName: string; entryId: string }
+  ): Promise<Iterable<unknown> | undefined> {
+    if (companion === null || !companion.hasStatus) return [];
+    const readiness = cachedCompanionReadiness(
+      this.adapter,
+      companion.companionTableName
+    );
+    if (readiness !== "ready") return undefined;
+    const statuses = await this.priorCompanionStatusesOnTx(tx, {
+      companion,
+      collectionName: args.collectionName,
+      entryId: args.entryId,
+    });
+    return [...statuses.values()];
   }
 
   /**
@@ -19405,6 +19500,8 @@ export class CollectionMutationService extends BaseService {
     // re-read after the commit below can already see a later save's.
     let writtenVersion: string | undefined;
     let previousSlug: string | undefined;
+    // Whether no visitor could read the entry before this save or after it.
+    let leftUnpublished = false;
     // Set when the in-transaction transition check refuses the write. Declared
     // out here (not in `try`) so the catch can read it: the adapter wraps a
     // thrown error in a DatabaseError (see VersionConflictError), so `instanceof`
@@ -20654,6 +20751,17 @@ export class CollectionMutationService extends BaseService {
             .from(schema)
             .where(eq(schema.id, params.entryId))
             .limit(1);
+          // Set on each attempt, so a discarded one's answer is never kept.
+          const asUnpublished = {
+            collection,
+            collectionName: params.collectionName,
+            tableName,
+            entryId: params.entryId,
+          };
+          const wasUnpublished = await this.entryUnpublishedOn(
+            tx,
+            asUnpublished
+          );
           // An address made from the title because the entry had none, where
           // another save has given it one since: the save is made again
           // rather than moving that address.
@@ -22430,6 +22538,10 @@ export class CollectionMutationService extends BaseService {
               before: previousDocument ?? undefined,
             });
           }
+          // After every write of this transaction, the handlers' among them.
+          leftUnpublished =
+            wasUnpublished &&
+            (await this.entryUnpublishedOn(tx, asUnpublished));
           // After the in-transaction phase, whose writes go through this `tx`
           // too, so the after-hooks see what the transaction commits.
           writtenTranslation = workingDraftDocument
@@ -22574,6 +22686,7 @@ export class CollectionMutationService extends BaseService {
             slug: readStringField(updatedEntry, "slug"),
             previousSlug,
             locale: localizedUpdate?.writeLocale,
+            unpublished: leftUnpublished,
           }
         );
       }
@@ -22594,7 +22707,7 @@ export class CollectionMutationService extends BaseService {
           emitCollectionEvent(
             "updated",
             params.collectionName,
-            updatedAtCommit,
+            await this.forListeners(updatedAtCommit, fields),
             params.user,
             updatedChangedFields
           );
@@ -22663,7 +22776,7 @@ export class CollectionMutationService extends BaseService {
           this.transitionStatus({
             collection: params.collectionName,
             id: (updatedAtCommit as { id?: unknown }).id,
-            data: { ...updatedAtCommit },
+            data: await this.forListeners(updatedAtCommit, fields),
             user: params.user,
             previousStatus,
             status: nextStatus,
@@ -22688,7 +22801,7 @@ export class CollectionMutationService extends BaseService {
           this.transitionStatus({
             collection: params.collectionName,
             id: (updatedAtCommit as { id?: unknown }).id,
-            data: { ...updatedAtCommit },
+            data: await this.forListeners(updatedAtCommit, fields),
             user: params.user,
             previousStatus: localizedPreviousStatus,
             status: localizedNextStatus,
@@ -22705,7 +22818,7 @@ export class CollectionMutationService extends BaseService {
           this.transitionStatus({
             collection: params.collectionName,
             id: (updatedAtCommit as { id?: unknown }).id,
-            data: replay.data,
+            data: await this.forListeners(replay.data, fields),
             user: params.user,
             previousStatus: replay.from,
             status: replay.data.status as string,
@@ -24704,6 +24817,8 @@ export class CollectionMutationService extends BaseService {
           params.collectionName,
           params.entryId
         );
+      // Whether no visitor could read the entry this deletes.
+      let leftUnpublished = false;
       // False when the collection opted out of recording, so the post-commit
       // drain is not scheduled for a delete that recorded nothing.
       let recorded = false;
@@ -24762,6 +24877,15 @@ export class CollectionMutationService extends BaseService {
             deleteFilters
           );
           if (refusedUnderLock) return;
+
+          // Before anything of it is removed: an entry nobody could read
+          // leaves every public list as it was.
+          leftUnpublished = await this.entryUnpublishedOn(tx, {
+            collection,
+            collectionName: params.collectionName,
+            tableName,
+            entryId: params.entryId,
+          });
 
           // Read the removed document before the cascade delete removes its
           // relations, in the read shape create/update events use. A localized
@@ -24958,6 +25082,7 @@ export class CollectionMutationService extends BaseService {
           slug: deletedSlugForRevalidation,
           locale: deletedLocaleForRevalidation,
           localizedSlugs: deletedLocalizedSlugsForRevalidation,
+          unpublished: leftUnpublished,
         }
       );
 
@@ -24968,7 +25093,7 @@ export class CollectionMutationService extends BaseService {
         emitCollectionEvent(
           "deleted",
           params.collectionName,
-          deleted,
+          await this.forListeners(deleted, snapshotFields),
           params.user,
           deletedChangedFields
         );
@@ -25793,9 +25918,11 @@ export class CollectionMutationService extends BaseService {
       // The collection event, held for the caller's commit. Announced whether
       // or not hooks run: it is not a hook, as the outbox event is not.
       await this.announceAtCommit(
+        tx,
         "created",
         params.collectionName,
         entry as Record<string, unknown>,
+        fields,
         params.user,
         createEffects.changedFields
       );
@@ -25891,7 +26018,14 @@ export class CollectionMutationService extends BaseService {
         message: "Entry created successfully",
         data: entry,
         eventRecorded,
-        revalidationIntent,
+        revalidationIntent: await this.intentAtEnd(tx, revalidationIntent, {
+          collection,
+          collectionName: params.collectionName,
+          tableName,
+          entryId: (entry as { id: string }).id,
+          // Readable by nobody before it was made.
+          wasUnpublished: true,
+        }),
       };
     } catch (error: unknown) {
       // Carry the intent (set only once the row was written) so a committed item
@@ -27603,6 +27737,18 @@ export class CollectionMutationService extends BaseService {
     );
   }
 
+  /** A row as its collection's in-process events hand it to their listeners. */
+  private forListeners(
+    row: Record<string, unknown>,
+    fields: FieldDefinition[],
+    /** The open transaction, where the copy is made inside one. */
+    tx?: TransactionContext
+  ): Promise<ListenerEntry> {
+    return entryForListeners(row, fields, () =>
+      this.passwordReach(fields, tx?.getDrizzle())
+    );
+  }
+
   /**
    * Announce a write made on a caller's transaction once that transaction
    * commits, as a write that opens its own transaction announces itself: the
@@ -27618,19 +27764,24 @@ export class CollectionMutationService extends BaseService {
    * and redaction) is not what subscribers are handed, and what a subscriber
    * does to its copy reaches neither the caller nor anything else.
    */
-  private announceAtCommit(
+  private async announceAtCommit(
+    tx: TransactionContext,
     action: CollectionEventAction,
     collectionName: string,
     row: Record<string, unknown>,
+    /** The collection's fields, by which the listeners' copy is made. */
+    fields: FieldDefinition[],
     user: unknown,
     /** The fields the write's outbox event names as changed (`eventChangedFields`). */
     changedFields: readonly string[]
   ): Promise<void> {
-    const committed = detachedForListeners(row);
+    // Copied at this call, then read on the write's own transaction.
+    const copied = this.forListeners(row, fields, tx);
     const by = detachedForListeners(user);
     // The languages read now, inside the write, rather than when the caller's
     // transaction commits, which may happen outside the write's languages.
     const facts = collectionEventFacts(changedFields);
+    const committed = await copied;
     return this.afterCommit(() =>
       deliverCollectionEvent(action, collectionName, committed, by, facts)
     );
@@ -28475,6 +28626,13 @@ export class CollectionMutationService extends BaseService {
       // values are the committed ones and a concurrent writer cannot slip
       // between the two.
       let previousCompanionStatus: string | null = null;
+      const asUnpublished = {
+        collection,
+        collectionName: params.collectionName,
+        tableName,
+        entryId,
+      };
+      const wasUnpublished = await this.entryUnpublishedOn(tx, asUnpublished);
       const previousLocalizedValues = localizedUpdate
         ? await this.readCompanionLocalizedValues(
             tx,
@@ -29442,9 +29600,11 @@ export class CollectionMutationService extends BaseService {
       // a write that opens its own transaction skips it.
       if (!workingDraftDocument) {
         await this.announceAtCommit(
+          tx,
           "updated",
           params.collectionName,
           updated as Record<string, unknown>,
+          fields,
           params.user,
           // From the same two documents and the same sanitizing as the
           // outbox event recorded above.
@@ -29578,7 +29738,10 @@ export class CollectionMutationService extends BaseService {
         message: "Entry updated successfully",
         data: response,
         eventRecorded,
-        revalidationIntent,
+        revalidationIntent: await this.intentAtEnd(tx, revalidationIntent, {
+          ...asUnpublished,
+          wasUnpublished,
+        }),
       };
     } catch (error: unknown) {
       // Carry the intent (set only once the row was updated) so a committed item
@@ -29841,6 +30004,13 @@ export class CollectionMutationService extends BaseService {
         };
       }
 
+      // Before anything of it is removed, as the ordinary delete asks.
+      const wasUnpublished = await this.entryUnpublishedOn(tx, {
+        collection,
+        collectionName: params.collectionName,
+        tableName,
+        entryId,
+      });
       // Assemble the removed document before the cascade removes its relations,
       // in the read shape create/update events use.
       const { document: deletedDocument, locale: deletedLocale } =
@@ -30003,9 +30173,11 @@ export class CollectionMutationService extends BaseService {
       // The collection event, held for the caller's commit, as on create: the
       // row as it stood before the delete, which the after-hooks are handed.
       await this.announceAtCommit(
+        tx,
         "deleted",
         params.collectionName,
         entry,
+        snapshotFields,
         params.user,
         // From the document and the sanitizing the outbox event used.
         eventChangedFields({ data: deletedDocument, fields: deleteEventFields })
@@ -30021,6 +30193,7 @@ export class CollectionMutationService extends BaseService {
           id: entryId,
           slug: readStringField(deletedDocument, "slug"),
           locale: deletedLocale,
+          unpublished: wasUnpublished,
         }
       );
 
