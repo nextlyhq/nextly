@@ -167,6 +167,59 @@ describe("the owner registry", () => {
     ]);
   });
 
+  it("registers a template sent in place of another of its plugin's, and refuses one that names any other", () => {
+    const named = (slug: string, sentInPlaceOf?: unknown) => ({
+      slug,
+      name: slug,
+      subject: "s",
+      htmlContent: "<p>h</p>",
+      sentInPlaceOf: sentInPlaceOf as string | undefined,
+    });
+    const { registry, refused } = buildTemplateOwnerRegistry({
+      builtIns: BUILT_IN_TEMPLATES,
+      plugins: [
+        {
+          name: "@acme/plugin-orders",
+          templates: [
+            // Listed before the one it names, which is no reason to refuse it.
+            named("orders-short", "orders-full"),
+            named("orders-full"),
+            named("orders-chained", "orders-short"),
+            named("orders-self", "orders-self"),
+            named("orders-unknown", "orders-gone"),
+            named("orders-core", "password-reset"),
+            named("orders-others", "other-mail"),
+            named("orders-not-a-slug", 7),
+          ],
+        },
+        { name: "@acme/plugin-other", templates: [named("other-mail")] },
+      ],
+      complete: true,
+    });
+
+    expect(registry.owned.get("orders-short")?.sentInPlaceOf).toBe(
+      "orders-full"
+    );
+    expect(registry.owned.get("orders-short")?.defaults).not.toHaveProperty(
+      "sentInPlaceOf"
+    );
+    expect(registry.owned.has("orders-full")).toBe(true);
+    const notItsOwn = "which is not a template this plugin has registered";
+    expect(refused.map(({ slug, reason }) => [slug, reason])).toEqual([
+      [
+        "orders-chained",
+        'its sentInPlaceOf names "orders-short", which is itself sent in place of another',
+      ],
+      ["orders-self", 'its sentInPlaceOf names "orders-self", which is itself'],
+      ["orders-unknown", `its sentInPlaceOf names "orders-gone", ${notItsOwn}`],
+      ["orders-core", `its sentInPlaceOf names "password-reset", ${notItsOwn}`],
+      ["orders-others", `its sentInPlaceOf names "other-mail", ${notItsOwn}`],
+      ["orders-not-a-slug", `its sentInPlaceOf names "7", ${notItsOwn}`],
+    ]);
+    for (const { slug } of refused)
+      expect(registry.owned.has(slug)).toBe(false);
+  });
+
   it("registers a plugin template with unparseable variable presentation and records it in unread", () => {
     const { registry, refused, unread } = buildTemplateOwnerRegistry({
       builtIns: BUILT_IN_TEMPLATES,

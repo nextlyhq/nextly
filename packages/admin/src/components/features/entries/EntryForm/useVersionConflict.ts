@@ -14,7 +14,7 @@
  * The form keeps its own rules for when a read resets it; it asks `pinned`
  * before applying one, and `adoptRead` when it does.
  */
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 
 import {
   DOCUMENT_OVERWRITE_KEY,
@@ -24,6 +24,14 @@ import {
   type StaleVersion,
 } from "@admin/lib/document-version";
 import { versionApi, type VersionScope } from "@admin/services/versionApi";
+
+import {
+  nothingOlder,
+  storedAs,
+  type Base,
+  type Read,
+  type ViewContent,
+} from "./version-base";
 
 /** A refused save, as the conflict dialog shows it. */
 export interface VersionConflict {
@@ -71,8 +79,25 @@ export interface VersionConflictState {
   startedFrom: () => string | undefined;
   /** `payload` with the version the copy started from, when it has one. */
   withVersion: <T extends Record<string, unknown>>(payload: T) => T;
-  /** The copy was replaced by `doc`, as read. */
-  adoptRead: (doc: unknown) => void;
+  /**
+   * The form takes in `doc`, as read; `read` says its values and what the
+   * form keeps over them. The version moves only where nothing the next save
+   * sends is older than `doc` (see `version-base`).
+   */
+  adoptRead: (doc: unknown, read?: Omit<Read, "version">) => void;
+  /** A document view opened over the form, with its own copy; returns its close. */
+  viewOpened: (view: ViewContent) => () => void;
+  /**
+   * Whether the current version the author chose to load is still being read:
+   * until it is, a document view is not drawn over the copy it replaces.
+   */
+  awaitingRead: boolean;
+  setAwaitingRead: (awaiting: boolean) => void;
+  /**
+   * Counts the documents and languages the form has moved to: a document view
+   * is drawn afresh for each, over the values read for it.
+   */
+  documents: number;
   /**
    * Called as a write starts: what its outcomes do. Each applies only while
    * the copy the write was made from is still the one on screen; a read that
@@ -127,8 +152,12 @@ function withStartingVersion<T extends Record<string, unknown>>(
 
 /** One write's outcomes, bound to the copy it was made from; see `writeFor`. */
 export interface VersionWrite {
-  /** The write's answer stored `item`: its version is the copy's now. */
-  answered: (item: unknown) => void;
+  /**
+   * The write's answer stored `item`: its version is the copy's now. `sent`
+   * is the form's values the write was made from, where it carried them; a
+   * write of the status alone left the content as it stood.
+   */
+  answered: (item: unknown, sent?: Record<string, unknown>) => void;
   /**
    * The write went through: a hold on the copy it was made from no longer
    * holds it. A copy shown since keeps its own hold.
@@ -160,14 +189,73 @@ interface Tracked {
   /** Counts the copies the form has held, each read or restore a new one. */
   copy: number;
   pin: Pinned | null;
+  /** The form's values now: what the next save is made from. */
+  values: () => Record<string, unknown>;
+  /**
+   * The form's values as they stood at `startedFrom`: what every later read
+   * is judged against, and moved only when that version is. Null while they
+   * are not known, as for edits from a recovery point, and then no read moves
+   * the version.
+   */
+  base: Base | null;
+  /** The open view, whose own copy the next save sends. */
+  view: ViewContent | null;
+  /** A read the form took while something older than it would still be sent. */
+  untaken: Read | null;
+  setAwaitingRead: (awaiting: boolean) => void;
+  setDocuments: (count: (documents: number) => number) => void;
   setConflict: (conflict: VersionConflict | null) => void;
   setSettled: (settled: ConflictSettled) => void;
 }
 
-function adoptAnswered(tracked: Tracked, item: unknown): void {
+function adoptAnswered(
+  tracked: Tracked,
+  item: unknown,
+  sent: Record<string, unknown> | undefined
+): void {
   // A write that answers with no version (an older server) leaves the copy
   // where it was rather than unversioned.
   tracked.startedFrom = versionOf(item) ?? tracked.startedFrom;
+  // Accepted, so nothing read and left untaken is newer than the copy. What
+  // it sent is stored now; one that sent no content changed none.
+  tracked.untaken = null;
+  if (sent !== undefined) tracked.base = storedAs(sent, item);
+}
+
+/** Names `read`'s version, with its values as the base from then on. */
+function name(tracked: Tracked, read: Read): void {
+  tracked.startedFrom = read.version;
+  tracked.base = read.values === undefined ? null : { values: read.values };
+  tracked.untaken = null;
+  tracked.copy += 1;
+}
+
+/**
+ * Names an untaken read once nothing the form would send is older than it: a
+ * view that closed handed back its older copy or none, and an edit kept over
+ * a value that changed may have been taken back.
+ */
+function takeUntaken(tracked: Tracked): void {
+  const { untaken, base } = tracked;
+  if (untaken === null) return;
+  const held = { ...untaken, keeps: Object.keys(tracked.values()) };
+  if (nothingOlder(held, base, tracked.values(), null)) name(tracked, untaken);
+}
+
+/** The version a save names now. */
+function startedFromNow(tracked: Tracked): string | undefined {
+  // Asked as it is read, and not under an open view, whose own copy the save
+  // sends: that moves with the view.
+  if (tracked.view === null) takeUntaken(tracked);
+  return tracked.startedFrom;
+}
+
+function viewOpened(tracked: Tracked, view: ViewContent): () => void {
+  takeUntaken(tracked);
+  tracked.view = view;
+  return () => {
+    if (tracked.view === view) tracked.view = null;
+  };
 }
 
 function adoptRecovered(tracked: Tracked, recovered: string | undefined): void {
@@ -175,11 +263,33 @@ function adoptRecovered(tracked: Tracked, recovered: string | undefined): void {
   // taken for it. A point saved before versions keeps the version on screen.
   tracked.copy += 1;
   if (recovered !== undefined) tracked.startedFrom = recovered;
+  // What the document held at that version is not known here, so nothing read
+  // before or after is taken for unchanged: the next save says.
+  tracked.base = null;
+  tracked.untaken = null;
 }
 
-function adoptRead(tracked: Tracked, doc: unknown): void {
-  tracked.startedFrom = versionOf(doc);
-  tracked.copy += 1;
+function adoptRead(
+  tracked: Tracked,
+  doc: unknown,
+  given: Omit<Read, "version"> = {}
+): void {
+  const read: Read = { ...given, version: versionOf(doc) };
+  // Another document or language: the view open now shows the one left, so it
+  // is told to open again, and its copy goes with it.
+  if (read.another === true) tracked.setDocuments(count => count + 1);
+  // The form's first read, and one of the version already named.
+  const first = tracked.copy === 0;
+  if (
+    first ||
+    read.another === true ||
+    read.version === tracked.startedFrom ||
+    nothingOlder(read, tracked.base, tracked.values(), tracked.view)
+  ) {
+    name(tracked, read);
+    return;
+  }
+  tracked.untaken = read;
 }
 
 function writeFor(tracked: Tracked): VersionWrite {
@@ -191,8 +301,8 @@ function writeFor(tracked: Tracked): VersionWrite {
     shown?: Record<string, unknown>
   ) => shownStill() && pinRefusal(tracked, error, payload, shown);
   return {
-    answered: item => {
-      if (shownStill()) adoptAnswered(tracked, item);
+    answered: (item, sent) => {
+      if (shownStill()) adoptAnswered(tracked, item, sent);
     },
     released: () => {
       if (shownStill()) release(tracked, { kind: "saved", at: new Date() });
@@ -278,14 +388,22 @@ function release(tracked: Tracked, settled: ConflictSettled): void {
 /** A form's version actions, over what `tracked` holds. */
 function actionsOver(
   tracked: Tracked
-): Omit<VersionConflictState, "conflict" | "settled"> {
+): Omit<
+  VersionConflictState,
+  "conflict" | "settled" | "awaitingRead" | "documents"
+> {
   return {
     pinned: () => tracked.pin !== null,
-    startedFrom: () => tracked.startedFrom,
+    startedFrom: () => startedFromNow(tracked),
     withVersion: <T extends Record<string, unknown>>(payload: T): T =>
-      withStartingVersion(payload, tracked.startedFrom),
-    adoptRead: (doc: unknown) => adoptRead(tracked, doc),
-    writeFor: () => writeFor(tracked),
+      withStartingVersion(payload, startedFromNow(tracked)),
+    adoptRead: (doc, read) => adoptRead(tracked, doc, read),
+    viewOpened: view => viewOpened(tracked, view),
+    setAwaitingRead: tracked.setAwaitingRead,
+    writeFor: () => {
+      startedFromNow(tracked);
+      return writeFor(tracked);
+    },
     adoptRecovered: (recovered: string | undefined) =>
       adoptRecovered(tracked, recovered),
     refusedValues: () => tracked.pin?.shown,
@@ -299,9 +417,16 @@ function actionsOver(
   };
 }
 
-export function useVersionConflict(): VersionConflictState {
+export function useVersionConflict(
+  /** The form's values now, read when a version is judged. */
+  values: () => Record<string, unknown>
+): VersionConflictState {
   const [conflict, setConflict] = useState<VersionConflict | null>(null);
   const [settled, setSettled] = useState<ConflictSettled | null>(null);
+  const [awaitingRead, setAwaitingRead] = useState(false);
+  const [documents, setDocuments] = useState(0);
+  const valuesNow = useRef(values);
+  valuesNow.current = values;
   // Made once, so every action is stable for the form's life and a form's
   // effects can depend on them.
   const [actions] = useState(() =>
@@ -309,6 +434,12 @@ export function useVersionConflict(): VersionConflictState {
       startedFrom: undefined,
       copy: 0,
       pin: null,
+      values: () => valuesNow.current(),
+      base: null,
+      view: null,
+      untaken: null,
+      setAwaitingRead,
+      setDocuments,
       setConflict,
       setSettled,
     })
@@ -316,7 +447,7 @@ export function useVersionConflict(): VersionConflictState {
   // One object while neither changes, so a form's effects can
   // depend on it without running again on every render.
   return useMemo(
-    () => ({ conflict, settled, ...actions }),
-    [conflict, settled, actions]
+    () => ({ conflict, settled, awaitingRead, documents, ...actions }),
+    [conflict, settled, awaitingRead, documents, actions]
   );
 }
