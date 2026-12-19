@@ -17,6 +17,7 @@ import {
   blockDefaultsOf,
   isLook,
   orderedNamedClasses,
+  overlaidStyles,
   starredLooksOf,
   usableNamedClasses,
   type BlockNode,
@@ -68,8 +69,8 @@ export interface ScrollingSources {
  * How to ask whether a block scrolls on this site: by its own styles; else by
  * the shared styles and block style it wears, the last in the site's order
  * first; else by the block style its type has as the default; else by the
- * type's own look, the site's edit of it before the one its code gives. That
- * is the page's cascade from the top, so a value that doesn't scroll hides
+ * type's own look, with the site's edit of it. That is the page's cascade
+ * from the top, so a value that doesn't scroll hides
  * one beneath it that does. At any device: a block that scrolls on a phone
  * alone is one that scrolls.
  *
@@ -87,6 +88,13 @@ export function scrollingOn({
   const library = orderedNamedClasses(usableNamedClasses(stored)).reverse();
   const starred = starredLooksOf(library);
   const edited = blockDefaultsOf(stored);
+  // The type's own look as the page compiles it: the site's edit laid over
+  // the code's, value by value, so what the edit leaves alone still counts.
+  const ownLook = (type: string): NodeStyles | undefined => {
+    const base = blocks.get(type)?.baseStyles;
+    const edit = edited[type];
+    return edit === undefined ? base : overlaidStyles(base, edit);
+  };
   return node => {
     const ids = Array.isArray(node.classes) ? node.classes : [];
     const worn = library.filter(({ id }) => ids.includes(id));
@@ -95,8 +103,7 @@ export function scrollingOn({
       ...worn.map(each => each.styles),
       // Drawn for a block of the type that wears no block style of its own.
       worn.some(isLook) ? undefined : starred.get(node.type)?.styles,
-      edited[node.type],
-      blocks.get(node.type)?.baseStyles,
+      ownLook(node.type),
     ];
     const said = sources.map(saysOfScrolling).find(each => each !== "nothing");
     return said === "scrolls";

@@ -103,6 +103,22 @@ describe("whether a block scrolls by its type's looks", () => {
     );
   });
 
+  it("does where the site's edit of the type's own look leaves a phone's value", () => {
+    const blocks = drawnWith(at("mobile", "auto"));
+    const namedClasses = [look("own", "hidden", { isDefault: true })];
+    expect(scrollingOn({ blocks, namedClasses })(node("a"))).toBe(true);
+    // Where the edit says otherwise for the phone too, it doesn't.
+    const both = {
+      ...look("own", "hidden", { isDefault: true }),
+      styles: {
+        base: { base: { overflow: "hidden" }, mobile: { overflow: "clip" } },
+      },
+    } as NamedClass;
+    expect(scrollingOn({ blocks, namedClasses: [both] })(node("a"))).toBe(
+      false
+    );
+  });
+
   it("does where the type's default block style does, for a block wearing none", () => {
     const namedClasses = [
       look("starred", "auto", { starred: true }),
