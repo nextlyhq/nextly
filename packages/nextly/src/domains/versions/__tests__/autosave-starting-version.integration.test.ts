@@ -251,6 +251,42 @@ describe.each(getConfiguredTestDialects())(
       expect(JSON.stringify(point.changedSince)).not.toContain(ANA.id);
     });
 
+    it.each([
+      ["a colleague", { user: ANA }],
+      ["a plugin or the system", {}],
+      ["its own author, from another window", { user: { id: ADMIN_ID } }],
+    ])(
+      "says the document changed since the edits began though the point is stored after it, by %s",
+      async (_who, by) => {
+        // How "Load current version" keeps edits: the change it loads is
+        // already stored, so only the version they began from tells of it.
+        const t = await boot(dialect);
+        const key = await authorKey(t);
+        const id = await post(t);
+        const startedFrom = await readRev(t, id, "en");
+        await handlerOf(t).updateEntry(
+          {
+            collectionName: POSTS,
+            entryId: id,
+            overrideAccess: true,
+            locale: "en",
+            ...by,
+          } as never,
+          { note: "changed", _overwrite: true }
+        );
+
+        const point = await pointAfter(key, id, "en", {
+          title: "typing",
+          _rev: startedFrom,
+        });
+
+        expect(point.changedSince).toMatchObject({
+          currentVersion: await readRev(t, id, "en"),
+        });
+        expect(point).not.toHaveProperty("superseded");
+      }
+    );
+
     it("does not count a change to another language as a change since the point", async () => {
       const t = await boot(dialect);
       const key = await authorKey(t);

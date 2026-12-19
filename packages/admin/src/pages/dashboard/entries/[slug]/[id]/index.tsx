@@ -33,6 +33,10 @@ import { documentViewMount } from "@admin/components/features/entries/EntryForm/
 import { DOCUMENT_COLUMN_INSET } from "@admin/components/features/entries/EntryForm/DocumentEditorLayout";
 import { DocumentViewGate } from "@admin/components/features/entries/EntryForm/DocumentViewGate";
 import {
+  EditsLeftBehindNote,
+  useEditsLeftBehindHandle,
+} from "@admin/components/features/entries/EntryForm/edits-left-behind";
+import {
   UnsavedWorkProvider,
   useUnsavedWork,
 } from "@admin/components/features/entries/EntryForm/UnsavedWorkContext";
@@ -406,6 +410,8 @@ export default function EditEntryPage({
   // How to read the copy the editor shows, filled by the editor once it is drawn, so a publish
   // of chosen parts is refused when the entry changed since the editor opened it.
   const shownCopy = useRef<(() => ShownCopy) | null>(null);
+  // What the editor would leave behind, for when a read takes it down.
+  const leftBehind = useEditsLeftBehindHandle(`${slug}/${id}`);
   // What Publish runs, and "Choose what to publish…" on its menu: each language, and separately
   // the shared fields. A translated entry offers its languages; one that is not offers the
   // shared fields, which are the whole document.
@@ -686,6 +692,10 @@ export default function EditEntryPage({
               ? missingEntryWords(collection)
               : apiErrorMessage(error, "The entry couldn't be loaded.")}
           </AlertDescription>
+          <EditsLeftBehindNote
+            handle={leftBehind}
+            missing={isEntryNotFound(entryError)}
+          />
         </Alert>
         <div className="mt-6">
           <Link href={buildRoute(ROUTES.COLLECTION_ENTRIES, { slug })}>
@@ -915,6 +925,7 @@ export default function EditEntryPage({
             {publishing.dialog}
             <EntryForm
               shownCopy={shownCopy}
+              editsLeftBehind={leftBehind}
               smartPublish={publishing.smartPublish}
               onPublishOthers={
                 removedFromCode ? undefined : publishing.publishOthers

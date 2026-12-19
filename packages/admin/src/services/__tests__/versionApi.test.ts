@@ -136,8 +136,18 @@ describe("versionApi.discardWorkingDraft", () => {
 describe("versionApi autosave", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    putSpy.mockResolvedValue({ updatedAt: "2026-08-17T07:00:00.000Z" });
+    putSpy.mockResolvedValue({
+      message: "Draft recovery point saved.",
+      item: { updatedAt: "2026-08-17T07:00:00.000Z", locale: null },
+    });
     getSpy.mockResolvedValue(null);
+  });
+
+  it("answers when the point was stored, out of the server's envelope", async () => {
+    const item = { updatedAt: "2026-12-01T09:59:00.000Z", locale: null };
+    putSpy.mockResolvedValue({ message: "Draft recovery point saved.", item });
+
+    expect(await versionApi.saveAutosave(collection, {})).toEqual(item);
   });
 
   it("writes a collection entry's recovery point with PUT", async () => {

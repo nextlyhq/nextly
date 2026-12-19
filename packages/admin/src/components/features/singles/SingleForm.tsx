@@ -27,7 +27,6 @@ import type React from "react";
 import { useEffect, useMemo, useCallback, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 
-import { copiedValuesFor } from "@admin/components/features/entries/copied-values";
 import { CopyFromLanguageScope } from "@admin/components/features/entries/CopyFromLanguageScope";
 import { singleSourceFetcher } from "@admin/components/features/entries/entry-locale-source";
 import { HISTORY_REASON } from "@admin/components/features/entries/EntryForm/document-actions";
@@ -67,10 +66,19 @@ import {
   type ViewFieldInDetails,
 } from "@admin/components/features/entries/EntryForm/DocumentViewBody";
 import {
+  useEditsLeftBehind,
+  type EditsLeftBehindHandle,
+} from "@admin/components/features/entries/EntryForm/edits-left-behind";
+import {
   editedLanguageUntranslated,
   effectiveEntryStatus,
 } from "@admin/components/features/entries/EntryForm/entry-address";
-import { isVersionMade } from "@admin/components/features/entries/EntryForm/entry-reset";
+import {
+  entryIdentity,
+  isVersionMade,
+  storedCopyOf,
+  type OwnWrites,
+} from "@admin/components/features/entries/EntryForm/entry-reset";
 import { useSingleViewHistory } from "@admin/components/features/entries/EntryForm/entry-view-history";
 import { EntryFormContent } from "@admin/components/features/entries/EntryForm/EntryFormContent";
 import {
@@ -81,7 +89,6 @@ import { EntryFormPlace } from "@admin/components/features/entries/EntryForm/Ent
 import { EntryFormSidebar } from "@admin/components/features/entries/EntryForm/EntryFormSidebar";
 import { EntryMetaStrip } from "@admin/components/features/entries/EntryForm/EntryMetaStrip";
 import { FormErrorSummary } from "@admin/components/features/entries/EntryForm/FormErrorSummary";
-import { unsavedFields } from "@admin/components/features/entries/EntryForm/open-view-copy";
 import {
   PanelBesideDetails,
   PanelSectionsAboveForm,
@@ -107,6 +114,7 @@ import {
 } from "@admin/components/features/entries/EntryForm/useDocumentActionBindings";
 import { useDocumentLockSurface } from "@admin/components/features/entries/EntryForm/useDocumentLockSurface";
 import { useDocumentPanel } from "@admin/components/features/entries/EntryForm/useDocumentPanel";
+import { useDocumentReads } from "@admin/components/features/entries/EntryForm/useDocumentReads";
 import {
   mapIntentToPayload,
   passwordFieldNames,
@@ -402,6 +410,8 @@ export interface SingleFormProps {
    * (publishing chosen parts) that must be refused when the Single changed since it opened.
    */
   shownCopy?: ShownCopyHandle;
+  /** Says what unsaved edits the page leaves behind if it takes the editor down. */
+  editsLeftBehind?: EditsLeftBehindHandle;
   /**
    * What the page's Publish runs on a document with several languages: one
    * click, or the choice of what goes live. Absent, Publish is one click.
@@ -517,8 +527,7 @@ function SingleIdentityFields({
  * the recovery takes it too. What the recovery reads when it runs is set by
  * the form as it renders: whether its writes are held, and the Save that
  * never publishes, handed up from inside the document's actions where the
- * Save lives. So is whether it holds unsaved work, a field's own held work
- * included, read when newer content arrives under the same key.
+ * Save lives.
  */
 function useSingleWriteGate(
   shown: { slug: string; documentId: string; locale: string | undefined },
@@ -531,7 +540,6 @@ function useSingleWriteGate(
   const saveWithoutPublishing = useRef<
     DocumentActionBindings["saveWithoutPublishing"] | undefined
   >(undefined);
-  const hasUnsavedWorkNow = useRef(false);
   // Which Single, in which language, is on screen, as a submission asks once
   // it is about to write: it started in one, and the form may hold another
   // language's values by then.
@@ -558,7 +566,6 @@ function useSingleWriteGate(
     submissionLatch,
     writesHeldNow,
     saveWithoutPublishing,
-    hasUnsavedWorkNow,
     scopeNow,
     refusedForm,
     recovering,
@@ -588,11 +595,6 @@ function recoveryHolds(
     contentHeld: own.editsHeld || recovering,
     versionWritesHeld: own.versionWritesHeld || recovering,
   };
-}
-
-/** Which stored version of which document, in which language, is on screen. */
-function singleResetKey(document: SingleDocumentData, locale: unknown): string {
-  return `${document.id}:${String(document.updatedAt)}:${String(locale)}`;
 }
 
 /**
@@ -827,6 +829,7 @@ export function SingleForm({
   revealOutline,
   revealWaiting = false,
   shownCopy,
+  editsLeftBehind,
   smartPublish,
   onPublishOthers,
 }: SingleFormProps): React.JSX.Element {
@@ -888,50 +891,40 @@ export function SingleForm({
   const defaultValuesRef = useRef(defaultValues);
   defaultValuesRef.current = defaultValues;
 
-  // Reset the form only when the document's identity actually changes (different
-  // ID or new version) or the active locale changes — not on every refetch. The
-  // effect depends on the full reactive values (document, locale, form), but a
-  // last-applied key guards the reset so a refetch that returns the same
-  // id/updatedAt/locale is a no-op and preserves in-progress edits. `locale` is a
-  // trigger so switching to an already-cached language (no refetch, so no
-  // unmount/remount) still resets the form to that locale's values; otherwise the
-  // previous language's inputs would linger. A first-time switch refetches and
-  // remounts via the page's loading gate, which resets naturally.
-  //
-  // The stored document this author's own save produced arrives here too, and
-  // resetting to it blindly would wipe whatever they typed while the save was
-  // in flight; the save has already made it the form's starting point, so that
-  // echo keeps unsaved edits. Recognised while the save is in flight, and
-  // afterwards by the key of the document it stored. Any other new version —
-  // a restore, a colleague's change, another language — resets the form to
-  // it, as Restore promises when it warns unsaved work is discarded.
-  const lastResetKeyRef = useRef<string | null>(null);
-  // Which document, in which language, the form was last reset to: a new
-  // version of that is the case an own-save echo can be.
-  const lastResetPlaceRef = useRef<string | null>(null);
-  // `made`: the version a restore from History made, until its copy is read.
-  const ownSave = useRef<{
-    inFlight: boolean;
-    storedKey?: string;
-    made?: string;
-  }>({ inFlight: false });
-  const expectOwnChange = useCallback((made: string): void => {
-    ownSave.current.made = made;
-  }, []);
+  // The document's own writes, by which a copy read back is told for theirs:
+  // a save's, and a restore from History until its copy is read.
+  const ownSave = useRef<OwnWrites>({ inFlight: false });
   // The version the copy on screen started from, sent with every write, and
   // the conflict a write refused because the Single changed since opens; the
   // same rules as the entry editor's.
   const version = useVersionConflict(() => form.getValues());
-  const {
-    pinned: versionPinned,
-    refusedFrom,
-    release: releaseConflict,
-    adoptRead,
-    setAwaitingRead,
-  } = version;
-  // Set when the author chose to load the current version before the read
-  // that brings it arrived.
-  const awaitingCurrent = useRef(false);
+  // Whether a field holds work the form's values lack, and whether a refused
+  // publish is being recovered: both known further down, and asked when a
+  // copy of the document arrives.
+  const fieldWorkNow = useRef(false);
+  const recoveringNow = useRef(false);
+  const reads = useDocumentReads({
+    form,
+    fields: schema.fields,
+    version,
+    ownSave,
+    fieldWork: () => fieldWorkNow.current,
+    recovering: () => recoveringNow.current,
+  });
+  const { take, retakes, shown } = reads;
+  const expectOwnChange = useCallback(
+    (made: string): void => {
+      const copy = shown.current;
+      if (copy === undefined) return;
+      ownSave.current.ownChange = { id: copy.id, over: copy.version, made };
+    },
+    [shown]
+  );
+  const isOwnChange = useCallback(
+    (made: string): boolean =>
+      isVersionMade(ownSave.current.ownChange?.made, made),
+    []
+  );
   // The document as last handed over, for loading it on the author's choice.
   const latestDocument = useRef(document);
   latestDocument.current = document;
@@ -941,7 +934,6 @@ export function SingleForm({
     submissionLatch,
     writesHeldNow,
     saveWithoutPublishing,
-    hasUnsavedWorkNow,
     scopeNow,
     refusedForm,
     recovering,
@@ -956,102 +948,21 @@ export function SingleForm({
     },
     version.startedFrom
   );
+  recoveringNow.current = recovering;
 
+  // Each copy of the document the page hands over, taken in as far as the
+  // author's own work allows (`useDocumentReads`). `locale` is a trigger so
+  // switching to an already-cached language (no refetch, so no remount) still
+  // resets the form to that language's values. `retakes` asks for the copy on
+  // hand again, one held off while there was work to keep.
   useEffect(() => {
     if (!document) return;
-    const resetKey = singleResetKey(document, locale);
-    const place = JSON.stringify([document.id, locale ?? null]);
-    if (
-      (awaitingCurrent.current || versionPinned()) &&
-      lastResetPlaceRef.current !== null &&
-      lastResetPlaceRef.current !== place
-    ) {
-      // A read of another language: the conflict was about the refused one,
-      // and holding this read would leave the form showing and saving that
-      // language's values. It goes, and the read resets the form below.
-      awaitingCurrent.current = false;
-      setAwaitingRead(false);
-      releaseConflict();
-    } else if (awaitingCurrent.current) {
-      // The read the author asked for: newer than the version the refused
-      // edits began from, which are kept as a recovery point.
-      if (versionOf(document) === refusedFrom()) return;
-      awaitingCurrent.current = false;
-      setAwaitingRead(false);
-      releaseConflict();
-      lastResetKeyRef.current = resetKey;
-      lastResetPlaceRef.current = place;
-      adoptRead(document, { values: defaultValuesRef.current });
-      form.reset(defaultValuesRef.current);
-      // The refused edits are kept as a recovery point; the form itself starts afresh, holding
-      // nothing a copy put into it.
-      copiedValuesFor(form.control).clear();
-      return;
-    } else if (versionPinned()) {
-      // A refused save holds the form: the newer version that follows the
-      // refusal must not reset the edits before the author chooses. Noted,
-      // so it is not taken for a newer one once they have.
-      lastResetKeyRef.current = resetKey;
-      lastResetPlaceRef.current = place;
-      return;
-    }
-    const sameDocument = lastResetPlaceRef.current === place;
-    if (
-      sameDocument &&
-      isVersionMade(ownSave.current.made, versionOf(document))
-    ) {
-      // The author's own restore, read back. Told by its version: its key can
-      // be the one on screen, or the last save's, since a pending change keeps
-      // the published copy's time. Taken in over what is unsaved, as a save's.
-      ownSave.current.made = undefined;
-      lastResetKeyRef.current = resetKey;
-      lastResetPlaceRef.current = place;
-      adoptRead(document, {
-        values: defaultValuesRef.current,
-        keeps: unsavedFields(form),
-        ownChange: true,
-      });
-      form.reset(defaultValuesRef.current, { keepDirtyValues: true });
-      return;
-    }
-    if (lastResetKeyRef.current === resetKey) {
-      // The same key can carry newer content: a pending-change save, or the
-      // live values a refused publish's recovery takes, keep it. A form
-      // holding nothing unsaved has nothing to lose, so it takes that content.
-      // Not while a field holds work the form's values lack, such as an open
-      // page builder: starting afresh would re-seed the field under it.
-      if (!hasUnsavedWorkNow.current) {
-        adoptRead(document, { values: defaultValuesRef.current });
-        form.reset(defaultValuesRef.current);
-      }
-      return;
-    }
-    const another = !sameDocument && lastResetPlaceRef.current !== null;
-    lastResetKeyRef.current = resetKey;
-    lastResetPlaceRef.current = place;
-    const echoOfOwnSave =
-      sameDocument &&
-      (ownSave.current.inFlight || resetKey === ownSave.current.storedKey);
-    // A read replaces the copy: its version is what the copy starts from. An
-    // echo of this author's own save keeps the version that save answered.
-    if (!echoOfOwnSave) {
-      adoptRead(document, { values: defaultValuesRef.current, another });
-    }
-    form.reset(defaultValuesRef.current, { keepDirtyValues: echoOfOwnSave });
-    // Another document or language, or a version not this author's, starts afresh: nothing a
-    // copy put into the form is in it any more. An echo of their own save keeps unsaved work.
-    if (!echoOfOwnSave) copiedValuesFor(form.control).clear();
-  }, [
-    document,
-    locale,
-    form,
-    hasUnsavedWorkNow,
-    versionPinned,
-    refusedFrom,
-    releaseConflict,
-    adoptRead,
-    setAwaitingRead,
-  ]);
+    take({
+      document,
+      identity: entryIdentity(document, locale, undefined),
+      values: defaultValuesRef.current,
+    });
+  }, [document, locale, take, retakes]);
 
   // submitCount gates the top-level "Please fix" toast so the user
   // doesn't see it until they actually click Save Draft / Publish.
@@ -1144,7 +1055,10 @@ export function SingleForm({
       surface: lockSurface,
       hold: version.holdForChange,
       latest,
-      release: version.release,
+      release: reads.release,
+      changeRead: version.changeRead,
+      isOwnChange,
+      settled: version.settled,
     }
   );
 
@@ -1266,6 +1180,9 @@ export function SingleForm({
     slug: schema.slug,
     documentId: document.id,
     locale,
+    onAnswered: ({ item }) => {
+      ownSave.current.discarded = versionOf(item);
+    },
   });
   // A save or a discard in flight.
   const writePending = isSubmitting || discardMutation.isPending;
@@ -1299,13 +1216,13 @@ export function SingleForm({
     ) => {
       setSavedCount(n => n + 1);
       if (stored) {
-        ownSave.current.storedKey = singleResetKey(stored, locale);
+        ownSave.current.stored = storedCopyOf(stored);
         // As the write that answered it asked, when it started.
         write.answered(stored, sent);
       }
       write.released();
     },
-    [locale]
+    []
   );
   const writeStatus = useCallback(
     async (status: "published" | "draft"): Promise<SubmitOutcome> => {
@@ -1434,7 +1351,7 @@ export function SingleForm({
             // one leaves the pane showing the previous draft.
             setSavedCount(n => n + 1);
             if (stored) {
-              ownSave.current.storedKey = singleResetKey(stored, locale);
+              ownSave.current.stored = storedCopyOf(stored);
             }
             return {
               // A Single is one document, so what was saved is the one on
@@ -1469,7 +1386,6 @@ export function SingleForm({
       writeStatus,
       document.id,
       schema,
-      locale,
       writesHeldNow,
       submissionLatch,
       scopeNow,
@@ -1557,23 +1473,13 @@ export function SingleForm({
         }
       }
       const current = latestDocument.current;
-      if (current && versionOf(current) !== version.refusedFrom()) {
-        lastResetKeyRef.current = singleResetKey(current, locale);
-        lastResetPlaceRef.current = JSON.stringify([
-          current.id,
-          locale ?? null,
-        ]);
-        version.release();
-        version.adoptRead(current, { values: defaultValuesRef.current });
-        form.reset(defaultValuesRef.current);
-        copiedValuesFor(form.control).clear();
-        return;
-      }
-      // The read that brings the current version is still on its way.
-      awaitingCurrent.current = true;
-      version.setAwaitingRead(true);
+      reads.load({
+        document: current,
+        identity: entryIdentity(current, locale, undefined),
+        values: defaultValuesRef.current,
+      });
     },
-    [version, autosaveScope, form, locale]
+    [version, reads, autosaveScope, form, locale]
   );
 
   const handleCancel = useCallback(() => {
@@ -1594,7 +1500,12 @@ export function SingleForm({
    */
   const unsavedWork = useFormUnsavedWork(isDirty);
   const hasUnsavedWork = unsavedWork.hasUnsavedWork;
-  hasUnsavedWorkNow.current = hasUnsavedWork;
+  fieldWorkNow.current = unsavedWork.hasFieldWork;
+  useEditsLeftBehind(editsLeftBehind, {
+    unsaved: hasUnsavedWork,
+    recordings: recordingsFor,
+    savedCount,
+  });
   // The page builder's own store included, which the form does not hold.
   lock.now.hasUnsavedWork = hasUnsavedWork;
 
@@ -1848,10 +1759,7 @@ export function SingleForm({
   };
   // Kept editing after a load that has not read the current version: that
   // version no longer replaces the edits when it arrives.
-  lock.now.stopLoadingCurrent = () => {
-    awaitingCurrent.current = false;
-    version.setAwaitingRead(false);
-  };
+  lock.now.stopLoadingCurrent = reads.stopAwaiting;
 
   /*
    * Throwing away this language's pending change, through the same gate as a
@@ -1940,6 +1848,10 @@ export function SingleForm({
     // A colleague's claim, which withholds every write: a reader's read-only
     // page withholds only the edits, through `canEdit`.
     documentLocked: lock.actionsDisabled,
+    changeAwaitingAnswer: lock.changeAwaitingAnswer,
+    // Told to a contribution when it is chosen: a schedule says that unsaved
+    // edits aren't part of it.
+    currentDirty: () => hasUnsavedWork || form.formState.isDirty,
     canEdit: mayEdit,
     writesRefused: removedFromCode,
     contributedActions: documentActions,

@@ -113,9 +113,12 @@ const recordingsInFlight = new Map<string, Set<Promise<unknown>>>();
 /**
  * Each document's recordings in the order this tab sent them, from every
  * recorder: how many were sent, and the number of the latest one, in that
- * order, that the server stored.
+ * order, that the server stored, with when.
  */
-const recordingLog = new Map<string, { sent: number; stored: number }>();
+const recordingLog = new Map<
+  string,
+  { sent: number; stored: number; storedAt: string | null }
+>();
 
 /**
  * How many recordings of `document` this tab has sent so far, every recorder's
@@ -136,19 +139,33 @@ export function lastStoredRecording(document: string): number {
   return recordingLog.get(document)?.stored ?? 0;
 }
 
+/** When the server stored the recording `lastStoredRecording` names, by its clock. */
+export function lastStoredRecordingAt(document: string): string | null {
+  return recordingLog.get(document)?.storedAt ?? null;
+}
+
 /**
  * Note a recording on its way, and take it off once it has landed.
  *
  * @returns the recording's number: see `recordingsSent`
  */
-function trackRecording(document: string, saving: Promise<unknown>): number {
-  const log = recordingLog.get(document) ?? { sent: 0, stored: 0 };
+function trackRecording(
+  document: string,
+  saving: Promise<SnapshotSaveResult>
+): number {
+  const log = recordingLog.get(document) ?? {
+    sent: 0,
+    stored: 0,
+    storedAt: null,
+  };
   log.sent += 1;
   const number = log.sent;
   recordingLog.set(document, log);
   void saving.then(
-    () => {
-      log.stored = Math.max(log.stored, number);
+    ({ updatedAt }) => {
+      if (number <= log.stored) return;
+      log.stored = number;
+      log.storedAt = updatedAt;
     },
     () => {}
   );

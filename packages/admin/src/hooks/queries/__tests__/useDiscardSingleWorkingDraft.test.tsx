@@ -166,7 +166,7 @@ describe("useDiscardSingleWorkingDraft", () => {
       queryKey: singleDocumentKeys.detail("homepage"),
     });
     expect(toastErrorSpy).toHaveBeenCalledWith(
-      "This document changed since you opened it. It now shows the current version; discard again if you still want to."
+      "This document changed since you opened it, so nothing was discarded. Look at the current version, then discard again if you still want to."
     );
   });
 

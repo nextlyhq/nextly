@@ -444,6 +444,19 @@ function recordedIn(
 }
 
 /**
+ * Whether the document was written since the point's edits began, by anyone.
+ *
+ * Asked two ways, as each misses what the other sees. `superseded` compares
+ * the document with how it stood when the point was STORED: edits kept by
+ * "Load current version" are stored after the very change they are older than,
+ * and it finds nothing moved. `changedSince` compares it with the version the
+ * edits BEGAN from, which a point saved before versions doesn't name.
+ */
+function isFromOlderVersion(point: AutosaveDetail): boolean {
+  return point.superseded !== undefined || point.changedSince !== undefined;
+}
+
+/**
  * An offer, asked about again before it is restored: still as offered, or the
  * answer the offer should now be drawn from (from an older version, or gone).
  * One already shown as older is not asked again, since the author chose it
@@ -471,7 +484,7 @@ async function askedAgain(
     // newer work, and the offer is drawn again from it.
     const same =
       fresh !== null && pointIdentity(fresh) === pointIdentity(point);
-    return same && fresh.superseded === undefined
+    return same && !isFromOlderVersion(fresh)
       ? { stillCurrent: true }
       : { stillCurrent: false, fresh };
   } catch {
@@ -611,7 +624,7 @@ function offerOf(
     // own: a save of theirs deletes the point, so one still here outlived
     // a write that did not store it, such as publishing every language,
     // and it is the only copy of that work.
-    olderVersion: data.superseded !== undefined,
+    olderVersion: isFromOlderVersion(data),
     ...(startedFrom === undefined ? {} : { startedFrom }),
     ...(data.changedSince ? { changedSince: data.changedSince } : {}),
     startingVersionUnknown: data.startingVersionUnknown === true,

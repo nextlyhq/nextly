@@ -29,7 +29,10 @@ import type {
 } from "nextly/api/versions-diff";
 
 import { protectedApi } from "@admin/lib/api/protectedApi";
-import type { ListResponse } from "@admin/lib/api/response-types";
+import type {
+  ListResponse,
+  MutationResponse,
+} from "@admin/lib/api/response-types";
 import {
   DOCUMENT_VERSION_KEY,
   type StaleVersion,
@@ -451,7 +454,7 @@ export const versionApi = {
    * document itself does not yet have. The server strips write-only values
    * before storing and redacts on read; neither is the client's job.
    */
-  saveAutosave: (
+  saveAutosave: async (
     scope: VersionScope,
     snapshot: unknown,
     locale?: string | null
@@ -466,10 +469,11 @@ export const versionApi = {
     if (locale) search.set("locale", locale);
     const query = search.toString();
 
-    return protectedApi.put<AutosaveWriteResponse>(
-      `${basePath(scope)}/autosave${query ? `?${query}` : ""}`,
-      snapshot
-    );
+    // The server answers a write in its envelope, with the point inside it.
+    const { item } = await protectedApi.put<
+      MutationResponse<AutosaveWriteResponse>
+    >(`${basePath(scope)}/autosave${query ? `?${query}` : ""}`, snapshot);
+    return item;
   },
 
   /**

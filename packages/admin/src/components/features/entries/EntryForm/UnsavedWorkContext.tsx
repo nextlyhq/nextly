@@ -92,10 +92,16 @@ export function useUnsavedWork(): UnsavedWork {
  */
 export function useFormUnsavedWork(formIsDirty: boolean): {
   hasUnsavedWork: boolean;
+  /** Whether a field holds unsaved work the form's own flag doesn't show. */
+  hasFieldWork: boolean;
   report: (key: string, unsaved: boolean) => void;
 } {
   const { anyUnsaved, report } = useUnsavedWork();
-  return { hasUnsavedWork: formIsDirty || anyUnsaved, report };
+  return {
+    hasUnsavedWork: formIsDirty || anyUnsaved,
+    hasFieldWork: anyUnsaved,
+    report,
+  };
 }
 
 export function UnsavedWorkProvider({

@@ -44,6 +44,11 @@ export interface UseDiscardSingleWorkingDraftOptions {
    * language, which the editor addresses without naming it.
    */
   locale?: string | null;
+  /**
+   * Called with the answer before any cache holds it, so an editor knows the
+   * copy for its own discard's however soon that copy reaches it.
+   */
+  onAnswered?: (response: DiscardWorkingDraftResponse) => void;
   /** Fired on success with the live published document. */
   onSuccess?: (data: DiscardWorkingDraftResponse) => void;
   onError?: (error: Error) => void;
@@ -55,6 +60,7 @@ export function useDiscardSingleWorkingDraft({
   slug,
   documentId,
   locale,
+  onAnswered,
   onSuccess,
   onError,
   showToast = true,
@@ -76,6 +82,7 @@ export function useDiscardSingleWorkingDraft({
       ),
 
     onSuccess: data => {
+      onAnswered?.(data);
       // Seed the live document the discard returned before invalidating, so a
       // slow or failed refetch cannot leave the editor showing Changed against
       // values that no longer exist.
