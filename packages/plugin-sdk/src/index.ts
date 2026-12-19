@@ -1888,7 +1888,7 @@ export type {
  * ships one — the release drain is core's, not a plugin's, so nothing has yet
  * exercised this from the outside.
  */
-export { defineJob, MAX_JOB_SLUG_LENGTH } from "nextly";
+export { defineJob, MAX_JOB_SLUG_LENGTH, UnrecoverableJobError } from "nextly";
 /** @experimental See `defineJob`. */
 export type {
   JobContext,

@@ -367,6 +367,17 @@ export interface PluginEmailTemplate {
    */
   carriesSecret?: boolean;
   /**
+   * @experimental The slug of the template this one is sent in place of, such
+   * as a shorter version of the same email. A site that switches that one off
+   * has switched this one off too: it is sent only while both are on.
+   *
+   * It names another template of the same plugin, and one that names none
+   * itself; anything else is refused at startup and this template is not
+   * registered. Today it decides only whether the template is sent. Its
+   * wording, sender, reply-to and layout are its own.
+   */
+  sentInPlaceOf?: string;
+  /**
    * @experimental Real records the template's test data can be filled from in
    * the admin, such as "A real order": what they are, what they read (`"users"`
    * or `{ collection }`), and a `list` and `load` that answer them. Nextly
