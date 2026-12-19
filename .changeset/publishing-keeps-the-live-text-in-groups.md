@@ -36,7 +36,7 @@ Publishing a pending change of a shared field no longer empties the live text in
 - In a live entry: the translated values inside its groups and repeaters. That includes an SEO block: its title, its description and its settings, `noindex` among them, so a page hidden from search engines may have become visible to them.
 - In a live entry or a Single: the translated values of a group or a repeater that sits inside a field group.
 
-Sites with one language, and sites that set up no languages, are affected too. Titles and other fields outside groups and repeaters kept their values.
+Sites with one language, and sites that set up no languages, are affected too. In these cases, titles and other fields outside groups and repeaters kept their values. A Single could lose those as well, in another way: see the note about saving a Single.
 
 **When:** a change of a shared field, such as a layout, an author or a relationship, was saved as a pending change, and then
 
@@ -45,7 +45,7 @@ Sites with one language, and sites that set up no languages, are affected too. T
 - or a header or footer was saved and then published while editing it in place on a page. The built-in header and footer hold no such values, so this concerns only sites that added a group or repeater to them;
 - or the change had been saved in a second language and was published together with the shared fields. That emptied the default language's values.
 
-Saving and then publishing in the editor with "Publish" or "Publish changes" kept every value.
+For an entry, saving and then publishing in the editor with "Publish" or "Publish changes" kept every value. For a Single it could empty them: see the note about saving a Single.
 
 **How to find and restore lost values:** update first, then restore. Look for entries and Singles whose group or repeater texts are empty. In their history, the version saved before that publish still holds them. Restore that version, or copy the values from it, then publish. Where the history no longer goes back that far, the values have to be entered again.
 
