@@ -21,7 +21,10 @@ import { act, createTestQueryClient } from "@admin/__tests__/utils";
 
 import type { ReviewStepState } from "../document-actions";
 import type { ContributedAction } from "../DocumentActionBar";
-import { DocumentActionsHost } from "../DocumentActionsContext";
+import {
+  DocumentActionsHost,
+  useDocumentActionsContext,
+} from "../DocumentActionsContext";
 import { DocumentSaveAndPublish } from "../DocumentSavePublish";
 import type { DocumentActionBindingsInput } from "../useDocumentActionBindings";
 
@@ -101,6 +104,13 @@ function Providers({ children }: { children: ReactNode }): ReactElement {
 
 type Input = Partial<DocumentActionBindingsInput>;
 
+/** What the document's menus offer, by id: "Discard draft" among them. */
+let offered: readonly string[] = [];
+function Offered(): null {
+  offered = useDocumentActionsContext()?.actions.map(action => action.id) ?? [];
+  return null;
+}
+
 function draw(first: Input) {
   let shown: Input = first;
   const tree = () => (
@@ -115,10 +125,12 @@ function draw(first: Input) {
           onSaveDraft: async () => ok,
           onSaveWorkingDraft: async () => ok,
           onSaveChanges: async () => ok,
+          onDiscardWorkingDraft: async () => {},
           ...shown,
         }}
       >
         <DocumentSaveAndPublish />
+        <Offered />
       </DocumentActionsHost>
     </Providers>
   );
@@ -392,57 +404,63 @@ describe("right after a Save on a live page", () => {
     expect(publish().textContent).toBe("Published");
   });
 
-  it.each([
-    [
-      "the page as a colleague has just published it",
-      { entry: { ...livePage, title: "Theirs" } },
-      "Published",
-    ],
-    [
-      "another language, with nothing waiting",
-      { entry: { ...livePage, title: "Seite" }, locale: "de" },
-      "Published",
-    ],
-  ])(
-    "leaves it to a newer copy that arrives before the Save has answered: %s",
-    async (_what, next, words) => {
-      let answer: () => void = () => {};
-      const redraw = draw({
-        isDirty: true,
-        onSaveWorkingDraft: async () => {
-          await new Promise<void>(done => {
-            answer = done;
-          });
-          return ok;
-        },
-      });
-      await settled();
-      await press(button("save"), { start: 4 });
-      redraw({ ...next, isDirty: false });
-      await act(async () => answer());
-
-      await waitFor(() => expect(button("save").textContent).toBe("Saved"));
-      expect(publish().textContent).toBe(words);
-    }
-  );
-
-  it("keeps another page's waiting changes through a Publish that answers after the move", async () => {
+  /** A store under way, and the function that lets it answer. */
+  function running() {
     let answer: () => void = () => {};
-    const redraw = draw({
-      entry: { ...livePage, _isWorkingDraft: true },
-      onPublish: async () => {
+    return {
+      store: async () => {
         await new Promise<void>(done => {
           answer = done;
         });
         return ok;
       },
-    });
-    await settled();
-    await press(publish(), { end: 10 });
-    redraw({ entry: { ...livePage, id: "p2", _isWorkingDraft: true } });
-    await act(async () => answer());
-    await waitFor(() => expect(publish().textContent).toBe("Publish changes"));
-  });
+      answer: () => act(async () => answer()),
+    };
+  }
+  const WAITING = { _isWorkingDraft: true };
+
+  it.each([
+    ["the page a colleague has just published", { title: "Theirs" }, {}],
+    ["the page in another language", { title: "Seite" }, { locale: "de" }],
+    ["another page", { id: "p2" }, {}],
+  ])(
+    "leaves %s, with nothing waiting, as it is when the Save answers after it",
+    async (_what, entry, over) => {
+      const save = running();
+      const redraw = draw({ isDirty: true, onSaveWorkingDraft: save.store });
+      await settled();
+      await press(button("save"), { start: 4 });
+      redraw({ entry: { ...livePage, ...entry }, isDirty: false, ...over });
+      await save.answer();
+
+      await waitFor(() => expect(button("save").textContent).toBe("Saved"));
+      expect(publish().textContent).toBe("Published");
+      expect(offered).not.toContain("discard-draft");
+    }
+  );
+
+  it.each([
+    ["the page in another language", { title: "Seite" }, { locale: "de" }],
+    ["another page", { id: "p2" }, {}],
+  ])(
+    "still says changes wait on %s when a Publish answers after the move",
+    async (_what, entry, over) => {
+      const publishing = running();
+      const redraw = draw({
+        entry: { ...livePage, ...WAITING },
+        onPublish: publishing.store,
+      });
+      await settled();
+      await press(publish(), { end: 10 });
+      redraw({ entry: { ...livePage, ...WAITING, ...entry }, ...over });
+      await publishing.answer();
+
+      await waitFor(() =>
+        expect(publish().textContent).toBe("Publish changes")
+      );
+      expect(offered).toContain("discard-draft");
+    }
+  );
 
   it("says Published at once after its own Publish, and Publish changes where it was only saved on the way", async () => {
     const pending = { ...livePage, _isWorkingDraft: true };
