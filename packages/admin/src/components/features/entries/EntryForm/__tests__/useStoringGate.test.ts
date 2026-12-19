@@ -15,6 +15,7 @@ import type {
   DocumentActionOutcome,
   StoreReadiness,
 } from "../useDocumentActionBindings";
+import { SERVER_UNREACHED } from "../submit-outcome";
 import { useStoringGate } from "../useStoringGate";
 
 beforeEach(() => {
@@ -214,6 +215,32 @@ describe("useStoringGate", () => {
       message: "The block couldn't be committed.",
       beforeWrite: true,
     });
+  });
+
+  it("says the server couldn't be reached where a check before the store, or a write it waits for, got no answer", async () => {
+    // A publish asks the server what it needs before it stores anything, so
+    // a lost connection is met there first.
+    const { result } = renderGate();
+    const lost = () => new TypeError("Failed to fetch");
+    const withdraw = result.current.registerBeforeAction(async () => {
+      throw lost();
+    });
+    let outcome: DocumentActionOutcome | undefined;
+    await act(async () => {
+      outcome = await result.current.storing("publish", async () => ({
+        ok: true,
+      }))();
+    });
+    expect(outcome).toMatchObject({ ok: false, message: SERVER_UNREACHED });
+
+    withdraw();
+    let verdict: unknown;
+    await act(async () => {
+      result.current.trackWrite("Site colours", Promise.reject(lost()));
+      await Promise.resolve();
+      verdict = await result.current.settleWrites();
+    });
+    expect(verdict).toMatchObject({ message: SERVER_UNREACHED });
   });
 
   /**

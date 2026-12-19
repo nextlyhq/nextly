@@ -107,14 +107,24 @@ function gotNoAnswer(error: unknown): boolean {
   return error instanceof TypeError && NO_ANSWER.has(error.message);
 }
 
+/**
+ * Why a save or publish failed, in words for the notice: that the server was
+ * never reached, the server's own reason, or `fallback` where there is none.
+ * For every request on the way to a store, not the store's own alone: the
+ * checks made before a publish meet a lost connection first.
+ */
+export function failureWords(error: unknown, fallback: string): string {
+  return gotNoAnswer(error)
+    ? SERVER_UNREACHED
+    : apiErrorMessage(error, fallback);
+}
+
 /** A request the server refused, in its words, or one it never answered. */
 export function submitFailed(error: unknown): SubmitOutcome {
   return {
     ok: false,
     reason: "failed",
-    message: gotNoAnswer(error)
-      ? SERVER_UNREACHED
-      : apiErrorMessage(error, "The document couldn't be saved."),
+    message: failureWords(error, "The document couldn't be saved."),
   };
 }
 
