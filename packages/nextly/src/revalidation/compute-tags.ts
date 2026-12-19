@@ -61,7 +61,7 @@ function requireSegment(value: string, field: string): string {
   return trimmed;
 }
 
-/** `nextly:{collection}` — busted by any change within the collection. */
+/** `nextly:{collection}` — busted by any change in the collection a visitor could see. */
 export function collectionTag(collection: string): string {
   return `${NAMESPACE}:${requireSegment(collection, "collection")}`;
 }
