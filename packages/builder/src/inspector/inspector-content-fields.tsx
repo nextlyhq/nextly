@@ -213,13 +213,18 @@ function LinkScrollNote({
   const definition = getBlock(node.type);
   if (!drawsStretchedLink(definition, node.props)) return null;
   const site = inputs?.siteStyles;
-  const { namedClasses, blockBases } = sharedStyleInputs(
+  const { namedClasses, blockBases, breakpoints } = sharedStyleInputs(
     inputs?.render?.styleContext,
     typeof site === "object" ? site : undefined
   );
   const scroller = scrollerInside(
     node,
-    scrollingOn({ namedClasses, blockBases, blocks: { get: getBlock } })
+    scrollingOn({
+      namedClasses,
+      blockBases,
+      breakpoints,
+      blocks: { get: getBlock },
+    })
   );
   if (scroller === undefined) return null;
   const container = (definition?.editor?.label ?? "block").toLowerCase();

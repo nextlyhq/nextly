@@ -15,12 +15,14 @@
 import {
   BASE_BREAKPOINT,
   blockDefaultsOf,
+  breakpointContexts,
   isLook,
   orderedNamedClasses,
   overlaidStyles,
   starredLooksOf,
   usableNamedClasses,
   type BlockNode,
+  type BreakpointSet,
   type NamedClass,
   type NodeStyles,
 } from "@nextlyhq/blocks-engine";
@@ -40,19 +42,54 @@ function overflowScrolls(overflow: unknown): boolean {
   );
 }
 
-/** What one source of styles says of scrolling, in the Normal state. */
-function saysOfScrolling(
-  styles: NodeStyles | undefined
-): "scrolls" | "doesn't" | "nothing" {
-  const devices = styles?.base ?? {};
-  if (Object.values(devices).some(each => overflowScrolls(each?.overflow))) {
-    return "scrolls";
-  }
-  // Said for every device only at the base one: a value on a phone alone
-  // leaves the rest to the sources below.
-  return devices[BASE_BREAKPOINT]?.overflow === undefined
-    ? "nothing"
-    : "doesn't";
+/** What a source of styles holds in the Normal state, by screen size. */
+type BySize = NonNullable<NodeStyles["base"]>;
+
+/**
+ * The screen sizes whose rules apply together, for every width a page and the
+ * containers in it can have, each from the widest rule to the one that wins:
+ * a rule written for a size applies at every width below it, and a
+ * container's comes after the screen's, as the compiler writes them.
+ */
+function sizesInForce(set: BreakpointSet | null): string[][] {
+  const contexts = breakpointContexts(set ?? undefined);
+  const widthOf = (each: (typeof contexts)[number]): number =>
+    each.maxWidth ?? Infinity;
+  const containers = contexts.filter(each => each.axis === "container");
+  const screens = contexts.filter(each => each.axis !== "container");
+  const within = (from: typeof contexts, at: (typeof contexts)[number]) =>
+    from.filter(each => widthOf(each) >= widthOf(at)).map(({ id }) => id);
+  const onScreen = screens.map(at => within(screens, at));
+  return [
+    ...onScreen,
+    ...onScreen.flatMap(ids =>
+      containers.map(at => [...ids, ...within(containers, at)])
+    ),
+  ];
+}
+
+/** The same where no screen sizes are known: each one named, over the base. */
+function sizesNamed(sources: readonly BySize[]): string[][] {
+  const named = new Set(sources.flatMap(source => Object.keys(source)));
+  return [...named, BASE_BREAKPOINT].map(id => [BASE_BREAKPOINT, id]);
+}
+
+/**
+ * Whether a block drawn by these sources, the one that wins first, scrolls at
+ * any width. At each, the first source with a value there is the one shown,
+ * by its last rule in force, whatever the sources beneath it hold.
+ */
+function scrollsAnywhere(
+  sources: readonly BySize[],
+  widths: readonly (readonly string[])[]
+): boolean {
+  return widths.some(inForce => {
+    for (const source of sources) {
+      const last = inForce.findLast(id => source[id]?.overflow !== undefined);
+      if (last !== undefined) return overflowScrolls(source[last]?.overflow);
+    }
+    return false;
+  });
 }
 
 /** What a site draws its blocks by, beside each block's own styles. */
@@ -64,6 +101,11 @@ export interface ScrollingSources {
    * a type it leaves out then has none, as its page is compiled.
    */
   readonly blockBases?: Readonly<Record<string, NodeStyles>> | null | undefined;
+  /**
+   * The screen sizes its styles answer to, `null` for none. Left out where
+   * they aren't known: then each is read on its own, over the base.
+   */
+  readonly breakpoints?: BreakpointSet | null | undefined;
   /** The blocks, for the look each type is drawn with before a site's. */
   readonly blocks: {
     get(type: string): { readonly baseStyles?: NodeStyles } | undefined;
@@ -75,9 +117,9 @@ export interface ScrollingSources {
  * the shared styles and block style it wears, the last in the site's order
  * first; else by the block style its type has as the default; else by the
  * type's own look, with the site's edit of it. That is the page's cascade
- * from the top, so a value that doesn't scroll hides
- * one beneath it that does. At any device: a block that scrolls on a phone
- * alone is one that scrolls.
+ * from the top, asked at each width the page can have, so a value that
+ * doesn't scroll hides one beneath it that does where it applies, and a block
+ * that scrolls on a phone alone is one that scrolls.
  *
  * The one reading of the question: the page marks its blocks by it, and the
  * editor says under a linked card's Link which one keeps its clicks.
@@ -87,6 +129,7 @@ export interface ScrollingSources {
 export function scrollingOn({
   namedClasses,
   blockBases,
+  breakpoints,
   blocks,
 }: ScrollingSources): (node: BlockNode) => boolean {
   // Stored JSON, so what is no list, or no style in it, names nothing.
@@ -94,6 +137,8 @@ export function scrollingOn({
   const library = orderedNamedClasses(usableNamedClasses(stored)).reverse();
   const starred = starredLooksOf(library);
   const edited = blockDefaultsOf(stored);
+  const widths =
+    breakpoints === undefined ? undefined : sizesInForce(breakpoints);
   const codeLook = (type: string): NodeStyles | undefined => {
     if (blockBases == null) return blocks.get(type)?.baseStyles;
     return Object.hasOwn(blockBases, type) ? blockBases[type] : undefined;
@@ -114,9 +159,10 @@ export function scrollingOn({
       // Drawn for a block of the type that wears no block style of its own.
       worn.some(isLook) ? undefined : starred.get(node.type)?.styles,
       ownLook(node.type),
-    ];
-    const said = sources.map(saysOfScrolling).find(each => each !== "nothing");
-    return said === "scrolls";
+    ]
+      .map(styles => styles?.base)
+      .filter(base => base !== undefined && base !== null);
+    return scrollsAnywhere(sources, widths ?? sizesNamed(sources));
   };
 }
 
@@ -146,8 +192,13 @@ export function withScrollingMarked(
   site: Omit<ScrollingSources, "blocks">,
   blocks: ScrollingSources["blocks"]
 ): Record<string, string> {
-  const { namedClasses, blockBases } = site;
-  const scrolls = scrollingOn({ namedClasses, blockBases, blocks });
+  const { namedClasses, blockBases, breakpoints } = site;
+  const scrolls = scrollingOn({
+    namedClasses,
+    blockBases,
+    breakpoints,
+    blocks,
+  });
   const marked: Record<string, string> = {};
   for (const node of everyBlock(page.nodes)) {
     if (!scrolls(node)) continue;

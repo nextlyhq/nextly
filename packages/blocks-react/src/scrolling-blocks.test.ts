@@ -79,6 +79,67 @@ describe("whether a block scrolls by the shared styles it wears", () => {
   });
 });
 
+describe("whether a block scrolls at a width the page can have", () => {
+  const breakpoints = {
+    viewport: [
+      { id: "mobile", label: "Mobile", maxWidth: 600 },
+      { id: "tablet", label: "Tablet", maxWidth: 900 },
+    ],
+    container: [{ id: "card", label: "Card", maxWidth: 400 }],
+  };
+  const by = (values: Record<string, string>): NodeStyles => ({
+    base: Object.fromEntries(
+      Object.entries(values).map(([size, overflow]) => [size, { overflow }])
+    ),
+  });
+  /** A block holding `own`, wearing a shared style holding `worn`. */
+  const asked = (
+    own: Record<string, string>,
+    worn: Record<string, string>,
+    sizes: Parameters<typeof scrollingOn>[0]["breakpoints"] = breakpoints
+  ): boolean =>
+    scrollingOn({
+      blocks: NONE,
+      breakpoints: sizes,
+      namedClasses: [pane("pane", 0, by(worn))],
+    })(node("a", { classes: ["pane"], styles: by(own) }));
+
+  it.each([
+    ["the phone's, where the shared style scrolls there alone", "mobile"],
+    ["a wider size's, which applies on the phone too", "tablet"],
+    ["the base's", "base"],
+  ])("doesn't where its own value replaces it: %s", (_, size) => {
+    const worn = { base: "hidden", mobile: "auto" };
+    expect(asked({ [size]: "hidden" }, worn)).toBe(false);
+    expect(asked({}, worn)).toBe(true);
+  });
+
+  it("does where its own value leaves a width the shared style scrolls at", () => {
+    // Its own is for phones; between phone and tablet the shared one shows.
+    expect(asked({ mobile: "hidden" }, { tablet: "auto" })).toBe(true);
+    expect(asked({ mobile: "hidden" }, { base: "auto" })).toBe(true);
+    expect(asked({ card: "hidden" }, { mobile: "auto" })).toBe(true);
+    expect(asked({ mobile: "hidden" }, { card: "auto" })).toBe(true);
+  });
+
+  it("doesn't by a size the site no longer has, which no rule is written for", () => {
+    expect(asked({}, { gone: "auto" })).toBe(false);
+    expect(asked({}, { mobile: "auto" }, null)).toBe(false);
+  });
+
+  it("reads each size over the base where the sizes aren't known", () => {
+    const unknown = scrollingOn({
+      blocks: NONE,
+      namedClasses: [pane("pane", 0, by({ base: "hidden", mobile: "auto" }))],
+    });
+    const worn = { classes: ["pane"] };
+    expect(unknown(node("a", worn))).toBe(true);
+    expect(
+      unknown(node("a", { ...worn, styles: by({ mobile: "hidden" }) }))
+    ).toBe(false);
+  });
+});
+
 describe("whether a block scrolls by its type's looks", () => {
   /** A type whose code draws it with these styles. */
   const drawnWith = (baseStyles: NodeStyles) => ({
