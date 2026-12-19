@@ -1215,7 +1215,7 @@ export function PageRenderer({
         nodes={bound.nodes}
         context={drawnContext}
         blocks={resolver}
-        classes={withScrollingMarked(classes, bound.nodes, compileContext)}
+        classes={withScrollingMarked(classes, bound, compileContext, resolver)}
         fallback={blockFallback}
         {...(blockPolicy === undefined ? {} : { hostPolicy: blockPolicy })}
         {...(nodeAttribute === undefined ? {} : { nodeAttribute })}

@@ -14,7 +14,10 @@
  */
 import {
   BASE_BREAKPOINT,
+  blockDefaultsOf,
+  isLook,
   orderedNamedClasses,
+  starredLooksOf,
   usableNamedClasses,
   type BlockNode,
   type NamedClass,
@@ -51,30 +54,49 @@ function saysOfScrolling(
     : "doesn't";
 }
 
+/** What a site draws its blocks by, beside each block's own styles. */
+export interface ScrollingSources {
+  /** The site's shared styles and block styles. */
+  readonly namedClasses?: readonly NamedClass[] | undefined;
+  /** The blocks, for the look each type is drawn with before a site's. */
+  readonly blocks: {
+    get(type: string): { readonly baseStyles?: NodeStyles } | undefined;
+  };
+}
+
 /**
- * How to ask whether a block scrolls on a site with these shared styles: by
- * its own styles, else by the shared styles it wears, the last in the site's
- * order first, as the page's cascade reads them. A value that doesn't scroll
- * so hides one beneath it that does. At any device, so a block that scrolls
- * on a phone alone is one that scrolls.
+ * How to ask whether a block scrolls on this site: by its own styles; else by
+ * the shared styles and block style it wears, the last in the site's order
+ * first; else by the block style its type has as the default; else by the
+ * type's own look, the site's edit of it before the one its code gives. That
+ * is the page's cascade from the top, so a value that doesn't scroll hides
+ * one beneath it that does. At any device: a block that scrolls on a phone
+ * alone is one that scrolls.
  *
  * The one reading of the question: the page marks its blocks by it, and the
  * editor says under a linked card's Link which one keeps its clicks.
  *
  * @experimental Settles with linked containers.
  */
-export function scrollingOn(
-  shared: readonly NamedClass[] | undefined
-): (node: BlockNode) => boolean {
+export function scrollingOn({
+  namedClasses,
+  blocks,
+}: ScrollingSources): (node: BlockNode) => boolean {
   // Stored JSON, so what is no list, or no style in it, names nothing.
-  const library = orderedNamedClasses(
-    usableNamedClasses(Array.isArray(shared) ? shared : [])
-  ).reverse();
+  const stored = Array.isArray(namedClasses) ? namedClasses : [];
+  const library = orderedNamedClasses(usableNamedClasses(stored)).reverse();
+  const starred = starredLooksOf(library);
+  const edited = blockDefaultsOf(stored);
   return node => {
-    const worn = Array.isArray(node.classes) ? node.classes : [];
+    const ids = Array.isArray(node.classes) ? node.classes : [];
+    const worn = library.filter(({ id }) => ids.includes(id));
     const sources = [
       node.styles,
-      ...library.filter(({ id }) => worn.includes(id)).map(each => each.styles),
+      ...worn.map(each => each.styles),
+      // Drawn for a block of the type that wears no block style of its own.
+      worn.some(isLook) ? undefined : starred.get(node.type)?.styles,
+      edited[node.type],
+      blocks.get(node.type)?.baseStyles,
     ];
     const said = sources.map(saysOfScrolling).find(each => each !== "nothing");
     return said === "scrolls";
@@ -102,13 +124,14 @@ function* everyBlock(nodes: readonly BlockNode[]): Generator<BlockNode> {
  */
 export function withScrollingMarked(
   classes: Record<string, string>,
-  nodes: readonly BlockNode[],
-  /** What the page is compiled with, for the shared styles its blocks wear. */
-  site: { readonly namedClasses?: readonly NamedClass[] } | undefined
+  page: { readonly nodes: readonly BlockNode[] },
+  /** What the page is compiled with, for the site's styles its blocks wear. */
+  site: Pick<ScrollingSources, "namedClasses"> | undefined,
+  blocks: ScrollingSources["blocks"]
 ): Record<string, string> {
-  const scrolls = scrollingOn(site?.namedClasses);
+  const scrolls = scrollingOn({ namedClasses: site?.namedClasses, blocks });
   const marked: Record<string, string> = {};
-  for (const node of everyBlock(nodes)) {
+  for (const node of everyBlock(page.nodes)) {
     if (!scrolls(node)) continue;
     const own = classes[node.id];
     marked[node.id] =

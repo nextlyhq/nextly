@@ -22,6 +22,9 @@ const node = (id: string, rest: Partial<BlockNode> = {}): BlockNode => ({
   ...rest,
 });
 
+/** Blocks with no look of their own. */
+const NONE = { get: () => undefined };
+
 /** A shared style at this place in the site's order. */
 const pane = (
   id: string,
@@ -30,7 +33,7 @@ const pane = (
 ): NamedClass => ({ id, slug: id, orderIndex, styles });
 
 describe("whether a block scrolls by its own styles", () => {
-  const scrolls = scrollingOn(undefined);
+  const scrolls = scrollingOn({ blocks: NONE });
 
   it.each(["auto", "scroll", "hidden auto", " Auto "])("%s does", value => {
     expect(scrolls(node("a", { styles: at("base", value) }))).toBe(true);
@@ -47,11 +50,14 @@ describe("whether a block scrolls by its own styles", () => {
 });
 
 describe("whether a block scrolls by the shared styles it wears", () => {
-  const scrolls = scrollingOn([
-    pane("pane", 0, at("base", "auto")),
-    pane("cut", 1, at("base", "hidden")),
-    pane("plain", 2, {}),
-  ]);
+  const scrolls = scrollingOn({
+    blocks: NONE,
+    namedClasses: [
+      pane("pane", 0, at("base", "auto")),
+      pane("cut", 1, at("base", "hidden")),
+      pane("plain", 2, {}),
+    ],
+  });
 
   it("does where one scrolls, and not where it wears none that does", () => {
     expect(scrolls(node("a", { classes: ["pane"] }))).toBe(true);
@@ -73,6 +79,42 @@ describe("whether a block scrolls by the shared styles it wears", () => {
   });
 });
 
+describe("whether a block scrolls by its type's looks", () => {
+  /** A type whose code draws it with these styles. */
+  const drawnWith = (baseStyles: NodeStyles) => ({
+    get: (type: string) => (type === "core/box" ? { baseStyles } : undefined),
+  });
+  /** A block style of the type: its own look edited, or its default one. */
+  const look = (id: string, overflow: string, mark: Partial<NamedClass>) => ({
+    ...pane(id, 0, at("base", overflow)),
+    blockType: "core/box",
+    ...mark,
+  });
+
+  it("does where the type's own look does, until a value above replaces it", () => {
+    const blocks = drawnWith(at("base", "auto"));
+    expect(scrollingOn({ blocks })(node("a"))).toBe(true);
+    const own = node("a", { styles: at("base", "visible") });
+    expect(scrollingOn({ blocks })(own)).toBe(false);
+    // The site's edit of the type's own look is above the code's.
+    const edited = [look("own", "hidden", { isDefault: true })];
+    expect(scrollingOn({ blocks, namedClasses: edited })(node("a"))).toBe(
+      false
+    );
+  });
+
+  it("does where the type's default block style does, for a block wearing none", () => {
+    const namedClasses = [
+      look("starred", "auto", { starred: true }),
+      look("other", "hidden", {}),
+    ];
+    const scrolls = scrollingOn({ blocks: NONE, namedClasses });
+    expect(scrolls(node("a"))).toBe(true);
+    expect(scrolls(node("a", { classes: ["other"] }))).toBe(false);
+    expect(scrolls(node("a", { type: "core/card" }))).toBe(false);
+  });
+});
+
 describe("the blocks marked", () => {
   it("are those that scroll by their own styles, however deep, beside their classes", () => {
     const tree = [
@@ -86,7 +128,9 @@ describe("the blocks marked", () => {
       }),
     ];
     const classes = { outer: "nx-pb-1", deep: "nx-pb-2", clips: "nx-pb-3" };
-    expect(withScrollingMarked(classes, tree, undefined)).toEqual({
+    expect(
+      withScrollingMarked(classes, { nodes: tree }, undefined, NONE)
+    ).toEqual({
       outer: "nx-pb-1",
       deep: "nx-pb-2 nx-pb-scrolls",
       clips: "nx-pb-3",
@@ -102,7 +146,9 @@ describe("the blocks marked", () => {
       node("a", { classes: ["s2", "s1"] }),
       node("b", { classes: ["s2"] }),
     ];
-    expect(withScrollingMarked({}, tree, { namedClasses: shared })).toEqual({
+    expect(
+      withScrollingMarked({}, { nodes: tree }, { namedClasses: shared }, NONE)
+    ).toEqual({
       a: "nx-pb-scrolls",
     });
   });
@@ -110,17 +156,32 @@ describe("the blocks marked", () => {
   it("are read past stored lists that are none", () => {
     const tree = [node("a", { classes: "s1" as never })];
     expect(
-      withScrollingMarked({}, tree, { namedClasses: {} as never })
+      withScrollingMarked(
+        {},
+        { nodes: tree },
+        { namedClasses: {} as never },
+        NONE
+      )
     ).toEqual({});
     expect(
-      withScrollingMarked({}, tree, { namedClasses: [null] as never })
+      withScrollingMarked(
+        {},
+        { nodes: tree },
+        { namedClasses: [null] as never },
+        NONE
+      )
     ).toEqual({});
   });
 
   it("are none on a page where nothing scrolls, which keeps its record", () => {
     const classes = { a: "nx-pb-1" };
     expect(
-      withScrollingMarked(classes, [node("a")], { namedClasses: [] })
+      withScrollingMarked(
+        classes,
+        { nodes: [node("a")] },
+        { namedClasses: [] },
+        NONE
+      )
     ).toBe(classes);
   });
 });

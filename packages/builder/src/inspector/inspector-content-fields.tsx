@@ -212,7 +212,10 @@ function LinkScrollNote({
   if (!drawsStretchedLink(definition, node.props)) return null;
   const scroller = scrollerInside(
     node,
-    scrollingOn(typeof site === "object" ? site.classes : undefined)
+    scrollingOn({
+      namedClasses: typeof site === "object" ? site.classes : undefined,
+      blocks: { get: getBlock },
+    })
   );
   if (scroller === undefined) return null;
   const container = (definition?.editor?.label ?? "block").toLowerCase();
