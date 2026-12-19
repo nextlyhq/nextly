@@ -66,6 +66,10 @@ import {
   type ViewFieldInDetails,
 } from "@admin/components/features/entries/EntryForm/DocumentViewBody";
 import {
+  useEditsLeftBehind,
+  type EditsLeftBehindHandle,
+} from "@admin/components/features/entries/EntryForm/edits-left-behind";
+import {
   editedLanguageUntranslated,
   effectiveEntryStatus,
 } from "@admin/components/features/entries/EntryForm/entry-address";
@@ -405,6 +409,8 @@ export interface SingleFormProps {
    * (publishing chosen parts) that must be refused when the Single changed since it opened.
    */
   shownCopy?: ShownCopyHandle;
+  /** Says what unsaved edits the page leaves behind if it takes the editor down. */
+  editsLeftBehind?: EditsLeftBehindHandle;
   /**
    * What the page's Publish runs on a document with several languages: one
    * click, or the choice of what goes live. Absent, Publish is one click.
@@ -822,6 +828,7 @@ export function SingleForm({
   revealOutline,
   revealWaiting = false,
   shownCopy,
+  editsLeftBehind,
   smartPublish,
   onPublishOthers,
 }: SingleFormProps): React.JSX.Element {
@@ -1490,6 +1497,11 @@ export function SingleForm({
   const unsavedWork = useFormUnsavedWork(isDirty);
   const hasUnsavedWork = unsavedWork.hasUnsavedWork;
   fieldWorkNow.current = unsavedWork.hasFieldWork;
+  useEditsLeftBehind(editsLeftBehind, {
+    unsaved: hasUnsavedWork,
+    recordings: recordingsFor,
+    savedCount,
+  });
   // The page builder's own store included, which the form does not hold.
   lock.now.hasUnsavedWork = hasUnsavedWork;
 
@@ -1833,6 +1845,10 @@ export function SingleForm({
     // A colleague's claim, which withholds every write: a reader's read-only
     // page withholds only the edits, through `canEdit`.
     documentLocked: lock.actionsDisabled,
+    changeAwaitingAnswer: lock.changeAwaitingAnswer,
+    // Told to a contribution when it is chosen: a schedule ships what is
+    // stored, and says which edits that leaves out.
+    currentDirty: () => hasUnsavedWork || form.formState.isDirty,
     canEdit: mayEdit,
     writesRefused: removedFromCode,
     contributedActions: documentActions,

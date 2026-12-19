@@ -69,6 +69,11 @@ import type { DocumentLockChangeNotice } from "@admin/hooks/queries/useDocumentL
 import { useDocumentCheckpoint } from "@admin/hooks/useDocumentCheckpoint";
 
 import { SingleForm } from "../../../singles/SingleForm";
+import type { ContributedAction } from "../DocumentActionBar";
+import {
+  EditsLeftBehindNote,
+  useEditsLeftBehindHandle,
+} from "../edits-left-behind";
 import { EntryForm } from "../EntryForm";
 import { judged, server, stored } from "./fixtures/judging-server";
 import { useReportUnsavedWork } from "../UnsavedWorkContext";
@@ -107,6 +112,11 @@ function BuilderView({ control }: { control: Control }): ReactElement {
   const [canvas, setCanvas] = useState("");
   useReportUnsavedWork("canvas", canvas !== "");
   const actions = useDocumentActions();
+  const [refusal, setRefusal] = useState("");
+  const run = async (action: string) => {
+    const outcome = await actions?.run(action);
+    setRefusal(outcome?.ok === false ? outcome.message : "");
+  };
   const point = useDocumentCheckpoint({ snapshot: {}, debounceMs: 0 });
   return (
     <>
@@ -124,12 +134,9 @@ function BuilderView({ control }: { control: Control }): ReactElement {
       <button type="button" onClick={() => point.schedule()}>
         Record
       </button>
-      {(["save", "publish", "discard-draft"] as const).map(action => (
-        <button
-          key={action}
-          type="button"
-          onClick={() => void actions?.run(action)}
-        >
+      <output aria-label="Refusal">{refusal}</output>
+      {["save", "publish", "discard-draft", "schedule-publish"].map(action => (
+        <button key={action} type="button" onClick={() => void run(action)}>
           {`Run ${action}`}
         </button>
       ))}
@@ -137,15 +144,34 @@ function BuilderView({ control }: { control: Control }): ReactElement {
   );
 }
 
+/** What "Schedule…" is told when it is chosen. */
+const onSchedule = vi.fn();
+const SCHEDULE: ContributedAction = {
+  action: {
+    id: "schedule-publish",
+    label: "Schedule…",
+    placement: "publish-menu",
+  },
+  binding: { onSelect: onSchedule },
+};
+
 /** The document is read again, for whatever reason the page has. */
 let readAgain: () => void = () => {};
+/** The read answers that the document is gone, and the page leaves the editor. */
+let goAway: () => void = () => {};
 
 function Page({ kind }: { kind: Kind }): ReactElement {
   const [read, setRead] = useState({ document: server.doc, at: 1 });
   readAgain = () =>
     setRead(last => ({ document: { ...server.doc }, at: last.at + 1 }));
+  const [gone, setGone] = useState(false);
+  goAway = () => setGone(true);
+  const leftBehind = useEditsLeftBehindHandle("pages/p1");
+  if (gone) return <EditsLeftBehindNote handle={leftBehind} missing />;
   const shared = {
+    editsLeftBehind: leftBehind,
     documentView: { component: VIEW, onExit: vi.fn(), fieldType: "textarea" },
+    documentActions: [SCHEDULE],
     latest: {
       readAt: read.at,
       failed: false,
@@ -215,8 +241,8 @@ beforeEach(() => {
   useDocumentLock.mockImplementation(claim);
   update.mockImplementation(judged);
   saveAutosave.mockResolvedValue({
-    message: "",
-    item: { updatedAt: "2026-12-01T09:59:00.000Z", locale: null },
+    updatedAt: "2026-12-01T09:59:00.000Z",
+    locale: null,
   });
 });
 afterEach(() => {
@@ -415,6 +441,72 @@ describe.each([
 
     await waitFor(() => expect(heading().value).toBe("The key's"));
     await waitFor(() => expect(strip()).toBe(""));
+  });
+
+  it("holds Schedule while it asks, since that ships what is stored, unseen", async () => {
+    await open(kind, timeMoves);
+    await typedOver();
+    await run("schedule-publish");
+    expect(onSchedule).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Refusal").textContent).toBe(
+      "This document changed. Load the current version or keep editing first."
+    );
+
+    await choose("Keep editing");
+    await run("schedule-publish");
+    expect(onSchedule).toHaveBeenCalledWith(
+      expect.objectContaining({ dirty: true })
+    );
+  });
+
+  it("tells Schedule of work only a field holds, which it won't ship", async () => {
+    await open(kind, timeMoves);
+    await userEvent.type(screen.getByLabelText("Canvas"), "moved");
+    await run("schedule-publish");
+    expect(onSchedule).toHaveBeenCalledWith(
+      expect.objectContaining({ dirty: true })
+    );
+  });
+
+  describe("when the document goes while there are unsaved edits", () => {
+    const note = () => document.body.textContent ?? "";
+    /** A recovery point of what is on screen, stored by the server. */
+    const record = async () => {
+      await choose("Record");
+      await waitFor(() => expect(saveAutosave).toHaveBeenCalled());
+      await act(async () => {
+        await saveAutosave.mock.results.at(-1)?.value;
+      });
+    };
+
+    it("says up to when they are kept, and where they are offered", async () => {
+      await open(kind, timeMoves);
+      await userEvent.type(heading(), " + mine");
+      await record();
+      act(() => goAway());
+
+      expect(note()).toMatch(
+        /Your unsaved edits up to .*2026.* are kept as a recovery point\. They're offered once you can open this document again, for example after it's restored from the trash\./
+      );
+    });
+
+    it("says they weren't kept where nothing was recorded since the last save", async () => {
+      await open(kind, timeMoves);
+      await userEvent.type(heading(), " + mine");
+      await record();
+      await run("save");
+      await waitFor(() => expect(server.doc.heading).toBe("Opened + mine"));
+      await userEvent.type(heading(), "!");
+      act(() => goAway());
+
+      expect(note()).toContain("Your last unsaved edits weren't kept.");
+    });
+
+    it("says nothing of edits where there were none", async () => {
+      await open(kind, timeMoves);
+      act(() => goAway());
+      expect(note()).toBe("");
+    });
   });
 
   describe("takes the newer version at once", () => {

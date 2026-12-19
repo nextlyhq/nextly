@@ -202,6 +202,11 @@ export interface DocumentActionBindingsInput {
   /** Whether a colleague's claim withholds writing. */
   documentLocked?: boolean;
   /**
+   * Whether the editor is asked what to do about somebody else's change, told
+   * over unsaved edits, and has not answered (`withHeldChange`).
+   */
+  changeAwaitingAnswer?: boolean;
+  /**
    * Whether the user may change the document: create it, or update it. Without
    * it the page offers nothing that writes its content, while publishing,
    * unpublishing and deleting follow their own permissions.
@@ -243,7 +248,10 @@ export interface DocumentActionBindingsInput {
    * action is told when it is chosen.
    */
   currentValues?: () => Record<string, unknown>;
-  /** Whether the form holds unsaved edits, told to a contributed action with its values. */
+  /**
+   * Whether the document holds unsaved edits, a field's own included, told to
+   * a contributed action with its values.
+   */
   currentDirty?: () => boolean;
 
   /** Saves with no intent: the save of a collection with no status column. */
@@ -719,6 +727,7 @@ export function useDocumentActionBindings({
   collectionSlug,
   locale,
   documentLocked = false,
+  changeAwaitingAnswer = false,
   canEdit = true,
   writesRefused = false,
   contributedActions = [],
@@ -935,9 +944,9 @@ export function useDocumentActionBindings({
     // is not offered where every write to it is refused.
     isReadingHistory || writesRefused
       ? []
-      : heldUnderLock(
+      : withPublishingHeld(
           withoutHiddenIds(contributedActions, actionOverrides),
-          documentLocked
+          publishingHold(documentLocked, changeAwaitingAnswer)
         ),
     currentValues,
     currentDirty
@@ -1565,26 +1574,45 @@ export const NOTHING_CHANGED_REASON = "Nothing has changed yet.";
  */
 const LOCKED_REASON = "This document is being edited elsewhere";
 
+/** Why the page's ways to publish wait while a change is not answered. */
+const CHANGED_REASON =
+  "This document changed. Load the current version or keep editing first.";
+
 /**
- * The page's contributions, with each way to publish held while a colleague
- * holds the document, as Publish is: scheduling the document or adding it to
- * a release publishes it later, which is a write the lock withholds. Other
+ * Why the page's contributed ways to publish are held now, where they are.
+ *
+ * A colleague holds the document, as for Publish: scheduling it or adding it
+ * to a release publishes it later, which is a write the lock withholds. Or
+ * somebody changed it and the author has not answered yet: a schedule names
+ * no version and ships what is stored when it runs, so the server has nothing
+ * to refuse, and the author would ship a version they were only just told of.
+ */
+function publishingHold(
+  documentLocked: boolean,
+  changeAwaitingAnswer: boolean
+): string | undefined {
+  if (documentLocked) return LOCKED_REASON;
+  return changeAwaitingAnswer ? CHANGED_REASON : undefined;
+}
+
+/**
+ * The page's contributions, with each way to publish held for `reason`. Other
  * contributions (a reader's own pin) write nothing of the document's and stay
  * usable. Held through the binding's transient reason, so a permission the
  * page already refused with still speaks first.
  */
-function heldUnderLock(
+function withPublishingHeld(
   contributed: readonly ContributedAction[],
-  documentLocked: boolean
+  reason: string | undefined
 ): readonly ContributedAction[] {
-  if (!documentLocked) return contributed;
+  if (reason === undefined) return contributed;
   return contributed.map(entry =>
     entry.action.placement === "publish-menu"
       ? {
           ...entry,
           binding: {
             ...entry.binding,
-            disabledReason: entry.binding.disabledReason ?? LOCKED_REASON,
+            disabledReason: entry.binding.disabledReason ?? reason,
           },
         }
       : entry

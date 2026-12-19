@@ -33,4 +33,8 @@ What you typed and have not saved now stays on screen when the editor reads the 
 
 This holds for entries and Singles, in the form and in the page builder. The message also says when the change took a published document down, and when the change may have been your own, from another tab or another action on the document. It no longer names you for a version you have just restored.
 
+While the editor asks, "Schedule…" and the other ways to publish on the menu wait for your answer, since a schedule ships whatever is stored when it runs. Its note that unsaved changes aren't included now also shows for Singles and for edits made only in the page builder.
+
+When the document is deleted, or your access ends, while you have unsaved edits, the page says up to when they are kept as a recovery point, or that they weren't. The editor also shows the time of the last recovery point, which it could not read before.
+
 When "Choose what to publish…" or discarding a draft is refused because the document changed, the message now says nothing was published or discarded, instead of saying that the current version is on screen.

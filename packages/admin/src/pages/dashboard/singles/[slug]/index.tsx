@@ -27,6 +27,10 @@ import type { DocumentViewMount } from "@admin/components/features/entries/Entry
 import { documentViewMount } from "@admin/components/features/entries/EntryForm/document-view-mount";
 import { DOCUMENT_COLUMN_INSET } from "@admin/components/features/entries/EntryForm/DocumentEditorLayout";
 import { DocumentViewGate } from "@admin/components/features/entries/EntryForm/DocumentViewGate";
+import {
+  EditsLeftBehindNote,
+  useEditsLeftBehindHandle,
+} from "@admin/components/features/entries/EntryForm/edits-left-behind";
 import { PublishPartsSectionsHost } from "@admin/components/features/entries/publish-parts/publish-parts-sections";
 import {
   pageActions,
@@ -248,6 +252,8 @@ export default function SingleEditPage({
   // How to read the copy the editor shows, filled by the editor once it is drawn, so a publish
   // of chosen parts is refused when the Single changed since the editor opened it.
   const shownCopy = useRef<(() => ShownCopy) | null>(null);
+  // What the editor would leave behind, for when a read takes it down.
+  const leftBehind = useEditsLeftBehindHandle(String(slug));
   // What Publish runs, and "Choose what to publish…" on its menu: each language of a translated
   // Single, and separately its shared fields; a Single that is not translated offers its shared
   // fields, which are the whole document.
@@ -352,6 +358,7 @@ export default function SingleEditPage({
           <AlertDescription>
             {apiErrorMessage(error, "The Single couldn't be loaded.")}
           </AlertDescription>
+          <EditsLeftBehindNote handle={leftBehind} missing={false} />
         </Alert>
         <div className="mt-6">
           <Link href={ROUTES.BUILDER_SINGLES}>
@@ -440,6 +447,7 @@ export default function SingleEditPage({
             {publishing.dialog}
             <SingleForm
               shownCopy={shownCopy}
+              editsLeftBehind={leftBehind}
               smartPublish={publishing.smartPublish}
               onPublishOthers={
                 removedFromCode ? undefined : publishing.publishOthers

@@ -134,6 +134,10 @@ import {
   type ViewFieldInDetails,
 } from "./DocumentViewBody";
 import {
+  useEditsLeftBehind,
+  type EditsLeftBehindHandle,
+} from "./edits-left-behind";
+import {
   editedLanguageUntranslated,
   effectiveEntryStatus,
   isSlugPerLocale,
@@ -317,6 +321,8 @@ export interface EntryFormProps {
    * (publishing chosen parts) that must be refused when the document changed since it opened.
    */
   shownCopy?: ShownCopyHandle;
+  /** Says what unsaved edits the page leaves behind if it takes the editor down. */
+  editsLeftBehind?: EditsLeftBehindHandle;
   /**
    * What the page's Publish runs on a document with several languages: one
    * click, or the choice of what goes live. Absent, Publish is one click.
@@ -430,6 +436,7 @@ export function EntryForm({
   documentBanner,
   documentView,
   shownCopy,
+  editsLeftBehind,
   smartPublish,
   onPublishOthers,
 }: EntryFormProps): JSX.Element {
@@ -1127,6 +1134,11 @@ export function EntryForm({
   // hold: what someone else's change is judged against.
   lock.now.hasUnsavedWork = hasUnsavedWork;
   fieldWorkNow.current = unsavedWork.hasFieldWork;
+  useEditsLeftBehind(editsLeftBehind, {
+    unsaved: hasUnsavedWork,
+    recordings: recordingsOf,
+    savedCount,
+  });
 
   const autosave = useDocumentAutosave({
     scope: autosaveScope,
@@ -1358,6 +1370,7 @@ export function EntryForm({
     // A colleague's claim, which withholds every write: a reader's read-only
     // page withholds only the edits, through `canEdit`.
     documentLocked: lock.actionsDisabled,
+    changeAwaitingAnswer: lock.changeAwaitingAnswer,
     canEdit: mayEdit,
     writesRefused: removedFromCode,
     contributedActions: documentActions,
@@ -1366,7 +1379,7 @@ export function EntryForm({
     // Read when a contribution is chosen: the page above holds only the
     // saved entry, and a schedule says when edits are not saved yet.
     currentValues: () => form.getValues(),
-    currentDirty: () => form.formState.isDirty,
+    currentDirty: () => hasUnsavedWork || form.formState.isDirty,
     ...(onViewApi === undefined ? {} : { onViewApi }),
     ...storingHandlers(handleSubmit),
     // Where the page publishes more than the language on screen, its Publish
