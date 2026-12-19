@@ -1,0 +1,47 @@
+---
+"nextly": patch
+"create-nextly-app": patch
+"@nextlyhq/admin": patch
+"@nextlyhq/admin-css": patch
+"@nextlyhq/plugin-ai": patch
+"@nextlyhq/blocks-engine": patch
+"@nextlyhq/blocks-react": patch
+"@nextlyhq/ui": patch
+"@nextlyhq/adapter-drizzle": patch
+"@nextlyhq/adapter-postgres": patch
+"@nextlyhq/adapter-mysql": patch
+"@nextlyhq/adapter-sqlite": patch
+"@nextlyhq/storage-s3": patch
+"@nextlyhq/storage-vercel-blob": patch
+"@nextlyhq/plugin-accounts": patch
+"@nextlyhq/plugin-commerce": patch
+"@nextlyhq/plugin-form-builder": patch
+"@nextlyhq/plugin-mcp": patch
+"@nextlyhq/plugin-page-builder": patch
+"@nextlyhq/plugin-seo": patch
+"@nextlyhq/plugin-sdk": patch
+"@nextlyhq/eslint-config": patch
+"@nextlyhq/eslint-plugin": patch
+"@nextlyhq/prettier-config": patch
+"@nextlyhq/telemetry": patch
+"@nextlyhq/tsconfig": patch
+"@nextlyhq/builder": patch
+"@nextlyhq/module-specifiers": patch
+---
+
+Publishing a pending change of a shared field no longer empties the live text inside an entry's groups and repeaters.
+
+**What could be lost, since 0.0.2-alpha.82:** the translated values inside the groups and repeaters of a live entry. That includes an SEO block: its title, its description and its settings, `noindex` among them, so a page hidden from search engines may have become visible to them. Sites with one language, and sites that set up no languages, are affected too. Titles and other fields outside groups and repeaters kept their values, and so did Singles.
+
+**When:** a change of a shared field, such as a layout, an author or a relationship, was saved as a pending change, and then
+
+- only "Shared fields" were published;
+- or the save had sent that one field alone, as code, a plugin, an import or the API may, and the entry was then published with its status alone, from the list or by a release;
+- or a header or footer was saved and then published while editing it in place on a page. The built-in header and footer hold no such values, so this concerns only sites that added a group or repeater to them;
+- or the change had been saved in a second language and was published together with the shared fields. That emptied the default language's values.
+
+Saving and then publishing in the entry's own editor was safe, except for "Shared fields" alone and for the second language.
+
+**How to find and restore lost values:** look for entries whose group or repeater texts are empty. In the entry's history, the version saved before that publish still holds them. Restore that version, or copy the values from it, then publish the entry. Where the history no longer goes back that far, the values have to be entered again.
+
+Publishing with the status alone is also no longer refused with "must be a list" when the pending change holds a repeater, and neither is a first publication because of a required text inside a group or repeater that is filled in.
