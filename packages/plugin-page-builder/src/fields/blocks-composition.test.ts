@@ -2620,6 +2620,22 @@ describe("a placement's own values", () => {
     ).toEqual(["PLACEMENT_VALUE_UNKNOWN_FIELD"]);
   });
 
+  it("tells a person editing the page what to do about an id the component does not expose", async () => {
+    const { readStored } = storeOf({
+      [COMPONENTS]: { header: { published: header } },
+    });
+    const [issue] = await judge(
+      page([valued({ subtitle: "Hi" })]),
+      write(readStored, "pages", "home")
+    );
+    // What to take out, for a caller with no builder, then the way there is
+    // with one: the builder takes such a value off as it saves.
+    expect(issue?.message).toContain('Remove "subtitle"');
+    expect(issue?.message).toContain(
+      "If you edit this page in the admin, open it in the page builder and save it there."
+    );
+  });
+
   it("keeps an unknown id the stored page already held", async () => {
     const { readStored } = storeOf({
       [COMPONENTS]: { header: { published: header } },
