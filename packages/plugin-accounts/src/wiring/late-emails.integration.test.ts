@@ -29,7 +29,7 @@ import {
   type MailWatch,
 } from "../test-support/mail-site";
 
-import { templateSlug } from "./emails";
+import { templateSlug, templateSlugWithoutCode } from "./emails";
 import { EMAIL_LINK_EXPIRED, sendQueuedEmail } from "./runtime";
 
 const MINUTE = 60_000;
@@ -268,6 +268,55 @@ describe.each(getConfiguredTestDialects())(
       }
     );
 
+    it("goes by the template the plugin ships while a site has not stored it yet, whatever engine its templates are on", async () => {
+      const { ctx, nextly } = await boot();
+      // A site upgraded from before this template, and from before templates
+      // had conditions, whose first start has not reached its templates: no
+      // row for it, and the switch to the newer engine not recorded.
+      const slug = templateSlugWithoutCode("verify-address");
+      const removed = await nextly.adapter.delete("email_templates", {
+        and: [{ column: "slug", op: "=", value: slug }],
+      });
+      expect(removed).toBe(1);
+      await nextly.adapter.delete("nextly_meta", {
+        and: [{ column: "key", op: "LIKE", value: "email%" }],
+      });
+      await accountsServices(ctx).signUp({ visitor, ...dana });
+
+      pass(11 * MINUTE);
+      await runJobs(nextly);
+
+      expect(await jobsEnded(nextly)).toEqual([DONE]);
+      expect(watch.sends.map(hasCode)).toEqual([false]);
+      for (const body of [watch.sends[0]?.html, watch.sends[0]?.text]) {
+        expect(body).toContain("/account/verify?token=");
+        expect(body).not.toMatch(/\{\{|\{%/);
+      }
+    });
+
+    it("is not sent late when the site has switched its first template off", async () => {
+      const { ctx, nextly } = await boot();
+      const { emailTemplates } = nextly.nextly;
+      const first = await emailTemplates.findBySlug({
+        slug: templateSlug("verify-address"),
+      });
+      if (first === null) throw new Error("expected the template");
+      // It can only be switched off: an owned template is never deleted.
+      await expect(
+        emailTemplates.delete({ id: first.id })
+      ).rejects.toMatchObject({ code: "BUSINESS_RULE_VIOLATION" });
+      await emailTemplates.update({ id: first.id, data: { isActive: false } });
+      const server = accountsServices(ctx);
+      await server.signUp({ visitor, ...dana });
+      await runJobs(nextly);
+      await server.signUp({ visitor, ...dana, address: "ayesha@example.com" });
+
+      pass(11 * MINUTE);
+      await runJobs(nextly);
+
+      expect(watch.sends).toEqual([]);
+    });
+
     it("never sends a site's own wording about a code once the code has expired", async () => {
       const { ctx, nextly } = await boot();
       const slug = templateSlug("verify-address");
@@ -331,6 +380,36 @@ describe.each(getConfiguredTestDialects())(
       });
     });
 
+    it("fails no job of an email that was replaced, however late the queue runs, only the newer one's", async () => {
+      const { ctx, nextly } = await boot();
+      const server = accountsServices(ctx);
+      const held = await signedIn(nextly, server);
+      const ask = (newAddress: string) =>
+        server.changeAddress({
+          visitor: held,
+          currentPassword: dana.password,
+          newAddress,
+        });
+      const pending = async () =>
+        (await emailJobs(nextly)).rows
+          .filter(row => row.state === "pending")
+          .map(row => row.id);
+      await ask("first@example.com");
+      const replaced = await pending();
+      expect(replaced).toHaveLength(2);
+      await ask("second@example.com");
+
+      // Past both changes' links, while core still holds them all.
+      pass(25 * HOUR);
+      await runJobs(nextly);
+
+      expect(watch.sends).toEqual([]);
+      const { rows } = await emailJobs(nextly);
+      for (const row of rows.filter(({ id }) => replaced.includes(id)))
+        expect(row.state).toBe("done");
+      expect(rows.filter(({ state }) => state === "failed")).toHaveLength(2);
+    });
+
     it.each<
       [
         string,
@@ -381,7 +460,7 @@ describe.each(getConfiguredTestDialects())(
       }
     );
 
-    it("is judged secret by secret: only an expired code or undo link is ever left out", async () => {
+    it("is judged secret by secret: only an expired code is ever left out", async () => {
       const { ctx } = await boot();
       type Answer = "ok" | "expired" | "spent" | "invalid";
       let sent: string[] = [];
@@ -445,7 +524,6 @@ describe.each(getConfiguredTestDialects())(
         "link",
         "notMeLink",
       ]);
-      expect(await outcome("ok", "expired", "expired")).toEqual(["link"]);
 
       // A spent or replaced secret stops the email, whatever still works.
       for (const gone of ["spent", "invalid"] as const) {
@@ -455,6 +533,11 @@ describe.each(getConfiguredTestDialects())(
         expect(await outcome(gone, "expired", "ok")).toEqual([]);
       }
 
+      // Two links expire together, so either one expired is the email's end.
+      for (const code of ["ok", "expired"] as const)
+        expect(await outcome("ok", code, "expired")).toEqual([
+          EMAIL_LINK_EXPIRED,
+        ]);
       // An expired link leaves nothing worth sending, code or no code.
       expect(await outcome("expired", "ok", "ok")).toEqual([
         EMAIL_LINK_EXPIRED,

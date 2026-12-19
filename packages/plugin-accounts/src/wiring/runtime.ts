@@ -245,12 +245,11 @@ async function revealSecrets(
 
 /**
  * Logs why an email was not sent, naming no secret, and fails its job when
- * the reason is that its link expired first.
+ * the reason is that its link expired first. Any secret known to be spent or
+ * replaced ends the job quietly, however late: what mattered has been done
+ * since, or a newer email's job says how that one went.
  *
- * Core says so while it holds the secret, and answers `invalid`, as for a
- * replaced one, once it has removed it; the time queued beside the ref
- * tells those apart. It only chooses how the job ends: the email is not
- * sent either way.
+ * It only chooses how the job ends: the email is not sent either way.
  *
  * @throws UnrecoverableJobError when the link has expired
  */
@@ -262,14 +261,13 @@ function notSent(
   logger: FlowDeps["logger"]
 ): void {
   const about = { kind, accountId: email.accountId, unusable: stops };
-  const expired = stops.some(
+  const superseded = stops.some(
     ({ field, reason }) =>
-      !sentWithoutOnceExpired(kind, field) &&
-      (reason === "expired" ||
-        (reason === "invalid" &&
-          hasPassed(email.refsExpireAt?.[field], attempt.now)))
+      reason === "spent" ||
+      (reason === "invalid" &&
+        !mayBeRemoved(email.refsExpireAt?.[field], attempt.now))
   );
-  if (!expired) {
+  if (superseded) {
     logger.warn(
       "[accounts] a queued email was not sent: its secret can no longer be used",
       about
@@ -283,9 +281,19 @@ function notSent(
   throw new UnrecoverableJobError(EMAIL_LINK_EXPIRED);
 }
 
-/** Whether a queued time has passed; false for a job queued with none. */
-function hasPassed(time: string | undefined, now: Date): boolean {
-  return time !== undefined && Date.parse(time) <= now.getTime();
+/** How long past its expiry core keeps a secret, and says `expired` of it, before removing it. */
+const EXPIRED_KEPT_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Whether core may have removed a secret that expired at `expiresAt`, so its
+ * `invalid` no longer means the secret was replaced. Until then core says
+ * `expired` of an expired one. False for a job queued with no time.
+ */
+function mayBeRemoved(expiresAt: string | undefined, now: Date): boolean {
+  return (
+    expiresAt !== undefined &&
+    now.getTime() > Date.parse(expiresAt) + EXPIRED_KEPT_MS
+  );
 }
 
 /** The text with every secret in it blanked out. */

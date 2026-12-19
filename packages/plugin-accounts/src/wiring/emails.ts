@@ -25,8 +25,6 @@ interface Template {
    * site editing its copy can use them too.
    */
   alsoCarries?: string[];
-  /** Variables a send may lack, whose text the body leaves out with them. */
-  mayLack?: string[];
 }
 
 /**
@@ -151,6 +149,10 @@ const TEMPLATES: Record<Kind, Template> = {
  * edits its copy of either, and one whose copy of the first names the code,
  * or how long it lasts, still sends neither. Keyed by the kinds that go
  * without a secret, so one added without a template fails to compile.
+ *
+ * Plain variables only, no conditions: a site upgrading from before
+ * templates had them may send one of these before its first start has moved
+ * its templates to the engine that reads them.
  */
 const TEMPLATES_WITHOUT_CODE: Record<KindSentWithout, Template> = {
   "verify-address": {
@@ -162,8 +164,7 @@ const TEMPLATES_WITHOUT_CODE: Record<KindSentWithout, Template> = {
     ],
     carriesSecret: true,
     subject: "Confirm your email address",
-    html: `<p>Confirm your email address: <a href="{{link}}">confirm</a>.</p>{% if notMeLink %}<p>Didn't sign up? <a href="{{notMeLink}}">Remove this account</a>.</p>{% endif %}`,
-    mayLack: ["notMeLink"],
+    html: `<p>Confirm your email address: <a href="{{link}}">confirm</a>.</p><p>Didn't sign up? <a href="{{notMeLink}}">Remove this account</a>.</p>`,
   },
   "confirm-new-address": {
     name: "Confirm a new address, sent after its code expired",
@@ -262,19 +263,30 @@ export function accountsEmailTemplates(): PluginEmailTemplate[] {
         [KindSentWithout, Template]
       >
     ).map(([kind, template]) =>
-      contributed(templateSlugWithoutCode(kind), template)
+      contributed(
+        templateSlugWithoutCode(kind),
+        template,
+        // A site that switched the first off sends this email its own way, in
+        // time or late.
+        templateSlug(kind)
+      )
     ),
   ];
 }
 
-/** A template as core takes it from a plugin. */
-function contributed(slug: string, template: Template): PluginEmailTemplate {
+/** A template as core takes it from a plugin, and the one it is sent in place of, where it is. */
+function contributed(
+  slug: string,
+  template: Template,
+  sentInPlaceOf?: string
+): PluginEmailTemplate {
   return {
     slug,
     name: template.name,
     description: template.description,
     ...(template.sentBy ? { sentBy: template.sentBy } : {}),
     ...(template.carriesSecret ? { carriesSecret: true } : {}),
+    ...(sentInPlaceOf === undefined ? {} : { sentInPlaceOf }),
     subject: template.subject,
     htmlContent: template.html,
     variables: [
@@ -282,7 +294,7 @@ function contributed(slug: string, template: Template): PluginEmailTemplate {
       ...(template.alsoCarries ?? []),
     ].map(name => ({
       name,
-      required: !(template.mayLack ?? []).includes(name),
+      required: true,
       ...VARIABLE_PRESENTATION[name],
     })),
   };

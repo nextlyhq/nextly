@@ -46,7 +46,8 @@ export type KindSentWithout = Extract<
 /**
  * The secrets an email still goes without once they have expired, since the
  * link it is sent for works without them: the code that stands beside that
- * link and runs out long before it, and the link that only undoes a sign-up.
+ * link and runs out long before it. Never another link: each lasts as long as
+ * the one it stands beside, so when one has expired, so has the other.
  * Expired alone: an email any of whose secrets was spent or replaced is not
  * sent, as a newer email, or none, is what its reader should act on. A kind
  * with none here is sent whole or not at all.
@@ -59,7 +60,7 @@ export type KindSentWithout = Extract<
 const SENT_WITHOUT_ONCE_EXPIRED: {
   readonly [K in KindSentWithout]: ReadonlyArray<SecretField<K>>;
 } = {
-  "verify-address": ["code", "notMeLink"],
+  "verify-address": ["code"],
   "confirm-new-address": ["code"],
 };
 
