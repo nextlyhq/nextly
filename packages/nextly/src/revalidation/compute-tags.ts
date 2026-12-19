@@ -153,6 +153,10 @@ function normalizeExtraTags(extraTags?: string[]): string[] {
  * locale variant when localized), the current-slug tag, and — on a rename — the
  * previous-slug tag so a read cached under the old URL clears. Configured extra
  * tags are merged in (trimmed; blank entries dropped).
+ *
+ * An entry no visitor could read before the write or after it (`unpublished`)
+ * leaves the collection tag out: no public list changed, and expiring it would
+ * rebuild every page that carries it.
  */
 export function computeEntryRevalidation(
   input: EntryRevalidationInput
@@ -165,9 +169,16 @@ export function computeEntryRevalidation(
     locale,
     localizedSlugs,
     extraTags,
+    unpublished,
   } = input;
 
-  const tags = [collectionTag(collection), entryIdTag(collection, id)];
+  const everyList = collectionTag(collection);
+  const tags = [
+    // A list of the collection changes only where the entry was, or is now,
+    // one a visitor may read.
+    ...(unpublished === true ? [] : [everyList]),
+    entryIdTag(collection, id),
+  ];
 
   // Locale variant only when the write actually applied to a locale, so a
   // non-localized collection never emits a stray `:{locale}` tag.
@@ -199,7 +210,12 @@ export function computeEntryRevalidation(
 
   tags.push(...normalizeExtraTags(extraTags));
 
-  return { tags: unique(tags) };
+  return {
+    tags: unique(tags),
+    ...(unpublished === true
+      ? { unpublished: { collection, id, collectionTag: everyList } }
+      : {}),
+  };
 }
 
 /**
