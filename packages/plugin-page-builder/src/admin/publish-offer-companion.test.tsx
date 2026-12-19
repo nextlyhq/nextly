@@ -205,23 +205,37 @@ describe("a section whose code never arrives", () => {
     return hold;
   }
 
+  /**
+   * Lets everything React does about what was just drawn or pressed finish.
+   * The words that the components weren't checked are marked as said by an
+   * effect, a task after they are drawn, so a wait for the words alone can end
+   * before a confirm would count them as said.
+   */
+  const settled = (pressed?: Promise<unknown>): Promise<void> =>
+    act(async () => {
+      await pressed;
+    });
+
   const UNCHECKED =
     "Part of this page could not be loaded, so its components weren't checked. You can still publish; any that aren't stay as they are.";
 
   it("says its components weren't checked at the first confirm, and lets the next one publish as chosen", async () => {
     const hold = drawnOffline();
 
-    await expect(Promise.resolve(hold())).rejects.toMatchObject({
-      name: "AbortError",
-    });
-    expect(await screen.findByText(UNCHECKED)).toBeTruthy();
+    await settled(
+      expect(Promise.resolve(hold())).rejects.toMatchObject({
+        name: "AbortError",
+      })
+    );
+    expect(screen.getByText(UNCHECKED)).toBeTruthy();
 
     await expect(Promise.resolve(hold())).resolves.toBeUndefined();
   });
 
   it("publishes as chosen at the first confirm once it has said so", async () => {
     const hold = drawnOffline();
-    expect(await screen.findByText(UNCHECKED)).toBeTruthy();
+    await settled();
+    expect(screen.getByText(UNCHECKED)).toBeTruthy();
 
     await expect(Promise.resolve(hold())).resolves.toBeUndefined();
   });
@@ -244,9 +258,10 @@ describe("a section whose code never arrives", () => {
         shared
       />
     );
+    await settled();
     const hold = steps[0];
     if (hold === undefined) throw new Error("the section gave no step");
-    expect(await screen.findByText(UNCHECKED)).toBeTruthy();
+    expect(screen.getByText(UNCHECKED)).toBeTruthy();
     // The network is back: a retry would fetch the code, but the section
     // already said its components weren't checked, and is not drawn.
     network.offline = false;
