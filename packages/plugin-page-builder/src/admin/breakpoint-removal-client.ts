@@ -44,9 +44,13 @@ function itemOf<T>(answer: Envelope<T> | undefined): T {
   return answer.item;
 }
 
-/** Count what saving `breakpoints` would drop, saving nothing. */
+/**
+ * Count what saving `breakpoints`, made from `base`, would drop, saving
+ * nothing.
+ */
 export async function askBreakpointRemoval(
-  breakpoints: BreakpointSet
+  breakpoints: BreakpointSet,
+  base: BreakpointSet
 ): Promise<SiteBreakpointsDryRun> {
   return itemOf(
     await writePluginRoute<Envelope<SiteBreakpointsDryRun>>({
@@ -54,6 +58,7 @@ export async function askBreakpointRemoval(
       path: SITE_BREAKPOINTS_ROUTE_PATH,
       body: {
         breakpoints,
+        base,
         dryRun: true,
       } satisfies SiteBreakpointsRequest,
     })
@@ -61,11 +66,12 @@ export async function askBreakpointRemoval(
 }
 
 /**
- * Save `breakpoints`, stripping what the breakpoints it removes held, as the
+ * Save `breakpoints`, made from `base`, stripping what the breakpoints it removes held, as the
  * person confirmed after the dry run answered with `version`.
  */
 export async function confirmBreakpointRemoval(
   breakpoints: BreakpointSet,
+  base: BreakpointSet,
   version: string | undefined
 ): Promise<SiteBreakpointsSaved> {
   return itemOf(
@@ -74,6 +80,7 @@ export async function confirmBreakpointRemoval(
       path: SITE_BREAKPOINTS_ROUTE_PATH,
       body: {
         breakpoints,
+        base,
         confirmRemoval: true,
         ...(version === undefined ? {} : { version }),
       } satisfies SiteBreakpointsRequest,

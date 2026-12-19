@@ -47,6 +47,7 @@
  *
  * @module @nextlyhq/plugin-page-builder/admin/site-style-client
  */
+import type { BreakpointSet } from "@nextlyhq/blocks-engine";
 import {
   apiErrorMessage,
   readPluginRoute,
@@ -670,12 +671,18 @@ export function useSaveSiteStyle(): SiteStyleWrite {
       try {
         if (section === "breakpoints") {
           // The site's breakpoints change through Settings' route, the one
-          // write the Single lets change them. The document is read again
+          // write the Single lets change them, which merges them onto the
+          // set stored by then itself: from the author's base, else from the
+          // set as it stood before this write. The document is read again
           // after, as the Single's own update leaves it.
+          const base = plan.base?.value as BreakpointSet | null | undefined;
           await writePluginRoute<SiteBreakpointsRequest>({
             plugin: PAGE_BUILDER_PLUGIN_NAME,
             path: SITE_BREAKPOINTS_ROUTE_PATH,
-            body: { breakpoints: value },
+            body: {
+              breakpoints: value as BreakpointSet | null,
+              ...(base === undefined ? {} : { base }),
+            },
             // Unload-safe, as the Single's update below is: the browser
             // finishes the write if the page goes before it answers.
             keepalive: true,

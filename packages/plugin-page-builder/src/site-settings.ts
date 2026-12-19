@@ -77,6 +77,7 @@ import {
   type SiteBreakpointUndo,
   type StoredSiteStyle,
 } from "./library-contract";
+import { mergeBreakpoints } from "./site-breakpoints-merge";
 import {
   emptiedSetRefusal,
   resolveSiteStyle,
@@ -131,6 +132,8 @@ export interface SiteSettingsDirectApi {
 
 const BreakpointsBody = z.strictObject({
   breakpoints: z.unknown(),
+  // The list the person was shown, which theirs was made from.
+  base: z.unknown().optional(),
   // Count what saving this set would drop, and save nothing.
   dryRun: z.boolean().optional(),
   // Strip what the removed breakpoints held, as the person confirmed after
@@ -156,6 +159,7 @@ function invalidBreakpoints(messages: readonly string[]): NextlyError {
 /** The body, parsed at the boundary: a set the site may store, or refused. */
 async function readBreakpoints(req: Request): Promise<{
   breakpoints: SiteBreakpointsRequest["breakpoints"];
+  base: SiteBreakpointsRequest["base"];
   dryRun: boolean;
   confirmRemoval: boolean;
   version: string | undefined;
@@ -175,8 +179,11 @@ async function readBreakpoints(req: Request): Promise<{
   // site's configured breakpoints apply again.
   const { value, issues } = checkStoredBreakpoints(parsed.data.breakpoints);
   if (issues.length > 0) throw invalidBreakpoints(issues);
+  const from = checkStoredBreakpoints(parsed.data.base);
+  if (from.issues.length > 0) throw invalidBreakpoints(from.issues);
   return {
     breakpoints: value ?? null,
+    base: parsed.data.base === null ? null : from.value,
     dryRun: parsed.data.dryRun === true,
     confirmRemoval: parsed.data.confirmRemoval === true,
     version: parsed.data.version,
@@ -315,17 +322,62 @@ function breakpointsAfter(
   );
 }
 
+/** What a person saves: their list, and the one they were shown. */
+interface SentBreakpoints {
+  readonly sent: SiteBreakpointsRequest["breakpoints"];
+  readonly base: SiteBreakpointsRequest["base"];
+}
+
+/** What a save changing a size someone else changed since is told. */
+function changedByBoth(names: readonly string[]): string {
+  const sizes = names.map(name => `"${name}"`).join(", ");
+  return `Someone else changed ${sizes} while you were editing, so nothing was saved. Reload to see their change, then make yours again.`;
+}
+
 /**
- * What saving `breakpoints` would drop, with nothing saved: the breakpoints it
- * removes from the set the site emits now, and every style and hide stored
+ * The list a save stores on the site as `stored` has it: what the person
+ * changed made on the list as it is now, where they said which they began
+ * from (`mergeBreakpoints`), else their list as sent. Refused where someone
+ * else changed the same size since. `null` where that is the code's own list.
+ */
+function breakpointsToStore(
+  { sent, base }: SentBreakpoints,
+  stored: StoredSiteStyle,
+  removal: BreakpointRemoval
+): SiteBreakpointsRequest["breakpoints"] {
+  if (base === undefined) return leftToTheCode(sent, removal.defaults);
+  // A cleared list is the code's, which the site then draws with.
+  const code = siteBreakpoints(removal.defaults);
+  const merge = mergeBreakpoints(
+    base ?? code,
+    sent ?? code,
+    siteBreakpoints(currentStyle(removal, stored))
+  );
+  if ("clashes" in merge) {
+    throw NextlyError.conflict({
+      reason: "state",
+      message: changedByBoth(merge.clashes),
+      logContext: { reason: "breakpoints-changed-by-both" },
+    });
+  }
+  // Two lists each allowed can make one too long.
+  const { issues } = checkStoredBreakpoints(merge.set);
+  if (issues.length > 0) throw invalidBreakpoints(issues);
+  return leftToTheCode(merge.set, removal.defaults);
+}
+
+/**
+ * What saving a person's list would drop, with nothing saved: the breakpoints
+ * it removes from the set the site emits now, and every style and hide stored
  * under them.
  */
 async function dryRunBreakpoints(
-  breakpoints: SiteBreakpointsRequest["breakpoints"],
+  asked: SentBreakpoints,
   ctx: BreakpointsRouteContext,
   removal: BreakpointRemoval
 ): Promise<Response> {
   const stored = await removal.stored(ctx);
+  const breakpoints = breakpointsToStore(asked, stored, removal);
   const current = currentStyle(removal, stored);
   const removed = removedBreakpoints(
     siteBreakpoints(current),
@@ -846,7 +898,8 @@ const SAVED = {
  */
 async function saveBreakpoints(
   req: Request,
-  breakpoints: SiteBreakpointsRequest["breakpoints"],
+  asked: SentBreakpoints,
+  stored: VersionedSiteStyle,
   ctx: BreakpointsRouteContext,
   nextly: SiteSettingsDirectApi,
   removal: BreakpointRemoval & { readonly cascade: BreakpointCascade },
@@ -858,11 +911,11 @@ async function saveBreakpoints(
   confirmation: { readonly shownAt: string | undefined } | undefined
 ): Promise<Response> {
   const service = removal.cascade.service();
-  // Read BEFORE the runs are asked, and every write below hands its version
-  // back: a removal opened, or a set stored, after this read makes the write
-  // stale and it is refused, so a check made against the runs and the set
-  // as read cannot be acted on once either has changed.
-  const stored = await removal.stored(ctx);
+  // `stored` is read BEFORE the runs are asked, and every write below hands
+  // its version back: a removal opened, or a set stored, after that read
+  // makes the write stale and it is refused, so a check made against the runs
+  // and the set as read cannot be acted on once either has changed.
+  const breakpoints = breakpointsToStore(asked, stored, removal);
   const now = siteBreakpoints(currentStyle(removal, stored));
   const after = breakpointsAfter(removal, breakpoints);
   refuseReadding(await service.holding(), now, after);
@@ -963,18 +1016,18 @@ export async function writeSiteBreakpoints(
   removal?: BreakpointRemoval
 ): Promise<Response> {
   const read = await readBreakpoints(req);
-  const { dryRun, confirmRemoval, version } = read;
+  const { base, dryRun, confirmRemoval, version } = read;
   // Screen sizes the site's code locks are refused before anything is read
   // or counted, a dry run's included.
   refuseLockedSetting(removal?.defaults, "breakpoints");
-  const breakpoints = leftToTheCode(read.breakpoints, removal?.defaults);
+  const asked: SentBreakpoints = { sent: read.breakpoints, base };
   // An emptied set, refused as the editor refuses it (`emptiedSetRefusal`),
   // before anything is read or stored, where the installed plugin hands the
   // config's set. A `null` clears the stored set on purpose.
   const refused =
-    removal === undefined || breakpoints === null
+    removal === undefined || asked.sent === null
       ? undefined
-      : emptiedSetRefusal(breakpoints, removal.defaults);
+      : emptiedSetRefusal(asked.sent, removal.defaults);
   if (refused !== undefined) throw invalidBreakpoints([refused]);
   if (dryRun) {
     // Counted only where the installed plugin can walk the site.
@@ -983,22 +1036,29 @@ export async function writeSiteBreakpoints(
         logContext: { reason: "breakpoint-dry-run-not-installed" },
       });
     }
-    return dryRunBreakpoints(breakpoints, ctx, removal);
+    return dryRunBreakpoints(asked, ctx, removal);
   }
   const cascade = removal?.cascade;
   if (removal !== undefined && cascade !== undefined) {
-    return saveBreakpoints(
-      req,
-      breakpoints,
-      ctx,
-      nextly,
-      { ...removal, cascade },
-      confirmRemoval ? { shownAt: version } : undefined
+    // Made again on what is stored by then where another save came first.
+    return retryOnStale(
+      () => removal.stored(ctx),
+      stored =>
+        saveBreakpoints(
+          req,
+          asked,
+          stored,
+          ctx,
+          nextly,
+          { ...removal, cascade },
+          confirmRemoval ? { shownAt: version } : undefined
+        )
     );
   }
   // Without the installed plugin's removal, this route reads nothing before
-  // writing: the Settings screen saves the whole set it shows, and it is set
-  // whatever is stored.
+  // writing, so there is no list to merge onto: the whole set is stored,
+  // whatever is there.
+  const breakpoints = leftToTheCode(asked.sent, removal?.defaults);
   await writeSiteStyle(nextly, ctx, asOverwrite({ breakpoints }));
   return respondMutation<SiteBreakpointsSaved>(SAVED.finished, {
     breakpoints,

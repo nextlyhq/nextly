@@ -641,6 +641,16 @@ export const SITE_BREAKPOINTS_ROUTE_PATH = "/site/breakpoints";
 export interface SiteBreakpointsRequest {
   readonly breakpoints: BreakpointSet | null;
   /**
+   * The list `breakpoints` was made from, as the person was shown it. The
+   * save then changes only what they changed, on the list as it is stored by
+   * then, and is refused where someone else changed the same size since.
+   * `null` is the list the site's code states, as it is for `breakpoints`.
+   * Without it `breakpoints` is stored whole, whatever is there.
+   *
+   * @experimental
+   */
+  readonly base?: BreakpointSet | null;
+  /**
    * Save nothing, and answer with what saving this set would drop: every
    * style and hide stored under each breakpoint it removes.
    *

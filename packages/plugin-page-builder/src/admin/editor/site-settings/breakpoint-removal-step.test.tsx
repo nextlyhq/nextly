@@ -311,6 +311,7 @@ describe("removing a breakpoint in Settings", () => {
     ).toHaveProperty("disabled", true);
     expect(sent("dryRun")[0]?.body).toEqual({
       breakpoints: WITHOUT_MOBILE,
+      base: SET,
       dryRun: true,
     });
 
@@ -354,6 +355,7 @@ describe("removing a breakpoint in Settings", () => {
     expect(screen.getByText("Its styles are gone from 14 pages.")).toBeTruthy();
     expect(sent("confirmRemoval")[0]?.body).toEqual({
       breakpoints: WITHOUT_MOBILE,
+      base: SET,
       confirmRemoval: true,
       version: "v7",
     });
@@ -449,7 +451,9 @@ describe("removing a breakpoint in Settings", () => {
     });
     show();
     await removeMobile();
-    await waitFor(() => expect(writer).toHaveBeenCalledWith(WITHOUT_MOBILE));
+    await waitFor(() =>
+      expect(writer).toHaveBeenCalledWith(WITHOUT_MOBILE, SET)
+    );
     expect(sent("confirmRemoval")).toEqual([]);
     expect(await screen.findByText("Saved")).toBeTruthy();
   });
@@ -615,7 +619,7 @@ describe("removing a breakpoint in Settings", () => {
     await userEvent.click(
       screen.getByRole("button", { name: "Save screen sizes" })
     );
-    await waitFor(() => expect(writer).toHaveBeenCalledWith(SET));
+    await waitFor(() => expect(writer).toHaveBeenCalledWith(SET, SET));
     expect(writes).toEqual([]);
   });
 
