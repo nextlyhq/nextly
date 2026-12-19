@@ -32,6 +32,7 @@ import {
   entryForListeners,
   type ListenerEntry,
 } from "../../events/listener-entry";
+import { getNextlyLogger } from "../../observability/logger";
 import {
   buildEntryRevalidationIntent,
   buildSingleRevalidationIntent,
@@ -47,6 +48,7 @@ import {
 } from "../../schemas/trash";
 import type { CollectionEntryService } from "../../services/collections/collection-entry-service";
 import { readableSlugAllowlist } from "../../services/lib/readable-slug-allowlist";
+import type { NamedField } from "../../shared/lib/password-fields";
 import type { UserContext } from "../collections/services/collection-types";
 import { collectionTableName } from "../collections/services/collection-utils";
 import { mayReadDeletedDocument } from "../content-events/deleted-document-access";
@@ -401,11 +403,20 @@ async function restoredForListeners(
   collection: string,
   document: Record<string, unknown>
 ): Promise<ListenerEntry> {
-  const fields = (await collectionOf(collection))?.fields ?? [];
+  // Every stored field has a type, which the restore's own view leaves open.
+  const typed = (fields: RestoreCollection["fields"] | undefined) =>
+    fields as readonly NamedField[] | undefined;
+  const fields = typed((await collectionOf(collection))?.fields);
+  if (fields === undefined) {
+    throw NextlyError.internal({
+      logContext: { reason: "restored-collection-unknown", collection },
+    });
+  }
   return entryForListeners(document, fields, async () => {
     const groups = await fieldGroups();
     return {
-      fieldsOf: slug => groups.find(group => group.slug === slug)?.fields,
+      fieldsOf: slug =>
+        typed(groups.find(group => group.slug === slug)?.fields),
       direct: true,
     };
   });
@@ -417,24 +428,33 @@ async function restoredForListeners(
  * say) learns the entry is back. Its data is the document the restore wrote,
  * detached from its transaction, as a create announces its own: never a
  * later read, which a save since or a read hook could make another document.
- * Best-effort, as every collection event is: a failure never reaches the
- * restore's caller.
+ * Best-effort, as every collection event is: a failure is logged and never
+ * reaches the restore's caller.
  */
-function announceRestored(
+async function announceRestored(
   collection: string,
   id: string,
-  document: ListenerEntry,
+  document: Record<string, unknown>,
   user: UserContext | undefined
-): void {
+): Promise<void> {
   try {
     getEventBus().emit(`collection.${collection}.created`, {
       collection,
       id,
-      data: document,
+      data: await restoredForListeners(collection, document),
       user: user === undefined ? null : structuredClone(user),
     });
-  } catch {
-    // Best-effort, as every collection event is.
+  } catch (error) {
+    // The restore has committed. Logged, so a plugin that heard nothing can
+    // be explained: which entry, and the kind of failure.
+    getNextlyLogger().warn({
+      kind: "restore-event-not-sent",
+      message:
+        "An entry was restored from the trash, but its created event could not be sent, so no plugin was told",
+      collection,
+      id,
+      error: error instanceof Error ? error.name : typeof error,
+    });
   }
 }
 
@@ -1111,13 +1131,11 @@ export async function restoreFor(
       );
     }
     if (document !== undefined) {
-      await bestEffort(async () =>
-        announceRestored(
-          result.collection,
-          result.id,
-          await restoredForListeners(result.collection, document),
-          caller.user
-        )
+      await announceRestored(
+        result.collection,
+        result.id,
+        document,
+        caller.user
       );
     }
     await invalidateTouchedSources(kept?.stored.incoming ?? [], sources);
