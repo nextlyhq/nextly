@@ -3081,6 +3081,7 @@ export class FieldGroupMutationService extends BaseService {
         // the floor leaves those to the row, as the entry gate judged them.
         ...(assembledFromStorage ? { assembledFromStorage: true } : {}),
         componentFields: nested,
+        fieldGroupRow: true,
         // A field type that reads the library judges this instance with the
         // host write's context, as it judges the host's own field.
         ...instanceValidationWrite(write, componentFields),

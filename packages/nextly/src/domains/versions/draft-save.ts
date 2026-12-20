@@ -17,13 +17,20 @@
  * @module domains/versions/draft-save
  */
 
+import type { FieldConfig } from "../../collections/fields/types";
 import type { SystemColumnEntity } from "../../lib/system-columns";
+import {
+  fieldsOfRow,
+  isDecimalOfRow,
+  writtenOtherwise,
+} from "../field-groups/decimals-by-value";
 import { withInstancesAlike } from "../field-groups/one-instance";
 import { componentRowContentEntries } from "../field-groups/storage/component-row-content";
 
 import { NO_PART, type ChangedParts } from "./changed-parts";
 import type { VersionsDbApi } from "./db-api";
 import { draftSlotParts } from "./part-drafts";
+import { resolveComponentSchemas } from "./restore-version";
 import { sourcesHeld, type FieldSources } from "./restored-from";
 import { documentSystemKeys } from "./snapshot-system-keys";
 import type { VersionCaptureService } from "./version-capture-service";
@@ -127,7 +134,7 @@ export async function storeDraftSave(
   // restore of what the draft holds would otherwise keep a row each time. It
   // still leaves its trace: the save's event records every restore, naming its
   // version, with or without a version of its own (`recordSaveEvent`).
-  if (sameContent(input.snapshot, input.replaces, entity)) {
+  if (await holdsSameContent(tx, input.snapshot, input.replaces, entity)) {
     return { versionNo: null };
   }
 
@@ -208,6 +215,58 @@ export function sameContent(
     canonicalJson(withInstancesAlike(contentOf(a, ignored))) ===
     canonicalJson(withInstancesAlike(contentOf(b, ignored)))
   );
+}
+
+/**
+ * Whether two document snapshots hold the same content ({@link sameContent}),
+ * the decimals in their field groups compared by the number they write: read
+ * as `"1.250000"` and sent back as `1.25`, a value has not changed.
+ *
+ * The groups' definitions are read only where the two differ in nothing but
+ * how some numbers in their field groups are written, so a save that changes
+ * anything else, as nearly every one does, reads nothing more.
+ */
+export async function holdsSameContent(
+  tx: VersionsDbApi,
+  a: Record<string, unknown>,
+  b: Record<string, unknown>,
+  entity: SystemColumnEntity = "collection"
+): Promise<boolean> {
+  if (sameContent(a, b, entity)) return true;
+  const ignored = documentSystemKeys(entity);
+  const numbers = writtenOtherwise(
+    contentOf(a, ignored),
+    contentOf(b, ignored)
+  );
+  if (numbers === null) return false;
+  const groups = new Map<string, readonly FieldConfig[]>();
+  for (const { group, name } of numbers) {
+    let fields = groups.get(group);
+    if (fields === undefined) {
+      fields = await fieldsOfGroup(tx, group);
+      groups.set(group, fields);
+    }
+    const field = fields.find(each => each.name === name);
+    // A text that happens to be digits has changed with any character of it.
+    if (!isDecimalOfRow(field)) return false;
+  }
+  return true;
+}
+
+/** The fields one field group's instance holds, read on the save's connection. */
+async function fieldsOfGroup(
+  tx: VersionsDbApi,
+  slug: string
+): Promise<readonly FieldConfig[]> {
+  const executor = (tx as { getDrizzle?: () => unknown }).getDrizzle?.();
+  const schemas = await resolveComponentSchemas(
+    [{ name: slug, type: "fieldGroup", component: slug }] as never,
+    executor
+  );
+  const schema = schemas.get(slug);
+  return schema === undefined || schema.resolved === false
+    ? []
+    : fieldsOfRow(schema.fields);
 }
 
 function contentOf(

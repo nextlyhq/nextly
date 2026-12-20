@@ -1,5 +1,26 @@
 # playground
 
+## 0.1.2-alpha.48
+
+### Patch Changes
+
+- Updated dependencies [[`4b53dba`](https://github.com/nextlyhq/nextly/commit/4b53dba0967fffef4a3896e226b40fed840af7d3), [`a284719`](https://github.com/nextlyhq/nextly/commit/a284719239c57d94250d49421d6777857b739ae9), [`811638b`](https://github.com/nextlyhq/nextly/commit/811638bf3d61a2f16ff1350c484d7ab6d8609bda), [`61f996b`](https://github.com/nextlyhq/nextly/commit/61f996b3b77b6e46cfdf45d9de92d2669bee3c22), [`b9e5ba9`](https://github.com/nextlyhq/nextly/commit/b9e5ba90b01daf561aeaef417b16fa382c1fd730), [`9cc99cf`](https://github.com/nextlyhq/nextly/commit/9cc99cf0909cea082e8bbbf179e588cc6eb07b21), [`d1bd766`](https://github.com/nextlyhq/nextly/commit/d1bd76628d4ad077cc61843e44882baa39f3ca26)]:
+  - nextly@0.0.2-alpha.104
+  - @nextlyhq/admin@0.0.2-alpha.104
+  - @nextlyhq/blocks-engine@0.0.2-alpha.104
+  - @nextlyhq/blocks-react@0.0.2-alpha.104
+  - @nextlyhq/ui@0.0.2-alpha.104
+  - @nextlyhq/adapter-drizzle@0.0.2-alpha.104
+  - @nextlyhq/adapter-postgres@0.0.2-alpha.104
+  - @nextlyhq/adapter-mysql@0.0.2-alpha.104
+  - @nextlyhq/adapter-sqlite@0.0.2-alpha.104
+  - @nextlyhq/plugin-form-builder@0.0.2-alpha.104
+  - @nextlyhq/plugin-mcp@0.0.2-alpha.104
+  - @nextlyhq/plugin-page-builder@0.0.2-alpha.104
+  - @nextlyhq/plugin-seo@0.0.2-alpha.104
+  - @nextlyhq/plugin-sdk@0.0.2-alpha.104
+  - @nextlyhq/builder@0.0.2-alpha.104
+
 ## 0.1.2-alpha.47
 
 ### Patch Changes
