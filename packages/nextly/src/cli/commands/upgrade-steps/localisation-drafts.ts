@@ -149,9 +149,10 @@ function isOption(field: StructuredField, value: unknown): boolean {
 }
 
 /**
- * Whether `value` is one a shared `field` can have of its own kind (`true`), or can not have at all
- * (`false`): what tells it from a text its name held before. `undefined` where it could be either,
- * as any text is under a text field that is shared now.
+ * Whether `value` can only be a shared `field`'s own (`true`), or is none it could have (`false`):
+ * what tells it from a text its name held before. `undefined` where it could be either: a text that
+ * reads as a date or is one of a choice's options may have been typed there before the field
+ * changed type, as any text may under a text field that is shared now. A document's id nobody types.
  */
 function ofItsKind(
   field: StructuredField,
@@ -165,14 +166,12 @@ function ofItsKind(
     case "checkbox":
       return typeof value !== "string";
     case "date":
-      return (
-        typeof value === "string" &&
-        /^\d{4}-\d{2}-\d{2}/.test(value) &&
-        !Number.isNaN(Date.parse(value))
-      );
+      return typeof value === "string" && !Number.isNaN(Date.parse(value))
+        ? undefined
+        : false;
     case "select":
     case "radio":
-      return each(one => isOption(field, one));
+      return each(one => isOption(field, one)) ? undefined : false;
     case "relationship":
     case "upload":
       return each(one => isPlainObject(one) || isUuid(one)) || undefined;
@@ -184,11 +183,12 @@ function ofItsKind(
 /**
  * Whether a group's value in a language's draft holds what the group shares, so that it is the
  * whole value and not its text alone: a release between the two saved by part and still kept a
- * group translated whole in its language's. It holds one such value at least that no text could be
- * (`ofItsKind`), none its field could not have, and every one the `live` group has. Short of that
- * the name may be a text field's from before it was shared or changed type, and the group is left
- * as its text: a shared value changed in it then stays unpublished, where taking a leftover text
- * for one would put it live in every language. A list inside is told by its rows (`provesWhole`).
+ * group translated whole in its language's. It holds one such value at least that can only be the
+ * field's own (`ofItsKind`), a number, a checkbox or a document's id, none its field could not have,
+ * and every one the `live` group has. Short of that the name may be a text field's from before it
+ * was shared or changed type, and the group is left as its text, a date or a choice in it too: a
+ * shared value changed in it then stays unpublished, where taking a leftover text for one would put
+ * it live in every language. A list inside is told by its rows (`provesWhole`).
  */
 function holdsItsShared(
   fields: readonly StructuredField[],

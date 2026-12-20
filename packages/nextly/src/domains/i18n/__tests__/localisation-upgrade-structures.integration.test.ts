@@ -90,6 +90,14 @@ const SLIDESHOWS = defineCollection({
       fields: [text({ name: "headline" }), date({ name: "day" })],
     }),
     group({
+      name: "season",
+      fields: [
+        text({ name: "headline" }),
+        number({ name: "seats" }),
+        date({ name: "day" }),
+      ],
+    }),
+    group({
       name: "format",
       fields: [
         text({ name: "headline" }),
@@ -896,25 +904,29 @@ describeEachDialect(
       BOOT_TIMEOUT
     );
 
-    // A value the field's kind alone can hold tells it as a number does.
-    it.each<[string, string, string, unknown]>([
-      ["a date", "opening", "day", "2026-03-04T00:00:00.000Z"],
-      ["an option", "format", "size", "large"],
-      ["a related document's id", "lead", "show", randomUUID()],
+    // A related document's id is no text a person types, and tells such a group as a number does. A
+    // date or an option is one, so each only goes along with a value that does.
+    it.each<[string, string, Record<string, unknown>]>([
+      ["a related document's id", "lead", { show: randomUUID() }],
+      [
+        "a number, a date beside it",
+        "season",
+        { seats: 7, day: "2026-03-04T00:00:00.000Z" },
+      ],
     ])(
       "splits such a group told by %s",
-      async (_what, name, shared, value) => {
+      async (_what, name, shared) => {
         await boot();
         const id = await liveGroups();
         await heldByPart(id, "es", {
           title: "Muestra",
-          [name]: { headline: "Lee", [shared]: value },
+          [name]: { headline: "Lee", ...shared },
         });
 
         await migrateData(database!.adapter, SITE, DRAFTS_STEP);
 
         const drafts = await draftsBySlot(id);
-        expect(drafts.shared?.[name]).toEqual({ [shared]: value });
+        expect(drafts.shared?.[name]).toEqual(shared);
         expect(drafts.es?.[name]).toEqual({ headline: "Lee" });
       },
       BOOT_TIMEOUT
@@ -941,6 +953,14 @@ describeEachDialect(
       [
         "a text where a choice is now",
         { format: { headline: "Lee", size: "as you like" } },
+      ],
+      [
+        "a text that reads as a date where a date is now",
+        { opening: { headline: "Lee", day: "2026-03-04" } },
+      ],
+      [
+        "a text that is one of the options where a choice is now",
+        { format: { headline: "Lee", size: "large" } },
       ],
       [
         "a text where a related document is now",
