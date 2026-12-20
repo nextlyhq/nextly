@@ -355,6 +355,19 @@ describeEachDialect("text a restore left in the shared part", dialect => {
       });
     });
 
+    // What the refusal advises has to be safe: a language published alone puts no other part live.
+    it("leaves the group live as it was when another language is published alone", async () => {
+      const site = await restoredEarlier(kind, own);
+      const { ok, read, save, publish, path } = site;
+      const { lead } = await read(path, "de", "&draft=1");
+      await ok(save(path, "de", { title: "neu", lead: one(lead) }));
+      await ok(publish(path, { locales: ["de"], shared: false }));
+      expect(await site.live()).toEqual(unchanged);
+      expect((await read(path, "de")).title).toBe("neu");
+      expect(await site.leftOver()).toBe(true);
+      await refused(everyLanguage(site));
+    });
+
     // The waiting language is one this person can neither save nor discard. Their own goes live.
     it("keeps no one from publishing the language they may change", async () => {
       const site = await restoredEarlier(kind, own);
@@ -370,7 +383,13 @@ describeEachDialect("text a restore left in the shared part", dialect => {
         })
       );
       const german = { locales: ["de"] };
-      await refused(publish(path, { ...german, shared: true }));
+      const advice = /publish your language without the shared fields/;
+      expect(await refused(publish(path, { ...german, shared: true }))).toMatch(
+        advice
+      );
+      // Offered to no one who can settle the waiting language themselves.
+      const everyone = { locales: ["de"], shared: true };
+      expect(await refused(site.publish(path, everyone))).not.toMatch(advice);
       await ok(publish(path, { ...german, shared: false }));
       expect(await site.live()).toEqual({ en: "second en", de: "neu de" });
 

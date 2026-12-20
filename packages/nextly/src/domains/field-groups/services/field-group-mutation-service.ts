@@ -116,15 +116,12 @@ import {
   refusalAfterFollowing,
   refusingMovedStorage,
 } from "../migration/moved-storage";
-import { instanceHeld } from "../one-instance";
+import { instanceHeld, typeWritten } from "../one-instance";
 import {
   isFieldGroupFieldType,
   withResolvedFieldGroupReferences,
 } from "../storage/field-group-field-type";
-import {
-  currentFieldGroupTypeKey,
-  readFieldGroupType,
-} from "../storage/field-group-type-key";
+import { readFieldGroupType } from "../storage/field-group-type-key";
 
 import { registeredComponentColumns } from "./field-group-table-provisioning";
 import {
@@ -2381,8 +2378,8 @@ export class FieldGroupMutationService extends BaseService {
 
       for (let i = 0; i < instances.length; i++) {
         const instance = instances[i];
-        const componentType = await this.typeWritten(
-          { field, fieldName, instance, index: i },
+        const componentType = await typeWritten(
+          { field, fieldName, instance, index: i, logger: this.logger },
           async slug => {
             const meta = await this.registryService.getComponentBySlug(slug);
             return meta
@@ -2552,8 +2549,8 @@ export class FieldGroupMutationService extends BaseService {
 
       for (let i = 0; i < instances.length; i++) {
         const instance = instances[i];
-        const componentType = await this.typeWritten(
-          { field, fieldName, instance, index: i },
+        const componentType = await typeWritten(
+          { field, fieldName, instance, index: i, logger: this.logger },
           async slug => {
             // On the transaction's own connection, as every read in here.
             const meta = await this.registryService.getComponentBySlug(
@@ -3652,48 +3649,6 @@ export class FieldGroupMutationService extends BaseService {
     }
 
     return result;
-  }
-
-  /**
-   * The field group an instance of a field offering several is written as, or `undefined` where
-   * nothing is written for it.
-   *
-   * A field that holds one instance refuses a value it can't store: more than one, or one that
-   * names no field group it offers. Passed over, the save would delete what is stored and answer
-   * that it succeeded. Two things are written as nothing instead: no instance at all, which empties
-   * the field, and a stored one of a field group the field offered once, sent back, which stays.
-   *
-   * @param storedOf The field's stored instances of one field group.
-   */
-  private async typeWritten(
-    sent: {
-      field: FieldGroupFieldConfig;
-      fieldName: string;
-      instance: ComponentInstanceData | null | undefined;
-      index: number;
-    },
-    storedOf: (slug: string) => Promise<ComponentRow[]>
-  ): Promise<string | undefined> {
-    const { field, fieldName, instance, index } = sent;
-    const offered = field.components ?? [];
-    const type = readFieldGroupType(instance);
-    if (type !== undefined && offered.includes(type)) return type;
-    if (instance === null || instance === undefined) return undefined;
-    if (!field.repeatable) {
-      const stays =
-        type !== undefined &&
-        instance.id !== undefined &&
-        (await storedOf(type)).some(row => row.id === instance.id);
-      if (stays) return undefined;
-      throw NextlyError.validation({
-        errors: [notAnInstance(fieldName, offered)],
-      });
-    }
-    this.logger.warn(
-      `Multi-component instance names no ${currentFieldGroupTypeKey} its field offers`,
-      { fieldName, index, componentType: type, allowed: offered }
-    );
-    return undefined;
   }
 
   /**

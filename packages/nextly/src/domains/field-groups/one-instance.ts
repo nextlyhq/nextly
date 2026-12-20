@@ -10,10 +10,63 @@
  * @module domains/field-groups/one-instance
  */
 
+import type { FieldGroupFieldConfig } from "../../collections/fields/types/component";
+import { NextlyError } from "../../errors";
+import { notAnInstance } from "../../shared/lib/not-an-instance";
+import type { Logger } from "../../shared/types";
+
+import {
+  currentFieldGroupTypeKey,
+  readFieldGroupType,
+} from "./storage/field-group-type-key";
+
 /**
  * The instance itself, or `null` for none (an empty list among them). A list of more than one is
  * given back as it came: it is no value of a field that holds one, which a save refuses.
  */
 export function instanceHeld(value: unknown): unknown {
   return Array.isArray(value) && value.length <= 1 ? (value[0] ?? null) : value;
+}
+
+/**
+ * The field group an instance of a field offering several is written as, or `undefined` where
+ * nothing is written for it.
+ *
+ * A field that holds one instance refuses a value it can't store: more than one, or one that names
+ * no field group it offers. Passed over, the save would delete what is stored and answer that it
+ * succeeded. Two things are written as nothing instead: no instance at all, which empties the
+ * field, and a stored one of a field group the field offered once, sent back, which stays.
+ *
+ * @param storedOf The field's stored instances of one field group.
+ */
+export async function typeWritten(
+  sent: {
+    field: FieldGroupFieldConfig;
+    fieldName: string;
+    instance: { id?: string } | null | undefined;
+    index: number;
+    logger: Pick<Logger, "warn">;
+  },
+  storedOf: (slug: string) => Promise<readonly { id: string }[]>
+): Promise<string | undefined> {
+  const { field, fieldName, instance, index, logger } = sent;
+  const offered = field.components ?? [];
+  const type = readFieldGroupType(instance);
+  if (type !== undefined && offered.includes(type)) return type;
+  if (instance === null || instance === undefined) return undefined;
+  if (field.repeatable) {
+    logger.warn(
+      `Multi-component instance names no ${currentFieldGroupTypeKey} its field offers`,
+      { fieldName, index, componentType: type, allowed: offered }
+    );
+    return undefined;
+  }
+  const stays =
+    type !== undefined &&
+    instance.id !== undefined &&
+    (await storedOf(type)).some(row => row.id === instance.id);
+  if (stays) return undefined;
+  throw NextlyError.validation({
+    errors: [notAnInstance(fieldName, offered)],
+  });
 }

@@ -1,0 +1,36 @@
+---
+"nextly": patch
+"create-nextly-app": patch
+"@nextlyhq/admin": patch
+"@nextlyhq/admin-css": patch
+"@nextlyhq/plugin-ai": patch
+"@nextlyhq/blocks-engine": patch
+"@nextlyhq/blocks-react": patch
+"@nextlyhq/ui": patch
+"@nextlyhq/adapter-drizzle": patch
+"@nextlyhq/adapter-postgres": patch
+"@nextlyhq/adapter-mysql": patch
+"@nextlyhq/adapter-sqlite": patch
+"@nextlyhq/storage-s3": patch
+"@nextlyhq/storage-vercel-blob": patch
+"@nextlyhq/plugin-accounts": patch
+"@nextlyhq/plugin-commerce": patch
+"@nextlyhq/plugin-form-builder": patch
+"@nextlyhq/plugin-mcp": patch
+"@nextlyhq/plugin-page-builder": patch
+"@nextlyhq/plugin-seo": patch
+"@nextlyhq/plugin-sdk": patch
+"@nextlyhq/eslint-config": patch
+"@nextlyhq/eslint-plugin": patch
+"@nextlyhq/prettier-config": patch
+"@nextlyhq/telemetry": patch
+"@nextlyhq/tsconfig": patch
+"@nextlyhq/builder": patch
+"@nextlyhq/module-specifiers": patch
+---
+
+A field that offers several field groups and holds one (`components` without `repeatable`) keeps its content. Its text could be emptied, with the save or publish reported as successful: by publishing one language or the shared fields on their own, by restoring a version, by duplicating an entry, and by a script that sent back what it had read. Inside another field group, the editor showed such a field as empty and emptied it with every save. It now shows its content and keeps it, also when a version is restored into the editor. One language's editor no longer shows the group empty while another language has unpublished changes.
+
+A save now refuses, with the field's name, a list of more than one for such a field and a value that names no field group the field offers. Before, it emptied the field.
+
+If you restored an earlier version and hadn't published it before the update, restore it again: publishing such a change is refused with a message that says so.

@@ -12,7 +12,11 @@ process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
   "test-secret-must-be-at-least-32-characters-long!!";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { perLanguageStorageSuite } from "../../../__tests__/storage-layout";
 import {
@@ -25,6 +29,7 @@ import {
   repeater,
   text,
 } from "../../../config";
+import { createAdapter } from "../../../database/factory";
 import { describeEachDialect } from "../../../plugins/__tests__/helpers/dialect-matrix";
 import {
   createTestNextly,
@@ -459,5 +464,89 @@ describeEachDialect("one instance of several field groups", dialect => {
         }
       }
     );
+  });
+});
+
+// The site's list of field groups can shrink under stored content. A read then gives such a field
+// as empty, and the form sends it back so; neither may delete what may be offered again. One
+// database booted twice with another config, which the decision doesn't depend on: SQLite alone.
+describe("an instance of a field group its field no longer offers", () => {
+  let dir: string;
+  let t: TestNextly | undefined;
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "nextly-offered-once-"));
+  });
+  afterEach(async () => {
+    await t?.destroy();
+    t = undefined;
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  async function boot(offered: string[]) {
+    await t?.destroy();
+    const group1 = (slug: string) =>
+      defineFieldGroup({ slug, fields: [text({ name: "heading" })] });
+    t = await createTestNextly({
+      adapter: await createAdapter({
+        type: "sqlite",
+        url: `file:${join(dir, "site.db")}`,
+      }),
+      fieldGroups: ["hero", "quote", "card"].map(group1),
+      collections: [
+        defineCollection({
+          slug: "pages",
+          fields: [
+            text({ name: "title" }),
+            fieldGroup({ name: "lead", components: offered }),
+          ],
+        }),
+      ],
+    });
+    return t;
+  }
+
+  it.each([
+    ["nothing, as the form sends it", () => null],
+    ["an empty list, as it was read", () => []],
+    [
+      "itself, as a version holds it",
+      (id: string) => ({ id, _componentType: "quote", heading: "kept" }),
+    ],
+  ])("stays stored when the field is sent %s", async (_what, lead) => {
+    const trusted = { overrideAccess: true } as const;
+    const first = await boot(["hero", "quote"]);
+    const { item } = await first.nextly.create({
+      collection: "pages",
+      data: {
+        title: "One",
+        lead: { _componentType: "quote", heading: "kept" },
+      },
+      ...trusted,
+    });
+    const id = String(item.id);
+    const pageIn = async (site: TestNextly) => {
+      const read = (await site.nextly.findByID({
+        collection: "pages",
+        id,
+        ...trusted,
+      })) as Doc;
+      return (read.item ?? read) as Doc;
+    };
+    const stored = one((await pageIn(first)).lead)?.id as string;
+    expect(stored).toEqual(expect.any(String));
+
+    const later = await boot(["hero", "card"]);
+    await later.nextly.update({
+      collection: "pages",
+      id,
+      data: { title: "Two", lead: lead(stored), _overwrite: true },
+      ...trusted,
+    });
+
+    const again = await boot(["hero", "quote"]);
+    const page = await pageIn(again);
+    expect(page.title).toBe("Two");
+    expect(one(page.lead)).toMatchObject({ id: stored, heading: "kept" });
   });
 });
