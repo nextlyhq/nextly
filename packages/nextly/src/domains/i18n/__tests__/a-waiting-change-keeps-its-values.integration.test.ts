@@ -225,10 +225,7 @@ const idOf = (value: unknown): unknown =>
     ? (value as { id?: unknown }).id
     : value;
 
-/**
- * What a person sees of a document, in a shape the values written are compared with. While the
- * field is out, a list's text beside it is not asked for here: this is about the waiting change.
- */
+/** What a person sees of a document, in a shape the values written are compared with. */
 function shown(document: Doc, stage: Stage): Doc {
   const own = (value: unknown): Doc => {
     const held = value as Doc;
@@ -252,9 +249,7 @@ function shown(document: Doc, stage: Stage): Doc {
     credits: {
       label: credits.label,
       ...(stage === "field taken out" ? {} : { retired: credits.retired }),
-      links: links.map(({ id, label, amount }) =>
-        stage === "field taken out" ? { id, amount } : { id, label, amount }
-      ),
+      links: links.map(({ id, label, amount }) => ({ id, label, amount })),
     },
     items: (document.items as Doc[]).map(row => ({
       id: row.id,
