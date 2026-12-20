@@ -29,6 +29,6 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-An entry or Single with a decimal in a field group can be saved again. Such a value (`dbType: "decimal"`) is read as text so that no digit is lost, and sending it back as it was read was refused with "must be a number", even when only the title had changed. In the admin, Save said "Not saved" until every decimal was typed again.
+An entry or Single with a decimal in a field group can be saved again. Such a value (`dbType: "decimal"`) is read as text, and sending it back as it was read was refused with "must be a number", even when only the title had changed. In the admin, Save said "Not saved" until every decimal was typed again.
 
-A save now takes that text, at every depth, and stores it with all its digits. The same number written another way, such as `1.25` and `"1.250000"`, is no change: it records no version and holds up no publish. A text that isn't a plain decimal is still refused, and the field's minimum and maximum still apply.
+A save now takes that text, at every depth, and passes it to the database as written. The same number written another way, such as `1.25` and `"1.250000"`, is no change: it records no version and holds up no publish. A text that isn't a plain decimal is still refused, and the field's minimum and maximum still apply.

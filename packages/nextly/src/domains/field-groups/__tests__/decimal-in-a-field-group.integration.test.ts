@@ -25,7 +25,7 @@ perLanguageStorageSuite();
 type Doc = Record<string, unknown>;
 type Place = {
   read(draft?: boolean): Promise<Doc>;
-  save(data: Doc): Promise<unknown>;
+  save(data: Doc, locale?: string): Promise<unknown>;
   versions(): Promise<number>;
 };
 
@@ -45,6 +45,7 @@ const MEASURE = defineFieldGroup({
     text({ name: "name" }),
     decimal("weight", { min: 0, max: 1_000_000_000_000_000_000 }),
     decimal("size"),
+    decimal("length", { localized: false }),
     number({ name: "pieces" }),
   ],
 });
@@ -63,7 +64,13 @@ const FIELDS = () => [
   } as never),
   fieldGroup({ name: "parcel", component: "parcel" } as never),
 ];
-const MEASURED = { name: "a", weight: 1.25, size: -3.5, pieces: 2 };
+const MEASURED = {
+  name: "a",
+  weight: 1.25,
+  size: -3.5,
+  length: 1.5,
+  pieces: 2,
+};
 const BODY = {
   title: "t",
   price: 1.5,
@@ -131,16 +138,18 @@ describeEachDialect("a decimal in a field group", dialect => {
         kind === "entry"
           ? api.findByID({ collection: "things", id, draft, depth: 0 })
           : api.findSingle({ slug: "thing", draft, depth: 0 }),
-      save: data =>
+      save: (data, locale) =>
         kind === "entry"
           ? api.update({
               collection: "things",
               id,
               data: { ...taken(data), _overwrite: true },
+              ...(locale === undefined ? {} : { locale }),
             })
           : api.updateSingle({
               slug: "thing",
               data: { ...taken(data), _overwrite: true },
+              ...(locale === undefined ? {} : { locale }),
             }),
       versions: async () =>
         (
@@ -285,6 +294,31 @@ describeEachDialect("a decimal in a field group", dialect => {
       publicData: { errors: [expect.objectContaining({ code: "TOO_HIGH" })] },
     });
     for (const zero of ["-0", "0", "0.000"]) await save(zero);
+  }, 60_000);
+
+  it("holds up no other language's publish, typed with more digits than the column keeps", async () => {
+    const place = await start("entry", true, true);
+    await place.save({ title: "d", status: "published" }, "de");
+    const typed = asRead(await place.read(true));
+    await place.save({
+      ...typed,
+      whole: { ...(typed.whole as Doc), length: 1.23456789 },
+    });
+    // Waits beside it, begun before the shared value went live.
+    await place.save({ title: "d2" }, "de");
+    await place.save({
+      ...asRead(await place.read(true)),
+      status: "published",
+    });
+
+    const before = await place.versions();
+    await place.save(asRead(await place.read(true)));
+    expect(await place.versions()).toBe(before);
+    await place.save({ title: "d2", status: "published" }, "de");
+    expect(Number(one((await place.read()).whole).length)).toBeCloseTo(
+      1.234568,
+      6
+    );
   }, 60_000);
 
   it("still records a text of digits beside it that changed by a character", async () => {
