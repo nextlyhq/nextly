@@ -30,7 +30,7 @@ import {
   type TestNextly,
 } from "../../../plugins/test-nextly";
 
-import { documentRequests, type Doc } from "./helpers/document-requests";
+import { documentRequests, one, type Doc } from "./helpers/document-requests";
 
 // The layout every installation runs, the one earlier releases held such changes in.
 perLanguageStorageSuite();
@@ -300,18 +300,30 @@ describeEachDialect("a value taken from live and its reader", dialect => {
             ({ type, payload }) =>
               ({ type, ...(parsed(payload) as Doc) }) as Doc & { type: string }
           );
-        const held = await events();
-        // The control: the first publish was recorded.
-        expect(held.length).toBeGreaterThan(0);
-        // A change that waits is told to nobody: an event holds the document as it is live.
-        expect(JSON.stringify(held)).not.toContain("waiting words");
-
+        // What a held save itself records is followed up on its own; here only the publish counts.
+        const before = (await events()).length;
         await by.allowed.ok(by.allowed.save(path, "en", published));
-        const sent = (await events()).slice(held.length);
+        const sent = (await events()).slice(before);
+        // The control: the change went live and its publish was recorded.
         expect(JSON.stringify(sent)).toContain("waiting words");
-        // The value is live already where it was taken from, so its publish changed nothing.
-        const changed = JSON.stringify(sent.map(event => event.changedFields));
-        for (const name of place.filled) expect(changed).not.toContain(name);
+        // The value is live already where it was taken from: the publish neither empties it nor
+        // brings it in as a change.
+        const instanceIn = (document: unknown): Doc | undefined => {
+          const { lead, stack } = (document ?? {}) as Doc;
+          const held =
+            stack === undefined ? lead : one((stack as Doc[])[0]?.lead);
+          return one(held);
+        };
+        for (const event of sent) {
+          for (const name of place.filled) {
+            expect(instanceIn(event.data)?.[name], event.type).toBe(
+              HIDDEN[name]
+            );
+            expect(instanceIn(event.previous)?.[name], event.type).toBe(
+              HIDDEN[name]
+            );
+          }
+        }
       }
     );
   });
