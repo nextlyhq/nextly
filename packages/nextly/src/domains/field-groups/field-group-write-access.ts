@@ -29,6 +29,7 @@ import {
   applyFieldWriteAccess,
   callerAccessGrants,
   getFieldFunctions,
+  hasFieldAccessRule,
   hidesInsideContainer,
   storedAtThisLevel,
   type EntityKind,
@@ -162,6 +163,25 @@ export function mayHideInside(
   return (
     hidesInsideContainer(entity.kind, entity.slug) ||
     (anyFieldGroupHasAccessRule("read") && reachesFieldGroup(fields))
+  );
+}
+
+/**
+ * Whether the rules of a save of this entity are asked what it stores: some field of the entity's,
+ * or of a field group it reaches, declares an update rule, or may hide a value inside a container
+ * (`mayHideInside`). Asked before the stored document is read in the write's language, so an
+ * installation with no such rule, and trusted code, read nothing more.
+ */
+export function judgesStoredValues(
+  entity: { kind: EntityKind; slug: string },
+  fields: readonly FieldConfig[],
+  overrideAccess: boolean | undefined
+): boolean {
+  if (overrideAccess === true) return false;
+  return (
+    hasFieldAccessRule(entity.kind, entity.slug, "update") ||
+    (anyFieldGroupHasAccessRule("update") && reachesFieldGroup(fields)) ||
+    mayHideInside(entity, fields, overrideAccess)
   );
 }
 
@@ -548,6 +568,34 @@ export async function applyFieldGroupWriteAccessToDocument(params: {
       params.fieldGroupFields
     ),
   });
+}
+
+/**
+ * A held draft's values of the entity's own fields, in place: each one inside a container that
+ * the writer may not set (`applyRules`) is kept at what the draft replaces, the previous draft or
+ * the live document. `names` are the fields the save wrote; a field it left out is as it was.
+ */
+export async function keepDeniedInDraft(params: {
+  draft: Record<string, unknown>;
+  replaces: Record<string, unknown>;
+  names: readonly string[];
+  /** Whether any rule can deny the writer a value (`judgesStoredValues`). */
+  judged: boolean;
+  applyRules: (document: Record<string, unknown>) => Promise<void>;
+}): Promise<void> {
+  if (!params.judged) return;
+  const pick = (document: Record<string, unknown>) =>
+    Object.fromEntries(
+      params.names
+        .filter(name => Object.hasOwn(document, name))
+        .map(name => [name, document[name]])
+    );
+  const { kept } = await keepDeniedAtStored({
+    update: pick(params.draft),
+    stored: detachData(pick(params.replaces)),
+    applyRules: params.applyRules,
+  });
+  Object.assign(params.draft, kept);
 }
 
 /**
