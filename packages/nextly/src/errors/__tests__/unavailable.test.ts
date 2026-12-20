@@ -22,7 +22,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { DbError } from "../../database/errors";
 import { markStartFailure } from "../../init/start-failure";
 import { NextlyError } from "../nextly-error";
-import { failRenderWhenUnavailable, isNextlyUnavailable } from "../unavailable";
+import {
+  failRenderWhenUnavailable,
+  isNextlyUnavailable,
+  markedUnavailable,
+} from "../unavailable";
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -35,6 +39,13 @@ const wrapped = (error: Error): NextlyError =>
     publicMessage: "A temporary database error occurred.",
     cause: error,
   });
+
+/** An error as it comes out of a `"use cache"` function in production. */
+const maskedCopy = (digest: string | undefined): Error =>
+  Object.assign(
+    new Error("An error occurred in the Server Components render."),
+    { digest }
+  );
 
 /** What `failRenderWhenUnavailable` threw, or undefined when it returned. */
 function thrownBy(error: unknown): unknown {
@@ -193,11 +204,70 @@ describe("isNextlyUnavailable", () => {
     );
   });
 
+  it("is true for a service's internal error over a connection the server ended", () => {
+    // The chain a read of a Single throws when PostgreSQL ends its connection.
+    const ended = createDatabaseError({
+      kind: "connection",
+      message: "terminating connection due to administrator command",
+      code: "57P01",
+    });
+    expect(isNextlyUnavailable(NextlyError.internal({ cause: ended }))).toBe(
+      true
+    );
+  });
+
+  it("is true for the copy of a marked error, which carries its digest and nothing else", () => {
+    const marked = markedUnavailable(
+      createDatabaseError({ kind: "connection", message: "lost" })
+    ) as {
+      digest?: string;
+    };
+    const copy = maskedCopy(marked.digest);
+    expect(isNextlyUnavailable(copy)).toBe(true);
+    expect(isNextlyUnavailable(wrapped(copy))).toBe(true);
+    expect(isNextlyUnavailable(maskedCopy("2320114632"))).toBe(false);
+  });
+
   it("ends on a cause chain that loops", () => {
     const first = new Error("first");
     const second = new Error("second", { cause: first });
     Object.assign(first, { cause: second });
     expect(isNextlyUnavailable(first)).toBe(false);
+  });
+});
+
+describe("markedUnavailable", () => {
+  const lost = () =>
+    createDatabaseError({ kind: "connection", message: "lost" });
+
+  it("is a new error over an outage, whatever digest the outage already had, and leaves it untouched", () => {
+    const outage = Object.freeze(Object.assign(lost(), { digest: "42" }));
+    const marked = markedUnavailable(outage) as Error & { digest: string };
+    expect(marked).not.toBe(outage);
+    expect(marked.cause).toBe(outage);
+    expect(marked.digest).toMatch(/^NEXTLY_UNAVAILABLE;./);
+    expect(outage.digest).toBe("42");
+  });
+
+  it("passes on an error that already carries the mark", () => {
+    const marked = markedUnavailable(lost());
+    expect(markedUnavailable(marked)).toBe(marked);
+  });
+
+  it("tells two different outages apart by their digest", () => {
+    const digest = (message: string) =>
+      (
+        markedUnavailable(
+          createDatabaseError({ kind: "connection", message })
+        ) as { digest?: string }
+      ).digest;
+    expect(digest("lost")).not.toBe(digest("too many clients"));
+  });
+
+  it("passes on every other failure as it is", () => {
+    const bug = new TypeError("bug");
+    expect(markedUnavailable(bug)).toBe(bug);
+    expect(markedUnavailable("a string")).toBe("a string");
   });
 });
 

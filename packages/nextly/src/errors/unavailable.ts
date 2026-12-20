@@ -34,6 +34,7 @@ import {
 import { firstAnswer } from "../database/missing-column";
 import { isStartFailure } from "../init/start-failure";
 import { isProductionRuntime } from "../shared/builder-refusal";
+import { fnv1a36 } from "../shared/lib/fnv1a";
 
 import { NextlyError } from "./nextly-error";
 
@@ -59,9 +60,27 @@ const UNAVAILABLE_ADAPTER_KINDS: ReadonlySet<string> = new Set([
   "timeout",
 ]);
 
+/**
+ * How the digest of an error made by `markedUnavailable` starts. In production React hands an error
+ * that leaves a `"use cache"` function on as a copy without its message, code or cause: the digest
+ * is all that arrives, and Next.js keeps one an error already has.
+ */
+const UNAVAILABLE_DIGEST = "NEXTLY_UNAVAILABLE;";
+
+/** Whether `error`, or the copy a cached read handed on of it, carries that digest. */
+function isMarkedUnavailable(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "digest" in error &&
+    typeof error.digest === "string" &&
+    error.digest.startsWith(UNAVAILABLE_DIGEST)
+  );
+}
+
 /** Whether one level of an error chain, on its own, says Nextly is unavailable. */
 function levelIsUnavailable(level: unknown): boolean {
-  if (isStartFailure(level)) return true;
+  if (isStartFailure(level) || isMarkedUnavailable(level)) return true;
   if (NextlyError.is(level)) return UNAVAILABLE_CODES.has(level.code);
   if (isDbError(level) && isUnreachedDbErrorKind(level.kind)) return true;
   if (
@@ -96,6 +115,27 @@ export function isNextlyUnavailable(error: unknown): boolean {
     firstAnswer(error, level =>
       levelIsUnavailable(level) ? true : undefined
     ) === true
+  );
+}
+
+/**
+ * `error` as a cached read throws it: where it means Nextly is unavailable, a new error over it
+ * whose digest says so, for whoever catches the copy. Anything else, and an error that says so
+ * already, as it is.
+ *
+ * A new error, since the one caught may be shared or frozen, and may have a digest of Next.js's
+ * from a cached read inside this one. The digest ends with a hash of the error it is over: Next.js
+ * logs the first error under a digest and is silent about the next, so a fixed one would hide a
+ * second, different failure.
+ */
+export function markedUnavailable(error: unknown): unknown {
+  if (isMarkedUnavailable(error) || !isNextlyUnavailable(error)) return error;
+  const { message, stack } = error as Partial<Error>;
+  return Object.assign(
+    NextlyError.serviceUnavailable(
+      error instanceof Error ? { cause: error } : { logContext: { error } }
+    ),
+    { digest: `${UNAVAILABLE_DIGEST}${fnv1a36(`${message}${stack}`)}` }
   );
 }
 

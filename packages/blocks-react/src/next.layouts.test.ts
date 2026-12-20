@@ -1110,6 +1110,89 @@ describe("a page with no usable default", () => {
     );
   });
 
+  /** A provider whose settings read fails with `error`, rendered under `nodeEnv`. */
+  async function withFailingSettings(error: unknown, nodeEnv: string) {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.stubEnv("NODE_ENV", nodeEnv);
+    const readDefault = vi.fn(async () => {
+      throw error;
+    });
+    try {
+      return await withRelease(false, () =>
+        render(
+          { page: { content: PAGE_BODY } },
+          { extra: { layouts: { readDefault, singles: [SETTINGS] } } }
+        )
+      );
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  }
+
+  /** What a read of the settings throws when the database ends its connection. */
+  const outage = () =>
+    Object.assign(new Error("terminating connection"), { code: "57P01" });
+
+  it("fails the render in production when the database cannot answer, and stores no answer about the default", async () => {
+    await expect(
+      withFailingSettings(outage(), "production")
+    ).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
+    expect(
+      settled.mock.calls
+        .map(call => call[0] as { tags: string[] })
+        .filter(read => read.tags.includes(settingsTag))
+    ).toEqual([]);
+  });
+
+  it("fails it where the outage is met by the bounded read alone", async () => {
+    // The first read fails for another reason, so the bounded one asks again.
+    const errors: unknown[] = [new Error("a provider's bug")];
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.stubEnv("NODE_ENV", "production");
+    const readDefault = vi.fn(async () => {
+      throw errors.shift() ?? outage();
+    });
+    try {
+      await expect(
+        withRelease(false, () =>
+          render(
+            { page: { content: PAGE_BODY } },
+            { extra: { layouts: { readDefault, singles: [SETTINGS] } } }
+          )
+        )
+      ).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(readDefault).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["a provider's bug in production", () => new Error("bug"), "production"],
+    ["an outage in development", outage, "development"],
+  ])(
+    "still draws the page without regions for %s",
+    async (_what, error, env) => {
+      const { html } = await withFailingSettings(error(), env);
+      expect(html).toContain("Page body");
+      expect(html).not.toContain("data-nextly-region");
+    }
+  );
+
+  it("still draws the page in production when its reads are used up before the default", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const { html } = await render(
+        { page: { content: PAGE_BODY } },
+        { extra: { maxQueries: 0 } }
+      );
+      expect(html).toContain("Page body");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("keeps a sooner release bound", async () => {
     await withRelease(30, async () => {
       await render({ page: { content: PAGE_BODY } }, { defaultLayout: null });
