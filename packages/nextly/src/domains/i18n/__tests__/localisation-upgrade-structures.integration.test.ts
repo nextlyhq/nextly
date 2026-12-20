@@ -156,6 +156,10 @@ const SLIDESHOWS = defineCollection({
     }),
     // A group holding no text: what a group is once its last text field is taken out.
     group({ name: "figures", fields: [number({ name: "weight" })] }),
+    group({
+      name: "totals",
+      fields: [group({ name: "inside", fields: [number({ name: "weight" })] })],
+    }),
     // A group whose own fields are all text, with a list inside: held whole for one language, it
     // has no key outside its text and containers, as the text alone has.
     group({
@@ -920,6 +924,7 @@ describeEachDialect(
           title: "Show",
           seo: { headline: "Read", weight: 5 },
           frame: { inside: { headline: "Read", weight: 5 } },
+          figures: { weight: 5 },
           cast: {
             headline: "Read",
             parts: 5,
@@ -996,6 +1001,31 @@ describeEachDialect(
       BOOT_TIMEOUT
     );
 
+    // Its last text field taken out since, the group translates nothing any more and is told the
+    // same way. Broken by asking only groups that translate something: the number would stay behind.
+    it(
+      "splits a group held whole in a pending change saved by part once it translates nothing, at every depth",
+      async () => {
+        await boot();
+        const id = await liveGroups();
+        await heldByPart(id, "es", {
+          title: "Muestra",
+          figures: { headline: "Lee", weight: 7 },
+          totals: { inside: { headline: "Lee", weight: 7 } },
+        });
+
+        expect(await DRAFTS_STEP[0]!.pending(stepContext())).toBe(1);
+        await migrateData(database!.adapter, SITE, DRAFTS_STEP);
+
+        const drafts = await draftsBySlot(id);
+        expect(drafts.shared?.figures).toMatchObject({ weight: 7 });
+        expect(drafts.shared?.totals).toMatchObject({ inside: { weight: 7 } });
+        expect(drafts.es).toEqual({ title: "Muestra" });
+        expect(await DRAFTS_STEP[0]!.pending(stepContext())).toBe(0);
+      },
+      BOOT_TIMEOUT
+    );
+
     // A list the live group has no rows in is nothing that is missing beside it.
     it.each<[string, Record<string, unknown>]>([
       ["an empty list", { people: [] }],
@@ -1036,6 +1066,18 @@ describeEachDialect(
       [
         "a text where a number is now",
         { seo: { headline: "Lee", weight: "x" } },
+      ],
+      [
+        "its text alone, and translates nothing any more",
+        { figures: { headline: "Lee" } },
+      ],
+      [
+        "its text alone at a depth with nothing live, and translates nothing any more",
+        { totals: { inside: { headline: "Lee" } } },
+      ],
+      [
+        "a text where a number is now, and translates nothing any more",
+        { figures: { headline: "Lee", weight: "x" } },
       ],
       [
         "one shared value without the live group's other",

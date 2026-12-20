@@ -200,6 +200,13 @@ function ofItsKind(
   return told.includes(true) ? true : undefined;
 }
 
+/** The shape of a group that translates nothing, as one is once its last text field is taken out. */
+const NOTHING_TRANSLATED: SharedStructureShape = {
+  kind: "group",
+  texts: [],
+  inner: {},
+};
+
 /**
  * Whether a group's value in a language's draft holds what the group shares, so that it is the
  * whole value and not its text alone: a release between the two saved by part and still kept a
@@ -230,8 +237,13 @@ function holdsItsShared(
       const { name } = field;
       if (typeof name !== "string" || at.texts.includes(name)) return true;
       const inner = at.inner[name];
-      if (inner?.kind === "group") {
-        return complete(field.fields ?? [], inner, here[name], there[name]);
+      if (field.type === "group") {
+        return complete(
+          field.fields ?? [],
+          inner ?? NOTHING_TRANSLATED,
+          here[name],
+          there[name]
+        );
       }
       if (!Object.hasOwn(here, name)) return isEmptyValue(there[name]);
       if (inner || isBlank(here[name])) return true;
@@ -439,11 +451,9 @@ async function groupsHeldWhole(
       document.entity.fields as readonly StructuredField[]
     ).flatMap(field => {
       const { name } = field;
-      const shape =
-        typeof name === "string" && field.type === "group"
-          ? document.keys.structured.get(name)
-          : undefined;
-      return shape ? [[name!, { fields: field.fields ?? [], shape }]] : [];
+      if (typeof name !== "string" || field.type !== "group") return [];
+      const shape = document.keys.structured.get(name) ?? NOTHING_TRANSLATED;
+      return [[name, { fields: field.fields ?? [], shape }]];
     })
   );
   const told = (live: Record<string, unknown> | undefined) =>
