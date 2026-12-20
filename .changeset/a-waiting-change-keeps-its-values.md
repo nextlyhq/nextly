@@ -33,4 +33,6 @@
 
 Changes an earlier release really stored that way are still brought up to date, and still ask for a backup first.
 
-If your build stopped with that message, update and deploy again. If you had confirmed it, open the history of each entry with unpublished changes, restore the version saved before, and publish it.
+If your build stopped with that message, update and deploy again.
+
+If the backup was confirmed, update, put the field back and deploy. Then open the history of each entry or Single that had unpublished changes, restore the version saved before that, and publish it, in every language that had changes. Restoring while the field is still out brings back everything but that field's own text.
