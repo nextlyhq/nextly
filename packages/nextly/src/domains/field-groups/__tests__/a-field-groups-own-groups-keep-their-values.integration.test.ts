@@ -108,6 +108,14 @@ const heldInContainers = (passwords: boolean, words: string): Doc => ({
   plain: held(passwords),
 });
 
+/**
+ * A test that changes what is stored writes the document anew first, and that
+ * stores every password at every depth, in each language: about half a minute
+ * on MySQL, the same before this fix. The saves themselves take well under a
+ * second.
+ */
+const WRITES_ANEW = 120_000;
+
 const CASES = STORAGE_MODES.flatMap(({ perLanguageStorage }) =>
   [false, true].flatMap(translated =>
     (["entry", "Single"] as const).flatMap(kind =>
@@ -397,33 +405,37 @@ describe.each(getConfiguredTestDialects())(
               who: user === OWNER ? "may change all" : "may not change all",
             }))
           )
-        )("are as they were after $save, by one who $who", async each => {
-          const before = await asWritten();
-          // The document's own two, and of each card and its badge: two groups,
-          // two repeaters of two rows and the group without a text.
-          const guarded = passwords
-            ? ["guardedText", "guardedPin"]
-            : ["guardedText"];
-          for (const name of guarded) {
-            expect(JSON.stringify(before).split(`"${name}"`)).toHaveLength(
-              1 + 2 + 2 * 2 * 7
-            );
-          }
+        )(
+          "are as they were after $save, by one who $who",
+          async each => {
+            const before = await asWritten();
+            // The document's own two, and of each card and its badge: two groups,
+            // two repeaters of two rows and the group without a text.
+            const guarded = passwords
+              ? ["guardedText", "guardedPin"]
+              : ["guardedText"];
+            for (const name of guarded) {
+              expect(JSON.stringify(before).split(`"${name}"`)).toHaveLength(
+                1 + 2 + 2 * 2 * 7
+              );
+            }
 
-          const { language, title, body } = SAVES[each.save]!;
-          const { item: read } = await ask(each.user, "GET", language);
-          // Each writer's own, so that each save stores a new one.
-          const wanted = title ? `${title}, by ${each.user}` : read.title;
-          const { status, text } = await ask(each.user, "PATCH", language, {
-            ...body(read),
-            title: wanted,
-            ...published,
-          });
-          expect(status, text).toBe(200);
+            const { language, title, body } = SAVES[each.save]!;
+            const { item: read } = await ask(each.user, "GET", language);
+            // Each writer's own, so that each save stores a new one.
+            const wanted = title ? `${title}, by ${each.user}` : read.title;
+            const { status, text } = await ask(each.user, "PATCH", language, {
+              ...body(read),
+              title: wanted,
+              ...published,
+            });
+            expect(status, text).toBe(200);
 
-          expect(await storedTitle(language)).toBe(wanted);
-          expect(await stored()).toEqual(before);
-        });
+            expect(await storedTitle(language)).toBe(wanted);
+            expect(await stored()).toEqual(before);
+          },
+          WRITES_ANEW
+        );
 
         // Held by one who may not change all. The form's publish sends the whole
         // document again; a plain publish names the status alone.
@@ -431,29 +443,35 @@ describe.each(getConfiguredTestDialects())(
           { how: "from the form by the same person", by: HELPER, form: true },
           { how: "from the form by the owner", by: OWNER, form: true },
           { how: "by its status alone", by: HELPER, form: false },
-        ])("are as they were in a change published $how", async each => {
-          const before = await asWritten();
-          const { item: live } = await ask(HELPER, "GET", "en");
-          const title = `held, published ${each.how}`;
-          const waits = await ask(HELPER, "PATCH", "en", {
-            ...sent(live),
-            title,
-          });
-          expect(waits.status, waits.text).toBe(200);
-          expect((await ask(HELPER, "GET", "en")).item.title).toBe(live.title);
-          expect(await stored()).toEqual(before);
+        ])(
+          "are as they were in a change published $how",
+          async each => {
+            const before = await asWritten();
+            const { item: live } = await ask(HELPER, "GET", "en");
+            const title = `held, published ${each.how}`;
+            const waits = await ask(HELPER, "PATCH", "en", {
+              ...sent(live),
+              title,
+            });
+            expect(waits.status, waits.text).toBe(200);
+            expect((await ask(HELPER, "GET", "en")).item.title).toBe(
+              live.title
+            );
+            expect(await stored()).toEqual(before);
 
-          const change = (await ask(each.by, "GET", "en", undefined, true))
-            .item;
-          expect(change.title).toBe(title);
-          const answer = await ask(each.by, "PATCH", "en", {
-            ...(each.form ? sent(change) : {}),
-            ...published,
-          });
-          expect(answer.status, answer.text).toBe(200);
-          expect((await ask(HELPER, "GET", "en")).item.title).toBe(title);
-          expect(await stored()).toEqual(before);
-        });
+            const change = (await ask(each.by, "GET", "en", undefined, true))
+              .item;
+            expect(change.title).toBe(title);
+            const answer = await ask(each.by, "PATCH", "en", {
+              ...(each.form ? sent(change) : {}),
+              ...published,
+            });
+            expect(answer.status, answer.text).toBe(200);
+            expect((await ask(HELPER, "GET", "en")).item.title).toBe(title);
+            expect(await stored()).toEqual(before);
+          },
+          WRITES_ANEW
+        );
 
         // A row sent unchanged without its id is the stored one at its place, so
         // the text it has in the other language stays with it.
@@ -473,7 +491,8 @@ describe.each(getConfiguredTestDialects())(
             expect(answer.status, answer.text).toBe(200);
             expect(await storedTitle("en")).toBe(`without ids, by ${user}`);
             expect(await stored()).toEqual(before);
-          }
+          },
+          WRITES_ANEW
         );
 
         // In each group of the field group and in the first row of each repeater. What a
@@ -554,7 +573,8 @@ describe.each(getConfiguredTestDialects())(
               part.pin = now;
             }
             expect(after).toEqual(expected);
-          }
+          },
+          WRITES_ANEW
         );
 
         it.runIf(passwords)(
@@ -587,7 +607,8 @@ describe.each(getConfiguredTestDialects())(
             const same = await ask(OWNER, "PATCH", "en", withoutIds({}));
             expect(same.status, same.text).toBe(200);
             expect(await stored()).toEqual(before);
-          }
+          },
+          WRITES_ANEW
         );
       }
     );
