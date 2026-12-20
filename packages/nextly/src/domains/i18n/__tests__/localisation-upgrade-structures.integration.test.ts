@@ -18,14 +18,17 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import { LOCALISATION_DATA_STEPS } from "../../../cli/commands/upgrade-steps";
 import {
+  chips,
   date,
   defineCollection,
   defineFieldGroup,
   fieldGroup,
   group,
+  json,
   number,
   relationship,
   repeater,
+  richText,
   select,
   text,
 } from "../../../config";
@@ -154,6 +157,71 @@ const SLIDESHOWS = defineCollection({
         }),
       ],
     }),
+    // Groups sharing a container that translates nothing: a list, and field groups of each form.
+    group({
+      name: "board",
+      fields: [
+        text({ name: "headline" }),
+        number({ name: "points" }),
+        repeater({ name: "scores", fields: [number({ name: "value" })] }),
+        group({ name: "extra", fields: [number({ name: "value" })] }),
+      ],
+    }),
+    group({
+      name: "tally",
+      fields: [
+        text({ name: "headline" }),
+        number({ name: "points" }),
+        repeater({ name: "scores", fields: [number({ name: "value" })] }),
+        group({ name: "extra", fields: [number({ name: "value" })] }),
+      ],
+    }),
+    group({
+      name: "badge",
+      fields: [
+        text({ name: "headline" }),
+        number({ name: "points" }),
+        fieldGroup({ name: "stat", component: "upstat" }),
+        fieldGroup({ name: "stats", component: "upstat", repeatable: true }),
+        fieldGroup({
+          name: "kinds",
+          components: ["upstat", "upmark"],
+          repeatable: true,
+        }),
+      ],
+    }),
+    group({
+      name: "deep",
+      fields: [
+        text({ name: "headline" }),
+        group({
+          name: "inside",
+          fields: [
+            repeater({ name: "scores", fields: [number({ name: "value" })] }),
+          ],
+        }),
+      ],
+    }),
+    // A group sharing a value of every other kind that could be a text or a list of them.
+    group({
+      name: "mixed",
+      fields: [
+        text({ name: "headline" }),
+        number({ name: "points" }),
+        chips({ name: "tags" }),
+        select({
+          name: "sizes",
+          hasMany: true,
+          options: [
+            { label: "Small", value: "small" },
+            { label: "Large", value: "large" },
+          ],
+        }),
+        json({ name: "data" }),
+        text({ name: "code", localized: false }),
+        richText({ name: "body", localized: false }),
+      ],
+    }),
     // A group holding no text: what a group is once its last text field is taken out.
     group({ name: "figures", fields: [number({ name: "weight" })] }),
     group({
@@ -174,6 +242,16 @@ const SLIDESHOWS = defineCollection({
     }),
   ],
 });
+
+/** A rich text as its field stores it. */
+const RICH = {
+  root: {
+    type: "root",
+    children: [
+      { type: "paragraph", children: [{ type: "text", text: "rico" }] },
+    ],
+  },
+};
 
 /** A component an earlier release held inline in a row's list, its instances given no id. */
 const UP_CARD = defineFieldGroup({
@@ -200,6 +278,11 @@ const BOARDS = defineCollection({
 const UP_STAT = defineFieldGroup({
   slug: "upstat",
   fields: [number({ name: "size" })],
+});
+
+const UP_MARK = defineFieldGroup({
+  slug: "upmark",
+  fields: [number({ name: "grade" })],
 });
 
 const TILES = defineCollection({
@@ -233,7 +316,7 @@ const STRIPS = defineCollection({
 const SITE = {
   collections: [SLIDESHOWS, BOARDS, TILES, STRIPS],
   singles: [],
-  fieldGroups: [UP_CARD, UP_STAT],
+  fieldGroups: [UP_CARD, UP_STAT, UP_MARK],
   localization: { locales: ["en", "es"], defaultLocale: "en" },
 };
 
@@ -277,7 +360,7 @@ describeEachDialect(
       t = await createTestNextly({
         adapter: database.adapter as never,
         collections: [SLIDESHOWS, BOARDS, TILES, STRIPS],
-        fieldGroups: [UP_CARD, UP_STAT],
+        fieldGroups: [UP_CARD, UP_STAT, UP_MARK],
         localization: SITE.localization,
       });
       return t;
@@ -925,6 +1008,12 @@ describeEachDialect(
           seo: { headline: "Read", weight: 5 },
           frame: { inside: { headline: "Read", weight: 5 } },
           figures: { weight: 5 },
+          board: {
+            headline: "Read",
+            points: 5,
+            scores: [{ value: 5 }],
+            extra: { value: 5 },
+          },
           cast: {
             headline: "Read",
             parts: 5,
@@ -977,6 +1066,37 @@ describeEachDialect(
         { about: { relationTo: SLUG, value: randomUUID() } },
       ],
       ["a list of numbers", "ranking", { scores: [7, 9] }],
+      [
+        "the rows of a list that translates nothing",
+        "tally",
+        { scores: [{ id: randomUUID(), value: 7 }] },
+      ],
+      [
+        "such rows a level down",
+        "deep",
+        { inside: { scores: [{ id: randomUUID(), value: 7 }] } },
+      ],
+      [
+        "a field group with its type",
+        "badge",
+        { stat: { _componentType: "upstat", size: 7 } },
+      ],
+      [
+        "a list of field groups with their type",
+        "badge",
+        { stats: [{ _componentType: "upstat", size: 7 }] },
+      ],
+      [
+        "a list of field groups of several kinds",
+        "badge",
+        {
+          kinds: [
+            { _componentType: "upstat", size: 7 },
+            { _componentType: "upmark", grade: 7 },
+          ],
+        },
+      ],
+      ["a JSON value that is no text", "mixed", { data: { wide: true } }],
       [
         "a number, a date beside it",
         "season",
@@ -1125,6 +1245,87 @@ describeEachDialect(
             others: [randomUUID(), "the spring show"],
           },
         },
+      ],
+      [
+        "a number beside a list's text kept by row",
+        {
+          cast: {
+            headline: "Lee",
+            parts: 7,
+            people: { [randomUUID()]: { label: "Eva" } },
+          },
+        },
+      ],
+      [
+        "a number beside text kept by row where a list translates nothing now",
+        {
+          board: {
+            headline: "Lee",
+            points: 7,
+            scores: { [randomUUID()]: { label: "Eva" } },
+            extra: { value: 5 },
+          },
+        },
+      ],
+      [
+        "a number beside a text where a list is now",
+        {
+          board: {
+            headline: "Lee",
+            points: 7,
+            scores: "nine",
+            extra: { value: 5 },
+          },
+        },
+      ],
+      [
+        "a number beside a text where a group is now",
+        { tally: { headline: "Lee", points: 7, extra: "more" } },
+      ],
+      [
+        "a number without the rows the live group has in a list that translates nothing",
+        { board: { headline: "Lee", points: 7, extra: { value: 5 } } },
+      ],
+      [
+        "an empty list that translates nothing",
+        { deep: { headline: "Lee", inside: { scores: [] } } },
+      ],
+      [
+        "a field group without its type, a number beside it",
+        { badge: { headline: "Lee", points: 7, stat: { size: 7 } } },
+      ],
+      [
+        "a list of field groups, one without its type, a number beside it",
+        {
+          badge: {
+            headline: "Lee",
+            points: 7,
+            stats: [{ _componentType: "upstat", size: 7 }, { size: 7 }],
+          },
+        },
+      ],
+      [
+        "a list of texts where tags, several choices or JSON are now",
+        {
+          mixed: {
+            headline: "Lee",
+            tags: ["large"],
+            sizes: ["large"],
+            data: ["large"],
+          },
+        },
+      ],
+      [
+        "a rich text where a shared one or JSON is now",
+        { mixed: { headline: "Lee", data: RICH, body: RICH } },
+      ],
+      [
+        "a number beside a rich text where a plain one is shared now",
+        { mixed: { headline: "Lee", points: 7, code: RICH } },
+      ],
+      [
+        "a number beside a plain text where a shared rich text is now",
+        { mixed: { headline: "Lee", points: 7, body: "plain" } },
       ],
       [
         "another field's object where a related document is now",

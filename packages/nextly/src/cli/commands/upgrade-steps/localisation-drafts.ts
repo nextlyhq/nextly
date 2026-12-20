@@ -34,8 +34,10 @@
 import { isDeepStrictEqual } from "node:util";
 
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
+import { isRichTextValue } from "@nextlyhq/blocks-engine";
 import { sql } from "drizzle-orm";
 
+import type { DataFieldType } from "../../../collections/fields/types";
 import { isUuid } from "../../../domains/collections/services/collection-id";
 import { extractFieldGroupReferences } from "../../../domains/field-groups/storage/field-group-field-type";
 import { readFieldGroupType } from "../../../domains/field-groups/storage/field-group-type-key";
@@ -148,8 +150,19 @@ function isOption(field: StructuredField, value: unknown): boolean {
   );
 }
 
-/** Whether `one` is an option of `field`'s: a person may have typed it all the same. */
-const asOption = (field: StructuredField, one: unknown) =>
+/**
+ * What a value says of the field whose name it is held under: that it can only be that field's own
+ * (`true`), that it is none the field could have (`false`), or that it could be either, as a text a
+ * person typed there before the field changed (`undefined`).
+ */
+type Told = boolean | undefined;
+
+/** What a value of a field sharing a text says: any text may be one typed there before. */
+const asText = (_field: StructuredField, one: unknown): Told =>
+  typeof one === "string" ? undefined : false;
+
+/** What a value of a choice says: an option may have been typed there too. */
+const asOption = (field: StructuredField, one: unknown): Told =>
   isOption(field, one) ? undefined : false;
 
 /**
@@ -157,16 +170,32 @@ const asOption = (field: StructuredField, one: unknown) =>
  * or in the document itself. An id of another form, brought along by an import say, reads as a text
  * and leaves its group as stored: that pending change stays unpublished, and nothing live is lost.
  */
-const asDocument = (_field: StructuredField, one: unknown) => {
+const asDocument = (_field: StructuredField, one: unknown): Told => {
   const named = isPlainObject(one) && Object.hasOwn(one, "value");
   const held = named ? one.value : one;
   return isUuid(isPlainObject(held) ? held.id : held);
 };
 
-/** By field type, what one value says of its field (`ofItsKind`). */
-const KINDS: Partial<
-  Record<string, (field: StructuredField, one: unknown) => boolean | undefined>
+/** What a value of a field taking any says: a text, plain or rich, may be one typed there before. */
+const asAnything = (_field: StructuredField, one: unknown): Told =>
+  typeof one === "string" || isRichTextValue(one) ? undefined : true;
+
+/**
+ * By field type, what one value says of its field. Every type that holds no fields of its own is
+ * here, so a new one has to be decided.
+ */
+const KINDS: Record<
+  Exclude<DataFieldType, "repeater" | "group" | "component" | "fieldGroup">,
+  (field: StructuredField, one: unknown) => Told
 > = {
+  text: asText,
+  textarea: asText,
+  email: asText,
+  code: asText,
+  icon: asText,
+  password: asText,
+  chips: asText,
+  richText: (_field, one) => (isRichTextValue(one) ? undefined : false),
   number: (_field, one) => typeof one === "number",
   checkbox: (_field, one) =>
     typeof one === "boolean" || typeof one === "number",
@@ -178,21 +207,35 @@ const KINDS: Partial<
   radio: asOption,
   relationship: asDocument,
   upload: asDocument,
+  json: asAnything,
 };
 
 /**
- * Whether `value` can only be a shared `field`'s own (`true`), or is none it could have (`false`):
- * what tells it from a text its name held before. `undefined` where it could be either: a text that
- * reads as a date or is one of a choice's options may have been typed there before the field
- * changed type, as any text may under a text field that is shared now. A list is judged by its
- * values, one by one, and an empty one says nothing.
+ * What the value of a container inside a group says. Its rows, or its instances with their type,
+ * are the container's own, which no text is kept as. Any other value is not: kept by row id it is
+ * the text alone of a list that was translated, which a whole group never holds.
  */
-function ofItsKind(
-  field: StructuredField,
-  value: unknown
-): boolean | undefined {
-  const kind = KINDS[field.type];
-  if (!kind) return undefined;
+function containerTold(field: StructuredField, value: unknown): Told {
+  const isOwn = (one: unknown) =>
+    isPlainObject(one) &&
+    (field.type === "repeater" || readFieldGroupType(one) !== undefined);
+  if (Array.isArray(value)) {
+    return value.length === 0 ? undefined : value.every(isOwn);
+  }
+  return field.type !== "repeater" && isOwn(value);
+}
+
+/**
+ * What `value` says of `field`, by its type; a field type of a plugin's is judged as one taking any
+ * value. A list of a field's values is judged by each of them, and an empty one says nothing, as a
+ * blank value does.
+ */
+function ofItsKind(field: StructuredField, value: unknown): Told {
+  if (isBlank(value)) return undefined;
+  if (isContainer(field)) return containerTold(field, value);
+  const kind = Object.hasOwn(KINDS, field.type)
+    ? KINDS[field.type as keyof typeof KINDS]
+    : asAnything;
   const told = (Array.isArray(value) ? value : [value]).map(one =>
     kind(field, one)
   );
@@ -208,15 +251,51 @@ const NOTHING_TRANSLATED: SharedStructureShape = {
 };
 
 /**
+ * What each value a group shares, at every depth, says of `held`, the group as a language's draft
+ * holds it. `live` is the live group.
+ */
+function toldByItsShared(
+  level: readonly StructuredField[],
+  shape: SharedStructureShape,
+  held: unknown,
+  live: unknown
+): Told[] {
+  const here = isPlainObject(held) ? held : {};
+  const there = isPlainObject(live) ? live : {};
+  return addressableFieldsOf(level).flatMap(field => {
+    const name = field.name ?? "";
+    if (shape.texts.includes(name)) return [];
+    return toldByField(field, shape.inner[name], here[name], there[name]);
+  });
+}
+
+/**
+ * The same for one field a group shares, or translates inside (`inner`): what its value is told by
+ * (`ofItsKind`), and `false` for one that is missing although the live group has it, since the live
+ * one would go with it. A group inside is read value by value.
+ */
+function toldByField(
+  field: StructuredField,
+  inner: SharedStructureShape | undefined,
+  held: unknown,
+  live: unknown
+): Told[] {
+  if (field.type === "group" && (isBlank(held) || isPlainObject(held))) {
+    const shape = inner ?? NOTHING_TRANSLATED;
+    return toldByItsShared(field.fields ?? [], shape, held, live);
+  }
+  if (held === undefined) return [isEmptyValue(live) ? undefined : false];
+  return [ofItsKind(field, held)];
+}
+
+/**
  * Whether a group's value in a language's draft holds what the group shares, so that it is the
  * whole value and not its text alone: a release between the two saved by part and still kept a
- * group translated whole in its language's. It holds one such value at least that can only be the
- * field's own (`ofItsKind`), a number, a checkbox or a document's id, none its field could not have,
- * and every one the `live` group has. Short of that the name may be a text field's from before it
- * was shared or changed type, and the group is left as its text, a date or a choice in it too: a
- * shared value changed in it then stays unpublished, where taking a leftover text for one would put
- * it live in every language. A list inside is told by its rows (`provesWhole`), and missing where the
- * live group has rows in it, the group is not whole either: the live rows would go with it.
+ * group translated whole in its language's. It holds one value at least that can only be the
+ * field's own, and none that speaks against it (`toldByItsShared`). Short of that the name may be a
+ * text field's from before it was shared or changed type, and the group is left as its text, a date
+ * or a choice in it too: a shared value changed in it then stays unpublished, where taking a
+ * leftover text for one would put it live in every language.
  */
 function holdsItsShared(
   fields: readonly StructuredField[],
@@ -224,37 +303,13 @@ function holdsItsShared(
   held: unknown,
   live: unknown
 ): boolean {
-  let proven = false;
-  const complete = (
-    level: readonly StructuredField[],
-    at: SharedStructureShape,
-    value: unknown,
-    stored: unknown
-  ): boolean => {
-    const here = isPlainObject(value) ? value : {};
-    const there = isPlainObject(stored) ? stored : {};
-    return addressableFieldsOf(level).every(field => {
-      const { name } = field;
-      if (typeof name !== "string" || at.texts.includes(name)) return true;
-      const inner = at.inner[name];
-      if (field.type === "group") {
-        return complete(
-          field.fields ?? [],
-          inner ?? NOTHING_TRANSLATED,
-          here[name],
-          there[name]
-        );
-      }
-      if (!Object.hasOwn(here, name)) return isEmptyValue(there[name]);
-      if (inner || isBlank(here[name])) return true;
-      const own = ofItsKind(field, here[name]);
-      proven ||= own === true;
-      return own !== false;
-    });
-  };
-  return (
-    complete(fields, shape, parsedValue(held), parsedValue(live)) && proven
+  const told = toldByItsShared(
+    fields,
+    shape,
+    parsedValue(held),
+    parsedValue(live)
   );
+  return told.includes(true) && !told.includes(false);
 }
 
 /** Whether a live value holds nothing: blank, or a list without rows. */
