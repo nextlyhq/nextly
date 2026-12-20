@@ -23,6 +23,7 @@ import {
   defineSingle,
   fieldGroup,
   group,
+  number,
   text,
 } from "../../../config";
 import { container } from "../../../di/container";
@@ -97,6 +98,13 @@ describeEachDialect("one instance, sent back", dialect => {
               ...(languages ? { localized: true } : {}),
               fields: [
                 text({ name: "words", required: true }),
+                number({
+                  name: "weight",
+                  localized: false,
+                  dbType: "decimal",
+                  precision: 20,
+                  scale: 6,
+                }),
                 text({
                   name: "shut",
                   localized: false,
@@ -408,6 +416,64 @@ describeEachDialect("one instance, sent back", dialect => {
             >;
             const texts = Object.values(de!.fields?.lead?.texts ?? {});
             expect(texts.map(text => text.outOfDate)).toEqual([outOfDate]);
+          }
+        );
+      });
+
+      // Both at once: read in a list with "1.250000", and sent by itself with 1.25. Each alone is no
+      // change; compared one after the other, the two together would count as one.
+      describe.each(["fixed", "lead"])("a decimal in `%s`", name => {
+        it.each([false, true])(
+          "is no change in the other shape and written another way, with languages: %s",
+          async languages => {
+            const { path } = await boot({ languages, drafts: true });
+            const { ok, send } = await documentRequests(t!);
+            const at = languages ? `${path}?locale=en` : path;
+            const instance = one((await ok(send("GET", at)))[name])!;
+            const save = (weight: unknown, inList: boolean, more: Doc = {}) => {
+              const sent = { ...instance, weight };
+              return ok(
+                send("PATCH", at, {
+                  // A field of one field group takes no list.
+                  [name]: inList && name === "lead" ? [sent] : sent,
+                  ...more,
+                  _overwrite: true,
+                })
+              );
+            };
+            /** The numbered versions, and which parts hold a waiting change. */
+            const recorded = async () => {
+              const rows = await t!.adapter.select<{
+                versionNo: number | null;
+                locale: string | null;
+              }>("nextly_versions", {});
+              return {
+                versions: rows.filter(row => row.versionNo !== null).length,
+                waiting: rows
+                  .filter(row => row.versionNo === null)
+                  .map(row => String(row.locale))
+                  .sort(),
+              };
+            };
+            await save("1.250000", true, published);
+            // What sending the stored value back as it is leaves.
+            await save("1.250000", true);
+            const before = await recorded();
+            for (const [weight, inList] of [
+              [1.25, false],
+              ["1.250000", true],
+              ["1.25", false],
+              [1.25, true],
+              ["01.2500", false],
+            ] as const) {
+              await save(weight, inList);
+              expect(await recorded(), `${weight}, list ${inList}`).toEqual(
+                before
+              );
+            }
+            // The control: another number, in the other shape, is a change.
+            await save("1.250001", true);
+            expect((await recorded()).versions).toBe(before.versions + 1);
           }
         );
       });

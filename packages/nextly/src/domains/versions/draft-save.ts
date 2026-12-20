@@ -210,11 +210,22 @@ export function sameContent(
   /** The kind of document compared: its framework keys differ by kind. */
   entity: SystemColumnEntity = "collection"
 ): boolean {
-  const ignored = documentSystemKeys(entity);
   return (
-    canonicalJson(withInstancesAlike(contentOf(a, ignored))) ===
-    canonicalJson(withInstancesAlike(contentOf(b, ignored)))
+    canonicalJson(comparedContent(a, entity)) ===
+    canonicalJson(comparedContent(b, entity))
   );
+}
+
+/**
+ * What of a document is compared: what an editor writes, its one instance of several field groups
+ * in one shape. Both steps ask here, or a decimal written another way would count as a change
+ * wherever the instance also came in its other shape.
+ */
+function comparedContent(
+  document: Record<string, unknown>,
+  entity: SystemColumnEntity
+): unknown {
+  return withInstancesAlike(contentOf(document, documentSystemKeys(entity)));
 }
 
 /**
@@ -233,10 +244,9 @@ export async function holdsSameContent(
   entity: SystemColumnEntity = "collection"
 ): Promise<boolean> {
   if (sameContent(a, b, entity)) return true;
-  const ignored = documentSystemKeys(entity);
   const numbers = writtenOtherwise(
-    contentOf(a, ignored),
-    contentOf(b, ignored)
+    comparedContent(a, entity),
+    comparedContent(b, entity)
   );
   if (numbers === null) return false;
   const groups = new Map<string, readonly FieldConfig[]>();
