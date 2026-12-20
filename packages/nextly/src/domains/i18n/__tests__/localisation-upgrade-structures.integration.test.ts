@@ -98,6 +98,13 @@ const SLIDESHOWS = defineCollection({
       ],
     }),
     group({
+      name: "ranking",
+      fields: [
+        text({ name: "headline" }),
+        number({ name: "scores", hasMany: true }),
+      ],
+    }),
+    group({
       name: "format",
       fields: [
         text({ name: "headline" }),
@@ -115,6 +122,8 @@ const SLIDESHOWS = defineCollection({
       fields: [
         text({ name: "headline" }),
         relationship({ name: "show", relationTo: SLUG }),
+        relationship({ name: "others", relationTo: SLUG, hasMany: true }),
+        relationship({ name: "about", relationTo: [SLUG, "upboards"] }),
       ],
     }),
     group({
@@ -122,6 +131,27 @@ const SLIDESHOWS = defineCollection({
       fields: [
         text({ name: "headline" }),
         text({ name: "code", localized: false }),
+      ],
+    }),
+    // A group telling itself by its number, beside a related document and beside a list.
+    group({
+      name: "booking",
+      fields: [
+        text({ name: "headline" }),
+        number({ name: "seats" }),
+        relationship({ name: "show", relationTo: SLUG }),
+        relationship({ name: "others", relationTo: SLUG, hasMany: true }),
+      ],
+    }),
+    group({
+      name: "cast",
+      fields: [
+        text({ name: "headline" }),
+        number({ name: "parts" }),
+        repeater({
+          name: "people",
+          fields: [text({ name: "label" }), number({ name: "rank" })],
+        }),
       ],
     }),
     // A group holding no text: what a group is once its last text field is taken out.
@@ -183,8 +213,21 @@ const TILES = defineCollection({
   ],
 });
 
+/** An entry whose only translated content is inside a list: no field of its own is a language's. */
+const STRIPS = defineCollection({
+  slug: "upstrips",
+  localized: true,
+  fields: [
+    text({ name: "title", localized: false }),
+    repeater({
+      name: "frames",
+      fields: [text({ name: "caption" }), number({ name: "rank" })],
+    }),
+  ],
+});
+
 const SITE = {
-  collections: [SLIDESHOWS, BOARDS, TILES],
+  collections: [SLIDESHOWS, BOARDS, TILES, STRIPS],
   singles: [],
   fieldGroups: [UP_CARD, UP_STAT],
   localization: { locales: ["en", "es"], defaultLocale: "en" },
@@ -229,7 +272,7 @@ describeEachDialect(
       _resetPerLanguageStorage();
       t = await createTestNextly({
         adapter: database.adapter as never,
-        collections: [SLIDESHOWS, BOARDS, TILES],
+        collections: [SLIDESHOWS, BOARDS, TILES, STRIPS],
         fieldGroups: [UP_CARD, UP_STAT],
         localization: SITE.localization,
       });
@@ -552,11 +595,12 @@ describeEachDialect(
       id: string,
       locale: string | null,
       snapshot: Record<string, unknown>,
-      parts: { changedLocales?: string; sharedChanged?: boolean } = {}
+      parts: { changedLocales?: string; sharedChanged?: boolean } = {},
+      slug = SLUG
     ): Promise<void> {
       const ref = {
         scopeKind: "collection" as const,
-        scopeSlug: SLUG,
+        scopeSlug: slug,
         entryId: id,
       };
       await database!.adapter.insert(
@@ -564,7 +608,7 @@ describeEachDialect(
         {
           id: crypto.randomUUID(),
           scopeKind: "collection",
-          scopeSlug: SLUG,
+          scopeSlug: slug,
           entryId: id,
           versionNo: null,
           status: "draft",
@@ -587,12 +631,16 @@ describeEachDialect(
     const heldByPart = (
       id: string,
       locale: string,
-      snapshot: Record<string, unknown>
+      snapshot: Record<string, unknown>,
+      slug = SLUG
     ) =>
-      heldWhole(id, locale, snapshot, {
-        changedLocales: JSON.stringify([locale]),
-        sharedChanged: false,
-      });
+      heldWhole(
+        id,
+        locale,
+        snapshot,
+        { changedLocales: JSON.stringify([locale]), sharedChanged: false },
+        slug
+      );
 
     /** `id`'s pending changes as stored, every column. */
     const storedDrafts = (id: string) =>
@@ -872,6 +920,11 @@ describeEachDialect(
           title: "Show",
           seo: { headline: "Read", weight: 5 },
           frame: { inside: { headline: "Read", weight: 5 } },
+          cast: {
+            headline: "Read",
+            parts: 5,
+            people: [{ label: "Ana", rank: 1 }],
+          },
         },
       });
       return (created.item as { id: string }).id;
@@ -909,6 +962,17 @@ describeEachDialect(
     it.each<[string, string, Record<string, unknown>]>([
       ["a related document's id", "lead", { show: randomUUID() }],
       [
+        "a list of related documents' ids",
+        "lead",
+        { others: [randomUUID(), randomUUID()] },
+      ],
+      [
+        "a related document's id beside its collection",
+        "lead",
+        { about: { relationTo: SLUG, value: randomUUID() } },
+      ],
+      ["a list of numbers", "ranking", { scores: [7, 9] }],
+      [
         "a number, a date beside it",
         "season",
         { seats: 7, day: "2026-03-04T00:00:00.000Z" },
@@ -928,6 +992,37 @@ describeEachDialect(
         const drafts = await draftsBySlot(id);
         expect(drafts.shared?.[name]).toEqual(shared);
         expect(drafts.es?.[name]).toEqual({ headline: "Lee" });
+      },
+      BOOT_TIMEOUT
+    );
+
+    // A list the live group has no rows in is nothing that is missing beside it.
+    it.each<[string, Record<string, unknown>]>([
+      ["an empty list", { people: [] }],
+      ["no list", { people: null }],
+    ])(
+      "splits such a group held without its list where the live group has %s",
+      async (_what, live) => {
+        await boot();
+        const created = await t!.nextly.create({
+          collection: SLUG,
+          locale: "en",
+          data: {
+            title: "Show",
+            cast: { headline: "Read", parts: 5, ...live },
+          },
+        });
+        const id = (created.item as { id: string }).id;
+        await heldByPart(id, "es", {
+          title: "Muestra",
+          cast: { headline: "Lee", parts: 7 },
+        });
+
+        await migrateData(database!.adapter, SITE, DRAFTS_STEP);
+
+        const drafts = await draftsBySlot(id);
+        expect(drafts.shared?.cast).toMatchObject({ parts: 7 });
+        expect(drafts.es?.cast).toEqual({ headline: "Lee" });
       },
       BOOT_TIMEOUT
     );
@@ -954,6 +1049,11 @@ describeEachDialect(
         "a text where a choice is now",
         { format: { headline: "Lee", size: "as you like" } },
       ],
+      ["an empty list alone", { ranking: { headline: "Lee", scores: [] } }],
+      [
+        "a list of texts where numbers are now",
+        { ranking: { headline: "Lee", scores: ["x"] } },
+      ],
       [
         "a text that reads as a date where a date is now",
         { opening: { headline: "Lee", day: "2026-03-04" } },
@@ -969,6 +1069,28 @@ describeEachDialect(
       [
         "a text where a text is shared now",
         { stock: { headline: "Lee", code: "A-7" } },
+      ],
+      [
+        "a number beside a text where a related document is now",
+        { booking: { headline: "Lee", seats: 7, show: "the spring show" } },
+      ],
+      [
+        "a number beside a list with a text where related documents are now",
+        {
+          booking: {
+            headline: "Lee",
+            seats: 7,
+            others: [randomUUID(), "the spring show"],
+          },
+        },
+      ],
+      [
+        "another field's object where a related document is now",
+        { lead: { headline: "Lee", show: { root: { children: [] } } } },
+      ],
+      [
+        "a number without the live group's list",
+        { cast: { headline: "Lee", parts: 7 } },
       ],
     ])(
       "leaves a pending change saved by part as stored where its group holds %s",
@@ -1056,6 +1178,83 @@ describeEachDialect(
           locale: "es",
         })) as { frame: { inside: { weight: number; height: number } } };
         expect(live.frame.inside).toMatchObject({ weight: 5, height: 9 });
+      },
+      BOOT_TIMEOUT
+    );
+
+    // The same where every translated text of the entry is inside a list, so no field of its own
+    // says that the draft under no language is a whole document.
+    it(
+      "gives the default language the text of a whole document whose only text is inside a list, beside a change saved by part",
+      async () => {
+        await boot();
+        const created = await t!.nextly.create({
+          collection: STRIPS.slug,
+          locale: "en",
+          data: { title: "Strip", frames: [{ caption: "first", rank: 1 }] },
+        });
+        const id = (created.item as { id: string }).id;
+        const entry = (await t!.nextly.findByID({
+          collection: STRIPS.slug,
+          id,
+          locale: "en",
+        })) as { frames: { id: string }[] };
+        const frame = entry.frames[0]!.id;
+        await heldWhole(
+          id,
+          null,
+          {
+            title: "Strip",
+            frames: [{ id: frame, caption: "first, older", rank: 1 }],
+          },
+          {},
+          STRIPS.slug
+        );
+        const recent = { frames: { [frame]: { caption: "primero" } } };
+        await heldByPart(id, "es", recent, STRIPS.slug);
+
+        expect(await DRAFTS_STEP[0]!.pending(stepContext())).toBe(1);
+        await migrateData(database!.adapter, SITE, DRAFTS_STEP);
+
+        expect(await draftsBySlot(id)).toEqual({
+          en: { frames: { [frame]: { caption: "first, older" } } },
+          es: recent,
+        });
+        expect(await DRAFTS_STEP[0]!.pending(stepContext())).toBe(0);
+      },
+      BOOT_TIMEOUT
+    );
+
+    // A collection translated only since: its pending change was saved when nothing was, so its row
+    // names no part and it is a whole document, with no other language's beside it.
+    it(
+      "gives the default language the text of a change saved before its collection was translated",
+      async () => {
+        await boot();
+        const { id, link } = await live();
+        await heldWhole(id, null, {
+          title: "Show, older",
+          credits: {
+            author: "Ana, older",
+            links: [{ id: link, label: "site, older", rank: 2 }],
+          },
+        });
+
+        expect(await DRAFTS_STEP[0]!.pending(stepContext())).toBe(1);
+        await migrateData(database!.adapter, SITE, DRAFTS_STEP);
+
+        const drafts = await draftsBySlot(id);
+        expect(drafts.en).toEqual({
+          title: "Show, older",
+          credits: {
+            author: "Ana, older",
+            links: { [link]: { label: "site, older" } },
+          },
+        });
+        expect(drafts.shared).toEqual({
+          credits: { links: [{ id: link, rank: 2 }] },
+        });
+        expect(await DRAFTS_STEP[0]!.pending(stepContext())).toBe(0);
       },
       BOOT_TIMEOUT
     );

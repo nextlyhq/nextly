@@ -148,36 +148,56 @@ function isOption(field: StructuredField, value: unknown): boolean {
   );
 }
 
+/** Whether `one` is an option of `field`'s: a person may have typed it all the same. */
+const asOption = (field: StructuredField, one: unknown) =>
+  isOption(field, one) ? undefined : false;
+
+/**
+ * Whether `one` is a document's id, a UUID, which nobody types: alone, beside its collection's name,
+ * or in the document itself. An id of another form, brought along by an import say, reads as a text
+ * and leaves its group as stored: that pending change stays unpublished, and nothing live is lost.
+ */
+const asDocument = (_field: StructuredField, one: unknown) => {
+  const named = isPlainObject(one) && Object.hasOwn(one, "value");
+  const held = named ? one.value : one;
+  return isUuid(isPlainObject(held) ? held.id : held);
+};
+
+/** By field type, what one value says of its field (`ofItsKind`). */
+const KINDS: Partial<
+  Record<string, (field: StructuredField, one: unknown) => boolean | undefined>
+> = {
+  number: (_field, one) => typeof one === "number",
+  checkbox: (_field, one) =>
+    typeof one === "boolean" || typeof one === "number",
+  date: (_field, one) =>
+    typeof one === "string" && !Number.isNaN(Date.parse(one))
+      ? undefined
+      : false,
+  select: asOption,
+  radio: asOption,
+  relationship: asDocument,
+  upload: asDocument,
+};
+
 /**
  * Whether `value` can only be a shared `field`'s own (`true`), or is none it could have (`false`):
  * what tells it from a text its name held before. `undefined` where it could be either: a text that
  * reads as a date or is one of a choice's options may have been typed there before the field
- * changed type, as any text may under a text field that is shared now. A document's id nobody types.
+ * changed type, as any text may under a text field that is shared now. A list is judged by its
+ * values, one by one, and an empty one says nothing.
  */
 function ofItsKind(
   field: StructuredField,
   value: unknown
 ): boolean | undefined {
-  const each = (judge: (one: unknown) => boolean) =>
-    Array.isArray(value) ? value.every(judge) : judge(value);
-  switch (field.type) {
-    case "number":
-      return typeof value === "number";
-    case "checkbox":
-      return typeof value !== "string";
-    case "date":
-      return typeof value === "string" && !Number.isNaN(Date.parse(value))
-        ? undefined
-        : false;
-    case "select":
-    case "radio":
-      return each(one => isOption(field, one)) ? undefined : false;
-    case "relationship":
-    case "upload":
-      return each(one => isPlainObject(one) || isUuid(one)) || undefined;
-    default:
-      return undefined;
-  }
+  const kind = KINDS[field.type];
+  if (!kind) return undefined;
+  const told = (Array.isArray(value) ? value : [value]).map(one =>
+    kind(field, one)
+  );
+  if (told.includes(false)) return false;
+  return told.includes(true) ? true : undefined;
 }
 
 /**
@@ -188,7 +208,8 @@ function ofItsKind(
  * and every one the `live` group has. Short of that the name may be a text field's from before it
  * was shared or changed type, and the group is left as its text, a date or a choice in it too: a
  * shared value changed in it then stays unpublished, where taking a leftover text for one would put
- * it live in every language. A list inside is told by its rows (`provesWhole`).
+ * it live in every language. A list inside is told by its rows (`provesWhole`), and missing where the
+ * live group has rows in it, the group is not whole either: the live rows would go with it.
  */
 function holdsItsShared(
   fields: readonly StructuredField[],
@@ -209,14 +230,11 @@ function holdsItsShared(
       const { name } = field;
       if (typeof name !== "string" || at.texts.includes(name)) return true;
       const inner = at.inner[name];
-      if (inner) {
-        return (
-          inner.kind === "repeater" ||
-          complete(field.fields ?? [], inner, here[name], there[name])
-        );
+      if (inner?.kind === "group") {
+        return complete(field.fields ?? [], inner, here[name], there[name]);
       }
-      if (!Object.hasOwn(here, name)) return isBlank(there[name]);
-      if (isBlank(here[name])) return true;
+      if (!Object.hasOwn(here, name)) return isEmptyValue(there[name]);
+      if (inner || isBlank(here[name])) return true;
       const own = ofItsKind(field, here[name]);
       proven ||= own === true;
       return own !== false;
@@ -225,6 +243,11 @@ function holdsItsShared(
   return (
     complete(fields, shape, parsedValue(held), parsedValue(live)) && proven
   );
+}
+
+/** Whether a live value holds nothing: blank, or a list without rows. */
+function isEmptyValue(value: unknown): boolean {
+  return isBlank(value) || (Array.isArray(value) && value.length === 0);
 }
 
 /** Whether `field` holds values of its own inside: a repeater, a group or a component field. */
@@ -274,17 +297,17 @@ function leavesItsLanguage(
 /**
  * The containers `drafts` keep by part: a draft saved by part holds its language's text of them. A
  * draft under no language then holds no such container whole, whatever text is in it, so nothing in
- * it is the default language's to have. None where that draft holds a field of a language's: it is a
- * whole document then, kept since before any was saved by part.
+ * it is the default language's to have. None where that draft's row names no parts: it is a whole
+ * document then, stored before any save named them, as every shared draft since does.
  */
 function containersKeptApart(
   drafts: readonly VersionRow[],
   { keys, containers }: Pick<DocumentToSplit, "keys" | "containers">
 ): ReadonlySet<string> {
   const wholeDocument = drafts.some(
-    draft =>
-      draft.locale === null &&
-      holdsAny(snapshotRecord(draft.snapshot), keys.language)
+    ({ locale, changedLocales, sharedChanged }: StoredDraft) =>
+      locale === null &&
+      partsFromStorage(changedLocales, sharedChanged) === null
   );
   if (wholeDocument) return new Set();
   return new Set(
