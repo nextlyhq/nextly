@@ -207,8 +207,10 @@ import {
   type DirectField,
 } from "../../field-groups/direct-component-fields";
 import {
+  judgesStoredValues,
   keepDeniedAtStoredOnUpdate,
   keepDeniedFieldGroupsInDraft,
+  keepDeniedInDraft,
   unreadBy,
   withStoredFieldGroups,
 } from "../../field-groups/field-group-write-access";
@@ -1006,30 +1008,17 @@ export class SingleMutationService extends BaseService {
   }
 
   /**
-   * The Single in the language a save of it writes, its containers' text with
-   * their structure, as its editors are shown it: with the change it holds in
-   * that language, where it keeps one, and none of its password hashes.
+   * `stored`, the Single in the language a save of it writes, as its editors
+   * are shown it: with the change it holds in that language, where it keeps
+   * one, and none of its password hashes.
    */
   private async asItsEditorsSeeIt(args: {
     slug: string;
     singleMeta: DynamicSingleRecord;
     stored: Record<string, unknown>;
-    companion: CompanionSchema | null;
-    writeLocale: string | undefined;
     locale: string | undefined;
   }): Promise<Record<string, unknown>> {
     const { singleMeta, stored } = args;
-    const documentId = String(stored.id);
-    const inLanguage =
-      (await this.storedContainersForWrite({
-        stored,
-        fields: singleMeta.fields,
-        // The text a component held inside a container keeps per language, too.
-        companion: await withComponentShapesOf(args.companion),
-        writeLocale: args.writeLocale,
-        documentId,
-        mainTableName: singleMeta.tableName,
-      })) ?? stored;
     const fields = singleMeta.fields ?? [];
     // By the rule every read of "the draft" uses, so a pending change no read
     // shows (one held before the Single could no longer hold it) lends the
@@ -1051,12 +1040,16 @@ export class SingleMutationService extends BaseService {
     const seen = overlay?.overlay
       ? await withPendingChange(
           new VersionsRepository(this.adapter),
-          { scopeKind: "single", scopeSlug: args.slug, entryId: documentId },
+          {
+            scopeKind: "single",
+            scopeSlug: args.slug,
+            entryId: String(stored.id),
+          },
           overlay.draftLocale,
-          inLanguage,
+          stored,
           singleMeta.fields
         )
-      : inLanguage;
+      : stored;
     const shown = detachData(seen);
     stripPasswordFieldValues(
       shown,
@@ -3545,6 +3538,28 @@ export class SingleMutationService extends BaseService {
         ...fieldGroupWriteAccessOf(options, this.fieldRuleVisitor),
         grants: writeGrants,
       };
+      // The Single as stored in the language this save writes, for both passes
+      // below: its row alone holds a container's structure without its text,
+      // so a text its writer may not change was put back as nothing. A copy,
+      // since the write goes on with what is put back from it.
+      const storedInLanguage = judgesStoredValues(
+        { kind: "single", slug },
+        fieldConfigs,
+        singleWriteAccess.overrideAccess
+      )
+        ? detachData(
+            (await this.storedContainersForWrite({
+              stored: existingDeserialized,
+              fields: fieldConfigs,
+              // The text a component held inside a container keeps per
+              // language, too.
+              companion: await withComponentShapesOf(companion),
+              writeLocale,
+              documentId: String(documentId),
+              mainTableName: singleMeta.tableName,
+            })) ?? existingDeserialized
+          )
+        : existingDeserialized;
       // The Single's row alone carries no field-group instance, so what an
       // update removes is read here or judged against nothing: in the write's
       // own language, and in each other one, since a removal removes all.
@@ -3552,7 +3567,7 @@ export class SingleMutationService extends BaseService {
       // a pooled read would wait on the connection it holds.
       const storedFieldGroupsIn = (locale?: string, executor?: unknown) =>
         withStoredFieldGroups({
-          stored: existingDeserialized,
+          stored: storedInLanguage,
           parentTable: singleMeta.tableName,
           fields: fieldConfigs,
           source: this.fieldGroupDataService,
@@ -3569,9 +3584,7 @@ export class SingleMutationService extends BaseService {
           this.asItsEditorsSeeIt({
             slug,
             singleMeta,
-            stored: existingDeserialized,
-            companion,
-            writeLocale,
+            stored: storedInLanguage,
             locale: options.locale,
           }),
         fields: fieldConfigs,
@@ -6219,6 +6232,43 @@ export class SingleMutationService extends BaseService {
                 singleComponentSchemas
               );
             }
+            // Every value the writer may not change inside a container, kept
+            // as this draft's predecessor holds it: the pass before this
+            // transaction kept it as it is live, which would undo what
+            // somebody who may change it has waiting there.
+            await keepDeniedInDraft({
+              draft: pending,
+              replaces,
+              names: [...suppliedFieldNames],
+              putBack: existingDraft && {
+                live: storedForAccess,
+                paths: storedPaths,
+                values: storedValues,
+              },
+              judged: judgesStoredValues(
+                { kind: "single", slug },
+                fieldConfigs,
+                singleWriteAccess.overrideAccess
+              ),
+              applyRules: document =>
+                applyFieldWriteAccess({
+                  kind: "single",
+                  slug,
+                  data: document,
+                  operation: "update",
+                  user: options.user,
+                  authenticatedScope: options.authenticatedScope,
+                  overrideAccess: options.overrideAccess,
+                  id: documentId,
+                  // Inside the write's transaction.
+                  grants: callerAccessGrants(
+                    options.user,
+                    options.authenticatedScope,
+                    tx.getDrizzle(),
+                    this.fieldRuleVisitor
+                  ),
+                }),
+            });
             // The held field-group values, judged by their own rules before
             // anything is recorded, each denied one kept at what this draft
             // replaces: no save judges a held instance, and a later
