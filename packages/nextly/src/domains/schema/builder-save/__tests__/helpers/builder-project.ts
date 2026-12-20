@@ -84,14 +84,22 @@ export class BuilderProject {
 
   private constructor(
     readonly root: string,
-    private readonly dialect: TestDialect
+    private readonly dialect: TestDialect,
+    private readonly perLanguageStorage: boolean
   ) {}
 
-  /** A project with a development instance running over a database of its own. */
-  static async open(dialect: TestDialect): Promise<BuilderProject> {
+  /**
+   * A project with a development instance running over a database of its own, on the earlier
+   * storage layout unless `perLanguageStorage` asks for the one every site has today.
+   */
+  static async open(
+    dialect: TestDialect,
+    perLanguageStorage = false
+  ): Promise<BuilderProject> {
     const project = new BuilderProject(
       await mkdtemp(join(tmpdir(), "nextly-builder-project-")),
-      dialect
+      dialect,
+      perLanguageStorage
     );
     vi.stubEnv("NODE_ENV", "development");
     vi.stubEnv("DB_DIALECT", dialect);
@@ -143,6 +151,7 @@ export class BuilderProject {
       adapter: (await this.connect(url)) as never,
       basePath: this.root,
       localization: LOCALIZATION,
+      perLanguageStorage: this.perLanguageStorage,
       db: DB,
     });
   }
@@ -163,6 +172,7 @@ export class BuilderProject {
         adapter: (await this.connect(url)) as never,
         basePath: this.root,
         localization: LOCALIZATION,
+        perLanguageStorage: this.perLanguageStorage,
         db: { ...DB, runMigrationsOnBoot: true },
         logger: {
           ...createLogger({ quiet: true }),
@@ -225,8 +235,12 @@ export class BuilderProject {
     );
   }
 
-  /** A save of changed fields, as the Builder previews and then applies one. */
-  async saveFields(kind: Kind, fields: readonly Json[]): Promise<void> {
+  /** A save of changed fields, as the Builder previews and then applies one, with its `answers`. */
+  async saveFields(
+    kind: Kind,
+    fields: readonly Json[],
+    answers: Json = {}
+  ): Promise<void> {
     const send = (preview: boolean, body: Json): Promise<unknown> => {
       if (kind === "collection") {
         return dispatchCollections(
@@ -259,6 +273,7 @@ export class BuilderProject {
       fields,
       confirmed: true,
       schemaVersion: shown.schemaVersion,
+      ...answers,
     });
   }
 
@@ -313,8 +328,8 @@ export class BuilderProject {
       .join("\n");
   }
 
-  /** Edits the settings the newest migration records of the entity. */
-  editRecord(kind: Kind, edit: (settings: Json) => Json): void {
+  /** The newest migration's snapshot, where it is, and what it records of the entity. */
+  private newestRecord(kind: Kind) {
     const meta = join(this.migrations(), "meta");
     const newest = readdirSync(meta)
       .filter(name => name.endsWith(".snapshot.json"))
@@ -326,6 +341,17 @@ export class BuilderProject {
     };
     const record = snapshot.entities[KINDS[kind].recorded]?.[SLUG];
     if (record === undefined) throw new Error(`${kind} is not recorded`);
+    return { path, snapshot, record };
+  }
+
+  /** The settings the newest migration records of the entity. */
+  recorded(kind: Kind): Json {
+    return this.newestRecord(kind).record.settings;
+  }
+
+  /** Edits the settings the newest migration records of the entity. */
+  editRecord(kind: Kind, edit: (settings: Json) => Json): void {
+    const { path, snapshot, record } = this.newestRecord(kind);
     record.settings = edit(record.settings);
     writeFileSync(path, JSON.stringify(snapshot, null, 2));
   }
