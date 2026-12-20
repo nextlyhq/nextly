@@ -115,21 +115,10 @@ export function fieldGroupsFirst(
   return { used, unused };
 }
 
-/**
- * How each kind a host's save creates first is created, and its definition
- * then written where that kind's own first save writes it. The write is
- * best-effort, as for any create: the entity stands once its create has
- * answered.
- */
+/** How each kind a host's save creates first is created: that kind's own create. */
 export interface FieldGroupsFirstSteps {
-  "field-group": {
-    create: (payload: CreateComponentPayload) => Promise<unknown>;
-    mirror: (entity: UnsavedEntity) => Promise<void>;
-  };
-  collection: {
-    create: (payload: CreateCollectionPayload) => Promise<unknown>;
-    mirror: (entity: UnsavedEntity) => Promise<void>;
-  };
+  "field-group": (payload: CreateComponentPayload) => Promise<unknown>;
+  collection: (payload: CreateCollectionPayload) => Promise<unknown>;
 }
 
 /** Creates `entity` with its own kind's create, as its own editor would. */
@@ -139,12 +128,10 @@ function createOne(
 ): Promise<unknown> {
   const { address, settings, fields } = entity;
   if (entity.kind === "collection") {
-    return steps.collection.create(
-      collectionCreatePayload(address, settings, fields)
-    );
+    return steps.collection(collectionCreatePayload(address, settings, fields));
   }
   if (entity.kind === "field-group") {
-    return steps["field-group"].create(
+    return steps["field-group"](
       fieldGroupCreatePayload(address, settings, fields)
     );
   }
@@ -158,8 +145,7 @@ function createOne(
 /**
  * Creates each of `entities` in turn: its address checked once more (another
  * tab may have saved one under it), then created with what the dialog set by
- * its kind's create, its definition written where that kind's own first save
- * writes it (`mirror`), and let go from the unsaved ones. Stops at the first
+ * its kind's create, and let go from the unsaved ones. Stops at the first
  * refusal, which it returns in words naming the entity and its kind, so the
  * host is not saved and every entity not yet created stays unsaved; null when
  * all were created.
@@ -177,10 +163,6 @@ export async function createFieldGroupsFirst(
       await createOne(entity, steps);
     } catch (err) {
       return refusedAs(apiErrorMessage(err, "The server refused it."));
-    }
-    // Only the two kinds a field names are ever created first.
-    if (entity.kind === "collection" || entity.kind === "field-group") {
-      await steps[entity.kind].mirror(entity);
     }
     removeUnsavedEntity(entity.kind, entity.address);
   }

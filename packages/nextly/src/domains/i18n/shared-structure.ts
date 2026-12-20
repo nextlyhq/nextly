@@ -479,13 +479,20 @@ export function rowKeyOf(row: unknown): string | undefined {
 }
 
 /**
- * One language's overlay as the text alone: a value held whole (`isWholeValue`), as a container's
- * value is when it is copied over to the default language from before the container kept its
- * text apart, is read as its split's overlay, so every reader reads it the same as a written one.
+ * One level of a language's overlay as the text alone, for every reader of one: a repeater's held
+ * whole, as a list of rows, is read as its split's overlay. A container's value is held whole where
+ * it was copied over to the default language from before the container kept its text apart.
+ *
+ * A group is read as it stands, whole or not: its text is under its fields' names either way, each
+ * container inside is asked in its turn, and no reader looks for any other name it holds. So a
+ * name the group no longer has, left by a field taken out of it, changes nothing beside it.
  */
-function overlayOf(value: unknown, shape: SharedStructureShape): unknown {
+export function overlayOf(
+  value: unknown,
+  shape: SharedStructureShape
+): unknown {
   const parsed = valueOf(value);
-  return isWholeValue(parsed, shape)
+  return shape.kind === "repeater" && Array.isArray(parsed)
     ? (splitSharedStructure(parsed, shape).overlay ?? {})
     : parsed;
 }

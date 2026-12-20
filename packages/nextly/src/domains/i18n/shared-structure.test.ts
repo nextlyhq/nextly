@@ -20,6 +20,7 @@ import {
   fieldsTurningTranslatedInside,
   holdsUnkeyedText,
   keepsTranslationsInside,
+  overlayOver,
   pruneOverlay,
   sharedStructureShape,
   splitSharedStructure,
@@ -752,6 +753,159 @@ describe("an overlay held as the container's whole value", () => {
       expect.objectContaining({ id: "r1", caption: "first", rank: 1 }),
     ]);
   });
+});
+
+// A field a developer takes out of a group leaves its stored text behind, under a name the group no
+// longer has. Broken by taking the stored text for the container's whole value over that name: its
+// list is then no list of rows, and the text of every row goes unread.
+describe("stored text beside a name its container no longer has", () => {
+  const LINKS = {
+    name: "links",
+    type: "repeater",
+    fields: [
+      { name: "label", type: "text" },
+      { name: "rank", type: "number" },
+    ],
+  };
+  const credits = (...fields: StructuredField[]) =>
+    ({
+      name: "credits",
+      type: "group",
+      fields: [{ name: "author", type: "text" }, ...fields],
+    }) as StructuredField;
+  const shapeOf = (field: StructuredField) => {
+    const shape = sharedStructureShape(field, slug =>
+      slug === "credits" ? credits(LINKS).fields : undefined
+    );
+    if (!shape) throw new Error("the container translates values inside");
+    return shape;
+  };
+  const rows = [{ id: "l1", rank: 1 }];
+  const stored = {
+    author: "Ana",
+    retired: "old",
+    links: { l1: { label: "site" } },
+  };
+  const whole = {
+    author: "Ana",
+    links: [{ id: "l1", rank: 1, label: "site" }],
+  };
+
+  const PLACES: [string, StructuredField, unknown, unknown, unknown][] = [
+    ["a group", credits(LINKS), { links: rows }, stored, whole],
+    [
+      "a group in a group",
+      { name: "outer", type: "group", fields: [credits(LINKS)] },
+      { credits: { links: rows } },
+      { credits: stored },
+      { credits: whole },
+    ],
+    [
+      "a group around the group holding the list",
+      {
+        name: "outer",
+        type: "group",
+        fields: [{ name: "inner", type: "group", fields: [LINKS] }],
+      },
+      { inner: { links: rows } },
+      { retired: "old", inner: { links: { l1: { label: "site" } } } },
+      { inner: { links: whole.links } },
+    ],
+    [
+      "a group in a repeater's row",
+      { name: "outer", type: "repeater", fields: [credits(LINKS)] },
+      [{ id: "r1", credits: { links: rows } }],
+      { r1: { credits: stored } },
+      [{ id: "r1", credits: whole }],
+    ],
+    [
+      "a field group in a group",
+      {
+        name: "outer",
+        type: "group",
+        fields: [
+          {
+            name: "credits",
+            type: "component",
+            component: "credits",
+          } as StructuredField,
+        ],
+      },
+      { credits: { links: rows } },
+      { credits: stored },
+      { credits: whole },
+    ],
+  ];
+
+  // Equal to the whole value: the name the container no longer has is handed to no reader.
+  it.each(PLACES)(
+    "reads whole, without that name, in %s",
+    (_place, field, structure, text, value) => {
+      const shape = shapeOf(field);
+      expect(assembleSharedStructure(structure, [text], shape)).toEqual(value);
+      expect(
+        assembleSharedStructure(
+          JSON.stringify(structure),
+          [JSON.stringify(text)],
+          shape
+        )
+      ).toEqual(value);
+    }
+  );
+
+  it("falls back on it one field at a time, as on any other", () => {
+    expect(
+      assembleSharedStructure(
+        { links: rows },
+        [{ author: "Eva" }, stored],
+        shapeOf(credits(LINKS))
+      )
+    ).toEqual({ ...whole, author: "Eva" });
+  });
+
+  // A waiting change holds only the text it changed: the live text of the list is read beneath it.
+  it.each<[string, unknown, unknown]>([
+    ["the live text", { author: "Eva" }, stored],
+    [
+      "the waiting change",
+      { author: "Eva", retired: "old" },
+      { author: "Ana", links: stored.links },
+    ],
+  ])("is laid under a waiting change, the name in %s", (_in, held, live) => {
+    const shape = shapeOf(credits(LINKS));
+    expect(
+      assembleSharedStructure(
+        { links: rows },
+        [overlayOver(held, live, shape)],
+        shape
+      )
+    ).toEqual({ ...whole, author: "Eva" });
+  });
+
+  // The value an earlier release held whole for one language, with the name in it or without.
+  it.each<[string, Record<string, unknown>]>([
+    ["", {}],
+    [" and that name", { retired: "old" }],
+  ])(
+    "reads a group held whole, with its shared values%s, as its text alone",
+    (_what, more) => {
+      const field = credits(LINKS, { name: "weight", type: "number" });
+      expect(
+        assembleSharedStructure(
+          { weight: 5, links: rows },
+          [
+            {
+              author: "Ana",
+              weight: 9,
+              links: [{ id: "l1", label: "site", rank: 7 }],
+              ...more,
+            },
+          ],
+          shapeOf(field)
+        )
+      ).toEqual({ ...whole, weight: 5 });
+    }
+  );
 });
 
 describe("holdsUnkeyedText", () => {
