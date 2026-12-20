@@ -461,13 +461,11 @@ describeEachDialect("text a restore left in the shared part", dialect => {
         };
         const entryId = site.path.split("/").at(-1)!;
         return kind === "entry"
-          ? t!
-              .getService("collectionsHandler")
-              .discardWorkingDraft({
-                collectionName: "pages",
-                entryId,
-                ...asked,
-              })
+          ? t!.getService("collectionsHandler").discardWorkingDraft({
+              collectionName: "pages",
+              entryId,
+              ...asked,
+            })
           : t!
               .getService("singleEntryService")
               .discardWorkingDraft({ slug: "home", ...asked });

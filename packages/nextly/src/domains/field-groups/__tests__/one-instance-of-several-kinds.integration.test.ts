@@ -27,7 +27,6 @@ import {
   group,
   number,
   repeater,
-  repeater,
   text,
 } from "../../../config";
 import { createAdapter } from "../../../database/factory";
