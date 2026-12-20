@@ -395,33 +395,74 @@ function referenceOf(value: unknown): unknown {
     : value.id;
 }
 
-/** One field's value to write, by what kind of field it is. */
-function writableField(field: FieldConfig, value: unknown): unknown {
+/** What becomes of a field that holds no other fields; `undefined` leaves it out. */
+type EachValue = (field: FieldConfig, value: unknown) => unknown;
+
+/** One field's value with `each` applied to every value inside it. */
+function mappedValue(
+  field: FieldConfig,
+  value: unknown,
+  each: EachValue
+): unknown {
   if (isFieldGroupFieldType(field.type)) {
     return eachInstance(value, instance =>
       isRecord(instance)
-        ? withoutPlaceholders(instanceFields(field, instance), instance)
+        ? mappedValues(instanceFields(field, instance), instance, each)
         : instance
     );
   }
   switch (field.type) {
-    case "relationship":
-    case "upload":
-      return Array.isArray(value) ? value.map(referenceOf) : referenceOf(value);
     case "group":
       return isRecord(value)
-        ? withoutPlaceholders(nestedFields(field), value)
+        ? mappedValues(nestedFields(field), value, each)
         : value;
     case "repeater":
       return Array.isArray(value)
         ? value.map((row: unknown) =>
-            isRecord(row) ? withoutPlaceholders(nestedFields(field), row) : row
+            isRecord(row) ? mappedValues(nestedFields(field), row, each) : row
           )
         : value;
     default:
-      return value;
+      return each(field, value);
   }
 }
+
+/**
+ * Form values with `each` applied to every field's value, at the top level and
+ * inside groups, repeaters and field groups, a dynamic zone's rows each by the
+ * fields of the type they name. A group with no name only lays its fields out
+ * on the level it sits in. A key no field names is kept as it is.
+ */
+function mappedValues<T extends Doc>(
+  fields: FieldConfig[],
+  data: T,
+  each: EachValue
+): T {
+  const mapped: Doc = { ...data };
+  const mapLevel = (level: FieldConfig[]): void => {
+    for (const field of level) {
+      const name = (field as { name?: unknown }).name;
+      if (typeof name !== "string") {
+        mapLevel(nestedFields(field));
+        continue;
+      }
+      if (!(name in data)) continue;
+      const value = mappedValue(field, data[name], each);
+      // Left out only where `each` left it out: a key already without a value
+      // stays as it was.
+      if (value === undefined && data[name] !== undefined) delete mapped[name];
+      else mapped[name] = value;
+    }
+  };
+  mapLevel(fields);
+  return mapped as T;
+}
+
+/** A relationship's or an upload's value to write; any other as it is. */
+const writableValue: EachValue = (field, value) => {
+  if (field.type !== "relationship" && field.type !== "upload") return value;
+  return Array.isArray(value) ? value.map(referenceOf) : referenceOf(value);
+};
 
 /**
  * Form values to save, with every placeholder turned back into the reference
@@ -440,13 +481,20 @@ export function withoutPlaceholders<T extends Doc>(
   fields: FieldConfig[],
   data: T
 ): T {
-  const writable: Doc = { ...data };
-  for (const field of fields) {
-    const name = (field as { name?: unknown }).name;
-    if (typeof name !== "string" || !(name in data)) continue;
-    writable[name] = writableField(field, data[name]);
-  }
-  return writable as T;
+  return mappedValues(fields, data, writableValue);
+}
+
+/**
+ * Form values without the passwords typed into them, at every depth: what a
+ * document read back holds, since a stored password is never given back.
+ */
+export function withoutPasswords<T extends Doc>(
+  fields: FieldConfig[],
+  data: T
+): T {
+  return mappedValues(fields, data, (field, value) =>
+    field.type === "password" ? undefined : value
+  );
 }
 
 /**

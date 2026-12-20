@@ -158,7 +158,7 @@ export const PATCH = withErrorHandler(
     }
 
     if (body.fields !== undefined) {
-      // Same rules as the ui-schema.json mirror (see api/fields-payload). A field name the field
+      // Same rules as ui-schema.json has (see api/fields-payload). A field name the field
       // group already holds keeps working whatever its case; one this save creates is the
       // Builder's own.
       const stored = await (await getComponentRegistry()).getComponent(slug);
@@ -182,7 +182,7 @@ export const PATCH = withErrorHandler(
           description: expect(body, "description", "string"),
           admin: expect(body, "admin", "object"),
           // Already validated in shape by `assertValidFieldsPayload` above, which is the same check the
-          // ui-schema mirror applies; the cast carries that result across the untyped body boundary.
+          // definition file has; the cast carries that result across the untyped body boundary.
           fields: body.fields as FieldDefinition[] | undefined,
           localized: expect(body, "localized", "boolean"),
           source: "ui",

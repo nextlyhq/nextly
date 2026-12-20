@@ -39,12 +39,6 @@ vi.mock("@admin/services/singleApi", () => ({
   },
 }));
 
-// The delete path also mirrors the change into ui-schema.json and warns when
-// that fails. Both are stubbed so these tests stay about the cache.
-vi.mock("@admin/services/schemaFileApi", () => ({
-  schemaFileApi: { deleteSingle: vi.fn().mockResolvedValue(undefined) },
-}));
-
 vi.mock("@admin/components/ui", () => ({
   toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() },
 }));
