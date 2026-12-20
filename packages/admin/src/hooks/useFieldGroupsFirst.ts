@@ -5,9 +5,8 @@
  * yet: the field groups its fields use and the collections they link to.
  *
  * The ones its fields need are listed in the save's review and created after
- * it is confirmed, before the entity (`useSchemaSave`'s `fieldGroupsFirst`),
- * each one's definition written where its own first save writes it. The ones
- * it made (from its field picker, or with "Create it too" in the new-entity
+ * it is confirmed, before the entity (`useSchemaSave`'s `fieldGroupsFirst`).
+ * The ones it made (from its field picker, or with "Create it too" in the new-entity
  * dialog) are let go: those no field needs once the save has landed, and all
  * of them when its changes are discarded. However the editor is left, it
  * releases them instead, each kept as an unsaved entity of its own. Every
@@ -25,20 +24,15 @@ import {
   type FieldNamingGroups,
 } from "@admin/lib/builder/field-groups-first";
 import {
-  collectionEntityFromSettings,
-  fieldGroupEntityFromSettings,
-} from "@admin/lib/builder/settings-to-manifest";
-import {
   releaseUnsavedFieldGroupsOf,
   removeUnsavedEntity,
   type UnsavedEntity,
   useUnsavedEntitiesOf,
 } from "@admin/lib/builder/unsaved-entities";
-import { schemaFileApi } from "@admin/services/schemaFileApi";
 
 import { useCreateCollection, useCreateFieldGroup } from "./queries";
 import type { BuilderPendingChanges } from "./useBuilderEntityState";
-import { mirrorSchemaFile, type UseSchemaSaveOptions } from "./useSchemaSave";
+import type { UseSchemaSaveOptions } from "./useSchemaSave";
 
 export interface UseFieldGroupsFirstReturn {
   /** The ones the fields use, as the review lists them, in the order created. */
@@ -69,51 +63,13 @@ function useHeldNamedEntities(): readonly UnsavedEntity[] {
   );
 }
 
-/**
- * How each kind a save creates first is created, and its definition then
- * written to the schema file as that kind's own first save writes it.
- */
+/** How each kind a save creates first is created: as that kind's own first save creates it. */
 function useCreateFirstSteps(): FieldGroupsFirstSteps {
   const { mutateAsync: createFieldGroup } = useCreateFieldGroup();
   const { mutateAsync: createCollection } = useCreateCollection();
-  // As a field group's own first save writes its definition to the schema file.
-  const writeFieldGroup = useCallback(
-    (group: UnsavedEntity) =>
-      mirrorSchemaFile(
-        () =>
-          schemaFileApi.writeFieldGroup(
-            fieldGroupEntityFromSettings(
-              group.address,
-              group.settings,
-              group.fields
-            )
-          ),
-        "Field group created"
-      ),
-    []
-  );
-  // As a collection's own first save writes its definition to the schema file.
-  const writeCollection = useCallback(
-    (made: UnsavedEntity) =>
-      mirrorSchemaFile(
-        () =>
-          schemaFileApi.writeCollection(
-            collectionEntityFromSettings(
-              made.address,
-              made.settings,
-              made.fields
-            )
-          ),
-        "Collection created"
-      ),
-    []
-  );
   return useMemo(
-    () => ({
-      "field-group": { create: createFieldGroup, mirror: writeFieldGroup },
-      collection: { create: createCollection, mirror: writeCollection },
-    }),
-    [createFieldGroup, writeFieldGroup, createCollection, writeCollection]
+    () => ({ "field-group": createFieldGroup, collection: createCollection }),
+    [createFieldGroup, createCollection]
   );
 }
 

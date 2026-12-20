@@ -44,6 +44,7 @@ import {
   type PermissionRecord,
 } from "../migrate-create/declared-permissions";
 import {
+  lostFieldSettingsAdvice,
   settingsChangesFor,
   type EntitySettingsChange,
 } from "../migrate-create/entity-settings";
@@ -455,10 +456,13 @@ export function unwrittenChangesError(
   if (nothingUnwritten(changes)) return undefined;
   const lines = unwrittenChangeLines(changes);
   const count = lines.length;
-  const next =
-    options.baselineFirst === true
-      ? `${CREATE_MIGRATION}\n${BASELINE_FIRST}`
-      : CREATE_MIGRATION;
+  const next = [
+    CREATE_MIGRATION,
+    ...(options.baselineFirst === true ? [BASELINE_FIRST] : []),
+    lostFieldSettingsAdvice(changes.settings),
+  ]
+    .filter(line => line !== undefined)
+    .join("\n");
   const why = [
     "The database is not reported as up to date while the configuration holds changes no migration records. Nothing was changed.",
     ...lines,
