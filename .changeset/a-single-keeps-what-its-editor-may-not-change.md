@@ -31,6 +31,6 @@
 
 A Single keeps the texts its editor may see but not change. With an `update` rule and no `read` rule on a translated text inside a group or a list, a save by somebody the rule refuses emptied that text in the language being saved, without a word, even if they had only changed the title. On a Single with drafts the change waited with the text empty, and its publish was refused.
 
-An edit that somebody who may change the text has waiting also stays, when somebody who may not saves something else in the same change. A list's row they took out stays out, and one they added or moved stays as they left it.
+An edit that somebody who may change the text has waiting also stays, when somebody who may not saves something else in the same change. A list's row they took out stays out, and one they added or moved stays as they left it. Not yet for a list of field groups placed directly on the Single.
 
 Where a text was emptied, open the history, restore a version saved before, and publish it. A change that already waits with the text empty keeps it empty: discard the draft, or have somebody who may change the text type it in again before they publish.
