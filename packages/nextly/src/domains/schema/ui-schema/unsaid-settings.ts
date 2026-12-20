@@ -221,8 +221,8 @@ export function keptSettingsLine(
     setting => CLEARED_BY[setting] ?? `"${setting.replace(/^admin\./, "")}": ""`
   );
   return (
-    `${definitionFile} does not say these settings of the ${KIND_WORD[kept.kind]} '${kept.slug}', and the newest migration does, so they are kept: ${kept.settings.join(", ")}. ` +
-    `The next save in the Schema Builder writes them into the file. To clear one instead, write it with its empty value: ${clear.join("; ")}.`
+    `${definitionFile} does not mention these settings of the ${KIND_WORD[kept.kind]} '${kept.slug}', but the newest migration does, so they are kept: ${kept.settings.join(", ")}. ` +
+    `Nothing needs to be done: the next save in the Schema Builder writes them into the file. To clear one instead, write it with its empty value: ${clear.join("; ")}.`
   );
 }
 
