@@ -21,7 +21,6 @@
  * @since 1.0.0
  */
 
-import { zodResolver } from "@hookform/resolvers/zod";
 import type { FieldConfig } from "nextly/config";
 import type React from "react";
 import { useEffect, useMemo, useCallback, useRef, useState } from "react";
@@ -139,6 +138,10 @@ import { StepRefusalNote } from "@admin/components/features/entries/review/StepR
 import { useEditorReview } from "@admin/components/features/entries/review/useEditorReview";
 import { TranslationPanes } from "@admin/components/features/entries/TranslationMode/TranslationPanes";
 import { useTranslationSource } from "@admin/components/features/entries/TranslationMode/useTranslationSource";
+import {
+  unansweredFieldsOf,
+  useUnansweredFields,
+} from "@admin/components/features/entries/unanswered-fields";
 import { useEntryLocaleContext } from "@admin/components/features/entries/useEntryLocaleContext";
 import {
   DocumentLanguagesButton,
@@ -191,10 +194,6 @@ import {
   type ShownCopy,
   type ShownCopyHandle,
 } from "@admin/lib/document-version";
-import {
-  generateClientSchema,
-  permissiveDocumentSchema,
-} from "@admin/lib/field-validation";
 import { getDefaultValues } from "@admin/lib/form/default-values";
 import {
   holdsPlaceholders,
@@ -212,11 +211,8 @@ import type {
 } from "@admin/types/entities";
 import type { RemovedFromCodeMark } from "@admin/types/removed-from-code";
 
-import {
-  fixedIdentityNames,
-  ownTitleInHeading,
-  relaxIdentityRequired,
-} from "./identity-fields";
+import { fixedIdentityNames, ownTitleInHeading } from "./identity-fields";
+import { useSingleFormRules } from "./single-form-rules";
 import { useSinglePanel, type SinglePanelProps } from "./useSinglePanel";
 import { useSinglePreviewLink } from "./useSinglePreviewLink";
 import { useSinglePreviewPane } from "./useSinglePreviewPane";
@@ -831,24 +827,8 @@ export function SingleForm({
   smartPublish,
   onPublishOthers,
 }: SingleFormProps): React.JSX.Element {
-  // Generate Zod schema from field configurations. Singles render the
-  // title/slug their config fixes read-only, so relax those fields' required
-  // rule — submitting must not error when they aren't user-entered. An
-  // author's own title or slug keeps its rule, as any of their fields does.
   const fixedIdentity = useMemo(() => fixedIdentityNames(schema), [schema]);
-  const zodSchema = useMemo(() => {
-    try {
-      // Singles are always an update of the one existing document, so the
-      // schema runs in edit mode (blank password = keep current).
-      return generateClientSchema(
-        relaxIdentityRequired(schema.fields, fixedIdentity),
-        { mode: "edit" }
-      );
-    } catch (error) {
-      console.error("Failed to generate schema:", error);
-      return permissiveDocumentSchema();
-    }
-  }, [schema.fields, fixedIdentity]);
+  const { resolver, judges } = useSingleFormRules(schema);
 
   // Password fields submit "" to mean "keep the stored hash", so they are
   // exempt from the blank-to-null normalization applied on submit.
@@ -875,10 +855,20 @@ export function SingleForm({
   // RHF's default reValidateMode: "onChange" keeps errors in sync as
   // the user fixes them.
   const form = useForm<Record<string, unknown>>({
-    resolver: zodResolver(zodSchema),
+    resolver,
     defaultValues,
     mode: "onSubmit",
   });
+  const unanswered = useUnansweredFields(form, schema.fields, document);
+  judges(form);
+  // The form's values for what a save answered with, which it starts from next.
+  const startingFrom = useCallback(
+    (answer: SingleDocumentData, sent: Record<string, unknown>) => {
+      unanswered.startsFrom(answer, sent);
+      return singleFormDefaults(schema, answer);
+    },
+    [unanswered, schema]
+  );
   // The values a restore puts into this form, whose sources the save names.
   const formRestore = useFormRestore(form);
 
@@ -1012,7 +1002,9 @@ export function SingleForm({
         keeps: unsavedFields(form),
         ownChange: true,
       });
-      form.reset(defaultValuesRef.current, { keepDirtyValues: true });
+      unanswered.keepingChanges(() =>
+        form.reset(defaultValuesRef.current, { keepDirtyValues: true })
+      );
       return;
     }
     if (lastResetKeyRef.current === resetKey) {
@@ -1038,7 +1030,13 @@ export function SingleForm({
     if (!echoOfOwnSave) {
       adoptRead(document, { values: defaultValuesRef.current, another });
     }
-    form.reset(defaultValuesRef.current, { keepDirtyValues: echoOfOwnSave });
+    unanswered.keepingChanges(
+      () =>
+        form.reset(defaultValuesRef.current, {
+          keepDirtyValues: echoOfOwnSave,
+        }),
+      echoOfOwnSave
+    );
     // Another document or language, or a version not this author's, starts afresh: nothing a
     // copy put into the form is in it any more. An echo of their own save keeps unsaved work.
     if (!echoOfOwnSave) copiedValuesFor(form.control).clear();
@@ -1052,6 +1050,7 @@ export function SingleForm({
     releaseConflict,
     adoptRead,
     setAwaitingRead,
+    unanswered,
   ]);
 
   // submitCount gates the top-level "Please fix" toast so the user
@@ -1404,11 +1403,11 @@ export function SingleForm({
           // ship unrelated changes to the public site.
           toPayload: values =>
             mapIntentToPayload(values, intent, blankPasswordFields),
-          write: async data => {
+          write: async (data, sends) => {
             // A link the editor cannot see is held in the form as a
             // placeholder and written as the reference it stands for.
             ownSave.current.inFlight = true;
-            const payload = withoutPlaceholders(schema.fields, data);
+            const payload = withoutPlaceholders(schema.fields, sends(data));
             const write = version.writeFor();
             const stored = await onSubmit(
               version.withVersion(payload),
@@ -1448,8 +1447,7 @@ export function SingleForm({
               // from the form, for the next save to remove.
               stored:
                 stored && !holdsPlaceholders(schema.fields, data)
-                  ? singleFormDefaults(
-                      schema,
+                  ? startingFrom(
                       // A save kept as a pending change answers with that
                       // change. Any other answer is not what was saved, the
                       // live row among them: the form keeps what it sent,
@@ -1461,7 +1459,8 @@ export function SingleForm({
                             ...stored,
                             ...withoutPasswords(schema.fields, data),
                           }
-                        : stored
+                        : stored,
+                      data
                     )
                   : null,
             };
@@ -1490,6 +1489,7 @@ export function SingleForm({
       scopeNow,
       recordingsFor,
       version,
+      startingFrom,
     ]
   );
 
@@ -1522,7 +1522,7 @@ export function SingleForm({
       if (sent !== undefined) {
         form.reset(
           stored && !holdsPlaceholders(schema.fields, sent)
-            ? singleFormDefaults(schema, stored)
+            ? startingFrom(stored, sent)
             : sent
         );
       }
@@ -1544,6 +1544,7 @@ export function SingleForm({
     form,
     schema,
     adoptSaved,
+    startingFrom,
   ]);
 
   // Load the current version: the edits are first kept as a recovery point
@@ -1561,7 +1562,7 @@ export function SingleForm({
         try {
           await version.keepEdits(
             autosaveScope,
-            form.getValues(),
+            unansweredFieldsOf(form).without(form.getValues()),
             locale ?? null
           );
         } catch (error) {
