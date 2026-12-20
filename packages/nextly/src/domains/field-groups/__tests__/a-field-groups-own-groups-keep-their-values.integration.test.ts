@@ -414,6 +414,26 @@ describe.each(getConfiguredTestDialects())(
           expect(await stored()).toEqual(before);
         });
 
+        // A row sent unchanged without its id is the stored one at its place, so
+        // the text it has in the other language stays with it.
+        it.runIf(!passwords).each([
+          { who: "may change all", user: OWNER },
+          { who: "may not change all", user: HELPER },
+        ])(
+          "keep every language's text where rows come back without ids, by one who $who",
+          async ({ user }) => {
+            const before = await asWritten();
+            const { item } = await ask(user, "GET", "en");
+            const answer = await ask(user, "PATCH", "en", {
+              ...(withoutRowIds(sent(item)) as Doc),
+              title: "without ids",
+              ...published,
+            });
+            expect(answer.status, answer.text).toBe(200);
+            expect(await stored()).toEqual(before);
+          }
+        );
+
         it.runIf(passwords)(
           "ask for a row's id where a row that holds a password changes without it",
           async () => {
@@ -470,6 +490,21 @@ function withPasswords(value: unknown, passwords: Doc): Doc {
     return "guardedText" in inner ? { ...inner, ...passwords } : inner;
   };
   return fill(value) as Doc;
+}
+
+/** The document without the ids of its repeaters' rows, at any depth. */
+function withoutRowIds(value: unknown, isRow = false): unknown {
+  if (Array.isArray(value))
+    return value.map(each => withoutRowIds(each, isRow));
+  if (value === null || typeof value !== "object") return value;
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([key]) => !(isRow && key === "id"))
+      .map(([key, held]) => [
+        key,
+        withoutRowIds(held, key === "lines" || key === "list"),
+      ])
+  );
 }
 
 /** A read of the English document with its texts in German. */
