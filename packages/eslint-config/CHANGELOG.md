@@ -1,5 +1,59 @@
 # @nextlyhq/eslint-config
 
+## 0.0.2-alpha.103
+
+### Patch Changes
+
+- [#6315](https://github.com/nextlyhq/nextly/pull/6315) [`aa807a3`](https://github.com/nextlyhq/nextly/commit/aa807a3f0a54aacf3620790e1abd7eae0369cbcb) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - In the page builder, a press on Publish or Save held for a moment, as people press a button, now counts just after the buttons' words change. Before, a press made straight from a field you had just typed in could do nothing.
+
+- [#6276](https://github.com/nextlyhq/nextly/pull/6276) [`1e25468`](https://github.com/nextlyhq/nextly/commit/1e254682310b15cc317299a2a7bc5c9806063fb8) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - A linked Box, Card or Column opens its link from anywhere on it, also where a picture, a title or any other block inside has a position, an overlap order, an opacity, a filter, a blend mode or a transform. Those blocks were drawn over the link and took the click, so on such a card only the empty areas followed it. Buttons, links, form fields, enlarging pictures and linked boxes inside keep their own clicks, and a block that scrolls can now be scrolled in any linked card. The note under a card's Link that an effect makes only part of it clickable is gone, as none does; one says when a block inside scrolls and so keeps its clicks. A picture or words inside that had a position and an overlap order no longer show a Hover look of their own, as the other blocks in a linked card never did: give the Hover look to the card.
+
+- [#6318](https://github.com/nextlyhq/nextly/pull/6318) [`c0c4cb2`](https://github.com/nextlyhq/nextly/commit/c0c4cb2c2860203e9e4c13e4bbe1a2cc61e64153) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - Saving a live Single in the editor, and then publishing it, no longer empties its live content.
+
+  **What could be lost, at least since 0.0.2-alpha.95:** the live texts of a Single, those in its groups and repeaters included, and in some cases the title as well. On sites that set up no languages, other fields, such as the author, went too. Collection entries were not affected.
+
+  **When:** a change to a live Single was saved as a pending change. The form then showed empty fields and the old values of shared fields, such as the author, and could record that by itself. "Publish changes" in that form put the empty fields live.
+
+  **Until you update:** after saving a Single, reload the page before you publish. Saving, reloading and then publishing kept every value. If the page offers unsaved changes after the reload, don't restore them: they can be the empty fields. After updating, such an offer says how many fields it would empty.
+
+  **How to find and restore lost values:** update first, then restore. Look for live Singles with empty texts or an empty title. In their history, restore the version before that publish, check it, then publish. Where the history no longer goes back that far, the values have to be entered again.
+
+  **For code that uses the API:** a save that is held as a pending change of a live Single now answers with that pending change, marked `_isWorkingDraft`, instead of the live content. Collection entries already worked this way. `afterChange` hooks are unchanged: they are handed the live content.
+
+- [#6308](https://github.com/nextlyhq/nextly/pull/6308) [`deee942`](https://github.com/nextlyhq/nextly/commit/deee9422e6a3136b0e1be3bad8003a1cca45a89e) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - A failure while Nextly registers the collections and Singles in your code is now reported even where its text mentions "duplicate" or "already exists". Where the collection or Single was there already, such a failure was taken for a registration made earlier and stayed hidden. Nextly now recognises a duplicate by the code the database gives, not by the words, which change with the server's language and version.
+
+  If a start stops on such an error for the first time after this update, the problem was there before. The error names the collection or Single: fix what it says, or run `nextly migrate` if it names a missing table or column, and start again.
+
+- [#6317](https://github.com/nextlyhq/nextly/pull/6317) [`6c83dfb`](https://github.com/nextlyhq/nextly/commit/6c83dfb9dcdad2bc724e75e5f6f47cc54aaf1db2) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - Publishing a pending change of a shared field no longer empties the live text inside groups and repeaters.
+
+  **What could be lost, since 0.0.2-alpha.82:**
+  - In a live entry: the translated values inside its groups and repeaters. That includes an SEO block: its title, its description and its settings, `noindex` among them, so a page hidden from search engines may have become visible to them.
+  - In a live entry or a Single: the translated values of a group or a repeater that sits inside a field group.
+
+  Sites with one language, and sites that set up no languages, are affected too. In these cases, titles and other fields outside groups and repeaters kept their values. A Single could lose those as well, in another way: see the note about saving a Single.
+
+  **When:** a change of a shared field, such as a layout, an author or a relationship, was saved as a pending change, and then
+  - only "Shared fields" were published;
+  - or the save had sent that one field alone, as code, a plugin, an import or the API may, and it was then published with the status alone, from the list, by a release, or by choosing languages;
+  - or a header or footer was saved and then published while editing it in place on a page. The built-in header and footer hold no such values, so this concerns only sites that added a group or repeater to them;
+  - or the change had been saved in a second language and was published together with the shared fields. That emptied the default language's values.
+
+  For an entry, saving and then publishing in the editor with "Publish" or "Publish changes" kept every value. For a Single it could empty them: see the note about saving a Single.
+
+  **How to find and restore lost values:** update first, then restore. Look for entries and Singles whose group or repeater texts are empty. In their history, the version saved before that publish still holds them. Restore that version, or copy the values from it, then publish. Where the history no longer goes back that far, the values have to be entered again.
+
+  **Publishes that were refused and now work:**
+  - Publishing from the list, by somebody who may only publish, or by any write that names the status alone, was refused with "must be a list" where an entry has a repeater.
+  - The first publish of an entry was refused over a required text inside a group or repeater, although it was filled in, when languages were chosen or a release published it.
+
+- [#6249](https://github.com/nextlyhq/nextly/pull/6249) [`39ea100`](https://github.com/nextlyhq/nextly/commit/39ea1005b10457f2b8816a57985c4cd984510939) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - A heading that wears a text style of its own can look different after this release. The text style's look now replaces the one the heading's level has under Site text (such as Heading 3), instead of being laid over it, so the heading's case, font, size and line height can change. What the text style leaves unset comes from the text around the heading, as it does wherever else the text style is used: a heading whose style sets no size can become as small as that text. To put such a heading right, set the missing size or font in its text style. Headings without a text style of their own stay as they are. The heading's own defaults, bold and no outer margin, still apply. Published pages are restyled the next time they are read.
+
+- [#6319](https://github.com/nextlyhq/nextly/pull/6319) [`e65feee`](https://github.com/nextlyhq/nextly/commit/e65feeeaf623c9b616da8d160f7e408088cc7975) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - Unsaved changes from an earlier visit say when restoring them would empty fields that are filled in, and how many: "Restoring them would empty 7 fields that are filled in now." **Keep current content** comes first, and **Restore** is still there.
+
+  In the Visual Page Builder, Save stored such changes by itself. It no longer does: they stay on offer until you restore them or save other changes, as on the ordinary page. Unsaved changes that empty nothing are saved as before.
+
+  Restoring unsaved changes in the Visual Page Builder keeps the texts of a group that those changes say nothing about. They could be emptied by the next Save.
+
 ## 0.0.2-alpha.102
 
 ### Patch Changes
