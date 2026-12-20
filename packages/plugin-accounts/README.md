@@ -63,8 +63,18 @@ and options. A refusal is thrown with one of the plugin's `ACCOUNTS_*` codes.
 - **`requireAccount({ returnTo })`** answers the signed-in account in a server component, or
   sends the visitor to sign in and back. `currentAccount()` answers the account or `null`.
 - **Pages an email link lands on** spend the link only when the visitor confirms with a form,
-  never on opening. They send no referrer: `export const metadata = linkPageMetadata`, and
-  `linkPageHeaders(options)` in `next.config`'s `headers()`.
+  never on opening. What they load, from your site or another, is told the site's address only,
+  never the page's with the link's token: `export const metadata = linkPageMetadata`, and
+  `linkPageHeaders(options)` in `next.config`'s `headers()`. Don't set `no-referrer` on them
+  yourself: the form would fail until the page's JavaScript has loaded.
+  If your site renders the page builder's `<SiteCode>` in a layout that also holds these pages,
+  keep its scripts off them: the referrer rule doesn't stop a script on the page from reading the
+  token in the address. Name them in `skip` from the same options, and keep `/admin`, since your
+  list replaces that default:
+  `<SiteCode slot="head" skip={["/admin", ...linkPageHeaders(options).map(rule => rule.source)]} />`.
+  That is all six pages at the paths you gave them, and one `<SiteCode>` naming a path skips it in
+  both places. On a site with a Next.js `basePath`, your page paths include it, since the links
+  are built on them, and `skip` adds it again: take it off them first.
 
 ### Invite-only sites
 

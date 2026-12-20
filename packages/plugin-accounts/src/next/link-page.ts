@@ -20,21 +20,33 @@ const LINK_PAGES = [
 ] as const satisfies readonly (keyof AccountsSettings["pages"])[];
 
 /**
- * The metadata for a page a link from an email lands on: it sends no
- * referrer, so the token in its address never reaches another site, an
- * image host or an analytics report. `export const metadata =
- * linkPageMetadata` on each such page.
+ * What such a page tells any site it asks for something, its own included:
+ * the site's address only, never the page's, which carries the token.
+ *
+ * Not `no-referrer`: under it a browser posts a form with `Origin: null`
+ * until the page's JavaScript runs, and Next.js refuses that server action,
+ * so the visitor's press fails. Not `same-origin` either: it would send the
+ * whole address, token included, with every request to the site itself, and
+ * so into the site's own logs.
+ */
+const LINK_PAGE_REFERRER = "strict-origin";
+
+/**
+ * The metadata for a page a link from an email lands on: it sends the
+ * site's address only, so the token in the page's own address never reaches
+ * another site, an image host or an analytics report. `export const metadata
+ * = linkPageMetadata` on each such page.
  *
  * @experimental
  */
 export const linkPageMetadata: {
-  readonly referrer: "no-referrer";
+  readonly referrer: "strict-origin";
 } = {
-  referrer: "no-referrer",
+  referrer: LINK_PAGE_REFERRER,
 } as const satisfies Metadata;
 
 /**
- * The `Referrer-Policy: no-referrer` header for every page a link from an
+ * The `Referrer-Policy: strict-origin` header for every page a link from an
  * email lands on, at the paths the plugin's options give them, for
  * `headers()` in `next.config`: `async headers() { return
  * linkPageHeaders(accountsOptions); }`, with the options the site passes to
@@ -51,6 +63,6 @@ export function linkPageHeaders(options: AccountsOptions): Array<{
 
   return LINK_PAGES.map(page => ({
     source: pages[page],
-    headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
+    headers: [{ key: "Referrer-Policy", value: LINK_PAGE_REFERRER }],
   }));
 }
