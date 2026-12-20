@@ -467,8 +467,9 @@ export type UpdateSinglePayload = Omit<
 > & {
   versions?: boolean;
   /** Durable versions kept per document. `false` = unlimited, a number = keep
-   *  that many, undefined = the default (50). Ignored when `versions` is off. */
-  versionsMaxPerDoc?: number | false;
+   *  that many, null = the default (50); undefined leaves it as it is. Ignored
+   *  when `versions` is off. */
+  versionsMaxPerDoc?: number | false | null;
   revalidate?: boolean;
   webhooks?: boolean;
   /** The review workflow it names, by slug; null removes it. */

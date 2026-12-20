@@ -53,3 +53,25 @@ describe("a settings save's review workflow", () => {
     });
   }
 });
+
+// Left out, a limit means "as it is", so the default has to be asked for or one set before stays.
+describe("a settings save's number of versions kept", () => {
+  for (const [kind, update] of BUILDERS) {
+    it(`asks for the default by name, and sends any other limit, for a ${kind}`, () => {
+      expect(update(LOADED, [])).toHaveProperty("versionsMaxPerDoc", null);
+      expect(update({ ...LOADED, versionsMaxPerDoc: 10 }, [])).toHaveProperty(
+        "versionsMaxPerDoc",
+        10
+      );
+      expect(
+        update({ ...LOADED, versionsMaxPerDoc: false }, [])
+      ).toHaveProperty("versionsMaxPerDoc", false);
+    });
+
+    it(`says nothing of it for a ${kind} that keeps no history`, () => {
+      expect(
+        update({ ...LOADED, versions: false, versionsMaxPerDoc: 10 }, [])
+      ).not.toHaveProperty("versionsMaxPerDoc");
+    });
+  }
+});

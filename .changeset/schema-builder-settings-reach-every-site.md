@@ -38,3 +38,5 @@ If a migration already cleared an icon, choose it again in the Schema Builder, s
 The first `nextly migrate` of a project with a field group from the Schema Builder no longer asks for consent to delete data.
 
 A field group's category now reaches the deployed site, with the field group's next save.
+
+Setting a collection's number of kept versions back to the default now reaches the deployed site. If yours still keeps the earlier number, the next change you save in the collection's settings corrects it.

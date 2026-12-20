@@ -1386,8 +1386,9 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
             // the existing value untouched. Persists to dynamic_singles.versions.
             versions?: boolean;
             // Retention: durable versions kept per document (`false` = unlimited,
-            // a number = keep that many, undefined = the default 50).
-            versionsMaxPerDoc?: number | false;
+            // a number = keep that many, null = the default 50, undefined leaves
+            // the existing value untouched).
+            versionsMaxPerDoc?: number | false | null;
             // Cache-revalidation toggle; honoured when defined, undefined leaves
             // the existing value untouched. Persists to dynamic_singles.revalidate.
             revalidate?: boolean;
@@ -2354,7 +2355,7 @@ async function settleSingleUnderLock(
   slug: string,
   b: {
     versions?: boolean;
-    versionsMaxPerDoc?: number | false;
+    versionsMaxPerDoc?: number | false | null;
     workflow?: string | null;
     status?: boolean;
     localized?: boolean;

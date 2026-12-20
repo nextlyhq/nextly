@@ -60,7 +60,6 @@ export function entityAfterUpdate(
     "status",
     "localized",
     "versions",
-    "versionsMaxPerDoc",
     "revalidate",
     "webhooks",
     "hooks",
@@ -71,6 +70,7 @@ export function entityAfterUpdate(
   if (update.workflow !== undefined)
     named.workflow = update.workflow ?? undefined;
   Object.assign(named, draftsAfterUpdate(previous, update));
+  Object.assign(named, historyLimitAfterUpdate(previous, update));
   const labels =
     update.labels ??
     (update.label === undefined
@@ -85,7 +85,28 @@ export function entityAfterUpdate(
   };
   if (entity.workflow === undefined) delete entity.workflow;
   if (entity.drafts === undefined) delete entity.drafts;
+  if (entity.versionsMaxPerDoc === undefined) delete entity.versionsMaxPerDoc;
   return entity;
+}
+
+/**
+ * The history limit an update writes, where it changes it, as the registry row resolves it
+ * (`builderVersionsOnSave`), so the definition and the row keep the same number of versions:
+ * - an update that does not name the history switch says nothing of the limit;
+ * - the limit it sends is the limit; null is the default, which the definition leaves out;
+ * - with none sent, a history that stays on keeps its limit, and one turned on now has the default;
+ * - a history turned off has none.
+ */
+function historyLimitAfterUpdate(
+  previous: UiSchemaEntity,
+  update: UpdateSettings
+): { versionsMaxPerDoc?: number | false | undefined } {
+  if (update.versions === undefined) return {};
+  if (update.versions === false) return { versionsMaxPerDoc: undefined };
+  if (update.versionsMaxPerDoc !== undefined) {
+    return { versionsMaxPerDoc: update.versionsMaxPerDoc ?? undefined };
+  }
+  return previous.versions === true ? {} : { versionsMaxPerDoc: undefined };
 }
 
 /**
