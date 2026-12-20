@@ -7382,6 +7382,15 @@ export class CollectionMutationService extends BaseService {
      * authorization stays the caller's concern.
      */
     updateUnderLock?: { authenticatedScope?: AuthenticatedScope };
+    /** The grants an API key carries, which `user`'s field rules are asked with. */
+    authenticatedScope?: AuthenticatedScope;
+    /**
+     * A trusted caller, whose own discard no field rule judges. Absence of a user is not trust: the
+     * rules then answer for a visitor, as on every other write.
+     */
+    overrideAccess?: boolean;
+    /** The route let the caller in, which answers for no field: the rules still judge each. */
+    routeAuthorized?: boolean;
     /**
      * The version the pending change was read at (`_rev`) and the overwrite
      * choice (`_overwrite`): discarding a colleague's newer change from an
@@ -7407,7 +7416,8 @@ export class CollectionMutationService extends BaseService {
     const tableName = collectionTableName(collection, params.collectionName);
     const judging = await this.pendingChangeJudging(params, collection);
     // Resolved before the transaction: they take a pooled connection.
-    const authenticatedScope = params.updateUnderLock?.authenticatedScope;
+    const authenticatedScope =
+      params.authenticatedScope ?? params.updateUnderLock?.authenticatedScope;
     const grants = await this.resolvedGrants(params.user, authenticatedScope);
     // Set by a refusal inside the transaction, answered once it rolls back.
     const staleWrite: StaleWriteHolder = {};
@@ -7499,8 +7509,7 @@ export class CollectionMutationService extends BaseService {
               operation: "update",
               user: params.user,
               authenticatedScope,
-              // Server code that names no one discards as itself.
-              overrideAccess: params.user === undefined,
+              overrideAccess: params.overrideAccess && !params.routeAuthorized,
               id: params.entryId,
               grants,
             });

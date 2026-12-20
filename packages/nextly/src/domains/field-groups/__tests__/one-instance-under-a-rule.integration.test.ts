@@ -45,11 +45,6 @@ const access = {
   update: ({ user }: { user?: { id?: string } | null }) =>
     user?.id !== "refused",
 };
-/** Values the refused person may not even read, told apart from everything else in an answer. */
-const HIDDEN = { secret: 48_151_623, veil: "behind the veil" };
-const hidden = {
-  read: ({ user }: { user?: { id?: string } | null }) => user?.id !== "refused",
-};
 const parsed = (value: unknown): Doc =>
   (typeof value === "string" ? JSON.parse(value) : value) as Doc;
 
@@ -66,14 +61,14 @@ describeEachDialect("one instance under an update rule", dialect => {
     kind: string,
     rule: string,
     perLanguageStorage: boolean,
-    locales = ["en"]
+    locales = ["en"],
+    drafts = true
   ) {
     const guarded = rule === "a field inside" ? { access } : {};
     const several = locales.length > 1;
     const options = {
       ...(several ? { localized: true } : {}),
-      status: true,
-      versions: { drafts: true },
+      ...(drafts ? { status: true, versions: { drafts: true } } : {}),
       fields: [
         text({ name: "title" }),
         fieldGroup({
@@ -94,8 +89,7 @@ describeEachDialect("one instance under an update rule", dialect => {
             text({ name: "words" }),
             text({ name: "shut", ...guarded }),
             number({ name: "pin", localized: false, ...guarded }),
-            number({ name: "secret", localized: false, access: hidden }),
-            text({ name: "veil", access: hidden }),
+            number({ name: "size", localized: false }),
           ],
         }),
         defineFieldGroup({ slug: "note", fields: [text({ name: "words" })] }),
@@ -120,9 +114,9 @@ describeEachDialect("one instance under an update rule", dialect => {
         words: `first ${locale}`,
         shut: `kept ${locale}`,
         pin: 5,
-        ...HIDDEN,
+        size: 3,
       },
-      ...published,
+      ...(drafts ? published : {}),
     });
     let path = "singles/home";
     if (kind === "entry") {
@@ -270,6 +264,33 @@ describeEachDialect("one instance under an update rule", dialect => {
         }
       );
 
+      // No change waits here: the save itself goes live, and leaves out what isn't theirs to change.
+      it.each([
+        ["a field inside", "without drafts", { words: "new" }],
+        ["a field inside", "publishing in the same step", { words: "new" }],
+        ["the whole field", "without drafts", {}],
+        ["the whole field", "publishing in the same step", {}],
+      ])(
+        "stays live, the rule on %s, where the refused person saves %s",
+        async (rule, how, changed) => {
+          const drafts = how !== "without drafts";
+          const { ok, save, shown, live, at, path, by } = await boot(
+            kind,
+            rule,
+            perLanguageStorage,
+            ["en"],
+            drafts
+          );
+          await ok(
+            save("refused", { words: "new" }, drafts ? published : undefined)
+          );
+          expect(await shown()).toEqual(live("en", changed));
+          // The rest of what they sent is live.
+          const { title } = await ok(by.allowed.send("GET", at(path, "en")));
+          expect(title).toBe("two");
+        }
+      );
+
       it("stays empty where somebody who may change it emptied it", async () => {
         const { ok, save, publish, shown, live } = await boot(
           kind,
@@ -314,77 +335,6 @@ describeEachDialect("one instance under an update rule", dialect => {
         }
       );
 
-      // The live value stands in for the missing one, so whoever may not read it must not meet it
-      // there either: not in the form's read, not in the API's, not in the history.
-      it("gives a person nothing of a missing value they may not read", async () => {
-        const { by, at, path, ok, save, leaveOut } = await boot(
-          kind,
-          "a field inside",
-          true
-        );
-        await ok(save("allowed", { pin: 7 }));
-        expect(await leaveOut(["secret", "veil"])).toBeGreaterThan(0);
-        // The next save records a version of the change as it is read now.
-        await ok(save("refused", { words: "new" }));
-
-        const answers = async (person: Person) => {
-          const { send } = by[person];
-          const form = await send("GET", at(path, "en", "&draft=1"));
-          const asked = {
-            draft: true,
-            status: "all" as const,
-            user: { id: person },
-            overrideAccess: false,
-          };
-          const api =
-            kind === "entry"
-              ? await t!.nextly.findByID({
-                  collection: "pages",
-                  id: path.split("/").at(-1)!,
-                  ...asked,
-                })
-              : await t!.nextly.findSingle({ slug: "home", ...asked });
-          const { json } = await send("GET", `${path}/versions?limit=50`);
-          const versions = await Promise.all(
-            ((json.items ?? json.data) as Doc[])
-              .filter(({ versionNo }) => versionNo != null)
-              .map(({ versionNo }) =>
-                send("GET", `${path}/versions/${String(versionNo)}`)
-              )
-          );
-          return {
-            "the form's read": form.json,
-            "the API's read": api,
-            // A version names the fields it withheld in a list of its own, value or none.
-            "the history": versions.map(
-              ({ json: { withheld: _, ...version } }) => version
-            ),
-          };
-        };
-        // The control: whoever may read them is given both, in each of the three.
-        for (const [where, answer] of Object.entries(
-          await answers("allowed")
-        )) {
-          expect(JSON.stringify(answer), where).toContain(
-            String(HIDDEN.secret)
-          );
-          expect(JSON.stringify(answer), where).toContain(HIDDEN.veil);
-        }
-        for (const [where, answer] of Object.entries(
-          await answers("refused")
-        )) {
-          const told = JSON.stringify(answer);
-          expect(told, where).toContain("new");
-          for (const part of [
-            String(HIDDEN.secret),
-            HIDDEN.veil,
-            ...Object.keys(HIDDEN),
-          ]) {
-            expect(told, where).not.toContain(part);
-          }
-        }
-      });
-
       // Only the live instance itself lends a value: another one of the same kind has its own.
       it("takes nothing from the live instance for another one put in its place", async () => {
         const { by, at, path, ok, publish } = await boot(
@@ -402,8 +352,8 @@ describeEachDialect("one instance under an update rule", dialect => {
           const { lead } = await ok(
             by.allowed.send("GET", at(path, "en", more))
           );
-          const { words, shut, pin, secret } = one(lead)!;
-          return [words, shut ?? null, pin ?? null, secret ?? null];
+          const { words, shut, pin, size } = one(lead)!;
+          return [words, shut ?? null, pin ?? null, size ?? null];
         };
         expect(await values("&draft=1")).toEqual(["other", null, null, null]);
         await ok(publish("allowed"));

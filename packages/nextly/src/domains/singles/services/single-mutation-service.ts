@@ -1722,6 +1722,13 @@ export class SingleMutationService extends BaseService {
     /** The grants an API key carries, which `user`'s field rules are asked with. */
     authenticatedScope?: AuthenticatedScope;
     /**
+     * A trusted caller, whose own discard no field rule judges. Absence of a user is not trust: the
+     * rules then answer for a visitor, as on every other write.
+     */
+    overrideAccess?: boolean;
+    /** The route let the caller in, which answers for no field: the rules still judge each. */
+    routeAuthorized?: boolean;
+    /**
      * The version the pending change was read at (`_rev`) and the overwrite
      * choice (`_overwrite`): discarding a colleague's newer change from an
      * old view would lose it, so a discard is judged as a save of it is.
@@ -1813,8 +1820,7 @@ export class SingleMutationService extends BaseService {
               operation: "update",
               user: params.user,
               authenticatedScope: params.authenticatedScope,
-              // Server code that names no one discards as itself.
-              overrideAccess: params.user === undefined,
+              overrideAccess: params.overrideAccess && !params.routeAuthorized,
               id: entryId,
               grants,
             });

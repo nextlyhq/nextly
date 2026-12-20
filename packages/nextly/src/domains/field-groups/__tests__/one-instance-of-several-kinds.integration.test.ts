@@ -27,6 +27,7 @@ import {
   group,
   number,
   repeater,
+  repeater,
   text,
 } from "../../../config";
 import { createAdapter } from "../../../database/factory";
@@ -60,6 +61,10 @@ describeEachDialect("one instance of several field groups", dialect => {
       fieldGroup({ name: "lead", components: ["hero", "quote"] }),
       fieldGroup({ name: "fixed", component: "hero" }),
       fieldGroup({ name: "panel", component: "card" }),
+      repeater({
+        name: "stack",
+        fields: [fieldGroup({ name: "fixed", component: "hero" })],
+      }),
     ];
     const options = {
       localized: true,
@@ -83,6 +88,7 @@ describeEachDialect("one instance of several field groups", dialect => {
           fields: [
             text({ name: "note" }),
             fieldGroup({ name: "lead", components: ["hero", "quote"] }),
+            fieldGroup({ name: "fixed", component: "hero" }),
           ],
         }),
       ],
@@ -323,6 +329,28 @@ describeEachDialect("one instance of several field groups", dialect => {
         });
         expect(status, JSON.stringify(json)).toBe(400);
         expect(JSON.stringify(json)).toContain('"lead');
+        expect(await texts(path)).toEqual(whole());
+      }
+    );
+
+    // A field of one field group, wherever it sits: taken for an instance, a text would end in an
+    // error of the server's own.
+    it.each([
+      ["the document", { fixed: "a" }, "fixed"],
+      ["another instance", { panel: { fixed: "a" } }, "fixed"],
+      ["a row", { stack: [{ fixed: "a" }] }, "stack[0].fixed"],
+    ])(
+      "refuses a text for a field of one field group on %s",
+      async (_where, sent, named) => {
+        const { save, texts, liveDocument } = await boot();
+        const path = await liveDocument(kind);
+        const { status, json } = await save(path, "en", {
+          title: "new",
+          ...sent,
+          ...published,
+        });
+        expect(status, JSON.stringify(json)).toBe(400);
+        expect(JSON.stringify(json)).toContain(`${named} must be an object`);
         expect(await texts(path)).toEqual(whole());
       }
     );

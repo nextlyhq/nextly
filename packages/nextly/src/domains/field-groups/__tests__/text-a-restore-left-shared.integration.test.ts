@@ -24,6 +24,7 @@ import {
   userWhoMay,
 } from "../../../__tests__/fixtures/permission-holders";
 import { perLanguageStorageSuite } from "../../../__tests__/storage-layout";
+import type { AuthenticatedScope } from "../../../auth/authenticated-scope";
 import {
   defineCollection,
   defineFieldGroup,
@@ -32,6 +33,7 @@ import {
   number,
   text,
 } from "../../../config";
+import { definePlugin, type PluginContext } from "../../../plugins";
 import { describeEachDialect } from "../../../plugins/__tests__/helpers/dialect-matrix";
 import {
   createTestNextly,
@@ -47,6 +49,8 @@ perLanguageStorageSuite();
 const VERSIONS = "nextly_versions";
 const published = { status: "published" };
 const EARLIER = "first en";
+/** The one grant of a key that holds less than its owner. */
+const NARROW = "read-narrow";
 
 interface StoredVersion {
   id: string;
@@ -67,6 +71,14 @@ interface Place {
   sends: (doc: Doc, value: unknown) => Doc;
   /** A language's waiting share without the instance: what is left of it, if anything. */
   without: (share: Doc) => Doc;
+}
+
+/** How a discard made in code says who it is for. */
+interface Caller {
+  user?: { id: string };
+  overrideAccess?: boolean;
+  routeAuthorized?: boolean;
+  authenticatedScope?: AuthenticatedScope;
 }
 
 const lead = { name: "lead", components: ["hero", "quote"] };
@@ -97,6 +109,7 @@ const parsed = (snapshot: unknown): Doc =>
 
 describeEachDialect("text a restore left in the shared part", dialect => {
   let t: TestNextly | undefined;
+  let pluginVersions: PluginContext["services"]["versions"];
 
   afterEach(async () => {
     await t?.destroy();
@@ -123,18 +136,31 @@ describeEachDialect("text a restore left in the shared part", dialect => {
       },
       fields: [
         text({ name: "title" }),
-        // "reader" may not read this field, "helper" may not change it.
+        // "reader" may not read this field. "helper", a visitor and a narrowed key may not change it.
         fieldGroup({
           ...field,
           access: {
             read: ({ req }: AccessRuleContext) => req.user?.id !== "reader",
-            update: ({ req }: AccessRuleContext) => req.user?.id !== "helper",
+            update: ({ req, permissions }: AccessRuleContext) =>
+              Boolean(req.user) &&
+              req.user?.id !== "helper" &&
+              !permissions.includes(NARROW),
           },
         }),
       ],
     };
     t = await createTestNextly({
       dialect,
+      plugins: [
+        definePlugin({
+          name: "@acme/history",
+          version: "1.0.0",
+          nextly: ">=0.0.1",
+          init: ctx => {
+            pluginVersions = ctx.services.versions;
+          },
+        }),
+      ],
       fieldGroups: [
         defineFieldGroup({
           slug: "hero",
@@ -424,6 +450,67 @@ describeEachDialect("text a restore left in the shared part", dialect => {
         expect(await site.leftOver()).toBe(true);
         await site.ok(everyLanguage(site));
         expect(await site.live()).toEqual(unchanged);
+      });
+
+      /** A discard made by the site's own code, through the services it can reach. */
+      const discardInCode = async (site: Site, caller: Caller) => {
+        const asked = {
+          locale: "en",
+          version: { _overwrite: true },
+          ...caller,
+        };
+        const entryId = site.path.split("/").at(-1)!;
+        return kind === "entry"
+          ? t!
+              .getService("collectionsHandler")
+              .discardWorkingDraft({
+                collectionName: "pages",
+                entryId,
+                ...asked,
+              })
+          : t!
+              .getService("singleEntryService")
+              .discardWorkingDraft({ slug: "home", ...asked });
+      };
+      const key = (permissions: string[]) => ({
+        user: { id: "editor" },
+        authenticatedScope: { actorType: "apiKey" as const, permissions },
+      });
+      it.each<[string, Caller, boolean]>([
+        ["stays", {}, true],
+        ["stays", { overrideAccess: true, routeAuthorized: true }, true],
+        ["goes", { overrideAccess: true }, false],
+        ["stays", key([NARROW]), true],
+        ["goes", key(["update-pages", "update-home"]), false],
+      ])("%s with a discard in code by %j", async (_what, caller, stays) => {
+        const site = await restored();
+        await discardedEarlier(site);
+        await discardInCode(site, caller);
+        expect(await site.leftOver()).toBe(stays);
+      });
+
+      it("goes with a discard by a plugin acting for the system", async () => {
+        const site = await restored();
+        await discardedEarlier(site);
+        const ref =
+          kind === "entry"
+            ? {
+                scopeKind: "collection" as const,
+                scopeSlug: "pages",
+                entryId: site.path.split("/").at(-1)!,
+              }
+            : {
+                scopeKind: "single" as const,
+                scopeSlug: "home",
+                entryId: String((await site.read(site.path, "en")).id),
+              };
+        await pluginVersions.deleteWorkingDraft(
+          ref,
+          "en",
+          { as: "system" },
+          { _overwrite: true }
+        );
+        expect(await site.leftOver()).toBe(false);
       });
     });
 
