@@ -29,4 +29,10 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
+Settings chosen in the Schema Builder reach every database the project is deployed to. The icon, menu group, order or stored hooks could be missing from `ui-schema.json` although the migration had them. `nextly migrate` then stopped with "settings changed with no migration", and a migration written from that file cleared them on the live site.
+
+**Projects with such a file work after the update, with no command to run.** A setting the newest migration records and the file doesn't mention is kept, and the migrate commands print a line naming it. To clear one, write its empty value into the file, such as `"icon": ""`.
+
+If a migration already cleared an icon, choose it again in the Schema Builder, save, commit and deploy. A menu group, order, "hidden" or title field comes back when you put it into the entity's `admin` in `ui-schema.json` and run `nextly migrate:create`.
+
 The first `nextly migrate` of a project with a field group from the Schema Builder no longer asks for consent to delete data.

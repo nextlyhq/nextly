@@ -60,7 +60,6 @@ import type {
 import { withSchemaChangeExcluded } from "../../schema/services/schema-change-exclusion";
 import { calculateSchemaHash } from "../../schema/services/schema-hash";
 import { fieldsDroppedFromRow } from "../../schema/services/translated-drops";
-import { loadUiSchema } from "../../schema/ui-schema/loader";
 import { withSystemTextFields } from "../system-text-fields";
 
 import type { ConfirmedEntries } from "./collection-entry-counts";
@@ -652,10 +651,10 @@ export class CollectionMetadataService extends BaseService {
           }
         : pushed.appliedBy;
     try {
-      const definition = await loadUiSchema({
-        projectRoot: deps.projectRoot,
-        uiSchemaFile: deps.config.db.uiSchemaFile,
-      });
+      const { definitionBeforeSave } = await import(
+        "../../schema/builder-save/definition-before"
+      );
+      const definition = await definitionBeforeSave(deps);
       const previous =
         definition.collections.find(c => c.slug === slug) ??
         definitionOfRow(slug, before);

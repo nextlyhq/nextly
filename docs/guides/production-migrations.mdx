@@ -186,6 +186,19 @@ back and the next run applies it whole. On MySQL each drop commits as it runs, s
 refuses, naming each drop as done or not done, until you finish the drops and record the file with
 `migrate:resolve`; the run after that removes the rows.
 
+### A setting `ui-schema.json` leaves out
+
+Earlier releases could write an entity into `ui-schema.json` without some of its admin settings,
+such as its icon, menu group or order, or without its stored hooks. When the newest migration
+records such a setting and the file doesn't mention it, Nextly keeps the setting. `migrate:check`,
+`migrate:create`, `nextly migrate` and a production start that runs migrations each print one line
+naming what was kept, and none of them stops for it. The next save in the Schema Builder writes the
+setting back into the file.
+
+To clear one of these settings, write its empty value into the file instead of deleting the key:
+`"icon": ""`, `"group": ""`, `"hidden": false`, `"hooks": []`. The order has no empty value; `100`
+is the place an entity without one takes in the menu. Then run `nextly migrate:create`.
+
 ### Renaming a field
 
 A migration compares your config with the last snapshot, so a renamed field first looks like one

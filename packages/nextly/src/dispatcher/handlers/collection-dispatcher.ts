@@ -110,7 +110,6 @@ import { generateRuntimeSchema } from "../../domains/schema/services/runtime-sch
 import { withSchemaChangeExcluded } from "../../domains/schema/services/schema-change-exclusion";
 import type { FieldResolution } from "../../domains/schema/services/schema-change-types";
 import { assertNoNewSiblingClashes } from "../../domains/schema/sibling-fields";
-import { loadUiSchema } from "../../domains/schema/ui-schema/loader";
 import { NextlyError } from "../../errors";
 import {
   applyPluginAdminViews,
@@ -2527,15 +2526,15 @@ async function writerSaveOf(change: WriterChange): Promise<
     });
   }
   const logger = getLoggerFromDI() ?? consoleLogger;
+  const { definitionBeforeSave } = await import(
+    "../../domains/schema/builder-save/definition-before"
+  );
   const dynamic = new DynamicCollectionService(adapter, logger);
   const before = change.collection.fields ?? [];
   const { save, fields } = saveOfSchemaChange({
     slug: change.slug,
     table: change.collection.tableName,
-    definition: await loadUiSchema({
-      projectRoot: setup.projectRoot,
-      uiSchemaFile: setup.config.db.uiSchemaFile,
-    }),
+    definition: await definitionBeforeSave(setup),
     row: change.collection,
     fields: change.fields,
     localized: change.localized,
