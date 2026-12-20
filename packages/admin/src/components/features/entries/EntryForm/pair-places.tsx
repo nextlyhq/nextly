@@ -44,6 +44,12 @@ function placeName(button: Element): string | undefined {
   return `${group}:${button.hasAttribute("data-action") ? "press" : "arrow"}`;
 }
 
+/** The control a point of the page belongs to, where it belongs to one. */
+export function controlAt(target: EventTarget | null): string | undefined {
+  const button = target instanceof Element ? target.closest("button") : null;
+  return button === null ? undefined : placeName(button);
+}
+
 type Places = ReadonlyMap<string, DOMRect>;
 
 /** Every control's box as it is drawn now. */
@@ -74,53 +80,59 @@ function holds(box: DOMRect | undefined, x: number, y: number): boolean {
   );
 }
 
-/** Whether two boxes are the same, to within a pixel's rounding. */
-function sameBox(a: DOMRect | undefined, b: DOMRect): boolean {
+/**
+ * Whether a button still stands where it stood, to within a pixel's rounding.
+ * Told by its middle: a pressed button shrinks towards it and grows back, and
+ * has gone nowhere.
+ */
+function standsAt(before: DOMRect | undefined, now: DOMRect): boolean {
   return (
-    a !== undefined &&
-    Math.abs(a.left - b.left) < 1 &&
-    Math.abs(a.top - b.top) < 1 &&
-    Math.abs(a.width - b.width) < 1 &&
-    Math.abs(a.height - b.height) < 1
+    before !== undefined &&
+    Math.abs(before.left + before.right - now.left - now.right) < 2 &&
+    Math.abs(before.top + before.bottom - now.top - now.bottom) < 2
   );
 }
+
+/**
+ * How long a change is kept: past the moment it matters for, since a page kept
+ * busy may hear a press some seconds after it was made.
+ */
+const KEPT_MS = 10_000;
 
 export interface PairPlaces {
   /** The pair's element. */
   pair: RefObject<HTMLDivElement | null>;
   /** Keeps a change of the pair: see `PairChanges`. */
   changed: (before: Places) => void;
-  /** Whether the press landed where its control already stood. */
-  aimedAt: (event: {
-    currentTarget: EventTarget;
-    target: EventTarget;
-    clientX: number;
-    clientY: number;
-  }) => boolean;
+  /** Whether a press made at `moment` landed where its control already stood. */
+  aimedAt: (
+    event: { target: EventTarget; clientX: number; clientY: number },
+    moment: number
+  ) => boolean;
 }
 
 export function usePairPlaces(): PairPlaces {
   const pair = useRef<HTMLDivElement | null>(null);
   const changes = useRef<readonly Change[]>([]);
-  const recent = (now: number) =>
-    changes.current.filter(change => now - change.at < SETTLE_MS);
+  const within = (ms: number, moment: number) =>
+    changes.current.filter(change => moment - change.at < ms);
   const changed = useCallback((before: Places) => {
     const at = performance.now();
     const after = placesIn(pair.current);
-    changes.current = [...recent(at), { at, before, after }];
+    changes.current = [...within(KEPT_MS, at), { at, before, after }];
   }, []);
-  const aimedAt = useCallback<PairPlaces["aimedAt"]>(event => {
+  const aimedAt = useCallback<PairPlaces["aimedAt"]>((event, moment) => {
     const button =
       event.target instanceof Element ? event.target.closest("button") : null;
     const name = button === null ? undefined : placeName(button);
     if (button === null || name === undefined) return false;
-    const since = recent(performance.now());
+    const since = within(SETTLE_MS, moment);
     const last = since.at(-1);
     // Settling for another reason than a change of the pair: it has only just
     // been drawn.
     if (last === undefined) return false;
     return (
-      sameBox(last.after.get(name), button.getBoundingClientRect()) &&
+      standsAt(last.after.get(name), button.getBoundingClientRect()) &&
       since.every(({ before }) =>
         holds(before.get(name), event.clientX, event.clientY)
       )

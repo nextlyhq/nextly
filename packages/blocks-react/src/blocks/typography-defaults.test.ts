@@ -56,7 +56,9 @@ function compiled(document: BlockDocument, context: StyleCompileContext) {
 
 describe("the element tier a page compiles with", () => {
   it("sizes each heading level with the built-in type size of its level", () => {
-    const tier = withTypographyDefaults({ breakpoints }).elementBases;
+    // The heading rows, apart from the baseline: a text style a heading
+    // wears replaces its row.
+    const tier = withTypographyDefaults({ breakpoints }).elementRows;
     for (const level of ["h1", "h2", "h3", "h4", "h5", "h6"] as const) {
       expect(tier?.[level]?.base?.base?.fontSize).toEqual({
         $token: `font-size.${level}`,
@@ -72,11 +74,13 @@ describe("the element tier a page compiles with", () => {
       h2: { fontSize: "40px", lineHeight: 1.1 },
       body: { fontSize: "18px" },
     };
-    const tier = withTypographyDefaults({ breakpoints, siteText }).elementBases;
-    expect(tier?.h2?.base?.base?.fontSize).toBe("40px");
-    expect(tier?.root?.base?.base?.fontSize).toBe("18px");
+    const context = withTypographyDefaults({ breakpoints, siteText });
+    const rows = context.elementRows;
+    expect(rows?.h2?.base?.base?.fontSize).toBe("40px");
+    // Body is written on the page root, with the baseline.
+    expect(context.elementBases?.root?.base?.base?.fontSize).toBe("18px");
     // The other levels keep their built-in rows.
-    expect(tier?.h3?.base?.base?.fontSize).toEqual({ $token: "font-size.h3" });
+    expect(rows?.h3?.base?.base?.fontSize).toEqual({ $token: "font-size.h3" });
   });
 
   it("leaves a context that states its own tier alone", () => {
@@ -369,10 +373,68 @@ describe("a row that follows a text style", () => {
         siteText: { h1: { fontSize: "40px", textStyle: "t-display" } },
       }
     );
-    const h1 = css.match(/:where\(\.nx-pb-page\) h1 \{[^}]*\}/)?.[0];
+    // The row, on the h1s that wear no text style.
+    const h1 = css.match(
+      /:where\(\.nx-pb-page\) h1:where\(:not\(\.nx-t-display\)\) \{[^}]*\}/
+    )?.[0];
     expect(h1).toContain("font-size: 56px");
     expect(h1).toContain("font-weight: 800");
     expect(h1).not.toContain("40px");
+  });
+
+  it("leaves a heading wearing a text style to that text style, with none of its level's row", () => {
+    // Heading 3 follows "Card title", in capitals. A Heading at level 3
+    // wearing "Heading 4", which sets no case, shows Heading 4's look: the
+    // capitals must not come through from the row.
+    const cardTitle: NamedClass = {
+      ...display,
+      id: "t-card",
+      slug: "card-title",
+      label: "Card title",
+      styles: {
+        base: { base: { fontSize: "22px", textTransform: "uppercase" } },
+      } as unknown as NodeStyles,
+    };
+    const heading4: NamedClass = {
+      ...display,
+      id: "t-h4",
+      slug: "heading-4",
+      label: "Heading 4",
+      orderIndex: 1,
+      styles: { base: { base: { fontSize: "18px" } } } as unknown as NodeStyles,
+    };
+    const { css } = compiled(
+      page([
+        {
+          id: "h",
+          type: "core/heading",
+          version: 1,
+          props: { level: 3, text: "Category" },
+          classes: ["t-h4"],
+        },
+      ]),
+      {
+        breakpoints,
+        namedClasses: [cardTitle, heading4],
+        siteText: { h3: { textStyle: "t-card" } },
+      }
+    );
+    // The element tier's rules for h3 that carry the row's capitals.
+    const uppercase = css
+      .split("\n")
+      .filter(
+        line =>
+          line.startsWith(":where(.nx-pb-page) h3") &&
+          line.includes("text-transform: uppercase")
+      );
+    // Population first: the row is written.
+    expect(uppercase.length).toBeGreaterThan(0);
+    // ...and only where no text style is worn.
+    for (const rule of uppercase) {
+      expect(rule).toMatch(/h3:where\(:not\([^)]*\.nx-t-heading-4/);
+    }
+    // The heading's own defaults reach it whatever it wears.
+    expect(css).toMatch(/:where\(\.nx-pb-page\) h3 \{[^}]*font-weight: 700/);
   });
 
   it("lays a Buttons row following a text style over the Button block", () => {

@@ -111,7 +111,10 @@ import {
   departedPluginEntities,
   type EntityProvenance,
 } from "../../domains/schema/migrate-create/departed-plugin-entities";
-import { describeSettingsChange } from "../../domains/schema/migrate-create/entity-settings";
+import {
+  describeSettingsChange,
+  lostFieldSettingsAdvice,
+} from "../../domains/schema/migrate-create/entity-settings";
 import type { MinimalConfigEntity } from "../../domains/schema/migrate-create/generate";
 import { reportMigrationSiblingFields } from "../../domains/schema/migrate-create/sibling-fields";
 import {
@@ -894,7 +897,8 @@ function checkDriftError(changes: UnwrittenChanges): CliError | undefined {
   if (settingsAlone(changes)) {
     return settingsChangeWithoutMigration(
       changes.settings.length,
-      changes.settings.map(change => `~ ${describeSettingsChange(change)}`)
+      changes.settings.map(change => `~ ${describeSettingsChange(change)}`),
+      lostFieldSettingsAdvice(changes.settings)
     );
   }
   const lines = unwrittenChangeLines(changes);

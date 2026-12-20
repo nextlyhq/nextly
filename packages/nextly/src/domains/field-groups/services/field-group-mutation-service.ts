@@ -250,6 +250,15 @@ export interface SaveComponentDataParams {
    * than dropped or hashed. Absent for every other write.
    */
   exact?: boolean;
+
+  /**
+   * The write of the part every language shares, on its own: each instance's
+   * shared values and its structures are stored, and no language's text. A
+   * text this write holds, or leaves out, inside a group or a repeater says
+   * nothing about the one a language keeps there. Absent for every other
+   * write, in which a text left out of a group or a row it sends is emptied.
+   */
+  sharedPartAlone?: boolean;
 }
 
 /**
@@ -364,6 +373,8 @@ interface WriteScope {
   ) => Promise<Record<string, unknown>[]>;
   /** A restore's write: see {@link SaveComponentDataParams.exact}. */
   exact?: boolean;
+  /** See {@link SaveComponentDataParams.sharedPartAlone}. */
+  sharedPartAlone?: boolean;
 }
 
 const writeScope = new AsyncLocalStorage<WriteScope>();
@@ -459,7 +470,10 @@ function keptInstanceId(given: unknown): string | undefined {
 function newWriteScope(
   executor: unknown,
   access: FieldGroupWriteAccess,
-  connection: Pick<WriteScope, "locale" | "select" | "exact">
+  connection: Pick<
+    WriteScope,
+    "locale" | "select" | "exact" | "sharedPartAlone"
+  >
 ): WriteScope {
   // One grants resolver for the whole write, read on its own connection, so
   // every instance it judges reads the caller's roles once.
@@ -940,7 +954,10 @@ export class FieldGroupMutationService extends BaseService {
     return {
       schema: shaped,
       main,
-      companion: this.serializeCompanionValues(companion, shaped, meta.fields),
+      companion:
+        writeScope.getStore()?.sharedPartAlone === true
+          ? {}
+          : this.serializeCompanionValues(companion, shaped, meta.fields),
       sharedStructures,
       companionExists,
     };
@@ -1303,6 +1320,7 @@ export class FieldGroupMutationService extends BaseService {
       select: (tableName: string, options: SelectOptions) =>
         tx.select<Record<string, unknown>>(tableName, options),
       exact: params.exact === true,
+      sharedPartAlone: params.sharedPartAlone === true,
     };
     await writeScope.run(
       newWriteScope(tx.getDrizzle(), params.access, connection),

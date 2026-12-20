@@ -944,8 +944,8 @@ describe("the label the stamp is taken over", () => {
     // Both surfaces, because they can disagree — the label is what the stamp is
     // taken over, so a version reaching one and not the other would key
     // artifacts on a value the label never carried.
-    expect(JSON.parse(sharedStyleInputsLabel(inputs()))[0]).toBe("v17");
-    expect(sharedStyleInputsId(inputs())).toMatch(/^v17:[0-9a-z]+$/);
+    expect(JSON.parse(sharedStyleInputsLabel(inputs()))[0]).toBe("v18");
+    expect(sharedStyleInputsId(inputs())).toMatch(/^v18:[0-9a-z]+$/);
   });
 
   it("refuses every sheet stored before blocks lost their outer margins", () => {
@@ -958,7 +958,7 @@ describe("the label the stamp is taken over", () => {
     const label: unknown[] = JSON.parse(sharedStyleInputsLabel(inputs()));
     const before = `v3:${hashId(JSON.stringify(["v3", ...label.slice(1)]))}`;
     expect(now).not.toBe(before);
-    expect(now?.startsWith("v17:")).toBe(true);
+    expect(now?.startsWith("v18:")).toBe(true);
   });
 
   it("refuses every sheet stored before parts took properties from a wrapping root", () => {
@@ -1119,6 +1119,27 @@ describe("the label the stamp is taken over", () => {
     const before = `v16:${hashId(JSON.stringify(["v16", ...label.slice(1)]))}`;
     expect(now).not.toBe(before);
     expect(stampedUnderCurrentEncoding(before)).toBe(false);
+  });
+
+  it("refuses every sheet stored before a text style replaced its element's row", () => {
+    // `v18` writes the heading rows apart from the baseline, on
+    // the elements wearing no text style. A `v17` sheet lays the row under a
+    // heading's text style, so a case or font the text style leaves unset
+    // comes from the row: recompiled, not served. Rebuilt from the label the
+    // old compiler wrote.
+    const now = sharedStyleInputsId(inputs());
+    const label: unknown[] = JSON.parse(sharedStyleInputsLabel(inputs()));
+    const before = `v17:${hashId(JSON.stringify(["v17", ...label.slice(1)]))}`;
+    expect(now).not.toBe(before);
+    expect(stampedUnderCurrentEncoding(before)).toBe(false);
+  });
+
+  it("moves when a heading's row moves", () => {
+    const rowAt = (size: string) =>
+      sharedStyleInputsId(
+        inputs({ elementRows: { h2: { base: { base: { fontSize: size } } } } })
+      );
+    expect(rowAt("40px")).not.toBe(rowAt("44px"));
   });
 
   it("moves when a container's child gap moves", () => {

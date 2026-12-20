@@ -47,6 +47,7 @@ import {
   type BaseListOptions,
   type BaseListResult,
 } from "../../../shared/base-registry-service";
+import { isDuplicate } from "../../../shared/lib/unique-violation";
 import type { Logger } from "../../../shared/types";
 import type { SingleConfig } from "../../../singles/config/types";
 import {
@@ -1788,12 +1789,8 @@ export class SingleRegistryService extends BaseRegistryService<
     | { status: "error"; error: string }
   > {
     const message = error instanceof Error ? error.message : String(error);
-    const isDuplicate =
-      message.toLowerCase().includes("already exists") ||
-      message.toLowerCase().includes("duplicate") ||
-      message.toLowerCase().includes("unique constraint");
 
-    if (!isDuplicate) {
+    if (!isDuplicate(error)) {
       return { status: "error", error: message };
     }
 

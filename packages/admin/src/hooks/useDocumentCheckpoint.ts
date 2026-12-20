@@ -37,6 +37,7 @@
  */
 
 import { useCallback, useMemo, useRef } from "react";
+import { useFormContext } from "react-hook-form";
 
 import {
   useDocumentIdentity,
@@ -44,6 +45,7 @@ import {
   useDocumentRecordingVersion,
 } from "@admin/components/features/entries/EntryForm/EntryFormContext";
 import { useEntryLocale } from "@admin/components/features/entries/EntryLocaleContext";
+import { unansweredFieldsOf } from "@admin/components/features/entries/unanswered-fields";
 import {
   autosaveScopeFor,
   documentRecordingKey,
@@ -137,16 +139,23 @@ export function useDocumentCheckpoint({
   // The version the editor's edits began from, read at flush as the editor's
   // own recording reads it: a restore of this point is then judged by it.
   const startedFrom = useDocumentRecordingVersion();
+  // None around a surface drawn in a preview or a picker, whatever the type says.
+  const form = useFormContext() as ReturnType<typeof useFormContext> | null;
 
   const save = useCallback(async () => {
     if (!scope) throw new Error("checkpoint: no document to record against");
     const version = startedFrom?.();
+    // As the form's own recording: without the fields the document's answer
+    // left out and nobody changed, which the form shows blank.
+    const values = form
+      ? unansweredFieldsOf(form).recorded(snapshotRef.current)
+      : snapshotRef.current;
     const recorded =
       version === undefined
-        ? snapshotRef.current
-        : { ...snapshotRef.current, [DOCUMENT_VERSION_KEY]: version };
+        ? values
+        : { ...values, [DOCUMENT_VERSION_KEY]: version };
     return versionApi.saveAutosave(scope, recorded, locale ?? null);
-  }, [scope, locale, startedFrom]);
+  }, [scope, locale, startedFrom, form]);
 
   /*
    * Keyed the same way the form's own recording is, so the two describe the

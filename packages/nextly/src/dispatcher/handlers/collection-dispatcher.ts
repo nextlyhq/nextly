@@ -110,7 +110,6 @@ import { generateRuntimeSchema } from "../../domains/schema/services/runtime-sch
 import { withSchemaChangeExcluded } from "../../domains/schema/services/schema-change-exclusion";
 import type { FieldResolution } from "../../domains/schema/services/schema-change-types";
 import { assertNoNewSiblingClashes } from "../../domains/schema/sibling-fields";
-import { loadUiSchema } from "../../domains/schema/ui-schema/loader";
 import { NextlyError } from "../../errors";
 import {
   applyPluginAdminViews,
@@ -1086,7 +1085,7 @@ const COLLECTIONS_METHODS: Record<
       const { fields: sentFields } = body as { fields: unknown[] };
       if (!sentFields) throw new Error("fields is required in request body");
       const previewLocalized = readRequestLocalized(body);
-      // Same rules as the ui-schema.json mirror (see api/fields-payload):
+      // Same rules as ui-schema.json has (see api/fields-payload):
       // an invalid field must fail HERE, not only at the file write, or
       // the DB and the committed manifest diverge silently.
       // A field name the collection already holds keeps working whatever its case.
@@ -1252,7 +1251,7 @@ const COLLECTIONS_METHODS: Record<
         throw new Error("Schema changes must be confirmed");
       }
       if (!sentFields) throw new Error("fields is required in request body");
-      // Same rules as the ui-schema.json mirror (see api/fields-payload):
+      // Same rules as ui-schema.json has (see api/fields-payload):
       // an invalid field must fail HERE, not only at the file write, or
       // the DB and the committed manifest diverge silently.
       // The lifecycle the Builder's pending settings ask for, read (and a malformed value refused)
@@ -2527,15 +2526,15 @@ async function writerSaveOf(change: WriterChange): Promise<
     });
   }
   const logger = getLoggerFromDI() ?? consoleLogger;
+  const { definitionBeforeSave } = await import(
+    "../../domains/schema/builder-save/definition-before"
+  );
   const dynamic = new DynamicCollectionService(adapter, logger);
   const before = change.collection.fields ?? [];
   const { save, fields } = saveOfSchemaChange({
     slug: change.slug,
     table: change.collection.tableName,
-    definition: await loadUiSchema({
-      projectRoot: setup.projectRoot,
-      uiSchemaFile: setup.config.db.uiSchemaFile,
-    }),
+    definition: await definitionBeforeSave(setup),
     row: change.collection,
     fields: change.fields,
     localized: change.localized,

@@ -425,17 +425,16 @@ export const LINK_NAME_WORDS = {
 } as const;
 
 /**
- * Under a linked Box, Card or Column's Link, where a block inside it has an
- * effect that draws it over the container's link, so a click there stops
- * following it; "Show me" selects that block.
+ * Under a linked Box, Card or Column's Link, where a block inside it scrolls
+ * and so keeps its clicks; "Show me" selects that block.
  */
-export const LINK_EFFECT_WORDS = {
+export const LINK_SCROLL_WORDS = {
   showMe: "Show me",
 } as const;
 
-/** The line naming the block whose effect shrinks a container's link. */
-export function effectShrinksLink(block: string, container: string): string {
-  return `An effect on ${block} makes only part of this ${container} clickable.`;
+/** The line naming the block that scrolls inside a linked container. */
+export function scrollKeepsClicks(block: string, container: string): string {
+  return `${block} scrolls, so a click on it doesn't open this ${container}'s link.`;
 }
 
 /**
