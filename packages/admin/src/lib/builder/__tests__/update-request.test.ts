@@ -12,6 +12,7 @@ import type { BuilderSettingsValues } from "@admin/components/features/schema-bu
 import { settingChanges } from "../settings-changes";
 import {
   collectionSettingsUpdate,
+  fieldGroupSettingsUpdate,
   singleSettingsUpdate,
 } from "../update-request";
 
@@ -52,4 +53,91 @@ describe("a settings save's review workflow", () => {
       );
     });
   }
+});
+
+// Left out, a setting means "as it is": sent where the save did not change it, what the page shows
+// for an unset one would be stored as if chosen.
+describe("a settings save's icon, category and number of versions kept", () => {
+  const sent = (
+    update: (typeof BUILDERS)[number][1],
+    before: BuilderSettingsValues,
+    after: BuilderSettingsValues
+  ) => update(after, settingChanges(before, after));
+
+  for (const [kind, update] of BUILDERS) {
+    it(`sends none of them for a ${kind} save that changes another setting`, () => {
+      const loaded = { ...LOADED, icon: "", versionsMaxPerDoc: 50 };
+      const updates = sent(update, loaded, { ...loaded, description: "New" });
+      expect(updates).toMatchObject({ description: "New", versions: true });
+      expect(updates).not.toHaveProperty("icon");
+      expect(updates).not.toHaveProperty("admin");
+      expect(updates).not.toHaveProperty("versionsMaxPerDoc");
+    });
+
+    it(`sends the icon a ${kind} save chooses`, () => {
+      const updates = sent(
+        update,
+        { ...LOADED, icon: "" },
+        { ...LOADED, icon: "Link" }
+      );
+      expect(updates).toMatchObject(
+        kind === "collection" ? { icon: "Link" } : { admin: { icon: "Link" } }
+      );
+    });
+
+    it(`sends the limit a ${kind} save changes, and the default by name`, () => {
+      const ten = { ...LOADED, versionsMaxPerDoc: 10 };
+      const unlimited = { ...LOADED, versionsMaxPerDoc: false as const };
+      expect(sent(update, LOADED, ten)).toHaveProperty("versionsMaxPerDoc", 10);
+      expect(sent(update, ten, unlimited)).toHaveProperty(
+        "versionsMaxPerDoc",
+        false
+      );
+      expect(sent(update, ten, LOADED)).toHaveProperty(
+        "versionsMaxPerDoc",
+        null
+      );
+    });
+
+    // Turned off and on again on one page, the limit it still shows is unchanged, and the server
+    // gives a history turned on the default where none is sent.
+    it.each([
+      ["no limit", false, false],
+      ["a number", 10, 10],
+      ["the default", undefined, null],
+    ] as const)(
+      `sends the limit shown where a ${kind} save turns its history on (%s)`,
+      (_name, shown, expected) => {
+        const off = { ...LOADED, versions: false, versionsMaxPerDoc: shown };
+        expect(sent(update, off, { ...off, versions: true })).toHaveProperty(
+          "versionsMaxPerDoc",
+          expected
+        );
+      }
+    );
+
+    it(`says nothing of the limit for a ${kind} that keeps no history`, () => {
+      const off = { ...LOADED, versions: false, versionsMaxPerDoc: 10 };
+      expect(sent(update, LOADED, off)).not.toHaveProperty("versionsMaxPerDoc");
+    });
+  }
+
+  it("sends a field group's icon and category only where the save changes them", () => {
+    const loaded: BuilderSettingsValues = {
+      singularName: "Hero",
+      slug: "hero",
+      icon: "",
+      category: "Layout",
+    };
+    const save = (after: BuilderSettingsValues) =>
+      fieldGroupSettingsUpdate(after, settingChanges(loaded, after));
+    expect(save({ ...loaded, singularName: "Banner" })).toEqual({
+      label: "Banner",
+      description: undefined,
+    });
+    expect(save({ ...loaded, icon: "Star" })).toMatchObject({
+      admin: { icon: "Star" },
+    });
+    expect(save({ ...loaded, category: "" }).admin).toEqual({ category: "" });
+  });
 });
