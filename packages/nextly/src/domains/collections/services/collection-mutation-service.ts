@@ -522,6 +522,7 @@ import {
   type RewriteCopiesDecided,
 } from "../../versions/field-rewrite-copies";
 import { languagesHoldingWorkingDrafts } from "../../versions/held-working-drafts";
+import { leftOverText } from "../../versions/left-over-text";
 import { recordOverwriteIfAsked } from "../../versions/overwrite-record";
 import {
   combinedDraft,
@@ -547,6 +548,7 @@ import {
   nameVerdict,
   type PendingChange,
   languageChangesAlone,
+  leftOverRefused,
   pendingChangesInSaveOrder,
   type PendingStructure,
   promotionBlockers,
@@ -558,7 +560,10 @@ import {
   withVerdictState,
 } from "../../versions/publish-all-plan";
 import { hasLifecycle } from "../../versions/recorded-status";
-import { removePendingChangeJudged } from "../../versions/remove-pending-change";
+import {
+  clearLeftOverText,
+  removePendingChangeJudged,
+} from "../../versions/remove-pending-change";
 import {
   buildRestorePayload,
   type ComponentSchemas,
@@ -7401,6 +7406,9 @@ export class CollectionMutationService extends BaseService {
     );
     const tableName = collectionTableName(collection, params.collectionName);
     const judging = await this.pendingChangeJudging(params, collection);
+    // Resolved before the transaction: they take a pooled connection.
+    const authenticatedScope = params.updateUnderLock?.authenticatedScope;
+    const grants = await this.resolvedGrants(params.user, authenticatedScope);
     // Set by a refusal inside the transaction, answered once it rolls back.
     const staleWrite: StaleWriteHolder = {};
     // The drafts it removed, counted by the delete made under the lock.
@@ -7477,6 +7485,28 @@ export class CollectionMutationService extends BaseService {
           () => this.refuseIfPendingChangeMoved(tx, judging, staleWrite),
           { main: undefined, language: undefined }
         );
+        await clearLeftOverText(tx, discardedRef, {
+          keys: () =>
+            partKeysOf(collectionFields(collection), {
+              executor: tx.getDrizzle(),
+            }),
+          mayChange: async (names, values) => {
+            const data = structuredClone(values);
+            await applyFieldWriteAccess({
+              kind: "collection",
+              slug: params.collectionName,
+              data,
+              operation: "update",
+              user: params.user,
+              authenticatedScope,
+              // Server code that names no one discards as itself.
+              overrideAccess: params.user === undefined,
+              id: params.entryId,
+              grants,
+            });
+            return names.filter(name => name in data);
+          },
+        });
         // The author's unsaved work recorded in the discarded language goes
         // with it, so the editor no longer offers to restore what they threw
         // away. Their work recorded in another language stays.
@@ -19644,9 +19674,7 @@ export class CollectionMutationService extends BaseService {
     };
     // The shared fields a pending change may not publish, and the live
     // document they were judged against; see `SharedValuesOutOfDateError`.
-    let outOfDateShared:
-      | { fields: string[]; live: Record<string, unknown> }
-      | undefined;
+    let outOfDateShared: Parameters<RefuseSharedFields>[0] | undefined;
     // A write refused under the row lock: a promotion, for what its stored
     // relations hold once locked, or a conditional write, for a value no
     // longer the one its writer read; read after the transaction, as above.
@@ -21412,6 +21440,23 @@ export class CollectionMutationService extends BaseService {
                     ),
                     locale: draftLocaleKey,
                   });
+                const leftOver = promoteParts?.shared
+                  ? await leftOverText(
+                      await promoteRepo.findAllWorkingDrafts(promoteRef),
+                      await this.pendingStructureOf(tx, {
+                        row: preUpdateRow as Record<string, unknown>,
+                        collectionName: params.collectionName,
+                        entryId: params.entryId,
+                        tableName,
+                        fields,
+                        manyToManyFields,
+                      })
+                    )
+                  : [];
+                if (leftOver.length > 0) {
+                  outOfDateShared = leftOverRefused(leftOver, live);
+                  throw new SharedValuesOutOfDateError();
+                }
                 const stale = await outOfDateSharedFields(tx, {
                   ref: {
                     scopeKind: "collection",
@@ -23140,8 +23185,7 @@ export class CollectionMutationService extends BaseService {
             kind: "collection",
             slug: params.collectionName,
             entryId: params.entryId,
-            fields: outOfDateShared.fields,
-            live: outOfDateShared.live,
+            ...outOfDateShared,
             user: params.user,
             overrideAccess: params.overrideAccess && !params.routeAuthorized,
             authenticatedScope: params.authenticatedScope,

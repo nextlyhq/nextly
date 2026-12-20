@@ -35,6 +35,7 @@ import {
 
 import { SHARED_PART_ALONE } from "./changed-parts";
 import { canonicalJson, storeDraftSave } from "./draft-save";
+import { leftOverTold } from "./left-over-refusal";
 import type { VersionCaptureService } from "./version-capture-service";
 import { registerVersionPinHolder, versionPins } from "./version-pins";
 import type { VersionRef } from "./versions-repository";
@@ -258,7 +259,7 @@ export async function readableFieldNames(
 }
 
 const CONFLICT_MESSAGES: Record<
-  SharedFieldsConflictPublicData["reason"],
+  Exclude<SharedFieldsConflictPublicData["reason"], "restored-text-not-placed">,
   string
 > = {
   "shared-fields-out-of-date":
@@ -283,6 +284,8 @@ export async function sharedValuesConflict(
     fields: readonly string[];
     live: Record<string, unknown>;
     reason?: SharedFieldsConflictPublicData["reason"];
+    /** The languages a refusal over restored text is over. */
+    locales?: readonly string[];
   }
 ): Promise<NextlyError> {
   const reason = args.reason ?? "shared-fields-out-of-date";
@@ -291,13 +294,18 @@ export async function sharedValuesConflict(
     args.fields,
     args.live
   );
+  const told =
+    reason === "restored-text-not-placed"
+      ? await leftOverTold(args, args.locales ?? [])
+      : { message: CONFLICT_MESSAGES[reason] };
   return NextlyError.conflict({
     reason: "state",
-    message: CONFLICT_MESSAGES[reason],
+    message: told.message,
     data: {
       reason,
       fields: named,
       ...(hidden > 0 ? { hiddenCount: hidden } : {}),
+      ...("locales" in told ? { locales: told.locales } : {}),
     },
     logContext: {
       reason,

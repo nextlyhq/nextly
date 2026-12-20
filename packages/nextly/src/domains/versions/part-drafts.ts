@@ -28,6 +28,7 @@
 import { isServicesRegistered } from "../../di/service-access";
 import { addressableFields } from "../../shared/addressable-fields";
 import { SYSTEM_TEXT_FIELD_NAMES } from "../collections/system-text-fields";
+import { instanceHeld } from "../field-groups/one-instance";
 import { extractFieldGroupReferences } from "../field-groups/storage/field-group-field-type";
 import { resolveLocalizedFieldNames } from "../i18n/classify-fields";
 import { perLanguageFieldNames } from "../i18n/per-language-fields";
@@ -47,6 +48,11 @@ import {
 } from "../i18n/shared-structure";
 
 import { SHARED_PART_ALONE, type ChangedParts } from "./changed-parts";
+import {
+  keepingLeftOver,
+  leftOverFields,
+  withoutLeftOver,
+} from "./left-over-text";
 import type {
   VersionRef,
   VersionRow,
@@ -300,8 +306,11 @@ function structuredSharesChanged(
     if (!values) return { shared: true, language: true };
     const before = splitSharedStructure(values.before[name], shape);
     const after = splitSharedStructure(values.after[name], shape);
+    // No instance reads as an empty list and is sent as nothing: the same, where one is held.
+    const held = (structure: unknown) =>
+      shape.kind === "group" ? instanceHeld(structure) : structure;
     // A structure coming to be, or going, is a change of the shared part (`sameStructure`).
-    shared ||= !sameStructure(before.structure, after.structure);
+    shared ||= !sameStructure(held(before.structure), held(after.structure));
     language ||= !sameShare(before.overlay ?? {}, after.overlay ?? {});
   }
   return { shared, language };
@@ -449,7 +458,10 @@ export function combinedDraft(
   parts: PartDrafts,
   source: StructureSource
 ): Record<string, unknown> {
-  const shared = valuesOf(parts.shared);
+  const shared = withoutLeftOver(
+    valuesOf(parts.shared),
+    source.keys.structured
+  );
   const language = valuesOf(parts.language);
   const combined: Record<string, unknown> = {
     ...base,
@@ -551,13 +563,27 @@ export async function storePartDrafts(
     structured.shared ||
     touches(input.keys.shared)
   ) {
+    const next = {
+      ...pick(input.document, input.keys.shared),
+      ...structuredShares(input.document, input.keys, "structure"),
+    };
+    const { structured: shapes } = input.keys;
+    // Every language's part is read only where the stored shared one still holds text.
+    const leftOver =
+      leftOverFields(valuesOf(input.existing.shared), shapes).length > 0;
     await repo.upsertWorkingDraft({
       ref: input.ref,
       locale: SHARED_DRAFT_SLOT,
-      snapshot: {
-        ...pick(input.document, input.keys.shared),
-        ...structuredShares(input.document, input.keys, "structure"),
-      },
+      snapshot: leftOver
+        ? keepingLeftOver(
+            next,
+            {
+              locale: input.locale,
+              parts: await repo.findAllWorkingDrafts(input.ref),
+            },
+            shapes
+          )
+        : next,
       createdBy: input.createdBy,
       parts: draftSlotParts(SHARED_DRAFT_SLOT),
     });

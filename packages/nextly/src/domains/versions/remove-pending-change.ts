@@ -8,8 +8,14 @@
 
 import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 
-import { SHARED_DRAFT_SLOT } from "./part-drafts";
-import { releaseSharedBase } from "./shared-publish-base";
+import { leftOverFields, withoutLeftOver } from "./left-over-text";
+import {
+  draftSlotParts,
+  draftsKeptByPart,
+  type PartKeys,
+  SHARED_DRAFT_SLOT,
+} from "./part-drafts";
+import { releaseSharedBase, snapshotRecord } from "./shared-publish-base";
 import type { VersionCheck } from "./stale-version";
 import { VersionsRepository, type VersionRef } from "./versions-repository";
 
@@ -52,6 +58,50 @@ export async function removePendingChangeJudged<T>(
     await releaseSharedBase(tx, draft.ref, slot);
   }
   return { removed, judged };
+}
+
+/**
+ * Take the text an earlier release left in the shared part (`left-over-text`) out of a document no
+ * language waits on any more, after a discard, whether or not that discard found a change of its
+ * own: it belongs to no change, so nothing else would ever remove it. Other shared values waiting
+ * there stay: they may be somebody else's. So does the text of a field `mayChange` leaves out,
+ * which holds up no publish.
+ *
+ * @experimental
+ */
+export async function clearLeftOverText(
+  tx: TransactionContext,
+  ref: VersionRef,
+  judge: {
+    keys: () => Promise<PartKeys>;
+    /** Of `fields`, those the caller may change, told the values that hold them. */
+    mayChange: (
+      fields: string[],
+      values: Record<string, unknown>
+    ) => Promise<string[]>;
+  }
+): Promise<void> {
+  if (!draftsKeptByPart()) return;
+  const versions = new VersionsRepository(tx);
+  const waiting = await versions.findAllWorkingDrafts(ref);
+  const shared = waiting.find(draft => draft.locale === SHARED_DRAFT_SLOT);
+  if (!shared || waiting.length > 1) return;
+  const values = snapshotRecord(shared.snapshot);
+  const { structured } = await judge.keys();
+  const fields = leftOverFields(values, structured);
+  if (fields.length === 0) return;
+  const cleared = await judge.mayChange(fields, values);
+  if (cleared.length === 0) return;
+  await versions.upsertWorkingDraft({
+    ref,
+    locale: SHARED_DRAFT_SLOT,
+    snapshot: withoutLeftOver(
+      values,
+      new Map([...structured].filter(([name]) => cleared.includes(name)))
+    ),
+    createdBy: shared.createdBy,
+    parts: draftSlotParts(SHARED_DRAFT_SLOT),
+  });
 }
 
 /** Whether `ref` holds a working draft in any of `slots`. */
