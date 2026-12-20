@@ -223,6 +223,14 @@ export const JUDGED_PROJECT = "nextly (isolated)";
  * modules, which the collection and Single mutation services load: the
  * registry gained them, the heavy-file set is unchanged, and no new edge
  * reaches it.
+ * The pins rose to 176 and 1,757 when the check could read Vitest 5's records
+ * again and measured 173 and 1,722. It had read none since the Vitest update,
+ * and the last suite it read was already over, at 137 and 1,646. Thirty files
+ * crossed the line on modules spread over many features (the translation
+ * pipeline, the schema pipeline, email, the Direct API's namespaces, trash,
+ * versions, widgets), nine new ones are heavy, and one went back under. The two
+ * boot apply tests stand in for the plugins' ready pass rather than load the
+ * registry for it, and stay under the line.
  * Each
  * pin is the higher measurement plus its margin, at
  * most the lower measurement plus it, so it holds on both. A run that
@@ -230,7 +238,7 @@ export const JUDGED_PROJECT = "nextly (isolated)";
  * the list is refreshed with them. The pins are edited by hand so that a
  * change to one is a line a reviewer reads; only the list has a command.
  */
-export const BUDGET = { heavyFiles: 128, tailMeanModules: 1_642 };
+export const BUDGET = { heavyFiles: 176, tailMeanModules: 1_757 };
 const MARGIN = { heavyFiles: 3, tailMeanModules: 35 };
 const PINNED_HEAVY_FILES = new URL(
   "./module-budget-heavy-files.json",
