@@ -61,6 +61,10 @@ const valuesOf = (snapshot: unknown): Values => {
  * `each` answers it. An instance names its field group only where its field offers several, so no
  * text of any other field is touched: a value kept whole from before its container kept its
  * languages apart still reads as it did.
+ *
+ * A value held as JSON text is read at every step, as the split and the assembly read it. One
+ * `each` changes comes back as values, which both read too; one it changes nothing in comes back
+ * exactly as it came.
  */
 function atEachPlace(
   value: unknown,
@@ -88,20 +92,23 @@ function atEachPlace(
     }
     return next;
   };
+  const read = parsedValue(value);
   if (shape.kind === "group") {
-    const held = instanceHeld(value);
+    const held = instanceHeld(read);
     if (!isPlainObject(held)) return value;
     const kind = readFieldGroupType(held) ?? around;
-    return level(held, shapeOfRow(held, shape), path, kind);
+    const next = level(held, shapeOfRow(held, shape), path, kind);
+    return next === held ? value : next;
   }
-  if (!Array.isArray(value)) return value;
-  const keys = rowKeys(value);
-  return value.map((row: unknown, index) => {
+  if (!Array.isArray(read)) return value;
+  const keys = rowKeys(read);
+  const rows = read.map((row: unknown, index) => {
     const key = keys[index];
     return isPlainObject(row) && key !== undefined
       ? level(row, shapeOfRow(row, shape), [...path, key], around)
       : row;
   });
+  return rows.every((row, index) => row === read[index]) ? value : rows;
 }
 
 /** Every place `value`, a field's shared part, holds text in. */
@@ -146,10 +153,15 @@ export function withoutLeftOver(
     ...Object.fromEntries(
       fields.map(name => [
         name,
-        atEachPlace(shared[name], structured.get(name)!, (values, _at, texts) =>
-          Object.fromEntries(
-            Object.entries(values).filter(([key]) => !texts.includes(key))
-          )
+        atEachPlace(
+          shared[name],
+          structured.get(name)!,
+          (values, _at, texts) =>
+            texts.some(key => !isBlank(values[key]))
+              ? Object.fromEntries(
+                  Object.entries(values).filter(([key]) => !texts.includes(key))
+                )
+              : values
         ),
       ])
     ),
@@ -267,10 +279,10 @@ export function keepingLeftOver(
         const kept = textPlaces(shared[name], shape).filter(
           place => languagesWithout(name, place, others).length > 0
         );
-        const value = atEachPlace(next[name], shape, (values, at) => ({
-          ...values,
-          ...kept.find(place => samePlace(place, at))?.texts,
-        }));
+        const value = atEachPlace(next[name], shape, (values, at) => {
+          const left = kept.find(place => samePlace(place, at));
+          return left ? { ...values, ...left.texts } : values;
+        });
         return [[name, value]];
       })
     ),
