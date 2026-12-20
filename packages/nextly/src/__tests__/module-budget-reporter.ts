@@ -344,6 +344,11 @@ function describeMeasured(measured: Measured, budget?: typeof BUDGET): string {
   );
 }
 
+/** Whether `value` is a plain map of names to values, as JSON objects are. */
+function isMap(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 /** The version of Vitest's record format that {@link Records} describes. */
 const RECORDS_VERSION = 2;
 
@@ -365,14 +370,24 @@ interface Records {
  * another way is named as that, and not as a file without a record.
  */
 export function unreadableShape(records: unknown): string | undefined {
-  const { version, projects } = (records ?? {}) as Partial<Records>;
+  const { version, projects } = (
+    isMap(records) ? records : {}
+  ) as Partial<Records>;
   const advice =
     "correct Records and what reads it in src/__tests__/module-budget-reporter.ts";
   if (version !== RECORDS_VERSION) {
     return `Vitest's record has another shape: version ${String(version)}, and this reads version ${RECORDS_VERSION}; ${advice}`;
   }
-  for (const project of Object.values(projects ?? {})) {
-    for (const [file, record] of Object.entries(project.files ?? {})) {
+  if (!isMap(projects)) {
+    return `Vitest's record has another shape: it lists no projects under "projects"; ${advice}`;
+  }
+  for (const [name, project] of Object.entries(projects)) {
+    // An empty map is a project that recorded no file yet: a file looked up
+    // in it is then named as one without a record, which is what it is.
+    if (!isMap(project) || !isMap(project.files)) {
+      return `Vitest's record has another shape: the project ${name} lists no files under "files"; ${advice}`;
+    }
+    for (const [file, record] of Object.entries(project.files)) {
       if (!Array.isArray((record as Partial<typeof record> | null)?.deps)) {
         return `Vitest's record has another shape: the one of ${file} lists no modules under "deps"; ${advice}`;
       }

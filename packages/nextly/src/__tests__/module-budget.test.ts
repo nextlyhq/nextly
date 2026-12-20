@@ -50,6 +50,28 @@ describe("unreadableShape", () => {
     );
     expect(unreadableShape(null)).toContain("another shape");
   });
+
+  it("names missing or empty-valued maps as another shape, not as a crash", () => {
+    expect(unreadableShape({ version: 2 })).toContain(
+      'it lists no projects under "projects"'
+    );
+    expect(
+      unreadableShape({ version: 2, projects: { nextly: null } })
+    ).toContain('the project nextly lists no files under "files"');
+    expect(
+      unreadableShape({ version: 2, projects: { nextly: { modules: [] } } })
+    ).toContain('the project nextly lists no files under "files"');
+  });
+
+  it("reads empty maps, so a missing file is named as one without a record", () => {
+    expect(unreadableShape({ version: 2, projects: {} })).toBeUndefined();
+    expect(
+      unreadableShape({
+        version: 2,
+        projects: { nextly: { modules: [], files: {} } },
+      })
+    ).toBeUndefined();
+  });
 });
 
 describe("measure", () => {
