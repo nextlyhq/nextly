@@ -36,6 +36,25 @@ export type UpdateSettings = Pick<
   | "hooks"
 >;
 
+/**
+ * An entity's admin options after an update: those it sends laid over the stored ones, so an
+ * option the update does not name stays. The one rule for a Single and a field group, whose
+ * updates send their options as one object; a collection's names each on its own
+ * (`entityAfterUpdate`). An option is cleared by sending its empty value.
+ */
+export function adminAfterUpdate(
+  stored: unknown,
+  sent: object
+): Record<string, unknown> {
+  const before = stored !== null && typeof stored === "object" ? stored : {};
+  return {
+    ...before,
+    ...Object.fromEntries(
+      Object.entries(sent).filter(([, value]) => value !== undefined)
+    ),
+  };
+}
+
 /** `previous` after the update: each named setting replaced, its fields as they are now. */
 export function entityAfterUpdate(
   previous: UiSchemaEntity,

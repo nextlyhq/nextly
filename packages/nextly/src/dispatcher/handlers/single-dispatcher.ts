@@ -87,6 +87,7 @@ import {
   reviewWithRowFillsSettled,
 } from "../../domains/schema/builder-save/single-row-fills";
 import { singleEntity } from "../../domains/schema/builder-save/stored-entity";
+import { adminAfterUpdate } from "../../domains/schema/builder-save/update-save";
 import { refuseMovesOffTheFile } from "../../domains/schema/field-moves/moves-road";
 import {
   parseFieldRenameAnswers,
@@ -1418,7 +1419,6 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
       const updateData: Record<string, unknown> = {};
       if (b.label !== undefined) updateData.label = b.label;
       if (b.description !== undefined) updateData.description = b.description;
-      if (b.admin !== undefined) updateData.admin = b.admin;
       if (b.status !== undefined) updateData.status = b.status;
       // i18n: persist the Internationalization toggle. `wasLocalized`/`isLocalized` drive the
       // companion provisioning below. `alterOmitLocalized` keeps translatable columns out of the
@@ -1475,7 +1475,8 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
               existing,
               updateData,
               fields: schemaFields,
-              // Its history and workflow, settled from the row re-read under the schema lock.
+              // Its history, workflow and admin options, settled from the row re-read under the
+              // schema lock.
               settle: current =>
                 settleSingleUnderLock(slug, b, schemaFields, current),
               isLocalized,
@@ -2347,9 +2348,10 @@ export function dispatchSingles(
 }
 
 /**
- * A Single update's version history and workflow judgement, settled from `current`, the row the
- * Single service re-read under the schema lock (`settleBuilderSave`, as every schema update settles
- * them): answers the history to write, where the update changes it.
+ * A Single update's version history, workflow judgement and admin options, settled from `current`,
+ * the row the Single service re-read under the schema lock (`settleBuilderSave`, as every schema
+ * update settles the first two; `adminAfterUpdate`): answers the history and the options to write,
+ * where the update changes them.
  */
 async function settleSingleUnderLock(
   slug: string,
@@ -2359,6 +2361,7 @@ async function settleSingleUnderLock(
     workflow?: string | null;
     status?: boolean;
     localized?: boolean;
+    admin?: Record<string, unknown>;
   },
   fields: readonly unknown[] | undefined,
   current: DynamicSingleRecord
@@ -2385,5 +2388,10 @@ async function settleSingleUnderLock(
       workflow: current.workflow,
     }
   );
-  return versions === undefined ? {} : { versions };
+  return {
+    ...(versions === undefined ? {} : { versions }),
+    ...(b.admin == null
+      ? {}
+      : { admin: adminAfterUpdate(current.admin, b.admin) }),
+  };
 }
