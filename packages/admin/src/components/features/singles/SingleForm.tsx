@@ -198,6 +198,7 @@ import {
 import { getDefaultValues } from "@admin/lib/form/default-values";
 import {
   holdsPlaceholders,
+  withoutPasswords,
   withoutPlaceholders,
 } from "@admin/lib/form/stored-references";
 import type { SidebarSectionProps } from "@admin/lib/plugins/component-registry";
@@ -1447,7 +1448,21 @@ export function SingleForm({
               // from the form, for the next save to remove.
               stored:
                 stored && !holdsPlaceholders(schema.fields, data)
-                  ? singleFormDefaults(schema, stored)
+                  ? singleFormDefaults(
+                      schema,
+                      // A save kept as a pending change answers with that
+                      // change. Any other answer is not what was saved, the
+                      // live row among them: the form keeps what it sent,
+                      // but for a typed password, which no answer gives back
+                      // and the next save would send again.
+                      intent === "save-working-draft" &&
+                        !hasPendingWorkingDraft(stored)
+                        ? {
+                            ...stored,
+                            ...withoutPasswords(schema.fields, data),
+                          }
+                        : stored
+                    )
                   : null,
             };
           },
