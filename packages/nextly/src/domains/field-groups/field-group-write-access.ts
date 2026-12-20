@@ -36,6 +36,10 @@ import {
   type FieldFunctions,
 } from "../../shared/lib/field-level-registry";
 import { isJsonBacked } from "../../shared/lib/normalize-stored-value";
+import {
+  takePutBackFromPending,
+  type PutBackFromLive,
+} from "../../shared/lib/put-back-in-draft";
 import { getFieldType } from "../schema/field-types/field-type-registry";
 import { resolveComponentFieldMap } from "../versions/tag-component-types";
 
@@ -582,6 +586,8 @@ export async function keepDeniedInDraft(params: {
   /** Whether any rule can deny the writer a value (`judgesStoredValues`). */
   judged: boolean;
   applyRules: (document: Record<string, unknown>) => Promise<void>;
+  /** Where `replaces` is a waiting change: what the save's first pass put back from live. */
+  putBack?: PutBackFromLive;
 }): Promise<void> {
   if (!params.judged) return;
   const pick = (document: Record<string, unknown>) =>
@@ -590,10 +596,15 @@ export async function keepDeniedInDraft(params: {
         .filter(name => Object.hasOwn(document, name))
         .map(name => [name, document[name]])
     );
+  const update = detachData(pick(params.draft));
+  const stored = detachData(pick(params.replaces));
+  const settled =
+    params.putBack && takePutBackFromPending(update, stored, params.putBack);
   const { kept } = await keepDeniedAtStored({
-    update: pick(params.draft),
-    stored: detachData(pick(params.replaces)),
+    update,
+    stored,
     applyRules: params.applyRules,
+    settled,
   });
   Object.assign(params.draft, kept);
 }

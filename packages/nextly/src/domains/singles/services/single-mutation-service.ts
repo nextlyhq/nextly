@@ -6230,6 +6230,11 @@ export class SingleMutationService extends BaseService {
               draft: pending,
               replaces,
               names: [...suppliedFieldNames],
+              putBack: existingDraft && {
+                live: storedForAccess,
+                paths: storedPaths,
+                values: storedValues,
+              },
               judged: judgesStoredValues(
                 { kind: "single", slug },
                 fieldConfigs,
