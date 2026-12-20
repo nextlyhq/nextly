@@ -41,6 +41,7 @@ import {
 import { readFieldGroupType } from "../../domains/field-groups/storage/field-group-type-key";
 import { getFieldType } from "../../domains/schema/field-types/field-type-registry";
 import { numberFieldStoresFractions } from "../../domains/schema/services/field-column-descriptor";
+import { exactNumber } from "../../domains/schema/value-conversion/value-readings";
 import type { ValidationPublicData } from "../../errors/public-data";
 import type {
   PluginFieldType,
@@ -52,7 +53,7 @@ import type {
 } from "../../plugins/contributions";
 import { addressableFields } from "../addressable-fields";
 
-import { compareDecimals, isDecimalText } from "./decimal-text";
+import { isDecimalText } from "./decimal-text";
 import { detachedField } from "./detached-field";
 import { applyFieldDefaults } from "./field-defaults";
 import {
@@ -408,13 +409,21 @@ function rule(field: ValidatableField, key: string): unknown {
  * A field's numeric rule `key`, in either spelling (on the field or under
  * `validation`). Exported so a caller deciding whether a field can be left
  * empty reads the same rule this validator enforces.
+ *
+ * MySQL's driver hands a number beyond 9007199254740991 in a stored definition
+ * back as text: it is the same rule, so it counts as its number. Any other
+ * text, `"5"` too, is no rule.
  */
 export function numberRule(
   field: ValidatableField,
   key: string
 ): number | undefined {
   const v = rule(field, key);
-  return typeof v === "number" ? v : undefined;
+  if (typeof v === "number") return v;
+  if (typeof v !== "string" || exactNumber(v) === null) return undefined;
+  const read = Number(v);
+  const size = Math.abs(read);
+  return size > Number.MAX_SAFE_INTEGER && size < Infinity ? read : undefined;
 }
 
 /**
@@ -453,7 +462,11 @@ function readsAsDecimalText(
   );
 }
 
-/** What a number, or a decimal's text, breaks of its field's bounds. */
+/**
+ * What a number, or a decimal's text, breaks of its field's bounds. A bound is
+ * a JavaScript number, so a text is judged as the number it names: SQLite may
+ * spell the very number of the bound with more digits than the bound has.
+ */
 function decimalBoundIssues(
   field: ValidatableField,
   value: number | string,
@@ -463,14 +476,15 @@ function decimalBoundIssues(
   const issues: ValidationIssue[] = [];
   const min = numberRule(field, "min");
   const max = numberRule(field, "max");
-  if (min !== undefined && compareNumbers(value, min) < 0) {
+  const judged = Number(value);
+  if (min !== undefined && judged < min) {
     issues.push({
       path,
       code: "TOO_LOW",
       message: `${label} must be at least ${min}.`,
     });
   }
-  if (max !== undefined && compareNumbers(value, max) > 0) {
+  if (max !== undefined && judged > max) {
     issues.push({
       path,
       code: "TOO_HIGH",
@@ -478,13 +492,6 @@ function decimalBoundIssues(
     });
   }
   return issues;
-}
-
-/** Two numbers compared; a decimal's text by its digits. */
-function compareNumbers(value: number | string, bound: number): number {
-  return typeof value === "number"
-    ? value - bound
-    : compareDecimals(value, bound);
 }
 
 /**

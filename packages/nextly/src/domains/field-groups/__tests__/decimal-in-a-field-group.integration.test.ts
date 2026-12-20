@@ -5,7 +5,7 @@
  * What separates a save that does from a plausible wrong one:
  * - the text is judged as the number it writes: a text that is no plain
  *   decimal is refused with the field's name, and so is one outside the
- *   field's bounds, compared by its digits rather than as a JavaScript number;
+ *   field's bounds, which are as exact as a JavaScript number;
  * - it is stored as written, never through a JavaScript number;
  * - the same value written another way ("1.25", 1.25, "1.250000") is no change:
  *   no version, nothing waiting, no conflict.
@@ -13,7 +13,14 @@
 import { afterEach, expect, it } from "vitest";
 
 import { perLanguageStorageSuite } from "../../../__tests__/storage-layout";
-import { defineFieldGroup, fieldGroup, number, text } from "../../../config";
+import {
+  defineFieldGroup,
+  fieldGroup,
+  group,
+  number,
+  repeater,
+  text,
+} from "../../../config";
 import { describeEachDialect } from "../../../plugins/__tests__/helpers/dialect-matrix";
 import {
   createTestNextly,
@@ -46,7 +53,14 @@ const MEASURE = defineFieldGroup({
     decimal("weight", { min: 0, max: 1_000_000_000_000_000_000 }),
     decimal("size"),
     decimal("length", { localized: false }),
+    decimal("fine", { scale: 10 }),
+    decimal("ownRate", { scale: 10, localized: true }),
+    decimal("heavy", { min: 1_000_000_000_000_000_000 }),
     number({ name: "pieces" }),
+    // Names of two words: a column's name is written otherwise than its field's.
+    decimal("unitPrice"),
+    group({ name: "packSize", fields: [decimal("netWeight")] }),
+    repeater({ name: "priceSteps", fields: [decimal("stepPrice")] }),
   ],
 });
 const PARCEL = defineFieldGroup({
@@ -64,21 +78,25 @@ const FIELDS = () => [
   } as never),
   fieldGroup({ name: "parcel", component: "parcel" } as never),
 ];
-const MEASURED = {
+// Made anew each time: a create writes the ids it gives into what it was handed.
+const measured = () => ({
   name: "a",
   weight: 1.25,
   size: -3.5,
   length: 1.5,
   pieces: 2,
-};
-const BODY = {
+  unitPrice: 1.25,
+  packSize: { netWeight: 2.75 },
+  priceSteps: [{ stepPrice: 3.125 }, { stepPrice: 4.5 }],
+});
+const body = () => ({
   title: "t",
   price: 1.5,
-  whole: MEASURED,
-  several: [MEASURED],
-  parcel: { packed: MEASURED },
+  whole: measured(),
+  several: [measured()],
+  parcel: { packed: measured() },
   status: "published",
-};
+});
 
 let current: TestNextly | undefined;
 afterEach(async () => {
@@ -123,14 +141,14 @@ describeEachDialect("a decimal in a field group", dialect => {
     if (kind === "entry") {
       id = String(
         (
-          (await api.create({ collection: "things", data: taken(BODY) }))
+          (await api.create({ collection: "things", data: taken(body()) }))
             .item as Doc
         ).id
       );
     } else {
       await api.updateSingle({
         slug: "thing",
-        data: { ...taken(BODY), _overwrite: true },
+        data: { ...taken(body()), _overwrite: true },
       });
     }
     return {
@@ -169,11 +187,19 @@ describeEachDialect("a decimal in a field group", dialect => {
     several: d.several,
     parcel: one(d.parcel),
   });
-  const weights = (d: Doc) => [
-    one(d.whole).weight,
-    one(d.several).weight,
-    one(one(d.parcel).packed).weight,
+  const rows = (d: Doc) => [
+    one(d.whole),
+    one(d.several),
+    one(one(d.parcel).packed),
   ];
+  const weights = (d: Doc) =>
+    rows(d).flatMap(row => [row.weight, row.unitPrice]);
+  /** The decimals in each instance's own group and repeater. */
+  const within = (d: Doc) =>
+    rows(d).map(row => [
+      (row.packSize as Doc | null)?.netWeight,
+      ...((row.priceSteps as Doc[] | null) ?? []).map(step => step.stepPrice),
+    ]);
   /** A value as its digits, however it is written. */
   const digits = (value: unknown) =>
     String(value)
@@ -192,16 +218,21 @@ describeEachDialect("a decimal in a field group", dialect => {
     async ({ kind, drafts, languages }) => {
       const place = await start(kind, drafts, languages);
       const first = await place.read();
-      expect(weights(first).map(digits)).toEqual(["1.25", "1.25", "1.25"]);
+      expect(weights(first).map(digits)).toEqual(Array(6).fill("1.25"));
 
       await place.save({ ...asRead(first), title: "new" });
       const held = await place.read(true);
       expect(held.title).toBe("new");
       expect(weights(held)).toEqual(weights(first));
+      expect(within(first).map(row => row.map(Number))).toEqual(
+        Array(3).fill([2.75, 3.125, 4.5])
+      );
+      expect(within(held)).toEqual(within(first));
       await place.save({ ...asRead(held), status: "published" });
       const live = await place.read();
       expect(live.title).toBe("new");
       expect(weights(live)).toEqual(weights(first));
+      expect(within(live)).toEqual(within(first));
     },
     60_000
   );
@@ -216,20 +247,19 @@ describeEachDialect("a decimal in a field group", dialect => {
       await place.save(asRead(first));
       const before = await place.versions();
       for (const weight of [1.25, "1.25", "1.250000", "01.2500"]) {
+        const same = { weight, unitPrice: weight };
         const sent = asRead(await place.read(true));
         await place.save({
           ...sent,
-          whole: { ...(sent.whole as Doc), weight },
-          several: [{ ...one(sent.several), weight }],
-          parcel: { packed: { ...one((sent.parcel as Doc).packed), weight } },
+          whole: { ...(sent.whole as Doc), ...same },
+          several: [{ ...one(sent.several), ...same }],
+          parcel: { packed: { ...one((sent.parcel as Doc).packed), ...same } },
         });
         expect(await place.versions(), String(weight)).toBe(before);
         // What waits is what was typed, the same number.
-        expect(weights(await place.read(true)).map(digits)).toEqual([
-          "1.25",
-          "1.25",
-          "1.25",
-        ]);
+        expect(weights(await place.read(true)).map(digits)).toEqual(
+          Array(6).fill("1.25")
+        );
       }
       await place.save({
         ...asRead(await place.read(true)),
@@ -281,7 +311,7 @@ describeEachDialect("a decimal in a field group", dialect => {
     60_000
   );
 
-  it("holds a text to the field's bounds by its digits", async () => {
+  it("holds a text to the field's bounds as the number it names", async () => {
     const place = await start("entry", true, false);
     const sent = asRead(await place.read());
     const save = (weight: unknown) =>
@@ -289,37 +319,53 @@ describeEachDialect("a decimal in a field group", dialect => {
     await expect(save("-0.000001")).rejects.toMatchObject({
       publicData: { errors: [expect.objectContaining({ code: "TOO_LOW" })] },
     });
-    // One more than the most allowed, which a JavaScript number can't tell.
-    await expect(save("1000000000000000000.000001")).rejects.toMatchObject({
+    await expect(save("1000000000000001000")).rejects.toMatchObject({
       publicData: { errors: [expect.objectContaining({ code: "TOO_HIGH" })] },
     });
+    // Nearer to the most allowed than a JavaScript number can tell.
+    await save("1000000000000000000.000001");
     for (const zero of ["-0", "0", "0.000"]) await save(zero);
+    // A minimum beyond what a JavaScript number may hold is checked as well.
+    const heavy = (value: unknown) =>
+      place.save({ ...sent, whole: { ...(sent.whole as Doc), heavy: value } });
+    await expect(heavy("999999999999999000")).rejects.toMatchObject({
+      publicData: { errors: [expect.objectContaining({ code: "TOO_LOW" })] },
+    });
+    await heavy("1000000000000000000");
   }, 60_000);
 
-  it("holds up no other language's publish, typed with more digits than the column keeps", async () => {
-    const place = await start("entry", true, true);
-    await place.save({ title: "d", status: "published" }, "de");
-    const typed = asRead(await place.read(true));
-    await place.save({
-      ...typed,
-      whole: { ...(typed.whole as Doc), length: 1.23456789 },
-    });
-    // Waits beside it, begun before the shared value went live.
-    await place.save({ title: "d2" }, "de");
-    await place.save({
-      ...asRead(await place.read(true)),
-      status: "published",
-    });
+  it.each([
+    ["with more digits than the column keeps", 1.23456789],
+    ["so small that SQLite spells it longer", 0.000986],
+    ["so long that SQLite spells it longer", 98765432109876.7],
+  ])(
+    "holds up no other language's publish, typed %s",
+    async (_, typedAs) => {
+      const place = await start("entry", true, true);
+      await place.save({ title: "d", status: "published" }, "de");
+      const typed = asRead(await place.read(true));
+      await place.save({
+        ...typed,
+        whole: { ...(typed.whole as Doc), length: typedAs },
+      });
+      // Waits beside it, begun before the shared value went live.
+      await place.save({ title: "d2" }, "de");
+      await place.save({
+        ...asRead(await place.read(true)),
+        status: "published",
+      });
 
-    const before = await place.versions();
-    await place.save(asRead(await place.read(true)));
-    expect(await place.versions()).toBe(before);
-    await place.save({ title: "d2", status: "published" }, "de");
-    expect(Number(one((await place.read()).whole).length)).toBeCloseTo(
-      1.234568,
-      6
-    );
-  }, 60_000);
+      const before = await place.versions();
+      await place.save(asRead(await place.read(true)));
+      expect(await place.versions()).toBe(before);
+      await place.save({ title: "d2", status: "published" }, "de");
+      expect(Number(one((await place.read()).whole).length)).toBeCloseTo(
+        typedAs,
+        6
+      );
+    },
+    60_000
+  );
 
   it("still records a text of digits beside it that changed by a character", async () => {
     const place = await start("entry", true, false);
@@ -338,8 +384,65 @@ describeEachDialect("a decimal in a field group", dialect => {
     await place.save({ status: "published" });
     const live = await place.read();
     expect(live.status).toBe("published");
-    expect(weights(live).map(digits)).toEqual(["1.25", "1.25", "1.25"]);
+    expect(weights(live).map(digits)).toEqual(Array(6).fill("1.25"));
   }, 60_000);
+
+  it.each(["entry", "single"] as const)(
+    "keeps a long number through every save, however the database spells it: %s",
+    async kind => {
+      const place = await start(kind, false, false);
+      const sent = [0, 1, 2, 3, 4, 5, 6].flatMap(after =>
+        ["123456789012345", "987654321098767", "-900719925474099"].map(all =>
+          after === 0 ? all : `${all.slice(0, -after)}.${all.slice(-after)}`
+        )
+      );
+      await place.save({
+        ...asRead(await place.read()),
+        several: sent.map(size => ({ ...measured(), size })),
+      });
+      const sizes = (d: Doc) => (d.several as Doc[]).map(row => row.size);
+      const first = sizes(await place.read());
+      expect(first.map(Number)).toEqual(sent.map(Number));
+      const before = await place.versions();
+      await place.save(asRead(await place.read()));
+      expect(await place.versions()).toBe(before);
+      await place.save({ ...asRead(await place.read()), title: "new" });
+      expect(sizes(await place.read())).toEqual(first);
+    },
+    60_000
+  );
+
+  it("goes back as it was read where the database writes it with an exponent", async () => {
+    const place = await start("entry", false, false);
+    const put = async (data: Doc) => {
+      await place.save({ ...asRead(await place.read()), ...data });
+      return one((await place.read()).whole).fine;
+    };
+    const fine = await put({ whole: { ...measured(), fine: 0.000012 } });
+    expect(Number(fine)).toBe(0.000012);
+    expect(await put({ title: "new" })).toBe(fine);
+    expect((await place.read()).title).toBe("new");
+  }, 60_000);
+
+  it.each(["entry", "single"] as const)(
+    "goes back as it was read where each language has its own: %s",
+    async kind => {
+      const place = await start(kind, false, true);
+      const rates = ["98765432109876.7", "-0.0000012"];
+      for (const ownRate of rates) {
+        const sent = asRead(await place.read());
+        await place.save({
+          ...sent,
+          whole: { ...(sent.whole as Doc), ownRate },
+        });
+        const read = one((await place.read()).whole).ownRate;
+        expect(Number(read)).toBe(Number(ownRate));
+        await place.save({ ...asRead(await place.read()), title: "new" });
+        expect(one((await place.read()).whole).ownRate).toBe(read);
+      }
+    },
+    60_000
+  );
 
   it.skipIf(dialect === "sqlite")(
     "stores every digit of a long decimal, and a change in its last",

@@ -9,12 +9,20 @@
  */
 import { exactNumber } from "../../domains/schema/value-conversion/value-readings";
 
-/** As a database writes a decimal: digits, at most one point, no exponent. */
-const DECIMAL_TEXT = /^-?\d+(\.\d+)?$/;
+/**
+ * As a database writes a decimal: digits, at most one point. SQLite keeps one
+ * as a floating-point number, which it writes with an exponent where it is
+ * very small or very large (`"1.2e-05"`, `"1.0e+22"`); no other exponent is one.
+ */
+const DECIMAL_TEXT = /^-?(\d+(\.\d+)?|\d\.\d+e[+-]\d{2,3})$/;
 
 /** Whether `value` is a decimal written as text, as a read of one gives it. */
 export function isDecimalText(value: unknown): value is string {
-  return typeof value === "string" && DECIMAL_TEXT.test(value);
+  return (
+    typeof value === "string" &&
+    DECIMAL_TEXT.test(value) &&
+    Number.isFinite(Number(value))
+  );
 }
 
 /**
@@ -31,47 +39,10 @@ export function decimalByValue(value: unknown): unknown {
   return exactValueOf(value) ?? value;
 }
 
-/**
- * Where `a` stands beside `b`: below it (negative), above it (positive) or
- * equal (0), read from their digits.
- */
-export function compareDecimals(
-  a: string | number,
-  b: string | number
-): number {
-  const [one, other] = [placeOf(a), placeOf(b)];
-  if (one.sign !== other.sign) return one.sign - other.sign;
-  const size =
-    one.point - other.point ||
-    (one.digits === other.digits ? 0 : one.digits < other.digits ? -1 : 1);
-  // Below zero, the longer number is the smaller; and never `-0` for equal.
-  return size === 0 ? 0 : size * one.sign;
-}
-
 /** A decimal's value in one spelling, or null for anything that is none. */
 function exactValueOf(value: unknown): string | null {
   if (typeof value === "number") {
     return Number.isFinite(value) ? exactNumber(String(value)) : null;
   }
   return isDecimalText(value) ? exactNumber(value) : null;
-}
-
-/**
- * A decimal as its sign, where its first digit stands before the point, and
- * its digits from there on: two of one sign and place compare as their digits
- * do, read from the left.
- */
-function placeOf(value: string | number): {
-  sign: -1 | 0 | 1;
-  point: number;
-  digits: string;
-} {
-  const exact = exactNumber(String(value)) ?? "0";
-  if (exact === "0") return { sign: 0, point: 0, digits: "" };
-  const [digits = "", exponent = "0"] = exact.replace(/^-/, "").split("e");
-  return {
-    sign: exact.startsWith("-") ? -1 : 1,
-    point: digits.length + Number(exponent),
-    digits,
-  };
 }

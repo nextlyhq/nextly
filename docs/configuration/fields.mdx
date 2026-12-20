@@ -375,11 +375,13 @@ number({ name: "rating", min: 1, max: 5, admin: { step: 1 } });
 
 A number is a whole number unless you give it `dbType: "decimal"`. PostgreSQL and MySQL store
 such a decimal exactly, to its `precision` and `scale`. SQLite keeps it as a floating-point
-number, which is exact up to 13 digits in all; a longer one can come back slightly different.
+number: inside a field group, one with more than 13 digits or below 0.001 can come back spelled
+a little differently (`98765432109876.7` as `"98765432109876.703"`), and a very small one with
+an exponent (`0.000012` as `"1.2e-05"`).
 
 Inside a field group, a decimal is read as text (`"1.250000"`), so that the read loses no
 digit. A save takes the text back as well as a number, and the same number written another way
-is no change.
+is no change. Its `min` and `max` are only as exact as an ordinary number.
 
 ---
 

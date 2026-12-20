@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { compareDecimals, isDecimalText, sameDecimal } from "./decimal-text";
+import { isDecimalText, sameDecimal } from "./decimal-text";
 
 describe("a decimal as text", () => {
   it("is digits with at most one point, as a database writes it", () => {
@@ -11,6 +11,10 @@ describe("a decimal as text", () => {
       "-3.50",
       "007",
       "12345678901234567890.5",
+      // As SQLite writes a very small or very large one, and no other exponent.
+      "1.2e-05",
+      "-1.0e-07",
+      "1.0e+22",
     ]) {
       expect(isDecimalText(text), text).toBe(true);
     }
@@ -22,6 +26,12 @@ describe("a decimal as text", () => {
       ".5",
       "+1",
       "1e3",
+      "1.2e-5",
+      "1e-05",
+      "12.5e-05",
+      "1.2E-05",
+      "1.2e05",
+      "1.0e+999",
       "1,25",
       "0x10",
       "Infinity",
@@ -44,6 +54,9 @@ describe("a decimal as text", () => {
       ["-0", "0"],
       ["0.000", 0],
       ["0.0000001", 1e-7],
+      ["1.2e-05", 0.000012],
+      ["-1.2e-05", "-0.0000120"],
+      ["1.0e+22", "10000000000000000000000"],
       ["1000000000000000000000000", 1e24],
     ] as const) {
       expect(sameDecimal(a, b), `${a} and ${b}`).toBe(true);
@@ -57,33 +70,6 @@ describe("a decimal as text", () => {
     expect(sameDecimal("1.25", "-1.25")).toBe(false);
     for (const value of ["", "heavy", null, undefined, NaN]) {
       expect(sameDecimal(value, value)).toBe(false);
-    }
-  });
-
-  it("stands below or above another by its digits", () => {
-    const rising = [
-      "-1000",
-      "-12.5",
-      "-12.49",
-      "-0.001",
-      "0.000",
-      "0.0009",
-      "0.001",
-      "9.99",
-      "10",
-      "99",
-      "100.000001",
-      "1234567890123456.123456",
-      "1234567890123456.123457",
-      1e24,
-    ];
-    for (const [at, value] of rising.entries()) {
-      for (const [other, than] of rising.entries()) {
-        expect(
-          Math.sign(compareDecimals(value, than)),
-          `${value} and ${than}`
-        ).toBe(Math.sign(at - other));
-      }
     }
   });
 });
