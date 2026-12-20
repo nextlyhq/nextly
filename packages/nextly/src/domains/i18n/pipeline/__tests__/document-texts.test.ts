@@ -249,6 +249,36 @@ describe("the texts a language's own column holds for a container", () => {
     ]);
   });
 
+  // Broken by taking such a text for the container's whole value: the list's rows are then missed.
+  it("are a group's and its list's beside a name the group no longer has, and none of that name", () => {
+    const credits: SharedStructureShape = {
+      kind: "group",
+      texts: ["author"],
+      inner: { points: POINTS },
+    };
+    expect(
+      held(
+        "credits",
+        { author: "Ana", retired: "old", points: { p1: { text: "a" } } },
+        credits
+      )
+    ).toEqual([
+      ["credits#.author", "Ana"],
+      ["credits#.points#p1.text", "a"],
+    ]);
+    // Held whole, as an earlier release kept it, it lists the same.
+    expect(
+      held(
+        "credits",
+        { author: "Ana", weight: 5, points: [{ id: "p1", text: "a" }] },
+        credits
+      )
+    ).toEqual([
+      ["credits#.author", "Ana"],
+      ["credits#.points#p1.text", "a"],
+    ]);
+  });
+
   it.each([null, "", "{", []])("are none of %j", stored => {
     expect(held("sections", stored, SECTIONS)).toEqual([]);
   });
