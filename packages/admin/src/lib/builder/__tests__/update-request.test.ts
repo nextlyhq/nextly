@@ -99,6 +99,23 @@ describe("a settings save's icon, category and number of versions kept", () => {
       );
     });
 
+    // Turned off and on again on one page, the limit it still shows is unchanged, and the server
+    // gives a history turned on the default where none is sent.
+    it.each([
+      ["no limit", false, false],
+      ["a number", 10, 10],
+      ["the default", undefined, null],
+    ] as const)(
+      `sends the limit shown where a ${kind} save turns its history on (%s)`,
+      (_name, shown, expected) => {
+        const off = { ...LOADED, versions: false, versionsMaxPerDoc: shown };
+        expect(sent(update, off, { ...off, versions: true })).toHaveProperty(
+          "versionsMaxPerDoc",
+          expected
+        );
+      }
+    );
+
     it(`says nothing of the limit for a ${kind} that keeps no history`, () => {
       const off = { ...LOADED, versions: false, versionsMaxPerDoc: 10 };
       expect(sent(update, LOADED, off)).not.toHaveProperty("versionsMaxPerDoc");

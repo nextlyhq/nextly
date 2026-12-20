@@ -37,9 +37,11 @@ function sharedSettings(
     // Toggling translation on provisions the companion locales table.
     localized: settings.i18n === true,
     versions: settings.versions === true,
-    // Retention travels with the switch, where this save changes it. The default is sent as null:
-    // a limit left out means "as it is", so one set back to the default would stay.
-    ...(settings.versions === true && changed(changes, "versionsMaxPerDoc")
+    // Retention goes along where this save changes it, or turns the history on: the server gives a
+    // history turned on the default where no limit is sent. The default is sent as null: a limit
+    // left out means "as it is", so one set back to the default would stay.
+    ...(settings.versions === true &&
+    (changed(changes, "versionsMaxPerDoc") || changed(changes, "versions"))
       ? { versionsMaxPerDoc: settings.versionsMaxPerDoc ?? null }
       : {}),
     // Cache revalidation and webhook recording are on unless turned off.
