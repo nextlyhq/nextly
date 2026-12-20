@@ -65,6 +65,20 @@ const SLIDESHOWS = defineCollection({
       name: "seo",
       fields: [text({ name: "headline" }), number({ name: "weight" })],
     }),
+    // A group in a group, each value shared or translated where it stands.
+    group({
+      name: "frame",
+      fields: [
+        group({
+          name: "inside",
+          fields: [
+            text({ name: "headline" }),
+            number({ name: "weight" }),
+            number({ name: "height" }),
+          ],
+        }),
+      ],
+    }),
     // A group holding no text: what a group is once its last text field is taken out.
     group({ name: "figures", fields: [number({ name: "weight" })] }),
     // A group whose own fields are all text, with a list inside: held whole for one language, it
@@ -798,6 +812,113 @@ describeEachDialect(
         expect((await draftsBySlot(id)).es?.credits).toEqual({
           author: "Eva",
           links: { [link]: { label: "sitio" } },
+        });
+        expect(await DRAFTS_STEP[0]!.pending(stepContext())).toBe(0);
+      },
+      BOOT_TIMEOUT
+    );
+
+    /** An entry live in English with the number each group shares. */
+    async function liveGroups(): Promise<string> {
+      const created = await t!.nextly.create({
+        collection: SLUG,
+        locale: "en",
+        data: {
+          title: "Show",
+          seo: { headline: "Read", weight: 5 },
+          frame: { inside: { headline: "Read", weight: 5 } },
+        },
+      });
+      return (created.item as { id: string }).id;
+    }
+
+    // The same release held a group translated whole in its language's part too, its number with it.
+    // Nothing in its form tells it: the number does, under a name the group shares. Broken by
+    // leaving it: the number changed in it would never go live.
+    it(
+      "splits a group held whole in a pending change saved by part, told by the values it shares, at every depth",
+      async () => {
+        await boot();
+        const id = await liveGroups();
+        await heldByPart(id, "es", {
+          title: "Muestra",
+          seo: { headline: "Lee", weight: 7, retired: "old" },
+          frame: { inside: { headline: "Lee", weight: 7 } },
+        });
+
+        expect(await DRAFTS_STEP[0]!.pending(stepContext())).toBe(1);
+        await migrateData(database!.adapter, SITE, DRAFTS_STEP);
+
+        const drafts = await draftsBySlot(id);
+        expect(drafts.shared?.seo).toMatchObject({ weight: 7 });
+        expect(drafts.shared?.frame).toEqual({ inside: { weight: 7 } });
+        expect(drafts.es?.seo).toEqual({ headline: "Lee" });
+        expect(drafts.es?.frame).toEqual({ inside: { headline: "Lee" } });
+        expect(await DRAFTS_STEP[0]!.pending(stepContext())).toBe(0);
+      },
+      BOOT_TIMEOUT
+    );
+
+    // A text field since changed to a number, or shared, leaves its text under a name the group now
+    // shares. That proves no group held whole: the number the live group has is missing beside it,
+    // or the value is none the field could hold.
+    it.each<[string, Record<string, unknown>]>([
+      [
+        "a text where a number is now",
+        { seo: { headline: "Lee", weight: "x" } },
+      ],
+      [
+        "one shared value without the live group's other",
+        { frame: { inside: { headline: "Lee", height: 3 } } },
+      ],
+    ])(
+      "leaves a pending change saved by part as stored where its group holds %s",
+      async (_what, held) => {
+        await boot();
+        const id = await liveGroups();
+        await heldByPart(id, "es", { title: "Muestra", ...held });
+        const before = await storedDrafts(id);
+
+        expect(await DRAFTS_STEP[0]!.pending(stepContext())).toBe(0);
+        await migrateData(database!.adapter, SITE, DRAFTS_STEP);
+
+        expect(await storedDrafts(id)).toEqual(before);
+      },
+      BOOT_TIMEOUT
+    );
+
+    // A site that starts on a later release before its older changes are split holds both: a whole
+    // document under no language, and a language's change saved by part beside it.
+    it(
+      "gives the default language the text of a whole document kept under no language, beside a change saved by part",
+      async () => {
+        await boot();
+        const { id, link } = await live();
+        await heldWhole(id, null, {
+          title: "Show, older",
+          credits: {
+            author: "Ana, older",
+            links: [{ id: link, label: "site, older", rank: 1 }],
+          },
+        });
+        const recent = {
+          title: "Muestra",
+          credits: { author: "Eva", links: { [link]: { label: "sitio" } } },
+        };
+        await heldByPart(id, "es", recent);
+
+        expect(await DRAFTS_STEP[0]!.pending(stepContext())).toBe(1);
+        await migrateData(database!.adapter, SITE, DRAFTS_STEP);
+
+        expect(await draftsBySlot(id)).toEqual({
+          en: {
+            title: "Show, older",
+            credits: {
+              author: "Ana, older",
+              links: { [link]: { label: "site, older" } },
+            },
+          },
+          es: recent,
         });
         expect(await DRAFTS_STEP[0]!.pending(stepContext())).toBe(0);
       },

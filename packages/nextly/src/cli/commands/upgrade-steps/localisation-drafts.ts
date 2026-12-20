@@ -38,6 +38,7 @@ import { sql } from "drizzle-orm";
 
 import { extractFieldGroupReferences } from "../../../domains/field-groups/storage/field-group-field-type";
 import { readFieldGroupType } from "../../../domains/field-groups/storage/field-group-type-key";
+import { isBlank } from "../../../domains/i18n/blank-value";
 import { storesPerLanguage } from "../../../domains/i18n/per-language-storage";
 import type { LaidOutEntity } from "../../../domains/i18n/per-language-storage-layout";
 import {
@@ -94,6 +95,8 @@ interface DocumentToSplit {
   containers: ReadonlySet<string>;
   /** Those a language's draft already keeps its text of, apart from what the languages share. */
   keptApart: ReadonlySet<string>;
+  /** By language, the groups its draft saved by part holds whole all the same (`holdsItsShared`). */
+  groupsHeldWhole: ReadonlyMap<string | null, ReadonlySet<string>>;
   ref: VersionRef;
   drafts: VersionRow[];
   /**
@@ -133,6 +136,55 @@ function provesWhole(value: unknown, shape?: SharedStructureShape): boolean {
   );
 }
 
+/** Whether a field of this type could hold `value`: what tells a number from the text it was. */
+function couldHold(field: StructuredField, value: unknown): boolean {
+  if (isBlank(value)) return true;
+  if (field.type === "number") return typeof value === "number";
+  if (field.type === "checkbox") return typeof value !== "string";
+  return true;
+}
+
+/**
+ * Whether a group's value in a language's draft holds what the group shares, so that it is the
+ * whole value and not its text alone: a release between the two saved by part and still kept a
+ * group translated whole in its language's. It holds one such value at least, each one its field
+ * could hold, and every one the `live` group has. Where one is missing the name is a text field's
+ * from before it was shared or changed type, and the group is left as its text. A list inside is
+ * told by its rows (`provesWhole`).
+ */
+function holdsItsShared(
+  fields: readonly StructuredField[],
+  shape: SharedStructureShape,
+  held: unknown,
+  live: unknown
+): boolean {
+  let some = false;
+  const complete = (
+    level: readonly StructuredField[],
+    at: SharedStructureShape,
+    value: unknown,
+    stored: unknown
+  ): boolean => {
+    const here = isPlainObject(value) ? value : {};
+    const there = isPlainObject(stored) ? stored : {};
+    return addressableFieldsOf(level).every(field => {
+      const { name } = field;
+      if (typeof name !== "string" || at.texts.includes(name)) return true;
+      const inner = at.inner[name];
+      if (inner) {
+        return (
+          inner.kind === "repeater" ||
+          complete(field.fields ?? [], inner, here[name], there[name])
+        );
+      }
+      if (!Object.hasOwn(here, name)) return isBlank(there[name]);
+      some ||= !isBlank(here[name]);
+      return couldHold(field, here[name]);
+    });
+  };
+  return complete(fields, shape, parsedValue(held), parsedValue(live)) && some;
+}
+
 /** Whether `field` holds values of its own inside: a repeater, a group or a component field. */
 function isContainer(field: StructuredField): boolean {
   const { single, many } = extractFieldGroupReferences(field);
@@ -159,24 +211,40 @@ function containersOf(entity: LaidOutEntity): ReadonlySet<string> {
  * is shared, but the text kept for it is no value of it, so only one held whole moves.
  */
 function leavesItsLanguage(
-  { keys, containers }: Pick<DocumentToSplit, "keys" | "containers">,
+  {
+    keys,
+    containers,
+    groupsHeldWhole,
+  }: Pick<DocumentToSplit, "keys" | "containers" | "groupsHeldWhole">,
+  locale: string | null,
   key: string,
   held: unknown
 ): boolean {
   const shape = keys.structured.get(key);
-  if (shape || containers.has(key)) return provesWhole(held, shape);
+  if (shape || containers.has(key)) {
+    return (
+      groupsHeldWhole.get(locale)?.has(key) === true || provesWhole(held, shape)
+    );
+  }
   return keys.shared.has(key);
 }
 
 /**
  * The containers `drafts` keep by part: a draft saved by part holds its language's text of them. A
  * draft under no language then holds no such container whole, whatever text is in it, so nothing in
- * it is the default language's to have.
+ * it is the default language's to have. None where that draft holds a field of a language's: it is a
+ * whole document then, kept since before any was saved by part.
  */
 function containersKeptApart(
   drafts: readonly VersionRow[],
   { keys, containers }: Pick<DocumentToSplit, "keys" | "containers">
 ): ReadonlySet<string> {
+  const wholeDocument = drafts.some(
+    draft =>
+      draft.locale === null &&
+      holdsAny(snapshotRecord(draft.snapshot), keys.language)
+  );
+  if (wholeDocument) return new Set();
   return new Set(
     drafts
       .filter(recordedByPart)
@@ -216,13 +284,16 @@ function structuredKeptWhole(
  */
 function keptWhole(
   draft: VersionRow,
-  document: Pick<DocumentToSplit, "keys" | "containers" | "keptApart">
+  document: Pick<
+    DocumentToSplit,
+    "keys" | "containers" | "keptApart" | "groupsHeldWhole"
+  >
 ): boolean {
   const { keys, keptApart } = document;
   const snapshot = snapshotRecord(draft.snapshot);
   if (recordedByPart(draft)) {
     return Object.entries(snapshot).some(([key, held]) =>
-      leavesItsLanguage(document, key, held)
+      leavesItsLanguage(document, draft.locale, key, held)
     );
   }
   const structuredWhole = [...keys.structured].some(
@@ -288,6 +359,53 @@ async function structurelessGroups(
   );
 }
 
+/**
+ * The groups of one document (`DocumentToSplit.groupsHeldWhole`) a draft saved by part holds whole,
+ * told by what they share. The live row is read only where such a draft holds a value a group
+ * shares by name.
+ */
+async function groupsHeldWhole(
+  adapter: DrizzleAdapter,
+  document: Pick<DocumentToSplit, "entity" | "keys" | "ref">,
+  drafts: readonly VersionRow[]
+): Promise<DocumentToSplit["groupsHeldWhole"]> {
+  const groups = new Map(
+    addressableFieldsOf(
+      document.entity.fields as readonly StructuredField[]
+    ).flatMap(field => {
+      const { name } = field;
+      const shape =
+        typeof name === "string" && field.type === "group"
+          ? document.keys.structured.get(name)
+          : undefined;
+      return shape ? [[name!, { fields: field.fields ?? [], shape }]] : [];
+    })
+  );
+  const told = (live: Record<string, unknown> | undefined) =>
+    new Map(
+      drafts.filter(recordedByPart).flatMap(draft => {
+        const whole = Object.entries(snapshotRecord(draft.snapshot))
+          .filter(([key, held]) => {
+            const group = groups.get(key);
+            return (
+              group !== undefined &&
+              holdsItsShared(
+                group.fields,
+                group.shape,
+                held,
+                live?.[toSnakeCase(key)]
+              )
+            );
+          })
+          .map(([key]) => key);
+        return whole.length > 0 ? [[draft.locale, new Set(whole)]] : [];
+      })
+    );
+  // With nothing live none is missing: what is not told then is not told beside the live row.
+  if (told(undefined).size === 0) return new Map();
+  return told(await liveRowOf(adapter, document));
+}
+
 /** Every document with a pending change kept whole, entity by entity. */
 async function documentsToSplit(
   context: UpgradeStepContext
@@ -339,6 +457,16 @@ async function documentsToSplit(
         keys,
         containers,
       });
+      const judged = {
+        keys,
+        containers,
+        keptApart,
+        groupsHeldWhole: await groupsHeldWhole(
+          adapter,
+          { entity, keys, ref },
+          entryDrafts
+        ),
+      };
       const structureless = await structurelessGroups(
         adapter,
         { entity, keys, ref },
@@ -346,17 +474,13 @@ async function documentsToSplit(
       );
       if (
         structureless.size === 0 &&
-        !entryDrafts.some(draft =>
-          keptWhole(draft, { keys, containers, keptApart })
-        )
+        !entryDrafts.some(draft => keptWhole(draft, judged))
       ) {
         continue;
       }
       found.push({
         entity,
-        keys,
-        containers,
-        keptApart,
+        ...judged,
         ref,
         drafts: entryDrafts,
         structureless,
@@ -556,7 +680,8 @@ function readDraft(
   for (const [key, held] of Object.entries(snapshot)) {
     if (
       document.keys.language.has(key) ||
-      (recordedByPart(draft) && !leavesItsLanguage(document, key, held))
+      (recordedByPart(draft) &&
+        !leavesItsLanguage(document, draft.locale, key, held))
     ) {
       keepForLanguage(state, draft, slot, key, held);
       continue;
