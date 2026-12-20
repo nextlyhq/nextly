@@ -53,7 +53,6 @@ import {
 } from "../../../shared/lib/field-transform";
 import { fieldWriteCaller } from "../../../shared/lib/field-write-caller";
 import { toJsonColumnValue } from "../../../shared/lib/json-column-value";
-import { notAnInstance } from "../../../shared/lib/not-an-instance";
 import {
   carryStoredPasswords,
   type FieldGroupReach,
@@ -116,7 +115,12 @@ import {
   refusalAfterFollowing,
   refusingMovedStorage,
 } from "../migration/moved-storage";
-import { instanceHeld, typeWritten } from "../one-instance";
+import {
+  instanceHeld,
+  nameStoredInstance,
+  refuseNonObjects,
+  typeWritten,
+} from "../one-instance";
 import {
   isFieldGroupFieldType,
   withResolvedFieldGroupReferences,
@@ -596,6 +600,17 @@ async function keepContainersAtStored(
 
 function isFieldGroupField(field: FieldConfig): field is FieldGroupFieldConfig {
   return isFieldGroupFieldType(field.type);
+}
+
+/** A field's stored instances by id, each with the table it is stored in. */
+function storedById(
+  byTable: ReadonlyMap<string, readonly ComponentRow[]>
+): Map<string, { row: ComponentRow; tableName: string }> {
+  return new Map(
+    [...byTable].flatMap(([tableName, rows]) =>
+      rows.map(row => [row.id, { row, tableName }] as const)
+    )
+  );
 }
 
 /**
@@ -1091,15 +1106,7 @@ export class FieldGroupMutationService extends BaseService {
         await handlers.clear(f);
         continue;
       }
-      // An instance must be an object: anything else would have a validator look a field up in it
-      // and throw a TypeError, a 500. A field offering several is judged by `typeWritten`.
-      const sent =
-        f.repeatable && Array.isArray(fieldData) ? fieldData : [fieldData];
-      const judged =
-        !f.components?.length && !(f.repeatable && !Array.isArray(fieldData));
-      if (judged && !sent.every(isPlainObject)) {
-        throw NextlyError.validation({ errors: [notAnInstance(f.name)] });
-      }
+      refuseNonObjects(f, fieldData);
       await handlers.save(f, fieldData);
     }
   }
@@ -2369,16 +2376,7 @@ export class FieldGroupMutationService extends BaseService {
         }
       }
 
-      const globalExistingMap = new Map<
-        string,
-        { row: ComponentRow; tableName: string }
-      >();
-      for (const [tbl, rows] of existingByTable) {
-        for (const row of rows) {
-          globalExistingMap.set(row.id, { row, tableName: tbl });
-        }
-      }
-
+      const globalExistingMap = storedById(existingByTable);
       const incomingIds = new Set<string>();
 
       for (let i = 0; i < instances.length; i++) {
@@ -2401,7 +2399,6 @@ export class FieldGroupMutationService extends BaseService {
 
         const prepared = await this.prepareZoneBlock({
           field,
-          fieldName,
           // The host write, as the write in a transaction hands it.
           write: params.write,
           instance,
@@ -2540,16 +2537,7 @@ export class FieldGroupMutationService extends BaseService {
         }
       }
 
-      const globalExistingMap = new Map<
-        string,
-        { row: ComponentRow; tableName: string }
-      >();
-      for (const [tbl, rows] of existingByTable) {
-        for (const row of rows) {
-          globalExistingMap.set(row.id, { row, tableName: tbl });
-        }
-      }
-
+      const globalExistingMap = storedById(existingByTable);
       const incomingIds = new Set<string>();
 
       for (let i = 0; i < instances.length; i++) {
@@ -2577,7 +2565,6 @@ export class FieldGroupMutationService extends BaseService {
 
         const prepared = await this.prepareZoneBlock({
           field,
-          fieldName,
           instance,
           componentType,
           metaCache,
@@ -3672,7 +3659,6 @@ export class FieldGroupMutationService extends BaseService {
    */
   private async prepareZoneBlock(args: {
     field: FieldGroupFieldConfig;
-    fieldName: string;
     /** The host write's context; see `SaveComponentDataParams.write`. */
     write: EntryWriteContext | NotAnEntryWrite;
     instance: ComponentInstanceData;
@@ -3690,12 +3676,12 @@ export class FieldGroupMutationService extends BaseService {
     const meta = args.metaCache.get(args.componentType);
     if (!meta) return null;
     const componentFields = meta.fields;
-    if (!args.field.repeatable && !args.instance.id) {
-      const stored = [...args.globalExistingMap.values()].find(
-        ({ tableName }) => tableName === meta.tableName
-      );
-      if (stored) args.instance.id = stored.row.id;
-    }
+    nameStoredInstance(
+      args.field,
+      args.instance,
+      meta.tableName,
+      args.globalExistingMap
+    );
     const instanceId = args.instance.id;
     const storedAs =
       instanceId !== undefined

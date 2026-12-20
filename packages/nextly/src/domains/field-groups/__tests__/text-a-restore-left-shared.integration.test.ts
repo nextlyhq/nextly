@@ -56,6 +56,45 @@ interface StoredVersion {
   snapshot: unknown;
 }
 
+/** Where the field sits: how it is declared, read, sent, and held in a waiting change. */
+interface Place {
+  /** The document's own field, which a refusal names. */
+  field:
+    | { name: string; component: string }
+    | { name: string; components: string[] };
+  leadIn: (doc: Doc) => Doc | undefined;
+  /** What a save sends to put `value` where `doc` holds its instance. */
+  sends: (doc: Doc, value: unknown) => Doc;
+  /** A language's waiting share without the instance: what is left of it, if anything. */
+  without: (share: Doc) => Doc;
+}
+
+const lead = { name: "lead", components: ["hero", "quote"] };
+const AT_THE_TOP: Place = {
+  field: lead,
+  leadIn: doc => one(doc.lead),
+  sends: (_doc, value) => ({ lead: value }),
+  without: ({ lead: _lead, ...others }) => others,
+};
+const INSIDE: Place = {
+  field: { name: "panel", component: "card" },
+  leadIn: doc => one(one(doc.panel)?.lead),
+  sends: (doc, value) => ({ panel: { ...one(doc.panel), lead: value } }),
+  without: ({ panel, ...others }) => {
+    const { lead: _lead, ...rest } = one(panel) ?? {};
+    return panel === undefined ? others : { ...others, panel: rest };
+  },
+};
+
+const hero = (heading: string | null, size: number, id?: unknown): Doc => ({
+  ...(id ? { id } : {}),
+  _componentType: "hero",
+  heading,
+  size,
+});
+const parsed = (snapshot: unknown): Doc =>
+  (typeof snapshot === "string" ? JSON.parse(snapshot) : snapshot) as Doc;
+
 describeEachDialect("text a restore left in the shared part", dialect => {
   let t: TestNextly | undefined;
 
@@ -71,13 +110,8 @@ describeEachDialect("text a restore left in the shared part", dialect => {
   async function restoredEarlier(
     kind: string,
     german: { text: string | null; title?: string },
-    /** Whether the field sits in a field group of its own, rather than at the top. */
-    inside = false
+    { field, leadIn, sends, without }: Place = AT_THE_TOP
   ) {
-    const lead = fieldGroup({ name: "lead", components: ["hero", "quote"] });
-    const offered = inside
-      ? { name: "panel", component: "card" }
-      : { name: "lead", components: ["hero", "quote"] };
     const options = {
       localized: true,
       status: true,
@@ -91,7 +125,7 @@ describeEachDialect("text a restore left in the shared part", dialect => {
         text({ name: "title" }),
         // "reader" may not read this field, "helper" may not change it.
         fieldGroup({
-          ...offered,
+          ...field,
           access: {
             read: ({ req }: AccessRuleContext) => req.user?.id !== "reader",
             update: ({ req }: AccessRuleContext) => req.user?.id !== "helper",
@@ -112,7 +146,7 @@ describeEachDialect("text a restore left in the shared part", dialect => {
         defineFieldGroup({ slug: "quote", fields: [text({ name: "words" })] }),
         defineFieldGroup({
           slug: "card",
-          fields: [text({ name: "note" }), lead],
+          fields: [text({ name: "note" }), fieldGroup(lead)],
         }),
       ],
       collections: [defineCollection({ slug: "pages", ...options })],
@@ -123,17 +157,6 @@ describeEachDialect("text a restore left in the shared part", dialect => {
     const requests = await documentRequests(t);
     const { send, ok, read, save, restore } = requests;
 
-    const field = inside ? "panel" : "lead";
-    const leadIn = (doc: Doc) => one(inside ? one(doc.panel)?.lead : doc.lead);
-    /** What a save sends to put `value` where `doc` holds its instance. */
-    const sends = (doc: Doc, value: unknown): Doc =>
-      inside ? { panel: { ...one(doc.panel), lead: value } } : { lead: value };
-    const hero = (heading: string | null, size: number, id?: unknown) => ({
-      ...(id ? { id } : {}),
-      _componentType: "hero",
-      heading,
-      size,
-    });
     const content = (
       heading: string | null,
       size: number,
@@ -179,25 +202,13 @@ describeEachDialect("text a restore left in the shared part", dialect => {
     expect(shared, "the restore changed the shared part").toBeDefined();
     expect(waiting.map(v => v.locale)).toContain("en");
     for (const draft of waiting) {
-      const snapshot = {
-        ...((typeof draft.snapshot === "string"
-          ? JSON.parse(draft.snapshot)
-          : draft.snapshot) as Doc),
-      };
-      const { [field]: held, ...others } = snapshot;
+      const snapshot = parsed(draft.snapshot);
       const left = [hero(EARLIER, 1, stored?.id)];
-      const { lead: _lead, ...rest } = one(held) ?? {};
-      const kept =
+      const held =
         draft === shared
-          ? inside
-            ? { panel: { ...rest, lead: left } }
-            : { lead: left }
-          : inside && held !== undefined
-            ? { panel: rest }
-            : {};
-      await store(draft.id, {
-        snapshot: JSON.stringify({ ...others, ...kept }),
-      });
+          ? { ...snapshot, ...sends(snapshot, left) }
+          : without(snapshot);
+      await store(draft.id, { snapshot: JSON.stringify(held) });
     }
 
     /** Whether any waiting change still holds the text the restore left. */
@@ -216,7 +227,7 @@ describeEachDialect("text a restore left in the shared part", dialect => {
     return {
       ...requests,
       path,
-      field,
+      field: field.name,
       leadIn,
       sends,
       live,
@@ -290,13 +301,13 @@ describeEachDialect("text a restore left in the shared part", dialect => {
   };
 
   describe.each([
-    ["an entry", "entry", false],
-    ["a Single", "Single", false],
-    ["an entry, inside another field group", "entry", true],
-    ["a Single, inside another field group", "Single", true],
-  ])("of %s", (_where, kind, inside) => {
+    ["an entry", "entry", AT_THE_TOP],
+    ["a Single", "Single", AT_THE_TOP],
+    ["an entry, inside another field group", "entry", INSIDE],
+    ["a Single, inside another field group", "Single", INSIDE],
+  ])("of %s", (_where, kind, place) => {
     const restored = (german: Parameters<typeof restoredEarlier>[1] = own) =>
-      restoredEarlier(kind, german, inside);
+      restoredEarlier(kind, german, place);
 
     it("is shown to no language", async () => {
       const { waitingText } = await restored();

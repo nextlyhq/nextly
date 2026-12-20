@@ -70,3 +70,40 @@ export async function typeWritten(
     errors: [notAnInstance(fieldName, offered)],
   });
 }
+
+/**
+ * Refuse a value of a field of one field group that is no instance, or a list of them where it is
+ * repeatable: taken for one, a validator would look a field up in it and throw a TypeError. A field
+ * offering several is judged by {@link typeWritten}, which knows what it offers.
+ */
+export function refuseNonObjects(
+  field: FieldGroupFieldConfig,
+  value: unknown
+): void {
+  if (field.components?.length) return;
+  if (field.repeatable && !Array.isArray(value)) return;
+  const sent: unknown[] = field.repeatable ? (value as unknown[]) : [value];
+  const instances = sent.every(
+    row => typeof row === "object" && row !== null && !Array.isArray(row)
+  );
+  if (!instances) {
+    throw NextlyError.validation({ errors: [notAnInstance(field.name)] });
+  }
+}
+
+/**
+ * Give an instance sent without an id the stored one's, where its field holds one and it is of the
+ * same field group (`tableName`): it is that one. Taken for a new one, it would replace it, and
+ * every other language's text would go with the row it replaced.
+ */
+export function nameStoredInstance(
+  field: FieldGroupFieldConfig,
+  instance: { id?: string },
+  tableName: string,
+  stored: ReadonlyMap<string, { readonly tableName: string }>
+): void {
+  if (field.repeatable || instance.id) return;
+  for (const [id, row] of stored) {
+    if (row.tableName === tableName) instance.id = id;
+  }
+}
