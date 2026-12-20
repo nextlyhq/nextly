@@ -216,6 +216,50 @@ describe("isNextlyUnavailable", () => {
     );
   });
 
+  // As measured on a site: what each outage looked like where a page caught it.
+  it.each([
+    [
+      "PostgreSQL ending the connection, one cause down",
+      NextlyError.internal({
+        cause: Object.assign(
+          new Error("terminating connection due to administrator command"),
+          { code: "57P01" }
+        ),
+      }),
+    ],
+    [
+      "PostgreSQL out of connections, two causes down",
+      wrapped(
+        wrapped(
+          Object.assign(new Error("too many clients already"), {
+            code: "53300",
+          })
+        )
+      ),
+    ],
+    [
+      "a refused connection, three causes down",
+      NextlyError.internal({
+        cause: NextlyError.internal({
+          cause: new Error("Failed query: select", {
+            cause: Object.assign(new Error("connect ECONNREFUSED"), {
+              code: "ECONNREFUSED",
+            }),
+          }),
+        }),
+      }),
+    ],
+  ])("is true for %s", (_name, error) => {
+    expect(isNextlyUnavailable(error)).toBe(true);
+  });
+
+  it("is false for a service's internal error over an ordinary bug", () => {
+    const bug = NextlyError.internal({
+      cause: new TypeError("cannot read properties of undefined"),
+    });
+    expect(isNextlyUnavailable(bug)).toBe(false);
+  });
+
   it("is true for the copy of a marked error, which carries its digest and nothing else", () => {
     const marked = markedUnavailable(
       createDatabaseError({ kind: "connection", message: "lost" })

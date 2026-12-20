@@ -186,7 +186,7 @@ function isUnregistered(error: unknown): boolean {
  * (`markedUnavailable`): a digest is all that leaves the cached function in production, and
  * `isNextlyUnavailable` reads it there. Every other failure leaves as it was thrown.
  */
-export function runRegisteredRead(key: string): Promise<unknown> {
+export async function runRegisteredRead(key: string): Promise<unknown> {
   const entry = state().readers.get(key);
   if (entry === undefined) {
     throw Object.assign(
@@ -197,9 +197,11 @@ export function runRegisteredRead(key: string): Promise<unknown> {
       { digest: UNREGISTERED }
     );
   }
-  return entry.reader().catch((error: unknown) => {
+  try {
+    return await entry.reader();
+  } catch (error) {
     throw markedUnavailable(error);
-  });
+  }
 }
 
 /**
