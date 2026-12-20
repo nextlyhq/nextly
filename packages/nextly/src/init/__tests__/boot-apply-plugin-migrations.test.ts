@@ -102,6 +102,12 @@ vi.mock("../../domains/schema/extension/publish", () => ({
   // Nothing declares a schema hook here, so the start seeds none from the registry.
   declaresExtensionSchema: () => false,
 }));
+// The plugins' `onReady` pass the apply runs last. These cases register no services and so hold
+// no pass, where the real one returns at once too; standing in for it keeps the service registry,
+// which the real one is exported from, out of this file's module count.
+vi.mock("../../di/register", () => ({
+  readyPluginsAfterBootApply: async () => {},
+}));
 vi.mock("../reload-dynamic-tables", () => ({ reloadDynamicTables: vi.fn() }));
 vi.mock("../reload-config", () => ({ reloadNextlyConfig: vi.fn() }));
 
