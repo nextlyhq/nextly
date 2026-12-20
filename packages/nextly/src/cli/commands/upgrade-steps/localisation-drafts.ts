@@ -36,6 +36,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { sql } from "drizzle-orm";
 
+import { isUuid } from "../../../domains/collections/services/collection-id";
 import { extractFieldGroupReferences } from "../../../domains/field-groups/storage/field-group-field-type";
 import { readFieldGroupType } from "../../../domains/field-groups/storage/field-group-type-key";
 import { isBlank } from "../../../domains/i18n/blank-value";
@@ -136,21 +137,58 @@ function provesWhole(value: unknown, shape?: SharedStructureShape): boolean {
   );
 }
 
-/** Whether a field of this type could hold `value`: what tells a number from the text it was. */
-function couldHold(field: StructuredField, value: unknown): boolean {
-  if (isBlank(value)) return true;
-  if (field.type === "number") return typeof value === "number";
-  if (field.type === "checkbox") return typeof value !== "string";
-  return true;
+/** Whether `value` is one `field`, a choice, offers. */
+function isOption(field: StructuredField, value: unknown): boolean {
+  const { options } = field as { options?: unknown };
+  return (
+    Array.isArray(options) &&
+    options.some(option =>
+      isPlainObject(option) ? option.value === value : option === value
+    )
+  );
+}
+
+/**
+ * Whether `value` is one a shared `field` can have of its own kind (`true`), or can not have at all
+ * (`false`): what tells it from a text its name held before. `undefined` where it could be either,
+ * as any text is under a text field that is shared now.
+ */
+function ofItsKind(
+  field: StructuredField,
+  value: unknown
+): boolean | undefined {
+  const each = (judge: (one: unknown) => boolean) =>
+    Array.isArray(value) ? value.every(judge) : judge(value);
+  switch (field.type) {
+    case "number":
+      return typeof value === "number";
+    case "checkbox":
+      return typeof value !== "string";
+    case "date":
+      return (
+        typeof value === "string" &&
+        /^\d{4}-\d{2}-\d{2}/.test(value) &&
+        !Number.isNaN(Date.parse(value))
+      );
+    case "select":
+    case "radio":
+      return each(one => isOption(field, one));
+    case "relationship":
+    case "upload":
+      return each(one => isPlainObject(one) || isUuid(one)) || undefined;
+    default:
+      return undefined;
+  }
 }
 
 /**
  * Whether a group's value in a language's draft holds what the group shares, so that it is the
  * whole value and not its text alone: a release between the two saved by part and still kept a
- * group translated whole in its language's. It holds one such value at least, each one its field
- * could hold, and every one the `live` group has. Where one is missing the name is a text field's
- * from before it was shared or changed type, and the group is left as its text. A list inside is
- * told by its rows (`provesWhole`).
+ * group translated whole in its language's. It holds one such value at least that no text could be
+ * (`ofItsKind`), none its field could not have, and every one the `live` group has. Short of that
+ * the name may be a text field's from before it was shared or changed type, and the group is left
+ * as its text: a shared value changed in it then stays unpublished, where taking a leftover text
+ * for one would put it live in every language. A list inside is told by its rows (`provesWhole`).
  */
 function holdsItsShared(
   fields: readonly StructuredField[],
@@ -158,7 +196,7 @@ function holdsItsShared(
   held: unknown,
   live: unknown
 ): boolean {
-  let some = false;
+  let proven = false;
   const complete = (
     level: readonly StructuredField[],
     at: SharedStructureShape,
@@ -178,11 +216,15 @@ function holdsItsShared(
         );
       }
       if (!Object.hasOwn(here, name)) return isBlank(there[name]);
-      some ||= !isBlank(here[name]);
-      return couldHold(field, here[name]);
+      if (isBlank(here[name])) return true;
+      const own = ofItsKind(field, here[name]);
+      proven ||= own === true;
+      return own !== false;
     });
   };
-  return complete(fields, shape, parsedValue(held), parsedValue(live)) && some;
+  return (
+    complete(fields, shape, parsedValue(held), parsedValue(live)) && proven
+  );
 }
 
 /** Whether `field` holds values of its own inside: a repeater, a group or a component field. */

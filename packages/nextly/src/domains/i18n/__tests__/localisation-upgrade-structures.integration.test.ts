@@ -11,17 +11,22 @@
  * rows or order silently replace another's; one that refuses without naming what differs; one that
  * leaves the flag on a stored definition; and one that converts again on a second run.
  */
+import { randomUUID } from "node:crypto";
+
 import { sql } from "drizzle-orm";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { LOCALISATION_DATA_STEPS } from "../../../cli/commands/upgrade-steps";
 import {
+  date,
   defineCollection,
   defineFieldGroup,
   fieldGroup,
   group,
   number,
+  relationship,
   repeater,
+  select,
   text,
 } from "../../../config";
 import { clearServices } from "../../../di/register";
@@ -77,6 +82,38 @@ const SLIDESHOWS = defineCollection({
             number({ name: "height" }),
           ],
         }),
+      ],
+    }),
+    // Groups sharing one value of another kind beside their text.
+    group({
+      name: "opening",
+      fields: [text({ name: "headline" }), date({ name: "day" })],
+    }),
+    group({
+      name: "format",
+      fields: [
+        text({ name: "headline" }),
+        select({
+          name: "size",
+          options: [
+            { label: "Small", value: "small" },
+            { label: "Large", value: "large" },
+          ],
+        }),
+      ],
+    }),
+    group({
+      name: "lead",
+      fields: [
+        text({ name: "headline" }),
+        relationship({ name: "show", relationTo: SLUG }),
+      ],
+    }),
+    group({
+      name: "stock",
+      fields: [
+        text({ name: "headline" }),
+        text({ name: "code", localized: false }),
       ],
     }),
     // A group holding no text: what a group is once its last text field is taken out.
@@ -859,9 +896,35 @@ describeEachDialect(
       BOOT_TIMEOUT
     );
 
-    // A text field since changed to a number, or shared, leaves its text under a name the group now
-    // shares. That proves no group held whole: the number the live group has is missing beside it,
-    // or the value is none the field could hold.
+    // A value the field's kind alone can hold tells it as a number does.
+    it.each<[string, string, string, unknown]>([
+      ["a date", "opening", "day", "2026-03-04T00:00:00.000Z"],
+      ["an option", "format", "size", "large"],
+      ["a related document's id", "lead", "show", randomUUID()],
+    ])(
+      "splits such a group told by %s",
+      async (_what, name, shared, value) => {
+        await boot();
+        const id = await liveGroups();
+        await heldByPart(id, "es", {
+          title: "Muestra",
+          [name]: { headline: "Lee", [shared]: value },
+        });
+
+        await migrateData(database!.adapter, SITE, DRAFTS_STEP);
+
+        const drafts = await draftsBySlot(id);
+        expect(drafts.shared?.[name]).toEqual({ [shared]: value });
+        expect(drafts.es?.[name]).toEqual({ headline: "Lee" });
+      },
+      BOOT_TIMEOUT
+    );
+
+    // A text field since changed to another type, or shared, leaves its text under a name the group
+    // now shares. That proves no group held whole: the live group has another value that is missing
+    // beside it, or the text is none the field could hold, or a text still and so no proof. Broken by
+    // taking any string for a value of a date's, a choice's or a shared text's: the text of one
+    // language would go live there in every language.
     it.each<[string, Record<string, unknown>]>([
       [
         "a text where a number is now",
@@ -870,6 +933,22 @@ describeEachDialect(
       [
         "one shared value without the live group's other",
         { frame: { inside: { headline: "Lee", height: 3 } } },
+      ],
+      [
+        "a text where a date is now",
+        { opening: { headline: "Lee", day: "next week" } },
+      ],
+      [
+        "a text where a choice is now",
+        { format: { headline: "Lee", size: "as you like" } },
+      ],
+      [
+        "a text where a related document is now",
+        { lead: { headline: "Lee", show: "the spring show" } },
+      ],
+      [
+        "a text where a text is shared now",
+        { stock: { headline: "Lee", code: "A-7" } },
       ],
     ])(
       "leaves a pending change saved by part as stored where its group holds %s",
@@ -921,6 +1000,42 @@ describeEachDialect(
           es: recent,
         });
         expect(await DRAFTS_STEP[0]!.pending(stepContext())).toBe(0);
+      },
+      BOOT_TIMEOUT
+    );
+
+    // The limit, on purpose: a group held whole without one of the values the live group shares reads
+    // the same as its text beside a leftover. Its changed number does not go live, and no value that
+    // is live is lost.
+    it(
+      "leaves a group held whole as stored where one of the live group's shared values is missing, its changed number with it",
+      async () => {
+        await boot();
+        const created = await t!.nextly.create({
+          collection: SLUG,
+          locale: "en",
+          data: {
+            title: "Show",
+            frame: { inside: { headline: "Read", weight: 5, height: 9 } },
+          },
+        });
+        const id = (created.item as { id: string }).id;
+        await heldByPart(id, "es", {
+          title: "Muestra",
+          frame: { inside: { headline: "Lee", weight: 7 } },
+        });
+        const before = await storedDrafts(id);
+
+        expect(await DRAFTS_STEP[0]!.pending(stepContext())).toBe(0);
+        await migrateData(database!.adapter, SITE, DRAFTS_STEP);
+
+        expect(await storedDrafts(id)).toEqual(before);
+        const live = (await t!.nextly.findByID({
+          collection: SLUG,
+          id,
+          locale: "es",
+        })) as { frame: { inside: { weight: number; height: number } } };
+        expect(live.frame.inside).toMatchObject({ weight: 5, height: 9 });
       },
       BOOT_TIMEOUT
     );
