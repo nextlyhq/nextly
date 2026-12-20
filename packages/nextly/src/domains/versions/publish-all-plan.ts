@@ -120,7 +120,10 @@ async function withSharedPart(
             snapshotRecord(stored.snapshot),
             structure.keys.structured
           ),
-          leftOver: await leftOverText(drafts, structure),
+          leftOver: await leftOverText(stored, {
+            ...structure,
+            parts: () => Promise.resolve(drafts),
+          }),
         }
       : stored;
   const languages: PendingChange[] = [];
@@ -148,7 +151,12 @@ export async function languageChangesAlone(
   drafts: readonly PendingChange[],
   structure: PendingStructure | null
 ): Promise<PendingChange[]> {
-  const leftOver = structure ? await leftOverText(drafts, structure) : [];
+  const leftOver = structure
+    ? await leftOverText(
+        drafts.find(draft => draft.locale === SHARED_DRAFT_SLOT),
+        { ...structure, parts: () => Promise.resolve(drafts) }
+      )
+    : [];
   const languages: PendingChange[] = [];
   for (const draft of drafts) {
     if (draft.locale === SHARED_DRAFT_SLOT) continue;

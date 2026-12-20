@@ -356,6 +356,8 @@ import {
   type RewriteLiveShared,
 } from "../../versions/field-rewrite-copies";
 import { languagesHoldingWorkingDrafts } from "../../versions/held-working-drafts";
+import { leftOverAnswered } from "../../versions/left-over-refusal";
+import { leftOverText } from "../../versions/left-over-text";
 import { recordOverwriteIfAsked } from "../../versions/overwrite-record";
 import {
   combinedDraft,
@@ -370,11 +372,15 @@ import {
   withPendingChange,
 } from "../../versions/part-drafts";
 import {
+  leftOverRefused,
   languagesTold,
   pendingChangesInSaveOrder,
 } from "../../versions/publish-all-plan";
 import { hasLifecycle } from "../../versions/recorded-status";
-import { removePendingChangeJudged } from "../../versions/remove-pending-change";
+import {
+  clearLeftOverText,
+  removePendingChangeJudged,
+} from "../../versions/remove-pending-change";
 import type { ComponentSchemas } from "../../versions/restore-snapshot";
 import { resolveComponentSchemas } from "../../versions/restore-version";
 import {
@@ -1720,6 +1726,8 @@ export class SingleMutationService extends BaseService {
      * is refused rather than removing that document's draft.
      */
     entryId?: string;
+    /** The grants an API key carries, which `user`'s field rules are asked with. */
+    authenticatedScope?: AuthenticatedScope;
     /**
      * The version the pending change was read at (`_rev`) and the overwrite
      * choice (`_overwrite`): discarding a colleague's newer change from an
@@ -1758,6 +1766,12 @@ export class SingleMutationService extends BaseService {
     // Set by a refusal inside the transaction, answered once it rolls back.
     const judging = await this.pendingChangeJudging(params, singleMeta);
     const stale: PendingChangeStale = { holder: {}, judging };
+    // Resolved before the transaction: they take a pooled connection.
+    const grants = await resolvedCallerGrants(
+      params.user,
+      params.authenticatedScope,
+      this.fieldRuleVisitor
+    );
 
     // The drafts it removed, counted by the delete made under the lock.
     return this.adapter
@@ -1794,6 +1808,26 @@ export class SingleMutationService extends BaseService {
           () => this.refuseIfPendingChangeMoved(tx, judging, entryId, stale),
           { main: undefined, language: undefined }
         );
+        await clearLeftOverText(tx, discardedRef, {
+          keys: () =>
+            partKeysOf(singleMeta.fields, { executor: tx.getDrizzle() }),
+          mayChange: async (names, values) => {
+            const data = structuredClone(values);
+            await applyFieldWriteAccess({
+              kind: "single",
+              slug: params.slug,
+              data,
+              operation: "update",
+              user: params.user,
+              authenticatedScope: params.authenticatedScope,
+              // Server code that names no one discards as itself.
+              overrideAccess: params.user === undefined,
+              id: entryId,
+              grants,
+            });
+            return names.filter(name => name in data);
+          },
+        });
         // The author's unsaved work recorded in the discarded language goes
         // with it; their work recorded in another language stays.
         // Only where a pending change was removed: a discard that found none
@@ -4876,15 +4910,18 @@ export class SingleMutationService extends BaseService {
                     singleDraftLocale
                   )
                 : undefined;
+            // Which part each key belongs to, read once for all that asks it.
+            const promoteKeys =
+              promoteParts && holdsPendingChange(promoteParts)
+                ? await partKeysOf(fieldConfigs, { executor: tx.getDrizzle() })
+                : undefined;
             // A structured field's held share is laid over the Single as read
             // before this write, in the language it publishes.
             const pendingDraft = promoteParts
-              ? holdsPendingChange(promoteParts)
+              ? promoteKeys
                 ? {
                     snapshot: combinedDraft({}, promoteParts, {
-                      keys: await partKeysOf(fieldConfigs, {
-                        executor: tx.getDrizzle(),
-                      }),
+                      keys: promoteKeys,
                       // Part drafts are read only for a language's slot.
                       live:
                         typeof singleDraftLocale === "string"
@@ -4962,6 +4999,45 @@ export class SingleMutationService extends BaseService {
                     companion,
                     singleDraftLocale ?? null
                   );
+                const leftOver = promoteKeys
+                  ? await leftOverText(promoteParts?.shared, {
+                      keys: promoteKeys,
+                      parts: () => promoteRepo.findAllWorkingDrafts(promoteRef),
+                      liveIn: async locale =>
+                        existingDoc
+                          ? withLiveStructures(
+                              tx,
+                              this.adapter,
+                              existingDoc,
+                              companion,
+                              locale,
+                              {
+                                fieldGroupDataService:
+                                  this.fieldGroupDataService,
+                                singleMeta,
+                              }
+                            )
+                          : {},
+                    })
+                  : [];
+                if (leftOver.length > 0) {
+                  throw await sharedValuesConflict({
+                    kind: "single",
+                    slug,
+                    entryId: existingDoc.id,
+                    ...leftOverRefused(leftOver, live),
+                    user: options.user,
+                    // As the refusal over out-of-date values below is told.
+                    overrideAccess:
+                      options.overrideAccess && !options.routeAuthorized,
+                    authenticatedScope: options.authenticatedScope,
+                    grants: this.sharedConflictGrants(
+                      tx,
+                      options,
+                      promoteGrants
+                    ),
+                  });
+                }
                 // Judged as the publish writes it: the stored change with
                 // the request merged over it, as the gate above judges it.
                 // A request that retypes the live value of a field the
@@ -7271,6 +7347,14 @@ export class SingleMutationService extends BaseService {
         // the chain before the unwrap below: that answer's cause is the rule's
         // own error, which the unwrap would otherwise throw in its place.
         rethrowIfRuleCouldNotRun(error);
+        const leftOver = await leftOverAnswered(error, {
+          kind: "single",
+          slug,
+          user: options.user,
+          overrideAccess: options.overrideAccess && !options.routeAuthorized,
+          authenticatedScope: options.authenticatedScope,
+        });
+        if (leftOver) throw leftOver;
         // A component validation failure (NextlyError) thrown inside the
         // transaction callback is re-wrapped as a database error by the adapter;
         // recover it from the cause so an invalid component update still yields

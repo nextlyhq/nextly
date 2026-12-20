@@ -1091,6 +1091,15 @@ export class FieldGroupMutationService extends BaseService {
         await handlers.clear(f);
         continue;
       }
+      // An instance must be an object: anything else would have a validator look a field up in it
+      // and throw a TypeError, a 500. A field offering several is judged by `typeWritten`.
+      const sent =
+        f.repeatable && Array.isArray(fieldData) ? fieldData : [fieldData];
+      const judged =
+        !f.components?.length && !(f.repeatable && !Array.isArray(fieldData));
+      if (judged && !sent.every(isPlainObject)) {
+        throw NextlyError.validation({ errors: [notAnInstance(f.name)] });
+      }
       await handlers.save(f, fieldData);
     }
   }
@@ -1799,7 +1808,6 @@ export class FieldGroupMutationService extends BaseService {
       // copies `main`/`companion` from `data` by value, so hashing after the split would
       // leave the pre-hash plaintext in `main` and write it to the comp_ row.
       await this.prepareInstanceForWrite(
-        fieldName,
         data,
         componentFields,
         existing.length > 0 ? "update" : "create",
@@ -1929,7 +1937,6 @@ export class FieldGroupMutationService extends BaseService {
       // copies `main`/`companion` from `data` by value, so hashing after the split would
       // leave the pre-hash plaintext in `main` and write it to the comp_ row.
       await this.prepareInstanceForWrite(
-        fieldName,
         data,
         componentFields,
         existing.length > 0 ? "update" : "create",
@@ -2076,7 +2083,6 @@ export class FieldGroupMutationService extends BaseService {
         // password hashed after the split stays on the instance and never
         // reaches the rows this write stores.
         await this.prepareInstanceForWrite(
-          fieldName,
           instance,
           componentFields,
           instanceId && existingMap.has(instanceId) ? "update" : "create",
@@ -2199,7 +2205,6 @@ export class FieldGroupMutationService extends BaseService {
         // password hashed after the split stays on the instance and never
         // reaches the rows this write stores.
         await this.prepareInstanceForWrite(
-          fieldName,
           instance,
           componentFields,
           instanceId && existingMap.has(instanceId) ? "update" : "create",
@@ -3016,8 +3021,6 @@ export class FieldGroupMutationService extends BaseService {
    * what an unauthenticated write looks like anyway.
    */
   private async prepareInstanceForWrite(
-    /** The field the instance is sent for, which a refusal of its shape names. */
-    fieldName: string,
     instance: ComponentInstanceData,
     componentFields: FieldConfig[],
     mode: "create" | "update",
@@ -3034,16 +3037,6 @@ export class FieldGroupMutationService extends BaseService {
     /** See {@link SaveComponentDataParams.assembledFromStorage}. */
     assembledFromStorage?: boolean
   ): Promise<void> {
-    // A component instance must be a plain object. A primitive (e.g. a bare
-    // string sent for a non-repeatable component field) would make the field
-    // validator's `field.name in data` throw a TypeError, surfacing as a 500
-    // instead of a validation error, so reject the shape up front.
-    const value: unknown = instance;
-    if (value === null || typeof value !== "object" || Array.isArray(value)) {
-      throw NextlyError.validation({
-        errors: [notAnInstance(fieldName)],
-      });
-    }
     // As a restore's write judges it, where it is one (`judgingOf`), and with
     // what the field rules would change in silence refused there.
     const {
@@ -3711,7 +3704,6 @@ export class FieldGroupMutationService extends BaseService {
     const existingEntry =
       storedAs?.tableName === meta.tableName ? storedAs : undefined;
     await this.prepareInstanceForWrite(
-      args.fieldName,
       args.instance,
       componentFields,
       existingEntry ? "update" : "create",

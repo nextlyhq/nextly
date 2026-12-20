@@ -21387,15 +21387,18 @@ export class CollectionMutationService extends BaseService {
                     promotesShared
                   )
                 : undefined;
+            // Which part each key belongs to, read once for all that asks it.
+            const promoteKeys =
+              promoteParts && holdsPendingChange(promoteParts)
+                ? await partKeysOf(fields, { executor: tx.getDrizzle() })
+                : undefined;
             // A structured field's held share is laid over the live document
             // read before this write, in the language it publishes.
             const workingDraft = promoteParts
-              ? holdsPendingChange(promoteParts)
+              ? promoteKeys
                 ? {
                     snapshot: combinedDraft({}, promoteParts, {
-                      keys: await partKeysOf(fields, {
-                        executor: tx.getDrizzle(),
-                      }),
+                      keys: promoteKeys,
                       live: previousDocument ?? {},
                     }),
                   }
@@ -21440,18 +21443,23 @@ export class CollectionMutationService extends BaseService {
                     ),
                     locale: draftLocaleKey,
                   });
-                const leftOver = promoteParts?.shared
-                  ? await leftOverText(
-                      await promoteRepo.findAllWorkingDrafts(promoteRef),
-                      await this.pendingStructureOf(tx, {
-                        row: preUpdateRow as Record<string, unknown>,
-                        collectionName: params.collectionName,
-                        entryId: params.entryId,
-                        tableName,
-                        fields,
-                        manyToManyFields,
-                      })
-                    )
+                const leftOver = promoteKeys
+                  ? await leftOverText(promoteParts?.shared, {
+                      keys: promoteKeys,
+                      parts: () => promoteRepo.findAllWorkingDrafts(promoteRef),
+                      liveIn: async locale =>
+                        (
+                          await this.languageDocumentsOnTx(tx, {
+                            row: preUpdateRow as Record<string, unknown>,
+                            collectionName: params.collectionName,
+                            entryId: params.entryId,
+                            tableName,
+                            fields,
+                            manyToManyFields,
+                            locales: [locale],
+                          })
+                        ).get(locale) ?? {},
+                    })
                   : [];
                 if (leftOver.length > 0) {
                   outOfDateShared = leftOverRefused(leftOver, live);

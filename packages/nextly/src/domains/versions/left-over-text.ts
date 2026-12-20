@@ -2,13 +2,13 @@
  * Text an earlier release left in the part of a pending change every language shares.
  *
  * A field offering several field groups holds one instance. A restore used to keep that instance
- * whole in the shared part, its text included, and name it in no language's. Whose text it is, the
- * change doesn't say. So it is shown to no language and put live in none, and the version it came
- * from still holds it.
+ * whole in the shared part, its text included, and name it in no language's, at the top of a
+ * document and inside any group or row alike. Whose text it is, the change doesn't say. So it is
+ * shown to no language and put live in none, and the version it came from still holds it.
  *
  * A publish that passed it over would answer that everything is live while the restored text is
- * not. So it is refused while a language's pending change holds no text of its own for the field,
- * and that language's next save, or its discard, settles it.
+ * not. So it is refused while a language's pending change holds no text of its own there, and that
+ * language's next save, or its discard, settles it.
  *
  * @module domains/versions/left-over-text
  */
@@ -17,11 +17,12 @@ import { parsedValue } from "../../shared/lib/json-column-value";
 import { isPlainObject } from "../../shared/lib/plain-copy";
 import { instanceHeld } from "../field-groups/one-instance";
 import { readFieldGroupType } from "../field-groups/storage/field-group-type-key";
+import { isBlank } from "../i18n/blank-value";
 import { configuredLocales } from "../i18n/configured-locales";
 import {
-  assembleSharedStructure,
-  holdsText,
+  rowKeys,
   sameShare,
+  shapeOfRow,
   splitSharedStructure,
   type SharedStructureShape,
 } from "../i18n/shared-structure";
@@ -41,28 +42,95 @@ export interface LeftOverText {
   readonly locale: string;
 }
 
+/** Where a field's shared part holds text: in one instance, or in a group or a row inside it. */
+interface TextPlace {
+  /** The names and row ids leading there, as a language's share of the field is keyed. */
+  readonly path: readonly string[];
+  /** The field group of the nearest instance around it. */
+  readonly kind: string;
+  readonly texts: Values;
+}
+
 const valuesOf = (snapshot: unknown): Values => {
   const values = parsedValue(snapshot);
   return isPlainObject(values) ? values : {};
 };
 
-/** The kind of the one instance a value holds; none for a value that names none. */
-const kindOf = (value: unknown): string | undefined =>
-  readFieldGroupType(instanceHeld(value));
-
 /**
- * The fields whose one instance still holds text in `shared`, the shared part's values. An
- * instance names its kind only where the field offers several, so no other field is taken for one.
+ * `value`, a field's shared part, with each place inside an instance that could hold text as
+ * `each` answers it. An instance names its field group only where its field offers several, so no
+ * text of any other field is touched: a value kept whole from before its container kept its
+ * languages apart still reads as it did.
  */
-export function leftOverFields(shared: Values, structured: Structured) {
+function atEachPlace(
+  value: unknown,
+  shape: SharedStructureShape,
+  each: (
+    values: Values,
+    at: Omit<TextPlace, "texts">,
+    texts: readonly string[]
+  ) => Values,
+  path: readonly string[] = [],
+  around?: string
+): unknown {
+  const level = (
+    values: Values,
+    own: SharedStructureShape,
+    at: readonly string[],
+    kind: string | undefined
+  ): Values => {
+    let next =
+      kind === undefined ? values : each(values, { path: at, kind }, own.texts);
+    for (const [name, inner] of Object.entries(own.inner)) {
+      if (!Object.hasOwn(next, name)) continue;
+      const held = atEachPlace(next[name], inner, each, [...at, name], kind);
+      if (held !== next[name]) next = { ...next, [name]: held };
+    }
+    return next;
+  };
+  if (shape.kind === "group") {
+    const held = instanceHeld(value);
+    if (!isPlainObject(held)) return value;
+    const kind = readFieldGroupType(held) ?? around;
+    return level(held, shapeOfRow(held, shape), path, kind);
+  }
+  if (!Array.isArray(value)) return value;
+  const keys = rowKeys(value);
+  return value.map((row: unknown, index) => {
+    const key = keys[index];
+    return isPlainObject(row) && key !== undefined
+      ? level(row, shapeOfRow(row, shape), [...path, key], around)
+      : row;
+  });
+}
+
+/** Every place `value`, a field's shared part, holds text in. */
+function textPlaces(value: unknown, shape: SharedStructureShape): TextPlace[] {
+  const places: TextPlace[] = [];
+  atEachPlace(value, shape, (values, at, names) => {
+    const texts = Object.fromEntries(
+      names.flatMap(name =>
+        isBlank(values[name]) ? [] : [[name, values[name]]]
+      )
+    );
+    if (Object.keys(texts).length > 0) places.push({ ...at, texts });
+    return values;
+  });
+  return places;
+}
+
+const samePlace = (a: Omit<TextPlace, "texts">, b: Omit<TextPlace, "texts">) =>
+  a.kind === b.kind &&
+  a.path.length === b.path.length &&
+  a.path.every((step, index) => step === b.path[index]);
+
+/** The fields whose shared part, `shared`, still holds text. */
+export function leftOverFields(
+  shared: Values,
+  structured: Structured
+): string[] {
   return [...structured]
-    .filter(
-      ([name, shape]) =>
-        shape.kind === "group" &&
-        Object.hasOwn(shared, name) &&
-        kindOf(shared[name]) !== undefined &&
-        holdsText(shared[name], shape)
-    )
+    .filter(([name, shape]) => textPlaces(shared[name], shape).length > 0)
     .map(([name]) => name);
 }
 
@@ -78,20 +146,39 @@ export function withoutLeftOver(
     ...Object.fromEntries(
       fields.map(name => [
         name,
-        splitSharedStructure(shared[name], structured.get(name)!).structure,
+        atEachPlace(shared[name], structured.get(name)!, (values, _at, texts) =>
+          Object.fromEntries(
+            Object.entries(values).filter(([key]) => !texts.includes(key))
+          )
+        ),
       ])
     ),
   };
 }
 
-/** The languages of `parts` the site has whose pending change names `field` nowhere. */
-function languagesWithout(field: string, parts: readonly StoredPart[]) {
+/** What a language's share of a field, `share`, holds at `place`, or `undefined` for nothing. */
+function shareAt(share: unknown, { path }: Pick<TextPlace, "path">): unknown {
+  return path.reduce<unknown>(
+    (level, step) =>
+      isPlainObject(level) && Object.hasOwn(level, step)
+        ? level[step]
+        : undefined,
+    share
+  );
+}
+
+/** The languages of `parts` the site has whose pending change holds nothing at `place`. */
+function languagesWithout(
+  field: string,
+  place: TextPlace,
+  parts: readonly StoredPart[]
+): string[] {
   const configured = configuredLocales();
   return parts.flatMap(({ locale, snapshot }) =>
     locale !== null &&
     // A language the site no longer has can be neither saved nor discarded: it holds no one up.
     configured?.has(locale) !== false &&
-    !Object.hasOwn(valuesOf(snapshot), field)
+    shareAt(valuesOf(snapshot)[field], place) === undefined
       ? [locale]
       : []
   );
@@ -99,38 +186,63 @@ function languagesWithout(field: string, parts: readonly StoredPart[]) {
 
 /**
  * What keeps a document's pending change from going live: each field with left-over text, and each
- * language waiting without a text of its own for it. Text some language already has live is no
- * lost change and keeps nothing back.
+ * language waiting without a text of its own there. Text some language already has live is no lost
+ * change and keeps nothing back.
  *
- * @param parts Every part of the pending change, as stored.
- * @param liveIn The live document in a language, read only where text was left over.
+ * Read on every publish that takes a shared part, so the other parts and the live documents are
+ * read only where that part holds text at all.
+ *
+ * @param shared The shared part, as stored; none where the document keeps none waiting.
+ * @param source.parts Every part of the pending change, as stored.
+ * @param source.liveIn The live document in a language.
  */
 export async function leftOverText(
-  parts: readonly StoredPart[],
+  shared: StoredPart | undefined,
   source: {
     readonly keys: { readonly structured: Structured };
+    readonly parts: () => Promise<readonly StoredPart[]>;
     readonly liveIn: (locale: string) => Promise<Values>;
   }
 ): Promise<LeftOverText[]> {
-  const stored = parts.find(part => part.locale === null);
-  if (!stored) return [];
-  const shared = valuesOf(stored.snapshot);
+  if (!shared) return [];
+  const held = valuesOf(shared.snapshot);
   const { structured } = source.keys;
-  const kept: LeftOverText[] = [];
-  for (const field of leftOverFields(shared, structured)) {
-    const waiting = languagesWithout(field, parts);
-    if (waiting.length === 0) continue;
+  const fields = leftOverFields(held, structured);
+  if (fields.length === 0) return [];
+  const parts = await source.parts();
+  const kept = new Map<string, LeftOverText>();
+  for (const field of fields) {
     const shape = structured.get(field)!;
-    const textOf = (value: unknown) =>
-      splitSharedStructure(value, shape).overlay ?? {};
-    const left = textOf(shared[field]);
-    let live = false;
-    for (const locale of configuredLocales() ?? waiting) {
-      live ||= sameShare(left, textOf((await source.liveIn(locale))[field]));
+    for (const place of textPlaces(held[field], shape)) {
+      const waiting = languagesWithout(field, place, parts);
+      if (waiting.length === 0) continue;
+      if (await isLive(field, shape, place, waiting, source.liveIn)) continue;
+      for (const locale of waiting) {
+        kept.set(`${locale} ${field}`, { field, locale });
+      }
     }
-    if (!live) kept.push(...waiting.map(locale => ({ field, locale })));
   }
-  return kept;
+  return [...kept.values()];
+}
+
+/** Whether some language has the text of `place` live there already. */
+async function isLive(
+  field: string,
+  shape: SharedStructureShape,
+  place: TextPlace,
+  waiting: readonly string[],
+  liveIn: (locale: string) => Promise<Values>
+): Promise<boolean> {
+  for (const locale of configuredLocales() ?? waiting) {
+    const live = splitSharedStructure((await liveIn(locale))[field], shape);
+    const there = shareAt(live.overlay, place);
+    const texts = Object.keys(place.texts).map(name => [
+      name,
+      isPlainObject(there) ? there[name] : undefined,
+    ]);
+    if (sameShare(place.texts, Object.fromEntries(texts))) return true;
+  }
+  return false;
 }
 
 /**
@@ -146,18 +258,20 @@ export function keepingLeftOver(
   const stored = before.parts.find(part => part.locale === null);
   const shared = valuesOf(stored?.snapshot);
   const others = before.parts.filter(part => part.locale !== before.locale);
-  const fields = leftOverFields(shared, structured).filter(
-    name =>
-      kindOf(next[name]) === kindOf(shared[name]) &&
-      languagesWithout(name, others).length > 0
-  );
   return {
     ...next,
     ...Object.fromEntries(
-      fields.map(name => {
+      leftOverFields(shared, structured).flatMap(name => {
+        if (!Object.hasOwn(next, name)) return [];
         const shape = structured.get(name)!;
-        const { overlay } = splitSharedStructure(shared[name], shape);
-        return [name, assembleSharedStructure(next[name], [overlay], shape)];
+        const kept = textPlaces(shared[name], shape).filter(
+          place => languagesWithout(name, place, others).length > 0
+        );
+        const value = atEachPlace(next[name], shape, (values, at) => ({
+          ...values,
+          ...kept.find(place => samePlace(place, at))?.texts,
+        }));
+        return [[name, value]];
       })
     ),
   };
