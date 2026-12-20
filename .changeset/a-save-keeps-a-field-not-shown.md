@@ -32,3 +32,5 @@
 A save keeps a field the editor isn't shown. Where a field has its own read rule, such as an internal note or a price only admins may see, the entry and Single forms showed it empty, or with its default, and sent that with every save. Changing only the title then emptied the note, the price or the link, and turned a switch off. This affects a field directly on the entry or Single, for anyone who may change it but not read it.
 
 The form now sends a field the server left out of its answer only once you have changed it. A required one no longer holds your save; the server still checks it. Recovery points leave such a field out, and restoring one recorded before this update doesn't empty it.
+
+On SQLite, publishing a Single's draft that holds a date no longer fails with an internal error. It failed where the publish didn't send the date again: in the admin's "choose what to publish" on a site with several languages, for every language at once, and over the API with the status alone. A translated date is now stored as a save stores it, too.
