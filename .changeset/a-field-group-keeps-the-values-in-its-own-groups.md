@@ -29,7 +29,7 @@
 "nextly": patch
 ---
 
-A field group keeps the values in its own groups and repeaters when the document is saved. A save that sent a field group placed directly on an entry or a Single, as the admin's form does when only the title was changed, emptied two things inside a group or repeater of that field group, on sites of one language too: a `password` field, and a protected value, one whose `update` rule refuses the person who saves. Nothing said so. A password in a group or repeater of a Single itself also stopped working after a save by somebody who may not change it. And a client that sent a repeater of a field group back unchanged, but without its rows' `id`, lost the text those rows have in the other languages.
+A field group keeps the values in its own groups and repeaters when the document is saved. A save that sent a field group placed directly on an entry or a Single, as the admin's form does when only the title was changed, emptied two things inside a group or repeater of that field group, whatever the group or repeater is called, on sites of one language too: a `password` field, and a protected value, one whose `update` rule refuses the person who saves. Nothing said so. A password in a group or repeater of a Single itself also stopped working after a save by somebody who may not change it. And a client that sent a repeater of a field group back unchanged, but without its rows' `id`, lost the text those rows have in the other languages.
 
 What was emptied stays empty after you update. Set each such password again. Somebody who may change a protected value types it again, or restores a version from before that save and publishes it; a restore brings back everything that version held.
 

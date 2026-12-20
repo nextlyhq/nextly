@@ -21,6 +21,7 @@ import {
   superAdminUser,
   userWhoMay,
 } from "../../../__tests__/fixtures/permission-holders";
+import { verifyPassword } from "../../../auth/password";
 import {
   defineCollection,
   defineFieldGroup,
@@ -39,12 +40,17 @@ import {
   type TestNextly,
 } from "../../../plugins/test-nextly";
 import { createDynamicHandlers } from "../../../routeHandler";
+import { toSnakeCase } from "../../../shared/lib/case-conversion";
 
 type Doc = Record<string, unknown>;
 
 const OWNER = "ada";
 const HELPER = "bea";
-const CONTAINERS = ["box", "lines", "plain", "own", "list"];
+// A group and a repeater of a field group with a name of one word and of two,
+// which a column spells differently; the document's own have two.
+const GROUPS = ["box", "footerBox"];
+const REPEATERS = ["lines", "footerLinks"];
+const CONTAINERS = [...GROUPS, ...REPEATERS, "plain", "sideBox", "sideLinks"];
 
 const opened = (value: unknown): unknown =>
   typeof value === "string" && /^\s*[[{]/.test(value)
@@ -58,7 +64,9 @@ const level = (passwords: boolean, translated = true) => {
       (user as { id?: string } | null | undefined)?.id === OWNER,
   };
   return [
-    ...(translated ? [text({ name: "words" })] : []),
+    ...(translated
+      ? [text({ name: "words" }), text({ name: "guardedWords", access })]
+      : []),
     ...(passwords
       ? [password({ name: "pin" }), password({ name: "guardedPin", access })]
       : []),
@@ -72,21 +80,31 @@ const PASSWORDS = {
   guardedPin: "a guarded password",
 };
 const held = (passwords: boolean, words?: string): Doc => ({
-  ...(words ? { words } : {}),
+  ...(words ? { words, guardedWords: `guarded ${words}` } : {}),
   ...(passwords ? PASSWORDS : {}),
   guardedNumber: 7,
   guardedText: "guarded",
   shared: "shared",
 });
 const containers = (passwords: boolean) => [
-  group({ name: "box", fields: level(passwords) }),
-  repeater({ name: "lines", fields: level(passwords) }),
+  ...GROUPS.map(name => group({ name, fields: level(passwords) })),
+  ...REPEATERS.map(name => repeater({ name, fields: level(passwords) })),
   group({ name: "plain", fields: level(passwords, false) }),
 ];
 const heldInContainers = (passwords: boolean, words: string): Doc => ({
   line: words,
-  box: held(passwords, words),
-  lines: [held(passwords, words), held(passwords, `${words} too`)],
+  ...Object.fromEntries(
+    GROUPS.map(name => [name, held(passwords, words)] as const)
+  ),
+  ...Object.fromEntries(
+    REPEATERS.map(
+      name =>
+        [
+          name,
+          [held(passwords, words), held(passwords, `${words} too`)],
+        ] as const
+    )
+  ),
   plain: held(passwords),
 });
 
@@ -133,8 +151,8 @@ describe.each(getConfiguredTestDialects())(
                 components: ["card", "note"],
                 repeatable: true,
               }),
-              group({ name: "own", fields: level(passwords) }),
-              repeater({ name: "list", fields: level(passwords) }),
+              group({ name: "sideBox", fields: level(passwords) }),
+              repeater({ name: "sideLinks", fields: level(passwords) }),
             ],
           };
           t = await createTestNextly({
@@ -187,12 +205,12 @@ describe.each(getConfiguredTestDialects())(
         const inLanguage = (language: string) =>
           translated ? { locale: language } : {};
 
-        const sent = ({ title, card, zone, own, list }: Doc): Doc => ({
+        const sent = ({ title, card, zone, sideBox, sideLinks }: Doc): Doc => ({
           title,
           card,
           zone,
-          own,
-          list,
+          sideBox,
+          sideLinks,
         });
         const published = { status: "published" };
 
@@ -207,8 +225,8 @@ describe.each(getConfiguredTestDialects())(
             title: words,
             card: card(words),
             zone: [{ _componentType: "card", ...card(words) }],
-            own: held(passwords, words),
-            list: [held(passwords, words)],
+            sideBox: held(passwords, words),
+            sideLinks: [held(passwords, words)],
             status: "published",
           });
           const target = () =>
@@ -267,10 +285,13 @@ describe.each(getConfiguredTestDialects())(
             const own = texts.filter(row => parents.includes(row._parent));
             for (const row of [...rows, ...own]) {
               for (const name of CONTAINERS) {
-                if (row[name] === undefined) continue;
+                // A language's row is keyed by its columns, every other by the
+                // fields' names.
+                const value = row[row._locale ? toSnakeCase(name) : name];
+                if (value === undefined) continue;
                 const language = row._locale ? ` ${String(row._locale)}` : "";
                 const at = `${table} ${String(row._parent ?? row.id)}${language}`;
-                found[`${at} ${name}`] = opened(row[name]);
+                found[`${at} ${name}`] = opened(value);
               }
             }
           }
@@ -331,31 +352,41 @@ describe.each(getConfiguredTestDialects())(
           };
         }
 
-        /** What each save sends, from what its writer read. */
-        const SAVES: Record<string, (user: string) => Promise<Answer[]>> = {
-          "a read sent back": async user => {
-            const { item } = await ask(user, "GET", "en");
-            return [
-              await ask(user, "PATCH", "en", { ...sent(item), ...published }),
-            ];
+        /** The document's title as it is stored, in the language asked. */
+        async function storedTitle(language: string): Promise<unknown> {
+          const main = kind === "Single" ? "single_home" : "dc_things";
+          const row = (await t.adapter.select<Doc>(main, {})).find(
+            each => kind === "Single" || each.id === id
+          );
+          if (!translated && !perLanguageStorage) return row?.title;
+          const texts = await t.adapter.select<Doc>(`${main}_locales`, {});
+          const own = translated ? language : "en";
+          return texts.find(
+            each => each._parent === row?.id && each._locale === own
+          )?.title;
+        }
+
+        /** What each save sends, from what its writer read in its language. */
+        const SAVES: Record<
+          string,
+          { language: string; title?: string; body: (read: Doc) => Doc }
+        > = {
+          "a read sent back": { language: "en", body: sent },
+          "the form, its title changed": {
+            language: "en",
+            title: "another",
+            body: read => asForm(sent(read), passwords),
           },
-          "the form, its title changed": async user => [
-            await ask(user, "PATCH", "en", {
-              ...asForm(sent((await ask(user, "GET", "en")).item), passwords),
-              title: "another",
-              ...published,
-            }),
-          ],
-          "the form in the other language": async user => [
-            await ask(user, "PATCH", "de", {
-              ...asForm(sent((await ask(user, "GET", "de")).item), passwords),
-              title: "ein anderer",
-              ...published,
-            }),
-          ],
-          "the title alone": async user => [
-            await ask(user, "PATCH", "en", { title: "alone", ...published }),
-          ],
+          "the form in the other language": {
+            language: "de",
+            title: "ein anderer",
+            body: read => asForm(sent(read), passwords),
+          },
+          "the title alone": {
+            language: "en",
+            title: "alone",
+            body: () => ({}),
+          },
         };
 
         it.each(
@@ -368,19 +399,29 @@ describe.each(getConfiguredTestDialects())(
           )
         )("are as they were after $save, by one who $who", async each => {
           const before = await asWritten();
-          // The document's own two, and of each card and its badge: a group, two
-          // rows and the group without a text.
+          // The document's own two, and of each card and its badge: two groups,
+          // two repeaters of two rows and the group without a text.
           const guarded = passwords
             ? ["guardedText", "guardedPin"]
             : ["guardedText"];
           for (const name of guarded) {
-            expect(JSON.stringify(before).split(`"${name}"`)).toHaveLength(19);
+            expect(JSON.stringify(before).split(`"${name}"`)).toHaveLength(
+              1 + 2 + 2 * 2 * 7
+            );
           }
 
-          for (const { status, text } of await SAVES[each.save](each.user)) {
-            expect(status, text).toBe(200);
-          }
+          const { language, title, body } = SAVES[each.save]!;
+          const { item: read } = await ask(each.user, "GET", language);
+          // Each writer's own, so that each save stores a new one.
+          const wanted = title ? `${title}, by ${each.user}` : read.title;
+          const { status, text } = await ask(each.user, "PATCH", language, {
+            ...body(read),
+            title: wanted,
+            ...published,
+          });
+          expect(status, text).toBe(200);
 
+          expect(await storedTitle(language)).toBe(wanted);
           expect(await stored()).toEqual(before);
         });
 
@@ -426,11 +467,93 @@ describe.each(getConfiguredTestDialects())(
             const { item } = await ask(user, "GET", "en");
             const answer = await ask(user, "PATCH", "en", {
               ...(withoutRowIds(sent(item)) as Doc),
-              title: "without ids",
+              title: `without ids, by ${user}`,
               ...published,
             });
             expect(answer.status, answer.text).toBe(200);
+            expect(await storedTitle("en")).toBe(`without ids, by ${user}`);
             expect(await stored()).toEqual(before);
+          }
+        );
+
+        // In each group of the field group and in the first row of each repeater. What a
+        // writer may not change is sent changed all the same.
+        it.each([
+          {
+            who: "may change all",
+            user: OWNER,
+            sends: { guardedNumber: 8, words: "changed" },
+            stores: { guardedNumber: 8, words: "changed" },
+            pin: "a password set anew",
+          },
+          {
+            who: "may not change all",
+            user: HELPER,
+            sends: { shared: "changed", guardedNumber: 9 },
+            stores: { shared: "changed" },
+            pin: undefined,
+          },
+        ])(
+          "hold exactly what is changed in them, by one who $who",
+          async ({ user, sends, stores, pin }) => {
+            const before = await asWritten();
+            const { item } = await ask(user, "GET", "en");
+            const form = asForm(sent(item), passwords);
+            const card = form.card as Doc;
+            const change = { ...sends, ...(passwords && pin ? { pin } : {}) };
+            const title = `changed, by ${user}`;
+            const answer = await ask(user, "PATCH", "en", {
+              ...form,
+              card: {
+                ...card,
+                ...Object.fromEntries(
+                  GROUPS.map(name => [
+                    name,
+                    { ...(card[name] as Doc), ...change },
+                  ])
+                ),
+                ...Object.fromEntries(
+                  REPEATERS.map(name => [
+                    name,
+                    (card[name] as Doc[]).map((row, index) =>
+                      index === 0 ? { ...row, ...change } : row
+                    ),
+                  ])
+                ),
+              },
+              title,
+              ...published,
+            });
+            expect(answer.status, answer.text).toBe(200);
+            expect(await storedTitle("en")).toBe(title);
+
+            const changedIn = (document: Doc) =>
+              storedParts(document, {
+                card: String(card.id),
+                rows: REPEATERS.map(name => (card[name] as Doc[])[0]!.id),
+                language: "en",
+              });
+            const after = await stored();
+            const expected = structuredClone(before);
+            const parts = changedIn(expected);
+            for (const name of Object.keys(stores)) {
+              const holding = parts.filter(part => name in part);
+              expect(holding, name).toHaveLength(4);
+              for (const part of holding) {
+                part[name] = stores[name as keyof typeof stores];
+              }
+            }
+            // A new password is stored in a form of its own each time, so it is
+            // told by what it matches.
+            const set = changedIn(after).map(part => part.pin);
+            for (const [index, part] of parts.entries()) {
+              if (!(passwords && pin && "pin" in part)) continue;
+              const now = String(set[index]);
+              expect(await verifyPassword(pin, now)).toBe(true);
+              expect(await verifyPassword(PASSWORDS.pin, now)).toBe(false);
+              part.pin = now;
+            }
+            expect(after).toEqual(expected);
           }
         );
 
@@ -439,12 +562,13 @@ describe.each(getConfiguredTestDialects())(
           async () => {
             const before = await asWritten();
             const { item } = await ask(OWNER, "GET", "en");
-            const card = item.card as Doc & { lines: Doc[] };
+            const card = item.card as Doc & { footerLinks: Doc[] };
             const withoutIds = (change: Doc) => ({
               card: {
                 ...card,
-                lines: card.lines.map(({ id: _id, ...row }, index) =>
-                  index === 0 ? { ...row, ...change } : row
+                footerLinks: card.footerLinks.map(
+                  ({ id: _id, ...row }, index) =>
+                    index === 0 ? { ...row, ...change } : row
                 ),
               },
               ...published,
@@ -470,9 +594,27 @@ describe.each(getConfiguredTestDialects())(
   }
 );
 
-interface Answer {
-  status: number;
-  text: string;
+/**
+ * The stored parts of a card's own groups and of one row of each repeater: what
+ * every language shares of each, and the text of one language where that is
+ * apart.
+ */
+function storedParts(
+  document: Doc,
+  at: { card: string; rows: unknown[]; language: string }
+): Doc[] {
+  const { card, rows, language } = at;
+  return [`fg_card ${card}`, `fg_card ${card} ${language}`].flatMap(prefix =>
+    [
+      ...GROUPS.map(name => document[`${prefix} ${name}`]),
+      ...REPEATERS.map((name, index) => {
+        const held = document[`${prefix} ${name}`];
+        return Array.isArray(held)
+          ? (held as Doc[]).find(each => each.id === rows[index])
+          : (held as Doc | undefined)?.[String(rows[index])];
+      }),
+    ].filter(Boolean)
+  ) as Doc[];
 }
 
 /** The document as the form sends it: a blank for each password. */
@@ -502,7 +644,7 @@ function withoutRowIds(value: unknown, isRow = false): unknown {
       .filter(([key]) => !(isRow && key === "id"))
       .map(([key, held]) => [
         key,
-        withoutRowIds(held, key === "lines" || key === "list"),
+        withoutRowIds(held, [...REPEATERS, "sideLinks"].includes(key)),
       ])
   );
 }

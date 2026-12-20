@@ -522,8 +522,9 @@ function storedContainers(
 }
 
 /**
- * Every value an instance's own row holds of `fields`, by field name: a container opened from its
- * JSON column, any other value as stored, a null as null, as a read of it serves them.
+ * Every value an instance's own row holds of `fields`, by field name, as a row read through its
+ * registered table has them: a container opened from its JSON column, any other value as stored, a
+ * null as null, as a read of it serves them.
  */
 function storedFieldValues(
   row: Record<string, unknown> | undefined,
@@ -534,7 +535,7 @@ function storedFieldValues(
   for (const field of fieldsStoredOnRow(fields)) {
     const name = (field as { name?: unknown }).name;
     if (typeof name !== "string") continue;
-    const column = row[toSnakeCase(name)];
+    const column = row[name];
     const value =
       column === null || containerName(field) === undefined
         ? column
