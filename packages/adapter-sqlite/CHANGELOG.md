@@ -1,5 +1,66 @@
 # @nextlyhq/adapter-sqlite
 
+## 0.0.2-alpha.104
+
+### Patch Changes
+
+- [#6332](https://github.com/nextlyhq/nextly/pull/6332) [`4b53dba`](https://github.com/nextlyhq/nextly/commit/4b53dba0967fffef4a3896e226b40fed840af7d3) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - A list inside a group keeps its texts when a text field beside it is taken out of the group. Removing, renaming or sharing such a field, or changing its type, made every text in the list read as empty at once, for visitors too and in every language, and the next publish stored that.
+
+  Texts that only read as empty are back after the update, with nothing to do. A change somebody saved while they read as empty holds them empty, even if only the title was changed. If it isn't published yet, discard the draft or type the texts in again before you publish. If it is, open the history, restore a version saved before, and publish it.
+
+  Webhooks: the events of a Single now also carry the shared values, such as numbers and dates, of field groups inside its groups. Before, they carried only the texts there.
+
+- [#6330](https://github.com/nextlyhq/nextly/pull/6330) [`a284719`](https://github.com/nextlyhq/nextly/commit/a284719239c57d94250d49421d6777857b739ae9) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - A save keeps a field the editor isn't shown. Where a field has its own read rule, such as an internal note or a price only admins may see, the entry and Single forms showed it empty, or with its default, and sent that with every save. Changing only the title then emptied the note, the price or the link, and turned a switch off. This affects a field directly on the entry or Single, for anyone who may change it but not read it.
+
+  The form now sends a field the server left out of its answer only once you have changed it. A required one no longer holds your save; the server still checks it. Recovery points leave such a field out, and restoring one recorded before this update doesn't empty it.
+
+  Saving several times in a row, or typing on right after a save, no longer empties a field group you haven't changed. A save's answer can leave such a group out, and until the page had read the content again, a later save sent it empty. A field you empty while a save is still on its way now stays emptied.
+
+  On SQLite and MySQL, publishing a Single's draft that holds a date no longer fails with an internal error. It failed where the publish didn't send the date again: in the admin's "choose what to publish" on a site with several languages, for every language at once, and over the API with the status alone. A translated date is now stored as a save stores it, too.
+
+  Not covered yet: a field with its own read rule inside a repeater's row or a list of field groups. A save still replaces its value. The fix for those follows. A field group you change again right after a save, before the page has read the content again, can still lose its other values.
+
+- [#6324](https://github.com/nextlyhq/nextly/pull/6324) [`811638b`](https://github.com/nextlyhq/nextly/commit/811638bf3d61a2f16ff1350c484d7ab6d8609bda) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - After a save kept as a pending change, the form of a live Single starts only from an answer that is that pending change. Given any other answer, such as the live content from an older server, it keeps what it sent, so it no longer shows empty fields that "Publish changes" would put live.
+
+- [#6331](https://github.com/nextlyhq/nextly/pull/6331) [`61f996b`](https://github.com/nextlyhq/nextly/commit/61f996b3b77b6e46cfdf45d9de92d2669bee3c22) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - A Single keeps the texts its editor may see but not change. With an `update` rule and no `read` rule on a translated text inside a group or a list, a save by somebody the rule refuses emptied that text in the language being saved, without a word, even if they had only changed the title. On a Single with drafts the change waited with the text empty, and its publish was refused.
+
+  An edit that somebody who may change the text has waiting also stays, when somebody who may not saves something else in the same change. A list's row they took out stays out, and one they added or moved stays as they left it. Not yet for a list of field groups placed directly on the Single.
+
+  Where a text was emptied, open the history, restore a version saved before, and publish it. A change that already waits with the text empty keeps it empty: discard the draft, or have somebody who may change the text type it in again before they publish.
+
+- [#6329](https://github.com/nextlyhq/nextly/pull/6329) [`b9e5ba9`](https://github.com/nextlyhq/nextly/commit/b9e5ba90b01daf561aeaef417b16fa382c1fd730) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - `nextly migrate` and `nextly db:sync` leave the changes waiting on a published entry or Single as they were saved. After a text field had been taken out of a group, they took such a change for one an earlier release had stored. A build then stopped, asking for a confirmed backup to "split pending changes into shared and language drafts". Once that was confirmed, publishing the change could empty the numbers, dates, choices, relationships and images of that group in every language, or was refused over the group's list.
+
+  Changes an earlier release really stored that way are still brought up to date, and still ask for a backup first.
+
+  If your build stopped with that message, update and deploy again.
+
+  If the backup was confirmed, update, put the field back and deploy. Then open the history of each entry or Single that had unpublished changes, restore the version saved before that, and publish it, in every language that had changes. Restoring while the field is still out brings back everything but that field's own text.
+
+- [#6326](https://github.com/nextlyhq/nextly/pull/6326) [`9cc99cf`](https://github.com/nextlyhq/nextly/commit/9cc99cf0909cea082e8bbbf179e588cc6eb07b21) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - On MySQL, two requests for a document somebody is already editing, arriving at the same moment, are both told who has it. One of them used to fail, and the editor opened with "We could not check whether anyone else is editing this document" until it asked again.
+
+  A claim or a renewal that the database turns back because two of them collided is run again by itself. A takeover run again is recorded once in the history, and the person who lost the document is told once.
+
+- [#6327](https://github.com/nextlyhq/nextly/pull/6327) [`d1bd766`](https://github.com/nextlyhq/nextly/commit/d1bd76628d4ad077cc61843e44882baa39f3ca26) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - Settings chosen in the Schema Builder reach every database the project is deployed to. The icon, menu group, order or stored hooks could be missing from `ui-schema.json` although the migration had them. `nextly migrate` then stopped with "settings changed with no migration", and a migration written from that file cleared them on the live site.
+
+  **Projects with such a file work after the update, with no command to run.** A setting the newest migration records and the file doesn't mention is kept, and the migrate commands print a line naming it. To clear one, write its empty value into the file, such as `"icon": ""`.
+
+  If a migration already cleared an icon, choose it again in the Schema Builder, save, commit and deploy. A menu group, order, "hidden" or title field comes back when you put it into the entity's `admin` in `ui-schema.json` and run `nextly migrate:create`.
+
+  The first `nextly migrate` of a project with a field group from the Schema Builder no longer asks for consent to delete data.
+
+  A field group's category now reaches the deployed site, with the field group's next save.
+
+  Renaming a field in the Schema Builder takes the title field and the list columns along, and removing one lets it go from both.
+
+  A collection, Single or field group without an icon stays without one after a save in the Schema Builder. Until now a save of its fields stored the icon that was only shown in its place.
+
+  Setting a collection's number of kept versions back to the default now reaches the deployed site. If yours still keeps the earlier number, the next change you save in the collection's settings corrects it.
+
+  **For API calls:** an update of a Single or a field group changes only the `admin` settings it sends. To clear one, send its empty value: `""`, or `false` for `hidden`. An update that sends `versions` without `versionsMaxPerDoc` leaves the limit as it is; send `null` for the default.
+
+- Updated dependencies [[`4b53dba`](https://github.com/nextlyhq/nextly/commit/4b53dba0967fffef4a3896e226b40fed840af7d3), [`a284719`](https://github.com/nextlyhq/nextly/commit/a284719239c57d94250d49421d6777857b739ae9), [`811638b`](https://github.com/nextlyhq/nextly/commit/811638bf3d61a2f16ff1350c484d7ab6d8609bda), [`61f996b`](https://github.com/nextlyhq/nextly/commit/61f996b3b77b6e46cfdf45d9de92d2669bee3c22), [`b9e5ba9`](https://github.com/nextlyhq/nextly/commit/b9e5ba90b01daf561aeaef417b16fa382c1fd730), [`9cc99cf`](https://github.com/nextlyhq/nextly/commit/9cc99cf0909cea082e8bbbf179e588cc6eb07b21), [`d1bd766`](https://github.com/nextlyhq/nextly/commit/d1bd76628d4ad077cc61843e44882baa39f3ca26)]:
+  - @nextlyhq/adapter-drizzle@0.0.2-alpha.104
+
 ## 0.0.2-alpha.103
 
 ### Patch Changes
