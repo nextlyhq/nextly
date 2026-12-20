@@ -98,7 +98,7 @@ const CREATED: Record<Kind, Json> = {
   fieldGroup: {
     label: "Thing",
     description: EVERY_SETTING.description,
-    admin: { icon: "Link", order: 5, hidden: true },
+    admin: { icon: "Link", category: "Layout", order: 5, hidden: true },
     localized: true,
     fields: FIELDS,
   },

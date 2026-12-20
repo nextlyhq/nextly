@@ -36,3 +36,5 @@ Settings chosen in the Schema Builder reach every database the project is deploy
 If a migration already cleared an icon, choose it again in the Schema Builder, save, commit and deploy. A menu group, order, "hidden" or title field comes back when you put it into the entity's `admin` in `ui-schema.json` and run `nextly migrate:create`.
 
 The first `nextly migrate` of a project with a field group from the Schema Builder no longer asks for consent to delete data.
+
+A field group's category now reaches the deployed site, with the field group's next save.

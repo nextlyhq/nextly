@@ -637,6 +637,21 @@ const admin = z.object({
   sidebarGroup: z.string().optional(),
 });
 
+/**
+ * A field group's admin options: the category the Builder lists it under, besides the shared ones.
+ * Unknown keys are stripped here, so without it the category a person chose stayed in the database
+ * it was chosen in and reached neither the file nor a migration.
+ */
+const fieldGroupAdmin = admin.extend({ category: z.string().optional() });
+
+/**
+ * The admin options of one kind. Only a field group has a category: on a collection or a Single the
+ * key is stripped as any unknown one is, so a file holding one reads as it did before.
+ */
+function adminOf(kind: "collection" | "single" | "component" | undefined) {
+  return kind === STORAGE_FORMAT.manifest.entityKind ? fieldGroupAdmin : admin;
+}
+
 function entity(kind?: "collection" | "single" | "component") {
   return z
     .object({
@@ -657,7 +672,7 @@ function entity(kind?: "collection" | "single" | "component") {
        * replayed.
        */
       hooks: z.array(storedHookConfig).optional(),
-      admin: admin.optional(),
+      admin: adminOf(kind).optional(),
       status: z.boolean().optional(),
       localized: z.boolean().optional(),
       /**
