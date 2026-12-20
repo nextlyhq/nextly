@@ -29,6 +29,68 @@ export function instanceHeld(value: unknown): unknown {
 }
 
 /**
+ * `held`, a field's instance in a waiting change, with each value it does not name as `live`, the
+ * same instance, holds it.
+ *
+ * A save writes every value it knows, one emptied on purpose as `null`. One that is not named at
+ * all was never spoken of: alpha releases up to 103 left out those an update rule kept from the
+ * person who saved. Its publish leaves such a value alone, so it is read as it is live; shown as
+ * empty, the next save of the form would send it so.
+ */
+export function withUnnamedFromLive(held: unknown, live: unknown): unknown {
+  const instance = instanceHeld(held);
+  const stored = instanceHeld(live);
+  if (!isInstance(instance) || !isInstance(stored)) return held;
+  if (isAnother(instance, stored)) return held;
+  return {
+    ...stored,
+    ...Object.fromEntries(
+      Object.entries(instance).map(([key, value]) => [
+        key,
+        withUnnamedFromLive(value, stored[key]),
+      ])
+    ),
+  };
+}
+
+/**
+ * Whether two values are field-group instances and not the same one: of another kind, or under
+ * another id. One sent without an id is the stored one of its kind ({@link nameStoredInstance}).
+ */
+export function isAnother(held: unknown, live: unknown): boolean {
+  const instance = instanceHeld(held);
+  const stored = instanceHeld(live);
+  if (!isInstance(instance) || !isInstance(stored)) return false;
+  return (
+    readFieldGroupType(instance) !== readFieldGroupType(stored) ||
+    (instance.id !== undefined && instance.id !== stored.id)
+  );
+}
+
+const isInstance = (value: unknown): value is Record<string, unknown> =>
+  readFieldGroupType(value) !== undefined;
+
+/**
+ * `value` with every list of one field-group instance given as the instance, at every depth: for
+ * telling whether two documents hold the same, never for storing one. A repeatable field's list of
+ * one is given so on both sides, so it reads as different only from a list that differs.
+ */
+export function withInstancesAlike(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    const rows = value.map(withInstancesAlike);
+    return rows.length === 1 && readFieldGroupType(rows[0]) !== undefined
+      ? rows[0]
+      : rows;
+  }
+  if (value === null || typeof value !== "object" || value instanceof Date) {
+    return value;
+  }
+  return Object.fromEntries(
+    Object.entries(value).map(([key, held]) => [key, withInstancesAlike(held)])
+  );
+}
+
+/**
  * The field group an instance of a field offering several is written as, or `undefined` where
  * nothing is written for it.
  *

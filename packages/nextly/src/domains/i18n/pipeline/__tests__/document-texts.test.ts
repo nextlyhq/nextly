@@ -16,7 +16,7 @@ import {
   type TranslatableFields,
 } from "../document-texts";
 import { unitProvenancePath } from "../unit-address";
-import { unitValueIn } from "../unit-value";
+import { unitValueIn, withUnitValue } from "../unit-value";
 
 const POINTS: SharedStructureShape = {
   kind: "repeater",
@@ -281,5 +281,57 @@ describe("the texts a language's own column holds for a container", () => {
 
   it.each([null, "", "{", []])("are none of %j", stored => {
     expect(held("sections", stored, SECTIONS)).toEqual([]);
+  });
+});
+
+// A field offering several field groups holds one: a read gives it in a list, the form sends it by
+// itself. Broken by looking for its texts in the second alone: the list then holds none, so no
+// translation of them is recorded, offered, or ever shown as out of date.
+describe("the texts of one field-group instance", () => {
+  const LEAD: SharedStructureShape = {
+    kind: "group",
+    texts: ["heading", "words"],
+    inner: {},
+    byType: {
+      hero: { kind: "group", texts: ["heading"], inner: {} },
+      quote: { kind: "group", texts: ["words"], inner: {} },
+    },
+  };
+  const of: TranslatableFields = {
+    names: ["lead"],
+    shapes: new Map([["lead", LEAD]]),
+  };
+  const hero = {
+    id: "i1",
+    [currentFieldGroupTypeKey]: "hero",
+    heading: "Hola",
+  };
+
+  it.each([
+    ["by itself", hero],
+    ["in the list a read gives", [hero]],
+  ])("are found, read and replaced %s", (_what, lead) => {
+    const [address, ...others] = documentTexts({ lead }, of);
+    expect(others).toEqual([]);
+    expect(unitProvenancePath(address!)).toBe("lead#.heading");
+    expect(unitValueIn({ lead }, address!)).toEqual({
+      found: true,
+      value: "Hola",
+    });
+    expect(withUnitValue({ lead }, address!, "Adiós")).toEqual({
+      field: "lead",
+      value: { ...hero, heading: "Adiós" },
+    });
+  });
+
+  it("are none where the list holds no instance", () => {
+    expect(documentTexts({ lead: [] }, of)).toEqual([]);
+    expect(
+      withUnitValue(
+        { lead: [] },
+        [{ field: "lead" }, { field: "heading" }],
+        "a"
+      )
+    ).toBeUndefined();
   });
 });

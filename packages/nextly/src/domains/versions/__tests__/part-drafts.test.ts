@@ -490,6 +490,39 @@ describe("one instance of several component types, live in a list", () => {
     expect(leadOf(combined)).toEqual(hero("Hola 2"));
   });
 
+  // An earlier release left a value out of the shared part where a rule kept it from the person who
+  // saved. Broken by showing it as empty, which the next save of the form then sends.
+  it.each([
+    ["not named in the shared part, as it is live", {}, 1],
+    ["emptied in the shared part, as empty", { size: null }, null],
+    ["changed in the shared part, as changed", { size: 2 }, 2],
+  ])("shows a shared value %s", async (_what, size, shown) => {
+    const { size: _size, ...unnamed } = structure;
+    const combined = combinedDraft(
+      {},
+      { shared: row({ lead: { ...unnamed, ...size } }) },
+      { keys: await keysOf(), live: { lead: [hero("Hola")] } }
+    );
+    expect(leadOf(combined)).toEqual({ ...hero("Hola"), size: shown });
+  });
+
+  it("gives an instance of another kind, or another one, nothing of the live one", async () => {
+    const keys = await keysOf();
+    const live = { lead: [hero("Hola")] };
+    for (const lead of [
+      { id: "i2", _componentType: "hero" },
+      { id: "i1", _componentType: "cta" },
+    ]) {
+      const combined = combinedDraft(
+        {},
+        { shared: row({ lead }) },
+        { keys, live }
+      );
+      const { size, title } = leadOf(combined) as Record<string, unknown>;
+      expect([size ?? null, title ?? null]).toEqual([null, null]);
+    }
+  });
+
   // Shared parts stored by an earlier release hold the list, one language's text included.
   it("never shows a language the text a held shared part carries from another", async () => {
     const shared = row({ lead: [hero("Hello")] });

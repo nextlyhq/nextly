@@ -13,6 +13,7 @@
 
 import { parsedValue } from "../../../shared/lib/json-column-value";
 import { isPlainObject } from "../../../shared/lib/plain-copy";
+import { instanceHeld } from "../../field-groups/one-instance";
 import {
   overlayOf,
   rowKeys,
@@ -271,7 +272,10 @@ function textsOfContainer(
   prefix: Prefix,
   listed: Listed
 ): UnitAddress[] {
-  const value = parsedValue(stored);
+  const parsed = parsedValue(stored);
+  // The one instance of several field groups may stand in a list; an empty one holds no text.
+  const value =
+    shape.kind === "group" ? (instanceHeld(parsed) ?? parsed) : parsed;
   if (shape.kind === "group") {
     // A group holds its texts whether or not anything was written in it yet.
     if (value === null || value === undefined) {

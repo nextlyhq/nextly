@@ -198,23 +198,65 @@ describeEachDialect("one instance of several field groups", dialect => {
       }
     );
 
-    it("shows each language its own text while the other's title waits, and keeps it", async () => {
-      const { ok, read, save, shown, texts, liveDocument } = await boot();
-      const path = await liveDocument(kind);
-      const german = await read(path, "de", "&draft=1");
-      await ok(save(path, "de", asTheForm(german, "neu")));
+    // Broken by taking what the live read gives, a list, for a value without text: the other
+    // language then looked empty, its publish stored it so, and the next publish of the first
+    // language, by its status alone, took the instance out of both.
+    it.each([
+      ["en", "de"],
+      ["de", "en"],
+    ] as const)(
+      "keeps every text while the title waits in %s and %s is edited and published",
+      async (first, second) => {
+        const { ok, read, save, shown, texts, liveDocument } = await boot();
+        const path = await liveDocument(kind);
+        const before = await read(path, first, "&draft=1");
+        await ok(save(path, first, asTheForm(before, "new")));
 
-      expect(await shown(path, "en", "&draft=1")).toEqual(whole().en);
-      expect(await shown(path, "de", "&draft=1")).toEqual(
-        whole({ de: { title: "neu" } }).de
-      );
+        expect(await shown(path, second, "&draft=1")).toEqual(whole()[second]);
+        expect(await shown(path, first, "&draft=1")).toEqual(
+          whole({ [first]: { title: "new" } })[first]
+        );
 
-      const english = await read(path, "en", "&draft=1");
-      await ok(
-        save(path, "en", { ...asTheForm(english, "new"), ...published })
-      );
-      expect(await texts(path)).toEqual(whole({ en: { title: "new" } }));
-    });
+        const other = await read(path, second, "&draft=1");
+        await ok(save(path, second, asTheForm(other, "second")));
+        await ok(save(path, second, published));
+        expect(await texts(path)).toEqual(
+          whole({ [second]: { title: "second" } })
+        );
+
+        await ok(save(path, first, published));
+        expect(await texts(path)).toEqual(
+          whole({ [first]: { title: "new" }, [second]: { title: "second" } })
+        );
+      }
+    );
+
+    // The shared part goes live first and leaves the language's own behind: its text still waits
+    // in the instance, and its own publish is judged against what the first one put live.
+    it.each([
+      ["its text alone", {}, null],
+      ["its text and its shared number", { size: 7 }, 7],
+    ] as [string, Doc, unknown][])(
+      "keeps %s waiting while the shared fields are published alone",
+      async (_what, shared, size) => {
+        const { ok, read, save, publish, shown, texts, liveDocument } =
+          await boot();
+        const path = await liveDocument(kind);
+        const held = asTheForm(await read(path, "en", "&draft=1"), "new");
+        const lead = { ...(held.lead as Doc), heading: "held", ...shared };
+        await ok(save(path, "en", { ...held, lead }));
+        await ok(publish(path, { locales: [], shared: true }));
+
+        expect(await shown(path, "en", "&draft=1")).toEqual(
+          whole({ en: { title: "new", lead: "held" } }).en
+        );
+        await ok(publish(path, { locales: ["en"], shared: true }));
+        expect(await texts(path)).toEqual(
+          whole({ en: { title: "new", lead: "held" } })
+        );
+        expect(one((await read(path, "de")).lead)?.size ?? null).toBe(size);
+      }
+    );
 
     it("is stored whole when a read is sent back as it came", async () => {
       const { ok, read, save, texts, liveDocument } = await boot();

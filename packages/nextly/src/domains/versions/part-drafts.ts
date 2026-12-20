@@ -28,7 +28,11 @@
 import { isServicesRegistered } from "../../di/service-access";
 import { addressableFields } from "../../shared/addressable-fields";
 import { SYSTEM_TEXT_FIELD_NAMES } from "../collections/system-text-fields";
-import { instanceHeld } from "../field-groups/one-instance";
+import {
+  instanceHeld,
+  isAnother,
+  withUnnamedFromLive,
+} from "../field-groups/one-instance";
 import { extractFieldGroupReferences } from "../field-groups/storage/field-group-field-type";
 import { resolveLocalizedFieldNames } from "../i18n/classify-fields";
 import { perLanguageFieldNames } from "../i18n/per-language-fields";
@@ -473,7 +477,11 @@ export function combinedDraft(
     const inLanguage = Object.hasOwn(language, name);
     if (!inShared && !inLanguage) continue;
     const live = splitSharedStructure(source.live[name], shape);
-    const structure = inShared ? shared[name] : live.structure;
+    const { structure, text } = heldOver(
+      inShared ? shared[name] : live.structure,
+      live,
+      shape
+    );
     // A language's text with no structure to lay it on is no value of the
     // field: left out, so a reader shows the field as stored.
     if (structure === undefined) {
@@ -484,15 +492,28 @@ export function combinedDraft(
     // a cleared one included, is the draft's; any other is as live.
     combined[name] = assembleSharedStructure(
       structure,
-      [
-        inLanguage
-          ? overlayOver(language[name], live.overlay, shape)
-          : live.overlay,
-      ],
+      [inLanguage ? overlayOver(language[name], text, shape) : text],
       shape
     );
   }
   return combined;
+}
+
+/**
+ * A structured field's structure as a waiting change holds it over the live one, and the live text
+ * that belongs on it. One instance of a field group takes each value the change does not name from
+ * the live one; an instance the change put in its place takes nothing of it, its text included.
+ */
+function heldOver(
+  structure: unknown,
+  live: ReturnType<typeof splitSharedStructure>,
+  shape: SharedStructureShape
+): { structure: unknown; text: unknown } {
+  if (shape.kind !== "group") return { structure, text: live.overlay };
+  return {
+    structure: withUnnamedFromLive(structure, live.structure),
+    text: isAnother(structure, live.structure) ? undefined : live.overlay,
+  };
 }
 
 /** `document`'s values of the keys in `keys`. */

@@ -65,16 +65,22 @@ export async function documentRequests(t: TestNextly, person?: string) {
       "DELETE",
       within(`${path}/versions/working-draft`, locale, "&_overwrite=true")
     );
-  /** The newest version of a language that `holds` accepts, put back as a waiting change. */
+  /**
+   * The newest version of a language, of any where none is named, that `holds` accepts, put back
+   * as a waiting change.
+   */
   const restore = async (
     path: string,
-    locale: string,
+    locale: string | undefined,
     holds: (snapshot: Doc) => boolean = () => true
   ) => {
     const { json } = await send("GET", `${path}/versions?limit=50`);
     const listed = (json.items ?? json.data) as Doc[];
     const numbers = listed
-      .filter(v => v.locale === locale && v.versionNo != null)
+      .filter(
+        v =>
+          (locale === undefined || v.locale === locale) && v.versionNo != null
+      )
       .map(v => Number(v.versionNo))
       .sort((a, b) => b - a);
     for (const versionNo of numbers) {
@@ -84,7 +90,7 @@ export async function documentRequests(t: TestNextly, person?: string) {
         _overwrite: true,
       });
     }
-    throw new Error(`no such version in ${locale}`);
+    throw new Error(`no such version in ${locale ?? "any language"}`);
   };
   return { send, ok, read, save, publish, discard, restore };
 }

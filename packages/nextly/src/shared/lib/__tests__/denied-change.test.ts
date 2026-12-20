@@ -1158,6 +1158,89 @@ describe("keepDeniedAtStored keeps what the writer may not read", () => {
   });
 });
 
+// A field that holds one of several field groups: a read gives the instance in a list, the form
+// sends the instance itself. In either shape it is the same one.
+describe("one instance, stored in one shape and sent in the other", () => {
+  const spot = (heading: string, locked?: string) => ({
+    id: "i1",
+    [currentFieldGroupTypeKey]: "hero",
+    heading,
+    ...(locked === undefined ? {} : { locked }),
+  });
+  /** Takes `locked` out of the instance, in whichever shape it stands. */
+  const denied = (document: Record<string, unknown>) => {
+    for (const one of [document.spot].flat()) {
+      delete (one as Record<string, unknown> | undefined)?.locked;
+    }
+    return Promise.resolve();
+  };
+  const SHAPES: [string, unknown, unknown, unknown][] = [
+    [
+      "a list, sent by itself",
+      [spot("old", "kept")],
+      spot("new", "forged"),
+      spot("new", "kept"),
+    ],
+    [
+      "by itself, sent as a list",
+      spot("old", "kept"),
+      [spot("new", "forged")],
+      [spot("new", "kept")],
+    ],
+  ];
+
+  it.each(SHAPES)(
+    "keeps its denied value, stored as %s",
+    async (_what, stored, sent, written) => {
+      const { kept } = await keepDeniedAtStored({
+        update: { spot: sent },
+        stored: { spot: stored },
+        applyRules: denied,
+      });
+      expect(kept.spot).toEqual(written);
+    }
+  );
+
+  it.each(SHAPES)(
+    "is published where its denied value is unchanged, stored as %s",
+    async (_what, live, _sent, pending) => {
+      const before = { spot: pending };
+      await expect(
+        resolvePromotedDocument({
+          before,
+          live: { spot: live },
+          pending: { spot: pending },
+          applyRules: denied,
+          slug: "pages",
+        })
+      ).resolves.toEqual(before);
+    }
+  );
+
+  it.each(SHAPES)(
+    "is refused where its denied value is changed, stored as %s",
+    async (_what, live, changed) => {
+      await expect(
+        resolvePromotedDocument({
+          before: { spot: changed },
+          live: { spot: live },
+          applyRules: denied,
+          slug: "pages",
+        })
+      ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    }
+  );
+
+  it("leaves a list of other records a list", async () => {
+    const { kept } = await keepDeniedAtStored({
+      update: { links: { href: "new" } },
+      stored: { links: [{ href: "old", locked: "kept" }] },
+      applyRules: () => Promise.resolve(),
+    });
+    expect(kept.links).toEqual({ href: "new" });
+  });
+});
+
 describe("keepPendingWhereDenied", () => {
   const live = { note: "live-note", runbook: "live-runbook" };
   const pending = { ops: { note: "live-note", runbook: "author-runbook" } };

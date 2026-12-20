@@ -531,10 +531,11 @@ describe("componentStructureShape", () => {
     // kept as a list, its text by row id.
     it("is nothing where the list is empty, and stays a list where the field is repeatable", () => {
       expect(splitSharedStructure([], shape()).overlay ?? {}).toEqual({});
+      const list = { ...lead, repeatable: true };
       expect(
         splitSharedStructure(
           [hero("Hello")],
-          componentStructureShape({ ...lead, repeatable: true }, fieldsOf)!
+          componentStructureShape(list, fieldsOf)!
         )
       ).toEqual({
         structure: [{ id: "i1", _componentType: "hero" }],

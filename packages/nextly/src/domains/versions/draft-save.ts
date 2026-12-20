@@ -18,6 +18,7 @@
  */
 
 import type { SystemColumnEntity } from "../../lib/system-columns";
+import { withInstancesAlike } from "../field-groups/one-instance";
 import { componentRowContentEntries } from "../field-groups/storage/component-row-content";
 
 import { NO_PART, type ChangedParts } from "./changed-parts";
@@ -189,6 +190,9 @@ function withoutStatus(
  * its own, and a save rewrites its timestamps too, so those are left out of
  * it as well. A plain group has no framework columns: a key there is content.
  *
+ * Nor does it matter in which shape a field holds its one instance of several field groups, in the
+ * list a read gives or by itself ({@link withInstancesAlike}).
+ *
  * Key order does not matter. Values are compared as the JSON they are stored
  * as, because one side is usually read back from the database (a date as its
  * string) and the other built in memory (a date as a Date).
@@ -201,8 +205,8 @@ export function sameContent(
 ): boolean {
   const ignored = documentSystemKeys(entity);
   return (
-    canonicalJson(contentOf(a, ignored)) ===
-    canonicalJson(contentOf(b, ignored))
+    canonicalJson(withInstancesAlike(contentOf(a, ignored))) ===
+    canonicalJson(withInstancesAlike(contentOf(b, ignored)))
   );
 }
 

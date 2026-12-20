@@ -67,7 +67,7 @@ export type ValidationIssue = ValidationPublicData["errors"][number];
 const MAX_REGEX_PATTERN_LENGTH = 200;
 
 /** The signature every concrete field-config `validate` narrows from. */
-export type CustomFieldValidator = (
+type CustomFieldValidator = (
   value: unknown,
   args: { data: Record<string, unknown>; req: Record<string, unknown> }
 ) => string | true | Promise<string | true>;

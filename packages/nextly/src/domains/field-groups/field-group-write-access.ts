@@ -56,6 +56,7 @@ import {
   lookupOncePerFieldGroup,
   type FieldGroupFieldsSource,
 } from "./live-read-access";
+import { instanceHeld } from "./one-instance";
 import type { FieldGroupWriteAccess } from "./services/field-group-mutation-service";
 import {
   asComponentReferenceList,
@@ -787,7 +788,7 @@ async function keepProtectedStoredInstances(params: {
     const holdsOne = (field as { repeatable?: unknown }).repeatable !== true;
     const kept = holdsOne
       ? await keptSingleInstance(
-          sent,
+          many === undefined ? sent : instanceHeld(sent),
           { row: storedRows[0], slugOf, zone: many !== undefined },
           params
         )

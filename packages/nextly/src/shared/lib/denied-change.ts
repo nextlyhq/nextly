@@ -144,8 +144,20 @@ export interface PromotionAccessInput {
  * whole pending change or none of it.
  */
 export async function resolvePromotedDocument(
-  input: PromotionAccessInput
+  asked: PromotionAccessInput
 ): Promise<Record<string, unknown>> {
+  // The four documents come from a read, a draft and a request, which need not hold a field's one
+  // instance in the same shape; a path of one would then be no path of another.
+  const alike = (document: Record<string, unknown>) =>
+    inShapeOf(document, asked.before) as Record<string, unknown>;
+  const input: PromotionAccessInput = {
+    ...asked,
+    live: alike(asked.live),
+    ...(asked.pending === undefined ? {} : { pending: alike(asked.pending) }),
+    ...(asked.callerSupplied === undefined
+      ? {}
+      : { callerSupplied: alike(asked.callerSupplied) }),
+  };
   // Deep copies, because the rules delete in place and a shallow one shares
   // every nested group, repeater row and component with the original: the
   // deletion would land on both and leave nothing to compare against.
@@ -249,7 +261,9 @@ export async function keepDeniedAtStored(input: {
   await input.applyRules(permitted);
   const stored: Record<string, unknown> = {};
   for (const key of Object.keys(input.update)) {
-    if (hasOwn(input.stored, key)) stored[key] = input.stored[key];
+    if (hasOwn(input.stored, key)) {
+      stored[key] = inShapeOf(input.stored[key], input.update[key]);
+    }
   }
   // Judged too, so a denied child the update omits is told from an allowed
   // one it deletes: only the first is put back.
@@ -1010,6 +1024,62 @@ function idIndex(
   }
   return map.size > 0 ? map : undefined;
 }
+
+/**
+ * `value` with each field that holds one of several field groups in the shape `like` holds it in:
+ * a read gives the one instance in a list, and the form sends the instance itself. Every comparison
+ * here goes by key and by row, so in two shapes the same instance would read as one taken out and
+ * another added. Only a value that names its field group is one; every other is left as it is.
+ */
+function inShapeOf(value: unknown, like: unknown): unknown {
+  const given = Array.isArray(value) === Array.isArray(like);
+  const shaped = given ? value : inOtherShape(value, like);
+  if (Array.isArray(shaped) && Array.isArray(like)) {
+    return rowsInShapeOf(shaped, like);
+  }
+  return isRecord(shaped) && isRecord(like)
+    ? fieldsInShapeOf(shaped, like)
+    : shaped;
+}
+
+/** One instance out of its list, or in one, where `like` holds it so; anything else as it is. */
+function inOtherShape(value: unknown, like: unknown): unknown {
+  if (Array.isArray(value)) {
+    const [one] = value as unknown[];
+    return value.length === 1 && isRecord(like) && isInstance(one)
+      ? one
+      : value;
+  }
+  return Array.isArray(like) && like.length === 1 && isInstance(value)
+    ? [value]
+    : value;
+}
+
+function rowsInShapeOf(
+  rows: readonly unknown[],
+  like: readonly unknown[]
+): unknown[] {
+  const pairing = rowPairing(rows, like);
+  return rows.map((row, index) => {
+    const at = pairing(index);
+    return at === undefined ? row : inShapeOf(row, like[at]);
+  });
+}
+
+function fieldsInShapeOf(
+  value: Record<string, unknown>,
+  like: Record<string, unknown>
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const key of Object.keys(value)) {
+    const held = value[key];
+    assign(out, key, hasOwn(like, key) ? inShapeOf(held, like[key]) : held);
+  }
+  return out;
+}
+
+const isInstance = (value: unknown): boolean =>
+  isRecord(value) && readFieldGroupType(value) !== undefined;
 
 /**
  * The row as an update leaves it: its stored values, with every change the

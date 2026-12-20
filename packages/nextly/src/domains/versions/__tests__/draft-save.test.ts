@@ -7,6 +7,35 @@ import { describe, expect, it } from "vitest";
 import { sameContent } from "../draft-save";
 
 describe("sameContent", () => {
+  // A field offering several field groups holds one: a read gives it in a list, the form sends it
+  // by itself. Broken by comparing the two as they stand, which records a version of no change.
+  it("takes one field-group instance for the same in a list and by itself, at every depth", () => {
+    const hero = (heading: string) => ({ _componentType: "hero", heading });
+    expect(
+      sameContent({ lead: [hero("Hello")] }, { lead: hero("Hello") })
+    ).toBe(true);
+    expect(
+      sameContent(
+        { panel: { lead: [hero("Hello")] } },
+        { panel: { lead: hero("Hello") } }
+      )
+    ).toBe(true);
+    expect(
+      sameContent({ lead: [hero("Hello")] }, { lead: hero("Hallo") })
+    ).toBe(false);
+    expect(
+      sameContent(
+        { many: [hero("Hello")] },
+        { many: [hero("Hello"), hero("Hello")] }
+      )
+    ).toBe(false);
+    // A list of anything else is the list it is.
+    expect(sameContent({ tags: ["a"] }, { tags: "a" })).toBe(false);
+    expect(
+      sameContent({ rows: [{ text: "a" }] }, { rows: { text: "a" } })
+    ).toBe(false);
+  });
+
   it("ignores the framework keys a save moves every time", () => {
     expect(
       sameContent(
