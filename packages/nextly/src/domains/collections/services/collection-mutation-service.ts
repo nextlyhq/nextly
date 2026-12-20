@@ -289,6 +289,11 @@ import {
   shareEntityInProcess,
 } from "../../dynamic-collections/services/entity-hold";
 import { refuseWriteIfRemovedFromCode } from "../../dynamic-collections/services/removed-from-code-writes";
+import {
+  answeredFieldGroups,
+  answerWithFieldGroups,
+  type AnsweredFieldGroups,
+} from "../../field-groups/answered-field-groups";
 import { directComponentFields } from "../../field-groups/direct-component-fields";
 import {
   applyFieldGroupWriteAccessToDocument,
@@ -10964,6 +10969,8 @@ export class CollectionMutationService extends BaseService {
       // is recorded, undefined where none was.
       let createdChangedFields: string[] | undefined;
       let createdVersion: string | undefined;
+      // What it answers of its field groups, by the attempt that commits.
+      let answeredGroups: AnsweredFieldGroups = {};
       // Verify every localized field group in this payload can actually be written
       // BEFORE the transaction opens. Inside it the probes would borrow a second
       // connection and deadlock a single-connection pool, and a NextlyError raised in
@@ -11366,6 +11373,17 @@ export class CollectionMutationService extends BaseService {
             user: params.user,
             context: sharedContext,
           });
+          answeredGroups = await answeredFieldGroups({
+            alreadyRead: snapshotComponents,
+            writtenSince: inTransactionHandlers.length > 0,
+            fieldGroupDataService: this.fieldGroupDataService,
+            tx,
+            entryId: entry.id as string,
+            parentTable: tableName,
+            fieldConfigs: fields as unknown as FieldConfig[],
+            locale: localizedWrite?.writeLocale ?? params.locale,
+            logContext: { collection: params.collectionName },
+          });
           // Once every write of this transaction is made: a new entry was
           // readable by nobody before.
           leftUnpublished = await this.entryUnpublishedOn(tx, {
@@ -11552,6 +11570,7 @@ export class CollectionMutationService extends BaseService {
         }
       }
 
+      answerWithFieldGroups(responseEntry, answeredGroups);
       // Redact the response: drop write-only password hashes and any field
       // the caller may write but not read (parity with the query path).
       await this.redactResponseFields(
@@ -20774,6 +20793,9 @@ export class CollectionMutationService extends BaseService {
       // durable, and a later write committed in between would be handed to
       // this one's hooks as its own. Empty for a held draft, handed as it is.
       let writtenTranslation: Record<string, unknown> = {};
+      // What it answers of its field groups, likewise. Empty for a held draft,
+      // which holds them itself.
+      let answeredGroups: AnsweredFieldGroups = {};
       // The prior working draft (shaped like a read), set only when a later
       // status-less save accumulates onto an existing draft, so the afterUpdate
       // hooks diff against it rather than the unchanged published row.
@@ -21980,6 +22002,7 @@ export class CollectionMutationService extends BaseService {
                 // The resolved write locale — see the create path.
                 localizedUpdate?.writeLocale ?? params.locale
               );
+              answeredGroups = snapshotComponents;
               const documentParts = {
                 parentRow,
                 components: snapshotComponents,
@@ -22690,6 +22713,21 @@ export class CollectionMutationService extends BaseService {
                 params.locale,
                 tx
               );
+          answeredGroups = workingDraftDocument
+            ? {}
+            : await answeredFieldGroups({
+                alreadyRead: answeredGroups,
+                writtenSince:
+                  inTransactionHandlers.length > 0 ||
+                  onWrittenOf(params) !== undefined,
+                fieldGroupDataService: this.fieldGroupDataService,
+                tx,
+                entryId: params.entryId,
+                parentTable: tableName,
+                fieldConfigs: fields as unknown as FieldConfig[],
+                locale: localizedUpdate?.writeLocale ?? params.locale,
+                logContext: { collection: params.collectionName },
+              });
           // What the gate's verdict started is finished on this transaction, now the save is
           // written and before it commits; a gate that finds what it judged has changed throws, and
           // the save rolls back.
@@ -23054,6 +23092,7 @@ export class CollectionMutationService extends BaseService {
         }
       }
 
+      answerWithFieldGroups(responseEntry, answeredGroups);
       // Redact the response: drop write-only password hashes and any field
       // the caller may write but not read (parity with the query path).
       await this.redactResponseFields(

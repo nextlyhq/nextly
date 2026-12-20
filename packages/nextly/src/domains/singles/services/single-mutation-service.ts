@@ -198,6 +198,11 @@ import type {
 } from "../../data/restore-write/types";
 import { refuseWriteIfRemovedFromCode } from "../../dynamic-collections/services/removed-from-code-writes";
 import {
+  answeredFieldGroups,
+  answerWithFieldGroups,
+  type AnsweredFieldGroups,
+} from "../../field-groups/answered-field-groups";
+import {
   directComponentFields,
   type DirectField,
 } from "../../field-groups/direct-component-fields";
@@ -1062,10 +1067,10 @@ export class SingleMutationService extends BaseService {
   }
 
   /**
-   * A held save's answer in the shape a read of the pending change gives the
-   * same caller, its field groups included.
+   * A save's answer in the shape a read gives the same caller: without the
+   * fields they may not read, those inside its field groups included.
    */
-  private async shapeHeldAnswer(
+  private async shapeAnswer(
     answer: Record<string, unknown>,
     slug: string,
     fields: FieldConfig[],
@@ -4142,6 +4147,9 @@ export class SingleMutationService extends BaseService {
       // durable, and a later save committed in between would be handed to
       // this one's hooks as its own.
       let writtenTranslation: Record<string, unknown> = {};
+      // What it answers of its field groups, read likewise. Empty for a held
+      // save, whose answer holds them itself.
+      let answeredGroups: AnsweredFieldGroups = {};
       // The pending change a held save stored, as a read of it answers, by the
       // attempt that commits; none for a save written to the live row.
       const held: { answer?: SingleDocument } = {};
@@ -4220,6 +4228,8 @@ export class SingleMutationService extends BaseService {
         // fallow-ignore-next-line complexity
         updatedRows = await transact(async tx => {
           delete held.answer;
+          // The field groups as its history read them, where this attempt keeps one.
+          let groupsForHistory: AnsweredFieldGroups | undefined;
           // The Single's translated fields, a container placing a component read with its
           // component's fields on this transaction (`withComponentShapes`): what its write is
           // split by and its value put back together by below.
@@ -6618,6 +6628,7 @@ export class SingleMutationService extends BaseService {
                   }
                 ),
             });
+            groupsForHistory = components;
             // A component subtree read as the write locale is locale-specific
             // state too, so a component-only translation edit is not mistaken
             // for a shared-field write and left unrestorable.
@@ -7258,6 +7269,21 @@ export class SingleMutationService extends BaseService {
                 fieldConfigs
               )
             : {};
+          answeredGroups = held.answer
+            ? {}
+            : await answeredFieldGroups({
+                alreadyRead: groupsForHistory,
+                writtenSince:
+                  inTransactionHandlers.length > 0 ||
+                  onWrittenOf(options) !== undefined,
+                fieldGroupDataService: this.fieldGroupDataService,
+                tx,
+                entryId: existingDoc.id,
+                parentTable: singleMeta.tableName,
+                fieldConfigs,
+                locale: snapshotLocale,
+                logContext: { slug },
+              });
 
           // What the gate's verdict started is finished on this transaction, now the save is
           // written and before it commits; a gate that finds what it judged has changed throws,
@@ -7455,6 +7481,7 @@ export class SingleMutationService extends BaseService {
           this.queryService.deserializeJsonFields(held.answer, fieldConfigs)
         );
       }
+      answerWithFieldGroups(updatedDoc, answeredGroups);
 
       this.logger.info("Single document updated", { slug, id: updatedDoc.id });
 
@@ -7471,18 +7498,7 @@ export class SingleMutationService extends BaseService {
         await passwordReachOf(fieldConfigs, this.fieldGroupDataService)
       );
       stripServerOnlyColumns(updatedDoc, singleMeta.tableName);
-      if (held.answer) {
-        await this.shapeHeldAnswer(updatedDoc, slug, fieldConfigs, options);
-      } else {
-        await applyFieldReadAccess({
-          kind: "single",
-          slug,
-          entry: updatedDoc,
-          user: options.user,
-          overrideAccess: options.overrideAccess && !options.routeAuthorized,
-          visitor: this.fieldRuleVisitor,
-        });
-      }
+      await this.shapeAnswer(updatedDoc, slug, fieldConfigs, options);
 
       setDocumentVersion(updatedDoc, writtenVersion);
 
