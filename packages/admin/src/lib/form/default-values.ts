@@ -36,7 +36,7 @@ import type { FieldConfig } from "nextly/config";
 // — aligned across both stored field-group spellings.
 import { isFieldGroupFieldType } from "nextly/field-group-type";
 
-import { instanceFields, nestedFields } from "./nested-fields";
+import { heldInside, unwrapStoredComponent } from "./held-instances";
 
 /**
  * A field's stored value in a document the API returned: under its own name,
@@ -75,19 +75,6 @@ function coerceStoredChips(value: unknown): unknown[] {
 }
 
 /**
- * Component data arrives as an array even for a non-repeatable component (from
- * `FieldGroupDataService.populateComponentData`), while the form's dynamic-zone
- * mode expects a single object carrying `_componentType`.
- */
-function unwrapStoredComponent(value: unknown, field: FieldConfig): unknown {
-  const isRepeatable = (field as { repeatable?: boolean }).repeatable;
-  if (!isRepeatable && Array.isArray(value) && value.length === 1) {
-    return value[0];
-  }
-  return value;
-}
-
-/**
  * How each field type reconciles what the database returned with what its input
  * expects. A type with no entry takes the stored value unchanged, which is the
  * common case and the right default for a contributed type nobody has taught
@@ -115,55 +102,6 @@ function fromStoredValue(field: FieldConfig, existingValue: unknown): unknown {
     field,
     coerce ? coerce(existingValue, field) : existingValue
   );
-}
-
-/**
- * A stored value with each field group it holds inside, at any depth, as that
- * field's input expects it: the one instance itself where the read gave it in
- * a list. Its input finds no type on a list, so it shows none of the fields,
- * and the next save stores the group empty. A value that holds none is handed
- * back as it came, and the document is never changed.
- */
-function heldInside(field: FieldConfig, value: unknown): unknown {
-  const ofFieldGroup = isFieldGroupFieldType(field.type);
-  if (!ofFieldGroup && field.type !== "group" && field.type !== "repeater") {
-    return value;
-  }
-  const inside = (row: unknown): unknown =>
-    isPlainObject(row)
-      ? heldInLevel(
-          ofFieldGroup ? instanceFields(field, row) : nestedFields(field),
-          row
-        )
-      : row;
-  if (!Array.isArray(value)) return inside(value);
-  const rows = value.map(inside);
-  return rows.some((row, index) => row !== value[index]) ? rows : value;
-}
-
-/** {@link heldInside} for the values of one level: a group's, a row's or an instance's. */
-function heldInLevel(
-  fields: readonly FieldConfig[],
-  level: Record<string, unknown>
-): Record<string, unknown> {
-  let held = level;
-  for (const field of fields) {
-    const name = "name" in field ? field.name : undefined;
-    if (!name) {
-      // A group with no name only lays fields out: they are this level's.
-      if (field.type === "group") held = heldInLevel(nestedFields(field), held);
-      continue;
-    }
-    const stored = held[name];
-    const value = heldInside(
-      field,
-      isFieldGroupFieldType(field.type)
-        ? unwrapStoredComponent(stored, field)
-        : stored
-    );
-    if (value !== stored) held = { ...held, [name]: value };
-  }
-  return held;
 }
 
 /**

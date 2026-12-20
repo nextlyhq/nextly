@@ -20,7 +20,9 @@ import {
   defineFieldGroup,
   defineSingle,
   fieldGroup,
+  group,
   number,
+  repeater,
   text,
 } from "../../../config";
 import { describeEachDialect } from "../../../plugins/__tests__/helpers/dialect-matrix";
@@ -330,5 +332,132 @@ describeEachDialect("one instance of several field groups", dialect => {
       fixed: "fixed en",
       inside: "inside en",
     });
+  });
+
+  // Inside another field group, at whatever depth, the instance is stored in a table of its own as
+  // one at the top is. A save that sends the read back, the title alone changed in it, is what the
+  // admin makes of every visit; one such save must leave it as whole as the next.
+  describe.each([
+    ["with drafts", { status: true, versions: { drafts: true } }],
+    ["without drafts", {}],
+  ])("inside other field groups, %s", (_what, options) => {
+    const inner = (words: string) => [
+      { _componentType: "hero", heading: words },
+    ];
+    const PLACES: [string, Doc, (doc: Doc) => unknown][] = [
+      [
+        "in a field group",
+        { panel: { lead: inner("deep") } },
+        doc => one(doc.panel)?.lead,
+      ],
+      [
+        "in one of several",
+        { lead: [{ _componentType: "card", lead: inner("deep") }] },
+        doc => one(doc.lead)?.lead,
+      ],
+      [
+        "in a repeatable one's rows",
+        { panels: [{ note: "n", lead: inner("deep") }] },
+        doc => one(doc.panels)?.lead,
+      ],
+      [
+        "in a list of several",
+        {
+          blocks: [
+            { _componentType: "hero", heading: "first" },
+            { _componentType: "card", lead: inner("deep") },
+          ],
+        },
+        doc => one((doc.blocks as Doc[])[1])?.lead,
+      ],
+      // The controls: held inline in their container, they were never lost.
+      [
+        "in a group",
+        { box: { lead: { _componentType: "hero", heading: "deep" } } },
+        doc => one(doc.box)?.lead,
+      ],
+      [
+        "in a repeater's rows",
+        { items: [{ lead: { _componentType: "hero", heading: "deep" } }] },
+        doc => one(doc.items)?.lead,
+      ],
+    ];
+
+    it.each(PLACES)(
+      "stays whole %s through three saves of the title",
+      async (_where, content, at) => {
+        const lead = () =>
+          fieldGroup({ name: "lead", components: ["hero", "card"] });
+        t = await createTestNextly({
+          dialect,
+          fieldGroups: [
+            defineFieldGroup({
+              slug: "hero",
+              fields: [text({ name: "heading" })],
+            }),
+            defineFieldGroup({
+              slug: "card",
+              fields: [
+                text({ name: "note" }),
+                fieldGroup({ name: "lead", components: ["hero"] }),
+              ],
+            }),
+          ],
+          collections: [
+            defineCollection({
+              slug: "pages",
+              ...options,
+              fields: [
+                text({ name: "title" }),
+                lead(),
+                fieldGroup({ name: "panel", component: "card" }),
+                fieldGroup({
+                  name: "panels",
+                  component: "card",
+                  repeatable: true,
+                }),
+                fieldGroup({
+                  name: "blocks",
+                  components: ["hero", "card"],
+                  repeatable: true,
+                }),
+                group({ name: "box", fields: [lead()] }),
+                repeater({ name: "items", fields: [lead()] }),
+              ],
+            }),
+          ],
+          localization: { locales: [...LOCALES], defaultLocale: "en" },
+        });
+        const { send, ok, read, save } = await documentRequests(t);
+        const live = "status" in options ? published : {};
+        const { id } = await ok(
+          send("POST", "collections/pages/entries", {
+            title: "Zero",
+            ...content,
+            ...live,
+          })
+        );
+        const path = `collections/pages/entries/${String(id)}`;
+        const deep = (doc: Doc) => one(at(doc))?.heading;
+        expect(deep(await read(path, "en"))).toBe("deep");
+        for (const title of ["One", "Two", "Three"]) {
+          const held = await read(path, "en", "&draft=1");
+          const names = Object.keys(content);
+          const sent = Object.fromEntries(
+            names.map(name => [name, held[name]])
+          );
+          await ok(save(path, "en", { title, ...sent }));
+          if ("status" in options) {
+            expect(deep(await read(path, "en", "&draft=1"))).toBe("deep");
+            await ok(save(path, "en", published));
+          }
+          const now = await read(path, "en");
+          expect({ title: now.title, deep: deep(now) }).toEqual({
+            title,
+            deep: "deep",
+          });
+        }
+      }
+    );
   });
 });
