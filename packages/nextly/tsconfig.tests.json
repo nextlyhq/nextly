@@ -189,7 +189,6 @@
     "src/plugins/schema/reconcile-builder-contributions.test.ts",
     "src/plugins/service-opts-wrapper.test.ts",
     "src/plugins/service-opts.test.ts",
-    "src/route-handler/dev-schema-handler.test.ts",
     "src/runtime/__tests__/hmr-listener.test.ts",
     "src/runtime/routing/__tests__/robots.test.ts",
     "src/services/__tests__/collection-file-manager.test.ts",

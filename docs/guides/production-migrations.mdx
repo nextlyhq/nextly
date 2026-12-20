@@ -1274,9 +1274,9 @@ has no effect there. Make schema changes in development, commit them with their 
 
 ### Commit `ui-schema.json`
 
-The Builder dual-writes every entity it creates or saves into the UI-schema manifest — the file
-`db.uiSchemaFile` names, `./ui-schema.json` by default — for all three entity kinds. Commit that
-file with your migrations: it is the **input** `nextly migrate:create` reads to know a Builder
+Each save in the Builder writes the entity into the UI-schema manifest, together with its
+migration: the file `db.uiSchemaFile` names, `./ui-schema.json` by default, for all three entity
+kinds. Commit that file with your migrations: it is the **input** `nextly migrate:create` reads to know a Builder
 entity exists, and a Builder change missing from the commit cannot appear in any migration.
 Nextly's scaffold does not ignore it; if your project's `.gitignore` lists it, remove that line.
 `nextly migrate:check` refuses a definition file git ignores, as

@@ -52,18 +52,13 @@ import {
 } from "@admin/hooks/useFieldGroupsFirst";
 import { useFieldGroupUsedBy } from "@admin/hooks/useFieldGroupUsedBy";
 import { useSchemaChangeConfirmation } from "@admin/hooks/useSchemaChangeConfirmation";
-import {
-  displayLabel,
-  mirrorSchemaFile,
-  useSchemaSave,
-} from "@admin/hooks/useSchemaSave";
+import { displayLabel, useSchemaSave } from "@admin/hooks/useSchemaSave";
 import { useUnsavedDiscard } from "@admin/hooks/useUnsavedDiscard";
 import { createPreview } from "@admin/lib/builder/create-preview";
 import { fieldGroupCreatePayload } from "@admin/lib/builder/create-request";
 import { draftMovesOf } from "@admin/lib/builder/draft-moves";
 import { singularNameFormSchema } from "@admin/lib/builder/name-form-schemas";
 import { draftRenamesOf } from "@admin/lib/builder/rename-answers";
-import { fieldGroupEntityFromSettings } from "@admin/lib/builder/settings-to-manifest";
 import {
   removeUnsavedEntity,
   type UnsavedEntity,
@@ -71,7 +66,6 @@ import {
 } from "@admin/lib/builder/unsaved-entities";
 import type { z } from "@admin/lib/forms/form-zod";
 import { fieldGroupApi } from "@admin/services/fieldGroupApi";
-import { schemaFileApi } from "@admin/services/schemaFileApi";
 import type { FieldDefinition } from "@admin/types/collection";
 import type { ApiFieldGroup } from "@admin/types/entities";
 
@@ -237,58 +231,40 @@ export default function FieldGroupBuilderEditPage({
   // kinds: otherwise a name, description, icon or category changed in the same
   // save as a field would be pinned as saved while the registry kept the old
   // values.
-  const onSchemaApplied = useCallback(
-    async (fieldDefinitions: FieldDefinition[]) => {
-      if (!slug) return;
-      pinFields();
+  const onSchemaApplied = useCallback(() => {
+    if (!slug) return;
+    // Pinned whether or not there are settings to write: the fields landed, and
+    // the baseline has to move with them or the page reports unsaved work that
+    // is saved.
+    pinFields();
+    if (!settings) return;
 
-      // 🔴 No settings, no manifest write — and this is not the same as writing
-      // an empty one. The dev-schema endpoint FULL-REPLACES the entity by slug,
-      // so a projection built from absent settings would replace this field
-      // group's labels and description in ui-schema.json with nothing. The
-      // database write has already succeeded either way; skipping the mirror
-      // leaves the file as it was, which is the recoverable outcome.
-      //
-      // The fields are pinned above regardless: they landed, and the baseline
-      // has to move with them or the page reports unsaved work that is saved.
-      if (!settings) return;
-
-      updateFieldGroup(
-        {
-          fieldGroupSlug: slug,
-          updates: {
-            label: settings.singularName,
-            description: settings.description,
-            admin: {
-              category: settings.category,
-              icon: settings.icon,
-            },
+    updateFieldGroup(
+      {
+        fieldGroupSlug: slug,
+        updates: {
+          label: settings.singularName,
+          description: settings.description,
+          admin: {
+            category: settings.category,
+            icon: settings.icon,
           },
         },
-        {
-          // The baseline moves only once the write lands. Clearing it first
-          // would show a clean form over a registry that still holds the old
-          // settings, with no way to retry.
-          onSuccess: () => pinSettings(settings),
-          onError: err => {
-            const m = (err as { message?: string })?.message;
-            toast.error(
-              `Schema applied, but the settings could not be saved${m ? `: ${m}` : ""}.`
-            );
-          },
-        }
-      );
-
-      await mirrorSchemaFile(
-        () =>
-          schemaFileApi.writeFieldGroup(
-            fieldGroupEntityFromSettings(slug, settings, fieldDefinitions)
-          ),
-        "Field group applied to the database"
-      );
-    },
-    [slug, settings, updateFieldGroup, pinFields, pinSettings]
-  );
+      },
+      {
+        // The baseline moves only once the write lands. Clearing it first
+        // would show a clean form over a registry that still holds the old
+        // settings, with no way to retry.
+        onSuccess: () => pinSettings(settings),
+        onError: err => {
+          const m = (err as { message?: string })?.message;
+          toast.error(
+            `Schema applied, but the settings could not be saved${m ? `: ${m}` : ""}.`
+          );
+        },
+      }
+    );
+  }, [slug, settings, updateFieldGroup, pinFields, pinSettings]);
 
   const saveSettingsOnly = useCallback(
     (fieldDefinitions: FieldDefinition[]) => {
@@ -349,22 +325,12 @@ export default function FieldGroupBuilderEditPage({
     [settings, entitySlug, createFieldGroup]
   );
 
-  // Created: the file mirror follows the create, and this tab lets the
-  // unsaved field group go, so the editor reads the server's from now on.
-  const onCreated = useCallback(
-    async (fieldDefinitions: FieldDefinition[]) => {
-      if (!settings) return;
-      await mirrorSchemaFile(
-        () =>
-          schemaFileApi.writeFieldGroup(
-            fieldGroupEntityFromSettings(entitySlug, settings, fieldDefinitions)
-          ),
-        "Field group created"
-      );
-      removeUnsavedEntity("field-group", entitySlug);
-    },
-    [settings, entitySlug]
-  );
+  // Created: this tab lets the unsaved field group go, so the editor reads the
+  // server's from now on.
+  const onCreated = useCallback(() => {
+    if (!settings) return;
+    removeUnsavedEntity("field-group", entitySlug);
+  }, [settings, entitySlug]);
 
   const schemaSave = useSchemaSave({
     slug,

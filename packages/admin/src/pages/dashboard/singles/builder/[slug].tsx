@@ -48,11 +48,7 @@ import {
   useFieldGroupsFirst,
 } from "@admin/hooks/useFieldGroupsFirst";
 import { useSchemaChangeConfirmation } from "@admin/hooks/useSchemaChangeConfirmation";
-import {
-  displayLabel,
-  mirrorSchemaFile,
-  useSchemaSave,
-} from "@admin/hooks/useSchemaSave";
+import { displayLabel, useSchemaSave } from "@admin/hooks/useSchemaSave";
 import {
   type SettingsWriteHandlers,
   useSettingsBeforeApply,
@@ -63,7 +59,6 @@ import { singleCreatePayload } from "@admin/lib/builder/create-request";
 import { draftMovesOf } from "@admin/lib/builder/draft-moves";
 import { singularNameFormSchema } from "@admin/lib/builder/name-form-schemas";
 import { draftRenamesOf } from "@admin/lib/builder/rename-answers";
-import { singleEntityFromSettings } from "@admin/lib/builder/settings-to-manifest";
 import { hasPageBuilderField } from "@admin/lib/builder/starting-field";
 import {
   removeUnsavedEntity,
@@ -73,7 +68,6 @@ import {
 import { singleSettingsUpdate } from "@admin/lib/builder/update-request";
 import type { z } from "@admin/lib/forms/form-zod";
 import { useDocumentAddress } from "@admin/lib/navigation/useDocumentAddress";
-import { schemaFileApi } from "@admin/services/schemaFileApi";
 import { singleApi } from "@admin/services/singleApi";
 import type { FieldDefinition } from "@admin/types/collection";
 import type { ApiSingle } from "@admin/types/entities";
@@ -268,33 +262,9 @@ export default function SingleBuilderEditPage({
     fellBack: Boolean(single?.workflowFallback),
     settingChanges: pending.settingChanges,
     workflowAfter: settings?.workflow,
+    pinFields,
     write: writeSettings,
   });
-
-  // The schema landed. The apply carries fields only, so a save that also
-  // changed the settings would otherwise clear the dirty badge while the
-  // registry still held the old values — they are persisted here, WITHOUT
-  // `fields`, so no second migration is generated for a schema already applied.
-  const onSchemaApplied = useCallback(
-    async (fieldDefinitions: FieldDefinition[]) => {
-      if (!slug) return;
-      pinFields();
-      if (!settings) return;
-
-      // The settings the apply does not carry, unless they were written before it; the mirror
-      // waits for them, as it keeps the workflow the file holds.
-      await afterApply();
-
-      await mirrorSchemaFile(
-        () =>
-          schemaFileApi.writeSingle(
-            singleEntityFromSettings(slug, settings, fieldDefinitions)
-          ),
-        "Single applied to the database"
-      );
-    },
-    [slug, settings, pinFields, afterApply]
-  );
 
   // No-schema-change path: persist labels/settings only.
   const saveSettingsOnly = useCallback(
@@ -317,16 +287,6 @@ export default function SingleBuilderEditPage({
             pinSettings(settings);
             // Landed: the groups this editor's picker made that no field uses go.
             groupsFirst.letGoUnused();
-            // Mirror the settings change (notably Draft/Published) into the
-            // committable ui-schema.json. Not awaited: the mutation callback
-            // stays synchronous, and the mirror is best-effort anyway.
-            void mirrorSchemaFile(
-              () =>
-                schemaFileApi.writeSingle(
-                  singleEntityFromSettings(slug, settings, fieldDefinitions)
-                ),
-              "Single updated"
-            );
           },
           onError: err => {
             const errorObj = err as { message?: string };
@@ -366,22 +326,12 @@ export default function SingleBuilderEditPage({
     [settings, entitySlug, createSingle]
   );
 
-  // Created: the file mirror follows the create, and this tab lets the
-  // unsaved Single go, so the editor reads the server's from now on.
-  const onCreated = useCallback(
-    async (fieldDefinitions: FieldDefinition[]) => {
-      if (!settings) return;
-      await mirrorSchemaFile(
-        () =>
-          schemaFileApi.writeSingle(
-            singleEntityFromSettings(entitySlug, settings, fieldDefinitions)
-          ),
-        "Single created"
-      );
-      removeUnsavedEntity("single", entitySlug);
-    },
-    [settings, entitySlug]
-  );
+  // Created: this tab lets the unsaved Single go, so the editor reads the
+  // server's from now on.
+  const onCreated = useCallback(() => {
+    if (!settings) return;
+    removeUnsavedEntity("single", entitySlug);
+  }, [settings, entitySlug]);
 
   const schemaSave = useSchemaSave({
     slug,
@@ -429,7 +379,7 @@ export default function SingleBuilderEditPage({
       );
     },
     onNoChanges: saveSettingsOnly,
-    onApplied: unsaved ? onCreated : onSchemaApplied,
+    onApplied: unsaved ? onCreated : afterApply,
     previewedWith: { localized },
     // Each changed setting is reviewed with the save, and a save of the
     // settings alone is reviewed too.

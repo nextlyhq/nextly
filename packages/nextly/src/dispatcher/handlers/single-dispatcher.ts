@@ -1444,7 +1444,7 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
 
       let schemaFields: FieldDefinition[] | undefined;
       if (b.fields !== undefined) {
-        // Same rules as the ui-schema.json mirror (see api/fields-payload). A field name the
+        // Same rules as ui-schema.json has (see api/fields-payload). A field name the
         // Single already holds keeps working whatever its case.
         // A new field may not take a name the lifecycle declares, judged as the Single will be
         // once this save lands.
@@ -1525,7 +1525,7 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
 
       const { fields: sentFields } = body as { fields: unknown[] };
       if (!sentFields) throw new Error("fields is required in request body");
-      // Same rules as the ui-schema.json mirror (see api/fields-payload):
+      // Same rules as ui-schema.json has (see api/fields-payload):
       // an invalid field must fail HERE, not only at the file write, or
       // the DB and the committed manifest diverge silently.
       // A field name the Single already holds keeps working whatever its case.
@@ -1713,7 +1713,7 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
       // The counts of removed fields' values the review showed and the person confirmed, compared
       // by the save just before it deletes them; refused here where malformed.
       const confirmedDeletions = readConfirmedDeletions(body);
-      // Same rules as the ui-schema.json mirror (see api/fields-payload):
+      // Same rules as ui-schema.json has (see api/fields-payload):
       // an invalid field must fail HERE, not only at the file write, or
       // the DB and the committed manifest diverge silently.
       // The lifecycle the Builder's pending settings ask for, read (and a malformed value refused)

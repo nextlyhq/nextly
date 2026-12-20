@@ -62,10 +62,6 @@ vi.mock(
   })
 );
 
-vi.mock("@admin/services/schemaFileApi", () => ({
-  schemaFileApi: { writeFieldGroup: vi.fn(async () => undefined) },
-}));
-
 const PREVIEW = {
   hasChanges: true,
   hasDestructiveChanges: false,

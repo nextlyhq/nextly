@@ -267,9 +267,9 @@ export type FieldNode = {
 
 /**
  * The single-field schema, exported so the schema-apply endpoints validate
- * incoming field payloads with EXACTLY the rules the ui-schema.json mirror
- * enforces. One validator for both writers is what keeps the DB and the
- * committed manifest from ever disagreeing about what a legal field is.
+ * incoming field payloads with EXACTLY the rules ui-schema.json has. One
+ * validator for both is what keeps the DB and the committed manifest from
+ * ever disagreeing about what a legal field is.
  */
 /**
  * The name the Schema Builder gives a field: snake case. The definition file

@@ -42,10 +42,6 @@ vi.mock("@admin/hooks/queries", async importOriginal => ({
   useUpdateSingle: () => ({ mutate: updateSingle, isPending: false }),
 }));
 
-vi.mock("@admin/services/schemaFileApi", () => ({
-  schemaFileApi: { writeSingle: vi.fn(async () => undefined) },
-}));
-
 const PREVIEW = {
   hasChanges: true,
   hasDestructiveChanges: false,

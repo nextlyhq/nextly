@@ -57,14 +57,6 @@ vi.mock("@admin/hooks/queries/useAuthSession", () => ({
 vi.mock("@admin/services/workflowApi", () => ({
   listWorkflowCandidates: async () => candidatesAnswer(),
 }));
-// The definition file's mirror, recorded among the save's writes.
-vi.mock("@admin/services/schemaFileApi", () => ({
-  schemaFileApi: {
-    writeCollection: vi.fn(async () => {
-      writes.push("mirror");
-    }),
-  },
-}));
 
 /** The preview of a save that changes no field: nothing to migrate. */
 const NO_FIELD_CHANGE = {
@@ -82,7 +74,7 @@ const NO_FIELD_CHANGE = {
 /** The preview of a save that adds a field. */
 const FIELD_CHANGE = { ...NO_FIELD_CHANGE, hasChanges: true };
 
-/** The writes a save made, in the order they landed: its settings write, its apply, the mirror. */
+/** The writes a save made, in the order they landed: its settings write and its apply. */
 const writes: string[] = [];
 let preview: typeof NO_FIELD_CHANGE = NO_FIELD_CHANGE;
 
@@ -297,9 +289,7 @@ describe("a Builder collection's review workflow on its page", () => {
     preview = FIELD_CHANGE;
     await saveFieldAndWorkflow("menu-signoff");
 
-    await waitFor(() =>
-      expect(writes).toEqual(["settings", "apply", "mirror"])
-    );
+    await waitFor(() => expect(writes).toEqual(["settings", "apply"]));
     expect(updateCollection).toHaveBeenCalledTimes(1);
     expect(updateCollection.mock.calls[0]?.[0]).toMatchObject({
       collectionName: "menu-items",
@@ -310,15 +300,11 @@ describe("a Builder collection's review workflow on its page", () => {
     );
   });
 
-  it("applies the fields first and then writes the settings where the stored workflow is in force, mirroring the file once the settings landed", async () => {
+  it("applies the fields first and then writes the settings where the stored workflow is in force", async () => {
     preview = FIELD_CHANGE;
     await saveFieldAndWorkflow("menu-signoff");
 
-    // The mirror keeps the workflow the file holds, so it waits for the settings write that
-    // names the new one.
-    await waitFor(() =>
-      expect(writes).toEqual(["apply", "settings", "mirror"])
-    );
+    await waitFor(() => expect(writes).toEqual(["apply", "settings"]));
     expect(updateCollection).toHaveBeenCalledTimes(1);
     expect(updateCollection.mock.calls[0]?.[0]).toMatchObject({
       updates: { workflow: "menu-signoff" },
@@ -329,9 +315,7 @@ describe("a Builder collection's review workflow on its page", () => {
     preview = FIELD_CHANGE;
     await saveFieldAndWorkflow("No workflow");
 
-    await waitFor(() =>
-      expect(writes).toEqual(["settings", "apply", "mirror"])
-    );
+    await waitFor(() => expect(writes).toEqual(["settings", "apply"]));
     expect(updateCollection).toHaveBeenCalledTimes(1);
     expect(updateCollection.mock.calls[0]?.[0]).toMatchObject({
       updates: { workflow: null },
@@ -372,9 +356,7 @@ describe("a Builder collection's review workflow on its page", () => {
     );
 
     // The apply is judged with the stored history, so the switch lands first.
-    await waitFor(() =>
-      expect(writes).toEqual(["settings", "apply", "mirror"])
-    );
+    await waitFor(() => expect(writes).toEqual(["settings", "apply"]));
     const updates = updateCollection.mock.calls[0]?.[0].updates;
     expect(updates).toMatchObject({ versions: true });
     expect(updates).not.toHaveProperty("workflow");
