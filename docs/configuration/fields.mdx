@@ -373,6 +373,11 @@ number({ name: "price", required: true, min: 0, admin: { step: 0.01 } });
 number({ name: "rating", min: 1, max: 5, admin: { step: 1 } });
 ```
 
+A number is a whole number unless you give it `dbType: "decimal"`, which stores it exactly.
+Inside a field group, such a decimal is read as text (`"1.250000"`), so that no digit is
+lost. A save takes the text back as well as a number, and the same number written another way
+is no change.
+
 ---
 
 ### checkbox

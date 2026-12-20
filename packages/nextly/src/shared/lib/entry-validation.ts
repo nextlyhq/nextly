@@ -52,6 +52,7 @@ import type {
 } from "../../plugins/contributions";
 import { addressableFields } from "../addressable-fields";
 
+import { compareDecimals, isDecimalText } from "./decimal-text";
 import { detachedField } from "./detached-field";
 import { applyFieldDefaults } from "./field-defaults";
 import {
@@ -211,6 +212,13 @@ export interface ValidateEntryOptions {
   componentFields?: (slug: string) => ValidatableField[] | undefined;
   /** Set by the walk itself once it is inside a group or repeater's value. */
   insideContainer?: boolean;
+  /**
+   * Whether the document is one field group's instance, which is a row of its
+   * own. Its decimals are read as their text, so that no digit is lost, and
+   * are taken back that way, judged by their digits. What a group or repeater
+   * in it holds is one JSON value, whose numbers are read as numbers.
+   */
+  fieldGroupRow?: boolean;
   /**
    * Judge a top-level component's value against its own fields' rules too.
    * A component's instance is judged when it is written, so an ordinary write
@@ -423,6 +431,60 @@ export function numberRule(
 function fieldJudgesFractions(field: ValidatableField): boolean {
   if (field.type !== "number") return false;
   return numberFieldStoresFractions(field);
+}
+
+/**
+ * Whether `value` is a field group row's decimal as a read gives it: its text.
+ * Only there: an entry's own decimal is read as a number, as is one in a group
+ * or repeater, and a text for either is refused as it always was.
+ */
+function readsAsDecimalText(
+  field: ValidatableField,
+  value: unknown,
+  options: ValidateEntryOptions
+): value is string {
+  return (
+    options.fieldGroupRow === true &&
+    options.insideContainer !== true &&
+    field.type === "number" &&
+    field.hasMany !== true &&
+    (field as { dbType?: unknown }).dbType === "decimal" &&
+    isDecimalText(value)
+  );
+}
+
+/** What a number, or a decimal's text, breaks of its field's bounds. */
+function decimalBoundIssues(
+  field: ValidatableField,
+  value: number | string,
+  path: string,
+  label: string | undefined
+): ValidationIssue[] {
+  const issues: ValidationIssue[] = [];
+  const min = numberRule(field, "min");
+  const max = numberRule(field, "max");
+  if (min !== undefined && compareNumbers(value, min) < 0) {
+    issues.push({
+      path,
+      code: "TOO_LOW",
+      message: `${label} must be at least ${min}.`,
+    });
+  }
+  if (max !== undefined && compareNumbers(value, max) > 0) {
+    issues.push({
+      path,
+      code: "TOO_HIGH",
+      message: `${label} must be at most ${max}.`,
+    });
+  }
+  return issues;
+}
+
+/** Two numbers compared; a decimal's text by its digits. */
+function compareNumbers(value: number | string, bound: number): number {
+  return typeof value === "number"
+    ? value - bound
+    : compareDecimals(value, bound);
 }
 
 /**
@@ -1048,6 +1110,10 @@ async function validateFieldValue(
       for (let i = 0; i < singles.length; i++) {
         const v = singles[i];
         const p = values ? `${path}[${i}]` : path;
+        if (readsAsDecimalText(field, v, options)) {
+          issues.push(...decimalBoundIssues(field, v, p, label));
+          continue;
+        }
         if (typeof v !== "number" || Number.isNaN(v)) {
           issues.push({
             path: p,
@@ -1078,22 +1144,7 @@ async function validateFieldValue(
             message: `${label} must be a whole number.`,
           });
         }
-        const min = numberRule(field, "min");
-        const max = numberRule(field, "max");
-        if (min !== undefined && v < min) {
-          issues.push({
-            path: p,
-            code: "TOO_LOW",
-            message: `${label} must be at least ${min}.`,
-          });
-        }
-        if (max !== undefined && v > max) {
-          issues.push({
-            path: p,
-            code: "TOO_HIGH",
-            message: `${label} must be at most ${max}.`,
-          });
-        }
+        issues.push(...decimalBoundIssues(field, v, p, label));
       }
       break;
     }
@@ -1331,7 +1382,12 @@ async function validateFieldValue(
     // type's validator is: none for the default language.
     const locale = writtenLanguage(entryWriteOf(options));
     try {
-      const result = await customValidate(value, {
+      // Written for the number: a decimal read as its text is handed over as
+      // the number it names, as the same value typed into a form is.
+      const judged = readsAsDecimalText(field, value, options)
+        ? Number(value)
+        : value;
+      const result = await customValidate(judged, {
         data,
         req: {
           ...(options.req ?? {}),
@@ -1562,6 +1618,7 @@ async function validateContainedComponents(
         ...(storedRow ? withoutEntryWrite(options) : options),
         mode: "create",
         insideContainer: !storedRow,
+        fieldGroupRow: storedRow,
       },
       issues
     );
