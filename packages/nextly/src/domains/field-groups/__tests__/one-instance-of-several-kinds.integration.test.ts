@@ -1,0 +1,334 @@
+/**
+ * A field offering several field groups keeps the one it holds, in every language, whichever way
+ * the document is saved and published.
+ *
+ * A read gives that one instance in a list; the form sends the instance itself. A write or a
+ * publish that takes only the second for an instance stores nothing for the first and answers
+ * with a success. Each case reads every language back by itself, with no other language's text
+ * filling in, and a field of one field group is the control.
+ */
+// Set before the harness boots: signing API keys reads it once.
+process.env.NEXTLY_SECRET =
+  process.env.NEXTLY_SECRET ??
+  "test-secret-must-be-at-least-32-characters-long!!";
+
+import { afterEach, describe, expect, it } from "vitest";
+
+import { perLanguageStorageSuite } from "../../../__tests__/storage-layout";
+import {
+  defineCollection,
+  defineFieldGroup,
+  defineSingle,
+  fieldGroup,
+  number,
+  text,
+} from "../../../config";
+import { describeEachDialect } from "../../../plugins/__tests__/helpers/dialect-matrix";
+import {
+  createTestNextly,
+  type TestNextly,
+} from "../../../plugins/test-nextly";
+
+import { documentRequests, one, type Doc } from "./helpers/document-requests";
+
+// The layout every installation runs.
+perLanguageStorageSuite();
+
+const LOCALES = ["en", "de"] as const;
+const published = { status: "published" };
+
+const hero = (heading: string): Doc => ({ _componentType: "hero", heading });
+
+describeEachDialect("one instance of several field groups", dialect => {
+  let t: TestNextly | undefined;
+
+  afterEach(async () => {
+    await t?.destroy();
+    t = undefined;
+  });
+
+  async function boot() {
+    const fields = [
+      text({ name: "title" }),
+      fieldGroup({ name: "lead", components: ["hero", "quote"] }),
+      fieldGroup({ name: "fixed", component: "hero" }),
+      fieldGroup({ name: "panel", component: "card" }),
+    ];
+    const options = {
+      localized: true,
+      status: true,
+      versions: { drafts: true },
+      fields,
+    };
+    t = await createTestNextly({
+      dialect,
+      fieldGroups: [
+        defineFieldGroup({
+          slug: "hero",
+          fields: [
+            text({ name: "heading" }),
+            number({ name: "size", localized: false }),
+          ],
+        }),
+        defineFieldGroup({ slug: "quote", fields: [text({ name: "words" })] }),
+        defineFieldGroup({
+          slug: "card",
+          fields: [
+            text({ name: "note" }),
+            fieldGroup({ name: "lead", components: ["hero", "quote"] }),
+          ],
+        }),
+      ],
+      collections: [defineCollection({ slug: "pages", ...options })],
+      singles: [defineSingle({ slug: "home", ...options })],
+      localization: { locales: [...LOCALES], defaultLocale: "en" },
+    });
+    const requests = await documentRequests(t);
+    const { send, ok, read, save } = requests;
+
+    /** The document live in both languages, each with its own text; its path. */
+    const liveDocument = async (kind: string): Promise<string> => {
+      const content = (locale: string, stored: Doc = {}) => {
+        const panel = one(stored.panel);
+        const own = (value: unknown) => {
+          const id = one(value)?.id;
+          return id === undefined ? {} : { id };
+        };
+        return {
+          title: `title ${locale}`,
+          lead: { ...own(stored.lead), ...hero(`lead ${locale}`) },
+          fixed: { ...own(stored.fixed), heading: `fixed ${locale}` },
+          panel: {
+            ...own(stored.panel),
+            note: `note ${locale}`,
+            lead: { ...own(panel?.lead), ...hero(`inside ${locale}`) },
+          },
+          ...published,
+        };
+      };
+      let path = "singles/home";
+      if (kind === "entry") {
+        const { id } = await ok(
+          send("POST", "collections/pages/entries", content("en"))
+        );
+        path = `collections/pages/entries/${String(id)}`;
+      } else {
+        await ok(save(path, "en", content("en")));
+      }
+      await ok(save(path, "de", content("de", await read(path, "en"))));
+      expect(await texts(path)).toEqual(whole());
+      return path;
+    };
+
+    /** What a language shows, live unless `more` asks for the change held. */
+    const shown = async (path: string, locale: string, more = "") => {
+      const doc = await read(path, locale, more);
+      return {
+        title: doc.title,
+        lead: one(doc.lead)?.heading,
+        fixed: one(doc.fixed)?.heading,
+        inside: one(one(doc.panel)?.lead)?.heading,
+      };
+    };
+    const texts = async (path: string) => ({
+      en: await shown(path, "en"),
+      de: await shown(path, "de"),
+    });
+    return { ...requests, shown, texts, liveDocument };
+  }
+
+  /** Every text in its place, with what a case changed over it. */
+  const whole = (changed: { en?: Doc; de?: Doc } = {}) => {
+    const of = (locale: string) => ({
+      title: `title ${locale}`,
+      lead: `lead ${locale}`,
+      fixed: `fixed ${locale}`,
+      inside: `inside ${locale}`,
+    });
+    return {
+      en: { ...of("en"), ...changed.en },
+      de: { ...of("de"), ...changed.de },
+    };
+  };
+  /** A read as the form sends it back: each instance itself, with a new title. */
+  const asTheForm = (doc: Doc, title: string): Doc => ({
+    title,
+    lead: one(doc.lead),
+    fixed: doc.fixed,
+    panel: { ...one(doc.panel), lead: one(one(doc.panel)?.lead) },
+  });
+
+  describe.each(["entry", "Single"])("of a %s", kind => {
+    it.each([
+      ["its language alone", [{ locales: ["en"], shared: false }]],
+      [
+        "the shared fields, then its language",
+        [
+          { locales: [], shared: true },
+          { locales: ["en"], shared: true },
+        ],
+      ],
+      [
+        "its language, then the shared fields",
+        [
+          { locales: ["en"], shared: false },
+          { locales: [], shared: true },
+        ],
+      ],
+      ["every language", [{ locales: "all" }]],
+    ] as [string, Doc[]][])(
+      "goes live whole, published by %s",
+      async (_way, steps) => {
+        const { ok, read, save, publish, texts, liveDocument } = await boot();
+        const path = await liveDocument(kind);
+        const held = await read(path, "en", "&draft=1");
+        await ok(save(path, "en", asTheForm(held, "new")));
+        for (const step of steps) {
+          // A part nothing waits in has nothing to publish: what is live is the judge.
+          await publish(path, step);
+        }
+        expect(await texts(path)).toEqual(whole({ en: { title: "new" } }));
+      }
+    );
+
+    it("shows each language its own text while the other's title waits, and keeps it", async () => {
+      const { ok, read, save, shown, texts, liveDocument } = await boot();
+      const path = await liveDocument(kind);
+      const german = await read(path, "de", "&draft=1");
+      await ok(save(path, "de", asTheForm(german, "neu")));
+
+      expect(await shown(path, "en", "&draft=1")).toEqual(whole().en);
+      expect(await shown(path, "de", "&draft=1")).toEqual(
+        whole({ de: { title: "neu" } }).de
+      );
+
+      const english = await read(path, "en", "&draft=1");
+      await ok(
+        save(path, "en", { ...asTheForm(english, "new"), ...published })
+      );
+      expect(await texts(path)).toEqual(whole({ en: { title: "new" } }));
+    });
+
+    it("is stored whole when a read is sent back as it came", async () => {
+      const { ok, read, save, texts, liveDocument } = await boot();
+      const path = await liveDocument(kind);
+      const { lead, panel } = await read(path, "en");
+      // What makes this case one: the read gives the instance in a list.
+      expect(Array.isArray(lead)).toBe(true);
+      await ok(save(path, "en", { title: "new", lead, panel, ...published }));
+      expect(await texts(path)).toEqual(whole({ en: { title: "new" } }));
+    });
+
+    it("comes back with a restored version, in both languages", async () => {
+      const { ok, read, save, publish, restore, texts, liveDocument } =
+        await boot();
+      const path = await liveDocument(kind);
+      for (const locale of LOCALES) {
+        const doc = await read(path, locale);
+        const lead = { ...one(doc.lead), heading: "later" };
+        await ok(save(path, locale, { lead, ...published }));
+      }
+      for (const locale of LOCALES) {
+        await ok(
+          restore(
+            path,
+            locale,
+            ({ lead }) => one(lead)?.heading === `lead ${locale}`
+          )
+        );
+      }
+      await ok(publish(path, { locales: "all" }));
+      expect(await texts(path)).toEqual(whole());
+    });
+
+    it.each([
+      ["nothing", null],
+      ["an empty list, as a read gives none", []],
+    ])("is emptied on purpose by %s", async (_what, lead) => {
+      const { ok, save, texts, liveDocument } = await boot();
+      const path = await liveDocument(kind);
+      await ok(save(path, "en", { lead, ...published }));
+      expect(await texts(path)).toEqual(
+        whole({ en: { lead: undefined }, de: { lead: undefined } })
+      );
+    });
+
+    it.each([
+      ["two instances", [hero("a"), hero("b")]],
+      ["an instance of no kind", { heading: "a" }],
+      ["an instance of no kind, in a list", [{ heading: "a" }]],
+      [
+        "an instance of a kind the field doesn't offer",
+        { _componentType: "card", note: "a" },
+      ],
+      ["a text", "a"],
+    ])(
+      "refuses %s, naming the field, and keeps what is stored",
+      async (_what, lead) => {
+        const { save, texts, liveDocument } = await boot();
+        const path = await liveDocument(kind);
+        const { status, json } = await save(path, "en", {
+          title: "new",
+          lead,
+          ...published,
+        });
+        expect(status, JSON.stringify(json)).toBe(400);
+        expect(JSON.stringify(json)).toContain('"lead');
+        expect(await texts(path)).toEqual(whole());
+      }
+    );
+  });
+
+  // Sent without its id, an instance of the stored one's kind is the stored one: a new one in its
+  // place would take every other language's text with the one it replaced.
+  describe.each(["entry", "Single"])("sent without its id, of a %s", kind => {
+    it("keeps the other language's text where its kind stays", async () => {
+      const { ok, save, texts, liveDocument } = await boot();
+      const path = await liveDocument(kind);
+      await ok(save(path, "en", { lead: hero("new"), ...published }));
+      expect(await texts(path)).toEqual(whole({ en: { lead: "new" } }));
+    });
+
+    it("is a new one where its kind changes", async () => {
+      const { ok, read, save, liveDocument } = await boot();
+      const path = await liveDocument(kind);
+      const quote = { _componentType: "quote", words: "new" };
+      await ok(save(path, "en", { lead: quote, ...published }));
+      expect(one((await read(path, "en")).lead)).toMatchObject(quote);
+      expect(one((await read(path, "de")).lead)).toMatchObject({
+        _componentType: "quote",
+        words: null,
+      });
+    });
+  });
+
+  it("is in a new entry created with what a read gives, and in a duplicate", async () => {
+    const { send, ok, read, shown, liveDocument } = await boot();
+    const path = await liveDocument("entry");
+    const { title, lead, fixed, panel } = await read(path, "en");
+    // A new entry's instances are its own: what is sent names none of the stored ones.
+    const withoutIds = JSON.parse(
+      JSON.stringify({ title, lead, fixed, panel }),
+      (key, value: unknown) => (key === "id" ? undefined : value)
+    ) as Doc;
+    const created = await ok(
+      send("POST", "collections/pages/entries", { ...withoutIds, ...published })
+    );
+    expect(
+      await shown(`collections/pages/entries/${String(created.id)}`, "en")
+    ).toEqual(whole().en);
+
+    const copy = await ok(send("POST", `${path}/duplicate`, {}));
+    expect(
+      await shown(
+        `collections/pages/entries/${String(copy.id)}`,
+        "en",
+        "&draft=1"
+      )
+    ).toMatchObject({
+      lead: "lead en",
+      fixed: "fixed en",
+      inside: "inside en",
+    });
+  });
+});

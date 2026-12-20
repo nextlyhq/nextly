@@ -1,0 +1,391 @@
+/**
+ * A restore made on an earlier release could leave one language's text in the part every language
+ * shares, for a field holding one of several field groups. Nothing there says whose text it is.
+ *
+ * So it is shown to no language and put live in none. A publish that meets it, while a language's
+ * waiting change holds no text of its own for the field, is refused and says so: passed over, the
+ * publish would answer that everything is live while the restored text is not. The broken readings
+ * these cases separate show one language another's text, put it live there, or drop it unsaid; and
+ * a refusal that outlives its way out would leave the document unpublishable.
+ *
+ * Each case makes the restore as it is made today, then stores the waiting change the way the
+ * earlier release stored it.
+ */
+// Set before the harness boots: signing API keys reads it once.
+process.env.NEXTLY_SECRET =
+  process.env.NEXTLY_SECRET ??
+  "test-secret-must-be-at-least-32-characters-long!!";
+
+import { afterEach, describe, expect, it } from "vitest";
+
+import {
+  grantTo,
+  userWhoMay,
+} from "../../../__tests__/fixtures/permission-holders";
+import { perLanguageStorageSuite } from "../../../__tests__/storage-layout";
+import {
+  defineCollection,
+  defineFieldGroup,
+  defineSingle,
+  fieldGroup,
+  number,
+  text,
+} from "../../../config";
+import { describeEachDialect } from "../../../plugins/__tests__/helpers/dialect-matrix";
+import {
+  createTestNextly,
+  type TestNextly,
+} from "../../../plugins/test-nextly";
+import type { AccessRuleContext } from "../../../shared/types/access";
+
+import { documentRequests, one, type Doc } from "./helpers/document-requests";
+
+// The shared part and each language's own are held apart in this layout alone.
+perLanguageStorageSuite();
+
+const VERSIONS = "nextly_versions";
+const published = { status: "published" };
+const EARLIER = "first en";
+
+interface StoredVersion {
+  id: string;
+  locale: string | null;
+  versionNo: number | null;
+  isAutosave: unknown;
+  snapshot: unknown;
+}
+
+describeEachDialect("text a restore left in the shared part", dialect => {
+  let t: TestNextly | undefined;
+
+  afterEach(async () => {
+    await t?.destroy();
+    t = undefined;
+  });
+
+  /**
+   * English live with "second en", its first version restored and waiting, its text in the shared
+   * part. German is live with its own text, or with none.
+   */
+  async function restoredEarlier(
+    kind: string,
+    german: { text: string | null; title?: string }
+  ) {
+    const options = {
+      localized: true,
+      status: true,
+      versions: { drafts: true },
+      // "translator" may change German alone.
+      access: {
+        update: ({ user, locale }: AccessRuleContext) =>
+          user?.id !== "translator" || locale === "de",
+      },
+      fields: [
+        text({ name: "title" }),
+        fieldGroup({
+          name: "lead",
+          components: ["hero", "quote"],
+          // "reader" may not read this field, "helper" may not change it.
+          access: {
+            read: ({ req }: AccessRuleContext) => req.user?.id !== "reader",
+            update: ({ req }: AccessRuleContext) => req.user?.id !== "helper",
+          },
+        }),
+      ],
+    };
+    t = await createTestNextly({
+      dialect,
+      fieldGroups: [
+        defineFieldGroup({
+          slug: "hero",
+          fields: [
+            text({ name: "heading" }),
+            number({ name: "size", localized: false }),
+          ],
+        }),
+        defineFieldGroup({ slug: "quote", fields: [text({ name: "words" })] }),
+      ],
+      collections: [defineCollection({ slug: "pages", ...options })],
+      singles: [defineSingle({ slug: "home", ...options })],
+      localization: { locales: ["en", "de"], defaultLocale: "en" },
+    });
+    const adapter = t.adapter;
+    const requests = await documentRequests(t);
+    const { send, ok, read, save, restore } = requests;
+
+    const content = (heading: string | null, size: number, id?: unknown) => ({
+      title: "title",
+      lead: { ...(id ? { id } : {}), _componentType: "hero", heading, size },
+      ...published,
+    });
+    let path = "singles/home";
+    if (kind === "entry") {
+      const { id } = await ok(
+        send("POST", "collections/pages/entries", content(EARLIER, 1))
+      );
+      path = `collections/pages/entries/${String(id)}`;
+    } else {
+      await ok(save(path, "en", content(EARLIER, 1)));
+    }
+    const stored = one((await read(path, "en")).lead);
+    await ok(save(path, "de", content(german.text, 1, stored?.id)));
+    await ok(save(path, "en", content("second en", 2, stored?.id)));
+    if (german.title) {
+      await ok(save(path, "de", { title: german.title }));
+    }
+    const back = () =>
+      restore(path, "en", ({ lead }) => one(lead)?.heading === EARLIER);
+    await ok(back());
+
+    const versions = async () =>
+      (await adapter.select<StoredVersion>(VERSIONS, {})).filter(
+        v => !v.isAutosave
+      );
+    const store = (id: string, values: Doc) =>
+      adapter.update(VERSIONS, values, {
+        and: [{ column: "id", op: "=", value: id }],
+      });
+    // The earlier release kept the whole instance, its text included and in a list, in the shared
+    // part, and named the field in no language's.
+    const waiting = (await versions()).filter(v => v.versionNo === null);
+    const shared = waiting.find(v => v.locale === null);
+    expect(shared, "the restore changed the shared part").toBeDefined();
+    expect(waiting.map(v => v.locale)).toContain("en");
+    for (const draft of waiting) {
+      const snapshot = {
+        ...((typeof draft.snapshot === "string"
+          ? JSON.parse(draft.snapshot)
+          : draft.snapshot) as Doc),
+      };
+      if (draft === shared)
+        snapshot.lead = [content(EARLIER, 1, stored?.id).lead];
+      else delete snapshot.lead;
+      await store(draft.id, { snapshot: JSON.stringify(snapshot) });
+    }
+
+    /** Whether any waiting change still holds the text the restore left. */
+    const leftOver = async () =>
+      (await versions()).some(
+        v =>
+          v.versionNo === null && JSON.stringify(v.snapshot).includes(EARLIER)
+      );
+    const heading = async (locale: string, more = "") =>
+      one((await read(path, locale, more)).lead)?.heading ?? null;
+    const waitingText = (locale: string) => heading(locale, "&draft=1");
+    const live = async () => ({
+      en: await heading("en"),
+      de: await heading("de"),
+    });
+    return { ...requests, path, live, waitingText, leftOver, back };
+  }
+
+  type Site = Awaited<ReturnType<typeof restoredEarlier>>;
+
+  /** The same document, read and changed by `id`, who may do no more than its rules let them. */
+  const as = async (id: string, site: Site): Promise<Site> => {
+    const on = ["pages", "home"];
+    await userWhoMay(t!, id, "read", on);
+    for (const action of ["update", "publish"]) {
+      await grantTo(t!, id, action, on);
+    }
+    return { ...site, ...(await documentRequests(t!, id)) };
+  };
+
+  /** An earlier release's discard took English's change and left the shared part behind. */
+  const discardedEarlier = async (site: Site) => {
+    await t!.adapter.delete(VERSIONS, {
+      and: [
+        { column: "locale", op: "=", value: "en" },
+        { column: "versionNo", op: "IS NULL" },
+      ],
+    });
+    expect(await site.leftOver()).toBe(true);
+  };
+  const own = { text: "own de" };
+  const unchanged = { en: "second en", de: "own de" };
+
+  /** Every way the waiting change can be published, as each is asked for. */
+  const WAYS: [string, (site: Site) => ReturnType<Site["send"]>][] = [
+    [
+      "the form, sending what it shows",
+      async ({ read, save, path }) => {
+        const { title, lead } = await read(path, "en", "&draft=1");
+        return save(path, "en", { title, lead: one(lead), ...published });
+      },
+    ],
+    ["its status alone", ({ save, path }) => save(path, "en", published)],
+    [
+      "its language and the shared fields",
+      ({ publish, path }) => publish(path, { locales: ["en"], shared: true }),
+    ],
+    [
+      "its language alone",
+      ({ publish, path }) => publish(path, { locales: ["en"], shared: false }),
+    ],
+    [
+      "the shared fields alone",
+      ({ publish, path }) => publish(path, { locales: [], shared: true }),
+    ],
+    [
+      "every language",
+      ({ publish, path }) => publish(path, { locales: "all" }),
+    ],
+  ];
+  const everyLanguage = WAYS[WAYS.length - 1][1];
+
+  const refused = async (answer: ReturnType<Site["send"]>) => {
+    const { status, json } = await answer;
+    const said = JSON.stringify(json);
+    expect(status, said).toBe(409);
+    return said;
+  };
+
+  describe.each(["entry", "Single"])("of a %s", kind => {
+    it("is shown to no language", async () => {
+      const { waitingText } = await restoredEarlier(kind, own);
+      expect(await waitingText("en")).toBe("second en");
+      expect(await waitingText("de")).toBe("own de");
+    });
+
+    it.each(WAYS)(
+      "refuses its publish by %s, and says why",
+      async (_by, go) => {
+        const site = await restoredEarlier(kind, own);
+        const said = await refused(go(site));
+        expect(said).toContain('"lead"');
+        expect(said).toContain('"en"');
+        expect(said).toMatch(/restore/i);
+        expect(await site.live()).toEqual(unchanged);
+      }
+    );
+
+    it("never goes live in a language without a text of its own", async () => {
+      const site = await restoredEarlier(kind, { text: null, title: "neu" });
+      expect(await site.waitingText("de")).toBeNull();
+      const german = { locales: ["de"], shared: true };
+      expect(await refused(site.publish(site.path, german))).toContain('"de"');
+      await refused(everyLanguage(site));
+      expect(await site.live()).toEqual({ en: "second en", de: null });
+    });
+
+    // Another language's save rewrites the shared part. The restore is still not live after it.
+    it("still refuses after another language saved", async () => {
+      const site = await restoredEarlier(kind, own);
+      const { ok, read, save, path } = site;
+      const { lead } = await read(path, "de", "&draft=1");
+      await ok(save(path, "de", { title: "neu", lead: one(lead) }));
+      expect(await site.waitingText("de")).toBe("own de");
+      await refused(everyLanguage(site));
+      expect(await site.live()).toEqual(unchanged);
+    });
+
+    it.each([
+      ["restored again", (site: Site) => site.back(), EARLIER],
+      [
+        "typed in and saved",
+        async ({ read, save, path }: Site) => {
+          const { lead } = await read(path, "en", "&draft=1");
+          return save(path, "en", { lead: { ...one(lead), heading: "typed" } });
+        },
+        "typed",
+      ],
+      [
+        "discarded",
+        ({ discard, path }: Site) => discard(path, "en"),
+        "second en",
+      ],
+    ])("can be published once it is %s", async (_way, act, en) => {
+      const site = await restoredEarlier(kind, own);
+      await site.ok(act(site));
+      expect(await site.leftOver()).toBe(en === EARLIER);
+      await site.ok(everyLanguage(site));
+      expect(await site.live()).toEqual({ en, de: "own de" });
+    });
+
+    // Text of a group that isn't there any more belongs to nothing: a refusal over it would name a
+    // group no one can open.
+    it.each([
+      ["another kind is chosen", { _componentType: "quote", words: "neu" }],
+      ["it is taken out", null],
+    ])(
+      "goes with the group when %s, while another language still waits",
+      async (_what, lead) => {
+        const site = await restoredEarlier(kind, own);
+        await site.ok(site.save(site.path, "de", { title: "neu", lead }));
+        expect(await site.leftOver()).toBe(false);
+        await site.ok(everyLanguage(site));
+        for (const locale of ["en", "de"]) {
+          const now = one((await site.read(site.path, locale)).lead);
+          expect(now?._componentType).toBe(lead?._componentType);
+          expect(now?.heading).toBeUndefined();
+        }
+      }
+    );
+
+    describe("where no language has a change of its own any more", () => {
+      it("goes with a discard", async () => {
+        const site = await restoredEarlier(kind, own);
+        await discardedEarlier(site);
+        await site.ok(site.discard(site.path, "en"));
+        expect(await site.leftOver()).toBe(false);
+        await site.ok(everyLanguage(site));
+        expect(await site.live()).toEqual(unchanged);
+      });
+
+      // It is no language's text, so the language a person may change doesn't matter.
+      it("goes with a discard by a person who may change one language", async () => {
+        const site = await restoredEarlier(kind, own);
+        await discardedEarlier(site);
+        const translator = await as("translator", site);
+        expect((await translator.discard(site.path, "en")).status).toBe(403);
+        expect(await site.leftOver()).toBe(true);
+        await translator.ok(translator.discard(site.path, "de"));
+        expect(await site.leftOver()).toBe(false);
+      });
+
+      // Kept for who may change the field, and in nobody's way: nothing is refused over it.
+      it("stays after a discard by a person who may not change the field", async () => {
+        const site = await restoredEarlier(kind, own);
+        await discardedEarlier(site);
+        const helper = await as("helper", site);
+        await helper.ok(helper.discard(site.path, "en"));
+        expect(await site.leftOver()).toBe(true);
+        await site.ok(everyLanguage(site));
+        expect(await site.live()).toEqual(unchanged);
+      });
+    });
+
+    // The waiting language is one this person can neither save nor discard. Their own goes live.
+    it("keeps no one from publishing the language they may change", async () => {
+      const site = await restoredEarlier(kind, own);
+      const { ok, read, save, discard, publish, path } = await as(
+        "translator",
+        site
+      );
+      const { lead } = await read(path, "de", "&draft=1");
+      await ok(
+        save(path, "de", {
+          title: "neu",
+          lead: { ...one(lead), heading: "neu de" },
+        })
+      );
+      const german = { locales: ["de"] };
+      await refused(publish(path, { ...german, shared: true }));
+      await ok(publish(path, { ...german, shared: false }));
+      expect(await site.live()).toEqual({ en: "second en", de: "neu de" });
+
+      // English still waits, its restore as unpublished as before.
+      expect((await discard(path, "en")).status).toBe(403);
+      expect(await site.leftOver()).toBe(true);
+      await refused(everyLanguage(site));
+    });
+  });
+
+  it("isn't named to a person who may not read the field", async () => {
+    const site = await restoredEarlier("entry", own);
+    const said = await refused(everyLanguage(await as("reader", site)));
+    expect(said).not.toContain('"lead"');
+    expect(said).not.toContain(EARLIER);
+    expect(said).toContain('"hiddenCount":1');
+  });
+});
