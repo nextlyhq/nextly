@@ -66,8 +66,6 @@ export async function removePendingChangeJudged<T>(
  * own: it belongs to no change, so nothing else would ever remove it. Other shared values waiting
  * there stay: they may be somebody else's. So does the text of a field `mayChange` leaves out,
  * which holds up no publish.
- *
- * @experimental
  */
 export async function clearLeftOverText(
   tx: TransactionContext,

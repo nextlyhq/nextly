@@ -522,6 +522,7 @@ import {
   type RewriteCopiesDecided,
 } from "../../versions/field-rewrite-copies";
 import { languagesHoldingWorkingDrafts } from "../../versions/held-working-drafts";
+import { sharedConflictAnswered } from "../../versions/left-over-refusal";
 import { leftOverText } from "../../versions/left-over-text";
 import { recordOverwriteIfAsked } from "../../versions/overwrite-record";
 import {
@@ -581,7 +582,6 @@ import {
   readableFieldNames,
   recordSharedBase,
   releaseSharedBase,
-  sharedValuesConflict,
   snapshotRecord,
   takenLiveValues,
   type TakenLiveValues,
@@ -14595,7 +14595,7 @@ export class CollectionMutationService extends BaseService {
       // fields, built here, after the transaction: the caller's field read
       // rules resolve grants on a pooled connection.
       const refusal = outOfDateShared
-        ? await sharedValuesConflict({
+        ? await sharedConflictAnswered({
             kind: "collection",
             slug: params.collectionName,
             entryId: params.entryId,
@@ -23181,7 +23181,7 @@ export class CollectionMutationService extends BaseService {
         return errorToServiceResult(
           // After the transaction: the caller's field rules resolve grants
           // on a pooled connection.
-          await sharedValuesConflict({
+          await sharedConflictAnswered({
             kind: "collection",
             slug: params.collectionName,
             entryId: params.entryId,

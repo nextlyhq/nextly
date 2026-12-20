@@ -155,6 +155,7 @@ import {
 } from "../../versions/document-revision";
 import { draftComponentValues } from "../../versions/draft-components";
 import { schemaDraftSplit } from "../../versions/draft-split-eligibility";
+import { leftOverAnswered } from "../../versions/left-over-refusal";
 import { recordOverwriteIfAsked } from "../../versions/overwrite-record";
 import {
   draftSlotParts,
@@ -732,6 +733,14 @@ export class SinglePublishAllService extends BaseService {
       if (refused.denied) return refused.denied;
       const staleRefusal = await this.staleRefusal(slug, options, stale);
       if (staleRefusal) return staleRefusal;
+      const leftOver = await leftOverAnswered(error, {
+        kind: "single",
+        slug,
+        user: options.user,
+        overrideAccess: options.overrideAccess && !options.routeAuthorized,
+        authenticatedScope: options.authenticatedScope,
+      });
+      if (leftOver) throw leftOver;
       const gone = this.translationsGoneRefusal(slug, translationsTable, error);
       if (gone) throw gone;
       throw await publishAllFailure(

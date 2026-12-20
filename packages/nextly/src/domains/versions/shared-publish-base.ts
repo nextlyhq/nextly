@@ -35,7 +35,6 @@ import {
 
 import { SHARED_PART_ALONE } from "./changed-parts";
 import { canonicalJson, storeDraftSave } from "./draft-save";
-import { leftOverTold } from "./left-over-refusal";
 import type { VersionCaptureService } from "./version-capture-service";
 import { registerVersionPinHolder, versionPins } from "./version-pins";
 import type { VersionRef } from "./versions-repository";
@@ -259,9 +258,11 @@ export async function readableFieldNames(
 }
 
 const CONFLICT_MESSAGES: Record<
-  Exclude<SharedFieldsConflictPublicData["reason"], "restored-text-not-placed">,
+  SharedFieldsConflictPublicData["reason"],
   string
 > = {
+  "restored-text-not-placed":
+    "An earlier restore of this group can't be published as it is. Restore the version again, or type the text in and save, then publish.",
   "shared-fields-out-of-date":
     "Shared values were published by someone else after this change began. Take the live values for them, then publish.",
   "shared-edits-unordered":
@@ -284,7 +285,10 @@ export async function sharedValuesConflict(
     fields: readonly string[];
     live: Record<string, unknown>;
     reason?: SharedFieldsConflictPublicData["reason"];
-    /** The languages a refusal over restored text is over. */
+    /**
+     * The languages a refusal over restored text is over: logged here, and told by
+     * `leftOverAnswered` once the publish's transaction has ended.
+     */
     locales?: readonly string[];
   }
 ): Promise<NextlyError> {
@@ -294,18 +298,13 @@ export async function sharedValuesConflict(
     args.fields,
     args.live
   );
-  const told =
-    reason === "restored-text-not-placed"
-      ? await leftOverTold(args, args.locales ?? [])
-      : { message: CONFLICT_MESSAGES[reason] };
   return NextlyError.conflict({
     reason: "state",
-    message: told.message,
+    message: CONFLICT_MESSAGES[reason],
     data: {
       reason,
       fields: named,
       ...(hidden > 0 ? { hiddenCount: hidden } : {}),
-      ...("locales" in told ? { locales: told.locales } : {}),
     },
     logContext: {
       reason,
@@ -313,6 +312,7 @@ export async function sharedValuesConflict(
       slug: args.slug,
       entryId: args.entryId,
       fields: args.fields,
+      ...(args.locales ? { locales: args.locales } : {}),
     },
   });
 }
