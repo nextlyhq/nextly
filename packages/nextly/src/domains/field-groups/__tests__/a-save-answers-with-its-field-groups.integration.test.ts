@@ -48,9 +48,9 @@ afterEach(async () => {
 });
 
 /** Shown to who holds the role alone. */
-const bossOnly = (): FieldConfig =>
+const bossOnly = (name = "bossOnly"): FieldConfig =>
   text({
-    name: "bossOnly",
+    name,
     access: { read: ({ roles }) => roles.includes("super-admin") },
   });
 /** A field of each sort an answer never carries, and one that says where it is. */
@@ -75,13 +75,14 @@ const FIELD_GROUPS = [
       group({ name: "box", fields: withSecrets() }),
       repeater({ name: "lines", fields: withSecrets() }),
       fieldGroup({ name: "inside", component: "badge" }),
+      fieldGroup({ name: "pick", components: ["badge", "quote"] }),
     ],
   }),
   defineFieldGroup({ slug: "quote", fields: withSecrets() }),
 ];
 const FIELDS = [
   text({ name: "title" }),
-  bossOnly(),
+  bossOnly("restricted"),
   fieldGroup({ name: "one", component: "card" }),
   fieldGroup({ name: "many", component: "card", repeatable: true }),
   fieldGroup({
@@ -105,10 +106,11 @@ const card = (words: string) => ({
   box: secrets(`${words} box`),
   lines: [secrets(`${words} line`)],
   inside: { ...secrets(`${words} inside`), size: 3 },
+  pick: { _componentType: "quote", ...secrets(`${words} pick`) },
 });
 const CONTENT = {
   title: "One",
-  bossOnly: "for the boss",
+  restricted: "for the boss",
   one: card("one"),
   many: [card("many")],
   zone: [
@@ -120,6 +122,14 @@ const CONTENT = {
 
 const groupsOf = (document: Row) =>
   Object.fromEntries(GROUPS.map(name => [name, document[name]]));
+
+/** A value without the times its rows were written at, which every save moves. */
+const withoutTimes = (value: unknown): unknown =>
+  JSON.parse(
+    JSON.stringify(value, (key, held: unknown) =>
+      key === "updated_at" || key === "updatedAt" ? undefined : held
+    )
+  );
 
 const CASES = getConfiguredTestDialects().flatMap(dialect =>
   STORAGE_MODES.flatMap(storage =>
@@ -221,7 +231,7 @@ describe.each(CASES)(
         );
       // A Single's id is told by a read alone.
       const id = String((await read()).id);
-      return { t, id, first, save, read };
+      return { t, id, first, save, read, call };
     }
 
     it("is never a password or a field the caller may not read, however deep", async () => {
@@ -287,6 +297,61 @@ describe.each(CASES)(
       expect(german[1]).toMatchObject({ id, words: "neu" });
     });
 
+    it.runIf(kind === "entry")(
+      "is the same from a bulk update and a copy, and stays without them inside a caller's transaction",
+      async () => {
+        const { t, id, read, call } = await boot();
+        const entries = "collections/pages/entries";
+        const listed = async (
+          method: "POST" | "PATCH",
+          path: string,
+          b: Row
+        ) => {
+          const { items } = await call(method, path, b);
+          expect(items).toHaveLength(1);
+          return (items as Row[])[0]!;
+        };
+        const data = { title: "Two", _overwrite: true };
+        const bulk = [
+          await listed("POST", `${entries}/bulk-update`, { ids: [id], data }),
+          await listed("PATCH", entries, {
+            where: { slug: { equals: "one" } },
+            data: { title: "Three", _overwrite: true },
+          }),
+        ];
+        for (const answer of bulk) {
+          expect(withoutTimes(groupsOf(answer))).toEqual(
+            withoutTimes(groupsOf(await read()))
+          );
+        }
+        const copy = await call("POST", `${entries}/${id}/duplicate`, {});
+        expect(copy.id).not.toBe(id);
+        expect(copy.many).toMatchObject([
+          { id: expect.any(String), words: "many" },
+        ]);
+        expect(copy.one).toMatchObject({ words: "one", inside: { size: 3 } });
+        for (const answer of [...bulk, copy]) {
+          expect(JSON.stringify(groupsOf(answer))).not.toMatch(
+            /hidden|"pin"|pin-of|\$2[aby]\$|\$argon/
+          );
+        }
+        const service = t.getService("collectionService");
+        const inside = (await service.withTransaction(tx =>
+          service.updateEntryInTransaction(
+            tx,
+            "pages",
+            id,
+            { title: "Four", _overwrite: true },
+            {
+              overrideAccess: true,
+            } as never
+          )
+        )) as Row;
+        expect(inside.title).toBe("Four");
+        for (const name of GROUPS) expect(inside).not.toHaveProperty(name);
+      }
+    );
+
     it("is judged by an API key's own rights, as a read of it is", async () => {
       const { t, save, read } = await boot();
       const slug = kind === "entry" ? "pages" : "home";
@@ -313,7 +378,7 @@ describe.each(CASES)(
         expiresIn: "unlimited",
       });
       const boss = JSON.stringify(await save({ title: "Two" }));
-      expect(boss).toContain('"bossOnly":"for the boss"');
+      expect(boss).toContain('"restricted":"for the boss"');
       expect(boss).toContain('"bossOnly":"for the boss, one"');
       const answers = [
         await save({ title: "Three" }, "en", key),
@@ -324,7 +389,7 @@ describe.each(CASES)(
       ];
       for (const answer of answers) {
         expect(answer.one).toMatchObject({ words: "one" });
-        expect(JSON.stringify(answer)).not.toContain("bossOnly");
+        expect(JSON.stringify(answer)).not.toMatch(/bossOnly|restricted/);
       }
     });
 

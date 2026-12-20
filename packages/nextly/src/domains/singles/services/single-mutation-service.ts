@@ -7531,6 +7531,7 @@ export class SingleMutationService extends BaseService {
           this.queryService.deserializeJsonFields(held.answer, fieldConfigs)
         );
       }
+      // Everything that takes values out of the answer comes after this.
       answerWithFieldGroups(updatedDoc, answeredGroups);
 
       this.logger.info("Single document updated", { slug, id: updatedDoc.id });

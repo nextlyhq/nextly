@@ -11570,6 +11570,7 @@ export class CollectionMutationService extends BaseService {
         }
       }
 
+      // Everything that takes values out of the answer comes after this.
       answerWithFieldGroups(responseEntry, answeredGroups);
       // Redact the response: drop write-only password hashes and any field
       // the caller may write but not read (parity with the query path).
@@ -23092,6 +23093,7 @@ export class CollectionMutationService extends BaseService {
         }
       }
 
+      // Everything that takes values out of the answer comes after this.
       answerWithFieldGroups(responseEntry, answeredGroups);
       // Redact the response: drop write-only password hashes and any field
       // the caller may write but not read (parity with the query path).
