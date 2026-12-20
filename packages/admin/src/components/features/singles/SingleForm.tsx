@@ -1457,10 +1457,10 @@ export function SingleForm({
                         !hasPendingWorkingDraft(stored)
                         ? {
                             ...stored,
-                            ...withoutPasswords(schema.fields, data),
+                            ...withoutPasswords(schema.fields, payload),
                           }
                         : stored,
-                      data
+                      payload
                     )
                   : null,
             };
@@ -1522,7 +1522,7 @@ export function SingleForm({
       if (sent !== undefined) {
         form.reset(
           stored && !holdsPlaceholders(schema.fields, sent)
-            ? startingFrom(stored, sent)
+            ? startingFrom(stored, payload)
             : sent
         );
       }

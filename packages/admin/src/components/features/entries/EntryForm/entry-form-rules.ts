@@ -91,7 +91,7 @@ export function useEntryFormRules(
         form.control,
         {
           safeParse: values =>
-            rulesNow().schema.safeParse(unanswered.without(values as Values)),
+            rulesNow().schema.safeParse(unanswered.judged(values as Values)),
         },
         collection
       );

@@ -50,6 +50,18 @@ function unansweredIn(
   });
 }
 
+/** The other fields, each as the form shows it; all of them for a new document. */
+function knownFrom(
+  fields: readonly FieldConfig[],
+  document: Values | null
+): Values {
+  const unnamed = unansweredIn(fields, document).map(([name]) => name);
+  return omit(
+    getDefaultValues([...fields], document ?? undefined),
+    new Set(unnamed)
+  );
+}
+
 /** What one form's saves and recordings ask. */
 export interface UnansweredFields {
   /** `values` without the unanswered fields nobody changed. */
@@ -59,8 +71,11 @@ export interface UnansweredFields {
    * form does: what a field's own editor has not handed over yet is recorded.
    */
   recorded: (values: Values) => Values;
-  /** Those fields of `values` alone, which `without` leaves out. */
-  untouched: (values: Values) => Values;
+  /**
+   * {@link without} for the form's rules, which still judge such a field where
+   * what it shows is what is stored: an empty required one is still missing.
+   */
+  judged: (values: Values) => Values;
   /** `values` with each unanswered field they leave out as the form starts it. */
   whole: (values: Values) => Values;
   /** {@link without} for a save beginning now, whatever is changed meanwhile. */
@@ -68,10 +83,18 @@ export interface UnansweredFields {
   /**
    * The form starts from `answer`, what a save that sent `sent` came back with,
    * until the next document is read: a field it leaves out is shown blank from
-   * then on. One that was sent blank is no less known for it, so it counts as
-   * answered, and a required one still holds the next save.
+   * then on, whatever is stored. `sent` is what the request carried, not what
+   * the form held: that tells what is stored in such a field now.
    */
   startsFrom: (answer: object, sent: Values) => void;
+  /** Whether the form's latest document leaves `name` out. */
+  leavesOut: (name: string) => boolean;
+  /**
+   * Runs the reset that takes in a save's answer. A field somebody changed
+   * while the save was on its way still counts as changed after it, also one
+   * typed into and emptied again.
+   */
+  adopting: (reset: () => void) => void;
   /**
    * Runs a reset of the form that keeps unsaved work, and with it what counts
    * as changed; nothing is kept where `keeps` says so. Any other reset starts
@@ -84,6 +107,10 @@ interface Tracker extends UnansweredFields {
   /** The unanswered fields of the document as read, each with its type. */
   read: ReadonlyMap<string, string>;
   fields: readonly FieldConfig[];
+  /** The fields it named, as the form shows them. */
+  named: Values;
+  /** The unanswered fields a required rule can't judge, by their names. */
+  notJudged: () => ReadonlySet<string>;
   /** Both those and the ones a save's answer left out since. */
   types: () => ReadonlyMap<string, string>;
   watch: () => () => void;
@@ -111,18 +138,31 @@ const omit = (values: Values, names: ReadonlySet<string>): Values =>
 
 function createTracker(form: DocumentForm): Tracker {
   const changed = new Set<string>();
-  // Those a save's answer left out, for as long as that read is the latest.
-  let saved = { read: NO_TYPES, types: NO_TYPES };
+  // Those a save's answer left out, and what is stored as far as the answers
+  // and the saves since that read have told.
+  let saved: { read: Tracker["read"]; types: Tracker["read"]; known: Values } =
+    { read: NO_TYPES, types: NO_TYPES, known: {} };
+  // Those nobody had changed when the latest save began.
+  let begun: ReadonlySet<string> = new Set();
   // What the form started from: a reset hands it new values, an edit none.
   let start: Readonly<Values> | undefined;
   let keeping = false;
   const startNow = (): Readonly<Values> =>
     start ?? form.formState.defaultValues ?? {};
 
-  const types = (): ReadonlyMap<string, string> =>
-    saved.read === tracker.read
-      ? new Map([...tracker.read, ...saved.types])
-      : tracker.read;
+  const types = (): ReadonlyMap<string, string> => {
+    // A form holding unsaved work may not take a later read in: a field still
+    // shown blank then counts as left out, whatever that read names.
+    const from = startNow();
+    const left = [...saved.types].filter(
+      ([name, type]) =>
+        saved.read === tracker.read ||
+        !sameFieldValue(type, from[name], tracker.named[name])
+    );
+    return new Map([...tracker.read, ...left]);
+  };
+  const known = (): Values =>
+    saved.read === tracker.read ? saved.known : tracker.named;
   const note = () => {
     const now = form.getValues();
     const from = startNow();
@@ -136,16 +176,45 @@ function createTracker(form: DocumentForm): Tracker {
     return new Set([...types().keys()].filter(name => !changed.has(name)));
   };
 
+  /** Those the form shows as they are stored, as far as anything told. */
+  const shownAsStored = (name: string, type: string): boolean => {
+    const stored = known();
+    return (
+      name in stored && sameFieldValue(type, stored[name], startNow()[name])
+    );
+  };
+  const notJudged = (): Set<string> =>
+    new Set(
+      [...types()].flatMap(([name, type]) =>
+        shownAsStored(name, type) ? [] : [name]
+      )
+    );
+
   const tracker: Tracker = {
     read: NO_TYPES,
     fields: [],
+    named: {},
     types,
+    notJudged,
     startsFrom: (answer, sent) => {
-      const shown = getDefaultValues([...tracker.fields], answer as Values);
-      const left = unansweredIn(tracker.fields, answer as Values).filter(
-        ([name, type]) => !sameFieldValue(type, sent[name], shown[name])
-      );
-      saved = { read: tracker.read, types: new Map(left) };
+      const before = known();
+      const carried = Object.entries(sent).filter(([name]) => name in before);
+      saved = {
+        read: tracker.read,
+        types: new Map(unansweredIn(tracker.fields, answer as Values)),
+        known: {
+          ...before,
+          ...Object.fromEntries(carried),
+          ...knownFrom(tracker.fields, answer as Values),
+        },
+      };
+    },
+    leavesOut: name => types().has(name),
+    adopting: reset => {
+      note();
+      const since = [...begun].filter(name => changed.has(name));
+      reset();
+      for (const name of since) changed.add(name);
     },
     without: values => omit(values, untouchedNow()),
     recorded: values => {
@@ -157,10 +226,11 @@ function createTracker(form: DocumentForm): Tracker {
       );
       return omit(values, new Set(blank.map(([name]) => name)));
     },
-    untouched: values => {
-      const names = untouchedNow();
-      return Object.fromEntries(
-        Object.entries(values).filter(([key]) => names.has(key))
+    judged: values => {
+      const untouched = untouchedNow();
+      return omit(
+        values,
+        new Set([...notJudged()].filter(name => untouched.has(name)))
       );
     },
     whole: values => {
@@ -175,6 +245,7 @@ function createTracker(form: DocumentForm): Tracker {
     },
     beginSave: () => {
       const names = untouchedNow();
+      begun = names;
       return values => omit(values, names);
     },
     keepingChanges: (reset, keeps = true) => {
@@ -232,7 +303,7 @@ export function useRulesPastUnanswered<R extends FormRules>(
   return useMemo(() => {
     let made: { names: string; rules: R } | undefined;
     const rulesNow = (): R => {
-      const names = [...(tracker.current?.types().keys() ?? [])];
+      const names = [...(tracker.current?.notJudged() ?? [])];
       const key = names.join();
       if (made?.names !== key) {
         made = { names: key, rules: rulesFor(new Set(names)) };
@@ -242,15 +313,12 @@ export function useRulesPastUnanswered<R extends FormRules>(
     return {
       rulesNow,
       resolver: async (values, context, options) => {
-        const untouched = tracker.current?.untouched(values) ?? {};
-        const judged = await rulesNow().resolver(
-          omit(values, new Set(Object.keys(untouched))),
-          context,
-          options
-        );
+        const known = tracker.current?.judged(values) ?? values;
+        const judged = await rulesNow().resolver(known, context, options);
         // Refused: no values go on to a save.
         if (Object.keys(judged.errors).length > 0) return judged;
-        return { values: { ...judged.values, ...untouched }, errors: {} };
+        const rest = omit(values, new Set(Object.keys(known)));
+        return { values: { ...judged.values, ...rest }, errors: {} };
       },
       judges: form => {
         tracker.current = trackerOf(form);
@@ -273,6 +341,10 @@ export function useUnansweredFields(
   tracker.fields = fields;
   tracker.read = useMemo(
     () => new Map(unansweredIn(fields, document)),
+    [fields, document]
+  );
+  tracker.named = useMemo(
+    () => knownFrom(fields, document),
     [fields, document]
   );
   useEffect(() => tracker.watch(), [tracker]);

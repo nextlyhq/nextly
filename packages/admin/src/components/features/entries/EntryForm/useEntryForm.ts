@@ -550,15 +550,17 @@ const KEEP_UNSAVED = {
  * Taking that row in would drop the link from the form and the next save would
  * remove it, so when the save sent a placeholder the form keeps what it sent,
  * placeholders and all, until the page hands over the document merged with
- * its stored links again.
+ * its stored links again. `held` is what the form held for the save, `sent`
+ * what the request carried of it.
  */
 function storedAfterSave(
   form: UseFormReturn<Record<string, unknown>>,
   fields: FieldConfig[],
+  held: Record<string, unknown>,
   sent: Record<string, unknown>,
   row: EntryData
 ): Record<string, unknown> {
-  if (holdsPlaceholders(fields, sent)) return sent;
+  if (holdsPlaceholders(fields, held)) return held;
   unansweredFieldsOf(form).startsFrom(row, sent);
   return getDefaultValues(fields, row);
 }
@@ -821,7 +823,7 @@ function useConflictChoices(choices: {
       write.answered(result.item, sent);
       write.released();
       if (sent !== undefined) {
-        form.reset(storedAfterSave(form, fields, sent, result.item));
+        form.reset(storedAfterSave(form, fields, sent, payload, result.item));
       }
       onSuccess?.(result.item);
     } catch (error) {
@@ -1215,7 +1217,13 @@ export function useEntryForm({
               savedRow = result.item;
               return {
                 item: result.item,
-                stored: storedAfterSave(form, fields, data, result.item),
+                stored: storedAfterSave(
+                  form,
+                  fields,
+                  data,
+                  payload,
+                  result.item
+                ),
               };
             }
             if (!entry?.id) {
@@ -1248,7 +1256,7 @@ export function useEntryForm({
             savedRow = result.item;
             return {
               item: result.item,
-              stored: storedAfterSave(form, fields, data, result.item),
+              stored: storedAfterSave(form, fields, data, payload, result.item),
             };
           },
           // Server errors are mapped to form fields through the setError the

@@ -117,6 +117,12 @@ const server = {
   /** Whether it keeps a save as a pending change, and whether it holds one. */
   drafts: false,
   pending: false,
+  /** Whether the document is not published yet, where it has drafts. */
+  unpublished: false,
+  /** Whether a save leaves the document's time, as one kept as a pending change. */
+  keepsTime: false,
+  /** What a save's answer waits for. */
+  answersAfter: Promise.resolve(),
 };
 
 const answer = (): Doc => ({
@@ -125,11 +131,13 @@ const answer = (): Doc => ({
       ([name]) => !server.leavesOut.includes(name)
     )
   ),
-  ...(server.drafts ? { status: "published" } : {}),
+  ...(server.drafts
+    ? { status: server.unpublished ? "draft" : "published" }
+    : {}),
   ...(server.pending ? { _isWorkingDraft: true } : {}),
   id: "p1",
   _rev: String(server.count),
-  updatedAt: `2026-12-01T09:0${String(server.count)}:00.000Z`,
+  updatedAt: `2026-12-01T09:0${String(server.keepsTime ? 1 : server.count)}:00.000Z`,
 });
 const sent: Doc[] = [];
 
@@ -154,9 +162,11 @@ function write(data: Doc): Promise<Doc> {
   const { _rev, _overwrite, ...values } = data;
   sent.push(values);
   server.count += 1;
-  server.pending = server.drafts && values.status !== "published";
+  server.pending =
+    server.drafts && !server.unpublished && values.status !== "published";
   server.stored = { ...server.stored, ...values };
-  return Promise.resolve(answer());
+  const told = answer();
+  return server.answersAfter.then(() => told);
 }
 
 function Providers({ children }: { children: ReactNode }): ReactElement {
@@ -170,6 +180,8 @@ function Providers({ children }: { children: ReactNode }): ReactElement {
 }
 
 let readAgain: () => void = () => undefined;
+/** Shows the document in another language, as it is stored there. */
+let speak: (locale: string) => void = () => undefined;
 
 function Page({
   kind,
@@ -179,7 +191,13 @@ function Page({
   fields?: readonly Doc[];
 }): ReactElement {
   const [doc, setDoc] = useState(answer);
+  // None until it is switched, as on a document that isn't translated.
+  const [locale, setLocale] = useState<string | undefined>(undefined);
   readAgain = () => setDoc(answer());
+  speak = next => {
+    setLocale(next);
+    setDoc(answer());
+  };
   const schema = {
     name: "pages",
     slug: "pages",
@@ -201,10 +219,16 @@ function Page({
     <SingleForm
       schema={schema as never}
       document={doc as never}
+      {...(locale === undefined ? {} : { locale })}
       onSubmit={data => write(data as Doc) as never}
     />
   ) : (
-    <EntryForm collection={schema as never} entry={doc as never} mode="edit" />
+    <EntryForm
+      collection={schema as never}
+      entry={doc as never}
+      mode="edit"
+      {...(locale === undefined ? {} : { locale })}
+    />
   );
 }
 
@@ -229,6 +253,40 @@ async function save(
 /** The fields a save named that the answer had left out. */
 const named = (saved: Doc) =>
   Object.keys(saved).filter(name => LEFT_OUT.includes(name));
+const pressSave = async (user: ReturnType<typeof userEvent.setup>) =>
+  user.click(
+    screen.getByRole("button", { name: /^(save|save changes|update)$/i })
+  );
+/** Presses Publish, once it may be pressed. */
+const pressPublish = async (user: ReturnType<typeof userEvent.setup>) => {
+  const button = () =>
+    document.querySelector<HTMLButtonElement>('[data-action="publish"]');
+  await waitFor(() => expect(button()).toBeInTheDocument());
+  await waitFor(() =>
+    expect(document.querySelector("[data-settling]")).toBeNull()
+  );
+  act(() => button()!.focus());
+  await user.keyboard("{Enter}");
+};
+const replaceTheirs = async (user: ReturnType<typeof userEvent.setup>) => {
+  await screen.findByRole("alertdialog");
+  await user.click(screen.getByRole("button", { name: "Save anyway" }));
+  await user.click(
+    await screen.findByRole("button", { name: "Replace their changes" })
+  );
+};
+/** A save whose answer waits until the returned function is called. */
+const slowAnswer = (): (() => Promise<void>) => {
+  let go: () => void = () => undefined;
+  server.answersAfter = new Promise(resolve => (go = resolve));
+  return () =>
+    act(async () => {
+      go();
+      await server.answersAfter;
+      server.answersAfter = Promise.resolve();
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+};
 const changeTitle = async (
   user: ReturnType<typeof userEvent.setup>,
   to: string
@@ -247,6 +305,9 @@ beforeEach(() => {
     newer: false,
     drafts: false,
     pending: false,
+    unpublished: false,
+    keepsTime: false,
+    answersAfter: Promise.resolve(),
   });
   useDocumentLock.mockReturnValue({
     state: { status: "held-by-me" },
@@ -390,14 +451,7 @@ describe.each(["entry", "Single"])(
       await changeTitle(user, "Second");
       expect(await save(user, 1)).toEqual({ title: "Second" });
       act(() => readAgain());
-      const publish = () =>
-        document.querySelector<HTMLButtonElement>('[data-action="publish"]');
-      await waitFor(() => expect(publish()).toBeInTheDocument());
-      await waitFor(() =>
-        expect(document.querySelector("[data-settling]")).toBeNull()
-      );
-      act(() => publish()!.focus());
-      await user.keyboard("{Enter}");
+      await pressPublish(user);
       await waitFor(() => expect(sent).toHaveLength(2));
       expect(sent[1]).toMatchObject({ title: "Second", status: "published" });
       expect(named(sent[1]!)).toEqual([]);
@@ -593,6 +647,325 @@ describe.each(["entry", "Single"])(
       expect(server.stored).toMatchObject({ ...stored, title: "Third" });
     });
 
+    it.each([
+      ["goes through", []],
+      ["is answered with every field", []],
+      ["fails", ["fails"]],
+      ["is made over somebody's newer version", ["newer"]],
+    ])(
+      "keep what is stored over four saves in a row, where the second %s",
+      async (second, trouble) => {
+        server.leavesOut = [];
+        const user = userEvent.setup();
+        render(
+          <Page
+            kind={kind}
+            fields={FIELDS.filter(({ name }) => /^(title|box)$/.test(name))}
+          />,
+          { wrapper: Providers }
+        );
+        for (const [at, title] of ["One", "Two", "Three", "Four"].entries()) {
+          const all = at === 1 && second === "is answered with every field";
+          server.leavesOut = all ? [] : ["box"];
+          await changeTitle(user, title);
+          if (at === 1 && trouble.includes("fails")) {
+            server.fails = 1;
+            await pressSave(user);
+            await waitFor(() => expect(server.fails).toBe(0));
+          }
+          if (at === 1 && trouble.includes("newer")) {
+            server.newer = true;
+            await pressSave(user);
+            await replaceTheirs(user);
+            await waitFor(() => expect(sent).toHaveLength(2));
+            await waitFor(() =>
+              expect(screen.queryByRole("alertdialog")).toBeNull()
+            );
+          } else await save(user, at + 1);
+          expect(server.stored).toMatchObject({ title, box: STORED.box });
+        }
+        expect(sent[3]).not.toHaveProperty("box");
+      }
+    );
+
+    /** Saved once, its answer leaving the rest out; then typed on, and read again. */
+    const readWhileTyping = async (
+      user: ReturnType<typeof userEvent.setup>,
+      read: Doc = {}
+    ) => {
+      await changeTitle(user, "Second");
+      await save(user, 1);
+      await changeTitle(user, "Third");
+      server.leavesOut = [];
+      server.stored = { ...server.stored, ...read };
+      act(() => readAgain());
+      server.leavesOut = LEFT_OUT;
+    };
+
+    // A Single whose time is unchanged doesn't take that read in over unsaved work.
+    it.each([false, true])(
+      "keep what is stored where somebody typed on before the document was read again, its time kept: %s",
+      async keepsTime => {
+        Object.assign(server, { keepsTime, leavesOut: [] });
+        const user = userEvent.setup();
+        render(<Page kind={kind} />, { wrapper: Providers });
+        server.leavesOut = LEFT_OUT;
+        await readWhileTyping(user);
+        await user.type(box(/^code/i), "!");
+        const typed = box(/^code/i).value;
+        await save(user, 2);
+        await changeTitle(user, "Fourth");
+        await save(user, 3);
+        const stored = { ...STORED, code: typed };
+        expect(server.stored).toMatchObject({ ...stored, title: "Fourth" });
+
+        // Taken in, the fields are the form's own again.
+        server.leavesOut = [];
+        act(() => readAgain());
+        await waitFor(() => expect(box(/^note/i)).toHaveValue("Stored note"));
+        await user.clear(box(/^note/i));
+        expect(await save(user, 4)).toMatchObject({
+          ...stored,
+          note: null,
+          title: "Fourth",
+        });
+      }
+    );
+
+    it.each([
+      ["lets a required one pass", "a value", {}, true],
+      ["holds a required one", "nothing", { code: null }, false],
+    ] as [string, string, Doc, boolean][])(
+      "a read the form may not take in %s where it names %s",
+      async (_does, _names, read, passes) => {
+        Object.assign(server, { keepsTime: true, leavesOut: [] });
+        const user = userEvent.setup();
+        render(
+          <Page
+            kind={kind}
+            fields={[
+              text("title", "Title"),
+              text("code", "Code", { required: true }),
+            ]}
+          />,
+          { wrapper: Providers }
+        );
+        server.leavesOut = LEFT_OUT;
+        await readWhileTyping(user, read);
+        await pressSave(user);
+        if (passes) {
+          await waitFor(() => expect(sent).toHaveLength(2));
+          expect(server.stored.code).toBe("Stored code");
+        } else {
+          await waitFor(() =>
+            expect(
+              screen.getAllByText("Code is required.").length
+            ).toBeGreaterThan(0)
+          );
+          expect(sent).toHaveLength(1);
+        }
+      }
+    );
+
+    it("are left out of a recording made after a save whose answer leaves them out", async () => {
+      server.leavesOut = [];
+      const user = userEvent.setup();
+      render(<Page kind={kind} />, { wrapper: Providers });
+      server.leavesOut = LEFT_OUT;
+      await changeTitle(user, "Second");
+      await save(user, 1);
+      await changeTitle(user, "Third");
+      const last = () => (saveAutosave.mock.lastCall?.[1] ?? {}) as Doc;
+      await waitFor(() => expect(last().title).toBe("Third"));
+      expect(named(last())).toEqual([]);
+    });
+
+    it("are sent where a restored version filled one a save's answer left out", async () => {
+      server.leavesOut = [];
+      // A restore writes into the form as this button does.
+      registerComponent(OWN_VALUE, function Own({ name }: { name: string }) {
+        const { setValue } = useFormContext();
+        const restore = () =>
+          setValue(name, "Restored", { shouldDirty: true, shouldTouch: true });
+        return (
+          <button type="button" onClick={restore}>
+            Put back
+          </button>
+        );
+      } as never);
+      const user = userEvent.setup();
+      render(
+        <Page
+          kind={kind}
+          fields={[
+            text("title", "Title"),
+            text("note", "Note", { admin: { component: OWN_VALUE } }),
+            text("code", "Code"),
+          ]}
+        />,
+        { wrapper: Providers }
+      );
+      server.leavesOut = LEFT_OUT;
+      await changeTitle(user, "Second");
+      await save(user, 1);
+      await user.click(screen.getByRole("button", { name: "Put back" }));
+      expect(named(await save(user, 2))).toEqual(["note"]);
+      expect(server.stored).toMatchObject({
+        note: "Restored",
+        code: "Stored code",
+      });
+    });
+
+    it("are another language's own after a save and a switch to it", async () => {
+      server.leavesOut = [];
+      const user = userEvent.setup();
+      render(<Page kind={kind} />, { wrapper: Providers });
+      server.leavesOut = LEFT_OUT;
+      await changeTitle(user, "Second");
+      await save(user, 1);
+      // All but the code is shown there, and the line is empty.
+      const there = { ...STORED, title: "Titel", note: "Notiz", box: null };
+      Object.assign(server, { stored: there, leavesOut: ["code"] });
+      act(() => speak("de"));
+      await waitFor(() => expect(box(/^note/i)).toHaveValue("Notiz"));
+      await changeTitle(user, "Neuer Titel");
+      const saved = await save(user, 2);
+      expect(saved).toMatchObject({ title: "Neuer Titel", note: "Notiz" });
+      expect(saved).not.toHaveProperty("code");
+      expect(server.stored).toMatchObject({ code: "Stored code", open: true });
+    });
+
+    it.each(["Save anyway", "Load current version"])(
+      "keep what is stored where somebody else's version is read during a conflict: %s",
+      async choice => {
+        server.leavesOut = [];
+        const user = userEvent.setup();
+        render(<Page kind={kind} />, { wrapper: Providers });
+        server.leavesOut = LEFT_OUT;
+        await changeTitle(user, "Second");
+        await save(user, 1);
+        // Somebody else saves; the page reads it while the conflict is open.
+        server.stored = { ...server.stored, note: "Their note" };
+        server.count += 1;
+        server.newer = true;
+        await changeTitle(user, "Third");
+        await pressSave(user);
+        await screen.findByRole("alertdialog");
+        server.leavesOut = ["code"];
+        act(() => readAgain());
+        server.leavesOut = LEFT_OUT;
+        const theirs = { ...STORED, note: "Their note" };
+        if (choice === "Save anyway") {
+          await replaceTheirs(user);
+          await waitFor(() => expect(sent).toHaveLength(2));
+          expect(server.stored).toMatchObject({ ...theirs, title: "Third" });
+        } else {
+          await user.click(screen.getByRole("button", { name: choice }));
+          await waitFor(() => expect(box(/^note/i)).toHaveValue("Their note"));
+        }
+        await waitFor(() =>
+          expect(screen.queryByRole("alertdialog")).toBeNull()
+        );
+        const saves = sent.length;
+        await changeTitle(user, "Fourth");
+        await save(user, saves + 1);
+        expect(server.stored).toMatchObject({ ...theirs, title: "Fourth" });
+      }
+    );
+
+    it("start afresh from a version somebody else saved after one's own", async () => {
+      server.leavesOut = [];
+      const user = userEvent.setup();
+      render(<Page kind={kind} />, { wrapper: Providers });
+      server.leavesOut = LEFT_OUT;
+      await changeTitle(user, "Second");
+      await save(user, 1);
+      server.stored = { ...server.stored, note: "Their note" };
+      server.count += 1;
+      server.leavesOut = ["code"];
+      act(() => readAgain());
+      await waitFor(() => expect(box(/^note/i)).toHaveValue("Their note"));
+      await changeTitle(user, "Third");
+      expect(await save(user, 2)).not.toHaveProperty("code");
+      expect(server.stored).toMatchObject({
+        ...STORED,
+        note: "Their note",
+        title: "Third",
+      });
+    });
+
+    it.each(["goes through", "fails"])(
+      "stay emptied where somebody emptied one the read named, and the save %s",
+      async way => {
+        server.leavesOut = [];
+        const user = userEvent.setup();
+        render(<Page kind={kind} />, { wrapper: Providers });
+        server.leavesOut = LEFT_OUT;
+        await user.clear(box(/^line/i));
+        await user.clear(box(/^note/i));
+        if (way === "fails") {
+          server.fails = 1;
+          await pressSave(user);
+          await waitFor(() => expect(server.fails).toBe(0));
+        }
+        expect(await save(user, 1)).toMatchObject({ note: null });
+        for (const [at, title] of ["Second", "Third"].entries()) {
+          await changeTitle(user, title);
+          expect(await save(user, at + 2)).toEqual({ title });
+        }
+        expect(server.stored.note).toBeNull();
+        expect(Boolean((server.stored.box as Doc).line)).toBe(false);
+        expect(server.stored.code).toBe("Stored code");
+      }
+    );
+
+    it.each([false, true])(
+      "are sent as emptied where somebody emptied one while a save was on its way, read again: %s",
+      async read => {
+        // The editor is shown all but the code.
+        server.leavesOut = ["code"];
+        const user = userEvent.setup();
+        render(<Page kind={kind} />, { wrapper: Providers });
+        await user.clear(box(/^note/i));
+        await user.type(box(/^note/i), "Typed");
+        await user.type(box(/^code/i), "Typed");
+        server.leavesOut = LEFT_OUT;
+        const answered = slowAnswer();
+        expect(await save(user, 1)).toMatchObject({
+          note: "Typed",
+          code: "Typed",
+        });
+        for (const name of [/^note/i, /^line/i, /^code/i]) {
+          await user.clear(box(name));
+        }
+        await answered();
+        if (read) {
+          server.leavesOut = ["code"];
+          act(() => readAgain());
+        }
+        for (const name of [/^note/i, /^line/i, /^code/i]) {
+          await waitFor(() => expect(box(name)).toHaveValue(""));
+        }
+        await changeTitle(user, "Second");
+        expect(await save(user, 2)).toMatchObject({ note: null, code: null });
+        expect(Boolean((server.stored.box as Doc).line)).toBe(false);
+        expect(server.stored.twoWords).toBe("Stored words");
+      }
+    );
+
+    it("are sent as emptied where one was typed into and emptied while a save was on its way", async () => {
+      const user = userEvent.setup();
+      render(<Page kind={kind} />, { wrapper: Providers });
+      await changeTitle(user, "Second");
+      const answered = slowAnswer();
+      expect(await save(user, 1)).toEqual({ title: "Second" });
+      await user.type(box(/^note/i), "T");
+      await user.clear(box(/^note/i));
+      await answered();
+      await changeTitle(user, "Third");
+      expect(await save(user, 2)).toEqual({ title: "Third", note: null });
+    });
+
     it("are sent where the field's own control wrote a value into one", async () => {
       registerComponent(OWN_VALUE, function Own({ name }: { name: string }) {
         const { setValue, watch } = useFormContext();
@@ -621,6 +994,42 @@ describe.each(["entry", "Single"])(
       await changeTitle(user, "Second");
       expect(named(await save(user, 1))).toEqual(["note"]);
     });
+  }
+);
+
+it.each([1, 3])(
+  "an entry's required field shown empty still holds publishing, after %i saves whose answers leave it out",
+  async saves => {
+    Object.assign(server, {
+      drafts: true,
+      unpublished: true,
+      stored: { title: "A title", code: null },
+      leavesOut: [],
+    });
+    const user = userEvent.setup();
+    render(
+      <Page
+        kind="entry"
+        fields={[
+          text("title", "Title"),
+          text("code", "Code", { required: true }),
+        ]}
+      />,
+      { wrapper: Providers }
+    );
+    server.leavesOut = ["code"];
+    for (let at = 1; at <= saves; at += 1) {
+      await changeTitle(user, `Title ${String(at)}`);
+      // A draft may be saved without it, by the keys where only Publish is offered. A Single
+      // may not: its save is held at once, as the case above has it.
+      await user.keyboard("{Control>}s{/Control}");
+      await waitFor(() => expect(sent).toHaveLength(at));
+    }
+    await pressPublish(user);
+    await waitFor(() =>
+      expect(screen.getAllByText("Code is required.").length).toBeGreaterThan(0)
+    );
+    expect(sent).toHaveLength(saves);
   }
 );
 
