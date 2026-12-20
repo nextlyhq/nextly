@@ -65,6 +65,8 @@ const SLIDESHOWS = defineCollection({
       name: "seo",
       fields: [text({ name: "headline" }), number({ name: "weight" })],
     }),
+    // A group holding no text: what a group is once its last text field is taken out.
+    group({ name: "figures", fields: [number({ name: "weight" })] }),
     // A group whose own fields are all text, with a list inside: held whole for one language, it
     // has no key outside its text and containers, as the text alone has.
     group({
@@ -483,11 +485,15 @@ describeEachDialect(
       BOOT_TIMEOUT
     );
 
-    /** Stores `snapshot` as an earlier release held a pending change of `id` for `locale`. */
+    /**
+     * Stores `snapshot` as an earlier release held a pending change of `id` for `locale`: its row
+     * says nothing of the parts it holds, unless `parts` gives what a later one records.
+     */
     async function heldWhole(
       id: string,
-      locale: string,
-      snapshot: Record<string, unknown>
+      locale: string | null,
+      snapshot: Record<string, unknown>,
+      parts: { changedLocales?: string; sharedChanged?: boolean } = {}
     ): Promise<void> {
       const ref = {
         scopeKind: "collection" as const,
@@ -509,6 +515,7 @@ describeEachDialect(
           locale,
           draftKey: workingDraftKey(ref, locale),
           sourceVersionNo: null,
+          ...parts,
           createdBy: null,
           createdAt: new Date(),
           updatedAt: new Date(),
@@ -516,6 +523,29 @@ describeEachDialect(
         { returning: [] }
       );
     }
+
+    /** A pending change of `id` as a save stores it: `locale`'s text alone, and its row says so. */
+    const heldByPart = (
+      id: string,
+      locale: string,
+      snapshot: Record<string, unknown>
+    ) =>
+      heldWhole(id, locale, snapshot, {
+        changedLocales: JSON.stringify([locale]),
+        sharedChanged: false,
+      });
+
+    /** `id`'s pending changes as stored, every column. */
+    const storedDrafts = (id: string) =>
+      database!.adapter.select<Record<string, unknown>>(VERSIONS_TABLE, {
+        where: {
+          and: [
+            { column: "entryId", op: "=", value: id },
+            ...WORKING_DRAFT_SHAPE,
+          ],
+        },
+        orderBy: [{ column: "id", direction: "asc" }],
+      });
 
     /** `id`'s pending changes, by slot (`shared` for the one kept under no language). */
     async function draftsBySlot(
@@ -614,6 +644,187 @@ describeEachDialect(
           links: { [first]: { label: "sitio" }, l2: { label: "blog" } },
         });
         expect(await DRAFTS_STEP[0]!.pending(stepContext())).toBe(0);
+      },
+      BOOT_TIMEOUT
+    );
+
+    /** An entry live in English with a group of each kind, and the id of its one link. */
+    async function live(): Promise<{ id: string; link: string }> {
+      const created = await t!.nextly.create({
+        collection: SLUG,
+        locale: "en",
+        data: {
+          title: "Show",
+          seo: { headline: "Read", weight: 5 },
+          credits: { author: "Ana", links: [{ label: "site", rank: 1 }] },
+        },
+      });
+      const id = (created.item as { id: string }).id;
+      const entry = (await t!.nextly.findByID({
+        collection: SLUG,
+        id,
+        locale: "en",
+      })) as { credits: { links: { id: string }[] } };
+      return { id, link: entry.credits.links[0]!.id };
+    }
+
+    /** The whole value an earlier release held, `retired` a field the site has taken out since. */
+    const whole = (link: string) => ({
+      title: "Muestra",
+      seo: { headline: "Lee", weight: 7, retired: "old" },
+      credits: {
+        author: "Eva",
+        retired: "old",
+        links: [{ id: link, label: "sitio", rank: 1 }],
+      },
+    });
+    /**
+     * The same change as a save by part stores it, with the text of two fields taken out since: one
+     * of the entry's own, and the only one its group had.
+     */
+    const byPart = (link: string) => ({
+      title: "Muestra",
+      retired: "old",
+      figures: { retired: "old" },
+      seo: { headline: "Lee", retired: "old" },
+      credits: {
+        author: "Eva",
+        retired: "old",
+        links: { [link]: { label: "sitio" } },
+      },
+    });
+
+    // A field taken out of a group leaves its text in the changes waiting since before, both in one
+    // held whole and in one saved by part. Broken by telling the two apart by that name: the one
+    // saved by part would be split, or the one held whole be left.
+    it(
+      "splits the pending changes held whole and leaves those saved by part as stored, where a field was taken out of both",
+      async () => {
+        await boot();
+        const old = await live();
+        const recent = await live();
+        const both = await live();
+        await heldWhole(old.id, "es", whole(old.link));
+        await heldByPart(recent.id, "es", byPart(recent.link));
+        await heldByPart(recent.id, "en", byPart(recent.link));
+        await heldWhole(both.id, "es", whole(both.link));
+        await heldByPart(both.id, "en", {
+          ...byPart(both.link),
+          title: "Show, again",
+        });
+        const recentBefore = await storedDrafts(recent.id);
+        const [beside] = (await storedDrafts(both.id)).filter(
+          draft => draft.locale === "en"
+        );
+        expect(recentBefore).toHaveLength(2);
+        expect(beside).toBeDefined();
+
+        // Only the documents holding a change whole are counted, so only they are asked about.
+        expect(await DRAFTS_STEP[0]!.pending(stepContext())).toBe(2);
+        await migrateData(database!.adapter, SITE, DRAFTS_STEP);
+
+        for (const { id, link } of [old, both]) {
+          const drafts = await draftsBySlot(id);
+          expect(drafts.es).toEqual({
+            title: "Muestra",
+            seo: { headline: "Lee" },
+            credits: { author: "Eva", links: { [link]: { label: "sitio" } } },
+          });
+          expect(drafts.shared?.seo).toMatchObject({ weight: 7 });
+        }
+        expect(await storedDrafts(recent.id)).toEqual(recentBefore);
+        expect(await storedDrafts(both.id)).toContainEqual(beside);
+        expect(await DRAFTS_STEP[0]!.pending(stepContext())).toBe(0);
+      },
+      BOOT_TIMEOUT
+    );
+
+    // What an earlier release's split left of such changes: the leftover text in the shared draft,
+    // in place of what the languages share, each language's own text beside it. With the field back
+    // that text is a text again, yet no language's the split could give it to. Broken by taking the
+    // shared draft for one held whole: the command would refuse, the two saved at one moment.
+    it.each<[string, readonly string[]]>([
+      ["one language", ["en"]],
+      ["both languages", ["en", "es"]],
+    ])(
+      "leaves the pending changes of %s as stored where text stands in the shared draft beside them",
+      async (_where, locales) => {
+        await boot();
+        const { id, link } = await live();
+        await heldWhole(
+          id,
+          null,
+          {
+            seo: { headline: "left over" },
+            credits: {
+              author: "left over",
+              links: { [link]: { label: "left over" } },
+            },
+          },
+          { changedLocales: "[]", sharedChanged: true }
+        );
+        for (const locale of locales) {
+          await heldByPart(id, locale, {
+            title: "Show, again",
+            seo: {},
+            credits: { author: "Eva" },
+          });
+        }
+        const before = await storedDrafts(id);
+        expect(before).toHaveLength(1 + locales.length);
+
+        expect(await DRAFTS_STEP[0]!.pending(stepContext())).toBe(0);
+        await migrateData(database!.adapter, SITE, DRAFTS_STEP);
+
+        expect(await storedDrafts(id)).toEqual(before);
+      },
+      BOOT_TIMEOUT
+    );
+
+    // A release between the two saved by part, and still held a list and a component whole: each
+    // proves it, the one by its rows, the other by its type.
+    it(
+      "splits a list held whole in a pending change saved by part",
+      async () => {
+        await boot();
+        const { id, link } = await live();
+        await heldByPart(id, "es", {
+          title: "Muestra",
+          credits: whole(link).credits,
+        });
+
+        await migrateData(database!.adapter, SITE, DRAFTS_STEP);
+
+        expect((await draftsBySlot(id)).es?.credits).toEqual({
+          author: "Eva",
+          links: { [link]: { label: "sitio" } },
+        });
+        expect(await DRAFTS_STEP[0]!.pending(stepContext())).toBe(0);
+      },
+      BOOT_TIMEOUT
+    );
+
+    // Somebody has removed the group since: the text waiting for it brings none back.
+    it(
+      "leaves a pending change saved by part as stored where its group is gone",
+      async () => {
+        await boot();
+        const created = await t!.nextly.create({
+          collection: SLUG,
+          locale: "en",
+          data: { title: "Show" },
+        });
+        const id = (created.item as { id: string }).id;
+        await heldByPart(id, "es", {
+          title: "Muestra",
+          credits: { author: "Eva", retired: "old" },
+        });
+        const before = await storedDrafts(id);
+
+        expect(await DRAFTS_STEP[0]!.pending(stepContext())).toBe(0);
+        await migrateData(database!.adapter, SITE, DRAFTS_STEP);
+
+        expect(await storedDrafts(id)).toEqual(before);
       },
       BOOT_TIMEOUT
     );

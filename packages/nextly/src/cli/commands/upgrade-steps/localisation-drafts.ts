@@ -24,11 +24,20 @@
  * holding its text is split as whole, so the group it brings into being is the shared draft's.
  * Once split, the shared draft holds that structure, so a run again finds nothing to split.
  *
+ * A draft saved since drafts are kept by part says so on its row (`recordedByPart`). Of its values
+ * only those move that are no longer the language's, or that prove to be held whole
+ * (`leavesItsLanguage`); every other stays as stored, a name the configuration no longer has among
+ * them, which is what a field taken out leaves behind.
+ *
  * @module cli/commands/upgrade-steps/localisation-drafts
  */
+import { isDeepStrictEqual } from "node:util";
+
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { sql } from "drizzle-orm";
 
+import { extractFieldGroupReferences } from "../../../domains/field-groups/storage/field-group-field-type";
+import { readFieldGroupType } from "../../../domains/field-groups/storage/field-group-type-key";
 import { storesPerLanguage } from "../../../domains/i18n/per-language-storage";
 import type { LaidOutEntity } from "../../../domains/i18n/per-language-storage-layout";
 import {
@@ -43,6 +52,7 @@ import {
 import { introspectLiveColumns } from "../../../domains/schema/pipeline/diff/introspect-live";
 import { SHARED_PART_ALONE } from "../../../domains/versions/changed-parts";
 import {
+  draftSlotParts,
   partKeysOf,
   type PartKeys,
 } from "../../../domains/versions/part-drafts";
@@ -51,6 +61,7 @@ import {
   snapshotRecord,
 } from "../../../domains/versions/shared-publish-base";
 import {
+  partsFromStorage,
   VersionsRepository,
   WORKING_DRAFT_SHAPE,
   type VersionRef,
@@ -58,7 +69,10 @@ import {
 } from "../../../domains/versions/versions-repository";
 import { NextlyError } from "../../../errors/nextly-error";
 import { VERSIONS_TABLE } from "../../../schemas/versions/types";
+import { addressableFieldsOf } from "../../../shared/addressable-fields";
 import { toSnakeCase } from "../../../shared/lib/case-conversion";
+import { parsedValue } from "../../../shared/lib/json-column-value";
+import { isPlainObject } from "../../../shared/lib/plain-copy";
 import {
   NOTHING_CHANGED,
   type UpgradeReport,
@@ -76,6 +90,10 @@ import {
 interface DocumentToSplit {
   entity: LaidOutEntity;
   keys: PartKeys;
+  /** The names of its repeaters, groups and component fields. */
+  containers: ReadonlySet<string>;
+  /** Those a language's draft already keeps its text of, apart from what the languages share. */
+  keptApart: ReadonlySet<string>;
   ref: VersionRef;
   drafts: VersionRow[];
   /**
@@ -83,6 +101,92 @@ interface DocumentToSplit {
    * language, that a language's draft holds text in: that draft holds the group whole.
    */
   structureless: ReadonlySet<string>;
+}
+
+/** A working draft as stored, with the columns naming the parts its save wrote. */
+type StoredDraft = VersionRow & {
+  changedLocales?: unknown;
+  sharedChanged?: unknown;
+};
+
+/** Whether `draft`'s row says it holds its language's part alone, as every save by part records. */
+function recordedByPart(draft: StoredDraft): boolean {
+  const parts = partsFromStorage(draft.changedLocales, draft.sharedChanged);
+  return draft.locale !== null && parts !== null && !parts.shared;
+}
+
+/**
+ * Whether a language's value of a container can only be the whole value: it is a list of rows, where
+ * its text alone is keyed by row id, or a component instance with its type, which the structure
+ * alone keeps; or it holds one in a container inside (`shape`). A value under any other name is no
+ * proof: a field since taken out, shared or changed to another type left its text there.
+ */
+function provesWhole(value: unknown, shape?: SharedStructureShape): boolean {
+  const held = parsedValue(value);
+  if (Array.isArray(held)) return true;
+  if (!isPlainObject(held)) return false;
+  return (
+    readFieldGroupType(held) !== undefined ||
+    Object.entries(shape?.inner ?? {}).some(([name, nested]) =>
+      provesWhole(held[name], nested)
+    )
+  );
+}
+
+/** Whether `field` holds values of its own inside: a repeater, a group or a component field. */
+function isContainer(field: StructuredField): boolean {
+  const { single, many } = extractFieldGroupReferences(field);
+  return (
+    field.type === "repeater" ||
+    field.type === "group" ||
+    single !== undefined ||
+    many !== undefined
+  );
+}
+
+/** The names of an entity's containers, those an unnamed group only lays out among them. */
+function containersOf(entity: LaidOutEntity): ReadonlySet<string> {
+  return new Set(
+    addressableFieldsOf(entity.fields as readonly StructuredField[])
+      .filter(isContainer)
+      .flatMap(field => (typeof field.name === "string" ? [field.name] : []))
+  );
+}
+
+/**
+ * Whether a value in a language's draft saved by part is not that language's to keep: a field every
+ * language shares by now, or a container held whole. A container that translates nothing any more
+ * is shared, but the text kept for it is no value of it, so only one held whole moves.
+ */
+function leavesItsLanguage(
+  { keys, containers }: Pick<DocumentToSplit, "keys" | "containers">,
+  key: string,
+  held: unknown
+): boolean {
+  const shape = keys.structured.get(key);
+  if (shape || containers.has(key)) return provesWhole(held, shape);
+  return keys.shared.has(key);
+}
+
+/**
+ * The containers `drafts` keep by part: a draft saved by part holds its language's text of them. A
+ * draft under no language then holds no such container whole, whatever text is in it, so nothing in
+ * it is the default language's to have.
+ */
+function containersKeptApart(
+  drafts: readonly VersionRow[],
+  { keys, containers }: Pick<DocumentToSplit, "keys" | "containers">
+): ReadonlySet<string> {
+  return new Set(
+    drafts
+      .filter(recordedByPart)
+      .flatMap(draft => Object.entries(snapshotRecord(draft.snapshot)))
+      .filter(
+        ([key, held]) =>
+          containers.has(key) && !provesWhole(held, keys.structured.get(key))
+      )
+      .map(([key]) => key)
+  );
 }
 
 /** Whether `snapshot` holds any of `keys`. */
@@ -110,11 +214,21 @@ function structuredKeptWhole(
  * or one kept under no language holding a language's value, or either holding more than its
  * share of a structured field.
  */
-function keptWhole(draft: VersionRow, keys: PartKeys): boolean {
+function keptWhole(
+  draft: VersionRow,
+  document: Pick<DocumentToSplit, "keys" | "containers" | "keptApart">
+): boolean {
+  const { keys, keptApart } = document;
   const snapshot = snapshotRecord(draft.snapshot);
+  if (recordedByPart(draft)) {
+    return Object.entries(snapshot).some(([key, held]) =>
+      leavesItsLanguage(document, key, held)
+    );
+  }
   const structuredWhole = [...keys.structured].some(
     ([key, shape]) =>
       Object.hasOwn(snapshot, key) &&
+      !(draft.locale === null && keptApart.has(key)) &&
       structuredKeptWhole(draft.locale, snapshot[key], shape)
   );
   return (
@@ -128,17 +242,21 @@ function keptWhole(draft: VersionRow, keys: PartKeys): boolean {
 /**
  * The groups of one document (`DocumentToSplit.structureless`) a language's draft holds text in
  * while the document has no structure for them: none in a draft kept under no language, and none
- * on its live row. The live row is read only where a draft holds such text.
+ * on its live row. The live row is read only where a draft holds such text. A draft saved by part is
+ * not asked: the save that brought a group into being put its structure in the shared draft, so a
+ * document without it has had the group removed since.
  */
 async function structurelessGroups(
   adapter: DrizzleAdapter,
   document: Pick<DocumentToSplit, "entity" | "keys" | "ref">,
   drafts: readonly VersionRow[]
 ): Promise<Set<string>> {
-  const snapshots = drafts.map(draft => ({
-    locale: draft.locale,
-    snapshot: snapshotRecord(draft.snapshot),
-  }));
+  const snapshots = drafts
+    .filter(draft => !recordedByPart(draft))
+    .map(draft => ({
+      locale: draft.locale,
+      snapshot: snapshotRecord(draft.snapshot),
+    }));
   const candidates = [...document.keys.structured]
     .filter(
       ([key, shape]) =>
@@ -207,6 +325,7 @@ async function documentsToSplit(
       translated: storesPerLanguage(entity),
       components: slug => components.get(slug),
     });
+    const containers = containersOf(entity);
     const byEntry = new Map<string, VersionRow[]>();
     for (const draft of drafts) {
       byEntry.set(draft.entryId, [
@@ -216,6 +335,10 @@ async function documentsToSplit(
     }
     for (const [entryId, entryDrafts] of byEntry) {
       const ref = { scopeKind: entity.kind, scopeSlug: entity.slug, entryId };
+      const keptApart = containersKeptApart(entryDrafts, {
+        keys,
+        containers,
+      });
       const structureless = await structurelessGroups(
         adapter,
         { entity, keys, ref },
@@ -223,11 +346,21 @@ async function documentsToSplit(
       );
       if (
         structureless.size === 0 &&
-        !entryDrafts.some(draft => keptWhole(draft, keys))
+        !entryDrafts.some(draft =>
+          keptWhole(draft, { keys, containers, keptApart })
+        )
       ) {
         continue;
       }
-      found.push({ entity, keys, ref, drafts: entryDrafts, structureless });
+      found.push({
+        entity,
+        keys,
+        containers,
+        keptApart,
+        ref,
+        drafts: entryDrafts,
+        structureless,
+      });
     }
   }
   return found;
@@ -350,6 +483,22 @@ function recordSharedEdit(
 }
 
 /**
+ * Keeps `value` as `slot`'s own for `key`: two drafts saved at one moment for one language that
+ * hold different values are a tie the order rows are read in would settle.
+ */
+function keepForLanguage(
+  state: SplitState,
+  draft: VersionRow,
+  slot: string,
+  key: string,
+  value: unknown
+): void {
+  const tie = languageValueTie(state.languageOrigins, slot, key, value, draft);
+  if (tie) state.ties.push(tie);
+  state.languages.set(slot, { ...state.languages.get(slot), [key]: value });
+}
+
+/**
  * A held value of `key` as a shared edit judges it: for a structured field, its text goes to the
  * language's draft, by row id, and its structure is returned to be judged as a shared value is;
  * any other field's value as it is. `undefined` where nothing is left to judge: a language's draft
@@ -365,17 +514,14 @@ function structureOfDraftValue(
 ): unknown {
   const shape = document.keys.structured.get(key);
   if (!shape) return held;
-  // The language's text, kept as a language value is: two drafts saved at one moment for one
-  // language that hold different text is a tie the order rows are read in would settle.
-  const keepText = (text: unknown) => {
-    const tie = languageValueTie(state.languageOrigins, slot, key, text, draft);
-    if (tie) state.ties.push(tie);
-    state.languages.set(slot, { ...state.languages.get(slot), [key]: text });
-  };
+  if (draft.locale === null && document.keptApart.has(key)) return held;
+  const keepText = (text: unknown) =>
+    keepForLanguage(state, draft, slot, key, text);
   // A group the document has no structure for is held whole by a language's draft holding its
   // text (`structureless`), though it reads the same as its text alone.
   if (
     draft.locale !== null &&
+    !recordedByPart(draft) &&
     !structuredKeptWhole(draft.locale, held, shape) &&
     !document.structureless.has(key)
   ) {
@@ -405,27 +551,14 @@ function readDraft(
   const snapshot = snapshotRecord(draft.snapshot);
   // A draft under no language that holds only shared values is already the shared draft: its
   // values were saved as shared edits, so each is kept as one.
-  // One holding the text of a structured field is a whole document's, as one holding a
-  // language's value is.
-  const alreadyShared =
-    draft.locale === null &&
-    !holdsAny(snapshot, document.keys.language) &&
-    ![...document.keys.structured].some(
-      ([key, shape]) =>
-        Object.hasOwn(snapshot, key) && holdsText(snapshot[key], shape)
-    );
+  const alreadyShared = draft.locale === null && !keptWhole(draft, document);
   const slot = draft.locale ?? defaultLocale;
   for (const [key, held] of Object.entries(snapshot)) {
-    if (document.keys.language.has(key)) {
-      const tie = languageValueTie(
-        state.languageOrigins,
-        slot,
-        key,
-        held,
-        draft
-      );
-      if (tie) state.ties.push(tie);
-      state.languages.set(slot, { ...state.languages.get(slot), [key]: held });
+    if (
+      document.keys.language.has(key) ||
+      (recordedByPart(draft) && !leavesItsLanguage(document, key, held))
+    ) {
+      keepForLanguage(state, draft, slot, key, held);
       continue;
     }
     const value = structureOfDraftValue(
@@ -586,13 +719,43 @@ export async function documentsWithDraftsToSplit(
   return (await plannedSplits(context)).length;
 }
 
+/**
+ * The languages (null for the shared part) whose draft a split leaves as stored: saved by part, and
+ * holding just what the split keeps for it. Beside a draft kept whole, its row is not rewritten.
+ */
+function slotsLeftAsStored({
+  document,
+  split,
+}: PlannedSplit): ReadonlySet<string | null> {
+  return new Set(
+    document.drafts
+      .filter((draft: StoredDraft) => {
+        const parts = partsFromStorage(
+          draft.changedLocales,
+          draft.sharedChanged
+        );
+        const kept =
+          draft.locale === null
+            ? split.shared
+            : split.languages.get(draft.locale);
+        return (
+          isDeepStrictEqual(parts, draftSlotParts(draft.locale)) &&
+          isDeepStrictEqual(snapshotRecord(draft.snapshot), kept)
+        );
+      })
+      .map(draft => draft.locale)
+  );
+}
+
 /** Split each document's whole-document drafts by part; how many documents were split. */
 export async function splitDraftsByPart(
   context: UpgradeStepContext
 ): Promise<number> {
   const adapter = context.adapter as unknown as DrizzleAdapter;
   const planned = await plannedSplits(context);
-  for (const { document, split } of planned) {
+  for (const plan of planned) {
+    const { document, split } = plan;
+    const asStored = slotsLeftAsStored(plan);
     // The latest author stays the drafts' author.
     const latest = [...document.drafts].sort(
       (a, b) => savedAt(b) - savedAt(a)
@@ -602,9 +765,10 @@ export async function splitDraftsByPart(
     await adapter.transaction(async tx => {
       const repo = new VersionsRepository(tx);
       for (const draft of document.drafts) {
+        if (asStored.has(draft.locale)) continue;
         await repo.deleteWorkingDraft(document.ref, draft.locale);
       }
-      if (Object.keys(split.shared).length > 0) {
+      if (Object.keys(split.shared).length > 0 && !asStored.has(null)) {
         await repo.upsertWorkingDraft({
           ref: document.ref,
           locale: null,
@@ -614,6 +778,7 @@ export async function splitDraftsByPart(
         });
       }
       for (const [locale, values] of split.languages) {
+        if (asStored.has(locale)) continue;
         await repo.upsertWorkingDraft({
           ref: document.ref,
           locale,
