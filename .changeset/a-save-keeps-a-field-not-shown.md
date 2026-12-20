@@ -33,4 +33,8 @@ A save keeps a field the editor isn't shown. Where a field has its own read rule
 
 The form now sends a field the server left out of its answer only once you have changed it. A required one no longer holds your save; the server still checks it. Recovery points leave such a field out, and restoring one recorded before this update doesn't empty it.
 
+Saving twice in a row no longer empties a field group you haven't changed. A save's answer can leave such a group out, and until the page had read the content again, a second save sent it empty.
+
 On SQLite, publishing a Single's draft that holds a date no longer fails with an internal error. It failed where the publish didn't send the date again: in the admin's "choose what to publish" on a site with several languages, for every language at once, and over the API with the status alone. A translated date is now stored as a save stores it, too.
+
+Not covered yet: a field with its own read rule inside a repeater's row or a list of field groups. A save still replaces its value. The fix for those follows. A field group you change again right after a save, before the page has read the content again, can still lose its other values.

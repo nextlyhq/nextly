@@ -557,6 +557,42 @@ describe.each(["entry", "Single"])(
       }
     );
 
+    it("keep what is stored over two saves in a row, whose answers leave all the rest out", async () => {
+      server.stored = {
+        ...STORED,
+        card: { words: "Card words" },
+        cards: [{ id: "c1", words: "Listed words" }],
+      };
+      server.leavesOut = [];
+      const stored = server.stored;
+      const group = (name: string, label: string, repeatable: boolean) => ({
+        name,
+        type: "component",
+        label,
+        component: "card",
+        repeatable,
+        componentFields: [text("words", "Words")],
+      });
+      const user = userEvent.setup();
+      render(
+        <Page
+          kind={kind}
+          fields={[
+            ...FIELDS,
+            group("card", "Card", false),
+            group("cards", "Cards", true),
+          ]}
+        />,
+        { wrapper: Providers }
+      );
+      server.leavesOut = Object.keys(stored).filter(name => name !== "title");
+      await changeTitle(user, "Second");
+      await save(user, 1);
+      await changeTitle(user, "Third");
+      expect(await save(user, 2)).toEqual({ title: "Third" });
+      expect(server.stored).toMatchObject({ ...stored, title: "Third" });
+    });
+
     it("are sent where the field's own control wrote a value into one", async () => {
       registerComponent(OWN_VALUE, function Own({ name }: { name: string }) {
         const { setValue, watch } = useFormContext();
