@@ -64,6 +64,7 @@ import {
   type UnsavedEntity,
   useUnsavedEntity,
 } from "@admin/lib/builder/unsaved-entities";
+import { fieldGroupSettingsUpdate } from "@admin/lib/builder/update-request";
 import type { z } from "@admin/lib/forms/form-zod";
 import { fieldGroupApi } from "@admin/services/fieldGroupApi";
 import type { FieldDefinition } from "@admin/types/collection";
@@ -90,7 +91,8 @@ function fieldGroupSettings(fieldGroup: ApiFieldGroup): BuilderSettingsValues {
     singularName: fieldGroupName(fieldGroup),
     slug: fieldGroup.slug,
     description: fieldGroup.description || "",
-    icon: (adminBlock.icon as string | undefined) || "Puzzle",
+    // As stored: what is drawn for a field group without one is not its own.
+    icon: (adminBlock.icon as string | undefined) ?? "",
     category: (adminBlock.category as string | undefined) || "",
     i18n: (fieldGroup as { localized?: boolean }).localized === true,
   };
@@ -242,14 +244,7 @@ export default function FieldGroupBuilderEditPage({
     updateFieldGroup(
       {
         fieldGroupSlug: slug,
-        updates: {
-          label: settings.singularName,
-          description: settings.description,
-          admin: {
-            category: settings.category,
-            icon: settings.icon,
-          },
-        },
+        updates: fieldGroupSettingsUpdate(settings, pending.settingChanges),
       },
       {
         // The baseline moves only once the write lands. Clearing it first
@@ -264,7 +259,14 @@ export default function FieldGroupBuilderEditPage({
         },
       }
     );
-  }, [slug, settings, updateFieldGroup, pinFields, pinSettings]);
+  }, [
+    slug,
+    settings,
+    updateFieldGroup,
+    pinFields,
+    pinSettings,
+    pending.settingChanges,
+  ]);
 
   const saveSettingsOnly = useCallback(
     (fieldDefinitions: FieldDefinition[]) => {
@@ -273,13 +275,8 @@ export default function FieldGroupBuilderEditPage({
         {
           fieldGroupSlug: slug,
           updates: {
-            label: settings.singularName,
-            description: settings.description,
+            ...fieldGroupSettingsUpdate(settings, pending.settingChanges),
             fields: fieldDefinitions,
-            admin: {
-              category: settings.category,
-              icon: settings.icon,
-            },
             // i18n: the component-level Internationalization toggle. Toggling on provisions the
             // companion comp_<slug>_locales table; always send the boolean so OFF also reaches the
             // server. Mirrors the collection/single builder.
@@ -305,7 +302,15 @@ export default function FieldGroupBuilderEditPage({
         }
       );
     },
-    [slug, settings, updateFieldGroup, pinFields, pinSettings, groupsFirst]
+    [
+      slug,
+      settings,
+      updateFieldGroup,
+      pinFields,
+      pinSettings,
+      groupsFirst,
+      pending.settingChanges,
+    ]
   );
 
   // The first save of an unsaved field group is its create: reviewed from the

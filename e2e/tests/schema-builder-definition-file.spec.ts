@@ -356,6 +356,8 @@ for (const kind of KINDS) {
       await saveSettings(page, kind, chosen, { Description: "Said later" });
       const after = { icon: "Link", order: 5 };
       expect(inTheFile(kind, chosen)).toMatchObject(after);
+      // What the admin draws for an entity without an icon is not stored.
+      expect(inTheFile(kind, plain)).toMatchObject({ icon: "" });
 
       deployment.take([plain, chosen]);
       deployment.run("migrate:check", "existing");

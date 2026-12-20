@@ -363,3 +363,30 @@ describe("a Builder collection's review workflow on its page", () => {
     expect(updates).not.toHaveProperty("fields");
   });
 });
+
+// What the page draws for a collection without an icon, and the limit the server counts with where
+// none is set, are not the collection's: sent with every save, they were stored as if chosen.
+describe("a Builder collection's save of fields", () => {
+  it("sends neither an icon nor a number of versions nobody chose", async () => {
+    preview = FIELD_CHANGE;
+    const user = renderPage();
+    (await screen.findByTestId("field-row-price")).focus();
+    await user.keyboard("{Shift>}{F10}{/Shift}");
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Duplicate" })
+    );
+    await user.click(screen.getByRole("button", { name: /^save/i }));
+    const review = await screen.findByRole("alertdialog");
+    await user.click(
+      within(review).getByRole("button", { name: /apply and restart/i })
+    );
+
+    await waitFor(() => expect(writes).toEqual(["apply", "settings"]));
+    const { updates } = updateCollection.mock.calls[0]?.[0] as {
+      updates: object;
+    };
+    expect(updates).toMatchObject({ versions: true });
+    expect(updates).not.toHaveProperty("icon");
+    expect(updates).not.toHaveProperty("versionsMaxPerDoc");
+  });
+});

@@ -94,7 +94,8 @@ function singleSettings(single: ApiSingle): BuilderSettingsValues {
     singularName: singleName(single),
     slug: single.slug,
     description: single.description || "",
-    icon: (adminBlock.icon as string | undefined) || "FileText",
+    // As stored: what is drawn for a Single without one is not its own.
+    icon: (adminBlock.icon as string | undefined) ?? "",
     // The Draft/Published flag; false for Singles written before the column
     // existed. `admin.group` / `admin.order` are deliberately absent: the
     // server still honours them from code-first config, and round-tripping

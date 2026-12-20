@@ -118,7 +118,8 @@ function collectionSettings(
     pluralName: plural,
     slug: slug ?? "",
     description: collection.description || "",
-    icon: collection.admin?.icon || "Database",
+    // As stored: what is drawn for a collection without one is not its own.
+    icon: collection.admin?.icon ?? "",
     // The Draft/Published flag; false for collections written before the
     // column existed. `admin.group` / `admin.order` are deliberately absent:
     // the server still honours them from code-first config, and round-tripping

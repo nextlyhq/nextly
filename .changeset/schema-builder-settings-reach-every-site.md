@@ -41,6 +41,8 @@ A field group's category now reaches the deployed site, with the field group's n
 
 Renaming a field in the Schema Builder takes the title field and the list columns along, and removing one lets it go from both.
 
+A collection, Single or field group without an icon stays without one after a save in the Schema Builder. Until now a save of its fields stored the icon that was only shown in its place.
+
 Setting a collection's number of kept versions back to the default now reaches the deployed site. If yours still keeps the earlier number, the next change you save in the collection's settings corrects it.
 
 **For API calls:** an update of a Single or a field group changes only the `admin` settings it sends. To clear one, send its empty value: `""`, or `false` for `hidden`. An update that sends `versions` without `versionsMaxPerDoc` leaves the limit as it is; send `null` for the default.

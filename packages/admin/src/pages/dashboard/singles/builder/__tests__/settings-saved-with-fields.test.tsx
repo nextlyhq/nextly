@@ -1,7 +1,8 @@
 /**
  * A Single's settings changed in the same save as a field reach the server:
  * the schema apply carries the fields, and the settings write that follows it
- * carries every setting the modal changed, the icon among them. Drawn with the
+ * carries every setting the modal changed, the icon among them, and no icon
+ * where nobody chose one. Drawn with the
  * real restart provider and fetcher; only the settings write is observed, as
  * the mutation the page calls.
  */
@@ -116,9 +117,8 @@ describe("a Single's settings saved with a field change", () => {
     await user.click(screen.getByRole("button", { name: "Settings" }));
     const settings = await screen.findByRole("dialog");
     await user.click(
-      // The icon picker, named by the icon it holds (a Single's default,
-      // "Document").
-      within(settings).getByRole("button", { name: "Document" })
+      // The icon picker, which holds none yet.
+      within(settings).getByRole("button", { name: "Select icon..." })
     );
     await user.type(screen.getByPlaceholderText(/search icons/i), "Star");
     await user.click(screen.getByTitle("Star"));
@@ -142,5 +142,31 @@ describe("a Single's settings saved with a field change", () => {
     );
     // The fields went with the apply; this write carries settings only.
     expect(updates).not.toHaveProperty("fields");
+  });
+
+  // What the admin draws for a Single without an icon is not the Single's: sent with every save,
+  // it was stored as if somebody had chosen it.
+  it("sends no icon where nobody chose one", async () => {
+    const user = userEvent.setup();
+    render(
+      <RestartProvider>
+        <SingleBuilderEditPage params={{ slug: "home" }} />
+        <Toaster />
+      </RestartProvider>
+    );
+
+    (await screen.findByTestId("field-row-intro")).focus();
+    await user.keyboard("{Shift>}{F10}{/Shift}");
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Duplicate" })
+    );
+    await user.click(screen.getByRole("button", { name: /^save/i }));
+    const review = await screen.findByRole("alertdialog");
+    await user.click(
+      within(review).getByRole("button", { name: /apply and restart/i })
+    );
+
+    await waitFor(() => expect(updateSingle).toHaveBeenCalledTimes(1));
+    expect(updateSingle.mock.calls[0][0].updates).not.toHaveProperty("admin");
   });
 });

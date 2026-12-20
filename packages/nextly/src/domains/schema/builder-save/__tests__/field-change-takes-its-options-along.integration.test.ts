@@ -62,6 +62,42 @@ describe.each(CASES)(
     }, 180_000);
     afterEach(() => project.close(), 180_000);
 
+    // As the Schema Builder saves one: the fields, then the settings it shows, without what nobody
+    // chose. The server adds none of it.
+    it.each(Object.keys(KINDS) as Kind[])(
+      "stay without an icon and a history limit nobody chose (%s)",
+      async kind => {
+        const history = kind === "fieldGroup" ? {} : { versions: true };
+        await project.create(kind, {
+          label: "Thing",
+          ...history,
+          fields: [text("headline")],
+        });
+        await project.saveFields(kind, [text("headline"), text("teaser")]);
+        await project.update(kind, { description: "Said later", ...history });
+
+        const url = await project.database();
+        const ran = await project.migrate(url);
+        expect(ran.code, ran.said).toBe(0);
+        const entry = project.entry(kind);
+        const held = [
+          entry,
+          project.recorded(kind),
+          await project.row(kind),
+          await project.row(kind, url),
+        ];
+        for (const { admin } of held) {
+          expect((admin as { icon?: unknown } | null)?.icon ?? "").toBe("");
+        }
+        expect(entry).toMatchObject({ description: "Said later" });
+        // A Single's server spells its own default out, which means the same.
+        expect(entry.versionsMaxPerDoc).toBe(
+          kind === "single" ? 50 : undefined
+        );
+      },
+      300_000
+    );
+
     describe.each(Object.keys(KINDS) as Kind[])("%s", kind => {
       /** The entity with its options set, each in the shape its update takes. */
       beforeEach(async () => {
