@@ -501,6 +501,7 @@ import {
 } from "../../versions/draft-split-eligibility";
 import {
   mediaUsageTablePresent,
+  recentItemsPresent,
   sweepDeletedDocument,
 } from "../../versions/entity-teardown";
 import {
@@ -25058,6 +25059,7 @@ export class CollectionMutationService extends BaseService {
       const tables = {
         dashboardPinsPresent: await dashboardPinsPresent(this.adapter),
         mediaUsagePresent: await mediaUsageTablePresent(this.adapter),
+        recentItemsPresent: await recentItemsPresent(this.adapter),
       };
       // The in-transaction handlers, asked once for this write.
       const inTransactionHandlers = this.inTransactionHandlersFor(
@@ -30337,6 +30339,11 @@ export class CollectionMutationService extends BaseService {
             transactionTableProbe(this.adapter, tx)
           ),
           mediaUsagePresent: await mediaUsageTablePresent(
+            this.adapter,
+            undefined,
+            transactionTableProbe(this.adapter, tx)
+          ),
+          recentItemsPresent: await recentItemsPresent(
             this.adapter,
             undefined,
             transactionTableProbe(this.adapter, tx)

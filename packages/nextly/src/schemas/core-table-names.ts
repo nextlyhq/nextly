@@ -113,4 +113,5 @@ export const CORE_TABLE_NAMES: readonly string[] = [
   "nextly_dashboard_pins",
   "nextly_dashboard_preferences",
   "nextly_media_usage",
+  "nextly_recent_items",
 ] as const;
