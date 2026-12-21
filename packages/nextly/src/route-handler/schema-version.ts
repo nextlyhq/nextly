@@ -56,7 +56,7 @@ import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
 import { container } from "../di/container";
 import { isServicesRegistered } from "../di/service-access";
-import { trackSchemaChangeCatchUp } from "../domains/schema/journal/catch-up-in-flight";
+import { startSchemaChangeCatchUp } from "../domains/schema/journal/catch-up-in-flight";
 import {
   markSchemaChanged,
   SCHEMA_VERSION_READ_INTERVAL_MS,
@@ -351,18 +351,9 @@ export async function withCurrentSchema<T>(
  */
 function catchUpWhenMoved(seq: number, known: number | undefined): void {
   if (seq === known) return;
-  const reason = known === undefined ? "start" : "version-moved";
-  // Imported when first needed, as the reload is: the notices it writes are
-  // no part of serving a request. Tracked, so the work a start leaves
-  // running settles with it.
-  trackSchemaChangeCatchUp(
-    import("../domains/schema/journal/schema-change-notice")
-      .then(notices => notices.catchUpSchemaChangeNotices(reason))
-      .catch(() => {
-        // It never throws; a module that failed to load leaves the site's
-        // next start or version change to catch up.
-      })
-  );
+  // In the background, kept alive past the response and tracked: the
+  // notices it writes are no part of serving a request.
+  startSchemaChangeCatchUp(known === undefined ? "start" : "version-moved");
 }
 
 /**

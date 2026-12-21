@@ -15,7 +15,7 @@ import { afterSchemaChangeApplied } from "../schema-change-notice";
 // The super admins' item is the recorder's own, tested beside it: here only
 // whether the journal asks for it, and when.
 vi.mock("../schema-change-notice", () => ({
-  afterSchemaChangeApplied: vi.fn(() => Promise.resolve()),
+  afterSchemaChangeApplied: vi.fn(() => Promise.resolve(true)),
 }));
 
 describe("DrizzleMigrationJournal → nextly_schema_events", () => {
@@ -147,12 +147,17 @@ describe("DrizzleMigrationJournal → nextly_schema_events", () => {
       source: "code",
       statementsPlanned: 1,
     });
+    // Captured inside, asserted after: recordEnd catches what its recorder
+    // throws, so an assertion inside the mock would fail unseen.
+    let statusWhenAsked: unknown;
     vi.mocked(afterSchemaChangeApplied).mockImplementationOnce(async () => {
-      // The recorder reads the journal, so the row must be applied by then.
-      expect((await repo.findById(id))?.status).toBe("applied");
+      statusWhenAsked = (await repo.findById(id))?.status;
+      return true;
     });
     await journal.recordEnd(id, { success: true, statementsExecuted: 1 });
     expect(afterSchemaChangeApplied).toHaveBeenCalledTimes(1);
+    // The recorder reads the journal, so the row must be applied by then.
+    expect(statusWhenAsked).toBe("applied");
   });
 
   it("asks for no item when the apply failed", async () => {

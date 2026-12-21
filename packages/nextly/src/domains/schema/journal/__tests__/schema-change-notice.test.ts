@@ -15,6 +15,7 @@ import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { container } from "../../../../di/container";
+import { noticeEmailTiming } from "../../../notices/notice-kinds";
 import type { NoticesService } from "../../../notices/notices-service";
 import {
   catchUpSchemaChangeNotices,
@@ -67,6 +68,10 @@ describe("the schema-change kind", () => {
     // Off, and a choice: `"never"` would lock the switch off for everyone.
     expect(SCHEMA_CHANGED_NOTICE.channels?.email).toBe(false);
     expect(SCHEMA_CHANGED_NOTICE.channels?.inApp).not.toBe(false);
+    // Turned on, it is summed up hourly, which the notices service queues
+    // with the item: "if unread after 1 hour" needs a sender this kind has
+    // not, so turning it on would send nothing.
+    expect(noticeEmailTiming(SCHEMA_CHANGED_NOTICE)).toBe("hourly");
   });
 
   it("is seen by super admins only, so one who stops being one stops seeing it", async () => {
@@ -137,26 +142,81 @@ describe("what the item says", () => {
   });
 });
 
+/**
+ * An adapter whose journal read answers `rows`, its `select` answering the
+ * users read with `users` and anything else with nothing; each read counted.
+ */
+function fakeAdapter(
+  rows: Record<string, unknown>[],
+  users: Record<string, unknown>[] = []
+) {
+  const journal = vi.fn(() => Promise.resolve(rows));
+  const select = vi.fn((table: string) =>
+    Promise.resolve(table === "users" ? users : [])
+  );
+  const adapter = {
+    dialect: "sqlite",
+    tableExists: () => Promise.resolve(true),
+    select,
+    getDrizzle: () => ({
+      select: () => ({ from: () => ({ where: journal }) }),
+    }),
+  };
+  return { adapter, journal, select };
+}
+
+/** A journal row the read hands back, applied this hour by `by` (or no one). */
+function appliedRow(by: string | null, slug = "posts") {
+  return {
+    status: "applied",
+    filename: null,
+    scopeKind: "collection",
+    scopeSlug: slug,
+    appliedBy: by === null ? null : `person:${by}`,
+    endedAt: new Date("2026-12-18T05:20:01.000Z"),
+    readAt: 1_797_000_000_000,
+  };
+}
+
+const QUIET_LOGGER = {
+  warn: vi.fn(),
+  info: vi.fn(),
+  error: vi.fn(),
+  debug: vi.fn(),
+};
+
+describe("who an item names", () => {
+  it("counts two people of one name as two", async () => {
+    const { adapter } = fakeAdapter(
+      [appliedRow("sara-1"), appliedRow("sara-2", "pages")],
+      [
+        { id: "sara-1", name: "Sara", email: "sara1@example.com" },
+        { id: "sara-2", name: "Sara", email: "sara2@example.com" },
+      ]
+    );
+    const record = vi.fn(() => Promise.resolve({ created: true, id: "n" }));
+    await recordSchemaChangeNotices({
+      adapter: adapter as unknown as DrizzleAdapter,
+      logger: QUIET_LOGGER,
+      notices: { record } as unknown as NoticesService,
+      at: new Date("2026-12-18T05:30:00.000Z"),
+    });
+    const titles = (
+      record.mock.calls as unknown as [{ data: SchemaChangedData }][]
+    ).map(([input]) => text(input.data).title);
+    expect(titles).toEqual([
+      "Schema changed by Sara and 1 other · 2 changes",
+      "Schema changed by Sara and 1 other · 2 changes",
+    ]);
+  });
+});
+
 describe("recording never fails the apply it reports", () => {
   it("resolves, and warns once, when the notices service throws", async () => {
     const at = new Date("2026-12-18T05:30:00.000Z");
-    // One migration applied this hour, by no one: a deploy.
-    const appliedRow = {
-      id: "event-1",
-      eventType: "file_apply",
-      status: "applied",
-      filename: "20261218_add_tags.sql",
-      scopeKind: null,
-      scopeSlug: null,
-      appliedBy: null,
-      startedAt: new Date("2026-12-18T05:20:00.000Z"),
-      endedAt: new Date("2026-12-18T05:20:01.000Z"),
-    };
-    const adapter = {
-      tableExists: () => Promise.resolve(true),
-      select: (table: string) =>
-        Promise.resolve(table === "nextly_schema_events" ? [appliedRow] : []),
-    } as unknown as DrizzleAdapter;
+    // One change applied this hour, by no one: a deploy.
+    const adapter = fakeAdapter([appliedRow(null)])
+      .adapter as unknown as DrizzleAdapter;
     const record = vi.fn().mockRejectedValue(new Error("notices are down"));
     const notices = {
       record,
@@ -167,7 +227,7 @@ describe("recording never fails the apply it reports", () => {
 
     await expect(
       recordSchemaChangeNotices({ adapter, logger, notices, at })
-    ).resolves.toBeUndefined();
+    ).resolves.toBe(false);
     // It reached the write, so the failure it survived was the service's.
     expect(record).toHaveBeenCalled();
     expect(warn).toHaveBeenCalledTimes(1);
@@ -177,8 +237,7 @@ describe("recording never fails the apply it reports", () => {
 describe("what a site's catch-up costs", () => {
   /** A site's adapter with a journal that holds nothing: its reads counted. */
   function site(): { select: ReturnType<typeof vi.fn> } {
-    const select = vi.fn(() => Promise.resolve([]));
-    const adapter = { tableExists: () => Promise.resolve(true), select };
+    const { adapter, journal } = fakeAdapter([]);
     container.registerSingleton("adapter", () => adapter);
     container.registerSingleton("logger", () => ({
       warn: vi.fn(),
@@ -186,7 +245,7 @@ describe("what a site's catch-up costs", () => {
       error: vi.fn(),
       debug: vi.fn(),
     }));
-    return { select };
+    return { select: journal };
   }
 
   it("reads only the stamp at a start on a database that is not production's", async () => {
@@ -202,7 +261,6 @@ describe("what a site's catch-up costs", () => {
     const { select } = site();
     await catchUpSchemaChangeNotices("start");
     expect([stamp.reads, select.mock.calls.length]).toEqual([1, 1]);
-    expect(select.mock.calls[0]?.[0]).toBe("nextly_schema_events");
     // The first version read of a request-path process counts as the start
     // too: whichever comes second costs nothing.
     await catchUpSchemaChangeNotices("start");
@@ -211,6 +269,23 @@ describe("what a site's catch-up costs", () => {
     await catchUpSchemaChangeNotices("version-moved");
     await catchUpSchemaChangeNotices("version-moved");
     expect([stamp.reads, select.mock.calls.length]).toEqual([3, 3]);
+  });
+
+  it("gives a failed start's turn back, so a later start tries again, never two at once", async () => {
+    const { select } = site();
+    select.mockRejectedValueOnce(new Error("the journal is unreachable"));
+    await catchUpSchemaChangeNotices("start");
+    expect(select).toHaveBeenCalledTimes(1);
+    // Two starts at once after the failure: one reads, the other waits its
+    // turn out.
+    await Promise.all([
+      catchUpSchemaChangeNotices("start"),
+      catchUpSchemaChangeNotices("start"),
+    ]);
+    expect(select).toHaveBeenCalledTimes(2);
+    // Finished this time: its turn is used.
+    await catchUpSchemaChangeNotices("start");
+    expect(select).toHaveBeenCalledTimes(2);
   });
 
   it("reads nothing and records nothing in `next build`, whichever path asks", async () => {

@@ -65,6 +65,8 @@ import {
   type TestDialect,
   type TestNextly,
 } from "../../../../plugins/test-nextly";
+import { resetDispatcherForTests } from "../../../../route-handler/auth-handler";
+import { createDynamicHandlers } from "../../../../routeHandler";
 import { ServiceContainer } from "../../../../services";
 import { isSuperAdmin } from "../../../../services/lib/permissions";
 import { _resetEnvCache } from "../../../../shared/lib/env";
@@ -75,10 +77,12 @@ import type { SiteStamp } from "../../../environments/stamp/shape";
 import { writeFirstStamp } from "../../../environments/stamp/store";
 import { readThisDatabaseEnvironment } from "../../../environments/this-database";
 import { MetaService } from "../../../meta/services/meta-service";
+import { NOTICE_SUMMARY_EMAIL_JOB } from "../../../notices/notice-summary-queue";
 import type {
   NoticesService,
   NoticeView,
 } from "../../../notices/notices-service";
+import { SchemaEventsRepository } from "../../events/schema-events-repository";
 import { setNonInteractive } from "../../migrate/can-prompt";
 import { DrizzleMigrationJournal } from "../migration-journal";
 import { recordSchemaChangeNotices } from "../schema-change-notice";
@@ -409,8 +413,33 @@ describe.each(getConfiguredTestDialects())(
       return { service, reached, release };
     }
 
+    /**
+     * Once the database's clock has moved past now: a pass read before this
+     * returns carries an earlier time than any read after it, so the cases
+     * never pass or fail on two reads landing in one millisecond.
+     */
+    async function databaseClockMovedOn(): Promise<void> {
+      const adapter = current!.adapter as unknown as DrizzleAdapter;
+      const now = async () =>
+        Number(
+          (
+            await adapter.executeQuery<{ now: unknown }>(
+              dialect === "postgresql"
+                ? "SELECT floor(extract(epoch from statement_timestamp()) * 1000) AS now"
+                : dialect === "mysql"
+                  ? "SELECT floor(unix_timestamp(now(3)) * 1000) AS now"
+                  : "SELECT cast((julianday('now') - 2440587.5) * 86400000 as integer) AS now"
+            )
+          )[0]?.now
+        );
+      const then = await now();
+      while ((await now()) <= then) {
+        await new Promise(resolve => setTimeout(resolve, 2));
+      }
+    }
+
     /** A catch-up of the last day through `service`, as a start runs one. */
-    function catchUpThrough(service: NoticesService): Promise<void> {
+    function catchUpThrough(service: NoticesService): Promise<boolean> {
       return recordSchemaChangeNotices({
         adapter: current!.adapter as unknown as DrizzleAdapter,
         logger: consoleLogger,
@@ -453,6 +482,7 @@ describe.each(getConfiguredTestDialects())(
       const first = held();
       const earlier = catchUpThrough(first.service);
       await first.reached;
+      await databaseClockMovedOn();
       await change(at(5, 10), "scn-pages");
       const [later] = await items(omar);
       expect([later?.title, later?.body]).toEqual([
@@ -485,6 +515,7 @@ describe.each(getConfiguredTestDialects())(
       const first = held();
       const earlier = catchUpThrough(first.service);
       await first.reached;
+      await databaseClockMovedOn();
       await supersede("scn-posts");
       await catchUpThrough(notices());
       const adopted = (await items(omar)).map(item => [item.title, item.body]);
@@ -494,6 +525,69 @@ describe.each(getConfiguredTestDialects())(
       expect((await items(omar)).map(item => [item.title, item.body])).toEqual(
         adopted
       );
+    });
+
+    it("takes a change made after an uninstalled plugin's rows left the journal", async () => {
+      // A plugin's three module applies and Sara's save in one hour; the
+      // plugin is then uninstalled, which deletes its module rows; a later
+      // deploy in that hour must still reach the item.
+      const { sara, omar } = await site("production");
+      await change(at(5, 5), "scn-posts", sara);
+      const adapter = current!.adapter as unknown as DrizzleAdapter;
+      const repo = new SchemaEventsRepository(adapter.getDrizzle(), dialect);
+      for (const module of ["0001_a", "0002_b", "0003_c"]) {
+        await repo.insertEvent({
+          eventType: "file_apply",
+          status: "applied",
+          source: "cli-migrate",
+          filename: `plugin:@test/scn-plugin/${module}`,
+          startedAt: at(5, 6),
+          endedAt: at(5, 6),
+        });
+      }
+      vi.setSystemTime(at(5, 7));
+      await catchUpThrough(notices());
+      expect((await items(omar))[0]?.title).toBe(
+        "Schema changed by Sara and 1 other · 4 changes"
+      );
+      await repo.deletePluginModuleRows("@test/scn-plugin");
+      await databaseClockMovedOn();
+
+      await change(at(5, 20), "scn-pages");
+      expect((await items(omar)).map(item => [item.title, item.body])).toEqual([
+        ["Schema changed by Sara and 1 other · 2 changes", "Posts, and 1 more"],
+      ]);
+    });
+
+    it("reaches back to the start of an apply that ran longer than the hours it reads", async () => {
+      const { omar } = await site("production");
+      // Begun at 02:59 and applied at 05:10: the row that just ended started
+      // well before the two hours the post-apply read covers.
+      vi.setSystemTime(new Date(Date.UTC(2026, 11, 18, 2, 59)));
+      const writer = journal();
+      const id = await writer.recordStart({
+        source: "code",
+        statementsPlanned: 1,
+        scope: { kind: "collection", slug: "scn-posts" },
+      });
+      vi.setSystemTime(at(5, 10));
+      await writer.recordEnd(id, { success: true, statementsExecuted: 1 });
+      expect((await items(omar)).map(item => [item.title, item.body])).toEqual([
+        ["Schema changed by a deploy", "Posts"],
+      ]);
+    });
+
+    it("queues the hourly summary with the item, so a person who turns its email on is sent one", async () => {
+      await site("production");
+      await change(at(5, 5), "scn-posts");
+      const adapter = current!.adapter as unknown as DrizzleAdapter;
+      const q = (name: string): string =>
+        dialect === "mysql" ? `\`${name}\`` : `"${name}"`;
+      const queued = await adapter.executeQuery<{ slug: unknown }>(
+        `SELECT ${q("slug")} AS ${q("slug")} FROM ${q("nextly_jobs")} WHERE ${q("slug")} = '${NOTICE_SUMMARY_EMAIL_JOB}'`
+      );
+      // The summary job of the hour, for each super admin's new item.
+      expect(queued.length).toBeGreaterThan(0);
     });
 
     it("leaves a read item read when the reader then changes the schema themselves", async () => {
@@ -880,6 +974,42 @@ describe.each(getConfiguredTestDialects())(
         [["Schema changed by a deploy", file]],
         [],
       ]);
+    });
+
+    it("tells the super admins of a deploy's migration once a request boots production's site without a config", async () => {
+      // A site mounted through `createDynamicHandlers()` alone starts on its
+      // first request: no start of `getNextly`'s, so no post-init tasks, and
+      // the version its registration loaded is the stored one.
+      const { sara, omar, eve } = await liveSite("production");
+      vi.setSystemTime(at(5, 0));
+      await deploy(
+        "add_tags",
+        defineConfig({ collections: [POSTS_WITH_TAGS] })
+      );
+      const file = await lastApplied();
+      expect(await stored()).toEqual([]);
+      vi.setSystemTime(at(5, 20));
+      vi.stubEnv("NODE_ENV", "production");
+      _resetEnvCache();
+      try {
+        const path = ["collections", "scn-posts", "entries"];
+        await createDynamicHandlers().GET(
+          new Request(`http://localhost/api/${path.join("/")}`),
+          { params: Promise.resolve({ params: path }) }
+        );
+        await startSettled();
+      } finally {
+        await shutdownServices();
+        resetDispatcherForTests();
+        vi.stubEnv("NODE_ENV", undefined);
+        _resetEnvCache();
+      }
+      const told = await stored();
+      const byPerson = (userId: string) =>
+        told.filter(row => row.userId === userId).map(row => row.data.changed);
+      expect(byPerson(sara!)).toEqual([[file]]);
+      expect(byPerson(omar!)).toEqual([[file]]);
+      expect(byPerson(eve!)).toEqual([]);
     });
 
     it("tells no one of a migration on a local database, whatever starts after it", async () => {

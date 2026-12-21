@@ -26,9 +26,11 @@
  */
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { isNextBuildPhase } from "@nextlyhq/adapter-drizzle/build-phase";
+import { and, gte, inArray, sql, type Column, type SQL } from "drizzle-orm";
 import { z } from "zod";
 
 import { container } from "../../../di/container";
+import { schemaEventsTables } from "../../../schemas/schema-events";
 import { isSuperAdmin } from "../../../services/lib/permissions";
 import { userIdMatchFor } from "../../../services/lib/user-id-match";
 import { consoleLogger, type Logger } from "../../../shared/types";
@@ -50,16 +52,14 @@ const schemaChangedData = z.object({
   /** How many changes the hour holds. */
   changes: z.number().int().nonnegative(),
   /**
-   * How far the journal had come for this reader's hour when it was read:
-   * each of the others' rows of the hour counts 1 applied and 2 superseded,
-   * so every step a row can take (in progress to applied, applied to
-   * superseded, in progress to superseded) raises it and none lowers it. A
-   * snapshot read later never has less. Never shown; absent on an item
-   * recorded before it, which counts as 0. It holds only while no journal
-   * row inside the lookback is deleted: nothing prunes the journal today
-   * (`SchemaEventsRepository.prune` has no caller outside its tests).
+   * When the journal this snapshot was built from was read, in ms since the
+   * epoch by the database's own clock, taken in the same statement as its
+   * rows. A read made later saw every change an earlier one did, whatever
+   * happened to the rows since (superseded, or deleted with an uninstalled
+   * plugin's modules), so the later read's snapshot is the one to keep.
+   * Never shown; absent on an item recorded before it, which counts as 0.
    */
-  seen: z.number().int().nonnegative().optional(),
+  readAt: z.number().int().nonnegative().optional(),
 });
 
 /** The snapshot of one person's schema-change item. */
@@ -105,7 +105,9 @@ export const SCHEMA_CHANGED_NOTICE = defineNoticeKind<SchemaChangedData>({
   // Only a super admin may see these, so one who stops being one stops
   // seeing them; the same decision every access check asks.
   visible: userId => isSuperAdmin(userId),
-  channels: { email: false },
+  // Summed up hourly when a person turns it on: the notices service queues
+  // the summary with the item, so no sender of its own is needed.
+  channels: { email: false, emailTiming: "hourly" },
 });
 
 /** What the recorder needs to read the journal and write the items. */
@@ -116,6 +118,12 @@ export interface SchemaChangeNoticeDeps {
   notices?: NoticesService;
   /** When the change was applied; now where not given. */
   at?: Date;
+  /**
+   * When the change just applied began, where its writer knows it: the read
+   * reaches back to it however long the apply ran, so the row that just
+   * ended is always among the rows read.
+   */
+  startedAt?: Date;
   /**
    * How many hours back the journal is read, the hour of `at` included: 2
    * where not given, for a writer recording the change it just applied (the
@@ -134,9 +142,6 @@ export interface SchemaChangeNoticeDeps {
  */
 const CATCH_UP_HOURS = 24;
 
-/** The journal's table. */
-const SCHEMA_EVENTS_TABLE = "nextly_schema_events";
-
 /**
  * The kinds of journal row that are a change to the site's schema: a
  * migration file applied, a schema save, a push from code (a database sync
@@ -154,8 +159,8 @@ const SCHEMA_SUBJECT = "site";
  * The statuses a change of the hour is read in: applied, and superseded,
  * which an applied change becomes when a later one takes its place (a
  * migration adopting the saves that already made its schema). Only applied
- * changes are told of; superseded ones count towards how far the journal
- * has come (`seen`).
+ * changes are told of; superseded ones are read so a reader's own superseded
+ * change still counts as theirs.
  */
 const READ_STATUSES = ["applied", "superseded"];
 
@@ -171,7 +176,7 @@ interface AppliedChange {
   filename: string | null;
 }
 
-/** A journal row as the adapter reads it back. */
+/** A journal row as the read hands it back, with when it was read. */
 interface EventRow {
   endedAt: unknown;
   status: unknown;
@@ -179,6 +184,37 @@ interface EventRow {
   scopeKind: unknown;
   scopeSlug: unknown;
   filename: unknown;
+  readAt: unknown;
+}
+
+/** The changes read, by hour, and when the journal was read. */
+interface JournalRead {
+  byHour: Map<string, AppliedChange[]>;
+  /** Ms since the epoch by the database's clock; 0 where no row was read. */
+  readAt: number;
+}
+
+/** The journal read's handle: Drizzle's select, from, where. */
+interface JournalSelect {
+  select(fields: Record<string, unknown>): {
+    from(table: unknown): {
+      where(condition: SQL | undefined): Promise<EventRow[]>;
+    };
+  };
+}
+
+/**
+ * Now, in ms since the epoch, by the database's own clock: the time of the
+ * statement it is part of, at millisecond precision, as a number, so no
+ * driver reads it through a time zone. PostgreSQL's statement time, not its
+ * transaction's; MySQL's `NOW(3)`; SQLite's `'now'`, fixed for a statement.
+ */
+function databaseNowMs(dialect: string): SQL {
+  if (dialect === "postgresql") {
+    return sql`floor(extract(epoch from statement_timestamp()) * 1000)`;
+  }
+  if (dialect === "mysql") return sql`floor(unix_timestamp(now(3)) * 1000)`;
+  return sql`cast((julianday('now') - 2440587.5) * 86400000 as integer)`;
 }
 
 /** An instant from a column, whichever form the dialect hands back. */
@@ -202,6 +238,69 @@ function occurrenceOf(hour: Date): string {
   return hour.toISOString().slice(0, 13);
 }
 
+/** The journal's columns this read needs, of whichever dialect's table. */
+interface JournalColumns {
+  endedAt: Column;
+  status: Column;
+  appliedBy: Column;
+  scopeKind: Column;
+  scopeSlug: Column;
+  filename: Column;
+  startedAt: Column;
+  eventType: Column;
+}
+
+/**
+ * The finished schema changes that started at or after `since`, each with
+ * the time the journal was read, in one statement. The pool's handle: on
+ * PostgreSQL and MySQL this read takes a connection of its own, outside any
+ * transaction whoever calls it (the journal after its row is applied, a
+ * start, a version found moved, a request-path boot), so its rows and its
+ * time are one statement's. Inside a MySQL REPEATABLE READ transaction the
+ * rows could be an older snapshot's than `NOW(3)` says.
+ */
+async function readJournalSince(
+  adapter: DrizzleAdapter,
+  since: Date
+): Promise<EventRow[]> {
+  const table = schemaEventsTables(adapter.dialect)
+    .nextlySchemaEvents as unknown as JournalColumns;
+  return adapter
+    .getDrizzle<JournalSelect>()
+    .select({
+      endedAt: table.endedAt,
+      status: table.status,
+      appliedBy: table.appliedBy,
+      scopeKind: table.scopeKind,
+      scopeSlug: table.scopeSlug,
+      filename: table.filename,
+      readAt: databaseNowMs(adapter.dialect),
+    })
+    .from(table)
+    .where(
+      and(
+        gte(table.startedAt, since),
+        inArray(table.status, READ_STATUSES),
+        inArray(table.eventType, SCHEMA_CHANGE_EVENTS)
+      )
+    );
+}
+
+/** One journal row as the item needs it, ended at `endedAt`. */
+function changeOf(row: EventRow, endedAt: Date): AppliedChange {
+  const scoped =
+    typeof row.scopeKind === "string" && typeof row.scopeSlug === "string";
+  return {
+    endedAt,
+    status: row.status === "applied" ? "applied" : "superseded",
+    by: readAppliedBy(row.appliedBy)?.userId ?? null,
+    scope: scoped
+      ? { kind: String(row.scopeKind), slug: String(row.scopeSlug) }
+      : null,
+    filename: typeof row.filename === "string" ? row.filename : null,
+  };
+}
+
 /**
  * The changes applied in the `hours` hours up to and including the one `at`
  * falls in, by hour: each reaches its own hour's item, however late it is
@@ -209,58 +308,36 @@ function occurrenceOf(hour: Date): string {
  */
 async function changesByHour(
   adapter: DrizzleAdapter,
-  at: Date,
-  hours: number
-): Promise<Map<string, AppliedChange[]>> {
-  const from = new Date(hourOf(at).getTime() - (hours - 1) * HOUR_MS);
-  const until = new Date(hourOf(at).getTime() + HOUR_MS);
+  window: { at: Date; hours: number; startedAt?: Date }
+): Promise<JournalRead> {
+  const from = hourOf(window.at).getTime() - (window.hours - 1) * HOUR_MS;
+  const until = hourOf(window.at).getTime() + HOUR_MS;
   // Read on the started-at index: a change ending in the window started at
-  // most an hour before it, for any apply that takes under an hour.
-  const rows = await adapter.select<EventRow>(SCHEMA_EVENTS_TABLE, {
-    columns: [
-      "endedAt",
-      "status",
-      "appliedBy",
-      "scopeKind",
-      "scopeSlug",
-      "filename",
-    ],
-    where: {
-      and: [
-        {
-          column: "startedAt",
-          op: ">=",
-          value: new Date(from.getTime() - HOUR_MS),
-        },
-        { column: "status", op: "IN", value: READ_STATUSES },
-        { column: "eventType", op: "IN", value: SCHEMA_CHANGE_EVENTS },
-      ],
-    },
-  });
-  const changes = rows
+  // most an hour before it, for any apply that takes under an hour, and the
+  // change just applied started when its writer says, however long it ran.
+  const rows = await readJournalSince(
+    adapter,
+    new Date(Math.min(from - HOUR_MS, window.startedAt?.getTime() ?? from))
+  );
+  const byHour = new Map<string, AppliedChange[]>();
+  const ended = rows
     .map(row => ({ row, endedAt: instantOf(row.endedAt) }))
     .filter(
       (each): each is { row: EventRow; endedAt: Date } =>
-        each.endedAt !== null && each.endedAt >= from && each.endedAt < until
+        each.endedAt !== null &&
+        each.endedAt.getTime() >= from &&
+        each.endedAt.getTime() < until
     )
     .sort((a, b) => a.endedAt.getTime() - b.endedAt.getTime());
-  const byHour = new Map<string, AppliedChange[]>();
-  for (const { row, endedAt } of changes) {
+  for (const { row, endedAt } of ended) {
     const occurrence = occurrenceOf(hourOf(endedAt));
-    const scoped =
-      typeof row.scopeKind === "string" && typeof row.scopeSlug === "string";
-    const change: AppliedChange = {
-      endedAt,
-      status: row.status === "applied" ? "applied" : "superseded",
-      by: readAppliedBy(row.appliedBy)?.userId ?? null,
-      scope: scoped
-        ? { kind: String(row.scopeKind), slug: String(row.scopeSlug) }
-        : null,
-      filename: typeof row.filename === "string" ? row.filename : null,
-    };
-    byHour.set(occurrence, [...(byHour.get(occurrence) ?? []), change]);
+    byHour.set(occurrence, [
+      ...(byHour.get(occurrence) ?? []),
+      changeOf(row, endedAt),
+    ]);
   }
-  return byHour;
+  const readAt = Number(rows[0]?.readAt ?? 0);
+  return { byHour, readAt: Number.isFinite(readAt) ? readAt : 0 };
 }
 
 /** The people behind the journal's changes, by their accounts' own ids. */
@@ -406,54 +483,54 @@ function once(values: readonly string[]): string[] {
 
 /**
  * `reader`'s item for an hour of changes: only the applied changes others
- * made, or null where none stands applied. Their own changes are left out of
- * everything, `seen` included, so a change of their own never alters their
- * item.
+ * made, or null where none stands applied. Their own changes are left out,
+ * so a change of their own never alters their item. The people are counted
+ * by account, then named, so two people of one name are two.
  */
 function snapshotFor(
   reader: string,
   changes: readonly AppliedChange[],
-  names: ReadonlyMap<string, string>,
-  labels: ReadonlyMap<string, string>
+  read: {
+    names: ReadonlyMap<string, string>;
+    labels: ReadonlyMap<string, string>;
+    readAt: number;
+  }
 ): SchemaChangedData | null {
-  const others = changes.filter(change => change.by !== reader);
-  const told = others.filter(change => change.status === "applied");
+  const told = changes.filter(
+    change => change.by !== reader && change.status === "applied"
+  );
   if (told.length === 0) return null;
   return {
     people: once(
-      told.flatMap(change =>
-        change.by === null ? [] : [names.get(change.by) ?? "Someone"]
-      )
-    ),
+      told.flatMap(change => (change.by === null ? [] : [change.by]))
+    ).map(id => read.names.get(id) ?? "Someone"),
     byDeploy: told.some(change => change.by === null),
-    changed: once(told.map(change => nameOfChange(change, labels))),
+    changed: once(told.map(change => nameOfChange(change, read.labels))),
     changes: told.length,
-    seen: others.reduce(
-      (sum, change) => sum + (change.status === "applied" ? 1 : 2),
-      0
-    ),
+    readAt: read.readAt,
   };
 }
 
-/** What a reader sees of an item: everything but `seen`. */
+/** What a reader sees of an item: everything but `readAt`. */
 function shown(data: SchemaChangedData): string {
-  const { seen: _seen, ...visible } = data;
+  const { readAt: _readAt, ...visible } = data;
   return JSON.stringify(visible);
 }
 
 /**
  * Whether the item standing for a reader stays as it is rather than take
- * `data`: when it shows the same (a step only `seen` counts, which must not
- * mark a read item unread), or when it was read from further on in the
- * journal than `data` was (an overlapping pass that read earlier and
- * finished later).
+ * `data`: when it shows the same (a later read that saw nothing new to them
+ * must not mark a read item unread), or when its journal was read later
+ * than `data`'s was (an overlapping pass that read earlier and finished
+ * later). Equal reads replace.
  */
 function keepsStanding(
   standing: SchemaChangedData,
   data: SchemaChangedData
 ): boolean {
   return (
-    shown(standing) === shown(data) || (standing.seen ?? 0) > (data.seen ?? 0)
+    shown(standing) === shown(data) ||
+    (standing.readAt ?? 0) > (data.readAt ?? 0)
   );
 }
 
@@ -467,8 +544,8 @@ async function onProductionDatabase(deps: SchemaChangeNoticeDeps) {
 /**
  * Bring every change's applier, superseded ones included, to the account's
  * own spelling (`appliersOf`), in place, before any item is built: who made
- * a change decides whose item leaves it out and what `seen` counts. Answers
- * the appliers' names, by those ids.
+ * a change decides whose item leaves it out. Answers the appliers' names, by
+ * those ids.
  */
 async function byAccountIds(
   adapter: DrizzleAdapter,
@@ -499,11 +576,12 @@ async function recordEach(
     admins: readonly string[];
     names: ReadonlyMap<string, string>;
     labels: ReadonlyMap<string, string>;
+    readAt: number;
   }
 ): Promise<void> {
   for (const [occurrence, changes] of hours.byHour) {
     for (const admin of hours.admins) {
-      const data = snapshotFor(admin, changes, hours.names, hours.labels);
+      const data = snapshotFor(admin, changes, hours);
       if (data === null) continue;
       await notices.record({
         kind: SCHEMA_CHANGED_NOTICE,
@@ -521,25 +599,28 @@ async function recordEach(
  * Record, or update, each super admin's item for the hour of a change just
  * applied, when the database is production's. Never throws: a failure is
  * logged once, and the apply it reports stands.
+ *
+ * @returns false where it failed, true where it finished, whether or not
+ *   there was anything to record
  */
 export async function recordSchemaChangeNotices(
   deps: SchemaChangeNoticeDeps
-): Promise<void> {
+): Promise<boolean> {
   try {
     // `next build` writes nothing, whichever path asked: a content read it
     // makes finds the stored version moved (a deploy migrating meanwhile)
     // and catches up as a running site would, against a database live sites
     // share.
-    if (isNextBuildPhase()) return;
-    if (!(await onProductionDatabase(deps))) return;
-    const byHour = await changesByHour(
-      deps.adapter,
-      deps.at ?? new Date(),
-      Math.max(1, deps.lookbackHours ?? 2)
-    );
-    if (byHour.size === 0) return;
+    if (isNextBuildPhase()) return true;
+    if (!(await onProductionDatabase(deps))) return true;
+    const { byHour, readAt } = await changesByHour(deps.adapter, {
+      at: deps.at ?? new Date(),
+      hours: Math.max(1, deps.lookbackHours ?? 2),
+      ...(deps.startedAt === undefined ? {} : { startedAt: deps.startedAt }),
+    });
+    if (byHour.size === 0) return true;
     const admins = await superAdmins(deps.adapter);
-    if (admins.length === 0) return;
+    if (admins.length === 0) return true;
     const names = await byAccountIds(deps.adapter, byHour);
     const labels = await labelsOf(
       deps.adapter,
@@ -548,12 +629,14 @@ export async function recordSchemaChangeNotices(
     await recordEach(
       deps.notices ??
         new NoticesService({ db: deps.adapter, logger: deps.logger }),
-      { byHour, admins, names, labels }
+      { byHour, admins, names, labels, readAt }
     );
+    return true;
   } catch (error) {
     deps.logger.warn(
       `The super admins' schema-change item was not recorded: ${error instanceof Error ? error.message : String(error)}. The schema change itself is applied.`
     );
+    return false;
   }
 }
 
@@ -563,13 +646,13 @@ export async function recordSchemaChangeNotices(
  * where it has one. Never throws.
  */
 export async function afterSchemaChangeApplied(
-  options: { at?: Date; lookbackHours?: number } = {}
-): Promise<void> {
-  if (!container.has("adapter")) return;
+  options: { at?: Date; lookbackHours?: number; startedAt?: Date } = {}
+): Promise<boolean> {
+  if (!container.has("adapter")) return true;
   const logger = container.has("logger")
     ? container.get<Logger>("logger")
     : consoleLogger;
-  await recordSchemaChangeNotices({
+  return recordSchemaChangeNotices({
     adapter: container.get<DrizzleAdapter>("adapter"),
     logger,
     ...(container.has("noticesService")
@@ -597,18 +680,24 @@ const globalForCatchUp = globalThis as unknown as {
  * of the start's background work and the first read of the stored schema
  * version; `"version-moved"` runs each time the site finds that version moved
  * under it. On a database that is not production's it costs one stamp read.
- * Never throws; callers do not wait for it.
+ * A start's catch-up that failed gives its turn back, so a later start of the
+ * same process tries again; one under way keeps it, so two never run at
+ * once. Never throws; callers do not wait for it.
  */
 export async function catchUpSchemaChangeNotices(
   reason: "start" | "version-moved"
 ): Promise<void> {
   if (!container.has("adapter")) return;
-  if (reason === "start") {
-    const adapter = container.get<object>("adapter");
-    globalForCatchUp.__nextly_schemaChangeCaughtUp_v1 ??= new WeakSet();
-    const caughtUp = globalForCatchUp.__nextly_schemaChangeCaughtUp_v1;
-    if (caughtUp.has(adapter)) return;
-    caughtUp.add(adapter);
+  if (reason === "version-moved") {
+    await afterSchemaChangeApplied({ lookbackHours: CATCH_UP_HOURS });
+    return;
   }
-  await afterSchemaChangeApplied({ lookbackHours: CATCH_UP_HOURS });
+  const adapter = container.get<object>("adapter");
+  globalForCatchUp.__nextly_schemaChangeCaughtUp_v1 ??= new WeakSet();
+  const caughtUp = globalForCatchUp.__nextly_schemaChangeCaughtUp_v1;
+  if (caughtUp.has(adapter)) return;
+  caughtUp.add(adapter);
+  if (!(await afterSchemaChangeApplied({ lookbackHours: CATCH_UP_HOURS }))) {
+    caughtUp.delete(adapter);
+  }
 }
