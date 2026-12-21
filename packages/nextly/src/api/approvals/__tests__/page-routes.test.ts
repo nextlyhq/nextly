@@ -63,7 +63,7 @@ function row(
     callerKind: "agent-pass",
     credentialId: "pass-1",
     credentialFamilyId: "sign-in-1",
-    agentName: "Claude Code",
+    agentName: "Build agent",
     door: "command",
     machine: "Ada's laptop",
     environment: "production",

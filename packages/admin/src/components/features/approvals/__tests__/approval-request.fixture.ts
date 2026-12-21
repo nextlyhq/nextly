@@ -1,13 +1,13 @@
 /**
  * A request as the approval page's routes answer it, for the page's tests:
- * Claude Code asking, for Sara Malik, to delete 40 form submissions on the
+ * Build agent asking, for Sara Malik, to delete 40 form submissions on the
  * live site, waiting. Each test changes only what it is about.
  */
 import type { ApprovalPageView } from "@admin/services/approvalsApi";
 
 export const UNIT = { one: "form submission", other: "form submissions" };
 
-/** Sara's request from Claude Code to delete 40 form submissions, waiting. */
+/** Sara's request from Build agent to delete 40 form submissions, waiting. */
 export function request(
   more: Partial<ApprovalPageView> = {}
 ): ApprovalPageView {
@@ -22,7 +22,7 @@ export function request(
       counts: [{ action: "Permanently delete", count: 40, unit: UNIT }],
       cannotBeUndone: true,
     },
-    agent: "Claude Code",
+    agent: "Build agent",
     operations: [
       {
         operation: "forms.purge",

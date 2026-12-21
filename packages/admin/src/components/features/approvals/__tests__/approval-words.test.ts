@@ -55,10 +55,10 @@ function twoParts(more: Partial<ApprovalPageView> = {}): ApprovalPageView {
 describe("the request's heading", () => {
   it("names the agent from the request, and what it asks", () => {
     expect(headingOf(request())).toBe(
-      "Claude Code wants to permanently delete 40 form submissions"
+      "Build agent wants to permanently delete 40 form submissions"
     );
-    expect(headingOf(request({ agent: "Cursor" }))).toBe(
-      "Cursor wants to permanently delete 40 form submissions"
+    expect(headingOf(request({ agent: "Deploy bot" }))).toBe(
+      "Deploy bot wants to permanently delete 40 form submissions"
     );
   });
 
@@ -100,7 +100,7 @@ describe("the result box", () => {
       tone: "done",
       title: "Done",
       lines: [
-        "40 form submissions were permanently deleted. Claude Code has been told and can go on.",
+        "40 form submissions were permanently deleted. Build agent has been told and can go on.",
         "Approved by you on phone at 10:51. It’s in the Activity log.",
       ],
     });
@@ -123,7 +123,7 @@ describe("the result box", () => {
       TIMES
     );
     expect(result?.lines[0]).toBe(
-      "1 post was published. Claude Code has been told and can go on."
+      "1 post was published. Build agent has been told and can go on."
     );
     expect(result?.lines[1]).toBe(
       "Approved by you in browser at 10:51. It’s in the Activity log."
@@ -145,7 +145,7 @@ describe("the result box", () => {
       title: "Running",
       lines: [
         "You approved this on phone at 10:51. The 40 form submissions are being permanently deleted now.",
-        "You can close this page. It carries on, and Claude Code will be told when it’s done.",
+        "You can close this page. It carries on, and Build agent will be told when it’s done.",
       ],
     });
   });
@@ -154,7 +154,7 @@ describe("the result box", () => {
     expect(resultOf(request({ state: "refused" }), TIMES)).toEqual({
       tone: "refused",
       title: "Not allowed",
-      lines: ["Nothing was changed. Claude Code has been told."],
+      lines: ["Nothing was changed. Build agent has been told."],
     });
   });
 
@@ -182,8 +182,8 @@ describe("the result box", () => {
       tone: "warning",
       title: "It stopped part-way",
       lines: [
-        "18 of 40 form submissions were deleted, then it stopped: the site lost its connection to the database. The other 22 weren’t changed. Claude Code has been told.",
-        "Approved by you on phone at 10:51. What ran is in the Activity log. If you still want the rest deleted, ask Claude Code again.",
+        "18 of 40 form submissions were deleted, then it stopped: the site lost its connection to the database. The other 22 weren’t changed. Build agent has been told.",
+        "Approved by you on phone at 10:51. What ran is in the Activity log. If you still want the rest deleted, ask Build agent again.",
       ],
     });
   });
@@ -199,14 +199,14 @@ describe("the result box", () => {
     );
     expect(result?.title).toBe("It didn’t run");
     expect(result?.lines[0]).toBe(
-      "It didn’t run: the sign-in it ran as was revoked. Nothing was changed. Claude Code has been told."
+      "It didn’t run: the sign-in it ran as was revoked. Nothing was changed. Build agent has been told."
     );
   });
 
   it("says the agent took a withdrawn request back, and when", () => {
     expect(resultOf(request({ state: "withdrawn" }), TIMES)).toEqual({
       tone: "withdrawn",
-      title: "Claude Code took this request back",
+      title: "Build agent took this request back",
       lines: [
         "It withdrew the request at 10:47, before you answered. Nothing was changed. You don’t need to do anything.",
       ],
@@ -230,7 +230,7 @@ describe("the result box", () => {
       tone: "expired",
       title: "This request has ended",
       lines: [
-        "Requests last one hour. Nothing was changed. If you still want this, ask Claude Code again.",
+        "Requests last one hour. Nothing was changed. If you still want this, ask Build agent again.",
       ],
     });
   });
@@ -255,7 +255,7 @@ describe("the result box", () => {
     );
     expect(result?.title).toBe("This request is out of date");
     expect(result?.lines).toEqual([
-      "Something changed since Claude Code asked: 43 submissions match now, not 40. Nothing was changed. Ask Claude Code to make a new request.",
+      "Something changed since Build agent asked: 43 submissions match now, not 40. Nothing was changed. Ask Build agent to make a new request.",
     ]);
   });
 });
@@ -268,7 +268,7 @@ describe("an approval the server can't take now", () => {
       tone: "warning",
       title: "You can’t approve this now",
       lines: [
-        "Your permissions changed after Claude Code asked. You can no longer permanently delete form submissions. Nothing was changed.",
+        "Your permissions changed after Build agent asked. You can no longer permanently delete form submissions. Nothing was changed.",
         "You can still say no. Otherwise it ends at 11:42. If this looks wrong, ask an owner of Harbor Café.",
       ],
     });

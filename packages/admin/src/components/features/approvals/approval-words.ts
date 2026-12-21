@@ -158,7 +158,7 @@ function askAgain(view: Pick<ApprovalPageView, "agent">): string {
 }
 
 /**
- * The page's heading: who asks, and what. "Claude Code wants to permanently
+ * The page's heading: who asks, and what. "Build agent wants to permanently
  * delete 40 form submissions".
  *
  * @experimental

@@ -109,7 +109,7 @@ describe("while the request is read", () => {
     await act(async () => pending.settle(request()));
     expect(
       screen.getByRole("heading", {
-        name: "Claude Code wants to permanently delete 40 form submissions",
+        name: "Build agent wants to permanently delete 40 form submissions",
       })
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Approve" })).toBeInTheDocument();
@@ -141,7 +141,7 @@ describe("a request waiting for its person", () => {
   it("shows the site, who asks and what, its facts and when it ends", async () => {
     open();
     await screen.findByRole("heading", {
-      name: "Claude Code wants to permanently delete 40 form submissions",
+      name: "Build agent wants to permanently delete 40 form submissions",
     });
     expect(screen.getByText("LIVE")).toBeInTheDocument();
     expect(screen.getByText("harborcafe.com")).toBeInTheDocument();
@@ -208,7 +208,7 @@ describe("a decision", () => {
     const done = await screen.findByRole("status");
     expect(done).toHaveTextContent("Done");
     expect(done).toHaveTextContent(
-      "40 form submissions were permanently deleted. Claude Code has been told and can go on."
+      "40 form submissions were permanently deleted. Build agent has been told and can go on."
     );
     expect(done).toHaveTextContent(
       "Approved by you on phone at 10:51. It’s in the Activity log."
@@ -226,7 +226,7 @@ describe("a decision", () => {
     const refused = await screen.findByRole("status");
     expect(refused).toHaveTextContent("Not allowed");
     expect(refused).toHaveTextContent(
-      "Nothing was changed. Claude Code has been told."
+      "Nothing was changed. Build agent has been told."
     );
     expect(document.activeElement).toBe(refused);
     expect(calls).toEqual(["read req-1", "refuse req-1"]);
@@ -264,7 +264,7 @@ describe("a decision", () => {
       "You approved this on phone at 10:51. The 40 form submissions are being permanently deleted now."
     );
     expect(running).toHaveTextContent(
-      "You can close this page. It carries on, and Claude Code will be told when it’s done."
+      "You can close this page. It carries on, and Build agent will be told when it’s done."
     );
 
     read = () => Promise.resolve(request({ state: "ran", ...DECIDED }));
@@ -326,7 +326,7 @@ describe("an approval the server can't take now", () => {
     const box = await screen.findByRole("status");
     expect(box).toHaveTextContent("You can’t approve this now");
     expect(box).toHaveTextContent(
-      "Your permissions changed after Claude Code asked. You can no longer permanently delete form submissions. Nothing was changed."
+      "Your permissions changed after Build agent asked. You can no longer permanently delete form submissions. Nothing was changed."
     );
     expect(document.activeElement).toBe(box);
     expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
@@ -417,7 +417,7 @@ describe("a request that ended", () => {
   });
 
   it.each([
-    ["withdrawn", "Claude Code took this request back"],
+    ["withdrawn", "Build agent took this request back"],
     ["expired", "This request has ended"],
   ] as const)(
     "dims a request %s and offers no answer",
