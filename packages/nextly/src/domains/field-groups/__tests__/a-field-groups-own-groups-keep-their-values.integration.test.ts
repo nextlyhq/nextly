@@ -274,33 +274,62 @@ describe.each(getConfiguredTestDialects())(
           );
         }
 
+        /** The table the document's own row is in. */
+        const main = kind === "Single" ? "single_home" : "dc_things";
+
+        /**
+         * A table's rows of this document: its own row in the main table,
+         * and in a field group's table the rows under `parents`.
+         */
+        async function rowsOf(
+          table: string,
+          parents: readonly unknown[]
+        ): Promise<Doc[]> {
+          const rows = await t.adapter.select<Doc>(table, {});
+          return table === main
+            ? rows.filter(row => kind === "Single" || row.id === id)
+            : rows.filter(row => parents.includes(row._parent_id));
+        }
+
+        /**
+         * The language rows of `rows`, where the storage keeps texts in a
+         * table of their own; none where it does not.
+         */
+        async function textsOf(
+          table: string,
+          rows: readonly Doc[]
+        ): Promise<Doc[]> {
+          if (!translated && !perLanguageStorage) return [];
+          const ids = rows.map(row => row.id);
+          const texts = await t.adapter.select<Doc>(`${table}_locales`, {});
+          return texts.filter(row => ids.includes(row._parent));
+        }
+
+        /**
+         * The containers one stored row holds, by table, place and language.
+         * A language's row is keyed by its columns, every other by the
+         * fields' names.
+         */
+        function valuesOf(table: string, row: Doc): Doc {
+          const language = row._locale ? ` ${String(row._locale)}` : "";
+          const at = `${table} ${String(row._parent ?? row.id)}${language}`;
+          const values: Doc = {};
+          for (const name of CONTAINERS) {
+            const value = row[row._locale ? toSnakeCase(name) : name];
+            if (value !== undefined) values[`${at} ${name}`] = opened(value);
+          }
+          return values;
+        }
+
         /** Every stored container of the document, by its table and place. */
         async function stored(): Promise<Doc> {
-          const main = kind === "Single" ? "single_home" : "dc_things";
           const found: Doc = {};
           let parents: unknown[] = [];
           for (const table of [main, "fg_card", "fg_badge"]) {
-            const rows = (await t.adapter.select<Doc>(table, {})).filter(row =>
-              table === main
-                ? kind === "Single" || row.id === id
-                : parents.includes(row._parent_id)
-            );
+            const rows = await rowsOf(table, parents);
             parents = rows.map(row => row.id);
-            const texts =
-              translated || perLanguageStorage
-                ? await t.adapter.select<Doc>(`${table}_locales`, {})
-                : [];
-            const own = texts.filter(row => parents.includes(row._parent));
-            for (const row of [...rows, ...own]) {
-              for (const name of CONTAINERS) {
-                // A language's row is keyed by its columns, every other by the
-                // fields' names.
-                const value = row[row._locale ? toSnakeCase(name) : name];
-                if (value === undefined) continue;
-                const language = row._locale ? ` ${String(row._locale)}` : "";
-                const at = `${table} ${String(row._parent ?? row.id)}${language}`;
-                found[`${at} ${name}`] = opened(value);
-              }
+            for (const row of [...rows, ...(await textsOf(table, rows))]) {
+              Object.assign(found, valuesOf(table, row));
             }
           }
           return found;
@@ -362,10 +391,8 @@ describe.each(getConfiguredTestDialects())(
 
         /** The document's title as it is stored, in the language asked. */
         async function storedTitle(language: string): Promise<unknown> {
-          const main = kind === "Single" ? "single_home" : "dc_things";
-          const row = (await t.adapter.select<Doc>(main, {})).find(
-            each => kind === "Single" || each.id === id
-          );
+          // The document's own row, read as `stored` reads it.
+          const [row] = await rowsOf(main, []);
           if (!translated && !perLanguageStorage) return row?.title;
           const texts = await t.adapter.select<Doc>(`${main}_locales`, {});
           const own = translated ? language : "en";
