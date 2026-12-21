@@ -181,6 +181,13 @@ const ABOUT: FoundRow = {
   id: "s1",
   title: "Spring at our company",
 };
+const LATE: FoundRow = {
+  kind: "entry",
+  slug: "posts",
+  label: "Posts",
+  id: "p2",
+  title: "Late spring",
+};
 const SALE: FoundRow = {
   kind: "entry",
   slug: "pages",
@@ -354,5 +361,99 @@ describe("entries found by title", () => {
       add.mockRestore();
       remove.mockRestore();
     }
+  });
+
+  it("keeps the order the server answered, its title starting with the text first, and highlights that one", async () => {
+    openPalette();
+    typeInto("spring");
+    const search = await searchFor("spring");
+
+    // The server ranks a title starting with the text above one containing it.
+    act(() => search.answer([LAUNCH, LATE]));
+
+    await waitFor(() => expect(optionsUnder("Entries")).toHaveLength(2));
+    expect(optionsUnder("Entries").map(o => o.textContent ?? "")).toEqual([
+      expect.stringContaining("Spring launch"),
+      expect.stringContaining("Late spring"),
+    ]);
+    await waitFor(() => expect(highlighted()).toBe(optionsUnder("Entries")[0]));
+  });
+
+  it("never drops a row the server answered, even one the palette's own matching would not keep", async () => {
+    openPalette();
+    // The server folds case as the database does: "ος" is in "ΟΣΑ".
+    typeInto("ος");
+    const search = await searchFor("ος");
+
+    act(() => search.answer([{ ...LAUNCH, id: "p3", title: "ΟΣΑ" }]));
+
+    await waitFor(() =>
+      expect(optionsUnder("Entries").map(o => o.textContent ?? "")).toEqual([
+        expect.stringContaining("ΟΣΑ"),
+      ])
+    );
+  });
+
+  it("keeps the Entries group above the others, even under a Single whose name is the text itself", async () => {
+    listed.singles = [{ slug: "spring", label: "Spring" }];
+    openPalette();
+    typeInto("spring");
+    const search = await searchFor("spring");
+
+    act(() => search.answer([LATE]));
+
+    await waitFor(() => expect(optionsUnder("Entries")).toHaveLength(1));
+    expect(optionsUnder("Singles")).toHaveLength(1);
+    expect(headings()[0]).toBe("Entries");
+  });
+
+  it("leaves the highlight where the person moved it with Ctrl held, before the answer arrived", async () => {
+    listed.singles = [
+      { slug: "office", label: "Springfield office" },
+      { slug: "fair", label: "Spring fair" },
+    ];
+    openPalette();
+    typeInto("spring");
+    const search = await searchFor("spring");
+    await waitFor(() => expect(highlighted()).toHaveTextContent(/Spring/));
+    const first = highlighted();
+    // Ctrl+ArrowDown moves the highlight as ArrowDown does.
+    fireEvent.keyDown(screen.getByPlaceholderText("Search or jump to…"), {
+      key: "ArrowDown",
+      ctrlKey: true,
+    });
+    const chosen = highlighted();
+    expect(chosen).not.toBe(first);
+
+    act(() => search.answer([LAUNCH, SALE]));
+
+    await waitFor(() => expect(optionsUnder("Entries")).toHaveLength(2));
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(highlighted()).toBe(chosen);
+  });
+
+  it("highlights the first entry again when the same text is typed again", async () => {
+    listed.singles = [{ slug: "office", label: "Springfield office" }];
+    openPalette();
+    typeInto("spring");
+    const search = await searchFor("spring");
+    act(() => search.answer([LAUNCH]));
+    await waitFor(() => expect(highlighted()).toBe(optionsUnder("Entries")[0]));
+
+    // Cut back to one character, so the rows go, then the same text again.
+    // Its rows come back from the kept answer, or from a second search where
+    // the answer was let go (this test's client keeps none it is not using).
+    typeInto("s");
+    await waitFor(() => expect(optionsUnder("Entries")).toHaveLength(0));
+    // Longer than the wait before a search is asked, so the search moves to
+    // the one character: the rows come back only after the text does.
+    await new Promise(resolve => setTimeout(resolve, 400));
+    typeInto("spring");
+    await new Promise(resolve => setTimeout(resolve, 400));
+    const again = asked.filter(each => each.q === "spring");
+    if (again.length > 1) act(() => again.at(-1)!.answer([LAUNCH]));
+
+    await waitFor(() => expect(optionsUnder("Entries")).toHaveLength(1));
+    await waitFor(() => expect(highlighted()).toBe(optionsUnder("Entries")[0]));
   });
 });

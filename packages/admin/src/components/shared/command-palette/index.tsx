@@ -2,6 +2,7 @@
 
 import {
   CommandDialog,
+  commandDefaultFilter,
   CommandEmpty,
   CommandGroup,
   CommandInput,
@@ -29,7 +30,7 @@ import { ROUTES } from "@admin/constants/routes";
 import { useCurrentUserPermissions } from "@admin/hooks/useCurrentUserPermissions";
 import { navigateTo } from "@admin/lib/navigation";
 
-import { EntrySearchResults } from "./EntrySearchResults";
+import { EntrySearchResults, isFoundRowValue } from "./EntrySearchResults";
 import { openableSettingsHrefs, type PaletteRow } from "./palette-results";
 import {
   adminPaletteMounted,
@@ -195,6 +196,16 @@ function PaletteDialog(): JSX.Element {
       <CommandDialog
         open={open}
         onOpenChange={handleOpenChange}
+        commandProps={{
+          // Entries found by title keep the order the server answered: one
+          // score for all of them, so none is dropped, the palette's stable
+          // sort keeps them in turn, and their group sorts first. Every other
+          // row is scored by the palette's own matching.
+          filter: (value, search, keywords) =>
+            isFoundRowValue(value)
+              ? 1
+              : commandDefaultFilter(value, search, keywords),
+        }}
         // Read after the dialog's name ("Command palette", the kit's default),
         // so a screen reader hears what the palette offers before the field.
         description="Go to a collection, a Single, a page or a person, or run an action, and press Enter to choose it."

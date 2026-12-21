@@ -7,10 +7,10 @@
  * highlighted one says what Enter does, "Edit ↵", and Enter opens it where
  * its collection opens it (`useDocumentAddress`).
  *
- * Drawn first while text is typed. Each row carries the typed text as a
- * keyword: the server already matched it against exactly that text, so the
- * palette's own matching ranks it at the top rather than filtering it out by
- * its title alone.
+ * Drawn first while text is typed, in the order the server answered: its
+ * ranking (titles starting with the text first) is the one that counts, so the
+ * palette scores these rows apart from its own matching (`isFoundRowValue`,
+ * read by the palette's filter), and never drops or reorders one.
  *
  * The answer arrives after the palette has already highlighted something for
  * the text (a Single or a page whose name matches), and the palette keeps that
@@ -37,9 +37,24 @@ import {
 import { navigateTo } from "@admin/lib/navigation";
 import { useDocumentAddress } from "@admin/lib/navigation/useDocumentAddress";
 
+/**
+ * What starts every found row's value, and no other row's in the palette: an
+ * invisible separator (U+2063) first, which no collection's, Single's or page's
+ * name begins with, so a name such as "Found items" is never taken for one.
+ */
+const FOUND_ROW_PREFIX = "\u2063found ";
+
 /** A row's value in the palette: unique, by its kind, slug and id. */
 function valueOf(row: AdminSearchRow): string {
-  return `found ${row.kind} ${row.slug} ${row.id}`;
+  return `${FOUND_ROW_PREFIX}${row.kind} ${row.slug} ${row.id}`;
+}
+
+/**
+ * Whether a palette value is one of these rows, which the server already
+ * matched and ranked. The palette may give a value back in another case.
+ */
+export function isFoundRowValue(value: string): boolean {
+  return value.toLowerCase().startsWith(FOUND_ROW_PREFIX);
 }
 
 /** The keys that move the palette's highlight, as the person moves it. */
@@ -103,9 +118,11 @@ export function EntrySearchResults({
     if (!palette) return undefined;
     const onKey = (event: Event) => {
       if (!(event instanceof KeyboardEvent)) return;
-      const moves = event.ctrlKey
-        ? MOVING_CTRL_KEYS.has(event.key)
-        : MOVING_KEYS.has(event.key);
+      // The arrows, Home and End move it with or without a modifier held;
+      // n, p, j and k only with Ctrl.
+      const moves =
+        MOVING_KEYS.has(event.key) ||
+        (event.ctrlKey && MOVING_CTRL_KEYS.has(event.key));
       if (moves) moved.current = true;
     };
     const onPointer = () => {
@@ -128,7 +145,13 @@ export function EntrySearchResults({
   const hasRows = rows.length > 0;
   const firstValue = rows[0] === undefined ? undefined : valueOf(rows[0]);
   useEffect(() => {
-    if (firstValue === undefined || settledFor.current === typed) return;
+    // Rows gone (text cut back, or an answer with none) are forgotten, so the
+    // same text typed again settles its rows again.
+    if (firstValue === undefined) {
+      settledFor.current = null;
+      return undefined;
+    }
+    if (settledFor.current === typed) return undefined;
     settledFor.current = typed;
     const palette = marker.current?.closest("[cmdk-root]");
     if (!palette) return undefined;
@@ -173,7 +196,6 @@ export function EntrySearchResults({
             <CommandItem
               key={value}
               value={value}
-              keywords={[typed, row.title]}
               onSelect={() =>
                 onSelect(() =>
                   navigateTo(
