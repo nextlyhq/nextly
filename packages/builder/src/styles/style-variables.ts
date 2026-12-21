@@ -81,7 +81,7 @@ export function tokenForTypedName(
 export { lengthInPx };
 
 /** What a spacing value is for: one kind of spacing, or any of them. */
-export type SpacingUse = NonNullable<SiteVariable["purpose"]>;
+export type SpacingUse = Exclude<NonNullable<SiteVariable["purpose"]>, "width">;
 
 /** What a spacing value is judged for a field by. */
 type SpacingValue = Pick<SiteVariable, "identity" | "name" | "purpose">;
@@ -112,7 +112,10 @@ function fieldUseOf(cssProperty: string): SpacingUse | undefined {
  * Design's own choice take.
  */
 export function spacingUseOf(variable: SpacingValue): SpacingUse {
-  if (variable.purpose !== undefined) return variable.purpose;
+  // A width is no spacing value, so no list asks what spacing it is for.
+  if (variable.purpose !== undefined && variable.purpose !== "width") {
+    return variable.purpose;
+  }
   // By its identity too, which a rename leaves alone: a renamed `space.card`
   // is still the card's padding, unless its new name says another use.
   for (const spelling of [variable.name, variable.identity]) {
