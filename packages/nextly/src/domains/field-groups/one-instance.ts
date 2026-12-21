@@ -64,9 +64,11 @@ export function isAnother(held: unknown, live: unknown): boolean {
   const instance = instanceHeld(held);
   const stored = instanceHeld(live);
   if (!isInstance(instance) || !isInstance(stored)) return false;
-  return (
-    readFieldGroupType(instance) !== readFieldGroupType(stored) ||
-    (instance.id !== undefined && instance.id !== stored.id)
+  return !isStoredOne(
+    instance,
+    readFieldGroupType(instance),
+    stored,
+    readFieldGroupType(stored)
   );
 }
 

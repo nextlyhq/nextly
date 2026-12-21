@@ -115,6 +115,22 @@ describeEachDialect("one instance holding a list of one", dialect => {
       expect(await row("de", true)).toEqual({ list: true, words: "row de" });
     });
 
+    // An empty id names no instance, as every save reads it: the stored one, whose other language
+    // keeps its text through the waiting change and its publish.
+    it("keeps the other language's text where a change names the instance by an empty id", async () => {
+      const { ok, read, save, publish, path } = await boot(kind);
+      const words = async (locale: string, more = "") =>
+        one((await read(path, locale, more)).lead)?.words ?? null;
+      const { lead } = await read(path, "en", "&draft=1");
+      await ok(
+        save(path, "en", { lead: { ...one(lead), id: "", words: "words new" } })
+      );
+      expect(await words("de", "&draft=1")).toBe("words de");
+      await ok(publish(path, { locales: "all" }));
+      expect(await words("en")).toBe("words new");
+      expect(await words("de")).toBe("words de");
+    });
+
     it("puts the row's waiting edit live", async () => {
       const { ok, read, save, path, row } = await boot(kind);
       const { lead } = await read(path, "en", "&draft=1");

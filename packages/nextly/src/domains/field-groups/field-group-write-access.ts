@@ -626,15 +626,11 @@ export async function keepDeniedInCleanedPart(params: {
   ownRules: (document: Record<string, unknown>) => Promise<void>;
 }): Promise<void> {
   const { cleaned, stored, names } = params;
-  const pick = (document: Record<string, unknown>) =>
-    Object.fromEntries(
-      names
-        .filter(name => Object.hasOwn(document, name))
-        .map(name => [name, document[name]])
-    );
+  // The whole part, so a rule reading another of its fields reads it as a save would; only the
+  // fields the cleanup changed are taken back from what the rules leave.
   const { kept } = await keepDeniedAtStored({
-    update: detachData(pick(cleaned)),
-    stored: detachData(pick(stored)),
+    update: detachData(cleaned),
+    stored: detachData(stored),
     applyRules: params.ownRules,
   });
   // A field the rules deny whole stays as it is stored.

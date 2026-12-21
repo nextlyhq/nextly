@@ -138,14 +138,17 @@ describeEachDialect("text a restore left in the shared part", dialect => {
       },
       fields: [
         text({ name: "title" }),
-        // "reader" may not read this field. "helper", a visitor and a narrowed key may not change it.
+        text({ name: "locked", localized: false }),
+        // "reader" may not read this field. "helper", a visitor and a narrowed key may not change it,
+        // nor "sibling" while the document is locked.
         fieldGroup({
           ...field,
           access: {
             read: ({ req }: AccessRuleContext) => req.user?.id !== "reader",
-            update: ({ req, permissions }: AccessRuleContext) =>
+            update: ({ req, permissions, data }: AccessRuleContext) =>
               Boolean(req.user) &&
               req.user?.id !== "helper" &&
+              !(req.user?.id === "sibling" && data?.locked === "yes") &&
               !permissions.includes(NARROW),
           },
         }),
@@ -199,6 +202,7 @@ describeEachDialect("text a restore left in the shared part", dialect => {
       doc: Doc = {}
     ) => ({
       title: "title",
+      locked: "yes",
       ...sends(doc, hero(heading, size, id)),
       ...published,
     });
@@ -463,6 +467,15 @@ describeEachDialect("text a restore left in the shared part", dialect => {
         expect(await site.leftOver()).toBe(true);
         await site.ok(everyLanguage(site));
         expect(await site.live()).toEqual(unchanged);
+      });
+
+      // A rule reads the document's other fields: the cleanup is judged with them, as a save is.
+      it("stays after a discard by a person a rule reading another field refuses", async () => {
+        const site = await restored();
+        await discardedEarlier(site);
+        const sibling = await as("sibling", site);
+        await sibling.ok(sibling.discard(site.path, "en"));
+        expect(await site.leftOver()).toBe(true);
       });
 
       // Kept for who may change the field, and in nobody's way: nothing is refused over it.
