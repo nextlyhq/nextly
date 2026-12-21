@@ -189,3 +189,29 @@ test("opens on the panel from entry and Single editors whose panel is folded awa
     await keepEditorPanel(page, "open");
   }
 });
+
+test("keeps entries in view and the foot in reach on a short phone screen", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: PHONE.width, height: 480 });
+  await gotoAdmin(page, "/");
+  await waitForShellAnswers(page);
+  const drawer = await openDrawer(page);
+
+  // The named list keeps entries in view, and nothing runs past the width.
+  await expect(
+    drawer.getByRole("button", { name: "Content", exact: true })
+  ).toBeInViewport({ ratio: 1 });
+  const column = drawer
+    .locator("aside")
+    .filter({ has: page.getByTestId("rail-account") });
+  expect(
+    await column.evaluate(node => node.scrollWidth <= node.clientWidth)
+  ).toBe(true);
+
+  // The account menu, the foot's last item, is in reach: focused, the column
+  // scrolls it into view.
+  const account = column.getByRole("button", { name: "User profile menu" });
+  await account.focus();
+  await expect(account).toBeInViewport({ ratio: 1 });
+});

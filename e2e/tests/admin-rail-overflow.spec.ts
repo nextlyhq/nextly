@@ -84,3 +84,93 @@ test("shows no cue where every entry is in view", async ({ page }) => {
   ).toHaveCount(0);
   await expect(page.locator("[data-rail-fade]")).toHaveCount(0);
 });
+
+/** The rail's column, which scrolls as a whole only where even its list's least height does not fit. */
+function railColumn(page: Page): Locator {
+  return page
+    .locator("aside")
+    .filter({ has: page.getByTestId("rail-account") });
+}
+
+/** Press Tab until `target` has focus, as a keyboard reader reaches it. */
+async function tabTo(page: Page, target: Locator): Promise<void> {
+  for (let press = 0; press < 80; press += 1) {
+    if (await target.evaluate(node => node === document.activeElement)) return;
+    await page.keyboard.press("Tab");
+  }
+  throw new Error("Tab never reached the element");
+}
+
+/**
+ * Whether `target`'s focus ring (2px around it) lies wholly inside the rail's
+ * column and the window, so neither clips it.
+ */
+async function ringInside(page: Page, target: Locator): Promise<boolean> {
+  const column = await railColumn(page).boundingBox();
+  const box = await target.boundingBox();
+  const size = page.viewportSize();
+  if (column === null || box === null || size === null) return false;
+  const ring = 2;
+  return (
+    box.x - ring >= column.x &&
+    box.x + box.width + ring <= column.x + column.width &&
+    box.y - ring >= Math.max(column.y, 0) &&
+    box.y + box.height + ring <= Math.min(column.y + column.height, size.height)
+  );
+}
+
+test("keeps two entries in view on a window too short for the whole column, and every item in reach by keyboard", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 480 });
+  await gotoAdmin(page, "/");
+  await waitForShellAnswers(page);
+
+  // The list never gives way entirely: at least two entries' height.
+  const listHeight = await railList(page).evaluate(list => list.clientHeight);
+  expect(listHeight).toBeGreaterThanOrEqual(2 * 44);
+  await expect(railList(page).locator("a, button").first()).toBeInViewport({
+    ratio: 1,
+  });
+  // Nothing past the rail's width: no sideways scroll on the column.
+  expect(
+    await railColumn(page).evaluate(
+      column => column.scrollWidth <= column.clientWidth
+    )
+  ).toBe(true);
+
+  // An entry below the list's fold, reached by Tab, scrolls into view whole.
+  const last = lastEntry(page);
+  await tabTo(page, last);
+  await expect(last).toBeInViewport({ ratio: 1 });
+  expect(await ringInside(page, last)).toBe(true);
+
+  // The foot's last item, the account menu, is reached too, the column
+  // scrolling to it, its focus ring unclipped.
+  const account = railColumn(page).getByRole("button", {
+    name: "User profile menu",
+  });
+  await tabTo(page, account);
+  await expect(account).toBeInViewport({ ratio: 1 });
+  expect(await ringInside(page, account)).toBe(true);
+});
+
+test("leaves the column unscrolled where the window holds it", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await gotoAdmin(page, "/");
+  await waitForShellAnswers(page);
+
+  // The column fits: only the list scrolls, as before.
+  expect(
+    await railColumn(page).evaluate(
+      column =>
+        column.scrollHeight <= column.clientHeight &&
+        column.scrollWidth <= column.clientWidth
+    )
+  ).toBe(true);
+  // The list takes the room the window gives it, more than its least height.
+  const listHeight = await railList(page).evaluate(list => list.clientHeight);
+  expect(listHeight).toBeGreaterThan(7 * 16);
+});

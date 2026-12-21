@@ -81,8 +81,11 @@ export function RailColumn({
       className={cn(
         // `min-h-0`, so on a short window the rail is as tall as the window
         // and its navigation scrolls, rather than the rail growing past the
-        // window and pushing its foot out of sight.
-        "flex min-h-0 flex-col py-4 bg-sidebar  border-r border-border z-50",
+        // window and pushing its foot out of sight. On a window too short
+        // even for the list's least height (two entries) beside the logo,
+        // Search and the foot, the column itself scrolls, so the foot stays
+        // within reach rather than squeezing the entries out.
+        "flex min-h-0 flex-col overflow-y-auto py-4 bg-sidebar  border-r border-border z-50",
         named ? "w-64 items-stretch" : "w-[72px] items-center",
         "shrink-0"
       )}
@@ -122,8 +125,10 @@ export function RailColumn({
       {/* The list's cue: where entries run past an edge, a fade at that edge
           says more are there, so none is hidden without a sign. The fades lie
           over the list and take no pointer, so an entry under one still
-          answers a click. */}
-      <div className="relative flex min-h-0 w-full flex-1 flex-col">
+          answers a click. The list keeps at least two entries' height (two
+          2.75rem entries, the gap and its padding): with none in view, More
+          would have nothing to scroll by. */}
+      <div className="relative flex min-h-28 w-full flex-1 flex-col">
         <nav
           ref={listRef}
           onScroll={measure}
