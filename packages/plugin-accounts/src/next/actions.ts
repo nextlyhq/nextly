@@ -109,7 +109,7 @@ async function settle(
     // page and its scripts never hold it; the token is read from the
     // cookie here. A token the form does send (a site without the Proxy,
     // whose page took it from its address) is used as it is.
-    const held = page === undefined ? undefined : server.linkCookie(page);
+    const held = page === undefined ? undefined : server.linkCookie(page, sent);
     const jar = held === undefined ? undefined : await requestCookies();
     const read = (name: string): string => {
       const value = text(form, name);

@@ -112,12 +112,31 @@ function linkCookieWrite(
   };
 }
 
-/** The write that removes a link page's cookie once its confirmation went through. */
+/**
+ * The write that removes a link page's cookie once its confirmation went
+ * through: the same name and the same `Secure` as the arrival set it, by
+ * the same rule, so a browser matches and drops it.
+ */
 export function linkCookieClear(
   settings: Pick<AccountsSettings, "origin">,
-  page: LinkPage
+  page: LinkPage,
+  overHttps: boolean
 ): CookieWrite {
-  return linkCookieWrite(settings, page, "", false);
+  return linkCookieWrite(settings, page, "", overHttps);
+}
+
+/**
+ * Whether a request came over HTTPS, as Next.js reads it: the protocol of
+ * the address it hands the Proxy, which it takes from the socket or a
+ * balancer's `X-Forwarded-Proto`, and the `X-Forwarded-Proto` it sets on
+ * the request a page or an action reads. The one rule both the arrival's
+ * cookie and its clear are marked `Secure` by.
+ */
+export function cameOverHttps(headers: Headers, address?: URL): boolean {
+  return (
+    address?.protocol === "https:" ||
+    (headers.get("x-forwarded-proto") ?? "").includes("https")
+  );
 }
 
 /**
@@ -160,11 +179,14 @@ export function linkArrival(
       // The answer sets a cookie bound to this visitor and holding the
       // token: no shared cache may keep it, nor replay it to another host.
       "cache-control": "private, no-store",
-      // `Secure` on an HTTPS origin, or when the request came over HTTPS:
-      // Next.js gives the Proxy's request the protocol the socket or the
-      // balancer's `X-Forwarded-Proto` says.
+      // `Secure` on an HTTPS origin, or when the request came over HTTPS.
       "set-cookie": serializeCookie(
-        linkCookieWrite(settings, page, token, address.protocol === "https:")
+        linkCookieWrite(
+          settings,
+          page,
+          token,
+          cameOverHttps(request.headers, address)
+        )
       ),
     },
   });

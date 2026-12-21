@@ -290,9 +290,13 @@ export interface AccountsServer {
    * The cookie that keeps a link page's token, which the site's Proxy set
    * when the visitor arrived from the link: its name, which the page's
    * action reads the token by when the form sends none, and the write that
-   * removes it once the confirmation went through.
+   * removes it once the confirmation went through, marked `Secure` as the
+   * arrival marked it, by the request's `headers`.
    */
-  linkCookie(page: LinkPage): {
+  linkCookie(
+    page: LinkPage,
+    headers: Headers
+  ): {
     readonly name: string;
     readonly clear: CookieWrite;
   };

@@ -35,7 +35,11 @@ import {
   withKnownToken,
 } from "../http/cookies";
 import { assertSameOrigin, safeReturnPath } from "../http/guard";
-import { linkCookieClear, linkCookieName } from "../http/link-arrival";
+import {
+  cameOverHttps,
+  linkCookieClear,
+  linkCookieName,
+} from "../http/link-arrival";
 import { appAccountAction } from "../http/staff";
 
 import type {
@@ -353,12 +357,12 @@ export function accountsService(deps: () => FlowDeps): AccountsServer {
         : cookieClear(settings, change.cookie);
     },
 
-    linkCookie(page) {
+    linkCookie(page, headers) {
       const { settings } = deps();
 
       return {
         name: linkCookieName(settings, page),
-        clear: linkCookieClear(settings, page),
+        clear: linkCookieClear(settings, page, cameOverHttps(headers)),
       };
     },
   };

@@ -59,11 +59,14 @@ const now = new Date("2026-01-01T00:00:00.000Z");
 const later = new Date(now.getTime() + 3_600_000);
 
 /** The plugin's real functions over settings alone, the flows' replaced by `flows`. */
-function serve(flows: Partial<AccountsServer>): AccountsServer {
+function serve(
+  flows: Partial<AccountsServer>,
+  origin: string = ORIGIN
+): AccountsServer {
   // Only what the helpers over settings read: every flow a test reaches is
   // replaced, so no database is needed.
   const deps = {
-    settings: resolveAccountsSettings({ origin: ORIGIN }),
+    settings: resolveAccountsSettings({ origin }),
     core: fakeAccountsCore({ start: now }),
     now: () => now,
   } as unknown as FlowDeps;
@@ -382,6 +385,35 @@ describe("a link page's form", () => {
     expect(reset).toHaveBeenCalledWith(
       expect.objectContaining({ token: "from-address" })
     );
+  });
+
+  it("clears it as Secure when the request came over HTTPS on a site set up as http, as the arrival set it", async () => {
+    // Behind a TLS front the site's origin may still say http: the arrival
+    // marked the cookie Secure by the request's protocol, so the clear must
+    // too, or a browser keeps the spent token for its 10 minutes.
+    serve(
+      {
+        resetPassword: () =>
+          Promise.resolve({ message: "Password set.", cookies: [] }),
+      },
+      "http://localhost:3000"
+    );
+    next.headers = new Headers({
+      origin: "http://localhost:3000",
+      "x-forwarded-proto": "https",
+    });
+
+    await resetPasswordAction(
+      initialAccountFormState,
+      form({ token: "t", password: "a new long password" })
+    );
+    expect(next.jar.set).toHaveBeenCalledWith("nx-account-link-reset", "", {
+      httpOnly: true,
+      sameSite: "lax",
+      path: "/",
+      secure: true,
+      maxAge: 0,
+    });
   });
 
   it("keeps it when the confirmation is refused", async () => {
