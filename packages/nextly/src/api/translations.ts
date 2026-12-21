@@ -429,7 +429,7 @@ export async function readableLocalizedSources<
  * One decision for every reader of it, so the worklist and the menu that offers it cannot judge
  * a rule that answers by language differently.
  */
-export function readableInLanguage(
+function readableInLanguage(
   caller: ReadCaller,
   locale: string,
   slugs: readonly string[]

@@ -29,12 +29,10 @@ import { useRouter } from "@admin/hooks/useRouter";
 import { useSidebarNavigation } from "@admin/hooks/useSidebarNavigation";
 import { contentAddressFrom } from "@admin/lib/content-address";
 import {
-  buildersLanding,
+  buildersEntry,
   filterCollectionItems,
   filterSingleItems,
-  mayUseBuilders,
-  mayUseTranslations,
-  userFieldsOpenTo,
+  translationsFor,
 } from "@admin/lib/permissions/authorization";
 import { resolveCollectionPlacement } from "@admin/lib/plugins/collection-placement";
 import {
@@ -89,7 +87,7 @@ import type {
   MainMenuItem,
   RailItemId,
 } from "./sidebar-types";
-import { getFilteredMenuItems } from "./sidebar-types";
+import { railMenuItems } from "./sidebar-types";
 import { SubSidebarPanel } from "./SubSidebarPanel";
 
 /** Whether each rail entry's section has something to show, keyed by entry id. */
@@ -230,25 +228,11 @@ export function DualSidebar({
   const branding = useBranding();
   const { isPending: isWorkspacePending } = useBrandingStatus();
   const showBuilder = branding?.showBuilder ?? true;
-  // The Builders entry is for a reader who may use something in it: where the
-  // builder is on, one the server lets change the schema, or one who may open
-  // the user-field screens, which ask a settings permission of their own. The
-  // panel then lists only what the reader may use.
-  const buildersShown =
-    mayUseBuilders(branding ?? {}) ||
-    (branding?.showBuilder !== false &&
-      userFieldsOpenTo(hasPermission, showBuilder));
-
-  // Runtime-controlled builder visibility from /api/admin-meta
-  // Builders leads where the reader may go (`buildersLanding`): the user
-  // fields, for a reader admitted only by those.
-  const buildersHref = buildersLanding(branding ?? {});
+  // The Builders entry for this reader: whether it shows, and where it leads.
+  const builders = buildersEntry(branding, hasPermission);
   const baseMenuItems = useMemo(
-    () =>
-      getFilteredMenuItems(buildersShown).map(item =>
-        item.id === "builders" ? { ...item, href: buildersHref } : item
-      ),
-    [buildersShown, buildersHref]
+    () => railMenuItems({ shown: builders.shown, href: builders.href }),
+    [builders.shown, builders.href]
   );
 
   // The plugins with an entry of their own in the main menu: placed there, or
@@ -378,7 +362,7 @@ export function DualSidebar({
     hasPermission,
     hasPluginItem: settingsPluginItems.length > 0,
   });
-  const hasBuildersSection = buildersShown;
+  const hasBuildersSection = builders.shown;
 
   const pluginsSectionVisible = hasPluginsSection(capabilities, {
     // A plugin settings page a role of the plugin's own may open, which only
@@ -401,10 +385,7 @@ export function DualSidebar({
     hasMediaSection,
     hasSettingsSection,
     hasBuildersSection,
-    hasTranslationsSection: mayUseTranslations(
-      branding?.locales,
-      branding?.translatableEntities
-    ),
+    hasTranslationsSection: translationsFor(branding),
   });
 
   const isMenuItemShown = useCallback(

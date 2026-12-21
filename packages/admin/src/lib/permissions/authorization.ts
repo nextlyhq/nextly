@@ -290,3 +290,43 @@ export function mayUseTranslations(
 ): boolean {
   return isMultilingual(locales) && (translatableEntities?.length ?? 0) > 0;
 }
+
+/** What the rail reads of the workspace answer, which may not have arrived yet. */
+type RailWorkspace =
+  | {
+      showBuilder?: boolean;
+      mayChangeSchema?: boolean;
+      locales?: LocalizationConfig;
+      translatableEntities?: readonly string[];
+    }
+  | null
+  | undefined;
+
+/**
+ * The Builders entry as this reader sees it: shown where the builder is on, to
+ * one the server lets change the schema (`mayUseBuilders`) or who may open the
+ * user-field screens, which ask a settings permission of their own
+ * (`userFieldsOpenTo`); and where it leads (`buildersLanding`). The panel then
+ * lists only what the reader may use.
+ */
+export function buildersEntry(
+  workspace: RailWorkspace,
+  hasPermission: (permission: string) => boolean
+): { shown: boolean; href: string } {
+  const answer = workspace ?? {};
+  const builderOn = answer.showBuilder !== false;
+  return {
+    shown:
+      mayUseBuilders(answer) ||
+      (builderOn && userFieldsOpenTo(hasPermission, builderOn)),
+    href: buildersLanding(answer),
+  };
+}
+
+/** Whether Translations is for this reader, from the workspace answer (`mayUseTranslations`). */
+export function translationsFor(workspace: RailWorkspace): boolean {
+  return mayUseTranslations(
+    workspace?.locales,
+    workspace?.translatableEntities
+  );
+}

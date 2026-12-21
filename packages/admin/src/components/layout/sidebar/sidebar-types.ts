@@ -142,3 +142,15 @@ export const getFilteredMenuItems = (buildersShown: boolean): MainMenuItem[] =>
     if (item.id === "builders" && !buildersShown) return false;
     return true;
   });
+
+/**
+ * The rail's entries for a reader: those `getFilteredMenuItems` keeps, with
+ * Builders leading where this reader may go (`buildersEntry`).
+ */
+export const railMenuItems = (builders: {
+  shown: boolean;
+  href: string;
+}): MainMenuItem[] =>
+  getFilteredMenuItems(builders.shown).map(item =>
+    item.id === "builders" ? { ...item, href: builders.href } : item
+  );
