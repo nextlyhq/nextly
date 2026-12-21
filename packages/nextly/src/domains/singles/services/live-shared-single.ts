@@ -20,6 +20,7 @@ import type { FieldGroupDataService } from "../../../services/field-groups/field
 import { addressableFields } from "../../../shared/addressable-fields";
 import { convertTimestampsToCamelCase } from "../../../shared/lib/case-conversion";
 import { storedAtThisLevel } from "../../../shared/lib/field-level-registry";
+import { withDecimalsByValue } from "../../field-groups/decimals-by-value";
 import { readComponentSubtrees } from "../../field-groups/read-component-subtrees";
 import { fieldGroupSlugList } from "../../field-groups/storage/field-group-field-type";
 import { readFieldGroupType } from "../../field-groups/storage/field-group-type-key";
@@ -266,7 +267,8 @@ export async function sharedComparison(args: {
   for (const name of args.unordered ?? []) views.set(name, asIdSet);
   return {
     shared: sharedFieldNames(args.fields, excluded, args.document),
-    views,
+    // The same decimal written another way is the same shared value.
+    views: withDecimalsByValue(views, args.fields, args.componentFields),
     byHand,
   };
 }

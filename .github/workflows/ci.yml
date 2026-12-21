@@ -1756,6 +1756,7 @@ jobs:
       # The plugin SDK too, which the admin builds before: its declarations are
       # read by the bundle-boundary check below.
       - name: Build the admin as a release does
+        id: admin-build
         run: env -u NODE_ENV pnpm turbo build --filter=@nextlyhq/plugin-sdk...
         env:
           TURBO_CACHE_DIR: .turbo
@@ -1769,7 +1770,10 @@ jobs:
         run: pnpm --filter @nextlyhq/admin check:budgets
 
       # Packs the package as `pnpm publish` would, and reads the packed files.
+      # This step and those below run whenever the build succeeded, since a
+      # bundle over its budget says nothing about what they check.
       - name: Check what the packed admin gives a production application
+        if: ${{ !cancelled() && steps.admin-build.outcome == 'success' }}
         run: pnpm --filter @nextlyhq/admin check:published-build
 
       # What an application's own production build makes of the same packed
@@ -1780,17 +1784,21 @@ jobs:
       # production build. About 15 seconds here: one build of one page, then a
       # read of its chunks and a run of its first load.
       - name: Check an application's production build of the packed admin
+        if: ${{ !cancelled() && steps.admin-build.outcome == 'success' }}
         run: pnpm --filter @nextlyhq/admin check:consumer-bundle
 
       # Before the step below rebuilds the admin in development mode: the chart
       # engine stays out of what an entry loads before it renders, and out of the
       # admin's and the plugin SDK's published types.
       - name: Check each heavy dependency loads only where a view asks for it
+        if: ${{ !cancelled() && steps.admin-build.outcome == 'success' }}
         run: node scripts/check-bundle-boundaries.mjs
 
       # `tsdown` alone, without the stylesheet step: the check is asked only for
       # the two kinds a development-mode build must be refused for.
       - name: The check refuses a build made in development mode
+        id: admin-development-build
+        if: ${{ !cancelled() && steps.admin-build.outcome == 'success' }}
         run: |
           NODE_ENV=development pnpm --filter @nextlyhq/admin exec tsdown
           pnpm --filter @nextlyhq/admin check:published-build --packed . --must-fail-with error-detail,developer-tools
@@ -1801,6 +1809,7 @@ jobs:
       # installed development builds, so this is what shows a Lexical release
       # has not moved them out of reach.
       - name: The consumer check refuses Lexical's development build
+        if: ${{ !cancelled() && steps.admin-development-build.outcome == 'success' }}
         run: pnpm --filter @nextlyhq/admin check:consumer-bundle --must-fail-with lexical-development-build
 
       # Only a job whose checks passed publishes what it learned.
@@ -2986,6 +2995,10 @@ jobs:
       # Nextly that read the clock there fails the build.
       - name: Build the app that installs nextly
         if: steps.decide.outputs.inert != 'true'
+        # Its prerender runs a packed nextly: usage data goes to the test
+        # project, as from every launcher under scripts/.
+        env:
+          NEXTLY_TELEMETRY_PROJECT: test
         run: |
           cd "$RUNNER_TEMP/installed-app"
           ./node_modules/.bin/next build

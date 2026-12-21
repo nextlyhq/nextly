@@ -5,7 +5,9 @@
  *
  * The only part of the plugin that imports `next/*`, and an optional peer
  * dependency, so a site importing the plugin's root never loads Next.js
- * through it.
+ * through it. Even here Next.js is loaded only inside the call that needs a
+ * request (`./request`), so the entry itself also loads outside Next.js's
+ * bundler: in `next.config` for `linkPageHeaders`, a script or a site's tests.
  *
  * **Using an action.** The actions are plain async functions, so a site
  * re-exports each from a `"use server"` file of its own, which is what makes
@@ -43,9 +45,14 @@
  *
  * **Links from emails.** A link's page shows what the link will do and
  * spends its token only when the visitor confirms with a form, never on
- * opening; it sends no referrer (`linkPageMetadata`, `linkPageHeaders`), and
- * a confirming form that names a `next` takes the token out of the address
- * once it is spent.
+ * opening. On a site with `linkTokens: "cookie"` whose Proxy hands requests
+ * to Nextly, the plugin's handler takes the token out of the page's address
+ * on arrival, into a cookie of that page's own that the actions read and a
+ * confirmation that went through clears (`linkPageToken` tells the page
+ * what its form sends), and sends the referrer rule. By default, or without
+ * the Proxy, the token stays in the address, and the header from
+ * `linkPageHeaders` keeps it out of what the page loads (`linkPageMetadata`
+ * alone makes the form work, not more).
  *
  * Everything here is `@experimental` until the plugin graduates.
  *
@@ -72,4 +79,10 @@ export {
   type AccountFormAction,
   type AccountFormState,
 } from "./actions";
-export { linkPageHeaders, linkPageMetadata } from "./link-page";
+export {
+  linkPageHeaders,
+  linkPageMetadata,
+  linkPageToken,
+  type LinkPageToken,
+} from "./link-page";
+export type { LinkPage } from "../http/link-arrival";

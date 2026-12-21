@@ -199,6 +199,18 @@ const SEEDERS: ReadonlyArray<
     return [token];
   },
   async insert => {
+    // A sign-in still waiting to be approved: the whole row is a credential.
+    const poll = at("nextly_cli_sign_in_requests", "credential");
+    await insert("nextly_cli_sign_in_requests", {
+      id: randomUUID(),
+      flow: "phone",
+      poll_token_hash: poll.value,
+      created_at: Date.now(),
+      expires_at: Date.now() + 60_000,
+    });
+    return [poll];
+  },
+  async insert => {
     const secret = at("nextly_one_time_secrets", "credential");
     await insert("nextly_one_time_secrets", {
       id: randomUUID(),

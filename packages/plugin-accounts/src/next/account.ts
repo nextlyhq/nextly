@@ -1,8 +1,7 @@
-import { headers } from "next/headers";
-import { redirect } from "next/navigation";
-
 import type { SignedInAccount } from "../flows/sessions";
 import { accountsServer } from "../server/installed";
+
+import { redirectTo, requestHeaders } from "./request";
 
 /**
  * The signed-in account, or null, for a server component, a route handler
@@ -15,7 +14,7 @@ export async function currentAccount(): Promise<SignedInAccount | null> {
   const server = await accountsServer();
 
   return server.currentAccount({
-    visitor: server.visitorFrom(await headers()),
+    visitor: server.visitorFrom(await requestHeaders()),
   });
 }
 
@@ -33,9 +32,9 @@ export async function requireAccount(
 ): Promise<SignedInAccount> {
   const server = await accountsServer();
   const account = await server.currentAccount({
-    visitor: server.visitorFrom(await headers()),
+    visitor: server.visitorFrom(await requestHeaders()),
   });
-  if (account === null) redirect(server.signInPath(options.returnTo));
+  if (account === null) return redirectTo(server.signInPath(options.returnTo));
 
   return account;
 }

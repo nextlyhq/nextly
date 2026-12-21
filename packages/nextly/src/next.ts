@@ -75,6 +75,11 @@ const NEXTLY_SERVER_EXTERNAL_PACKAGES = [
   // server chunk. No app graph reaches it (a test walks them); listed so a
   // later reach loads it from node_modules instead of failing the bundle.
   "@napi-rs/keyring",
+  // The SVG sanitiser (DOMPurify on jsdom; Next.js keeps jsdom out by
+  // itself). Where Node's require(esm) is off, it runs in a worker thread
+  // that loads it from disk, so it must be in the function's file trace,
+  // which a package bundled into a server chunk is not.
+  "isomorphic-dompurify",
 ];
 
 /**

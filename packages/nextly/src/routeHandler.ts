@@ -112,7 +112,6 @@ import {
   ensureServicesInitialized,
   setHandlerConfig,
 } from "./route-handler";
-import { handleDevSchemaRequest } from "./route-handler/dev-schema-handler";
 import {
   answerConditional,
   markConditional,
@@ -990,11 +989,6 @@ function isWidgetPreviewsPath(params: string[]): boolean {
 }
 
 async function handlePost(req: Request, params: string[]) {
-  if (params[0] === "_dev" && isDevServerRuntime()) {
-    return withinBuiltInLimit(() =>
-      handleDevSchemaRequest(req, params, "POST")
-    );
-  }
   return handleServiceRequest(req, params, "POST");
 }
 
@@ -1010,11 +1004,6 @@ async function handlePatch(req: Request, params: string[]) {
 }
 
 async function handleDelete(req: Request, params: string[]) {
-  if (params[0] === "_dev" && isDevServerRuntime()) {
-    return withinBuiltInLimit(() =>
-      handleDevSchemaRequest(req, params, "DELETE")
-    );
-  }
   return handleServiceRequest(req, params, "DELETE");
 }
 

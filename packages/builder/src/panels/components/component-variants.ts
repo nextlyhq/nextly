@@ -36,7 +36,7 @@ import {
 import type { BuilderOp } from "../../op-vocabulary";
 import type { EditorState } from "../../store/editor-state";
 
-import { envelopeOpFor } from "./component-fields";
+import { componentNow, envelopeOpFor } from "./component-fields";
 
 /**
  * How many placements chose a variant, for the delete dialog.
@@ -97,7 +97,12 @@ export interface VariantPreviewBinding {
 
 /** What the variant edits read from the editor, gathered once. */
 export interface VariantEditContext {
-  readonly editor: Pick<EditorState, "apply" | "limits">;
+  readonly editor: Pick<EditorState, "apply" | "limits" | "documentNow">;
+  /**
+   * The component as the panel drew it. An edit is planned from the editor's
+   * document at the moment it is made instead (see `componentNow`), and this
+   * only where the editor holds no component then.
+   */
   readonly component: ComponentDocument;
   /**
    * Keys a new variant must not take though the component no longer holds
@@ -140,18 +145,26 @@ function problemSentence(
   }
 }
 
-/** Apply a planned edit as one op, or say why it was not. */
+/**
+ * Plan an edit from the component as the editor holds it now and apply it as
+ * one op, or say why it was not.
+ *
+ * The op replaces the whole variant list, so a list planned from the copy the
+ * panel last drew would drop every variant and value set since.
+ */
 function applied(
   context: VariantEditContext,
-  result: VariantEditResult
+  plan: (component: ComponentDocument) => VariantEditResult
 ): VariantEditOutcome {
+  const component = componentNow(context);
+  const result = plan(component);
   if ("problem" in result) {
     return {
       applied: false,
       reason: problemSentence(result.problem, result.clash, result.needs),
     };
   }
-  const op = envelopeOpFor(context.component, result.document);
+  const op = envelopeOpFor(component, result.document);
   if (op === undefined) return { applied: true, id: result.id };
   return context.editor.apply(op) === null
     ? {
@@ -180,9 +193,8 @@ export function addVariant(
   context: VariantEditContext,
   label: string
 ): VariantEditOutcome {
-  return applied(
-    context,
-    planAddVariant(context.component, label, {
+  return applied(context, component =>
+    planAddVariant(component, label, {
       taken: context.taken,
       limits: context.editor.limits,
     })
@@ -195,9 +207,8 @@ export function renameVariant(
   id: string,
   label: string
 ): VariantEditOutcome {
-  return applied(
-    context,
-    planRenameVariant(context.component, id, label, context.editor.limits)
+  return applied(context, component =>
+    planRenameVariant(component, id, label, context.editor.limits)
   );
 }
 
@@ -206,9 +217,8 @@ export function deleteVariant(
   context: VariantEditContext,
   id: string
 ): VariantEditOutcome {
-  return applied(
-    context,
-    planDeleteVariant(context.component, id, context.editor.limits)
+  return applied(context, component =>
+    planDeleteVariant(component, id, context.editor.limits)
   );
 }
 
@@ -219,15 +229,8 @@ export function setVariantValue(
   fieldId: string,
   value: OverrideValue
 ): VariantEditOutcome {
-  return applied(
-    context,
-    planSetVariantValue(
-      context.component,
-      id,
-      fieldId,
-      value,
-      context.editor.limits
-    )
+  return applied(context, component =>
+    planSetVariantValue(component, id, fieldId, value, context.editor.limits)
   );
 }
 
@@ -237,9 +240,8 @@ export function resetVariantValue(
   id: string,
   fieldId: string
 ): VariantEditOutcome {
-  return applied(
-    context,
-    planResetVariantValue(context.component, id, fieldId, context.editor.limits)
+  return applied(context, component =>
+    planResetVariantValue(component, id, fieldId, context.editor.limits)
   );
 }
 

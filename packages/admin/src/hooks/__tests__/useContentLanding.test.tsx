@@ -6,9 +6,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ContentMenuGroup } from "@admin/services/collectionApi";
+import type { PluginMetadata } from "@admin/types/branding";
 import type { ApiCollection, ApiSingle } from "@admin/types/entities";
 
 const state = vi.hoisted(() => ({
@@ -43,6 +44,12 @@ const state = vi.hoisted(() => ({
     to: string;
     children?: Array<{ label: string; to: string }>;
   }>,
+  /** Permissions the reader does not hold. */
+  refused: [] as string[],
+  /** The site's plugins, and the sidebar's own read of every collection. */
+  plugins: [] as PluginMetadata[],
+  sidebarCollections: undefined as ApiCollection[] | undefined,
+  sidebarCollectionsLoading: false,
   /** The permission list, a read of its own beside the content answer. */
   /** Whether each kind's stored pins have been read, and which rows are pinned. */
   pinsLoaded: true,
@@ -79,6 +86,18 @@ vi.mock("@admin/hooks/queries/useContentMenu", () => ({
     isError: false,
   }),
 }));
+vi.mock("@admin/hooks/queries/useCollections", async importOriginal => ({
+  ...(await importOriginal<
+    typeof import("@admin/hooks/queries/useCollections")
+  >()),
+  useCollections: () => ({
+    data:
+      state.sidebarCollections === undefined
+        ? undefined
+        : { items: state.sidebarCollections },
+    isLoading: state.sidebarCollectionsLoading,
+  }),
+}));
 vi.mock("@admin/hooks/useSidebarContentLists", () => ({
   useEveryListedCollection: () => ({
     items: state.readableCollections,
@@ -104,7 +123,9 @@ vi.mock("@admin/hooks/useCurrentUserPermissions", () => ({
   useCurrentUserPermissions: () => ({
     content: state.access,
     retry: () => {},
-    hasPermission: () => true,
+    hasPermission: (slug: string) =>
+      state.permissionList.hasAnswer && !state.refused.includes(slug),
+    capabilities: { collections: { pages: { canRead: true } } },
     hasAnswer: state.permissionList.hasAnswer,
     retrying: state.permissionList.retrying,
     error: state.permissionList.error,
@@ -126,7 +147,7 @@ vi.mock("@admin/lib/navigation/useDocumentAddress", () => ({
         : `/admin/singles/${slug}`,
 }));
 vi.mock("@admin/context/providers/BrandingProvider", () => ({
-  useBranding: () => ({ plugins: [] }),
+  useBranding: () => ({ plugins: state.plugins }),
   useBrandingStatus: () => ({ isPending: state.metadataPending }),
 }));
 vi.mock("@admin/hooks/queries/useWaitingForMe", () => ({
@@ -147,6 +168,11 @@ vi.mock("@admin/lib/plugins/menu", async importOriginal => ({
     panel?: string
   ) => (panel === "collections" ? state.pluginCollectionItems : []),
 }));
+
+import {
+  clearPluginPages,
+  registerPluginPage,
+} from "@admin/lib/plugins/plugin-route-registry";
 
 import { useContentLanding } from "../useContentLanding";
 
@@ -180,6 +206,10 @@ beforeEach(() => {
     { id: "3", slug: "homepage", label: "Homepage" },
   ] as unknown as ApiSingle[];
   state.pluginCollectionItems = [];
+  state.plugins = [];
+  state.refused = [];
+  state.sidebarCollections = state.readableCollections;
+  state.sidebarCollectionsLoading = false;
   state.permissionList = { hasAnswer: true, retrying: false, error: null };
   state.pinsLoaded = true;
   state.pinned = [];
@@ -451,5 +481,88 @@ describe("where a click on Content lands, as the page has it", () => {
     // The control: with no answer in hand at all, the failure is said.
     state.collectionsArrived = false;
     expect(landing()).toMatchObject({ status: "failed" });
+  });
+});
+
+describe("where Content lands on a site whose plugin has an entry of its own", () => {
+  const PAGES = { label: "Pages", to: "/admin/collections/pages" };
+  /** A plugin declaring Pages, its entry opening its overview; `menu` as given. */
+  const sitePlugin = (menu: PluginMetadata["menu"] = []): PluginMetadata => ({
+    name: "@acme/site",
+    placement: "standalone",
+    landing: "/admin/plugins/acme-site/overview",
+    collections: ["pages"],
+    menu,
+  });
+  const opens = (href: string) => ({
+    status: "settled",
+    landing: { kind: "open", href },
+  });
+
+  beforeEach(() => {
+    state.readableSingles = [];
+    registerPluginPage({
+      slug: "acme-site",
+      path: "overview",
+      component: "@acme/site/admin#Overview",
+      section: "standalone-acme-site",
+    });
+  });
+  afterEach(() => clearPluginPages());
+
+  it("opens the plugin's Pages, first in the panel, where only Content lists it", () => {
+    state.plugins = [sitePlugin()];
+    expect(landing()).toEqual(opens("/admin/collections/pages"));
+    // For a reader of Pages alone too: it is theirs to open, in Content.
+    state.readableCollections = state.readableCollections.slice(0, 1);
+    expect(landing()).toEqual(opens("/admin/collections/pages"));
+  });
+
+  it("passes over Pages, first or kept, where the plugin's own menu holds it", () => {
+    // Fails against opening the first or the kept list whatever its menu: the
+    // sidebar switches to the plugin's, and Posts looks missing.
+    state.plugins = [sitePlugin([PAGES])];
+    expect(landing()).toEqual(opens("/admin/collections/posts"));
+    state.preferences.data.contentLastList = "collection:pages";
+    expect(landing()).toEqual(opens("/admin/collections/posts"));
+  });
+
+  it("keeps Pages in Content for a reader the plugin's entry is not shown to", () => {
+    // Its menu item asks a permission of theirs, and its overview another.
+    state.plugins = [
+      {
+        ...sitePlugin([{ ...PAGES, requiredPermission: "manage-site" }]),
+        pages: [
+          {
+            path: "/overview",
+            component: "@acme/site/admin#Overview",
+            requiredPermission: "manage-site",
+          },
+        ],
+      },
+    ];
+    state.refused = ["manage-site"];
+    expect(landing()).toEqual(opens("/admin/collections/pages"));
+  });
+
+  it("switches no menu for a reader who may open only what the plugin's menu holds", () => {
+    state.plugins = [sitePlugin([PAGES])];
+    state.readableCollections = state.readableCollections.slice(0, 1);
+    expect(landing()).toEqual({
+      status: "settled",
+      landing: { kind: "choose" },
+    });
+  });
+
+  it("waits for the sidebar's collections and the permission list, which say whose menu a screen is in", () => {
+    state.plugins = [sitePlugin([PAGES])];
+    state.sidebarCollectionsLoading = true;
+    expect(landing()).toEqual({ status: "pending" });
+    state.sidebarCollectionsLoading = false;
+    state.permissionList = { hasAnswer: false, retrying: false, error: null };
+    expect(landing()).toEqual({ status: "pending" });
+    // Failed: not waited on, as the sidebar goes on without it.
+    state.permissionList.error = new Error("offline");
+    expect(landing()).toEqual(opens("/admin/collections/posts"));
   });
 });

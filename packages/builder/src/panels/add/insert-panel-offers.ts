@@ -779,18 +779,28 @@ function offerOf(
  * that a content block on offer takes. With Columns selected (which hold
  * only Column blocks) that is after the Columns, where a Heading goes, not
  * inside them; with a Section selected, inside it, at the end.
+ *
+ * Where nothing on offer is a content block, as in a Components panel whose
+ * components are all cards and bands, it is the first place one of them takes:
+ * a content block's place would be one none of them goes to.
  */
 function restPlace(
   inputs: OfferInputs,
   offers: ReadonlyMap<string, EntryOffer>
 ): InsertionCandidate | undefined {
   const content = inputs.places.content;
-  const takenKeys = new Set<string>();
-  for (const offer of offers.values()) {
-    if (offer.place === undefined) continue;
-    if ((inputs.roles.get(offer.entry.id) ?? "content") !== "content") continue;
-    takenKeys.add(placeKey(offer.place));
+  const all = [...offers.values()];
+  const ofContent = all.filter(
+    offer => (inputs.roles.get(offer.entry.id) ?? "content") === "content"
+  );
+  if (ofContent.length === 0) {
+    return all.find(offer => offer.place !== undefined)?.place ?? content[0];
   }
+  const takenKeys = new Set(
+    ofContent.flatMap(({ place }) =>
+      place === undefined ? [] : [placeKey(place)]
+    )
+  );
   return content.find(place => takenKeys.has(placeKey(place))) ?? content[0];
 }
 

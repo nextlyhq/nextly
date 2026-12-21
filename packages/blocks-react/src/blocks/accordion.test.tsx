@@ -365,7 +365,7 @@ describe("an accordion's title levels, as offered and as drawn", () => {
         base: { base: { fontWeight: 400, fontSize: "1rem" } },
       })
     );
-    const baseline = out.indexOf(":where(h3)");
+    const baseline = out.indexOf(":where(.nx-pb-page) h3 {");
     const reset = out.search(
       /accordion-item--title\)? \{[^}]*font-weight: inherit/
     );

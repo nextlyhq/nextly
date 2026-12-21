@@ -32,6 +32,13 @@ describe("withNextly's server external packages", () => {
     );
   });
 
+  it("keeps the SVG sanitiser out of the bundle, so a worker can load it from the deployed files", () => {
+    // Where require(esm) is off, the sanitiser runs in a worker thread that
+    // loads the package from disk; a bundled package is not in the trace.
+    const wrapped = withNextly<Record<string, unknown>>({});
+    expect(wrapped.serverExternalPackages).toContain("isomorphic-dompurify");
+  });
+
   it("takes a config typed as Next.js types it, as a new project's next.config.ts declares one", () => {
     // `NextConfig` is an interface with no index signature, so a wrapper that
     // asks for `Record<string, unknown>` failed `next build`'s type check on

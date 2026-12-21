@@ -10,6 +10,7 @@
 
 import pc from "picocolors";
 
+import { debugSwitchOn } from "../../shared/lib/debug-switch";
 import { runConsentRefusal } from "../local-owner/setup-only";
 import { recordRunErrorCode } from "../usage-data/run-error";
 import type { Logger } from "../utils/logger";
@@ -78,7 +79,8 @@ export function reportCliError(
   for (const listener of reportListeners) listener(cliError);
   // Every caller exits right after, or ends soon: the lines must not be left pending.
   finishWritesBeforeExit(process.stderr);
-  const debug = process.env.DEBUG === "true" || process.env.DEBUG === "1";
+  // The one debug switch, read as the fallback console logger reads it.
+  const debug = debugSwitchOn();
   console.error(
     formatCliError(cliError, {
       verbose: options.verbose === true || debug,

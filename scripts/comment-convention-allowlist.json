@@ -63,18 +63,6 @@
     "count": 1,
     "digests": ["845ab2f96f9874fe"]
   },
-  "packages/admin/src/lib/builder/to-manifest-entity.test.ts": {
-    "count": 1,
-    "digests": ["84404c4f29f8bc78"]
-  },
-  "packages/admin/src/lib/builder/to-manifest-entity.ts": {
-    "count": 1,
-    "digests": ["15e5ef0115f09e35"]
-  },
-  "packages/admin/src/lib/builder/ui-schema-mode.ts": {
-    "count": 1,
-    "digests": ["ef94d21f7c9d8bbb"]
-  },
   "packages/admin/src/services/schemaApi.ts": {
     "count": 4,
     "digests": [
@@ -83,10 +71,6 @@
       "7ccd6d6fbb622ae9",
       "9d78fd9200a9a8b9"
     ]
-  },
-  "packages/admin/src/services/schemaFileApi.ts": {
-    "count": 1,
-    "digests": ["409164596183ac6b"]
   },
   "packages/admin/src/types/entities.ts": {
     "count": 1,
@@ -709,10 +693,6 @@
     "count": 1,
     "digests": ["29f0e17c9ffe8940"]
   },
-  "packages/nextly/src/domains/schema/ui-schema/mutate.ts": {
-    "count": 1,
-    "digests": ["c3ad016d6780f2be"]
-  },
   "packages/nextly/src/domains/schema/ui-schema/to-snapshot.test.ts": {
     "count": 1,
     "digests": ["58a9c63621a5428e"]
@@ -833,14 +813,6 @@
   "packages/nextly/src/plugins/codegen/typed-slugs.test-d.ts": {
     "count": 1,
     "digests": ["cc8b8d9dc919ac1d"]
-  },
-  "packages/nextly/src/route-handler/dev-schema-handler.test.ts": {
-    "count": 1,
-    "digests": ["ad704353796fe3d6"]
-  },
-  "packages/nextly/src/route-handler/dev-schema-handler.ts": {
-    "count": 1,
-    "digests": ["75133300085c5b1d"]
   },
   "packages/nextly/src/route-handler/request/direct-dispatch.ts": {
     "count": 1,

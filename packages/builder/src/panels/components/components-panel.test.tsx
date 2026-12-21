@@ -510,6 +510,50 @@ describe("placing a component from the panel", () => {
     expect(opOf(fromPanel)).toEqual(opOf(fromAdd));
   });
 
+  it("names the place its components take, where none goes inside the selected Box", () => {
+    registerText();
+    registerBlocks(
+      [
+        {
+          ...base,
+          name: "acme/box",
+          editor: { label: "Box", category: "layout" },
+          slots: { children: {} },
+        },
+      ] as never,
+      { source: "acme-layout" }
+    );
+    const filled: BlockNode = {
+      ...node("box", "acme/box"),
+      slots: { children: [node("h", "acme/heading")] },
+    };
+    const card = component("card", "Pricing card", "acme/box");
+    const line = () =>
+      document.querySelector(".nx-insert-panel__placement")?.textContent;
+
+    // A card's own block is a Box, which goes after a Box that holds blocks.
+    const editor = editorSpy(documentOf([filled]), "box");
+    renderPanel({
+      editor,
+      components: [card],
+      componentDefinitions: lookupFor(card),
+    });
+    expect(line()).toBe("Adding after Box");
+    fireEvent.click(placeButton("Pricing card"));
+    expect(editor.apply.mock.calls[0][0].at).toEqual({ index: 1 });
+    cleanup();
+
+    // The control: beside a component that goes inside, the line keeps
+    // naming where that one goes, and the card's row says its own place.
+    renderPanel({
+      editor: editorSpy(documentOf([filled]), "box"),
+      components: [PROMO, card],
+      componentDefinitions: lookupFor(PROMO, card),
+    });
+    expect(line()).toBe("Adding inside Box, at the end");
+    expect(described(placeButton("Pricing card"))).toContain("Goes after Box");
+  });
+
   it("refuses a component the place cannot hold, saying why, and places nothing", () => {
     registerText();
     const column = component("col", "Column card", "acme/column");

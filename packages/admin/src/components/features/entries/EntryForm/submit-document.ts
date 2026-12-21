@@ -13,6 +13,7 @@ import type { BaseSyntheticEvent } from "react";
 import type { UseFormReturn } from "react-hook-form";
 
 import { copiedValuesFor } from "@admin/components/features/entries/copied-values";
+import { unansweredFieldsOf } from "@admin/components/features/entries/unanswered-fields";
 import type { EditorRestore } from "@admin/components/features/versions/editor-restore";
 import { recordingsSettled } from "@admin/hooks/useSnapshotAutosave";
 
@@ -54,8 +55,15 @@ export async function submitDocument(args: {
   event?: BaseSyntheticEvent;
   /** The payload a validated form becomes, for this save's intent. */
   toPayload: (values: Record<string, unknown>) => Record<string, unknown>;
-  /** Writes the payload. A rejection is the save failing. */
-  write: (payload: Record<string, unknown>) => Promise<DocumentWrite>;
+  /**
+   * Writes the payload. A rejection is the save failing. `sends` leaves out of
+   * it what this save doesn't send: the fields the document's answer didn't
+   * name and nobody had changed when it began.
+   */
+  write: (
+    payload: Record<string, unknown>,
+    sends: (values: Record<string, unknown>) => Record<string, unknown>
+  ) => Promise<DocumentWrite>;
   /** Hears a failed write, after it is logged. */
   onFailure?: (error: unknown) => void;
   /**
@@ -87,6 +95,7 @@ export async function submitDocument(args: {
   // validation's transforms: what is compared afterwards to find what the
   // author typed while the save was in flight.
   const submitted = structuredClone(form.getValues());
+  const sends = unansweredFieldsOf(form).beginSave();
   // Validation decides which callback runs, and at most one does: React Hook
   // Form runs neither when the form is reset while it validates, abandoning
   // the submission, which is told apart below.
@@ -114,11 +123,14 @@ export async function submitDocument(args: {
       const copies = copiedValuesFor(form.control).beginSave(submitted);
       const copied = copies.claims;
       try {
-        const written = await write({
-          ...payload,
-          ...(sources ? { [RESTORED_FROM_KEY]: sources } : {}),
-          ...(copied ? { [PROVENANCE_KEY]: copied } : {}),
-        });
+        const written = await write(
+          {
+            ...payload,
+            ...(sources ? { [RESTORED_FROM_KEY]: sources } : {}),
+            ...(copied ? { [PROVENANCE_KEY]: copied } : {}),
+          },
+          sends
+        );
         // Stored: the next save restores nothing unless another restore does,
         // and claims no copy this save carried; one made while it was on its
         // way is still claimed.

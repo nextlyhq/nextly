@@ -39,6 +39,7 @@ import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { runDetachedFromRequest } from "../../../auth/caller-scope";
 import { runAsPrincipal } from "../../../auth/principal-scope";
 import type { RequestActor } from "../../../auth/request-actor";
+import { getService } from "../../../di";
 import { container } from "../../../di/container";
 import { getNextlyLogger } from "../../../observability/logger";
 import { loadNextModule, requireNextApi } from "../../../runtime/next-api";
@@ -56,7 +57,6 @@ import {
   readDocumentIn,
   type TranslatedDocument,
 } from "../pipeline/document-access";
-import { registeredEntity } from "../pipeline/source-review";
 import {
   TRANSLATION_OUT_OF_DATE_NOTICE,
   TRANSLATION_OUT_OF_DATE_OCCURRENCE,
@@ -476,7 +476,7 @@ async function languagesServed(
   document: SourceDocument,
   locales: readonly string[]
 ): Promise<string[]> {
-  const entity = await registeredEntity(translatedDocument(document));
+  const entity = await entityForRead(document);
   if (entity === null) return [];
   const now = new Date();
   const visibility = decidedOnce(releaseVisibilityFor(adapter));
@@ -498,6 +498,27 @@ async function languagesServed(
     if (live) served.push(locale);
   }
   return served;
+}
+
+/**
+ * The document's collection or Single, as registered, read through the registry's row cache: a
+ * collection with `getCollectionBySlugForRead`, a Single with `getSingleBySlug`, which reads
+ * through the same cache outside a transaction. It spares a query per settlement.
+ *
+ * The record decides which notices are written, not the change: that has committed before this
+ * runs. A cached record can trail a change another instance made to the collection (its Draft/
+ * Published lifecycle, its languages or its table) by up to `REGISTRY_ROW_STALENESS_MS`, about 2
+ * s; a settlement in that window may write an item the newer record would not, or leave one out,
+ * and never changes content. A Single's settlement has always read it so, and the history read
+ * decides which part is live from the same cached read (`registryEntityOf` in
+ * `api/versions-access.ts`, this lookup's twin).
+ */
+function entityForRead(document: SourceDocument) {
+  return document.scopeKind === "collection"
+    ? getService("collectionRegistryService").getCollectionBySlugForRead(
+        document.scopeSlug
+      )
+    : getService("singleRegistryService").getSingleBySlug(document.scopeSlug);
 }
 
 /** The codes of the languages the site has now. */

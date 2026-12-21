@@ -35,13 +35,11 @@ import {
   type UseQueryResult,
 } from "@tanstack/react-query";
 
-import { toast } from "@admin/components/ui/toaster";
 import {
   fieldGroupApi,
   type CreateComponentPayload,
   type UpdateComponentPayload,
 } from "@admin/services/fieldGroupApi";
-import { schemaFileApi } from "@admin/services/schemaFileApi";
 import type { ApiFieldGroup } from "@admin/types/entities";
 import type { UseBulkMutationReturn } from "@admin/types/hooks/bulk-mutation";
 
@@ -402,19 +400,7 @@ export function useDeleteFieldGroup(): UseMutationResult<
 
   return useMutation<void, Error, string>({
     mutationFn: async (fieldGroupSlug: string) => {
-      const result = await fieldGroupApi.deleteFieldGroup(fieldGroupSlug);
-      // D-series: keep ui-schema.json in sync (best-effort, dev-only API).
-      try {
-        await schemaFileApi.deleteFieldGroup(fieldGroupSlug);
-      } catch (mirrorError) {
-        // The DB delete succeeded; a stale manifest entry silently diverges
-        // the committed schema from the database, so the failure must be
-        // visible even though it is non-fatal.
-        toast.warning(
-          `Field group deleted from the database, but ui-schema.json could not be updated: ${mirrorError instanceof Error ? mirrorError.message : String(mirrorError)}`
-        );
-      }
-      return result;
+      return fieldGroupApi.deleteFieldGroup(fieldGroupSlug);
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: fieldGroupKeys.all() });
