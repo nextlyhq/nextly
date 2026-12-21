@@ -147,6 +147,51 @@ function isEpoch(value: number): boolean {
   );
 }
 
+/** Whether `value` is a time: a date, a time written as text, or epoch milliseconds or seconds. */
+function isTimeValue(value: unknown): boolean {
+  if (value instanceof Date) return true;
+  if (typeof value === "number") return isEpoch(value);
+  return (
+    typeof value === "string" &&
+    new RegExp(`^${TIME.source}$`).test(value.trim())
+  );
+}
+
+/** A field's value in `side`, under its name or the column spelling of it (`updatedAt`, `updated_at`). */
+function fieldIn(side: Record<string, unknown>, name: string): unknown {
+  if (name in side) return side[name];
+  return side[name.replace(/[A-Z]/g, letter => `_${letter.toLowerCase()}`)];
+}
+
+/**
+ * `record` with the time-valued fields left out of the list of fields it says changed, where it
+ * carries one (`changedFields`, beside the records it was drawn from: an event's `data` and
+ * `previous`, under either spelling of a field's name). Whether a time changed is decided by
+ * the clock, as the time itself is: two saves within one tick of the precision a database stores
+ * times at (whole seconds in MySQL's `timestamp` columns) store the same time, so a list naming
+ * `updatedAt` in one run and not the next would show as a difference between two runs of one
+ * commit. The times are still traced, named as `<time>`, and the statement that writes them
+ * still names their columns, so a write that stopped stamping a time still shows.
+ */
+function withoutClockChanges(
+  record: Record<string, unknown>
+): Record<string, unknown> {
+  const changed = record.changedFields;
+  if (!Array.isArray(changed)) return record;
+  const sides = Object.values(record).filter(
+    (side): side is Record<string, unknown> =>
+      side !== null && typeof side === "object" && !Array.isArray(side)
+  );
+  const kept = changed.filter(
+    name =>
+      typeof name !== "string" ||
+      !sides.some(side => isTimeValue(fieldIn(side, name)))
+  );
+  return kept.length === changed.length
+    ? record
+    : { ...record, changedFields: kept };
+}
+
 /** Names what varies in one scenario by first appearance, so each value keeps one name. */
 class Names {
   private readonly ids = new Map<string, string>();
@@ -178,12 +223,10 @@ class Names {
     if (seen.has(value)) return "<seen>";
     seen.add(value);
     if (Array.isArray(value)) return value.map(item => this.value(item, seen));
+    const record = withoutClockChanges(value as Record<string, unknown>);
     const out: Record<string, unknown> = {};
-    for (const key of Object.keys(value).sort()) {
-      out[this.string(key)] = this.value(
-        (value as Record<string, unknown>)[key],
-        seen
-      );
+    for (const key of Object.keys(record).sort()) {
+      out[this.string(key)] = this.value(record[key], seen);
     }
     return out;
   }
@@ -243,6 +286,10 @@ function payloadText(payload: unknown): string {
       if (value !== null && typeof value === "object") {
         if (seen.has(value)) return "<seen>";
         seen.add(value);
+        // An event's list of changed fields varies with the clock as a SQL payload's does.
+        if (!Array.isArray(value)) {
+          return withoutClockChanges(value as Record<string, unknown>);
+        }
       }
       return value;
     }) ?? "undefined"
