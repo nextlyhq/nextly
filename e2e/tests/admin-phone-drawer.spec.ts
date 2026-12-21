@@ -34,6 +34,24 @@ const WIDE = { width: 1440, height: 900 } as const;
 /** Where the admin keeps the person's preferences, the editor's fold among them. */
 const PREFERENCES_PATH = "/admin/api/me/preferences";
 
+/**
+ * Keep the editor's panel `state` for the signed-in person, as the toggle at
+ * the bar's left end would. The server takes the write from the admin's own
+ * origin, so a page of the admin must be loaded first.
+ */
+async function keepEditorPanel(
+  page: Page,
+  state: "open" | "folded"
+): Promise<void> {
+  const answer = await page.request.patch(PREFERENCES_PATH, {
+    data: { editorPanel: state },
+    headers: { origin: new URL(page.url()).origin },
+  });
+  expect(answer.ok(), `keeping the panel ${state}: ${answer.status()}`).toBe(
+    true
+  );
+}
+
 /** Opens the drawer from the bar's menu button. */
 async function openDrawer(page: Page): Promise<Locator> {
   await page.getByRole("button", { name: "Open the navigation menu" }).click();
@@ -113,13 +131,12 @@ test("opens on the panel from entry and Single editors whose panel is folded awa
     title,
     slug: `phone-drawer-fold-${stamp}`,
   });
-  const folded = await page.request.patch(PREFERENCES_PATH, {
-    data: { editorPanel: "folded" },
-  });
-  expect(folded.ok(), `folding the panel: ${folded.status()}`).toBe(true);
+  await page.setViewportSize(WIDE);
+  await gotoAdmin(page, "/");
+  await waitForShellAnswers(page);
+  await keepEditorPanel(page, "folded");
   try {
     // Wide first, where the fold shows: the editor draws its panel folded.
-    await page.setViewportSize(WIDE);
     await gotoAdmin(page, `/collections/block-pages/${id}`);
     await expect(
       page.getByRole("textbox", { name: "Title", exact: true })
@@ -169,8 +186,6 @@ test("opens on the panel from entry and Single editors whose panel is folded awa
       drawer.getByRole("button", { name: "Back to the menu" })
     ).toBeVisible();
   } finally {
-    await page.request.patch(PREFERENCES_PATH, {
-      data: { editorPanel: "open" },
-    });
+    await keepEditorPanel(page, "open");
   }
 });

@@ -40,10 +40,12 @@ test("shows More and a fade on a short window, and More brings the rest into vie
   await expect(page.locator('[data-rail-fade="bottom"]')).toBeAttached();
   await expect(lastEntry(page)).not.toBeInViewport({ ratio: 1 });
 
-  // Pressed until the list's end. Each press scrolls by most of what the list
-  // shows (three quarters of it), smoothly; the next waits until this one's
-  // own destination is reached, kept within the furthest the list can scroll.
-  for (let press = 0; press < 5 && (await more.isVisible()); press += 1) {
+  // Pressed until the list's end, however many entries the site's plugins
+  // add: More goes once the end is in view. Each press scrolls by most of what
+  // the list shows (three quarters of it), smoothly; the next waits until this
+  // one's own destination is reached, kept within the furthest the list can
+  // scroll. The bound only stops a list that never ends from running forever.
+  for (let press = 0; press < 40 && (await more.isVisible()); press += 1) {
     const destination = await railList(page).evaluate(list =>
       Math.min(
         list.scrollTop + Math.max(list.clientHeight * 0.75, 1),
@@ -62,9 +64,19 @@ test("shows More and a fade on a short window, and More brings the rest into vie
 });
 
 test("shows no cue where every entry is in view", async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 1200 });
+  // A window tall enough for every entry the site's plugins add: the list's
+  // overflow at a first height, measured, is added to it.
+  const first = { width: 1440, height: 1200 };
+  await page.setViewportSize(first);
   await gotoAdmin(page, "/");
   await waitForShellAnswers(page);
+  const overflow = await railList(page).evaluate(
+    list => list.scrollHeight - list.clientHeight
+  );
+  await page.setViewportSize({
+    width: first.width,
+    height: first.height + Math.max(overflow, 0) + 40,
+  });
 
   await expect(lastEntry(page)).toBeInViewport({ ratio: 1 });
   await expect(
