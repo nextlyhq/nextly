@@ -29,12 +29,16 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-When the database could not answer for a moment, a page drawn just then was kept and served to everyone without its header, menu and footer. Such a render now fails in production, so Next.js keeps serving the page's last good version, and a build stops rather than shipping pages without them.
+When the database could not answer for a moment, a page drawn just then was kept and served to everyone without its header, menu and footer. A render Next.js keeps for later visitors (a build, or a page drawn again once due) now fails in production instead, so Next.js keeps serving the page's last good version, and a build stops rather than shipping pages without them.
+
+<!-- NOT PROVEN YET: keep the next paragraph, without this line, only if the production run shows how a page never drawn before renders now. -->
 
 A page that was never drawn before, or whose address is new, has no good version yet: its visitor gets an error page for that moment, where they got a page without its header and footer.
 
-<!-- NOT PROVEN YET: keep the next sentence, without this line, only if the production run shows it. -->
+A page drawn anew on every visit keeps nothing for anyone else, so it is still drawn while the database is away: its content, without the header and footer, and the server log says why.
 
-A page that is drawn anew on every visit has no good version to keep either, so it fails while the database is away.
+A list whose rows come from a named query is treated the same way. If its query runs out of time or a read in it fails, a render kept for later visitors fails and names the query, the list and the page, so a build no longer ships the list's empty state in place of its rows. A page drawn on every visit still shows the empty state.
+
+Such a failure is now reported as itself during a prerender. Before, Next.js stopped the page for reading the current time while the error was made, and named that instead.
 
 A page whose header and footer are set to None, and a site without a default Layout, are drawn as before.

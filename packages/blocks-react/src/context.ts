@@ -287,6 +287,14 @@ export interface NamedQueryHost {
    * message and values out.
    */
   readonly report?: (failure: NamedQueryFailure) => void;
+  /**
+   * Asked about each failed run after it is reported: throws to fail the whole render rather
+   * than draw the list's empty state. A host whose render is kept for later visitors (a build, a
+   * page drawn again once due) throws for a failure the next render may not meet, its time up or
+   * a read that threw, so an empty list is never kept in place of rows that could not be read.
+   * Absent, or returning, the list draws its empty state.
+   */
+  readonly failRender?: (failure: NamedQueryFailure) => void;
 }
 
 /**

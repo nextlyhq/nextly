@@ -17,9 +17,10 @@
  *   the public fields of the collection its rows are entries of), and each
  *   row's key is checked: present, text or a number, and unique.
  * - **Time is bounded**, and the run's own reads see the abort.
- * - **A failure never throws.** The list draws its empty state; an author
- *   looking is told what failed in the engine's words, never the raw error,
- *   which goes to the host's log under a reference the note names.
+ * - **A failure throws only where the host says so** (`failRender`, a render
+ *   kept for later visitors). Otherwise the list draws its empty state; an
+ *   author looking is told what failed in the engine's words, never the raw
+ *   error, which goes to the host's log under a reference the note names.
  *
  * Inputs are judged by the engine's `judgeNamedParams`, the judgement the
  * save uses, so a value the save refuses never reaches developer code.
@@ -49,6 +50,7 @@ import type {
   PageContext,
   QueryBudget,
 } from "../context";
+import { failingTheRender } from "../render-failure";
 
 /**
  * Why a named query's run was stopped, as the renderer decides it: a read it
@@ -413,14 +415,17 @@ function errorKind(error: unknown): string {
  * reference an author is shown, and what the error was by its code or its
  * class. Never the error's message, values or stack, which hold whatever the
  * query's code or a provider put in them, a credential among them.
+ * `outcome` says what the page does about it: by default, the list's empty
+ * state.
  */
 export function namedQueryFailureLine(
   failure: NamedQueryFailure,
-  where: string
+  where: string,
+  outcome = "so the list shows its empty state"
 ): string {
   const kind =
     failure.error === undefined ? "" : ` (${errorKind(failure.error)})`;
-  return `[blocks] The named query "${failure.query}" in list "${failure.nodeId}" on ${where} failed: ${failure.code}${kind}, so the list shows its empty state. Reference ${failure.ref}.`;
+  return `[blocks] The named query "${failure.query}" in list "${failure.nodeId}" on ${where} failed: ${failure.code}${kind}, ${outcome}. Reference ${failure.ref}.`;
 }
 
 /** A value as JSON with its keys in order, so one set of inputs is one key. */
@@ -442,9 +447,17 @@ function hashText(text: string): string {
   return hash.toString(16).padStart(8, "0");
 }
 
-/** A log reference for one failure: `NQ-` and six hex digits. */
+/** How many failures this process has named so far, so each one's reference is its own. */
+let failuresNamed = 0;
+
+/**
+ * A log reference for one failure: `NQ-` and six hex digits. Made from the process's start
+ * (`performance.timeOrigin`) and a count, never the clock or `Math.random`: a prerender under
+ * Cache Components refuses both, and fails the page naming them instead of the failure.
+ */
 function referenceFor(name: string, nodeId: string): string {
-  const seed = `${String(Date.now())}:${nodeId}:${name}:${String(Math.random())}`;
+  failuresNamed += 1;
+  const seed = `${String(performance.timeOrigin)}:${String(failuresNamed)}:${nodeId}:${name}`;
   return `NQ-${hashText(seed).slice(0, 6).toUpperCase()}`;
 }
 
@@ -629,17 +642,25 @@ function failed(
   }
 ): NamedListOutcome {
   const ref = context.ref ?? referenceFor(context.name, context.nodeId);
+  const failure = {
+    code,
+    query: context.name,
+    nodeId: context.nodeId,
+    ref,
+    ...(context.error === undefined ? {} : { error: context.error }),
+  };
   // A log that fails must not fail the list: it still draws its empty state.
   try {
-    context.host.report?.({
-      code,
-      query: context.name,
-      nodeId: context.nodeId,
-      ref,
-      ...(context.error === undefined ? {} : { error: context.error }),
-    });
+    context.host.report?.(failure);
   } catch {
     // Nothing more to do: the outcome below is what the page draws.
+  }
+  // Outside that guard: a host that fails the render for this failure means it, and no block
+  // boundary is to contain it as the list's placeholder.
+  try {
+    context.host.failRender?.(failure);
+  } catch (error) {
+    throw failingTheRender(error);
   }
   return {
     items: [],
@@ -681,18 +702,18 @@ async function beforeRun(
     readonly nodeId: string;
   }
 ): Promise<string | NamedListOutcome> {
+  // The collection visitors may no longer read, judged inside the containment and answered
+  // outside it, so a host that fails the render for that failure is not taken as the read
+  // throwing.
+  let hidden: string | undefined;
   try {
     const rows = declaration.rows;
     if ("collection" in rows && host.fieldsOf !== undefined) {
       if ((await host.fieldsOf(rows.collection)) === undefined) {
-        return failed(
-          "rows-hidden",
-          NAMED_QUERY_TEXT.rowsHidden(declaration.label, rows.collection),
-          at
-        );
+        hidden = rows.collection;
       }
     }
-    return await host.today();
+    if (hidden === undefined) return await host.today();
   } catch (error) {
     const ref = referenceFor(at.name, at.nodeId);
     return failed("threw", NAMED_QUERY_TEXT.threw(declaration.label, ref), {
@@ -701,6 +722,11 @@ async function beforeRun(
       error,
     });
   }
+  return failed(
+    "rows-hidden",
+    NAMED_QUERY_TEXT.rowsHidden(declaration.label, hidden),
+    at
+  );
 }
 
 /**
@@ -788,9 +814,9 @@ function succeeded(
 }
 
 /**
- * Read a list's named query as its stored props ask. Never throws: a run
- * that fails comes back as `failed` with what failed, and the list draws its
- * empty state.
+ * Read a list's named query as its stored props ask. A run that fails comes
+ * back as `failed` with what failed, and the list draws its empty state;
+ * this throws only where the host fails the render for it (`failRender`).
  *
  * `window` is the list's own limit and offset, as `list-read` reads them,
  * moved to the page drawn where the list is split into pages. `counted`

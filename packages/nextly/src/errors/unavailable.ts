@@ -33,6 +33,7 @@ import {
 } from "../database/errors";
 import { firstAnswer } from "../database/missing-column";
 import { isStartFailure } from "../init/start-failure";
+import { nextRenderType } from "../runtime/next-api";
 import { isProductionRuntime } from "../shared/builder-refusal";
 import { fnv1a36 } from "../shared/lib/fnv1a";
 
@@ -156,9 +157,47 @@ function renderingForProduction(): boolean {
 }
 
 /**
+ * Whether the render under way is drawn for one visit only, so nothing of it is kept: Next.js's
+ * own record of the render says `"request"` (`nextRenderType`). A prerender (`next build`, a page
+ * drawn again once due, one drawn the first time to be kept), a `"use cache"` function, and a
+ * render Next.js names no kind of may each be kept for later visitors.
+ */
+export function renderedForOneVisit(): boolean {
+  return nextRenderType() === "request";
+}
+
+/** Whether the render under way is for production and may be kept for later visitors. */
+function keptForProduction(): boolean {
+  return renderingForProduction() && !renderedForOneVisit();
+}
+
+/**
+ * Throw when the page is rendered for production and the render may be kept for later visitors
+ * (not `renderedForOneVisit`), so it fails rather than keeping the fallback a failure gives for
+ * everyone: Next.js keeps serving the page's last good render, and a build fails, `logMessage`
+ * saying why. Return otherwise, for the caller's fallback, which only that visit is shown.
+ *
+ * For a failure the next render may not meet (Nextly unavailable, a read out of time). Carries
+ * `error` as its cause.
+ *
+ * @experimental Settles with the page-metadata contract.
+ */
+export function failKeptRender(error: unknown, logMessage: string): void {
+  if (!keptForProduction()) return;
+  // Made without reading the clock (`NextlyError`), which a prerender refuses in place of this.
+  throw NextlyError.serviceUnavailable({
+    logMessage,
+    ...(error instanceof Error ? { cause: error } : { logContext: { error } }),
+  });
+}
+
+/**
  * Throw when `error` means Nextly is unavailable and the page is rendered for
- * production, so the render fails rather than serving the page without what
- * Nextly would have given it; return otherwise, for the caller's fallback.
+ * production in a render that may be kept, so the render fails rather than
+ * keeping the page without what Nextly would have given it; return
+ * otherwise, for the caller's fallback. A render drawn for one visit
+ * (`renderedForOneVisit`) is drawn with the fallback, which no later visitor
+ * is served.
  *
  * For a catch around anything a page render asks of Nextly. Called after
  * Next.js's own control-flow signals are rethrown, and before the fallback:
@@ -178,11 +217,17 @@ function renderingForProduction(): boolean {
  * @experimental Settles with the page-metadata contract.
  */
 export function failRenderWhenUnavailable(error: unknown): void {
-  if (!renderingForProduction() || !isNextlyUnavailable(error)) return;
-  if (NextlyError.is(error) && UNAVAILABLE_CODES.has(error.code)) throw error;
-  throw NextlyError.serviceUnavailable({
-    logMessage:
-      "Nextly is unavailable, so the page is not rendered: in production a page is never served without what Nextly gives it. Next.js keeps serving the page's last good render, and a build fails rather than shipping pages built without it.",
-    ...(error instanceof Error ? { cause: error } : { logContext: { error } }),
-  });
+  if (!isNextlyUnavailable(error)) return;
+  // One that already says so fails the render as it is.
+  if (
+    NextlyError.is(error) &&
+    UNAVAILABLE_CODES.has(error.code) &&
+    keptForProduction()
+  ) {
+    throw error;
+  }
+  failKeptRender(
+    error,
+    "Nextly is unavailable, so the page is not rendered: in production a page kept for later visitors is never kept without what Nextly gives it. Next.js keeps serving the page's last good render, and a build fails rather than shipping pages built without it."
+  );
 }
