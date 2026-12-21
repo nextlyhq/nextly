@@ -1,8 +1,9 @@
 /**
- * A published page's named query that fails where the next render may well succeed (its time up,
- * a read that threw): in production, a render Next.js keeps for later visitors (a build, a page
- * drawn again once due) fails, naming the query and the page, rather than keep the list empty; a
- * render drawn for one visit draws the empty state, which no later visitor is served.
+ * A published page's named query that fails, whatever failed: in production, a render Next.js
+ * keeps for later visitors (a build, a page drawn again once due) fails, naming the query, the list
+ * and the page, rather than keep the list empty; a render drawn for one visit, and one outside
+ * production, draws the empty state. A read that succeeded with nothing to show, its rows hidden
+ * from visitors or none at all, draws the empty state everywhere.
  *
  * Driven through the real named-query host and nextly's own rule, inside Next.js's own record of
  * the render. The host's cache and its day are left out: they are Next.js's cache, which refuses
@@ -12,12 +13,18 @@ import { createRequire } from "node:module";
 
 import {
   defineNamedQuery,
+  param,
   type NamedQueryDefinition,
 } from "@nextlyhq/blocks-engine";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { readNamedList } from "./blocks/named-read";
-import { createQueryBudget, createStandaloneContext } from "./context";
+import {
+  createQueryBudget,
+  createStandaloneContext,
+  type NamedQueryFailureCode,
+  type NamedQueryHost,
+} from "./context";
 import { namedQueryHostFor } from "./next-named-queries";
 
 /** Next.js's record of the render under way, as its server code sets it. */
@@ -33,34 +40,97 @@ afterEach(() => {
 /** A query over promotions whose run is `run`. */
 const promotions = (
   run: NamedQueryDefinition["run"],
-  timeoutMs?: number
+  more: Partial<Parameters<typeof defineNamedQuery>[0]> = {}
 ): NamedQueryDefinition =>
   defineNamedQuery({
     name: "promotions.current",
     label: "Current promotions",
     reads: { collections: ["promotions"] },
     rows: { key: "id", fields: [{ name: "id", type: "text" }] },
-    ...(timeoutMs === undefined ? {} : { timeoutMs }),
     run,
+    ...more,
   });
 
-const RUNS = [
+/** The error a host's frame refuses a trusted Direct API call inside a run with. */
+const trustedReadRefused = () =>
+  Object.assign(new Error("A named query may not call the Direct API."), {
+    logContext: { reason: "named-query-trusted-read" },
+  });
+
+/** How a list's read is asked, beside its query. */
+interface Asked {
+  readonly name?: string;
+  readonly params?: Record<string, unknown>;
+  readonly counted?: boolean;
+  readonly reads?: number;
+}
+
+/** Every way a run fails, each with a query and how it is asked that meets it. */
+const FAILURES: readonly (readonly [
+  NamedQueryFailureCode,
+  NamedQueryDefinition,
+  Asked,
+])[] = [
   [
-    "out of time",
-    promotions(() => new Promise(() => undefined), 20),
+    "unknown",
+    promotions(() => Promise.resolve({ rows: [] })),
+    { name: "gone" },
+  ],
+  [
+    "params",
+    promotions(() => Promise.resolve({ rows: [] }), {
+      params: {
+        city: param.choice({
+          label: "City",
+          required: true,
+          options: [{ value: "lahore", label: "Lahore" }],
+        }),
+      },
+    }),
+    {},
+  ],
+  [
+    "undeclared-read",
+    promotions(async ({ reader }) => ({
+      rows: (await reader.find({ collection: "secrets" })).items,
+    })),
+    {},
+  ],
+  ["trusted-read", promotions(() => Promise.reject(trustedReadRefused())), {}],
+  [
+    "budget",
+    promotions(async ({ reader }) => ({
+      rows: (await reader.find({ collection: "promotions" })).items,
+    })),
+    { reads: 0 },
+  ],
+  [
     "timeout",
+    promotions(() => new Promise(() => undefined), { timeoutMs: 20 }),
+    {},
   ],
   [
-    "that threw",
-    promotions(() => Promise.reject(new Error("connection lost"))),
-    "threw",
+    "bad-rows",
+    promotions(() => Promise.resolve({ rows: [{ id: "a" }, { id: "a" }] })),
+    {},
   ],
-] as const;
+  [
+    "uncounted",
+    promotions(() => Promise.resolve({ rows: [{ id: "a" }] })),
+    { counted: true },
+  ],
+  ["threw", promotions(() => Promise.reject(new Error("connection lost"))), {}],
+];
 
 /** The list's read, as the page's render makes it, inside a render Next.js names `type`. */
-async function readIn(type: string, definition: NamedQueryDefinition) {
+async function readIn(
+  type: string,
+  definition: NamedQueryDefinition,
+  asked: Asked = {},
+  fieldsOf?: NamedQueryHost["fieldsOf"]
+) {
   vi.spyOn(console, "warn").mockImplementation(() => {});
-  const budget = createQueryBudget(50);
+  const budget = createQueryBudget(asked.reads ?? 50);
   const {
     cache: _cache,
     today: _today,
@@ -85,27 +155,43 @@ async function readIn(type: string, definition: NamedQueryDefinition) {
     { type },
     async () =>
       await readNamedList(
-        { name: definition.name, params: {} },
+        { name: asked.name ?? definition.name, params: asked.params ?? {} },
         { limit: 10, offset: 0 },
         {
           ...createStandaloneContext({ queries: budget }),
-          namedQueries: { ...host, today: () => Promise.resolve("2026-12-21") },
+          namedQueries: {
+            ...host,
+            today: () => Promise.resolve("2026-12-21"),
+            ...(fieldsOf === undefined ? {} : { fieldsOf }),
+          },
         },
-        "promotions"
+        "promotions",
+        asked.counted === undefined ? {} : { counted: asked.counted }
       )
   );
 }
 
-describe("a published page's named query that fails for now", () => {
-  it.each(RUNS)(
-    "fails a production render kept for later visitors, for a run %s",
-    async (_how, definition, code) => {
+/** The same query asked of a collection's entries, which visitors may or may not read. */
+const entries = (run: NamedQueryDefinition["run"]) =>
+  defineNamedQuery({
+    name: "promotions.current",
+    label: "Current promotions",
+    reads: { collections: ["promotions"] },
+    rows: { collection: "promotions" },
+    run,
+  });
+
+describe("a published page's named query that fails", () => {
+  // A list kept empty in place of its rows is the harm, whatever failed.
+  it.each(FAILURES)(
+    "fails a production render kept for later visitors: %s",
+    async (code, definition, asked) => {
       vi.stubEnv("NODE_ENV", "production");
-      const read = readIn("prerender", definition);
+      const read = readIn("prerender", definition, asked);
       await expect(read).rejects.toMatchObject({
         code: "SERVICE_UNAVAILABLE",
         logMessage: expect.stringContaining(
-          `"promotions.current" in list "promotions" on "pages" page "offers" failed: ${code}`
+          `in list "promotions" on "pages" page "offers" failed: ${code}`
         ) as unknown,
       });
       await expect(read).rejects.toMatchObject({
@@ -119,34 +205,53 @@ describe("a published page's named query that fails for now", () => {
   it("fails `next build`'s prerender, whatever NODE_ENV the build kept", async () => {
     vi.stubEnv("NODE_ENV", "test");
     vi.stubEnv("NEXT_PHASE", "phase-production-build");
-    await expect(readIn("prerender", RUNS[0][1])).rejects.toMatchObject({
+    const [, definition, asked] = FAILURES[5];
+    await expect(readIn("prerender", definition, asked)).rejects.toMatchObject({
       code: "SERVICE_UNAVAILABLE",
     });
   });
 
-  it.each(RUNS)(
-    "draws the empty state in a render drawn for one visit, for a run %s",
-    async (_how, definition, code) => {
+  it.each(FAILURES)(
+    "draws the empty state in a render drawn for one visit: %s",
+    async (code, definition, asked) => {
       vi.stubEnv("NODE_ENV", "production");
-      const outcome = await readIn("request", definition);
+      const outcome = await readIn("request", definition, asked);
       expect(outcome).toMatchObject({ items: [], failed: true });
       expect(outcome.failure?.code).toBe(code);
     }
   );
 
-  it("draws the empty state, in a kept render, for a failure every render meets", async () => {
+  it.each(FAILURES)(
+    "draws the empty state outside production: %s",
+    async (code, definition, asked) => {
+      vi.stubEnv("NODE_ENV", "development");
+      const outcome = await readIn("prerender", definition, asked);
+      expect(outcome.failure?.code).toBe(code);
+    }
+  );
+});
+
+// A read that succeeded is no failure: what it legitimately gives is drawn, nothing included.
+describe("a published page's named query that has no rows to show", () => {
+  it("draws the empty state, in a kept render, for rows visitors may not read", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    const run = vi.fn<NamedQueryDefinition["run"]>(() =>
+      Promise.resolve({ rows: [] })
+    );
+    const outcome = await readIn("prerender", entries(run), {}, () =>
+      Promise.resolve(undefined)
+    );
+    expect(outcome).toMatchObject({ items: [], failed: true });
+    expect(outcome.failure?.code).toBe("rows-hidden");
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it("draws the empty state, in a kept render, for a run with no rows", async () => {
     vi.stubEnv("NODE_ENV", "production");
     const outcome = await readIn(
       "prerender",
-      promotions(() => Promise.resolve({ rows: [{ id: "a" }, { id: "a" }] }))
+      promotions(() => Promise.resolve({ rows: [] }))
     );
-    expect(outcome).toMatchObject({ items: [], failed: true });
-    expect(outcome.failure?.code).toBe("bad-rows");
-  });
-
-  it("draws the empty state outside production", async () => {
-    vi.stubEnv("NODE_ENV", "development");
-    const outcome = await readIn("prerender", RUNS[1][1]);
-    expect(outcome.failure?.code).toBe("threw");
+    expect(outcome).toMatchObject({ items: [], failed: false });
   });
 });

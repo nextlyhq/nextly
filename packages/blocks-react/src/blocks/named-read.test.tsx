@@ -1330,7 +1330,8 @@ describe("a failed run whose host fails the render", () => {
   /** The page drawn as a server renders it: its HTML, and what each boundary was told. */
   async function attempted(
     definition: NamedQueryDefinition,
-    failRender: NamedQueryHost["failRender"]
+    failRender: NamedQueryHost["failRender"],
+    props: Record<string, unknown> = named()
   ) {
     const made = host(definition, base({ events: EVENTS }), { failRender });
     const errors: unknown[] = [];
@@ -1338,9 +1339,9 @@ describe("a failed run whose host fails the render", () => {
     try {
       const stream = await renderToReadableStream(
         <PageRenderer
-          document={page(list(named()))}
+          document={page(list(props))}
           blocks={resolver}
-          prepared={routePrepared(page(list(named())))}
+          prepared={routePrepared(page(list(props)))}
           context={context({ namedQueries: made })}
           bindings={{}}
         />,
@@ -1382,6 +1383,29 @@ describe("a failed run whose host fails the render", () => {
       expect(made.failures.map(failure => failure.code)).toEqual([code]);
     }
   );
+
+  // Stored inputs no read takes: the run is never made, and the host is asked as for its inputs.
+  it("fails the page for a list whose stored query cannot run at all", async () => {
+    const asked = vi.fn<NonNullable<NamedQueryHost["failRender"]>>(() => {
+      throw failing;
+    });
+    const run = vi.fn<NamedQueryDefinition["run"]>(() =>
+      Promise.resolve({ rows: [] })
+    );
+    const { html, errors } = await attempted(eventsQuery(run), asked, {
+      namedQuery: { name: "events.upcoming", params: { city: {} } },
+    });
+    expect(errors).toContain(failing);
+    expect(html).not.toContain("Nothing here yet");
+    expect(asked).toHaveBeenCalledWith(
+      expect.objectContaining({
+        code: "params",
+        query: "events.upcoming",
+        nodeId: "list",
+      })
+    );
+    expect(run).not.toHaveBeenCalled();
+  });
 
   it("draws the empty state where the host lets it", async () => {
     const asked = vi.fn();
