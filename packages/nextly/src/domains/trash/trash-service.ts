@@ -1354,8 +1354,10 @@ async function deletedWithShown(
   const now = await collectionsNowOf([...deletedWith.values()].flat());
   const readable = new Map<string, boolean>();
   const mayRead = async (slug: string | undefined): Promise<boolean> => {
-    if (slug === undefined) return false;
+    // Trusted code is told of every entry, one of a collection gone since
+    // too.
     if (caller.overrideAccess === true) return true;
+    if (slug === undefined) return false;
     if (!readable.has(slug)) {
       readable.set(
         slug,
