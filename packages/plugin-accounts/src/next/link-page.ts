@@ -72,10 +72,11 @@ export type LinkPageToken =
 
 /**
  * What a link page's form sends as its `token`, read in the page's server
- * component. Where the site's Proxy moved the token into the page's cookie
- * on arrival, the empty string: the action reads the cookie, and the page,
- * its HTML and its scripts never hold the token. On a site without the
- * Proxy, the token in the page's address (`query`, the page's awaited
+ * component. On a site with `linkTokens: "cookie"`, where the site's Proxy
+ * moved the token into the page's cookie on arrival, the empty string: the
+ * action reads the cookie, and the page, its HTML and its scripts never
+ * hold the token. Otherwise (the default, or a site without the Proxy),
+ * the token in the page's address (`query`, the page's awaited
  * `searchParams`). With neither, `message` says what the visitor can do.
  *
  * @experimental
@@ -87,8 +88,10 @@ export async function linkPageToken(
   query: Readonly<Record<string, string | readonly string[] | undefined>>
 ): Promise<LinkPageToken> {
   const settings = resolveAccountsSettings(options);
-  const kept = (await requestCookies()).get(linkCookieName(settings, page));
-  if (kept !== undefined && kept.value !== "") return { token: "" };
+  if (settings.linkTokens === "cookie") {
+    const kept = (await requestCookies()).get(linkCookieName(settings, page));
+    if (kept !== undefined && kept.value !== "") return { token: "" };
+  }
 
   const sent = query.token;
   const inAddress = typeof sent === "string" ? sent : sent?.[0];

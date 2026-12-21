@@ -159,7 +159,7 @@ describe("a link page's token", () => {
     next.cookies = new Map();
   });
 
-  const options = { origin: ORIGIN };
+  const options = { origin: ORIGIN, linkTokens: "cookie" as const };
 
   it("stays in that page's own cookie once the Proxy took it out of the address, never put in the page", async () => {
     next.cookies.set("__Host-nx-account-link-reset", "from-cookie");
@@ -185,5 +185,22 @@ describe("a link page's token", () => {
       message:
         "Your browser didn't keep this link. Allow cookies for this site, or open the link from your email again.",
     });
+  });
+});
+
+describe("a link page's token on a site that keeps it in the address, as by default", () => {
+  beforeEach(() => {
+    next.cookies = new Map();
+  });
+
+  it("comes from the address alone, whatever cookie the browser holds", async () => {
+    next.cookies.set("__Host-nx-account-link-reset", "a-cookie");
+
+    await expect(
+      linkPageToken({ origin: ORIGIN }, "reset", { token: "from-address" })
+    ).resolves.toEqual({ token: "from-address" });
+    await expect(
+      linkPageToken({ origin: ORIGIN }, "reset", {})
+    ).resolves.toMatchObject({ token: null });
   });
 });

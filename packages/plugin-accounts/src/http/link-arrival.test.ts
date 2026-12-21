@@ -11,10 +11,20 @@ import { describe, expect, it } from "vitest";
 
 import { resolveAccountsSettings } from "../settings";
 
+import { accounts } from "../plugin";
+
 import { linkArrival, linkArrivalHandler } from "./link-arrival";
 
-const https = resolveAccountsSettings({ origin: "https://shop.example.com" });
-const http = resolveAccountsSettings({ origin: "http://localhost:3000" });
+// The site asked for the cookie: the arrival moves the token out of the
+// address. Without the option nothing here happens (the last cases).
+const https = resolveAccountsSettings({
+  origin: "https://shop.example.com",
+  linkTokens: "cookie",
+});
+const http = resolveAccountsSettings({
+  origin: "http://localhost:3000",
+  linkTokens: "cookie",
+});
 
 /** A GET to `address` as the site's Proxy hands it on. */
 function arriving(address: string, init: RequestInit = {}): Request {
@@ -106,6 +116,7 @@ describe("a visitor arriving from an email link", () => {
   it("finds the page at the path the links are built on, a base path included", () => {
     const settings = resolveAccountsSettings({
       origin: "https://shop.example.com",
+      linkTokens: "cookie",
       pages: { acceptInvitation: "/shop/members/invitation" },
     });
 
@@ -200,5 +211,37 @@ describe("a visitor arriving from an email link", () => {
     expect(after?.response?.headers.get("location")).toBe(
       "https://shop.example.com/account/reset"
     );
+  });
+});
+
+/**
+ * Off by default: a site's own link pages were told to read the token from
+ * the address, so the plugin leaves it there until the site asks otherwise.
+ */
+describe("a site that keeps link tokens in the address, as by default", () => {
+  const kept = resolveAccountsSettings({ origin: "https://shop.example.com" });
+
+  it("answers nothing on arrival: no redirect, no cookie, no header", () => {
+    expect(
+      linkArrival(
+        kept,
+        arriving("https://shop.example.com/account/reset?token=t")
+      )
+    ).toBeUndefined();
+    expect(
+      linkArrival(kept, arriving("https://shop.example.com/account/reset"))
+    ).toBeUndefined();
+  });
+
+  it("contributes no Proxy handler unless the site asks for the cookie", () => {
+    expect(
+      accounts({ origin: "https://shop.example.com" }).contributes?.proxy
+    ).toBeUndefined();
+    expect(
+      accounts({
+        origin: "https://shop.example.com",
+        linkTokens: "cookie",
+      }).contributes?.proxy?.map(handler => handler.name)
+    ).toEqual(["link-arrival"]);
   });
 });

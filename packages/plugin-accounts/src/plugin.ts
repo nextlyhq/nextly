@@ -125,11 +125,14 @@ export function buildAccounts(
       limits: accountsLimitRules(settings),
       principals: [accountKind(deps)],
       routes: [...accountsRoutes(deps), ...staffRoutes(deps)],
-      // A visitor arriving from an email link is sent on to the page
-      // without the token in its address, which a cookie keeps instead, and
-      // the page gets its referrer rule, on a site whose Proxy hands
-      // requests to Nextly.
-      proxy: [linkArrivalHandler(settings)],
+      // Where the site asked for the cookie (`linkTokens`), a visitor
+      // arriving from an email link is sent on to the page without the
+      // token in its address, which a cookie keeps instead, and the page
+      // gets its referrer rule, on a site whose Proxy hands requests to
+      // Nextly. By default nothing is contributed, as before the option.
+      ...(settings.linkTokens === "cookie"
+        ? { proxy: [linkArrivalHandler(settings)] }
+        : {}),
       permissions: STAFF_PERMISSIONS,
       audit: STAFF_AUDIT,
       // The typed server functions, for other plugins; a site's own server

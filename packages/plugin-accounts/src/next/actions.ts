@@ -1,9 +1,10 @@
 import { NextlyError } from "@nextlyhq/plugin-sdk";
 
-import type { LinkPage } from "../http/link-arrival";
 import type { AccountsServer } from "../server/contract";
 import {
   callWithFields,
+  LINK_PAGE_OF,
+  withHeldToken,
   type AccountAction,
   type FieldOutcome,
 } from "../server/fields";
@@ -64,18 +65,15 @@ type After = "always" | "when-asked";
 /**
  * An action: the request's origin checked, the visitor read from its
  * cookies, the action's server function called with the form's fields,
- * the cookies it answers written, and then the visitor sent on. An action a
- * link page's form runs names that `page`, whose token cookie it clears
- * once the action went through.
+ * the cookies it answers written, and then the visitor sent on.
  */
 function accountAction(
   action: AccountAction,
-  after: After = "when-asked",
-  page?: LinkPage
+  after: After = "when-asked"
 ): AccountFormAction {
   return async (_previous, form) => {
     const server = await accountsServer();
-    const state = await settle(server, action, form, page);
+    const state = await settle(server, action, form);
     if (state.status !== "done") return state;
 
     const next = text(form, "next") || undefined;
@@ -95,8 +93,7 @@ function accountAction(
 async function settle(
   server: AccountsServer,
   action: AccountAction,
-  form: FormData,
-  page: LinkPage | undefined
+  form: FormData
 ): Promise<AccountFormState> {
   try {
     const sent = await requestHeaders();
@@ -104,18 +101,8 @@ async function settle(
     // to; this checks it against the site's configured origin, as the REST
     // endpoints do, before any flow runs.
     server.checkOrigin(sent);
-    // On a link page the Proxy took the token out of the address into the
-    // page's HTTP-only cookie, so the form sends an empty token and the
-    // page and its scripts never hold it; the token is read from the
-    // cookie here. A token the form does send (a site without the Proxy,
-    // whose page took it from its address) is used as it is.
-    const held = page === undefined ? undefined : server.linkCookie(page, sent);
-    const jar = held === undefined ? undefined : await requestCookies();
-    const read = (name: string): string => {
-      const value = text(form, name);
-      if (name !== "token" || value !== "" || held === undefined) return value;
-      return jar?.get(held.name)?.value ?? "";
-    };
+    const link = await heldLink(server, action, sent);
+    const read = withHeldToken(name => text(form, name), link?.token);
     const outcome = await callWithFields(
       action,
       server,
@@ -125,10 +112,7 @@ async function settle(
     await writeCookies(server, outcome);
     // The token is spent: the cookie the Proxy kept it in goes too, so it
     // is held no longer than needed. A refusal keeps it for another try.
-    if (held !== undefined && jar !== undefined) {
-      const { name, value, options } = held.clear;
-      jar.set(name, value, { ...options });
-    }
+    link?.clear();
 
     return {
       status: "done",
@@ -145,6 +129,35 @@ async function settle(
       data: error.publicData ?? {},
     };
   }
+}
+
+/**
+ * The link page cookie an action reads its token from, on a link page of a
+ * site that asked for the cookie: the Proxy took the token out of the
+ * address into the page's HTTP-only cookie, so the form sends an empty
+ * token and the page and its scripts never hold it. Its token, by the rule
+ * the REST endpoints share, and the write that clears it. Elsewhere, and
+ * by default, there is none, and only the form's fields count.
+ */
+async function heldLink(
+  server: AccountsServer,
+  action: AccountAction,
+  sent: Headers
+): Promise<
+  { readonly token: string | undefined; readonly clear: () => void } | undefined
+> {
+  const page = LINK_PAGE_OF[action];
+  const held = page === undefined ? undefined : server.linkCookie(page, sent);
+  if (held === undefined) return undefined;
+  const jar = await requestCookies();
+
+  return {
+    token: jar.get(held.name)?.value,
+    clear: () => {
+      const { name, value, options } = held.clear;
+      jar.set(name, value, { ...options });
+    },
+  };
 }
 
 /** Writes the cookie changes an action answered, each with the plugin's own attributes. */
@@ -191,11 +204,8 @@ export const signUpAction: AccountFormAction = accountAction("signUp");
  *
  * @experimental
  */
-export const verifyAddressAction: AccountFormAction = accountAction(
-  "verifyAddress",
-  "when-asked",
-  "verify"
-);
+export const verifyAddressAction: AccountFormAction =
+  accountAction("verifyAddress");
 
 /**
  * Sends the verification email again (`address`).
@@ -211,9 +221,7 @@ export const resendVerificationAction: AccountFormAction =
  * @experimental
  */
 export const removeUnverifiedAccountAction: AccountFormAction = accountAction(
-  "removeUnverifiedAccount",
-  "when-asked",
-  "notMe"
+  "removeUnverifiedAccount"
 );
 
 /**
@@ -256,11 +264,8 @@ export const requestPasswordResetAction: AccountFormAction = accountAction(
  *
  * @experimental
  */
-export const resetPasswordAction: AccountFormAction = accountAction(
-  "resetPassword",
-  "when-asked",
-  "reset"
-);
+export const resetPasswordAction: AccountFormAction =
+  accountAction("resetPassword");
 
 /**
  * Changes the password (`currentPassword`, `newPassword`).
@@ -285,9 +290,7 @@ export const changeAddressAction: AccountFormAction =
  * @experimental
  */
 export const confirmAddressChangeAction: AccountFormAction = accountAction(
-  "confirmAddressChange",
-  "when-asked",
-  "confirmAddress"
+  "confirmAddressChange"
 );
 
 /**
@@ -296,8 +299,6 @@ export const confirmAddressChangeAction: AccountFormAction = accountAction(
  * @experimental
  */
 export const cancelAddressChangeAction: AccountFormAction = accountAction(
-  "cancelAddressChange",
-  "when-asked",
   "cancelAddressChange"
 );
 
@@ -309,8 +310,7 @@ export const cancelAddressChangeAction: AccountFormAction = accountAction(
  */
 export const acceptInvitationAction: AccountFormAction = accountAction(
   "acceptInvitation",
-  "always",
-  "acceptInvitation"
+  "always"
 );
 
 /**

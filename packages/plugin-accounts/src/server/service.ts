@@ -359,6 +359,7 @@ export function accountsService(deps: () => FlowDeps): AccountsServer {
 
     linkCookie(page, headers) {
       const { settings } = deps();
+      if (settings.linkTokens !== "cookie") return undefined;
 
       return {
         name: linkCookieName(settings, page),

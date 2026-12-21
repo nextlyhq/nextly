@@ -6,6 +6,8 @@
  * it loads then never see the token in an address; only the one request
  * that opened the link carried it. Nothing is spent or looked up on
  * arrival, so a mail scanner that opens the link spends nothing either.
+ * Only on a site that asked for it with `linkTokens: "cookie"`: by default
+ * the token stays in the address, where a site's own pages read it.
  *
  * Imports nothing from Next.js: the plugin's root entry contributes the
  * handler, and the Next.js entry reads the same names and paths.
@@ -151,9 +153,12 @@ export function cameOverHttps(headers: Headers, address?: URL): boolean {
  * the request's own path, which holds it too, is compared with them.
  */
 export function linkArrival(
-  settings: Pick<AccountsSettings, "origin" | "pages">,
+  settings: Pick<AccountsSettings, "origin" | "pages" | "linkTokens">,
   request: Request
 ): ProxyAnswer | undefined {
+  // A site that keeps the token in the address, as by default, has pages
+  // that read it there: nothing is answered, as before the option.
+  if (settings.linkTokens !== "cookie") return undefined;
   if (request.method !== "GET" && request.method !== "HEAD") return undefined;
   const address = new URL(request.url);
   const page = LINK_PAGES.find(
@@ -200,7 +205,7 @@ export function linkArrival(
  * before Nextly has started as after.
  */
 export function linkArrivalHandler(
-  settings: Pick<AccountsSettings, "origin" | "pages">
+  settings: Pick<AccountsSettings, "origin" | "pages" | "linkTokens">
 ): PluginProxyHandler {
   return {
     name: "link-arrival",

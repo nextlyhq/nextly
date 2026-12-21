@@ -291,13 +291,16 @@ export interface AccountsServer {
    * when the visitor arrived from the link: its name, which the page's
    * action reads the token by when the form sends none, and the write that
    * removes it once the confirmation went through, marked `Secure` as the
-   * arrival marked it, by the request's `headers`.
+   * arrival marked it, by the request's `headers`. Undefined on a site that
+   * keeps link tokens in the address, as by default: there is no cookie.
    */
   linkCookie(
     page: LinkPage,
     headers: Headers
-  ): {
-    readonly name: string;
-    readonly clear: CookieWrite;
-  };
+  ):
+    | {
+        readonly name: string;
+        readonly clear: CookieWrite;
+      }
+    | undefined;
 }

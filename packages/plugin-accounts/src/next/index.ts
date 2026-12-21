@@ -45,13 +45,14 @@
  *
  * **Links from emails.** A link's page shows what the link will do and
  * spends its token only when the visitor confirms with a form, never on
- * opening. On a site whose Proxy hands requests to Nextly, the plugin's
- * handler takes the token out of the page's address on arrival, into a
- * cookie of that page's own that `linkPageToken` reads and a confirmation
- * that went through clears, and sends the referrer rule. Without the Proxy
- * the token stays in the address, and the header from `linkPageHeaders`
- * keeps it out of what the page loads (`linkPageMetadata` alone makes the
- * form work, not more).
+ * opening. On a site with `linkTokens: "cookie"` whose Proxy hands requests
+ * to Nextly, the plugin's handler takes the token out of the page's address
+ * on arrival, into a cookie of that page's own that the actions read and a
+ * confirmation that went through clears (`linkPageToken` tells the page
+ * what its form sends), and sends the referrer rule. By default, or without
+ * the Proxy, the token stays in the address, and the header from
+ * `linkPageHeaders` keeps it out of what the page loads (`linkPageMetadata`
+ * alone makes the form work, not more).
  *
  * Everything here is `@experimental` until the plugin graduates.
  *

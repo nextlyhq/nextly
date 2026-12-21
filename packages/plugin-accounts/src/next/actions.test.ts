@@ -13,7 +13,7 @@ import { accountsError } from "../errors";
 import type { FlowDeps } from "../flows/deps";
 import type { AccountsServer } from "../server/contract";
 import { accountsService } from "../server/service";
-import { resolveAccountsSettings } from "../settings";
+import { resolveAccountsSettings, type AccountsOptions } from "../settings";
 import { fakeAccountsCore } from "../testing";
 
 import {
@@ -61,12 +61,12 @@ const later = new Date(now.getTime() + 3_600_000);
 /** The plugin's real functions over settings alone, the flows' replaced by `flows`. */
 function serve(
   flows: Partial<AccountsServer>,
-  origin: string = ORIGIN
+  options: Partial<AccountsOptions> = {}
 ): AccountsServer {
   // Only what the helpers over settings read: every flow a test reaches is
   // replaced, so no database is needed.
   const deps = {
-    settings: resolveAccountsSettings({ origin }),
+    settings: resolveAccountsSettings({ origin: ORIGIN, ...options }),
     core: fakeAccountsCore({ start: now }),
     now: () => now,
   } as unknown as FlowDeps;
@@ -327,9 +327,12 @@ describe("where an action sends the visitor", () => {
  * is held no longer than it is needed; a refused one keeps it, so the
  * visitor can try again.
  */
-describe("a link page's form", () => {
+describe("a link page's form, on a site that asked for the cookie", () => {
+  const serveOn = (flows: Partial<AccountsServer>) =>
+    serve(flows, { linkTokens: "cookie" });
+
   it("clears that page's own token cookie once the confirmation went through", async () => {
-    serve({
+    serveOn({
       resetPassword: () =>
         Promise.resolve({ message: "Password set.", cookies: [] }),
     });
@@ -358,7 +361,7 @@ describe("a link page's form", () => {
     const reset = vi.fn(() =>
       Promise.resolve({ message: "Password set.", cookies: [] })
     );
-    serve({ resetPassword: reset });
+    serveOn({ resetPassword: reset });
     next.cookies.set("__Host-nx-account-link-reset", "kept-token");
     next.cookies.set("__Host-nx-account-link-verify", "other-kind");
 
@@ -371,11 +374,32 @@ describe("a link page's form", () => {
     );
   });
 
+  it("confirms by the code the form sends, even with an older link's cookie held", async () => {
+    // An expired link opened first left its cookie; the visitor then types
+    // the emailed code, which must decide, not the cookie's token.
+    const verify = vi.fn(() =>
+      Promise.resolve({ message: "Verified.", cookies: [] })
+    );
+    serveOn({ verifyAddress: verify });
+    next.cookies.set("__Host-nx-account-link-verify", "expired-link-token");
+
+    await verifyAddressAction(
+      initialAccountFormState,
+      form({ address: "dana@example.com", code: "123456" })
+    );
+    expect(verify).toHaveBeenCalledWith(
+      expect.objectContaining({ address: "dana@example.com", code: "123456" })
+    );
+    expect(verify).not.toHaveBeenCalledWith(
+      expect.objectContaining({ token: expect.anything() })
+    );
+  });
+
   it("uses the token the form sends, as a site without the Proxy has it", async () => {
     const reset = vi.fn(() =>
       Promise.resolve({ message: "Password set.", cookies: [] })
     );
-    serve({ resetPassword: reset });
+    serveOn({ resetPassword: reset });
     next.cookies.set("__Host-nx-account-link-reset", "kept-token");
 
     await resetPasswordAction(
@@ -396,7 +420,7 @@ describe("a link page's form", () => {
         resetPassword: () =>
           Promise.resolve({ message: "Password set.", cookies: [] }),
       },
-      "http://localhost:3000"
+      { origin: "http://localhost:3000", linkTokens: "cookie" }
     );
     next.headers = new Headers({
       origin: "http://localhost:3000",
@@ -417,7 +441,7 @@ describe("a link page's form", () => {
   });
 
   it("keeps it when the confirmation is refused", async () => {
-    serve({
+    serveOn({
       resetPassword: () =>
         Promise.reject(
           accountsError("ACCOUNTS_INVALID_INPUT", {}, { reason: "too-short" })
@@ -434,7 +458,7 @@ describe("a link page's form", () => {
   });
 
   it("leaves link cookies alone in an action no link leads to", async () => {
-    serve({ signIn: signedIn });
+    serveOn({ signIn: signedIn });
 
     await sentTo(
       signInAction(
@@ -448,5 +472,22 @@ describe("a link page's form", () => {
       "session-token",
       expect.anything()
     );
+  });
+});
+
+describe("a link page's form, on a site that keeps link tokens in the address, as by default", () => {
+  it("sends the form's own token, never a cookie's, and clears no link cookie", async () => {
+    const reset = vi.fn(() =>
+      Promise.resolve({ message: "Password set.", cookies: [] })
+    );
+    serve({ resetPassword: reset });
+    next.cookies.set("__Host-nx-account-link-reset", "a-cookie");
+
+    await resetPasswordAction(
+      initialAccountFormState,
+      form({ token: "", password: "a new long password" })
+    );
+    expect(reset).toHaveBeenCalledWith(expect.objectContaining({ token: "" }));
+    expect(next.jar.set).not.toHaveBeenCalled();
   });
 });
