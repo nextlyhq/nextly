@@ -77,6 +77,11 @@ describe("an action in the past", () => {
     ["Move to trash", "moved to trash"],
     ["Copy", "copied"],
     ["Run", "run"],
+    // The approvals' own withdraw operation names its action "Withdraw".
+    ["Withdraw", "withdrawn"],
+    ["Reset", "reset"],
+    ["Stop", "stopped"],
+    ["Submit", "submitted"],
   ])("%s → %s", (action, past) => {
     expect(pastOf(action)).toBe(past);
   });

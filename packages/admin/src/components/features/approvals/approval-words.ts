@@ -81,17 +81,33 @@ function asClause(text: string): string {
   return lowerFirst(text.trim().replace(/[.\s]+$/, ""));
 }
 
-/** Verbs whose past participle doesn’t end in -ed. */
+/**
+ * Verbs whose past participle the rules below would spell wrong: those that
+ * don't end in -ed, and those that double their last letter. An operation
+ * names its action in free text, so a verb missing here reads as "stoped"
+ * rather than failing; the approvals' own "Withdraw" is one such verb.
+ */
 const IRREGULAR: Readonly<Record<string, string>> = {
   build: "built",
+  cut: "cut",
+  drop: "dropped",
   get: "got",
   give: "given",
   make: "made",
   put: "put",
+  rebuild: "rebuilt",
+  rerun: "rerun",
+  resend: "resent",
+  reset: "reset",
+  rewrite: "rewritten",
   run: "run",
   send: "sent",
   set: "set",
+  ship: "shipped",
+  stop: "stopped",
+  submit: "submitted",
   take: "taken",
+  withdraw: "withdrawn",
   write: "written",
 };
 
