@@ -172,7 +172,7 @@ async function mayApprove(
       op === undefined ||
       (permission !== null && !(await holds(permission)))
     ) {
-      throw NextlyError.forbidden({
+      throw NextlyError.approvalPermissionNotHeld({
         logContext: {
           reason: "approval-permission-not-held",
           id: request.id,
@@ -189,6 +189,12 @@ async function mayApprove(
         lockedBy === null
           ? "This request can't be approved while AI access is Off, so nothing was changed. You can still refuse it."
           : "This request can't be approved while AI is turned off where the site is deployed, so nothing was changed. You can still refuse it.",
+      // Which of the two, for the page to say what changed and who can
+      // change it back: an owner in Settings, or only the deploy's settings.
+      publicData: {
+        approvalBlocked:
+          lockedBy === null ? "ai-access-off" : "ai-access-locked",
+      },
     });
   }
 }
@@ -249,12 +255,29 @@ async function decidedAndRun(
   });
   if (!decided.decided) {
     if (approve && runLeftBehind(decided.request, by)) {
-      return (await runApproved(run, id)) ?? decided.request;
+      return afterRun(run, id, decided.request);
     }
     throw alreadyDecided(decided.request, approve, (run.now ?? Date.now)());
   }
   if (!approve) return decided.request;
-  return (await runApproved(run, id)) ?? decided.request;
+  return afterRun(run, id, decided.request);
+}
+
+/**
+ * Run the approved request `id`, and answer it as it then stands. Where the
+ * run left nothing to answer with (it found no request to take up), the
+ * request is read again, since another runner may have moved it on since the
+ * decision; `decided`, the request as the decision left it, only when that
+ * read finds nothing either.
+ */
+async function afterRun(
+  run: ApprovedRunDeps,
+  id: string,
+  decided: ApprovalRequestRow
+): Promise<ApprovalRequestRow> {
+  return (
+    (await runApproved(run, id)) ?? (await run.requests.get(id)) ?? decided
+  );
 }
 
 /** The decision's answer: accepted while its run goes on, done otherwise. */

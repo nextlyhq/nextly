@@ -320,6 +320,19 @@ export type ProtocolVersionPublicData = {
 };
 
 /**
+ * Why the approval page can't take an approval now, while the request still
+ * waits and a refusal still goes through: the person no longer holds a
+ * permission the request needs, AI access is Off in Settings, or AI is turned
+ * off where the site is deployed. Carried beside the refusal's words, so the
+ * page can say what changed and what can still be done without reading them.
+ *
+ * @experimental
+ */
+export type ApprovalBlockedPublicData = {
+  approvalBlocked: "permission" | "ai-access-off" | "ai-access-locked";
+};
+
+/**
  * Which failure kept Nextly from starting, carried by a `SERVICE_UNAVAILABLE`
  * outside production only, so the admin can say Nextly could not start rather
  * than that it cannot reach the server, and show the error's message, which
@@ -351,4 +364,5 @@ export type PublicData =
   | WorkflowRefusalPublicData
   | WorkflowSubmitPublicData
   | ProtocolVersionPublicData
+  | ApprovalBlockedPublicData
   | undefined;
