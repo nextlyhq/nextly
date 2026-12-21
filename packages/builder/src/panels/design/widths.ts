@@ -11,7 +11,10 @@
  */
 import type { SiteToken } from "@nextlyhq/blocks-engine";
 
-/** The code name of the built-in Content width, the site's default width. */
+/**
+ * The identity of the built-in Content width, the site's default width. It is
+ * its code name too until it is renamed, which leaves the identity alone.
+ */
 const CONTENT_WIDTH = "content.width";
 
 /** What the code name of every width starts with. */
@@ -20,9 +23,15 @@ const WIDTH_PREFIX = "content.";
 /** What a value is told a width, a spacing value or another length by. */
 export type NamedValue = Pick<SiteToken, "name" | "kind" | "purpose">;
 
-/** Whether a value is Content width, the one every page's content takes. */
-export function isSiteDefaultWidth(value: { readonly name: string }): boolean {
-  return value.name === CONTENT_WIDTH;
+/**
+ * Whether a value is Content width, the one every page's content takes: by
+ * its identity, which is what the page's styles read. A renamed Content width
+ * is still the default, and another value given its code name is not.
+ */
+export function isSiteDefaultWidth(value: {
+  readonly identity: string;
+}): boolean {
+  return value.identity === CONTENT_WIDTH;
 }
 
 /**
@@ -45,7 +54,7 @@ export function isWidth(value: NamedValue): boolean {
  * rest as they were. A list without it is unchanged.
  */
 export function siteDefaultFirst<
-  Entry extends { readonly row: { readonly name: string } },
+  Entry extends { readonly row: { readonly identity: string } },
 >(entries: readonly Entry[]): Entry[] {
   const first = (entry: Entry): boolean => isSiteDefaultWidth(entry.row);
   return [...entries.filter(first), ...entries.filter(e => !first(e))];

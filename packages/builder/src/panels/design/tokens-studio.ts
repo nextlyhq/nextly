@@ -569,9 +569,12 @@ const LINE_HEIGHT_REFUSAL =
 export const LINE_HEIGHT_MIXED =
   "Light and dark line heights are both numbers, like 1.4, or both lengths, like 24px. Use the light value first to change which.";
 
-/** Whether a variable is a line height of the type scale, by its code name. */
-function isLineHeightToken(token: { name: string }): boolean {
-  return token.name.startsWith(LINE_HEIGHT_PREFIX);
+/**
+ * Whether a variable is a line height of the type scale, by its code name: a
+ * value that says it is a width is none, so a number typed for it is px.
+ */
+function isLineHeightToken(token: NamedValue): boolean {
+  return !isWidth(token) && token.name.startsWith(LINE_HEIGHT_PREFIX);
 }
 
 /**
@@ -939,10 +942,12 @@ export function lengthFamilyOf(token: NamedValue): LengthFamily | undefined {
  * Read from the code name, as the Design panel groups by it, and asked here
  * once so the panel's "Type scale" group and the inspector's offer of a type
  * size only where text is sized cannot disagree about what a type size is.
+ * A value that says it is a width is one, whatever its code name.
  */
 export function typeScaleProperty(
   token: NamedValue
 ): "font-size" | "line-height" | undefined {
+  if (isWidth(token)) return undefined;
   if (token.kind !== "dimension" && token.kind !== "number") return undefined;
   if (token.name.startsWith(SIZE_PREFIX)) return "font-size";
   if (token.name.startsWith(LINE_HEIGHT_PREFIX)) return "line-height";
@@ -1047,7 +1052,8 @@ export function variableGroups(
   const stored = tokens?.tokens ?? [];
   const lineHeights = new Map<string, TokenRow>();
   for (const row of rows) {
-    if (row.name.startsWith(LINE_HEIGHT_PREFIX)) {
+    // A width of that name is listed in Widths, not beside a type size.
+    if (isLineHeightToken(row)) {
       lineHeights.set(row.name.slice(LINE_HEIGHT_PREFIX.length), row);
     }
   }

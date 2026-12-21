@@ -33,4 +33,6 @@ Words' colors in the page builder hold up in three more cases. The panel's text 
 
 In the page builder's Design panel, adding a text style puts keyboard focus on its new row even when the row is drawn a moment after the form closes, where it used to go back to the Add button. In Details, the page address in the Design card reads clearly under any brand color. The top bar no longer shifts by two pixels between Page and Details.
 
+Widths read the same everywhere. The lists of a width field say a width in px and draw it as its share of the screen, as the Design panel does, so Reading width and Content width no longer look alike. Content width stays marked as the site default after its code name is changed. A width whose code name starts with "line-height." stays in Widths and is edited as a width.
+
 A design change or a publish now also reaches the first visit to a page the build did not list. Such a page is served from its route's stored shell, which can hold a copy of the site's styles that its own cache tags do not name. The page cache now also judges a stored page by the cached reads inside it, so the shell is rendered again after the change instead of showing the old styles once. Where a stored page is in a form the cache does not know, it is judged by its own tags, as before.
