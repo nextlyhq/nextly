@@ -16,7 +16,7 @@
  * @since 1.0.0
  */
 
-import { Alert, AlertDescription, Button } from "@nextlyhq/ui";
+import { Alert, AlertDescription } from "@nextlyhq/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import type { FieldConfig } from "nextly/config";
 import type React from "react";
@@ -41,6 +41,7 @@ import { useScheduleDocumentAction } from "@admin/components/features/releases/S
 import { ScheduledReleaseBanner } from "@admin/components/features/releases/ScheduledReleaseBanner";
 import {
   SingleForm,
+  type SingleFormProps,
   type SingleSchema,
 } from "@admin/components/features/singles";
 import { useLanguageAddressRedirect } from "@admin/components/features/translations/page/useLanguageAddressRedirect";
@@ -55,8 +56,11 @@ import { PageErrorFallback } from "@admin/components/shared/error-fallbacks";
 import { EditorOutline } from "@admin/components/shared/loading-frame/outlines";
 import { useMonoFaceReady } from "@admin/components/shared/loading-frame/use-mono-face-ready";
 import { QueryErrorBoundary } from "@admin/components/shared/query-error-boundary";
+import {
+  useWayBack,
+  WayBackLink,
+} from "@admin/components/shared/way-back-link";
 import { toast } from "@admin/components/ui";
-import { Link } from "@admin/components/ui/link";
 import { ROUTES, buildRoute } from "@admin/constants/routes";
 import { usePlaceStartupReads } from "@admin/hooks/queries/usePluginRoute";
 import { useSingleEditorDocument } from "@admin/hooks/queries/useSingleEditorDocument";
@@ -98,6 +102,19 @@ interface SingleEditPageProps {
 /**
  * Loading skeleton for the Single edit page.
  */
+/**
+ * The Single's form, whose Cancel goes back where every way back from this
+ * page does (`useWayBack`): the Singles list for a reader who may change the
+ * schema, the Dashboard for anyone else. Only the destination is decided
+ * here; what Cancel does about unsaved changes is the form's own.
+ */
+function SingleFormWithWayBack(
+  props: Omit<SingleFormProps, "onCancel">
+): React.ReactElement {
+  const wayBack = useWayBack("singles");
+  return <SingleForm {...props} onCancel={() => navigateTo(wayBack.href)} />;
+}
+
 function SingleEditPageSkeleton() {
   // The editor's outline, the one the frame drew for this address while the
   // session was checked: the bar's controls at once, then the fields and the
@@ -303,9 +320,7 @@ export default function SingleEditPage({
           </AlertDescription>
         </Alert>
         <div className="mt-6">
-          <Link href={ROUTES.BUILDER_SINGLES}>
-            <Button variant="outline">← Back to Singles</Button>
-          </Link>
+          <WayBackLink list="singles" />
         </div>
       </PageContainer>
     );
@@ -333,9 +348,7 @@ export default function SingleEditPage({
       <PageContainer width={CONTENT_PAGE_MEASURE}>
         {removedNotice}
         <div className="mt-6">
-          <Link href={ROUTES.BUILDER_SINGLES}>
-            <Button variant="outline">← Back to Singles</Button>
-          </Link>
+          <WayBackLink list="singles" />
         </div>
       </PageContainer>
     );
@@ -355,9 +368,7 @@ export default function SingleEditPage({
           </AlertDescription>
         </Alert>
         <div className="mt-6">
-          <Link href={ROUTES.BUILDER_SINGLES}>
-            <Button variant="outline">← Back to Singles</Button>
-          </Link>
+          <WayBackLink list="singles" />
         </div>
       </PageContainer>
     );
@@ -373,9 +384,7 @@ export default function SingleEditPage({
           </AlertDescription>
         </Alert>
         <div className="mt-6">
-          <Link href={ROUTES.BUILDER_SINGLES}>
-            <Button variant="outline">← Back to Singles</Button>
-          </Link>
+          <WayBackLink list="singles" />
         </div>
       </PageContainer>
     );
@@ -391,9 +400,7 @@ export default function SingleEditPage({
           </AlertDescription>
         </Alert>
         <div className="mt-6">
-          <Link href={ROUTES.BUILDER_SINGLES}>
-            <Button variant="outline">← Back to Singles</Button>
-          </Link>
+          <WayBackLink list="singles" />
         </div>
       </PageContainer>
     );
@@ -418,11 +425,6 @@ export default function SingleEditPage({
     }
   };
 
-  // Handle cancel - navigate back to Singles list
-  const handleCancel = () => {
-    navigateTo(ROUTES.BUILDER_SINGLES);
-  };
-
   return (
     <DocumentViewGate
       missing={documentViewMissing("single", slug, params?.view, schema.fields)}
@@ -439,7 +441,7 @@ export default function SingleEditPage({
           <MeasuredPageFrame contentCarriesMeasure>
             {schedule.dialog}
             {publishing.dialog}
-            <SingleForm
+            <SingleFormWithWayBack
               shownCopy={shownCopy}
               smartPublish={publishing.smartPublish}
               onPublishOthers={
@@ -492,7 +494,6 @@ export default function SingleEditPage({
               }
               onSubmit={handleSubmit}
               isSubmitting={isUpdating}
-              onCancel={handleCancel}
               // i18n: active language + switcher + inline source values for translatable fields.
               locale={locale}
               onLocaleChange={changeLocale}

@@ -248,6 +248,40 @@ export function buildersLanding(workspace: {
 }
 
 /**
+ * A link to one of the schema builder's screens, as this reader may follow it:
+ * the screen, for a reader the server lets change the schema; none for anyone
+ * else, whom that screen refuses, and none while the answer has not arrived.
+ * A card keeps its figure without it.
+ */
+export function builderLinkFor(
+  workspace: RailWorkspace,
+  route: string
+): string | undefined {
+  return mayUseBuilders(workspace ?? {}) ? route : undefined;
+}
+
+/**
+ * Where a way back from a content screen to its list leads this reader, and
+ * what it says: the builder's list, for a reader who may change the schema;
+ * for anyone else, and while the answer has not arrived, the Dashboard, which
+ * every reader may open. Not Content's landing: it reopens the list or Single
+ * the reader last opened, often the very page being left. So no Cancel or
+ * back link ends on a screen that refuses the reader, or where it started.
+ */
+export function wayBackFor(
+  workspace: RailWorkspace,
+  list: "collections" | "singles"
+): { href: string; label: string } {
+  const builderList =
+    list === "collections"
+      ? { route: ROUTES.BUILDER_COLLECTIONS, label: "Collections" }
+      : { route: ROUTES.BUILDER_SINGLES, label: "Singles" };
+  const href = builderLinkFor(workspace, builderList.route);
+  if (href !== undefined) return { href, label: builderList.label };
+  return { href: ROUTES.DASHBOARD, label: "Dashboard" };
+}
+
+/**
  * The grant the user fields pages ask besides their route's own: their guard
  * (`UserFieldsGuard`) opens them only to a reader who may also read users.
  */

@@ -66,6 +66,7 @@ import { EditorOutline } from "@admin/components/shared/loading-frame/outlines";
 import { useMonoFaceReady } from "@admin/components/shared/loading-frame/use-mono-face-ready";
 import { PluginSlot } from "@admin/components/shared/plugin-slot";
 import { QueryErrorBoundary } from "@admin/components/shared/query-error-boundary";
+import { WayBackLink } from "@admin/components/shared/way-back-link";
 import { Link } from "@admin/components/ui/link";
 import { ROUTES, buildRoute } from "@admin/constants/routes";
 import { useEntryReadStart } from "@admin/hooks/queries/entry-read-start";
@@ -597,9 +598,7 @@ export default function EditEntryPage({
           </AlertDescription>
         </Alert>
         <div className="mt-6">
-          <Link href={ROUTES.BUILDER_COLLECTIONS}>
-            <Button variant="outline">← Back to Collections</Button>
-          </Link>
+          <WayBackLink list="collections" />
         </div>
       </PageContainer>
     );
@@ -706,9 +705,7 @@ export default function EditEntryPage({
           </AlertDescription>
         </Alert>
         <div className="mt-6">
-          <Link href={ROUTES.BUILDER_COLLECTIONS}>
-            <Button variant="outline">← Back to Collections</Button>
-          </Link>
+          <WayBackLink list="collections" />
         </div>
       </PageContainer>
     );

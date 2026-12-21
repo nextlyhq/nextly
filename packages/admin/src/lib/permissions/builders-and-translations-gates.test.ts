@@ -5,9 +5,11 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  builderLinkFor,
   buildersLanding,
   mayUseBuilders,
   mayUseTranslations,
+  wayBackFor,
 } from "./authorization";
 
 type Locales = Parameters<typeof mayUseTranslations>[0];
@@ -71,4 +73,60 @@ describe("mayUseTranslations", () => {
   it("is for nobody until the server says", () => {
     expect(mayUseTranslations(TWO, undefined)).toBe(false);
   });
+});
+
+describe("builderLinkFor", () => {
+  it("links a reader who may change the schema to the builder's screen", () => {
+    expect(
+      builderLinkFor(
+        { showBuilder: true, mayChangeSchema: true },
+        "/admin/builder/singles"
+      )
+    ).toBe("/admin/builder/singles");
+  });
+
+  it.each([
+    [
+      "who may not change the schema",
+      { showBuilder: true, mayChangeSchema: false },
+    ],
+    ["whose answer has not arrived", {}],
+    ["with no answer at all", undefined],
+    ["where the builder is off", { showBuilder: false, mayChangeSchema: true }],
+  ] as const)("gives no link to a reader %s", (_who, workspace) => {
+    expect(builderLinkFor(workspace, "/admin/builder/singles")).toBeUndefined();
+  });
+});
+
+describe("wayBackFor", () => {
+  it.each([
+    ["collections", "/admin/builder/collections", "Collections"],
+    ["singles", "/admin/builder/singles", "Singles"],
+  ] as const)(
+    "leads a reader who may change the schema back to the builder's %s",
+    (list, href, label) => {
+      expect(
+        wayBackFor({ showBuilder: true, mayChangeSchema: true }, list)
+      ).toEqual({ href, label });
+    }
+  );
+
+  it.each([
+    ["collections", "/admin"],
+    ["singles", "/admin"],
+  ] as const)(
+    "leads anyone else, and a reader whose answer has not arrived, to the Dashboard from %s",
+    (list, href) => {
+      for (const workspace of [
+        { showBuilder: true, mayChangeSchema: false },
+        {},
+        undefined,
+      ]) {
+        expect(wayBackFor(workspace, list)).toEqual({
+          href,
+          label: "Dashboard",
+        });
+      }
+    }
+  );
 });
