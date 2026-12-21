@@ -2,9 +2,11 @@
  * The site's named widths, in the real editor and as a visitor's browser
  * lays them out.
  *
- * - The e2e site starts on an empty database, so it is a new site: Design ›
- *   Spacing lists Content width, marked as the site default, then Reading
- *   width. A width added there by name joins them.
+ * - With the two widths a new site starts with, Design › Spacing lists
+ *   Content width, marked as the site default, then Reading width. A width
+ *   added there by name joins them. That a new site stores both is held by
+ *   the plugin's own integration test: here each test writes them, since the
+ *   specs before it share the site and may leave it without.
  * - Reading width picked in a Text's Max width leaves it 720px wide and
  *   centered on a desktop, and narrower than the screen on a phone. The page
  *   measured is made of what the editor stored, so it is the pick itself
@@ -31,9 +33,11 @@ import {
   selection,
 } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
+import { publishDesignChanges } from "./support/design-changes";
 import { openDesignGroup } from "./support/design-groups";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
+import { countEveryPage } from "./support/usage-count";
 
 // The site's variables are changed and restored.
 test.describe.configure({ lock: [LOCK.siteStyle], timeout: 240_000 });
@@ -45,6 +49,23 @@ const HOLDER = "00000000-0000-4000-8000-00000000f291";
 const TEXT = "00000000-0000-4000-8000-00000000f292";
 const READING = 720;
 
+/** The two widths a new site starts with, as its record stores them. */
+const WIDTHS: readonly StoredToken[] = [
+  {
+    name: "content.width",
+    kind: "dimension",
+    values: { light: "72rem" },
+    purpose: "width",
+  },
+  {
+    name: "content.reading-width",
+    label: "Reading width",
+    kind: "dimension",
+    values: { light: `${READING}px` },
+    purpose: "width",
+  },
+];
+
 /** Long enough to fill any width here, so only its width holds it. */
 const WORDS = "Words that fill a whole line and then go on to the next. "
   .repeat(12)
@@ -53,7 +74,10 @@ const WORDS = "Words that fill a whole line and then go on to the next. "
 const uniqueSlug = (): string =>
   `named-width-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
-/** Creates an entry and returns its id. */
+/** The pages the running test made, deleted after it. */
+const made: string[] = [];
+
+/** Creates an entry, deleted after the test, and returns its id. */
 async function create(
   request: APIRequestContext,
   entries: string,
@@ -67,6 +91,7 @@ async function create(
   }
   const id = ((await created.json()) as { item?: { id?: string } }).item?.id;
   if (typeof id !== "string") throw new Error("the new page has no id");
+  made.push(`${entries}/${id}`);
   return id;
 }
 
@@ -121,21 +146,70 @@ function createPage(
 interface StoredToken {
   name: string;
   label?: string;
+  kind: string;
   values: { light: string };
   purpose?: string;
 }
 
-async function storedTokens(
-  page: Page
-): Promise<{ tokens?: StoredToken[] } | null> {
+/** The site's variables section, as its record holds it. */
+type StoredTokens = { tokens?: StoredToken[] } | null;
+
+async function storedTokens(page: Page): Promise<StoredTokens> {
   const response = await page.request.get(SITE_STYLE);
   expect(response.ok(), `reading the site style: ${response.status()}`).toBe(
     true
   );
   const body = (await response.json()) as Record<string, unknown>;
   const item = (body.item ?? body) as Record<string, unknown>;
-  return (item.tokens ?? null) as { tokens?: StoredToken[] } | null;
+  return (item.tokens ?? null) as StoredTokens;
 }
+
+async function writeTokens(page: Page, tokens: StoredTokens): Promise<void> {
+  // Dropping a variable is refused until every page is counted.
+  await countEveryPage(page.request);
+  const written = await page.request.patch(SITE_STYLE, {
+    data: { tokens, _overwrite: true },
+  });
+  expect(
+    written.ok(),
+    `writing the variables: ${written.status()} ${await written.text()}`
+  ).toBe(true);
+}
+
+/**
+ * The site's variables as the running test found them, put back after it.
+ *
+ * In an after hook rather than a `finally`: Playwright gives its hooks a
+ * budget of their own, so a test that spends its whole timeout still puts
+ * them back for the specs after it.
+ */
+let found: { tokens: StoredTokens } | null = null;
+
+test.beforeEach(async ({ page }) => {
+  const tokens = await storedTokens(page);
+  found = { tokens };
+  await writeTokens(page, {
+    ...tokens,
+    tokens: [
+      ...WIDTHS,
+      ...(tokens?.tokens ?? []).filter(
+        token => token.purpose !== "width" && !token.name.startsWith("content.")
+      ),
+    ],
+  });
+  // A design edit reaches published pages, which two tests measure, only
+  // once it is published.
+  await publishDesignChanges(page.request);
+});
+
+test.afterEach(async ({ page }) => {
+  // The pages first: a variable a page still uses cannot be removed.
+  for (const entry of made.splice(0)) await page.request.delete(entry);
+  if (found === null) return;
+  const { tokens } = found;
+  found = null;
+  await writeTokens(page, tokens);
+});
 
 /** What the editor stored for the Text. */
 async function storedText(
@@ -238,16 +312,6 @@ async function measured(
 test("Design › Spacing lists Content width as the site default, then Reading width, and adds a width by name", async ({
   page,
 }) => {
-  const before = await storedTokens(page);
-  // The e2e site started on an empty database: its record holds both.
-  expect(
-    before?.tokens
-      ?.filter(token => token.purpose === "width")
-      .map(token => [token.name, token.values.light])
-  ).toEqual([
-    ["content.width", "72rem"],
-    ["content.reading-width", `${READING}px`],
-  ]);
   const id = await createPage(page.request);
   await openText(page, id);
 
@@ -267,31 +331,22 @@ test("Design › Spacing lists Content width as the site default, then Reading w
     widths.getByRole("button", { name: /^Content width, site default,/ })
   ).toBeVisible();
 
-  try {
-    await widths.getByRole("button", { name: "Add width" }).click();
-    const form = page.getByRole("dialog", { name: "New width" });
-    await form.getByLabel("Name", { exact: true }).fill("Wide");
-    // The field, beside the Fixed or Fluid choice of the same name.
-    await form
-      .getByRole("textbox", { name: "Value", exact: true })
-      .fill("1400");
-    const saved = page.waitForResponse(
-      response =>
-        new URL(response.url()).pathname === SITE_STYLE &&
-        response.request().method() !== "GET"
-    );
-    await form.getByRole("button", { name: "Add width", exact: true }).click();
-    expect((await saved).ok()).toBe(true);
-    await expect(names).toHaveText(["Content width", "Reading width", "Wide"]);
-    expect(
-      (await storedTokens(page))?.tokens?.find(token => token.label === "Wide")
-    ).toMatchObject({ values: { light: "1400px" }, purpose: "width" });
-  } finally {
-    const restored = await page.request.patch(SITE_STYLE, {
-      data: { tokens: before, _overwrite: true },
-    });
-    expect(restored.ok(), `restoring: ${restored.status()}`).toBe(true);
-  }
+  await widths.getByRole("button", { name: "Add width" }).click();
+  const form = page.getByRole("dialog", { name: "New width" });
+  await form.getByLabel("Name", { exact: true }).fill("Wide");
+  // The field, beside the Fixed or Fluid choice of the same name.
+  await form.getByRole("textbox", { name: "Value", exact: true }).fill("1400");
+  const saved = page.waitForResponse(
+    response =>
+      new URL(response.url()).pathname === SITE_STYLE &&
+      response.request().method() !== "GET"
+  );
+  await form.getByRole("button", { name: "Add width", exact: true }).click();
+  expect((await saved).ok()).toBe(true);
+  await expect(names).toHaveText(["Content width", "Reading width", "Wide"]);
+  expect(
+    (await storedTokens(page))?.tokens?.find(token => token.label === "Wide")
+  ).toMatchObject({ values: { light: "1400px" }, purpose: "width" });
 });
 
 test("a Text given Reading width is 720px and centered on a desktop, and fits a phone", async ({
