@@ -235,6 +235,34 @@ describe("the search index", () => {
     ]);
   });
 
+  it("fails a last step that only names the builder, and passes one that runs it as ./", () => {
+    project({
+      build: "next build && echo scripts/build-search-index.mjs",
+      status: "built",
+      pagefind: true,
+    });
+    expect(searchIndexProblems(dir)).toEqual([
+      `the build script's last step is "echo scripts/build-search-index.mjs", not scripts/build-search-index.mjs`,
+    ]);
+    writeFileSync(
+      join(dir, "package.json"),
+      JSON.stringify({
+        scripts: {
+          build: "next build && node ./scripts/build-search-index.mjs",
+        },
+      })
+    );
+    expect(searchIndexProblems(dir)).toEqual([]);
+  });
+
+  it("fails a status file that names no state", () => {
+    project({ build: last, pagefind: true });
+    writeFileSync(join(dir, "public/search-status.json"), JSON.stringify({}));
+    expect(searchIndexProblems(dir)).toEqual([
+      "public/search-status.json names no state",
+    ]);
+  });
+
   it("fails a build that wrote no status, or an index it says it built and did not", () => {
     project({ build: last });
     expect(searchIndexProblems(dir)).toEqual([

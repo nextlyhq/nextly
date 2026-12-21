@@ -44,6 +44,15 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 /** The step a search-index builder is run by, as a project's build script names it. */
 export const SEARCH_INDEX_SCRIPT = "scripts/build-search-index.mjs";
 
+/**
+ * A build step that runs the search-index builder: `node` given the script, as a project's build
+ * script runs it, with nothing before it. A step that only names the script (`echo ...`) does
+ * not run it.
+ */
+const RUNS_SEARCH_INDEX = new RegExp(
+  `^node\\s+(?:\\./)?${SEARCH_INDEX_SCRIPT.replaceAll(".", "\\.")}(?:\\s|$)`
+);
+
 /** What a search-index builder's status file may say after a successful build. */
 const SEARCH_INDEX_DONE = new Set(["built", "empty"]);
 
@@ -247,19 +256,25 @@ export function searchIndexProblems(projectDir) {
     JSON.parse(readFileSync(path.join(projectDir, "package.json"), "utf8"))
       .scripts?.build ?? "";
   const last = build.split("&&").at(-1)?.trim() ?? "";
-  if (!last.includes(SEARCH_INDEX_SCRIPT))
+  if (!RUNS_SEARCH_INDEX.test(last))
     problems.push(
       `the build script's last step is "${last}", not ${SEARCH_INDEX_SCRIPT}`
     );
   const statusFile = path.join(projectDir, "public/search-status.json");
-  let state;
+  let status;
   try {
-    state = JSON.parse(readFileSync(statusFile, "utf8")).state;
+    status = JSON.parse(readFileSync(statusFile, "utf8"));
   } catch {
     problems.push("public/search-status.json was not written");
   }
-  if (state !== undefined && !SEARCH_INDEX_DONE.has(state))
-    problems.push(`public/search-status.json says "${state}"`);
+  // A status file that names no state says nothing about the index, so it passes nothing.
+  const state = status?.state;
+  if (status !== undefined && !SEARCH_INDEX_DONE.has(state))
+    problems.push(
+      state === undefined
+        ? "public/search-status.json names no state"
+        : `public/search-status.json says "${state}"`
+    );
   if (state === "built") {
     const index = path.join(projectDir, "public/pagefind");
     const files =
