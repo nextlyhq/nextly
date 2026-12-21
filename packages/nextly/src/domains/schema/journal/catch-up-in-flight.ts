@@ -27,7 +27,7 @@ function inFlight(): Set<Promise<void>> {
  * reject: the caller catches its errors, as the request that started it does
  * not wait for it.
  */
-export function trackSchemaChangeCatchUp(work: Promise<void>): void {
+function trackSchemaChangeCatchUp(work: Promise<void>): void {
   const running = inFlight();
   running.add(work);
   void work.finally(() => running.delete(work));
