@@ -167,6 +167,15 @@ export function isStoredOne(
   return (
     sentKind !== undefined &&
     sentKind === storedKind &&
-    (sent.id === undefined || sent.id === "" || sent.id === stored.id)
+    (namesNoInstance(sent) || sent.id === stored.id)
   );
+}
+
+/**
+ * Whether an instance is sent under no id: without one, or with an empty one, as a form sends an
+ * instance it hasn't saved yet. For a field that holds one, it is then the stored one where it is
+ * of the stored one's field group (`isStoredOne`).
+ */
+export function namesNoInstance(sent: { readonly id?: unknown }): boolean {
+  return sent.id === undefined || sent.id === "";
 }

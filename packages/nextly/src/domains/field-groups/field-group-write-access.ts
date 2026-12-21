@@ -56,7 +56,7 @@ import {
   lookupOncePerFieldGroup,
   type FieldGroupFieldsSource,
 } from "./live-read-access";
-import { instanceHeld, isStoredOne } from "./one-instance";
+import { instanceHeld, isStoredOne, namesNoInstance } from "./one-instance";
 import type { FieldGroupWriteAccess } from "./services/field-group-mutation-service";
 import {
   asComponentReferenceList,
@@ -762,8 +762,9 @@ function singleInstanceKey(
 
 /**
  * The instances `document` holds in their own tables, each by its identity,
- * to the id it is stored under; a single field group's has it under
- * {@link singleInstanceKey} as well.
+ * to the id it is stored under; the one instance of a field that holds one,
+ * of one field group or of several, has it under {@link singleInstanceKey}
+ * as well.
  */
 async function storedInstanceKeys(
   document: Record<string, unknown>,
@@ -778,13 +779,13 @@ async function storedInstanceKeys(
     detachData(document),
     fields,
     fieldGroupFields,
-    ({ instance, slug, field, single, inline, outer }) => {
+    ({ instance, slug, field, alone, inline, outer }) => {
       const parent = outer === undefined ? "" : identity.get(outer);
       if (!inline && typeof instance.id === "string" && parent !== undefined) {
         const key = instanceKey(parent, field, slug, instance.id);
         identity.set(instance, key);
         keys.set(key, instance.id);
-        if (single)
+        if (alone)
           keys.set(singleInstanceKey(parent, field, slug), instance.id);
       }
       return Promise.resolve();
@@ -1260,11 +1261,19 @@ function standingOf(
  * The stored instance one in its own table is matched to under `parent`, by the id it carries or
  * as its field's one instance, with the identity the instances placed in it name as their parent;
  * none without stored instances, or under a parent that matched none.
+ *
+ * A field of one field group replaces its instance in place under whatever id it is sent; one of
+ * several takes an instance sent under no id for its stored one where it is of that one's field
+ * group, as every other pass of the save does (`isStoredOne`), and one under another id for
+ * another instance.
  */
 function matchedStored(
   existing: ReadonlyMap<string, string> | undefined,
   parent: string | undefined,
-  at: Pick<FieldGroupInstanceVisit, "instance" | "field" | "slug">
+  at: Pick<
+    FieldGroupInstanceVisit,
+    "instance" | "field" | "slug" | "single" | "alone"
+  >
 ): { id: string; key: string } | undefined {
   if (existing === undefined || parent === undefined) return undefined;
   const { instance, field, slug } = at;
@@ -1272,7 +1281,12 @@ function matchedStored(
     typeof instance.id === "string"
       ? existing.get(instanceKey(parent, field, slug, instance.id))
       : undefined;
-  const id = byId ?? existing.get(singleInstanceKey(parent, field, slug));
+  const asTheOne = at.single || (at.alone && namesNoInstance(instance));
+  const id =
+    byId ??
+    (asTheOne
+      ? existing.get(singleInstanceKey(parent, field, slug))
+      : undefined);
   return id === undefined
     ? undefined
     : { id, key: instanceKey(parent, field, slug, id) };

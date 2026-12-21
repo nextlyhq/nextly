@@ -15,7 +15,7 @@
 
 import { parsedValue } from "../../shared/lib/json-column-value";
 import { isPlainObject } from "../../shared/lib/plain-copy";
-import { instanceHeld } from "../field-groups/one-instance";
+import { instanceHeld, namesNoInstance } from "../field-groups/one-instance";
 import { readFieldGroupType } from "../field-groups/storage/field-group-type-key";
 import { isBlank } from "../i18n/blank-value";
 import { configuredLocales } from "../i18n/configured-locales";
@@ -110,7 +110,11 @@ function atEachPlace(
     const held = instanceHeld(read);
     if (!isPlainObject(held)) return value;
     const kind = readFieldGroupType(held) ?? around;
-    const id = typeof held.id === "string" ? held.id : undefined;
+    // An instance sent under no id, an empty one included, is placed by its path.
+    const id =
+      typeof held.id === "string" && !namesNoInstance(held)
+        ? held.id
+        : undefined;
     const next = level(held, shapeOfRow(held, shape), path, kind, [...ids, id]);
     return next === held ? value : next;
   }
