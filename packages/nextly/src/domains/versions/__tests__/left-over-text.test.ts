@@ -124,20 +124,26 @@ describe("text left in a shared part", () => {
   );
 
   // Live already only where the same instance holds it: another one with the same words has text
-  // of its own, and the waiting change's would not go live in it.
+  // of its own, and the waiting change's would not go live in it. One the part holds under no id,
+  // an empty one included, is the instance at its place, as a save takes it.
   it.each(
     PLACES.flatMap(([place, field, holding]) =>
       [
-        ["in another instance", "i2", [{ field: "at", locale: "en" }]],
-        ["in the same instance", "i1", []],
+        ["in another instance", "i1", "i2", [{ field: "at", locale: "en" }]],
+        ["in the same instance", "i1", "i1", []],
+        ["in the instance held under no id", undefined, "i2", []],
+        ["in the instance held under an empty id", "", "i2", []],
       ].map(
-        ([where, id, kept]) => [place, where, field, holding, id, kept] as const
+        ([where, held, id, kept]) =>
+          [place, where, field, holding, held, id, kept] as const
       )
     )
   )(
     "keeps a language waiting %s, with its text live %s",
-    async (_place, _where, field, holding, id, kept) => {
-      const shared = { locale: null, snapshot: { at: holding([hero()]) } };
+    async (_place, _where, field, holding, held, id, kept) => {
+      const { id: _id, ...instance } = hero();
+      const sent = held === undefined ? instance : { ...instance, id: held };
+      const shared = { locale: null, snapshot: { at: holding([sent]) } };
       const waiting = { locale: "en", snapshot: { title: "New" } };
       const live = { at: holding([{ ...hero(), id }]) };
       expect(

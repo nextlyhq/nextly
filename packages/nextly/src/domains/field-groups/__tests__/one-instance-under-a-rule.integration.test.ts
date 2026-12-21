@@ -291,6 +291,43 @@ describeEachDialect("one instance under an update rule", dialect => {
         }
       );
 
+      // Sent without an id, an instance of the stored one's kind is the stored one: the save that
+      // keeps what its writer may not change takes it so too, or judges it as a new instance and
+      // parks their value in the change for the next publish to put live.
+      it.each([
+        ["without an id", undefined],
+        ["with an empty id", ""],
+      ])(
+        "keeps a guarded value the refused person sends in the instance %s",
+        async (_how, id) => {
+          const { by, at, path, ok, publish, shown, live } = await boot(
+            kind,
+            "a field inside",
+            perLanguageStorage
+          );
+          const { lead } = await ok(
+            by.refused.send("GET", at(path, "en", "&draft=1"))
+          );
+          const { id: _stored, ...held } = one(lead)!;
+          await ok(
+            by.refused.send("PATCH", at(path, "en"), {
+              lead: {
+                ...held,
+                ...(id === undefined ? {} : { id }),
+                words: "new",
+                shut: "Fake",
+              },
+              _overwrite: true,
+            })
+          );
+          const after = live("en", { words: "new" });
+          expect(await shown("en", true)).toEqual(after);
+
+          await ok(publish("allowed"));
+          expect(await shown()).toEqual(after);
+        }
+      );
+
       it("stays empty where somebody who may change it emptied it", async () => {
         const { ok, save, publish, shown, live } = await boot(
           kind,
