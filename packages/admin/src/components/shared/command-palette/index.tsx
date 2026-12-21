@@ -364,19 +364,7 @@ function PaletteResultsList({
   return (
     <>
       <CommandList>
-        {/* "Nothing matched" only once every collection and Single is in: one
-          still arriving, or on a page that failed, may be the one searched. */}
-        {/* Held back while entries are still being searched for the text: it
-          shows, and is said, once that search is answered or has failed. */}
-        {found.searching ? null : (
-          <CommandEmpty>
-            {lists.failed
-              ? "No results among what loaded."
-              : lists.complete
-                ? "No results found."
-                : "Still loading collections and Singles…"}
-          </CommandEmpty>
-        )}
+        <PaletteEmptyNotice lists={lists} searching={found.searching} />
         {/* Entries and Singles found by title, first, once text is typed:
           the server's search, as this reader. */}
         {search.trim() !== "" && (
@@ -420,6 +408,32 @@ function PaletteResultsList({
         </div>
       )}
     </>
+  );
+}
+
+/**
+ * What the list says when nothing matches. Nothing at all while entries are
+ * still being searched for the text: it shows, and is said, once that search
+ * is answered or has failed. "Nothing matched" only once every collection and
+ * Single is in: one still arriving, or on a page that failed, may be the one
+ * searched.
+ */
+function PaletteEmptyNotice({
+  lists,
+  searching,
+}: {
+  lists: { complete: boolean; failed: boolean };
+  searching: boolean;
+}): JSX.Element | null {
+  if (searching) return null;
+  return (
+    <CommandEmpty>
+      {lists.failed
+        ? "No results among what loaded."
+        : lists.complete
+          ? "No results found."
+          : "Still loading collections and Singles…"}
+    </CommandEmpty>
   );
 }
 
