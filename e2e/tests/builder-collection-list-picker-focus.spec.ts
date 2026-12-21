@@ -131,6 +131,37 @@ async function typingAsTheCollectionsArrive(page: Page): Promise<{
   return { find, list, block, sources, panels };
 }
 
+/**
+ * Add a Collection list from the Add panel's search, by typing its name and
+ * pressing Enter, as a person on the keyboard does; the search, and its id.
+ */
+async function addListFromSearch(
+  page: Page
+): Promise<{ search: Locator; list: string }> {
+  const add = page
+    .getByRole("navigation", { name: "Editor panels" })
+    .getByRole("button", { name: "Add", exact: true });
+  if ((await add.getAttribute("aria-pressed")) !== "true") await add.click();
+  const search = page.getByRole("combobox", { name: "Insert a block" });
+  await search.click();
+  await page.keyboard.type("Collection list", { delay: 60 });
+  await page.keyboard.press("Enter");
+  await expect.poll(async () => (await selection(page)).length).toBe(1);
+  const [list] = await selection(page);
+  if (list === undefined) throw new Error("no new list");
+  return { search, list };
+}
+
+/** What has focus in the editor's document, by tag and name. */
+function focusedNow(page: Page): Promise<string> {
+  return page.evaluate(() => {
+    const active = document.activeElement;
+    const name =
+      active?.getAttribute("aria-label") ?? active?.textContent?.trim() ?? "";
+    return `${active?.tagName.toLowerCase() ?? "none"}[${name.slice(0, 40)}]`;
+  });
+}
+
 test.describe("a new Collection list's picker and a field being typed in", () => {
   test.describe.configure({ timeout: 180_000 });
 
@@ -166,5 +197,67 @@ test.describe("a new Collection list's picker and a field being typed in", () =>
     await expect(find).toHaveValue("pad x");
     // Still on its first step: no collection was picked.
     await expect(sources).toBeVisible();
+  });
+});
+
+test.describe("a new Collection list added from the Add panel's search", () => {
+  test.describe.configure({ timeout: 180_000 });
+
+  /** An empty page, the collections held, the builder open. */
+  async function openHeld(page: Page) {
+    const held = await holdCollections(page);
+    const id = await emptyPage(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await gotoAdmin(page, `/collections/pages/${id}/builder?field=content`);
+    await expect(page.getByRole("region", { name: "Canvas" })).toBeVisible({
+      timeout: 60_000,
+    });
+    return held;
+  }
+
+  const posts = (page: Page): Locator =>
+    page
+      .locator(".nx-first-add__plate")
+      .getByRole("group", { name: "Show entries from" })
+      .getByRole("button", { name: "Posts", exact: true });
+
+  test("Enter in the search, and the first collection takes focus as they arrive", async ({
+    page,
+  }) => {
+    const held = await openHeld(page);
+    await addListFromSearch(page);
+    await expect.poll(held.asked, { timeout: 15_000 }).toBe(true);
+    console.log(
+      `[picker] focus after Enter in the search: ${await focusedNow(page)}`
+    );
+    held.release();
+    await expect(posts(page)).toBeVisible();
+    await expect(
+      page
+        .locator(".nx-first-add__plate")
+        .getByRole("group", { name: "Show entries from" })
+        .getByRole("button")
+        .first()
+    ).toBeFocused();
+  });
+
+  test("typing in the search after Enter keeps focus there as they arrive", async ({
+    page,
+  }) => {
+    const held = await openHeld(page);
+    const { search, list } = await addListFromSearch(page);
+    await expect.poll(held.asked, { timeout: 15_000 }).toBe(true);
+    await search.click();
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.type("hea", { delay: 120 });
+    held.release();
+    await expect(posts(page)).toBeVisible();
+    await page.keyboard.type("ding", { delay: 120 });
+    await page.keyboard.press("Backspace");
+    await expect(search).toBeFocused();
+    await expect(search).toHaveValue("headin");
+    await expect(
+      (await canvasRoot(page)).locator(`[data-nx-node="${list}"]`)
+    ).toHaveCount(1);
   });
 });
