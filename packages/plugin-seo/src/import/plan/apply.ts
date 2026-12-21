@@ -223,9 +223,10 @@ function comparable(value: unknown): string {
 /**
  * The group a step put back writes: the group as stored now, each place
  * that still holds what the import wrote set back to what it held before.
- * A place someone changed since, or the write left out, is left as it is,
- * so a save made since is never undone. None where no place holds the
- * import's value.
+ * A place someone changed since, or the write left out, is left as it is.
+ * A save that kept the import's value can't be told apart by value, so a
+ * version is put back only while its revision is the import's
+ * (`putOneBack`). None where no place holds the import's value.
  */
 export function undoneGroup(
   stored: unknown,
