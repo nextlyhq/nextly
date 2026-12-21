@@ -307,6 +307,7 @@ import {
   besideWritten,
   NO_TRANSLATION,
   readStoredTranslation,
+  textsBeforeHooks,
   withTranslation,
   type StoredTranslation,
 } from "../../i18n/stored-translation";
@@ -7424,6 +7425,14 @@ export class SingleMutationService extends BaseService {
         fieldConfigs
       );
 
+      // The containers' text as the save left it in the answer, before the
+      // field hooks and the Single's own hook may reshape it: what a hook
+      // changes there stays its answer.
+      const textsBefore = textsBeforeHooks(
+        updatedDoc,
+        answeredTranslation.inside
+      );
+
       // 10.1. Field-level afterChange hooks observe the PERSISTED values —
       // run before response expansion so hooks see stored IDs, not the
       // populated media/relationship objects the response returns.
@@ -7548,7 +7557,7 @@ export class SingleMutationService extends BaseService {
           this.queryService.deserializeJsonFields(held.answer, fieldConfigs)
         );
       }
-      answerWithTexts(updatedDoc, answeredTranslation.inside);
+      answerWithTexts(updatedDoc, answeredTranslation.inside, textsBefore);
       // Everything that takes values out of the answer comes after this.
       answerWithFieldGroups(updatedDoc, answeredGroups);
 

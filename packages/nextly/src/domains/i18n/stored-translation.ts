@@ -9,11 +9,17 @@
  *
  * @module domains/i18n/stored-translation
  */
+import { parsedValue } from "../../shared/lib/json-column-value";
+
 import { populateCompanionFields } from "./companion-join";
 import type { LocalizedFieldRef, SelectableDb } from "./companion-join/refs";
 import type { CompanionReadiness } from "./runtime/companion-readiness";
 import { withComponentShapes } from "./runtime/component-shapes";
-import { assembleStoredValue } from "./shared-structure";
+import {
+  assembleStoredValue,
+  changedTexts,
+  withTextsAt,
+} from "./shared-structure";
 
 /** A document's translated fields in one language. */
 export interface StoredTranslation {
@@ -87,25 +93,47 @@ export function besideWritten(
   };
 }
 
+/** Each container of `inside` as an answer holds it, taken before the hooks reshape it. */
+export type TextsBeforeHooks = ReadonlyMap<string, unknown>;
+
+/**
+ * Each container of `inside` as `answer` holds it now: taken before the hooks run, so that
+ * {@link answerWithTexts} can tell what a hook put into the answer from what the save left there.
+ * A copy of the parsed value, since a hook may change the answer's values in place.
+ */
+export function textsBeforeHooks(
+  answer: Record<string, unknown>,
+  inside: StoredTranslation["inside"]
+): TextsBeforeHooks {
+  const before = new Map<string, unknown>();
+  for (const { field } of inside) {
+    if (field.sharedStructure) {
+      before.set(field.name, structuredClone(parsedValue(answer[field.name])));
+    }
+  }
+  return before;
+}
+
 /**
  * Puts the text of `inside` into the rows `answer` has, each by its row's id. Asked after the
  * hooks, which are handed what they always were, and before what the caller may not read is taken
- * out of the answer.
+ * out of the answer. What a hook put into a container stays its answer: a text that differs from
+ * `before`, a blank one included, is kept, and so are the rows the hook left; only the texts no
+ * hook changed are filled.
  */
 export function answerWithTexts(
   answer: Record<string, unknown>,
-  inside: StoredTranslation["inside"]
+  inside: StoredTranslation["inside"],
+  before: TextsBeforeHooks
 ): void {
   for (const { field, text } of inside) {
     const rows = answer[field.name];
-    if (!field.sharedStructure || typeof rows !== "object" || rows === null) {
-      continue;
-    }
-    answer[field.name] = assembleStoredValue(
-      rows,
-      [text],
-      field.sharedStructure
-    );
+    const shape = field.sharedStructure;
+    if (!shape || typeof rows !== "object" || rows === null) continue;
+    const hooks = changedTexts(rows, before.get(field.name), shape);
+    const filled = assembleStoredValue(rows, [text], shape);
+    answer[field.name] =
+      hooks === undefined ? filled : withTextsAt(filled, hooks, shape);
   }
 }
 

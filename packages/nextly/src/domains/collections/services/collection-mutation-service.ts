@@ -439,6 +439,7 @@ import {
   besideWritten,
   NO_TRANSLATION,
   readStoredTranslation,
+  textsBeforeHooks,
   withTranslation,
   type StoredTranslation,
 } from "../../i18n/stored-translation";
@@ -23013,6 +23014,10 @@ export class CollectionMutationService extends BaseService {
         }
       });
 
+      // The containers' text as the save left it in the answer, before a
+      // field hook may reshape it: what a hook changes there stays its answer.
+      const textsBefore = textsBeforeHooks(responseSource, answeredTexts);
+
       // Field-level afterChange hooks observe the PERSISTED values — run
       // before response expansion so hooks see stored IDs, not the
       // populated relationship objects the response returns. Not for a dry
@@ -23082,7 +23087,7 @@ export class CollectionMutationService extends BaseService {
         }
       }
 
-      answerWithTexts(responseEntry, answeredTexts);
+      answerWithTexts(responseEntry, answeredTexts, textsBefore);
       // Everything that takes values out of the answer comes after this.
       answerWithFieldGroups(responseEntry, answeredGroups);
       // Redact the response: drop write-only password hashes and any field
