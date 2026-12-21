@@ -64,7 +64,11 @@ import {
   canAccessWebhooks,
   hasSettingsSection as hasSettingsSectionHelper,
 } from "./lib/has-settings-section";
-import { isSubSidebarCategory } from "./lib/has-sub-sidebar";
+import {
+  isPanelReleased,
+  isSubSidebarCategory,
+  isSubSidebarOpen,
+} from "./lib/has-sub-sidebar";
 import {
   placeStandalonePlugins,
   standaloneEntryId,
@@ -534,13 +538,27 @@ export function DualSidebar({
   const hasSubSidebarCategory = (id: string) =>
     isSubSidebarCategory(id, isFolderTreeVisible);
 
+  // The sections the panel draws, read by the panel and by the drawer alike.
+  const panelIds = panelSectionIds(
+    visibleMenuItems.map(item => item.id),
+    contentAvailable
+  );
+
   // The phone's drawer is one column: one entry's panel, or the list of
-  // entries by name. A panel is shown where one was chosen and the shown
-  // section has one; otherwise the list, so the drawer is never empty.
+  // entries by name. A panel is shown where one was chosen and the panel
+  // itself is open for it, by the panel's own rule (`isSubSidebarOpen`, asked
+  // for the drawer, where a page's fold does not apply); otherwise the list,
+  // so the drawer always draws one of the two and is never empty.
   const drawerPanelShown =
     Boolean(isMobile) &&
     drawerShows === "panel" &&
-    hasSubSidebarCategory(shownMain);
+    isSubSidebarOpen(
+      shownMain,
+      panelIds,
+      isFolderTreeVisible,
+      suppressedChrome,
+      true
+    );
 
   // The Settings icon lands on the first subpage the user can actually OPEN.
   // Read off the panel's own table rather than listed here: this chain named
@@ -645,7 +663,10 @@ export function DualSidebar({
                   href,
                   isMobile: Boolean(isMobile),
                   opensPanel: hasSubSidebarCategory(item.id),
-                  panelReleased: suppressedChrome.has("subSidebar"),
+                  panelReleased: isPanelReleased(
+                    suppressedChrome,
+                    Boolean(isMobile)
+                  ),
                 })}
                 onSelect={() => {
                   selectRailItem(item.id);
@@ -676,10 +697,7 @@ export function DualSidebar({
           selectedMain={shownMain}
           contentAnswered={content.hasAnswer}
           contentTitleHref={contentTitleHref}
-          visibleMenuItemIds={panelSectionIds(
-            visibleMenuItems.map(item => item.id),
-            contentAvailable
-          )}
+          visibleMenuItemIds={panelIds}
           isFolderTreeVisible={isFolderTreeVisible}
           standaloneLabel={standaloneLabel}
           content={{

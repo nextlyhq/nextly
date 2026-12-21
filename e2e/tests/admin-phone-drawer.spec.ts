@@ -9,6 +9,10 @@
  * Opened from a trail's "< Content", the drawer opens on the Content panel,
  * the place the reader asked to go back to.
  *
+ * An editor whose panel the reader folded away still opens the drawer on its
+ * panel: the fold gives a wide editor room beside the panel, and the drawer
+ * lies over the page, so it does not apply there.
+ *
  * The Single's form claims its document when it opens, so this file holds
  * that document's lock.
  *
@@ -18,12 +22,17 @@ import { expect, type Locator, type Page } from "@playwright/test";
 
 import { gotoAdmin } from "./support/admin";
 import { LOCK } from "./support/locks";
+import { createEntry } from "./support/runtime-collection";
 import { waitForShellAnswers } from "./support/shell-geometry";
 import { test } from "./support/test";
 
 test.describe.configure({ lock: [LOCK.siteSettings] });
 
 const PHONE = { width: 390, height: 844 } as const;
+const WIDE = { width: 1440, height: 900 } as const;
+
+/** Where the admin keeps the person's preferences, the editor's fold among them. */
+const PREFERENCES_PATH = "/admin/api/me/preferences";
 
 /** Opens the drawer from the bar's menu button. */
 async function openDrawer(page: Page): Promise<Locator> {
@@ -93,4 +102,62 @@ test("opens on the Content panel from a trail's Content", async ({ page }) => {
   await drawer.getByRole("link", { name: "Posts", exact: true }).click();
   await page.waitForURL(/\/admin\/collections\/posts/);
   await expect(drawer).toBeHidden();
+});
+
+test("opens on the panel from an editor whose panel is folded away", async ({
+  page,
+}) => {
+  const stamp = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+  const title = `Phone drawer fold ${stamp}`;
+  const id = await createEntry(page.request, "block-pages", {
+    title,
+    slug: `phone-drawer-fold-${stamp}`,
+  });
+  const folded = await page.request.patch(PREFERENCES_PATH, {
+    data: { editorPanel: "folded" },
+  });
+  expect(folded.ok(), `folding the panel: ${folded.status()}`).toBe(true);
+  try {
+    // Wide first, where the fold shows: the editor draws its panel folded.
+    await page.setViewportSize(WIDE);
+    await gotoAdmin(page, `/collections/block-pages/${id}`);
+    await expect(
+      page.getByRole("textbox", { name: "Title", exact: true })
+    ).toHaveValue(title, { timeout: 60_000 });
+    await waitForShellAnswers(page);
+    await expect(
+      page.getByRole("button", { name: "Show the panel" })
+    ).toBeVisible();
+
+    // On the phone, the menu button opens the drawer on the editor's panel,
+    // with its way back to the list.
+    await page.setViewportSize(PHONE);
+    const drawer = await openDrawer(page);
+    await expect(
+      drawer.getByRole("navigation", { name: "Content" })
+    ).toBeVisible();
+    await expect(
+      drawer.getByRole("button", { name: "Back to the menu" })
+    ).toBeVisible();
+    await drawer.getByRole("button", { name: "Back to the menu" }).click();
+    await expect(
+      drawer.getByRole("button", { name: "Content", exact: true })
+    ).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(drawer).toBeHidden();
+
+    // And the trail's "< Content" opens it on the Content panel too.
+    await page
+      .getByRole("banner")
+      .getByRole("navigation", { name: "Breadcrumb" })
+      .getByRole("button", { name: "Content" })
+      .click();
+    await expect(
+      drawer.getByRole("navigation", { name: "Content" })
+    ).toBeVisible();
+  } finally {
+    await page.request.patch(PREFERENCES_PATH, {
+      data: { editorPanel: "open" },
+    });
+  }
 });

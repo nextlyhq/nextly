@@ -29,7 +29,11 @@ import { cn } from "@admin/lib/utils";
 import { useSuppressedChrome } from "../ChromeSuppression";
 
 import { isContentSection } from "./lib/content-rail";
-import { isSubSidebarCategory, isSubSidebarOpen } from "./lib/has-sub-sidebar";
+import {
+  isPanelReleased,
+  isSubSidebarCategory,
+  isSubSidebarOpen,
+} from "./lib/has-sub-sidebar";
 import {
   subSidebarBorderClass,
   subSidebarHoldsWidth,
@@ -175,7 +179,9 @@ export function SubSidebarPanel({
     // the one entry it will open.
     content === undefined ? [selectedMain] : visibleMenuItemIds,
     isFolderTreeVisible,
-    suppressed
+    suppressed,
+    // In the phone's drawer a page's fold does not apply.
+    isMobile
   );
   const layout = {
     isMobile,
@@ -186,7 +192,7 @@ export function SubSidebarPanel({
       content,
       contentAnswered
     ),
-    released: suppressed.has("subSidebar"),
+    released: isPanelReleased(suppressed, isMobile),
   };
 
   return (

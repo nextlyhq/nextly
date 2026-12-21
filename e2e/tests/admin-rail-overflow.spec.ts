@@ -40,13 +40,20 @@ test("shows More and a fade on a short window, and More brings the rest into vie
   await expect(page.locator('[data-rail-fade="bottom"]')).toBeAttached();
   await expect(lastEntry(page)).not.toBeInViewport({ ratio: 1 });
 
-  // Pressed until the list's end: each press scrolls most of a list's height.
+  // Pressed until the list's end. Each press scrolls by most of what the list
+  // shows (three quarters of it), smoothly; the next waits until this one's
+  // own destination is reached, kept within the furthest the list can scroll.
   for (let press = 0; press < 5 && (await more.isVisible()); press += 1) {
+    const destination = await railList(page).evaluate(list =>
+      Math.min(
+        list.scrollTop + Math.max(list.clientHeight * 0.75, 1),
+        list.scrollHeight - list.clientHeight
+      )
+    );
     await more.click();
-    // The scroll is smooth; its end is what the next check reads.
     await expect
-      .poll(() => railList(page).evaluate(list => list.scrollTop > 0))
-      .toBe(true);
+      .poll(() => railList(page).evaluate(list => list.scrollTop))
+      .toBeGreaterThanOrEqual(destination - 1);
   }
 
   await expect(lastEntry(page)).toBeInViewport({ ratio: 1 });
