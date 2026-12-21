@@ -729,7 +729,10 @@ export async function refuseRunRemovingOthersElements(args: {
     args.dialect,
     await readDeletionFacts(args.db, args.dialect, runStatements(lists))
   );
+  // Every statement of the run up to and including the file being judged, in run order.
+  const runSoFar: string[] = [];
   for (const [at, file] of args.files.entries()) {
+    runSoFar.push(...file.statements);
     const going = await refuseRemovingOthersElements({
       deletions: perFile[at] ?? [],
       dialect: args.dialect,
@@ -738,32 +741,35 @@ export async function refuseRunRemovingOthersElements(args: {
       // A file has the fields' columns, not their definitions: each column names its field.
       fieldOf: (_table, column) => column,
     });
-    await refuseGoingIndexesLeftStanding(args.dialect, file, going);
+    await refuseGoingIndexesLeftStanding(args.dialect, file, runSoFar, going);
   }
 }
 
 /**
  * Refuse, before the run's first file, a SQLite file that removes a column a removed plugin's index
- * goes with but does not drop that index first: SQLite refuses to drop a column an index stands on,
- * and the run would stop part way. A file `nextly migrate:create` writes where it can read the
- * database drops the index first (`going-index-drops.ts`); one written where none could be read
- * cannot know of an index its history does not record. A table the file rebuilds loses the index
- * with it. PostgreSQL and MySQL drop the index with its column.
+ * goes with where nothing in the run drops that index first: SQLite refuses to drop a column an
+ * index stands on, and the run would stop part way. A file `nextly migrate:create` writes where it
+ * can read the database drops the index first (`going-index-drops.ts`); one written where none
+ * could be read cannot know of an index its history does not record. The drop may be the file's
+ * own or an earlier file's of the same run (`runSoFar`: every statement up to and including the
+ * file's), such as the plugin's own removal of the index, written while it was configured. A table
+ * the run has rebuilt by then lost the index with it. PostgreSQL and MySQL drop the index with its
+ * column.
  */
 async function refuseGoingIndexesLeftStanding(
   dialect: SupportedDialect,
-  file: { name: string; statements: readonly string[] },
+  file: { name: string },
+  runSoFar: readonly string[],
   going: readonly GoingWithColumn[]
 ): Promise<void> {
   if (dialect !== "sqlite" || going.length === 0) return;
   const { rebuiltTables } = await import("./drop-guard");
   const rebuilt = new Set(
-    rebuiltTables(file.statements, dialect).map(table => fold(table))
+    rebuiltTables(runSoFar, dialect).map(table => fold(table))
   );
   const standing = going.filter(
     index =>
-      !rebuilt.has(fold(index.table)) &&
-      !dropsIndex(file.statements, index.name)
+      !rebuilt.has(fold(index.table)) && !dropsIndex(runSoFar, index.name)
   );
   if (standing.length === 0) return;
   throw NextlyError.conflict({
@@ -771,8 +777,10 @@ async function refuseGoingIndexesLeftStanding(
       `Migration ${file.name}.sql: removing its column ${describeGoingWith(standing)}, ` +
       `but the file does not drop the index first, which SQLite needs before the column can go, so nothing was changed. ` +
       `Write the file again with \`nextly migrate:create\` where it can read a database that holds the index: it drops the index first.`,
+    // Named as a refusal over another owner's element (`FOREIGN_ELEMENT_REMOVED`): the file would
+    // take the plugin's index in a way the database cannot.
     logContext: {
-      reason: "going-index-not-dropped",
+      reason: "field-change-removes-others-elements",
       indexes: standing.map(({ table, name, plugin }) => ({
         table,
         name,
