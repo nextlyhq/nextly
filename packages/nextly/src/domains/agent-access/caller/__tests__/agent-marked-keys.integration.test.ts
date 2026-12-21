@@ -570,6 +570,53 @@ for (const dialect of getConfiguredTestDialects()) {
       expect(approveNote.run).toHaveBeenCalledTimes(1);
     });
 
+    it("names a marked key's caller as an agent in the door's caller answer, the name its runs are recorded under, and an unmarked key's as no agent", async () => {
+      const marked = await makeKey("caller agent key", { forAgent: true });
+      const plain = await makeKey("caller app key");
+      /** The door's caller answer for `token`: the credential and agent it names. */
+      const callerOf = async (token: string) => {
+        const response = await door(
+          new Request(`${SITE}/api/command/caller`, {
+            method: "GET",
+            headers: {
+              authorization: `Bearer ${token}`,
+              [PROTOCOL_VERSION_HEADER]: String(CURRENT_PROTOCOL_VERSION),
+            },
+          }),
+          ["command", "caller"]
+        );
+        expect(response.status).toBe(200);
+        const body = (await response.json()) as {
+          credential: string;
+          agent: string | null;
+        };
+        return { credential: body.credential, agent: body.agent };
+      };
+
+      // The command line asks a person at their terminal before a write, and
+      // never an agent: the answer must name the marked key's agent, by the
+      // name its runs are recorded under ("an agent", above), or an
+      // unattended agent would be held to a person's confirmation.
+      expect(await callerOf(marked.key)).toEqual({
+        credential: "agent-key",
+        agent: "an agent",
+      });
+      // The controls: the same grants unmarked, and a person's own sign-in.
+      expect(await callerOf(plain.key)).toEqual({
+        credential: "api-key",
+        agent: null,
+      });
+      const signIn = await credentials.signIn({
+        userId: "ada",
+        machine: "laptop",
+      });
+      if (!signIn.ok) throw new Error(`sign-in refused: ${signIn.reason}`);
+      expect(await callerOf(signIn.accessToken)).toEqual({
+        credential: "cli-sign-in",
+        agent: null,
+      });
+    });
+
     it("refuses a marked key on REST while AI access is Off, naming the setting, and lets an unmarked key through", async () => {
       const marked = await makeKey("off agent key", { forAgent: true });
       const plain = await makeKey("off app key");
