@@ -28,6 +28,7 @@ import * as React from "react";
 import { useCanvasWidth } from "../../canvas/canvas-frame-context";
 import { DESKTOP_PREVIEW_WIDTH } from "../../canvas/canvas-width";
 import { COLOUR_SELECTION_WORDS } from "../../glossary/editor-words";
+import { WIDTH_WORDS } from "../../glossary/words";
 import {
   fluidRange,
   lengthInPx,
@@ -66,6 +67,7 @@ import {
 import { variableCountWords, type VariableReach } from "./variable-usage";
 import { CountTip, type VariableUsageHere } from "./variable-usage-view";
 import { CloseVariableEditor } from "./variable-value-controls";
+import { isSiteDefaultWidth } from "./widths";
 
 export interface VariableRowProps {
   entry: VariableEntry;
@@ -412,7 +414,8 @@ function moveBy(event: React.KeyboardEvent): -1 | 1 | undefined {
 
 /**
  * The row's name as a screen reader hears it: the visible name, "new" while
- * it is marked so, the values the swatch shows, and how widely it is used.
+ * it is marked so, "site default" for Content width, the values the swatch
+ * shows, and how widely it is used.
  */
 function rowLabel({
   entry,
@@ -436,8 +439,11 @@ function rowLabel({
 }): string {
   const fresh = marked ? ", new" : "";
   const supplied = builtIn ? ", built-in" : "";
+  const byDefault = isSiteDefaultWidth(entry.row)
+    ? `, ${WIDTH_WORDS.siteDefault.toLowerCase()}`
+    : "";
   const selected = chosen ? COLOUR_SELECTION_WORDS.chosenSuffix : "";
-  return `${shownName(entry)}${selected}${fresh}${supplied}${describe(entry, token, tokens, mode)}${countWords(reach)}`;
+  return `${shownName(entry)}${selected}${fresh}${supplied}${byDefault}${describe(entry, token, tokens, mode)}${countWords(reach)}`;
 }
 
 /**
@@ -469,6 +475,11 @@ function RowFace({
         {builtIn ? (
           <span className="nx-vars__built-in" aria-hidden="true">
             Built-in
+          </span>
+        ) : null}
+        {isSiteDefaultWidth(entry.row) ? (
+          <span className="nx-vars__built-in" aria-hidden="true">
+            {WIDTH_WORDS.siteDefault}
           </span>
         ) : null}
         {marked ? (
@@ -834,7 +845,7 @@ function RowTail({
     </span>
   );
   const group = variableGroupOf(entry.row);
-  // The content width draws a bar inside the screen's, at the canvas's width.
+  // A width draws a bar inside the screen's, at the canvas's width.
   if (group === "content") {
     const px = pxAtWidth(own, width);
     return (

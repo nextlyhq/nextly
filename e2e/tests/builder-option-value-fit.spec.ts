@@ -11,6 +11,7 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 
 import { gotoAdmin } from "./support/admin";
+import { openPanelSection } from "./support/builder-chrome";
 import { canvasBlock } from "./support/canvas-frame";
 import { test } from "./support/test";
 
@@ -54,6 +55,8 @@ async function openSection(page: Page): Promise<Locator> {
   const inspector = page.getByRole("complementary", { name: "Right panel" });
   await expect(inspector.locator("[data-block-card]")).toContainText("Section");
   await inspector.getByRole("tab", { name: "Advanced", exact: true }).click();
+  // The HTML section starts folded, since it is not the Advanced tab's first.
+  await openPanelSection(page, "Advanced", "HTML");
   return inspector;
 }
 
