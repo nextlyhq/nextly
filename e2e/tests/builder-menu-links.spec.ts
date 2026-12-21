@@ -325,6 +325,77 @@ test.describe("the Menu block in the editor", () => {
     await expect.poll(names).toEqual(["Move Alpha", "Move Beta"]);
   });
 
+  test("a row never runs past the panel, so revealing its ⋯ never shifts the list sideways", async ({
+    page,
+  }) => {
+    // A link whose address is longer than the panel is wide: drawn whole,
+    // it widened its row past the Links section, which clips rather than
+    // scrolls, and a ⋯ brought into view (by an assistive tool or a
+    // keyboard) then scrolled the section sideways with no way back.
+    const href =
+      "https://www.example.com/parts-and-service/heavy-equipment/financing-options-and-offers";
+    const id = await createPage(
+      page.request,
+      `Wide ${stamp()}`,
+      `wide-${stamp()}`,
+      {
+        nodes: [
+          {
+            id: "menu",
+            type: "core/menu",
+            version: 1,
+            props: { links: [{ id: "a", label: "Financing", href }] },
+          },
+        ],
+      }
+    );
+    await openBuilder(page, id);
+    await clickBlock(page, "menu");
+    await page.getByRole("tab", { name: "Content" }).click();
+    const more = page.getByRole("button", {
+      name: "More actions for Financing",
+    });
+    await expect(more).toBeAttached();
+    const section = page
+      .locator('[data-slot="accordion-content"]')
+      .filter({ has: page.locator('[data-content-control="menu-links"]') });
+    /** How far the Links section runs past its width, and how far it is scrolled. */
+    const overflow = () =>
+      section.evaluate(element => ({
+        past: element.scrollWidth - element.clientWidth,
+        scrolled: element.scrollLeft,
+      }));
+    const reveal = () =>
+      more.evaluate(element =>
+        element.scrollIntoView({ block: "center", inline: "center" })
+      );
+
+    // The control: the address drawn whole, as it was, runs past the panel
+    // and the ⋯ revealed shifts the section, so this test sees the fault.
+    const whole = await page.addStyleTag({
+      content:
+        ".nx-menu-links__head .nx-form-fields__type { flex: 0 0 auto !important; max-inline-size: none !important; }",
+    });
+    expect((await overflow()).past).toBeGreaterThan(0);
+    await reveal();
+    expect((await overflow()).scrolled).toBeGreaterThan(0);
+    await whole.evaluate(node => node.parentNode?.removeChild(node));
+    await section.evaluate(element => {
+      element.scrollLeft = 0;
+    });
+
+    // As shipped: the address gives way, so there is nothing to shift.
+    expect(await overflow()).toEqual({ past: 0, scrolled: 0 });
+    await reveal();
+    expect(await overflow()).toEqual({ past: 0, scrolled: 0 });
+    // Its whole address is still said, where it is cut short.
+    await expect(
+      page.locator(".nx-menu-links__head .nx-form-fields__type", {
+        hasText: "https://www.example.com",
+      })
+    ).toHaveAttribute("title", href);
+  });
+
   test("Page checks lists two menus left with the same name", async ({
     page,
   }) => {

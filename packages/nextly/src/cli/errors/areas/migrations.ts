@@ -1455,6 +1455,10 @@ export const MIGRATION_CODES = defineCodes({
     cause:
       "`migrate:check` could not read the migrations folder: it may not list it, or a file stands where the folder should be.",
   },
+  SCHEMA_COMPARISON_FAILED: {
+    cause:
+      "`migrate:status --schema` could not compare the database's tables with the declared schema: the database could not be read part-way, or the declared schema could not be compiled from the configuration.",
+  },
   SCHEMA_DRIFT: {
     cause:
       "The configuration has schema changes that no migration file holds yet.",
@@ -1682,6 +1686,20 @@ export function migrationLockUnreadable(reason: string): CliError {
   });
 }
 
+/**
+ * `migrate:status --schema` could not compare the tables with the declared schema: reading the
+ * catalog failed part-way, or the declared schema could not be compiled. With `--check` the run
+ * ends as could-not-tell (1), since no difference found is then no answer. `reason` is the
+ * failure's own words.
+ */
+export function schemaComparisonFailed(reason: string): CliError {
+  return new CliError("SCHEMA_COMPARISON_FAILED", {
+    what: "Could not compare the database's tables with the declared schema.",
+    why: reason,
+    next: "Check that `DATABASE_URL` reaches the database and that the database user can read its catalog, then run the command again; `--verbose` shows the details.",
+  });
+}
+
 /** A snapshot whose migration file is gone. */
 export function snapshotWithoutMigration(
   snapName: string,
@@ -1762,12 +1780,17 @@ export function builderDefinitionIgnored(file: string): CliError {
 /** Settings changes no migration records, each as a line of the drift list. */
 export function settingsChangeWithoutMigration(
   count: number,
-  lines: readonly string[]
+  lines: readonly string[],
+  /** What else may be the way on, for these changes (`lostFieldSettingsAdvice`). */
+  advice?: string
 ): CliError {
   return new CliError("SETTINGS_CHANGE_WITHOUT_MIGRATION", {
     what: `${count} entit${count === 1 ? "y's" : "ies'"} settings changed with no migration.`,
     why: lines.join("\n"),
-    next: CREATE_MIGRATION,
+    next:
+      advice === undefined
+        ? CREATE_MIGRATION
+        : `${CREATE_MIGRATION}\n${advice}`,
   });
 }
 

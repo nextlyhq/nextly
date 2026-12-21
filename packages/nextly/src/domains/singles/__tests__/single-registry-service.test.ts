@@ -692,6 +692,46 @@ describe("SingleRegistryService", () => {
       expect(result.unchanged).toEqual([]);
     });
 
+    it.each([
+      [
+        "another start registered first, in a server's own language",
+        Object.assign(
+          new Error("doppelter Schlüsselwert verletzt Unique-Constraint"),
+          { code: "23505" }
+        ),
+        { unchanged: ["header"], errors: [] },
+      ],
+      [
+        "a failure that only speaks of a duplicate",
+        Object.assign(new Error("duplicate column name already exists"), {
+          code: "42701",
+        }),
+        { unchanged: [], errors: [{ slug: "header" }] },
+      ],
+    ])("%s", async (_case, refusal, expected) => {
+      let registered = false;
+      ctx.adapter.selectOne.mockImplementation(async (table: string) =>
+        registered && table === "dynamic_singles"
+          ? dbRow({ slug: "header" })
+          : null
+      );
+      ctx.adapter.insert.mockImplementation(async () => {
+        registered = true;
+        throw refusal;
+      });
+
+      const result = await ctx.service.syncCodeFirstSingles([
+        {
+          source: "code",
+          slug: "header",
+          label: "Header",
+          fields: [{ name: "logo", type: "upload" }],
+        },
+      ]);
+
+      expect(result).toMatchObject(expected);
+    });
+
     it("updates singles with changed schema hash", async () => {
       // Route all single queries to the existing row; collection queries to null
       // so the slug guard treats it as a same-resource update.

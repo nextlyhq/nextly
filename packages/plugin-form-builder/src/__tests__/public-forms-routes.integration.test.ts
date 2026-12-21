@@ -332,7 +332,7 @@ describe("POST /api/forms/:slug/submit?locale=", () => {
       collection: "pages",
       data: { title: "Thank you", slug: "thanks" },
     });
-    const pageId = (page as { item: { id: string } }).item.id;
+    const pageId = (page as unknown as { item: { id: string } }).item.id;
     await current.nextly.update({
       collection: "pages",
       id: pageId,

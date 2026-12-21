@@ -79,6 +79,7 @@ import {
   migrationSnapshotInvalid,
   migrationSnapshotMissing,
   migrationsFolderUnreadable,
+  schemaComparisonFailed,
   resolveModeRequired,
   builderDefinitionIgnored,
   schemaChangeWithoutMigration,
@@ -253,6 +254,7 @@ export const MIGRATION_CASES = {
         fieldOf: (_table, column) => column,
         sources: {
           extensionSchema: () => Promise.resolve(null),
+          configuredPlugins: () => Promise.resolve(new Set(["@acme/search"])),
           recordedElements: () =>
             Promise.resolve([
               {
@@ -666,6 +668,8 @@ export const MIGRATION_CASES = {
       "20261020_120000_add_posts.snapshot.json",
       "20261020_120000_add_posts"
     ),
+  SCHEMA_COMPARISON_FAILED: () =>
+    schemaComparisonFailed("Connection terminated unexpectedly"),
   SCHEMA_DRIFT: () =>
     schemaChangeWithoutMigration(2, [
       "+ add_column dc_posts.subtitle (text)",

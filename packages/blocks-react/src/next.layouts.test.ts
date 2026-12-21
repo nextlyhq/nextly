@@ -1015,7 +1015,7 @@ describe("a site whose stored style still names a spacing model, through the rou
       html.match(/class="[^"]*nx-pb-gap[^"]*nx-bt-core--box"/g)
     ).toHaveLength(2);
     expect(html).toMatch(
-      /:where\(h2\) \{[^}]*margin-block-end: 0; margin-block-start: 0 \}/
+      /:where\(\.nx-pb-page(?::where\([^)]*\))?\) h2 \{[^}]*margin-block-end: 0; margin-block-start: 0 \}/
     );
     // The key changes nothing the route serves.
     expect(html).toBe((await drawn({})).html);

@@ -16,6 +16,8 @@ export const AI_RUN_CODES = [
   "AI_CALLER_NO_LONGER_STANDS",
   "AI_RESULT_TARGET_UNAVAILABLE",
   "AI_IMAGE_INPUT_UNAVAILABLE",
+  "AI_BUDGET_USED_UP",
+  "AI_MODEL_NOT_PRICED",
   "AI_PROVIDER_REFUSED",
   "AI_PROVIDER_TIMED_OUT",
   "AI_PROVIDER_UNREACHABLE",
@@ -28,8 +30,12 @@ type AIRunCode = (typeof AI_RUN_CODES)[number];
 /**
  * The status each code answers with over HTTP: 400 when the run asks what
  * its task can't do, 401 when its caller no longer stands, 404 when what it
- * names isn't there for its caller, 502 when the provider failed, 504 when it took too long, 503 when the site can't do what
- * the task asks yet.
+ * names isn't there for its caller, 429 when a monthly budget has no room
+ * left for it (a quota, as a provider's own spending limit answers, and
+ * one that frees itself at the start of the next month), 502 when the
+ * provider failed, 504 when it took too long, 503 when the site can't do
+ * what the task asks yet (a model a budget applies to has no price until
+ * the owner gives it one).
  */
 const STATUS: Record<AIRunCode, number> = {
   AI_TASK_NOT_DESCRIBED: 503,
@@ -40,6 +46,8 @@ const STATUS: Record<AIRunCode, number> = {
   AI_CALLER_NO_LONGER_STANDS: 401,
   AI_RESULT_TARGET_UNAVAILABLE: 503,
   AI_IMAGE_INPUT_UNAVAILABLE: 503,
+  AI_BUDGET_USED_UP: 429,
+  AI_MODEL_NOT_PRICED: 503,
   AI_PROVIDER_REFUSED: 502,
   AI_PROVIDER_TIMED_OUT: 504,
   AI_PROVIDER_UNREACHABLE: 502,
@@ -57,12 +65,14 @@ const STATUS: Record<AIRunCode, number> = {
 function aiRunError(
   code: AIRunCode,
   publicMessage: string,
-  logContext: Record<string, unknown>
+  logContext: Record<string, unknown>,
+  publicData?: Record<string, unknown>
 ): NextlyError {
   return new NextlyError({
     code,
     statusCode: STATUS[code],
     publicMessage,
+    ...(publicData === undefined ? {} : { publicData }),
     logContext: {
       reason: code.toLowerCase().replace(/_/g, "-"),
       ...logContext,
@@ -232,6 +242,72 @@ export function imageInputUnavailable(task: string): NextlyError {
     "AI_IMAGE_INPUT_UNAVAILABLE",
     `The AI task "${task}" needs a model to see an image, which this version of @nextlyhq/plugin-ai can't send yet. Nothing was sent to a model, and nothing was written.`,
     { task }
+  );
+}
+
+/** Which monthly budget a run would take past its limit, as a message names it. */
+export type BudgetNamed = "site" | "person" | "task";
+
+/** How a refusal names each budget: the site's, the person's own, the task's. */
+const BUDGET_WORDS: Record<BudgetNamed, string> = {
+  site: "the site's monthly AI budget",
+  person: "your monthly AI budget",
+  task: "this task's monthly AI budget",
+};
+
+/** What a used-up refusal says of the budget: how much is used of what, and when it starts again. */
+export interface BudgetUse {
+  readonly budget: BudgetNamed;
+  /** This month's estimated spend and the limit, in dollars as a message shows them (`$12.50`). */
+  readonly used: string;
+  readonly limit: string;
+  /** The day the budget starts again, as a message shows it (`1 January 2027`). */
+  readonly startsAgain: string;
+  /** Seconds until then, which a REST answer gives as `Retry-After`. */
+  readonly retryAfterSeconds: number;
+}
+
+/**
+ * The run's estimated cost would take a monthly budget past its limit: the
+ * site's, the person's own or the task's. Refused before anything is sent,
+ * so the run costs nothing.
+ *
+ * The message gives the amounts (estimates, and says so) only of the
+ * person's own budget, which is their own spend: the site's and a task's
+ * are everyone's, which the person refused may not manage, so of those it
+ * says only that the run would pass the limit and when the budget starts
+ * again.
+ * The amounts of every budget go to the server's log alone, never in the
+ * answer's data.
+ */
+export function budgetUsedUp(task: string, use: BudgetUse): NextlyError {
+  const why =
+    use.budget === "person"
+      ? `it would take ${BUDGET_WORDS.person} past its limit. ${use.used} of ${use.limit} is used this month (estimated), and the budget starts again on ${use.startsAgain} (UTC).`
+      : `it would take ${BUDGET_WORDS[use.budget]} past its limit. The budget starts again on ${use.startsAgain} (UTC).`;
+  return aiRunError(
+    "AI_BUDGET_USED_UP",
+    `The AI task "${task}" wasn't run: ${why} Nothing was sent to a model.`,
+    { task, budget: use.budget, used: use.used, limit: use.limit },
+    // Core answers a refusal carrying this with `Retry-After` over REST.
+    { retryAfterSeconds: use.retryAfterSeconds }
+  );
+}
+
+/**
+ * A monthly budget applies to the run, and a model it may call has no price,
+ * so its cost can't be estimated against the budget. Refused before anything
+ * is read or sent; a price of zero is a price, for a model run locally.
+ */
+export function modelNotPriced(
+  task: string,
+  provider: string,
+  model: string
+): NextlyError {
+  return aiRunError(
+    "AI_MODEL_NOT_PRICED",
+    `The AI task "${task}" wasn't run: a monthly AI budget applies to it, and the model "${model}" on the AI provider "${provider}" has no price, so its cost can't be estimated. Give the model a price in the AI settings (a local model can be given a price of zero). Nothing was read or sent to a model.`,
+    { task, provider, model }
   );
 }
 

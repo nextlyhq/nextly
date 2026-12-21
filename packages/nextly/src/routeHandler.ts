@@ -112,7 +112,6 @@ import {
   ensureServicesInitialized,
   setHandlerConfig,
 } from "./route-handler";
-import { handleDevSchemaRequest } from "./route-handler/dev-schema-handler";
 import {
   answerConditional,
   markConditional,
@@ -237,6 +236,8 @@ export const DIRECT_DISPATCH_SERVICES: ReadonlySet<string> = new Set<string>([
   "previewUrl",
   // The command line's sign-in and a person's list of their sign-ins.
   "cliSignIn",
+  // The approval page's read and decision (`/api/approvals/:id`).
+  "approvalPage",
   "dashboard",
   "documentLock",
   "translations",
@@ -542,6 +543,18 @@ async function serveServiceRequest(
   // the rest, and parse their own JSON. The handler boots the site itself.
   if (service === "cliSignIn") {
     return handleCliSignInRequest(req, method, routeParams);
+  }
+
+  // ==================== APPROVAL PAGE DIRECT DISPATCH ====================
+  // The approval page's read and decision (@experimental): a session only,
+  // owned by its handlers, which parse their own JSON. Its own branch, never
+  // the command door's, so no bearer reaches a decision by its path. Loaded
+  // when asked: the runner reaches the Direct API and the operation list.
+  if (service === "approvalPage") {
+    const { handleApprovalPageRequest } = await import(
+      "./api/approvals/page-wiring"
+    );
+    return handleApprovalPageRequest(req, method ?? "", routeParams);
   }
 
   // ==================== LANGUAGES DIRECT DISPATCH ====================
@@ -976,11 +989,6 @@ function isWidgetPreviewsPath(params: string[]): boolean {
 }
 
 async function handlePost(req: Request, params: string[]) {
-  if (params[0] === "_dev" && isDevServerRuntime()) {
-    return withinBuiltInLimit(() =>
-      handleDevSchemaRequest(req, params, "POST")
-    );
-  }
   return handleServiceRequest(req, params, "POST");
 }
 
@@ -996,11 +1004,6 @@ async function handlePatch(req: Request, params: string[]) {
 }
 
 async function handleDelete(req: Request, params: string[]) {
-  if (params[0] === "_dev" && isDevServerRuntime()) {
-    return withinBuiltInLimit(() =>
-      handleDevSchemaRequest(req, params, "DELETE")
-    );
-  }
   return handleServiceRequest(req, params, "DELETE");
 }
 

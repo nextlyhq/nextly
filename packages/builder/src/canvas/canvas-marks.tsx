@@ -18,7 +18,6 @@
 
 import type { BreakpointSet } from "@nextlyhq/blocks-engine";
 import { INSTANCE_ATTRIBUTE, NODE_ID_ATTRIBUTE } from "@nextlyhq/blocks-react";
-import { AlertCircle, CircleCheck, Split } from "lucide-react";
 import * as React from "react";
 
 import type { Rect } from "../geometry";
@@ -44,6 +43,12 @@ import {
   nodeAddressOf,
   SELECTED_ATTRIBUTE,
 } from "./canvas";
+import {
+  ConditionTab,
+  conditionWords,
+  isConditionMarkKind,
+  type ConditionMarkKind,
+} from "./canvas-condition-words";
 import { DEVICE_HIDDEN_ATTRIBUTE } from "./canvas-device-hidden";
 import { useCanvasFrame } from "./canvas-frame-context";
 import {
@@ -676,23 +681,6 @@ function takesTheTop(side: ToolbarPlacement["side"]): boolean {
   return side !== "inside";
 }
 
-/** What a conditioned block's badge says about who sees it. */
-type ConditionMarkKind = "conditional" | "unchecked" | "shown";
-
-/** Whether a conditioned block's attribute names a kind its tab can say. */
-function isConditionMarkKind(value: string | null): value is ConditionMarkKind {
-  return value === "conditional" || value === "unchecked" || value === "shown";
-}
-
-/** The words on a conditioned block's badge. */
-function conditionWords(
-  condition: ConditionMarkKind,
-  shownLabel: string
-): string {
-  if (condition === "unchecked") return "Can’t be checked";
-  return condition === "shown" ? shownLabel : "Conditional";
-}
-
 /** What the marks are drawn for besides what the canvas marks on the page. */
 interface MarkInputs {
   /** The block a Layers row points at, or `null`. */
@@ -1217,12 +1205,6 @@ function AtRestTabsView({
   shownLabel: string;
 }): React.JSX.Element {
   const { condition, entryContent } = mark;
-  const Icon =
-    condition === "unchecked"
-      ? AlertCircle
-      : condition === "shown"
-        ? CircleCheck
-        : Split;
   return (
     <span className="nx-canvas-mark__tabs">
       {entryContent === undefined ? null : (
@@ -1231,10 +1213,7 @@ function AtRestTabsView({
         </span>
       )}
       {condition === undefined ? null : (
-        <span className="nx-canvas-mark__tab" data-tab={condition}>
-          <Icon aria-hidden="true" size={12} />
-          {conditionWords(condition, shownLabel)}
-        </span>
+        <ConditionTab condition={condition} shownLabel={shownLabel} />
       )}
     </span>
   );

@@ -1,4 +1,7 @@
-import type { PluginContext } from "@nextlyhq/plugin-sdk";
+import {
+  UnrecoverableJobError,
+  type PluginContext,
+} from "@nextlyhq/plugin-sdk";
 
 import { readAccountPrincipals } from "../core/adapter";
 import type { AccountsCore, OneTimeSecrets } from "../core/ports";
@@ -7,6 +10,8 @@ import type { PasswordPacer } from "../flows/pacer";
 import {
   carriesSecrets,
   fieldsFromSecrets,
+  sentWithoutOnceExpired,
+  type SecretKind,
   withoutSecrets,
 } from "../flows/secret-fields";
 import { sweepUnverifiedAccounts } from "../flows/sweep-unverified";
@@ -21,7 +26,11 @@ import {
 } from "../storage/sent-emails";
 import { sweepSessions } from "../storage/sessions";
 
-import { emailVariables, templateSlug } from "./emails";
+import {
+  emailVariables,
+  templateSlug,
+  templateSlugWithoutCode,
+} from "./emails";
 import {
   SEND_EMAIL_JOB,
   type QueuedAccountsEmail,
@@ -108,9 +117,20 @@ export function accountPrincipals(ctx: PluginContext): AccountPrincipals {
  *
  * Its secrets are derived again from their refs for this attempt alone,
  * and never leave it: an error that names one is thrown with it blanked
- * out, as the runner keeps the error on the job's row. An email whose
- * secret is spent, replaced or expired is not sent, since its link or code
- * would be refused; the job ends, and the log says which and why.
+ * out, as the runner keeps the error on the job's row.
+ *
+ * Each secret is judged on its own, by core, at this attempt:
+ *
+ * - Every one works: the email is sent whole.
+ * - The link works and only the code beside it has expired, as when the job
+ *   queue ran too late for it: the email is sent with its link alone, by a
+ *   template that says nothing of a code.
+ * - The link has expired: nothing is sent, and the job fails at once, with a
+ *   code saying so, since no retry brings the link back and someone is
+ *   waiting for an email that will not come.
+ * - Any secret was spent or replaced: nothing is sent, and the job ends. A
+ *   newer email carries what works now, or nothing is left to do, so there
+ *   is nothing for an operator to mend; the log says which and why.
  */
 export async function sendQueuedEmail(
   ctx: EmailContext,
@@ -119,7 +139,7 @@ export async function sendQueuedEmail(
   atSend: SecretsAtSend
 ): Promise<void> {
   if (await emailSentBy(ctx.db, attempt.jobId)) return;
-  const revealed = await revealSecrets(email, atSend);
+  const revealed = await revealSecrets(email, attempt, atSend);
   if (revealed === null) return;
   let sent: { success: boolean };
   try {
@@ -127,7 +147,7 @@ export async function sendQueuedEmail(
     // record with the account when it is reported deleted; an invitation
     // to an address with no account names nobody.
     sent = await ctx.services.email.sendWithTemplate(
-      templateSlug(email.kind),
+      revealed.slug,
       email.to,
       emailVariables({ ...email, ...revealed.fields }),
       email.accountId === null
@@ -144,42 +164,136 @@ export async function sendQueuedEmail(
   }
   if (!sent.success) throw new Error(`The ${email.kind} email did not send.`);
   await recordEmailSent(ctx.db, ctx.dialect, attempt.jobId, attempt.now);
+  if (revealed.leftOut.length > 0) {
+    atSend.logger.warn(
+      "[accounts] an email was sent without its code, which expired before the job queue ran",
+      {
+        kind: email.kind,
+        accountId: email.accountId,
+        leftOut: revealed.leftOut,
+      }
+    );
+  }
 }
 
 /**
- * A queued email's secret fields, rebuilt from their refs, with the
- * secrets themselves; null, logged, when one can no longer be used. An
- * email that carries no secret has none, and a row queued before secrets
- * were queued by ref still holds its own.
+ * The code a job fails with when its email's link expired before it could
+ * be sent: kept on the job's row and in the failed-job alert.
+ */
+export const EMAIL_LINK_EXPIRED = "ACCOUNTS_EMAIL_LINK_EXPIRED";
+
+/** What a send puts back in a queued email, and the template it goes by. */
+interface RevealedEmail {
+  slug: string;
+  fields: Record<string, string>;
+  /** The secrets themselves, to blank out of an error. */
+  secrets: string[];
+  /** The fields left out, their secrets expired. */
+  leftOut: string[];
+}
+
+/** A secret core would not hand back, and why. */
+interface UnusableSecret {
+  field: string;
+  reason: "invalid" | "expired" | "spent";
+}
+
+/**
+ * A queued email's secret fields, rebuilt from their refs; null, logged,
+ * when one was spent or replaced, so the email is not to be sent. Every
+ * secret is asked for before any of this is decided, so an expired one
+ * never hides that another was replaced. An email that carries no secret
+ * has none, and a row queued before secrets were queued by ref still holds
+ * its own.
+ *
+ * @throws UnrecoverableJobError when the link the email is for has expired
  */
 async function revealSecrets(
   email: QueuedAccountsEmail,
+  attempt: SendAttempt,
   atSend: SecretsAtSend
-): Promise<{ fields: Record<string, string>; secrets: string[] } | null> {
-  if (!carriesSecrets(email.kind) || email.refs === undefined)
-    return { fields: {}, secrets: [] };
+): Promise<RevealedEmail | null> {
+  const { kind } = email;
+  const whole = templateSlug(kind);
+  if (!carriesSecrets(kind) || email.refs === undefined)
+    return { slug: whole, fields: {}, secrets: [], leftOut: [] };
+
   const secrets: Record<string, string> = {};
+  const unusable: UnusableSecret[] = [];
   for (const [field, ref] of Object.entries(email.refs)) {
     const revealed = await atSend.secrets.reveal({ ref });
-    if (!revealed.ok) {
-      atSend.logger.warn(
-        "[accounts] a queued email was not sent: its secret can no longer be used",
-        {
-          kind: email.kind,
-          accountId: email.accountId,
-          field,
-          reason: revealed.reason,
-        }
-      );
-      return null;
-    }
-    secrets[field] = revealed.secret;
+    if (revealed.ok) secrets[field] = revealed.secret;
+    else unusable.push({ field, reason: revealed.reason });
+  }
+  const leftOut = unusable.map(({ field }) => field);
+  const stops = unusable.filter(
+    ({ field, reason }) =>
+      reason !== "expired" || !sentWithoutOnceExpired(kind, field)
+  );
+  if (stops.length > 0) {
+    notSent(email, kind, attempt, stops, atSend.logger);
+    return null;
   }
 
   return {
-    fields: fieldsFromSecrets(atSend.settings, email.kind, secrets),
+    slug: leftOut.length === 0 ? whole : templateSlugWithoutCode(kind),
+    fields: fieldsFromSecrets(atSend.settings, kind, secrets, leftOut),
     secrets: Object.values(secrets),
+    leftOut,
   };
+}
+
+/**
+ * Logs why an email was not sent, naming no secret, and fails its job when
+ * the reason is that its link expired first. Any secret known to be spent or
+ * replaced ends the job quietly, however late: what mattered has been done
+ * since, or a newer email's job says how that one went.
+ *
+ * It only chooses how the job ends: the email is not sent either way.
+ *
+ * @throws UnrecoverableJobError when the link has expired
+ */
+function notSent(
+  email: QueuedAccountsEmail,
+  kind: SecretKind,
+  attempt: SendAttempt,
+  stops: readonly UnusableSecret[],
+  logger: FlowDeps["logger"]
+): void {
+  const about = { kind, accountId: email.accountId, unusable: stops };
+  const superseded = stops.some(
+    ({ field, reason }) =>
+      reason === "spent" ||
+      (reason === "invalid" &&
+        !mayBeRemoved(email.refsExpireAt?.[field], attempt.now))
+  );
+  if (superseded) {
+    logger.warn(
+      "[accounts] a queued email was not sent: its secret can no longer be used",
+      about
+    );
+    return;
+  }
+  logger.warn(
+    "[accounts] a queued email was not sent: its link expired before the job queue ran",
+    about
+  );
+  throw new UnrecoverableJobError(EMAIL_LINK_EXPIRED);
+}
+
+/** How long past its expiry core keeps a secret, and says `expired` of it, before removing it. */
+const EXPIRED_KEPT_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Whether core may have removed a secret that expired at `expiresAt`, so its
+ * `invalid` no longer means the secret was replaced. Until then core says
+ * `expired` of an expired one. False for a job queued with no time.
+ */
+function mayBeRemoved(expiresAt: string | undefined, now: Date): boolean {
+  return (
+    expiresAt !== undefined &&
+    now.getTime() > Date.parse(expiresAt) + EXPIRED_KEPT_MS
+  );
 }
 
 /** The text with every secret in it blanked out. */
