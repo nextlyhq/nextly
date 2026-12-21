@@ -220,17 +220,18 @@ language moves every translation of its document when the release runs.
 
 ## Filtering on the public site
 
-Use the standard field-filter syntax with the column name `status`:
+Ask for published entries with the read's own `status` option:
 
 ```typescript
 import { nextly } from "nextly";
 
 // Public list page — only published posts. A trusted read returns drafts
-// too, so the filter is what keeps them off the page.
+// too, so `status` is what keeps them off the page, a translation still in
+// draft included.
 const published = await nextly.find({
   collection: "posts",
   overrideAccess: true,
-  where: { status: { equals: "published" } },
+  status: "published",
 });
 
 // Admin-only path — every entry the signed-in person may read, drafts
@@ -242,7 +243,7 @@ The `nextly` proxy above reads the Nextly the process has started, and waits for
 
 Use `await getNextly({ config })` unless you know the process has been initialised. It initialises rather than assuming, so it is correct in both cases; the proxy is the lighter import for code that provably runs after initialisation.
 
-The query shape (`{ status: { equals: "published" } }`) works identically across all three dialects. The system column is indexed, so filtering by status is fast even on large tables.
+The `status` option scopes the read's translations too. A `where` filter on the column (`{ status: { equals: "published" } }`) is also accepted and works identically across all three dialects, but it filters the document's main row only, so on a trusted read a published post can still show a translation that is a draft. The system column is indexed, so filtering by status is fast even on large tables.
 
 ## Admin behaviour
 
