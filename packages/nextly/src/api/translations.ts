@@ -20,6 +20,7 @@ import { callerMayPerform } from "../auth/access/route-gate-adapters";
 import {
   readLanguagesFor,
   withRuleLanguage,
+  type RuleLanguage,
 } from "../auth/access/rule-language";
 import { canReadEntity, readAccessCaller } from "../auth/entity-read-access";
 import { capabilityLanguageOf } from "../auth/middleware";
@@ -424,24 +425,82 @@ export async function readableLocalizedSources<
 }
 
 /**
- * The localized sources of `slugs` that `caller` may read when working in `locale`: the read
- * decision the worklist makes, told the language worked on and those its titles are read in.
- * One decision for every reader of it, so the worklist and the menu that offers it cannot judge
- * a rule that answers by language differently.
+ * What the worklist asks of a Single's read besides its language: each language's translation
+ * state, which tells the rule every language (`readLanguagesFor`). `singleWork` reads with it,
+ * and the menu's read of a Single is framed by it, so the two are told the same languages.
+ */
+const SINGLE_WORKLIST_READ = { translationStatus: true } as const;
+
+/**
+ * The languages a read rule is told when the worklist reads an entity of `kind` in `locale`: for
+ * a collection, the language worked on and those its titles are read in; for a Single, what its
+ * read with `SINGLE_WORKLIST_READ` is told.
+ */
+function worklistReadLanguage(
+  kind: "collection" | "single",
+  locale: string
+): RuleLanguage {
+  const localization = configuredLocalization();
+  if (kind === "single") {
+    return readLanguagesFor(
+      localization,
+      locale,
+      undefined,
+      SINGLE_WORKLIST_READ
+    );
+  }
+  const titleLanguages = readLanguagesFor(localization, undefined).locales;
+  return { locale, locales: [...new Set([...titleLanguages, locale])] };
+}
+
+/**
+ * The localized entities of `slugs`, all of one `kind`, that `caller` may read when working in
+ * `locale`: the read decision the worklist makes, told the languages its read of that kind is
+ * (`worklistReadLanguage`). One decision for every reader of it, so the worklist and the menu
+ * that offers it cannot judge a rule that answers by language differently.
  */
 function readableInLanguage(
   caller: ReadCaller,
   locale: string,
-  slugs: readonly string[]
+  slugs: readonly string[],
+  kind: "collection" | "single" = "collection"
 ): Promise<Set<string>> {
-  const titleLanguages = readLanguagesFor(
-    configuredLocalization(),
-    undefined
-  ).locales;
-  return withRuleLanguage(
-    { locale, locales: [...new Set([...titleLanguages, locale])] },
-    () => readableCollections(caller, slugs)
+  return withRuleLanguage(worklistReadLanguage(kind, locale), () =>
+    readableCollections(caller, slugs)
   );
+}
+
+/**
+ * `readableInLanguage` for menus: a read that cannot be decided counts as refused. One rule
+ * failing fails a batch, so a failed batch is asked again one entity at a time, and only the
+ * entity whose rule fails is left out.
+ */
+async function readableOrRefused(
+  caller: ReadCaller,
+  target: string,
+  slugs: readonly string[],
+  kind: "collection" | "single"
+): Promise<Set<string>> {
+  try {
+    return await readableInLanguage(caller, target, slugs, kind);
+  } catch {
+    const readable = new Set<string>();
+    for (const slug of slugs) {
+      try {
+        if (
+          (await readableInLanguage(caller, target, [slug], kind)).has(slug)
+        ) {
+          readable.add(slug);
+        }
+      } catch (cause) {
+        consoleLogger.warn(
+          "[translations] Could not tell whether the reader may read an entity; counted as no",
+          { slug, target, cause }
+        );
+      }
+    }
+    return readable;
+  }
 }
 
 /**
@@ -470,24 +529,15 @@ export async function translatableIn(
   target: string,
   kinds: ReadonlyMap<string, "collection" | "single">
 ): Promise<Set<string>> {
-  const slugs = [...kinds.keys()];
-  let readable: Set<string>;
-  try {
-    readable = await readableInLanguage(caller, target, slugs);
-  } catch {
-    // One entity's rule failing fails the whole read; asked one at a time, it fails alone.
-    readable = new Set();
-    for (const slug of slugs) {
-      try {
-        if ((await readableInLanguage(caller, target, [slug])).has(slug)) {
-          readable.add(slug);
-        }
-      } catch (cause) {
-        consoleLogger.warn(
-          "[translations] Could not tell whether the reader may read an entity; counted as no",
-          { slug, target, cause }
-        );
-      }
+  // Each kind is read as the worklist reads it, so a Single is told every language here too.
+  const readable = new Set<string>();
+  for (const kind of ["collection", "single"] as const) {
+    const slugs = [...kinds]
+      .filter(([, of]) => of === kind)
+      .map(([slug]) => slug);
+    if (slugs.length === 0) continue;
+    for (const slug of await readableOrRefused(caller, target, slugs, kind)) {
+      readable.add(slug);
     }
   }
   const translatable = new Set<string>();
@@ -835,7 +885,7 @@ async function singleWork(
         overrideAccess: false,
         routeAuthorized: false,
         locale,
-        translationStatus: true,
+        ...SINGLE_WORKLIST_READ,
         depth: 0,
         status: "all",
       });

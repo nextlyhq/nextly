@@ -139,6 +139,18 @@ async function boot(dialect: TestDialect): Promise<void> {
         localized: true,
         fields: [text({ name: "headline", localized: true })],
       }),
+      // Readable unless German is among the languages the read is told: the worklist reads a
+      // Single with every language's state, so it is told German in every target language.
+      defineSingle({
+        slug: "fenced-notice",
+        localized: true,
+        access: {
+          read: ({ locales }: AccessRuleContext) =>
+            !(locales ?? []).includes("de"),
+          update: () => true,
+        },
+        fields: [text({ name: "headline", localized: true })],
+      }),
     ],
   });
   const seeder = app().getService("permissionSeedService") as unknown as {
@@ -395,6 +407,47 @@ describe.each(getConfiguredTestDialects())(
 
       // `workspaceOf` asserts the answer is a 200: one entity's rule throwing fails nothing.
       expect((await workspaceOf(both)).translatableEntities).toEqual(["posts"]);
+    });
+
+    it("names the Singles the worklist lists work for, its read told the same languages", async () => {
+      await boot(dialect);
+      for (const slug of ["notice", "fenced-notice"]) {
+        await app().nextly.updateSingle({
+          slug,
+          locale: "en",
+          // A first write of a Single's document: nothing read before, so nothing to keep.
+          data: { headline: `About ${slug}`, _overwrite: true },
+          overrideAccess: true,
+        } as never);
+      }
+      const singles = ["notice", "fenced-notice"];
+      const translator = await reader("fenced-translator", [
+        ["read", singles],
+        ["update", singles],
+      ]);
+
+      const listed = new Set<string>();
+      for (const target of ["fr", "de"]) {
+        const response = await send(
+          translator,
+          "GET",
+          `translations?locale=${target}`
+        );
+        expect(response.status).toBe(200);
+        const body = (await response.json()) as {
+          items?: Array<{ kind: string; collection: string }>;
+        };
+        for (const row of body.items ?? []) {
+          if (row.kind === "single") listed.add(row.collection);
+        }
+      }
+      const named = (
+        (await workspaceOf(translator)).translatableEntities as string[]
+      ).filter(slug => singles.includes(slug));
+
+      expect(named).toEqual([...listed].sort());
+      // The control: one Single is named and listed, the fenced one neither.
+      expect(named).toEqual(["notice"]);
     });
 
     it("names the translated collections and Singles the reader may update, and no other", async () => {

@@ -6,6 +6,10 @@
  * Only a browser shows this whole: the server's answer for the reader, the
  * rail drawn from it, and the guard in front of each builder screen are three
  * layers, and a component test stubs at least one.
+ *
+ * It runs on the dev server (`DEV_SPECS` in `playwright.config.ts`): a
+ * production build turns the builder off, and its guard sends every reader to
+ * the dashboard before this page can say no.
  */
 import {
   expect,
@@ -18,6 +22,7 @@ import { fileAccount, test } from "./support/test";
 
 import { gotoAdmin } from "./support/admin";
 import { signInAsLimitedUser, type LimitedUser } from "./support/limited-user";
+import { waitForShellAnswers } from "./support/shell-geometry";
 
 // One signed-in user for the whole file: signing in spends the auth budget.
 test.describe.configure({ mode: "serial" });
@@ -64,9 +69,11 @@ test.afterAll(async () => {
 
 test("an author's rail has no Builders entry", async () => {
   await gotoAdmin(page, "");
-  // The rail has settled once Content is drawn: the control that the rail
-  // was read at all.
+  // Content is the control that the rail was read at all; Content can be drawn
+  // while Builders is still undecided, so its absence is read once every answer
+  // the rail waits on is in.
   await expect(rail(page).getByRole("link", { name: "Content" })).toBeVisible();
+  await waitForShellAnswers(page);
   await expect(rail(page).getByRole("link", { name: "Builders" })).toHaveCount(
     0
   );
