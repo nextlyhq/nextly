@@ -322,11 +322,10 @@ describe("the top bar's trail", () => {
     ];
     try {
       renderHeader(<Editor trail={ENTRY} title="Spring is here" />);
+      // Content, as plain text: the list is the one step with a page.
+      expect(stepsOf()).toEqual(["Content", "Blog posts", "Spring is here"]);
       const links = within(trail()).getAllByRole("link");
-      expect(links.map(link => link.textContent)).toEqual([
-        "Content",
-        "Blog posts",
-      ]);
+      expect(links.map(link => link.textContent)).toEqual(["Blog posts"]);
     } finally {
       branding.plugins = [];
     }

@@ -243,13 +243,17 @@ describe("EntryList header", () => {
     expect(within(trail).queryByRole("link", { name: /Dashboard/ })).toBeNull();
   });
 
-  it("starts the trail at Dashboard where the plugin declares the collection and its entry leaves it out", async () => {
+  it("starts the trail at Content where the plugin declares the collection and its entry leaves it out", async () => {
     state.plugins = [{ ...BUILDER, menu: [] }];
     renderWithProviders(<EntryList collectionSlug="notes" />);
     const trail = await screen.findByRole("navigation", { name: "Breadcrumb" });
+    // Content, as every list its plugin's entry does not hold, and no link.
     expect(
-      within(trail).getByRole("link", { name: /Dashboard/ })
-    ).toBeVisible();
+      within(trail)
+        .getAllByRole("listitem")
+        .map(item => item.textContent?.replace("/", "").trim())
+    ).toEqual(["Content", "Notes"]);
+    expect(within(trail).queryByText(/Dashboard/)).toBeNull();
     expect(
       within(trail).queryByRole("link", { name: "Site Builder" })
     ).toBeNull();
