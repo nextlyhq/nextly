@@ -233,6 +233,8 @@ export async function keepDeniedAtStored(input: {
   applyRules: (document: Record<string, unknown>) => Promise<void>;
   /** What the writer may not read; absent where nothing inside a container is hidden from anyone. */
   unread?: UnreadValues;
+  /** Rows of `update` an earlier pass settled, which stay as they are. */
+  settled?: WeakSet<object>;
 }): Promise<{
   /** The document to write: the update, with denied values kept from the row. */
   kept: Record<string, unknown>;
@@ -264,7 +266,8 @@ export async function keepDeniedAtStored(input: {
     input.update,
     permitted,
     stored,
-    permittedStored
+    permittedStored,
+    input.settled
   ) as Record<string, unknown>;
   for (const key of Object.keys(input.update)) {
     if (!hasOwn(permitted, key)) delete out[key];
@@ -856,10 +859,11 @@ function restoreDenied(
   before: unknown,
   permitted: unknown,
   live: unknown,
-  permittedLive: unknown
+  permittedLive: unknown,
+  settled?: WeakSet<object>
 ): unknown {
   if (Array.isArray(before)) {
-    return restoreArray(before, permitted, live, permittedLive);
+    return restoreArray(before, permitted, live, permittedLive, settled);
   }
   if (!isRecord(before)) return before;
   // The rules removed this whole level, so the row keeps what it has.
@@ -868,7 +872,8 @@ function restoreDenied(
     before,
     permitted,
     recordOrUndefined(live),
-    recordOrUndefined(permittedLive)
+    recordOrUndefined(permittedLive),
+    settled
   );
 }
 
@@ -876,7 +881,8 @@ function restoreArray(
   before: unknown[],
   permitted: unknown,
   live: unknown,
-  permittedLive: unknown
+  permittedLive: unknown,
+  settled?: WeakSet<object>
 ): unknown {
   // The rules removed the whole list, so the row keeps what it has.
   if (!Array.isArray(permitted)) return live;
@@ -890,11 +896,13 @@ function restoreArray(
   const out = before.map((row, index) => {
     const at = pairing(index);
     if (at !== undefined) paired.add(at);
+    if (isRecord(row) && settled?.has(row)) return row;
     return restoreDenied(
       row,
       permitted[index],
       at === undefined ? undefined : rows[at],
-      at === undefined ? undefined : itemAt(permittedLive, at)
+      at === undefined ? undefined : itemAt(permittedLive, at),
+      settled
     );
   });
   keepDeniedLiveOnlyRows(out, rows, paired, permittedLive);
@@ -1053,7 +1061,8 @@ function restoreRecord(
   before: Record<string, unknown>,
   permitted: Record<string, unknown>,
   live: Record<string, unknown> | undefined,
-  permittedLive: Record<string, unknown> | undefined
+  permittedLive: Record<string, unknown> | undefined,
+  settled?: WeakSet<object>
 ): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const key of Object.keys(before)) {
@@ -1065,7 +1074,8 @@ function restoreRecord(
           before[key],
           permitted[key],
           live?.[key],
-          permittedLive?.[key]
+          permittedLive?.[key],
+          settled
         )
       );
     } else if (live && hasOwn(live, key)) {

@@ -37,14 +37,14 @@ import "@/nextly/cached-read";
 /**
  * Blank-template root layout.
  *
- * Overrides templates/base/src/app/layout.tsx so the landing page can
- * use a distinctive font pairing (Bricolage Grotesque for display,
- * JetBrains Mono for tech accents). `metadataBase` is set so future
- * blank-template pages can use relative OG image URLs without breaking.
+ * Overrides templates/base/src/app/layout.tsx with the two faces imported
+ * above, Inter for text and JetBrains Mono for code. Pages are titled with
+ * the project's name, which you can change here. `metadataBase` is set so
+ * pages can use relative Open Graph image URLs.
  */
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
-  title: { default: "Nextly", template: "%s — Nextly" },
+  title: { default: "{{projectName}}", template: "%s — {{projectName}}" },
   description: "A Nextly project.",
 };
 

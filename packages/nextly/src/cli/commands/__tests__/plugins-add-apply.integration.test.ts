@@ -174,7 +174,40 @@ const SLOW = plugin(
   `{ name: "@acme/apply-slow", version: "1.0.0", nextly: "*" }`
 );
 
-const PLUGINS = [NOTES, DIFFERS, POSTINSTALL, NATIVE, ASKS, SLOW];
+/**
+ * A plugin whose collection is given the review workflow without drafts, which a site refuses
+ * when it loads the configuration: the add's type generation then ends the run.
+ */
+const REVIEWED: FixturePlugin = {
+  manifest: {
+    name: "@acme/apply-reviewed",
+    version: "1.0.0",
+    type: "module",
+    exports: "./index.js",
+    keywords: ["nextly-plugin"],
+    nextly: declared("reviewedPlugin", {
+      collections: ["acme_reviewed_notes"],
+    }),
+  },
+  entry: `import { reviewWorkflow } from "nextly/config";
+export const reviewedPlugin = {
+  name: "@acme/apply-reviewed",
+  version: "1.0.0",
+  nextly: "*",
+  contributes: {
+    collections: [
+      {
+        slug: "acme_reviewed_notes",
+        fields: [{ name: "title", type: "text" }],
+        workflow: reviewWorkflow(),
+      },
+    ],
+  },
+};
+`,
+};
+
+const PLUGINS = [NOTES, DIFFERS, POSTINSTALL, NATIVE, ASKS, SLOW, REVIEWED];
 
 /** Each plugin as the registry serves it, and the dependency that builds. */
 const PACKAGES: Record<string, unknown> = {
@@ -351,6 +384,14 @@ function project(): Project {
     writeFileSync(join(dir, "package.json"), JSON.stringify(each.manifest));
     writeFileSync(join(dir, "index.js"), each.entry);
   }
+  // `nextly` resolvable from the store, as a package manager makes a plugin's peer resolvable
+  // from where it installs it: a plugin entry that imports from it loads.
+  mkdirSync(join(store, "node_modules"), { recursive: true });
+  symlinkSync(
+    join(REPO, "packages/nextly"),
+    join(store, "node_modules", "nextly"),
+    "dir"
+  );
   const ran = join(root, "pnpm-ran.txt");
   writeFileSync(join(bin, "pnpm-stand-in.cjs"), STAND_IN);
   const node = JSON.stringify(process.execPath);
@@ -546,6 +587,48 @@ describe("a failure at each file step leaves every project file as it was", () =
           chmodSync(generated, 0o555);
         },
       });
+    },
+    NEXTLY_RUN_TIMEOUT
+  );
+});
+
+describe("a step ended by the command it reuses says why", () => {
+  it(
+    "names the configuration error the type generation stopped on, and puts every file back",
+    async () => {
+      const site = project();
+      const before = everyFile(site.cwd);
+
+      const run = await add(site, ["@acme/apply-reviewed", "--yes"]);
+      const said = run.stdout + run.stderr;
+
+      expect(run.status, said).toBe(1);
+      expect(run.stdout).toContain("Failed at types");
+      // The refusal itself, not only that the step ended with a code: in the result on
+      // standard output too, which a reader of that alone (a log, a pipe) is left with.
+      expect(said).toContain("(WORKFLOW_CANNOT_ATTACH)");
+      expect(run.stdout).toContain("(WORKFLOW_CANNOT_ATTACH)");
+      expect(run.stdout).toContain("acme_reviewed_notes");
+      expect(run.stdout).not.toContain("after the error printed above");
+      expect(everyFile(site.cwd)).toEqual(before);
+    },
+    NEXTLY_RUN_TIMEOUT
+  );
+
+  it(
+    "gives that error's code in the --json document",
+    async () => {
+      const site = project();
+
+      const run = await add(site, ["@acme/apply-reviewed", "--yes", "--json"]);
+
+      expect(run.status, run.stdout + run.stderr).toBe(1);
+      const document = JSON.parse(run.stdout) as {
+        errors: Array<{ code: string; cause: string | null }>;
+      };
+      expect(document.errors.map(error => error.code)).toContain(
+        "WORKFLOW_CANNOT_ATTACH"
+      );
     },
     NEXTLY_RUN_TIMEOUT
   );

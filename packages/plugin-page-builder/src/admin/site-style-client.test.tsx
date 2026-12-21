@@ -383,6 +383,60 @@ describe("a save merged onto the newest stored copy", () => {
     expect(freshReads).toBe(1);
   });
 
+  describe("made from a copy whose last refresh failed", () => {
+    // An edit can be waiting to be saved when the refresh fails: it is sent
+    // from the older copy still held, after a colleague's newer save.
+    const colleague = { ...hero, label: "Their hero" };
+    let current = { classes: [card, hero, promo], _rev: "6" };
+    beforeEach(() => {
+      current = { classes: [card, colleague, promo], _rev: "6" };
+      readAnswer = {
+        data: { classes: [card, hero], _rev: "5" },
+        isPending: false,
+        error: new Error("timed out"),
+      };
+      // The server judges each write by the version it names.
+      writeBehaviour = async () => {
+        const sent = writes.at(-1) as typeof current;
+        if (sent._rev !== current._rev) throw staleRefusal(current._rev);
+        current = { ...current, ...sent, _rev: "7" };
+        return { id: "1", _rev: "7" };
+      };
+    });
+    const renamed = { ...card, label: "Promo card" };
+
+    it("is refused, then stored merged, with the colleague's change kept", async () => {
+      freshAnswer = () => current;
+      const { result } = renderHook(() => useSaveSiteStyle());
+      let verdict: unknown;
+      await act(async () => {
+        verdict = await result.current.save("classes", [renamed, hero], {
+          base: [card, hero],
+        });
+      });
+      expect(verdict).toMatchObject({ saved: true });
+      expect(current.classes).toEqual([renamed, colleague, promo]);
+      // None of the writes claimed to overwrite whatever is stored.
+      expect(overwrites).toEqual([undefined, undefined]);
+    });
+
+    it("stores nothing while the styles still can't be read, and says it was not saved", async () => {
+      freshAnswer = () => {
+        throw new Error("timed out");
+      };
+      const before = current;
+      const { result } = renderHook(() => useSaveSiteStyle());
+      let verdict: unknown;
+      await act(async () => {
+        verdict = await result.current.save("classes", [renamed, hero], {
+          base: [card, hero],
+        });
+      });
+      expect(verdict).toMatchObject({ saved: false });
+      expect(current).toBe(before);
+    });
+  });
+
   it("answers the true conflicts it settled, with who caused them", async () => {
     // Both changed card's name: mine is kept and the conflict is described,
     // naming Sam because exactly one save came between versions 5 and 6.

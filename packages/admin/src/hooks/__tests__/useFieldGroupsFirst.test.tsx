@@ -34,13 +34,6 @@ vi.mock("@admin/services/collectionApi", async importOriginal => ({
   ...(await importOriginal<typeof import("@admin/services/collectionApi")>()),
   collectionApi: { create: createCollection },
 }));
-const { writeFieldGroup, writeCollection } = vi.hoisted(() => ({
-  writeFieldGroup: vi.fn(async () => ({})),
-  writeCollection: vi.fn(async () => ({})),
-}));
-vi.mock("@admin/services/schemaFileApi", () => ({
-  schemaFileApi: { writeFieldGroup, writeCollection },
-}));
 vi.mock("@admin/services/addressCheckApi", () => ({
   addressCheckApi: {
     check: async (kind: string, address: string) => ({
@@ -120,8 +113,6 @@ const usesHero = [
 afterEach(() => {
   createGroup.mockClear();
   createCollection.mockClear();
-  writeFieldGroup.mockClear();
-  writeCollection.mockClear();
   created.length = 0;
   for (const address of ["hero", "promo", "banner"]) {
     removeUnsavedEntity("field-group", address);
@@ -161,10 +152,6 @@ describe("useFieldGroupsFirst", () => {
     expect(createGroup.mock.calls.map(([payload]) => payload.slug)).toEqual([
       "hero",
     ]);
-    // Written to the schema file, as a field group's own first save writes it.
-    expect(writeFieldGroup).toHaveBeenCalledWith(
-      expect.objectContaining({ slug: "hero" })
-    );
     expect(unsavedEntity("field-group", "hero")).toBeUndefined();
     expect(unsavedEntity("field-group", "promo")).toBeDefined();
   });
@@ -273,10 +260,6 @@ describe("useFieldGroupsFirst", () => {
 
     expect(refused).toBeNull();
     expect(created).toEqual(["collection:authors", "field-group:hero"]);
-    // Written to the schema file, as a collection's own first save writes it.
-    expect(writeCollection).toHaveBeenCalledWith(
-      expect.objectContaining({ slug: "authors" })
-    );
     expect(unsavedEntity("collection", "authors")).toBeUndefined();
   });
 

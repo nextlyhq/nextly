@@ -789,6 +789,12 @@ export async function refuseCompanionColumnsThatCannotHold(
   if (recordedBefore === undefined) return;
   const reasons: string[] = [];
   const errors: { path: string; code: string; message: string }[] = [];
+  const judged: {
+    kind: I18nTransitionKind;
+    slug: string;
+    entity: ReturnType<typeof localizableConfigEntities>[number][1][number];
+    tableName: string;
+  }[] = [];
   for (const [kind, group, resolveTableName] of localizableConfigEntities(
     config,
     fieldGroupTable
@@ -797,25 +803,38 @@ export async function refuseCompanionColumnsThatCannotHold(
       // Every entity kept per language: a translated one, or any under
       // `experimental.perLanguageStorage`, whose translatable fields live in its companion too.
       if (!entity.slug || !storesPerLanguage(entity)) continue;
-      const tableName = resolveTableName(entity);
-      const live = await liveCompanionColumns(adapter, tableName);
-      if (live.length === 0) continue;
-      const fields = entity.fields ?? [];
-      const translated = new Set(resolveLocalizedFieldNames(fields, true));
-      const { refused } = judgeCompanionColumns({
-        fields: fields.filter(f => translated.has(f.name)),
-        recordedBefore:
-          recordedBeforeOf(recordedBefore, kind, entity.slug) ?? null,
-        live,
-        dialect: adapter.dialect,
-        builtBy: "codeFirst",
+      judged.push({
+        kind,
+        slug: entity.slug,
+        entity,
+        tableName: resolveTableName(entity),
       });
-      for (const { refusal } of refused) {
-        errors.push({ ...refusal, path: `${entity.slug}.${refusal.path}` });
-        reasons.push(
-          `The translations table for "${entity.slug}" (${tableName}_locales): ${refusal.message}`
-        );
-      }
+    }
+  }
+  // Every companion's columns from one read of the catalog (`liveColumnsOfEach`): this only
+  // judges, changing no table, so the read holds for each of them, where reading companion by
+  // companion cost a round trip per translated entity.
+  const liveByTable = await liveColumnsOfEach(
+    adapter,
+    judged.map(({ tableName }) => `${tableName}_locales`)
+  );
+  for (const { kind, slug, entity, tableName } of judged) {
+    const live = liveByTable.get(`${tableName}_locales`) ?? [];
+    if (live.length === 0) continue;
+    const fields = entity.fields ?? [];
+    const translated = new Set(resolveLocalizedFieldNames(fields, true));
+    const { refused } = judgeCompanionColumns({
+      fields: fields.filter(f => translated.has(f.name)),
+      recordedBefore: recordedBeforeOf(recordedBefore, kind, slug) ?? null,
+      live,
+      dialect: adapter.dialect,
+      builtBy: "codeFirst",
+    });
+    for (const { refusal } of refused) {
+      errors.push({ ...refusal, path: `${slug}.${refusal.path}` });
+      reasons.push(
+        `The translations table for "${slug}" (${tableName}_locales): ${refusal.message}`
+      );
     }
   }
   if (errors.length === 0) return;
@@ -1304,15 +1323,32 @@ export async function liveColumnsOf(
   adapter: CompanionIntrospectAdapter,
   tableName: string
 ): Promise<readonly ColumnSpec[]> {
+  return (await liveColumnsOfEach(adapter, [tableName])).get(tableName) ?? [];
+}
+
+/**
+ * `liveColumnsOf` for several tables from one read of the catalog: each name's columns, empty for
+ * one that is missing. For a caller that reads many tables with no change to them in between,
+ * which table by table cost a round trip of each catalog query per table.
+ */
+async function liveColumnsOfEach(
+  adapter: CompanionIntrospectAdapter,
+  tableNames: readonly string[]
+): Promise<Map<string, readonly ColumnSpec[]>> {
   const { introspectLiveSnapshot } = await import(
     "../../schema/pipeline/diff/introspect-live"
   );
   const snapshot = await introspectLiveSnapshot(
     adapter.getDrizzle(),
     adapter.dialect,
-    [tableName]
+    [...new Set(tableNames)]
   );
-  return snapshot.tables.find(t => t.name === tableName)?.columns ?? [];
+  return new Map(
+    tableNames.map(name => [
+      name,
+      snapshot.tables.find(t => t.name === name)?.columns ?? [],
+    ])
+  );
 }
 
 /**

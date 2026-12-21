@@ -191,7 +191,7 @@ export const POST = withErrorHandler(async (request: Request) => {
   }
   const validated = parsed.data;
 
-  // Same rules as the ui-schema.json mirror (see api/fields-payload).
+  // Same rules as ui-schema.json has (see api/fields-payload).
   assertValidFieldsPayload(validated.fields);
 
   // Validated by assertValidFieldsPayload above; cast through `unknown`

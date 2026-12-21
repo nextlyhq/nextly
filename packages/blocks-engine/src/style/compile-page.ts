@@ -104,6 +104,7 @@ import {
   orderedNamedClassPositions,
   ownLooksRead,
   starredLooksOf,
+  textStylesOf,
   usableNamedClassPositions,
 } from "./named-class";
 import {
@@ -311,7 +312,8 @@ export function compilePageCss(
     )
   );
 
-  // Element defaults, below block defaults and above nothing. A tag reaches a
+  // Element defaults, below block defaults and above nothing, at the weight
+  // of a bare element (`0-0-1`), so any class beats them. A tag reaches a
   // SELECTOR exactly as a block type does, so it is held to a closed list
   // rather than escaped: these are the elements the block library renders text
   // as, and a caller naming anything else is not describing this document's
@@ -335,6 +337,72 @@ export function compilePageCss(
           trace,
           mayFetchUrl,
           weightlessAnchor: defaultsAnchor,
+          elementWeight: true,
+        }
+      )
+    );
+  }
+
+  // The Site text rows a text style replaces, after the defaults at the same
+  // weight, on the elements that wear none of the site's text styles: a
+  // block wearing one takes its look whole, never laid over its level's row.
+  // The text styles are the ones the class tier writes, read the same way.
+  const rows = ctx.elementRows ?? {};
+  const textStyles = textStylesOf(ctx.namedClasses);
+  const textStyleIds = textStyles.map(cls => cls.id);
+  const worn = textStyles
+    .map(cls => `.${escapeIdentifier(classNameOf(cls))}`)
+    .join(", ");
+  const plain = textStyles.length === 0 ? "" : `:where(:not(${worn}))`;
+  for (const tag of TYPOGRAPHIC_ELEMENTS) {
+    if (!Object.hasOwn(rows, tag)) continue;
+    // In the row's place on an element wearing a text style, its size from
+    // the text around it: a text style that sets none draws at that size on
+    // any other block, where without the row a heading would fall to the
+    // browser's own heading size.
+    if (textStyles.length > 0) {
+      rules.push(
+        ...envelopeRules(
+          { base: { base: { fontSize: "inherit" } } },
+          `${tag}:where(${worn})`,
+          pointer("/elementRows", tag),
+          contexts,
+          tokenPrefix,
+          warnings,
+          budget,
+          warningAllowance,
+          {
+            origin: { kind: "element", tag, ifWearing: textStyleIds },
+            previewStates,
+            trace,
+            mayFetchUrl,
+            weightlessAnchor: defaultsAnchor,
+            elementWeight: true,
+          }
+        )
+      );
+    }
+    rules.push(
+      ...envelopeRules(
+        rows[tag],
+        `${tag}${plain}`,
+        pointer("/elementRows", tag),
+        contexts,
+        tokenPrefix,
+        warnings,
+        budget,
+        warningAllowance,
+        {
+          origin: {
+            kind: "element",
+            tag,
+            ...(textStyles.length === 0 ? {} : { unlessWearing: textStyleIds }),
+          },
+          previewStates,
+          trace,
+          mayFetchUrl,
+          weightlessAnchor: defaultsAnchor,
+          elementWeight: true,
         }
       )
     );

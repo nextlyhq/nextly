@@ -8,8 +8,12 @@
  * renamed definition on — producing two entities claiming one slug, after the
  * collision check that would have caught it had already run.
  */
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
+import {
+  _resetPerLanguageStorage,
+  setPerLanguageStorage,
+} from "../../domains/i18n/per-language-storage";
 import { runEntityTransforms } from "../entity-transforms";
 
 function entity(slug: string, fields: Record<string, unknown>[]) {
@@ -180,5 +184,39 @@ describe("a transform that renames the entity", () => {
     ] as never);
 
     expect((result[0].definition as { label?: string }).label).toBe("Posts");
+  });
+});
+
+describe("a transform that adds an index", () => {
+  afterEach(() => _resetPerLanguageStorage());
+
+  const indexed = (field: string) =>
+    contribution(definition => ({
+      ...(definition as object),
+      indexes: [{ fields: [field] }],
+    }));
+  const posts = () => entity("posts", [{ name: "account", type: "text" }]);
+
+  // A site with such a plugin starts without the index, as one that declares
+  // it itself does, so the start reports it with the configuration's other
+  // problems rather than stopping here.
+  it("is kept when the index names a text field kept per language", () => {
+    setPerLanguageStorage(true);
+    const result = runEntityTransforms([posts()], [
+      indexed("account"),
+    ] as never);
+
+    expect(
+      (result[0].definition as { indexes?: unknown[] }).indexes
+    ).toHaveLength(1);
+  });
+
+  it("is refused when the index names no field", () => {
+    setPerLanguageStorage(true);
+    expect(
+      refusalOf(() =>
+        runEntityTransforms([posts()], [indexed("missing")] as never)
+      )
+    ).toContain('makes "posts" invalid');
   });
 });

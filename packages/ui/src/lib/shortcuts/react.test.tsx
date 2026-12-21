@@ -81,14 +81,20 @@ describe("ShortcutProvider", () => {
         <Bind keys="Escape" run={vi.fn()} options={{ name: "shell" }} />
       </ShortcutProvider>
     );
-    expect(target.addEventListener).toHaveBeenCalledTimes(1);
-    const [, added] = target.addEventListener.mock.calls[0] as [
-      string,
-      EventListener,
-    ];
+    // The keystrokes, and the pointer presses that end typing into a field that has gone.
+    const added = target.addEventListener.mock.calls as unknown[][];
+    expect(added.map(([type]) => type).sort()).toEqual([
+      "keydown",
+      "pointerdown",
+    ]);
 
     unmount();
-    expect(target.removeEventListener).toHaveBeenCalledWith("keydown", added);
+    // Each removed as it was added: the same function, and the same capture flag, which
+    // `removeEventListener` matches on too.
+    const removed = target.removeEventListener.mock.calls as unknown[][];
+    for (const call of added) {
+      expect(removed).toContainEqual(call);
+    }
   });
 });
 

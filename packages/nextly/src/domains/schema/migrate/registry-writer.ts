@@ -48,7 +48,10 @@ import {
   type CodeFirstSingleConfig,
   type CodeFirstSingleSource,
 } from "../../singles/services/single-registry-service";
-import { mediaUsageTablePresent } from "../../versions/entity-teardown";
+import {
+  mediaUsageTablePresent,
+  recentItemsPresent,
+} from "../../versions/entity-teardown";
 import type {
   RecordedEntitySettings,
   SettingsEntityKind,
@@ -328,6 +331,9 @@ async function removeRows(
         ),
         mediaUsagePresent: await inRegistryStep(deps.adapter, () =>
           mediaUsageTablePresent(deps.adapter, undefined, view)
+        ),
+        recentItemsPresent: await inRegistryStep(deps.adapter, () =>
+          recentItemsPresent(deps.adapter, undefined, view)
         ),
       };
       for (const { kind, slug } of doomed) {

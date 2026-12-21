@@ -55,7 +55,7 @@ export async function mintResetLink(
   account: Pick<AccountRow, "id" | "securityVersion">
 ): Promise<MintedSecret | null> {
   if (!(await holdAtVersion(tx, account))) return null;
-  const { token, ref } = await deps.core.secrets.mintToken(
+  return deps.core.secrets.mintToken(
     {
       purpose: PURPOSES.reset,
       subject: account.id,
@@ -63,8 +63,6 @@ export async function mintResetLink(
     },
     { tx }
   );
-
-  return { token, ref };
 }
 
 /** Emails an account the reset link minted for it. */

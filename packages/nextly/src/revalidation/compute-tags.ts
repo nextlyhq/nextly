@@ -61,7 +61,7 @@ function requireSegment(value: string, field: string): string {
   return trimmed;
 }
 
-/** `nextly:{collection}` — busted by any change within the collection. */
+/** `nextly:{collection}` — busted by any change in the collection a visitor could see. */
 export function collectionTag(collection: string): string {
   return `${NAMESPACE}:${requireSegment(collection, "collection")}`;
 }
@@ -153,6 +153,10 @@ function normalizeExtraTags(extraTags?: string[]): string[] {
  * locale variant when localized), the current-slug tag, and — on a rename — the
  * previous-slug tag so a read cached under the old URL clears. Configured extra
  * tags are merged in (trimmed; blank entries dropped).
+ *
+ * An entry no visitor could read before the write or after it (`unpublished`)
+ * leaves the collection tag out: no public list changed, and expiring it would
+ * rebuild every page that carries it.
  */
 export function computeEntryRevalidation(
   input: EntryRevalidationInput
@@ -165,6 +169,7 @@ export function computeEntryRevalidation(
     locale,
     localizedSlugs,
     extraTags,
+    unpublished,
   } = input;
 
   const tags = [collectionTag(collection), entryIdTag(collection, id)];
@@ -199,7 +204,31 @@ export function computeEntryRevalidation(
 
   tags.push(...normalizeExtraTags(extraTags));
 
-  return { tags: unique(tags) };
+  const intent = { tags: unique(tags) };
+  return unpublished === true ? forUnpublishedEntry(intent, input) : intent;
+}
+
+/**
+ * `intent` for an entry no visitor could read before its write or after it:
+ * without the collection tag, as a list of the collection changes only where
+ * the entry was, or is now, one a visitor may read. Kept where the collection
+ * names that tag among its own (`revalidate.tags`), which every write expires.
+ */
+export function forUnpublishedEntry(
+  intent: RevalidationIntent,
+  entry: Pick<EntryRevalidationInput, "collection" | "id" | "extraTags">
+): RevalidationIntent {
+  const everyList = collectionTag(entry.collection);
+  if (normalizeExtraTags(entry.extraTags).includes(everyList)) return intent;
+  return {
+    ...intent,
+    tags: intent.tags.filter(tag => tag !== everyList),
+    unpublished: {
+      collection: entry.collection,
+      id: entry.id,
+      collectionTag: everyList,
+    },
+  };
 }
 
 /**

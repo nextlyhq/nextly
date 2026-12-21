@@ -17,6 +17,7 @@ import type { PluginLifecycleRecord } from "../../domains/schema/ownership/plugi
 import { NextlyError } from "../../errors/nextly-error";
 import type { PluginDefinition } from "../../plugins/plugin-context";
 import type { CommandContext } from "../context";
+import { operatorMessage } from "../errors/messages";
 
 import {
   PLUGIN_HOOK_HANDLER_WAIT_MS,
@@ -111,10 +112,11 @@ export async function runOnMigrateHooks(args: {
       if (booted.value) ran.push(plugin.name);
       handlersFinished &&= booted.handlersFinished;
     } catch (error) {
-      failed.push({
-        plugin: plugin.name,
-        reason: error instanceof Error ? error.message : String(error),
-      });
+      // The operator's words, not `message`: a NextlyError's message is its
+      // public one, which for a configuration error (a boot refused over a
+      // Next.js outside nextly's range) is only "Server configuration error.".
+      // Redacted, as the reason is printed.
+      failed.push({ plugin: plugin.name, reason: operatorMessage(error) });
     }
   }
   return { ran, notInstalled, failed, handlersFinished };

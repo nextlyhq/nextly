@@ -233,6 +233,8 @@ test.describe("an Accordion in the editor", () => {
     const behaviour = await tab(page, "Content");
     await behaviour.getByRole("combobox", { name: "Open" }).click();
     await page.getByRole("option", { name: "Many" }).click();
+    // The list lets no press through to the page until it has finished closing.
+    await expect(page.locator("body")).not.toHaveCSS("pointer-events", "none");
     await selectQuestion(page, String(questions[1]));
     await expect(
       (await tab(page, "Content")).getByRole("switch", {

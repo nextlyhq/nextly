@@ -105,7 +105,7 @@ async function seedPage(harness: TestNextly, slug = "thank-you") {
     collection: "pages",
     data: { title: "Thank you", slug },
   });
-  return (page as { item: { id: string } }).item.id;
+  return (page as unknown as { item: { id: string } }).item.id;
 }
 
 /** A form pointed at `pageId`, submitted; returns what the handler answered. */
@@ -124,7 +124,7 @@ async function submitPointingAt(
     collection: "pages",
     data: { title: "Thank you", slug: "thank-you" },
   });
-  const pageId = (page as { item: { id: string } }).item.id;
+  const pageId = (page as unknown as { item: { id: string } }).item.id;
 
   await current.nextly.create({
     collection: "forms",
@@ -295,7 +295,7 @@ describe("a form submitted in the visitor's language", () => {
       collection: "pages",
       data: { title: "Thank you", slug: "thanks" },
     });
-    const pageId = (page as { item: { id: string } }).item.id;
+    const pageId = (page as unknown as { item: { id: string } }).item.id;
     await current.nextly.update({
       collection: "pages",
       id: pageId,
@@ -444,7 +444,7 @@ describe("a public visitor and a translation that is not published yet", () => {
       collection: "pages",
       data: { title: "Thank you", slug: "thanks", status: "published" },
     });
-    const pageId = (page as { item: { id: string } }).item.id;
+    const pageId = (page as unknown as { item: { id: string } }).item.id;
     // The French slug exists, unpublished.
     await current.nextly.update({
       collection: "pages",
@@ -648,7 +648,7 @@ describe("saving a form that redirects to a page", () => {
           redirectPage: { relationTo: "  pages  ", value: pageId },
         },
       },
-    })) as { item: { id: string } };
+    })) as unknown as { item: { id: string } };
 
     const row = (await current.nextly.findByID({
       collection: "forms",
@@ -827,7 +827,7 @@ describe("updating a form that already redirects to a page", () => {
         },
       },
     });
-    return (created as { item: { id: string } }).item.id;
+    return (created as unknown as { item: { id: string } }).item.id;
   }
 
   it("does not reject an update that leaves the settings alone", async () => {
@@ -892,7 +892,7 @@ describe("a target collection with the publish lifecycle", () => {
       collection: "pages",
       data: { title: slug, slug, status },
     });
-    const row = made as { item: { id: string; status?: string } };
+    const row = made as unknown as { item: { id: string; status?: string } };
     // The fixture is only meaningful if it really carries the status it names.
     // A collection whose lifecycle was not actually enabled would answer
     // `undefined` here and every assertion below would pass for the wrong
@@ -965,7 +965,7 @@ describe("a target collection with the publish lifecycle", () => {
     const created = (await current!.nextly.create({
       collection: "forms",
       data: formData("draft", target),
-    })) as { item: { id: string } };
+    })) as unknown as { item: { id: string } };
 
     await expectRedirectRefusal(
       current!.nextly.update({
@@ -986,7 +986,7 @@ describe("a target collection with the publish lifecycle", () => {
     const created = (await current!.nextly.create({
       collection: "forms",
       data: formData("published", live),
-    })) as { item: { id: string } };
+    })) as unknown as { item: { id: string } };
 
     const draftTarget = await page("draft", "draft-page");
     await expectRedirectRefusal(
@@ -1014,7 +1014,7 @@ describe("a target collection with the publish lifecycle", () => {
     const created = (await current!.nextly.create({
       collection: "forms",
       data: formData("published", live),
-    })) as { item: { id: string } };
+    })) as unknown as { item: { id: string } };
 
     await current!.nextly.update({
       collection: "pages",
@@ -1038,7 +1038,7 @@ describe("a target collection with the publish lifecycle", () => {
     const created = (await current!.nextly.create({
       collection: "forms",
       data: formData("published", live),
-    })) as { item: { id: string } };
+    })) as unknown as { item: { id: string } };
 
     await current!.nextly.update({
       collection: "pages",
@@ -1124,7 +1124,7 @@ describe("a target collection with the publish lifecycle", () => {
     const created = (await current!.nextly.create({
       collection: "forms",
       data: formData("draft", live),
-    })) as { item: { id: string } };
+    })) as unknown as { item: { id: string } };
 
     await current!.nextly.update({
       collection: "pages",
@@ -1156,7 +1156,7 @@ describe("a target collection with the publish lifecycle", () => {
     const created = (await current!.nextly.create({
       collection: "forms",
       data: formData("draft", target),
-    })) as { item: { id: string } };
+    })) as unknown as { item: { id: string } };
 
     await expectRedirectRefusal(
       current!.nextly.update({
@@ -1255,7 +1255,7 @@ describe("a target collection with the publish lifecycle", () => {
     const created = (await current!.nextly.create({
       collection: "forms",
       data: formData("published", live),
-    })) as { item: { id: string } };
+    })) as unknown as { item: { id: string } };
 
     await current!.nextly.update({
       collection: "pages",
@@ -1285,7 +1285,7 @@ describe("a target collection with the publish lifecycle", () => {
     const created = (await current!.nextly.create({
       collection: "forms",
       data: formData("published", live),
-    })) as { item: { id: string } };
+    })) as unknown as { item: { id: string } };
 
     const draftTarget = await page("draft", "draft-page");
     await expectRedirectRefusal(
@@ -1309,7 +1309,7 @@ describe("a target collection with the publish lifecycle", () => {
     const created = (await current!.nextly.create({
       collection: "forms",
       data: formData("draft", target),
-    })) as { item: { id: string } };
+    })) as unknown as { item: { id: string } };
 
     await current!.nextly.delete({ collection: "pages", id: target });
 
@@ -1331,7 +1331,7 @@ describe("a target collection with the publish lifecycle", () => {
     const created = (await current!.nextly.create({
       collection: "forms",
       data: formData("draft", target),
-    })) as { item: { id: string } };
+    })) as unknown as { item: { id: string } };
 
     await current!.nextly.delete({ collection: "pages", id: target });
 
@@ -1354,7 +1354,7 @@ describe("a target collection with the publish lifecycle", () => {
     const created = (await current!.nextly.create({
       collection: "forms",
       data: formData("draft", target),
-    })) as { item: { id: string } };
+    })) as unknown as { item: { id: string } };
 
     await current!.nextly.delete({ collection: "pages", id: target });
 
@@ -1375,7 +1375,7 @@ describe("a target collection with the publish lifecycle", () => {
     const created = (await current!.nextly.create({
       collection: "forms",
       data: formData("draft", target),
-    })) as { item: { id: string } };
+    })) as unknown as { item: { id: string } };
 
     const renamed = await current!.nextly.update({
       collection: "forms",
@@ -1416,7 +1416,7 @@ describe("a target collection that publishes per locale", () => {
       collection: "pages",
       data: { title: "wip", slug: "gracias", status: "draft" },
       locale: "en",
-    } as never)) as { item: { id: string } };
+    } as never)) as unknown as { item: { id: string } };
     await current.nextly.update({
       collection: "pages",
       id: made.item.id,
@@ -1465,7 +1465,7 @@ describe("a target collection with NO publish lifecycle", () => {
     const made = (await current.nextly.create({
       collection: "pages",
       data: { title: "Thanks", slug: "thanks" },
-    })) as { item: { id: string; status?: string } };
+    })) as unknown as { item: { id: string; status?: string } };
     // The fixture only proves anything if this collection really has no status.
     expect(made.item.status).toBeUndefined();
 

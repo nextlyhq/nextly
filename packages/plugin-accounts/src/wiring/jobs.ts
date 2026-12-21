@@ -25,9 +25,10 @@ const SEND_ATTEMPTS = 5;
 
 /**
  * An email as its job holds it: its kind, account and recipient, the
- * fields that carry no secret, and the refs of those that do, by field. A
- * row queued before secrets were queued by ref holds its fields whole and
- * no refs.
+ * fields that carry no secret, and the refs of those that do, by field,
+ * with when each secret expires. A row queued before secrets were queued by
+ * ref holds its fields whole and no refs, and one queued before their
+ * expiry was holds refs alone.
  */
 export type QueuedAccountsEmail = Readonly<
   {
@@ -35,6 +36,7 @@ export type QueuedAccountsEmail = Readonly<
     accountId: string | null;
     to: string;
     refs?: Readonly<Record<string, string>>;
+    refsExpireAt?: Readonly<Record<string, string>>;
   } & Record<string, unknown>
 >;
 
@@ -86,11 +88,15 @@ export function sweepJob(sweep: (now: Date) => Promise<void>): JobDefinition {
  * The plugin's own queued email, read back from the job's row. Only the
  * plugin queues this job, so a check of its shape is enough: every email
  * names its account, but an invitation to an address with no account,
- * which names none; and its refs, where it has them, are strings by field.
+ * which names none; and its refs and their times, where it has them, are
+ * strings by field.
  */
 function isQueuedEmail(value: unknown): value is QueuedAccountsEmail {
   if (typeof value !== "object" || value === null) return false;
-  const { kind, to, accountId, refs } = value as Record<string, unknown>;
+  const { kind, to, accountId, refs, refsExpireAt } = value as Record<
+    string,
+    unknown
+  >;
 
   return (
     typeof kind === "string" &&
@@ -98,15 +104,16 @@ function isQueuedEmail(value: unknown): value is QueuedAccountsEmail {
     (kind === "invitation"
       ? accountId === null
       : typeof accountId === "string") &&
-    (refs === undefined || isRefs(refs))
+    (refs === undefined || isByField(refs)) &&
+    (refsExpireAt === undefined || isByField(refsExpireAt))
   );
 }
 
-/** Refs by field, as a queued email's secrets are held: strings, by name. */
-function isRefs(value: unknown): value is Readonly<Record<string, string>> {
+/** Strings by field, as a queued email holds its secrets' refs and their times. */
+function isByField(value: unknown): value is Readonly<Record<string, string>> {
   return (
     typeof value === "object" &&
     value !== null &&
-    Object.values(value).every(ref => typeof ref === "string")
+    Object.values(value).every(held => typeof held === "string")
   );
 }

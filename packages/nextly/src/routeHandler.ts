@@ -37,6 +37,7 @@ import { listJobsRoute } from "./api/jobs-list-route";
 import { runJobsRoute } from "./api/jobs-run-route";
 import { withLanguageCodeDeprecation } from "./api/language-code-deprecation";
 import { getMyPreferences, patchMyPreferences } from "./api/me-preferences";
+import { getMyRecentItems, postMyRecentItem } from "./api/me-recent";
 import { getPluginPanelNumbers } from "./api/plugin-panel-numbers";
 import {
   listPreviewLinks,
@@ -111,7 +112,6 @@ import {
   ensureServicesInitialized,
   setHandlerConfig,
 } from "./route-handler";
-import { handleDevSchemaRequest } from "./route-handler/dev-schema-handler";
 import {
   answerConditional,
   markConditional,
@@ -236,6 +236,8 @@ export const DIRECT_DISPATCH_SERVICES: ReadonlySet<string> = new Set<string>([
   "previewUrl",
   // The command line's sign-in and a person's list of their sign-ins.
   "cliSignIn",
+  // The approval page's read and decision (`/api/approvals/:id`).
+  "approvalPage",
   "dashboard",
   "documentLock",
   "translations",
@@ -246,6 +248,8 @@ export const DIRECT_DISPATCH_SERVICES: ReadonlySet<string> = new Set<string>([
   "rolesScreen",
   // The signed-in person's own preferences (`/api/me/preferences`).
   "mePreferences",
+  // The signed-in person's own recent items (`/api/me/recent`).
+  "meRecent",
   // Deleted entries; its handler authenticates, the service decides access.
   "trash",
   // The Email hub's Activity reads (`/api/email-deliveries`).
@@ -543,6 +547,18 @@ async function serveServiceRequest(
     return handleCliSignInRequest(req, method, routeParams);
   }
 
+  // ==================== APPROVAL PAGE DIRECT DISPATCH ====================
+  // The approval page's read and decision (@experimental): a session only,
+  // owned by its handlers, which parse their own JSON. Its own branch, never
+  // the command door's, so no bearer reaches a decision by its path. Loaded
+  // when asked: the runner reaches the Direct API and the operation list.
+  if (service === "approvalPage") {
+    const { handleApprovalPageRequest } = await import(
+      "./api/approvals/page-wiring"
+    );
+    return handleApprovalPageRequest(req, method ?? "", routeParams);
+  }
+
   // ==================== LANGUAGES DIRECT DISPATCH ====================
   if (service === "languages") {
     return handleLanguagesRequest(req, httpMethod);
@@ -642,6 +658,14 @@ async function serveServiceRequest(
     return method === "patchMyPreferences"
       ? patchMyPreferences(req)
       : getMyPreferences(req);
+  }
+  // The person's recent items, answered the same way and for the same
+  // reasons: the handler signs the person in, refuses an API key, and reads
+  // its own bounded body.
+  if (service === "meRecent") {
+    return method === "postMyRecentItem"
+      ? postMyRecentItem(req)
+      : getMyRecentItems(req);
   }
 
   // ==================== AUTHENTICATION & AUTHORIZATION ====================
@@ -965,11 +989,6 @@ function isWidgetPreviewsPath(params: string[]): boolean {
 }
 
 async function handlePost(req: Request, params: string[]) {
-  if (params[0] === "_dev" && isDevServerRuntime()) {
-    return withinBuiltInLimit(() =>
-      handleDevSchemaRequest(req, params, "POST")
-    );
-  }
   return handleServiceRequest(req, params, "POST");
 }
 
@@ -985,11 +1004,6 @@ async function handlePatch(req: Request, params: string[]) {
 }
 
 async function handleDelete(req: Request, params: string[]) {
-  if (params[0] === "_dev" && isDevServerRuntime()) {
-    return withinBuiltInLimit(() =>
-      handleDevSchemaRequest(req, params, "DELETE")
-    );
-  }
   return handleServiceRequest(req, params, "DELETE");
 }
 

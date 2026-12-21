@@ -21,7 +21,11 @@ import { MAIN_MENU_ITEMS } from "../sidebar-types";
  * `ApiCollection` is filled with inert values so a change to those fields
  * cannot alter what these cases assert.
  */
-function collection(name: string, isPlugin: boolean): ApiCollection {
+function collection(
+  name: string,
+  isPlugin: boolean,
+  hidden = false
+): ApiCollection {
   return {
     id: name,
     name,
@@ -30,7 +34,10 @@ function collection(name: string, isPlugin: boolean): ApiCollection {
     schemaDefinition: { fields: [] },
     createdAt: "2026-01-01T00:00:00.000Z",
     updatedAt: "2026-01-01T00:00:00.000Z",
-    admin: isPlugin ? { isPlugin: true } : undefined,
+    admin:
+      isPlugin || hidden
+        ? { ...(isPlugin && { isPlugin }), ...(hidden && { hidden }) }
+        : undefined,
   };
 }
 
@@ -65,6 +72,7 @@ describe("resolveActiveSection", () => {
         resolveActiveSection(
           context({
             pathname: "/admin/collections/tickets",
+            collections: [collection("tickets", true)],
             standalonePlugins: [
               {
                 name: "@acme/helpdesk",
@@ -112,6 +120,128 @@ describe("resolveActiveSection", () => {
           })
         )
       ).toBe("collections");
+    });
+  });
+
+  /**
+   * A plugin with an entry of its own declares four collections: one Content
+   * lists and its entry does not (pages), one marked as the plugin's own
+   * (tickets), one hidden from Content (drafts), and one its menu links to
+   * (parts). Only the first belongs to Content.
+   */
+  describe("a plugin's collection lights the menu that lists it", () => {
+    const site = {
+      name: "@acme/site",
+      placement: "standalone",
+      collections: ["pages", "tickets", "drafts", "parts"],
+      menu: [
+        { label: "Overview", to: "/admin/plugins/acme-site/overview" },
+        { label: "Parts", to: "/admin/collections/parts" },
+      ],
+    };
+    const collections = [
+      collection("pages", false),
+      collection("tickets", true),
+      collection("drafts", false, true),
+      collection("parts", false),
+      collection("pages-archive", false),
+      collection("parts-list", false),
+    ];
+    const sectionAt = (
+      path: string,
+      overrides: Partial<ActiveSectionContext> = {}
+    ) =>
+      resolveActiveSection(
+        context({
+          pathname: `/admin/collections/${path}`,
+          collections,
+          standalonePlugins: [site],
+          ...overrides,
+        })
+      );
+
+    it.each(["", "/create", "/42", "/42/versions"])(
+      "keeps pages%s in Content, which alone lists it",
+      rest => {
+        // Fails against claiming every collection the plugin declares: the
+        // sidebar then shows a menu that does not list the page it is beside.
+        expect(sectionAt(`pages${rest}`)).toBe("collections");
+      }
+    );
+
+    it.each(["tickets", "drafts", "parts"])(
+      "keeps %s in the plugin's own entry, on its list, create form and documents",
+      name => {
+        for (const rest of ["", "/create", "/42", "/42/versions"]) {
+          expect(sectionAt(`${name}${rest}`)).toBe("standalone-acme-site");
+        }
+      }
+    );
+
+    it("reads a link in a branch of the plugin's menu, with or without a query", () => {
+      const branch = {
+        ...site,
+        menu: [
+          {
+            label: "Library",
+            to: "/admin/plugins/acme-site/library",
+            children: [
+              { label: "Headers", to: "/admin/collections/pages?kind=header" },
+            ],
+          },
+        ],
+      };
+      expect(sectionAt("pages", { standalonePlugins: [branch] })).toBe(
+        "standalone-acme-site"
+      );
+    });
+
+    it("does not count a link the plugin placed in another menu", () => {
+      const elsewhere = {
+        ...site,
+        menu: [
+          {
+            label: "Pages",
+            to: "/admin/collections/pages",
+            section: "collections" as const,
+          },
+        ],
+      };
+      expect(sectionAt("pages", { standalonePlugins: [elsewhere] })).toBe(
+        "collections"
+      );
+    });
+
+    it("never takes a collection whose name only starts like the plugin's", () => {
+      // Fails against matching the address by its beginning.
+      expect(sectionAt("pages-archive")).toBe("collections");
+      expect(sectionAt("parts-list")).toBe("collections");
+    });
+
+    it("leaves a page in Content while the collections are still being read", () => {
+      // The sidebar's outline shows Content until then, so nothing flips to
+      // the plugin's menu and back. What the plugin's menu links to is known
+      // without them.
+      expect(sectionAt("pages", { collections: undefined })).toBe(
+        "collections"
+      );
+      expect(sectionAt("parts", { collections: undefined })).toBe(
+        "standalone-acme-site"
+      );
+    });
+
+    it("leaves a page in Content where the admin's list does not reach it", () => {
+      // The sidebar reads one page of collections: on a site with more, a
+      // collection past it is not known to be the plugin's own.
+      expect(
+        sectionAt("pages", { collections: [collection("posts", false)] })
+      ).toBe("collections");
+    });
+
+    it("leaves every collection in Content on a site with no plugin menus", () => {
+      for (const name of ["pages", "parts", "pages-archive"]) {
+        expect(sectionAt(name, { standalonePlugins: [] })).toBe("collections");
+      }
     });
   });
 

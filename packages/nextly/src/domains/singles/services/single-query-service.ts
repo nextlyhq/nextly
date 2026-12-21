@@ -123,8 +123,12 @@ import {
   stripPasswordFieldValues,
   stripServerOnlyColumns,
 } from "../../../shared/lib/password-fields";
-import { readLocksRows } from "../../../shared/lib/read-transaction-scope";
+import {
+  pooledAdapterOf,
+  readLocksRows,
+} from "../../../shared/lib/read-transaction-scope";
 import { isUniqueViolation } from "../../../shared/lib/unique-violation";
+import { refusedWrite } from "../../../shared/lib/write-refusal";
 import type { Logger } from "../../../shared/types";
 import { fieldTrustOf } from "../../collections/services/collection-query-service";
 import { entryDetails } from "../../collections/services/entry-details";
@@ -244,6 +248,10 @@ import { readSingleForCreation } from "./single-first-row";
 import { recordSingleProvenance } from "./single-provenance";
 import { singleReadPlan, tableProjection } from "./single-read-plan";
 import { applyReadShape } from "./single-read-shape";
+import {
+  creationRefused,
+  rememberRefusedCreation,
+} from "./single-refused-creation";
 import type { SingleRegistryService } from "./single-registry-service";
 import {
   assertNoNestedPasswordDefault,
@@ -3168,14 +3176,41 @@ export class SingleQueryService extends BaseService {
   > {
     const answered = await this.answerWithoutCreating(slug, options);
     if (answered !== null) return { answer: answered };
-    if (options.createIfMissing === false) {
+    // Built and not stored where the caller asked not to create it, and
+    // where this login already refused to store it (`single-refused-creation`).
+    // Keyed on the pooled adapter, not a read scope's view of it, so a read
+    // inside a transaction sees what one outside remembered.
+    const pooled = pooledAdapterOf(this.adapter);
+    if (
+      options.createIfMissing === false ||
+      creationRefused(pooled, singleMeta.tableName)
+    ) {
       return this.unstoredDefaultDocument(slug, singleMeta, options);
     }
+    // A creation that joins a caller's transaction can be refused by that
+    // transaction alone, one opened to read only, which says nothing about
+    // the login. That refusal is the caller's to handle, as any failure of
+    // work joining its transaction: on MySQL, with no savepoint for the
+    // joined part, the transaction can no longer commit.
+    const joinsCallersTransaction = pooled.inTransaction();
     this.logger.info("Auto-creating Single document", { slug });
-    return {
-      doc: await this.createDefaultDocumentOnce(singleMeta),
-      translations: undefined,
-    };
+    try {
+      return {
+        doc: await this.createDefaultDocumentOnce(singleMeta),
+        translations: undefined,
+      };
+    } catch (error) {
+      // A login that may only read refuses the creation: the read still
+      // answers, with the defaults built and not stored, and says so once.
+      if (joinsCallersTransaction || !refusedWrite(error)) throw error;
+      if (rememberRefusedCreation(pooled, singleMeta.tableName)) {
+        this.logger.warn(
+          `Could not store the default document of the Single "${slug}": the database login may not write. Its defaults are answered and nothing is stored until someone saves it, or a login that may write reads it.`,
+          { slug }
+        );
+      }
+      return this.unstoredDefaultDocument(slug, singleMeta, options);
+    }
   }
 
   /**

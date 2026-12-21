@@ -15,6 +15,7 @@ import type { JobRow } from "../jobs-repository";
 import { JobRegistry, defineJob } from "../job-registry";
 import type { RunAsDeps } from "../../../shared/lib/resolve-run-as";
 import { runJobs, type JobsStore } from "../run-jobs";
+import { UnrecoverableJobError } from "../unrecoverable-job-error";
 
 const NOW = new Date("2026-01-01T00:00:00.000Z");
 
@@ -207,6 +208,70 @@ describe("runJobs", () => {
       now: () => NOW,
     });
     expect(result).toMatchObject({ failed: 1, retried: 0 });
+  });
+
+  /** One pass over a fresh job whose handler throws `error`, with attempts to spare. */
+  async function afterThrowing(error: unknown) {
+    const s = store([row({ attemptCount: 0 })]);
+    const result = await runJobs({
+      store: s,
+      registry: registryWith(
+        defineJob({
+          slug: "test:noop",
+          handler: async () => {
+            throw error;
+          },
+          retry: { maxAttempts: 5 },
+        })
+      ),
+      runAs: runAs(),
+      contentApi: noContentApi,
+      now: () => NOW,
+    });
+    return { result, recorded: s.finalized[0] };
+  }
+
+  it("fails a job at once when its handler says it can never be done, keeping only the code", async () => {
+    const { result, recorded } = await afterThrowing(
+      new UnrecoverableJobError("SOURCE_DELETED")
+    );
+    expect(result).toMatchObject({ failed: 1, retried: 0 });
+    expect(recorded).toMatchObject({
+      outcome: "failed",
+      nextAttemptAt: null,
+      lastError: "SOURCE_DELETED",
+    });
+  });
+
+  it("knows that error when another loaded copy of the module made it", async () => {
+    vi.resetModules();
+    const copy = await import("../unrecoverable-job-error");
+    expect(copy.UnrecoverableJobError).not.toBe(UnrecoverableJobError);
+
+    const { result, recorded } = await afterThrowing(
+      new copy.UnrecoverableJobError("SOURCE_DELETED")
+    );
+    expect(result).toMatchObject({ failed: 1, retried: 0 });
+    expect(recorded).toMatchObject({ lastError: "SOURCE_DELETED" });
+  });
+
+  it("never keeps a sentence given as the code", async () => {
+    const { recorded } = await afterThrowing(
+      new UnrecoverableJobError("no page at https://example.com/?token=abc")
+    );
+    expect(recorded).toMatchObject({
+      outcome: "failed",
+      lastError: "UnrecoverableJobError",
+    });
+  });
+
+  it("still retries an ordinary error that carries the same code", async () => {
+    // The control: the mark ends a job, not a code, which any error may have.
+    const { result, recorded } = await afterThrowing(
+      Object.assign(new Error("SOURCE_DELETED"), { code: "SOURCE_DELETED" })
+    );
+    expect(result).toMatchObject({ failed: 0, retried: 1 });
+    expect(recorded).toMatchObject({ outcome: "retry" });
   });
 
   it("records a row whose job type no longer exists instead of skipping it", async () => {
