@@ -443,9 +443,10 @@ export interface AdminBranding {
 
   /**
    * The collections and Singles with translated fields that this reader may
-   * read, by slug, from the session-gated half alone. Translations is offered
-   * to a reader who may update one of them. Absent means the server did not
-   * say, never that there is nothing to translate.
+   * update in at least one language they could translate into (the site's
+   * languages but the default), by slug, from the session-gated half alone.
+   * Translations is offered to a reader it names anything for. Absent means
+   * the server did not say, never that there is nothing to translate.
    */
   translatableEntities?: string[];
 

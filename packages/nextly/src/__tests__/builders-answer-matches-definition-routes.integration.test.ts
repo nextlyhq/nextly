@@ -22,6 +22,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { buildClaims } from "../auth/jwt/claims";
 import { signAccessToken } from "../auth/jwt/sign";
 import { defineCollection, defineSingle, text } from "../config";
+import type { AccessRuleContext } from "../shared/types/access";
 import {
   createTestNextly,
   getConfiguredTestDialects,
@@ -65,6 +66,30 @@ async function boot(dialect: TestDialect): Promise<void> {
       }),
       // Not translated: nothing in it is localized.
       defineCollection({ slug: "tags", fields: [text({ name: "name" })] }),
+      // Translated, and its rule lets an update through only in French: a translator into French
+      // may save, though the default language's update is refused.
+      defineCollection({
+        slug: "articles",
+        localized: true,
+        access: {
+          read: () => true,
+          update: ({ locale }: AccessRuleContext) => locale === "fr",
+        },
+        fields: [text({ name: "heading", localized: true })],
+      }),
+      // Translated, and its rule throws when asked about French: that language counts as refused.
+      defineCollection({
+        slug: "fragile",
+        localized: true,
+        access: {
+          read: () => true,
+          update: ({ locale }: AccessRuleContext) => {
+            if (locale === "fr") throw new Error("the rule could not decide");
+            return false;
+          },
+        },
+        fields: [text({ name: "heading", localized: true })],
+      }),
     ],
     singles: [
       defineSingle({
@@ -230,7 +255,38 @@ describe.each(getConfiguredTestDialects())(
       });
     });
 
-    it("names the translated collections and Singles the reader may read, and no other", async () => {
+    it("names a collection whose rule lets the reader update only in French, a language they translate into", async () => {
+      await boot(dialect);
+      const frenchTranslator = await reader("french-translator", [
+        ["read", ["articles"]],
+        ["update", ["articles"]],
+      ]);
+
+      // The default language's update is refused, so a check in the page's language would hide it.
+      expect(
+        (await workspaceOf(frenchTranslator)).translatableEntities
+      ).toEqual(["articles"]);
+    });
+
+    it("names nothing a reader may read but update in no language", async () => {
+      await boot(dialect);
+      const readerOnly = await reader("reader-only", [["read", ["posts"]]]);
+
+      expect((await workspaceOf(readerOnly)).translatableEntities).toEqual([]);
+    });
+
+    it("counts a language whose rule throws as refused, and still answers with the rest", async () => {
+      await boot(dialect);
+      const both = await reader("fragile-and-posts", [
+        ["read", ["fragile", "posts"]],
+        ["update", ["fragile", "posts"]],
+      ]);
+
+      // `workspaceOf` asserts the answer is a 200: one entity's rule throwing fails nothing.
+      expect((await workspaceOf(both)).translatableEntities).toEqual(["posts"]);
+    });
+
+    it("names the translated collections and Singles the reader may update, and no other", async () => {
       await boot(dialect);
       const translator = await reader("translator", [
         ["read", ["posts", "tags"]],
@@ -242,7 +298,7 @@ describe.each(getConfiguredTestDialects())(
       ]);
       const none = await reader("none", []);
 
-      // `tags` is readable but has nothing to translate, so it is not named.
+      // `tags` may be updated but has nothing to translate, so it is not named.
       expect((await workspaceOf(translator)).translatableEntities).toEqual([
         "posts",
       ]);

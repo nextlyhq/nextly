@@ -57,11 +57,10 @@ export function railEntryDecided(
     // screens' grants, which the permission list holds.
     case "builders":
       return !pending.workspace && !pending.permissions;
-    // Translations, shown by the site's locales and the translatable entities
-    // in the workspace answer, and by whether the reader may update one, which
-    // the content answer's capabilities say.
+    // Translations, shown by the site's locales and the reader's translatable
+    // entities, both in the workspace answer.
     case "translations":
-      return !pending.workspace && !pending.content;
+      return !pending.workspace;
     default:
       return true;
   }

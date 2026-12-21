@@ -79,23 +79,19 @@ describe("railEntryDecided", () => {
   });
 
   /*
-   * Translations shows only on a site with two or more locales, to a reader who may update one of
-   * the translatable entities: the locales and those entities arrive with the workspace answer,
-   * and what the reader may update with the content answer. Drawn before either, the entry could
-   * be taken back.
+   * Translations shows only on a site with two or more locales, to a reader the server names
+   * something to translate for: both arrive with the workspace answer. Drawn before it, the entry
+   * could be taken back.
    */
-  it("waits on the workspace and content answers for Translations, and on nothing else", () => {
+  it("waits on the workspace answer for Translations, and on nothing else", () => {
     expect(
       railEntryDecided(entry("translations"), { ...ANSWERED, workspace: true })
-    ).toBe(false);
-    expect(
-      railEntryDecided(entry("translations"), { ...ANSWERED, content: true })
     ).toBe(false);
     expect(
       railEntryDecided(entry("translations"), {
         workspace: false,
         permissions: true,
-        content: false,
+        content: true,
       })
     ).toBe(true);
   });

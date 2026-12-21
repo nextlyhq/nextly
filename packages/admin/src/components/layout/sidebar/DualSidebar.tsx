@@ -29,6 +29,7 @@ import { useRouter } from "@admin/hooks/useRouter";
 import { useSidebarNavigation } from "@admin/hooks/useSidebarNavigation";
 import { contentAddressFrom } from "@admin/lib/content-address";
 import {
+  buildersLanding,
   filterCollectionItems,
   filterSingleItems,
   mayUseBuilders,
@@ -239,9 +240,15 @@ export function DualSidebar({
       userFieldsOpenTo(hasPermission, showBuilder));
 
   // Runtime-controlled builder visibility from /api/admin-meta
+  // Builders leads where the reader may go (`buildersLanding`): the user
+  // fields, for a reader admitted only by those.
+  const buildersHref = buildersLanding(branding ?? {});
   const baseMenuItems = useMemo(
-    () => getFilteredMenuItems(buildersShown),
-    [buildersShown]
+    () =>
+      getFilteredMenuItems(buildersShown).map(item =>
+        item.id === "builders" ? { ...item, href: buildersHref } : item
+      ),
+    [buildersShown, buildersHref]
   );
 
   // The plugins with an entry of their own in the main menu: placed there, or
@@ -396,8 +403,7 @@ export function DualSidebar({
     hasBuildersSection,
     hasTranslationsSection: mayUseTranslations(
       branding?.locales,
-      branding?.translatableEntities,
-      capabilities
+      branding?.translatableEntities
     ),
   });
 

@@ -4,6 +4,7 @@
  */
 
 import {
+  capabilityLanguageOf,
   requireAllPermissions,
   requireAuthentication,
   createJsonErrorResponse,
@@ -22,6 +23,8 @@ import {
   respondMutation,
 } from "../../api/response-shapes";
 import { localizedCollections, localizedSingles } from "../../api/translations";
+import { callerMayPerform } from "../../auth/access/route-gate-adapters";
+import { withRuleLanguage } from "../../auth/access/rule-language";
 import { COLLECTION_DEFINITION_PERMISSIONS } from "../../auth/collection-definition-policy";
 import { readableEntities } from "../../auth/entity-read-access";
 import { requireListRead } from "../../auth/list-read-gates";
@@ -495,26 +498,99 @@ export async function handleAdminMetaWorkspaceRequest(
   workspace.mayChangeSchema = !isErrorResponse(
     await requireAllPermissions(req, COLLECTION_DEFINITION_PERMISSIONS)
   );
-  workspace.translatableEntities = await translatableEntitiesOf(caller);
+  workspace.translatableEntities = await translatableEntitiesOf(
+    read,
+    caller,
+    workspace.locales as SiteLanguages | undefined
+  );
   return withSessionCacheHeaders(respondAdminMeta(workspace));
 }
 
+/** The site's languages as this answer gives them to the admin (`workspace.locales`). */
+interface SiteLanguages {
+  defaultLocale?: string;
+  locales?: ReadonlyArray<{ code: string }>;
+}
+
 /**
- * The collections and Singles with translated fields this reader may read, by slug: those the
- * Translations page lists work for (`localizedCollections`, `localizedSingles`). The admin shows
- * Translations to a reader who may update at least one of them. Collections and Singles share one
- * namespace of slugs, so one read decision covers both, and nothing is named the reader may not
- * read.
+ * The REST operation a translation's save is, by kind: the update of an entry, or of a Single's
+ * document, sent with the language it writes (`?locale=`). The update is asked as that request.
+ */
+const TRANSLATION_SAVE = {
+  collection: "updateEntry",
+  single: "updateSingleDocument",
+} as const;
+
+/**
+ * The collections and Singles with translated fields that this reader may update in at least
+ * one language they could translate into, by slug: the Translations page's own list of what has
+ * translated fields (`localizedCollections`, `localizedSingles`), narrowed to what the reader may
+ * read, then to what they may update in a language other than the default.
+ *
+ * Each language is the same list the Translations page offers as targets: the site's languages
+ * in this answer (`workspace.locales`), but the default. The update is asked as the save sends it,
+ * `?locale=<target>`, through the route gate that save goes through (`callerMayPerform`, framed
+ * by `capabilityLanguageOf`, as the capabilities answer frames a cell), so the menu and the save
+ * cannot disagree about a reader whose rule answers by language.
+ *
+ * An entity stops being asked once one language allows it. A site with one language, or with
+ * nothing translated, asks nothing at all. An entity whose check fails or whose rule throws in a
+ * language counts as refused there, never failing this answer, which the admin shell needs.
  */
 async function translatableEntitiesOf(
-  caller: Parameters<typeof readableEntities>[1]
+  read: Awaited<ReturnType<typeof readCaller>>,
+  caller: Parameters<typeof readableEntities>[1],
+  languages: SiteLanguages | undefined
 ): Promise<string[]> {
-  const slugs = [
-    ...(await localizedCollections()).map(collection => collection.slug),
-    ...(await localizedSingles()).map(single => single.slug),
-  ];
-  if (slugs.length === 0) return [];
-  return [...(await readableEntities(slugs, caller))].sort();
+  const targets = (languages?.locales ?? [])
+    .map(locale => locale.code)
+    .filter(code => code !== languages?.defaultLocale);
+  if (targets.length === 0) return [];
+  const kinds = new Map<string, "collection" | "single">([
+    ...(await localizedCollections()).map(
+      collection => [collection.slug, "collection"] as const
+    ),
+    ...(await localizedSingles()).map(
+      single => [single.slug, "single"] as const
+    ),
+  ]);
+  if (kinds.size === 0) return [];
+  const readable = await readableEntities([...kinds.keys()], caller);
+  const translatable: string[] = [];
+  for (const [slug, kind] of kinds) {
+    if (!readable.has(slug)) continue;
+    for (const target of targets) {
+      if (await mayUpdateIn(read, kind, slug, target)) {
+        translatable.push(slug);
+        break;
+      }
+    }
+  }
+  return translatable.sort();
+}
+
+/** Whether the reader may save `slug` in `target`, as that save is judged; a failure is a no. */
+async function mayUpdateIn(
+  read: Awaited<ReturnType<typeof readCaller>>,
+  kind: "collection" | "single",
+  slug: string,
+  target: string
+): Promise<boolean> {
+  try {
+    return await withRuleLanguage(
+      capabilityLanguageOf(target)(TRANSLATION_SAVE[kind], "as-asked"),
+      () =>
+        callerMayPerform(read.authenticatedScope, "update", slug, read.user, {
+          anyEntry: true,
+        })
+    );
+  } catch (cause) {
+    consoleLogger.warn(
+      "[ADMIN-META] Could not tell whether the reader may translate an entity; counted as no",
+      { slug, target, cause }
+    );
+    return false;
+  }
 }
 
 /**

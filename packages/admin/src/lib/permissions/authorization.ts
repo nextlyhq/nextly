@@ -14,7 +14,6 @@
 import type { NavigationItem } from "../../constants/navigation";
 import { SYSTEM_RESOURCE_SET } from "../../constants/permissions";
 import { ROUTES } from "../../constants/routes";
-import { capabilitiesAllow } from "../../hooks/useCurrentUserPermissions";
 import { routeConfig } from "../../pages/registry";
 import type { AdminCapabilities } from "../../types/permissions";
 import { isMultilingual, type LocalizationConfig } from "../localization";
@@ -233,6 +232,22 @@ export function mayUseBuilders(workspace: {
 }
 
 /**
+ * Where the Builders entry leads the reader: the collections the builder
+ * opens on, for a reader who may change the schema, and the user fields for
+ * one admitted only by those (`userFieldsOpenTo`), whose schema screens are
+ * closed to them. Every way into Builders reads it, so none leads to a page
+ * that refuses the reader.
+ */
+export function buildersLanding(workspace: {
+  showBuilder?: boolean;
+  mayChangeSchema?: boolean;
+}): string {
+  return mayUseBuilders(workspace)
+    ? ROUTES.BUILDER_COLLECTIONS
+    : ROUTES.USERS_FIELDS;
+}
+
+/**
  * The grant the user fields pages ask besides their route's own: their guard
  * (`UserFieldsGuard`) opens them only to a reader who may also read users.
  */
@@ -262,19 +277,16 @@ export function userFieldsOpenTo(
 
 /**
  * Whether Translations is for the reader: the site has two or more languages,
- * and the reader may update at least one collection or Single with translated
- * fields (`translatableEntities`, the server's list of those the reader may
- * read). Someone who may only read cannot act on the page's work, so it is not
- * offered to them. Collections and Singles share one namespace of slugs, and
- * the capability map holds both, so one ask covers either kind.
+ * and the server names at least one collection or Single with translated
+ * fields that the reader may update in a language they could translate into
+ * (`translatableEntities`). That answer is the server's, asked as each
+ * translation's save is judged, in each language but the default, so the
+ * menu and the save cannot disagree about a reader whose rule answers by
+ * language. Absent means the answer has not arrived, not that the reader may.
  */
 export function mayUseTranslations(
   locales: LocalizationConfig,
-  translatableEntities: readonly string[] | undefined,
-  capabilities: AdminCapabilities
+  translatableEntities: readonly string[] | undefined
 ): boolean {
-  if (!isMultilingual(locales)) return false;
-  return (translatableEntities ?? []).some(slug =>
-    capabilitiesAllow(capabilities, slug, "update")
-  );
+  return isMultilingual(locales) && (translatableEntities?.length ?? 0) > 0;
 }

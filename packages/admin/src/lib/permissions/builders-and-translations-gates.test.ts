@@ -4,27 +4,15 @@
  */
 import { describe, expect, it } from "vitest";
 
-import type { AdminCapabilities } from "@admin/types/permissions";
-
-import { mayUseBuilders, mayUseTranslations } from "./authorization";
+import {
+  buildersLanding,
+  mayUseBuilders,
+  mayUseTranslations,
+} from "./authorization";
 
 type Locales = Parameters<typeof mayUseTranslations>[0];
 const TWO = { locales: [{ code: "en" }, { code: "fr" }] } as Locales;
 const ONE = { locales: [{ code: "en" }] } as Locales;
-
-/** A reader's capabilities with the given collections and Singles. */
-function reader(
-  entities: Record<string, { canUpdate?: boolean }>
-): AdminCapabilities {
-  return {
-    collections: Object.fromEntries(
-      Object.entries(entities).map(([slug, caps]) => [
-        slug,
-        { canRead: true, canUpdate: false, ...caps },
-      ])
-    ),
-  } as unknown as AdminCapabilities;
-}
 
 describe("mayUseBuilders", () => {
   it("opens the Builders where the builder is on and the reader may change the schema", () => {
@@ -50,46 +38,37 @@ describe("mayUseBuilders", () => {
   });
 });
 
+describe("buildersLanding", () => {
+  it("leads a reader who may change the schema to the collections", () => {
+    expect(buildersLanding({ showBuilder: true, mayChangeSchema: true })).toBe(
+      "/admin/builder/collections"
+    );
+  });
+
+  it("leads anyone else, a user-fields reader, to the user fields", () => {
+    expect(buildersLanding({ showBuilder: true, mayChangeSchema: false })).toBe(
+      "/admin/builder/user-fields"
+    );
+  });
+});
+
 describe("mayUseTranslations", () => {
-  it("is for a translator who may update a translated collection", () => {
-    expect(
-      mayUseTranslations(TWO, ["posts"], reader({ posts: { canUpdate: true } }))
-    ).toBe(true);
+  // The server names what the reader may translate, asked as each save is
+  // judged in each target language; the admin reads that answer.
+  it("is for a reader the server names something to translate for", () => {
+    expect(mayUseTranslations(TWO, ["posts"])).toBe(true);
+    expect(mayUseTranslations(TWO, ["notice"])).toBe(true);
   });
 
-  it("is for a translator who may update only a translated Single", () => {
-    expect(
-      mayUseTranslations(
-        TWO,
-        ["notice"],
-        reader({ posts: {}, notice: { canUpdate: true } })
-      )
-    ).toBe(true);
-  });
-
-  it("is not for a reader who may update only something with nothing to translate", () => {
-    expect(
-      mayUseTranslations(
-        TWO,
-        ["posts"],
-        reader({ posts: {}, tags: { canUpdate: true } })
-      )
-    ).toBe(false);
-  });
-
-  it("is not for a reader with no grants", () => {
-    expect(mayUseTranslations(TWO, [], reader({}))).toBe(false);
+  it("is not for a reader the server names nothing for", () => {
+    expect(mayUseTranslations(TWO, [])).toBe(false);
   });
 
   it("is for nobody on a one-language site", () => {
-    expect(
-      mayUseTranslations(ONE, ["posts"], reader({ posts: { canUpdate: true } }))
-    ).toBe(false);
+    expect(mayUseTranslations(ONE, ["posts"])).toBe(false);
   });
 
-  it("is for nobody until the server names what has translated fields", () => {
-    expect(
-      mayUseTranslations(TWO, undefined, reader({ posts: { canUpdate: true } }))
-    ).toBe(false);
+  it("is for nobody until the server says", () => {
+    expect(mayUseTranslations(TWO, undefined)).toBe(false);
   });
 });

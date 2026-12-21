@@ -160,6 +160,13 @@ vi.mock("@admin/hooks/queries/useSingles", () => ({
 
 import { DualSidebar } from "../DualSidebar";
 
+/** Where the rail's Builders entry leads, as its link says. */
+const builderHref = () =>
+  document
+    .querySelector('aside nav [aria-label="Builders"]')
+    ?.closest("a")
+    ?.getAttribute("href") ?? null;
+
 const railLabels = () =>
   Array.from(
     document.querySelectorAll("aside nav [aria-label]"),
@@ -227,6 +234,21 @@ describe("DualSidebar's rail and the user-field screens", () => {
     expect(railLabels()).toContain("Builders");
   });
 
+  // Every way into Builders leads where the reader may go: a click on the
+  // rail's entry must not land on the schema screens closed to them.
+  it("leads that reader's Builders entry to the user fields, and a schema changer's to the collections", () => {
+    mayChangeSchema = false;
+    held = new Set(["read-settings", "update-settings", "read-users"]);
+    const { unmount } = render(<DualSidebar />);
+    expect(builderHref()).toBe("/admin/builder/user-fields");
+    unmount();
+
+    mayChangeSchema = true;
+    held = "every";
+    render(<DualSidebar />);
+    expect(builderHref()).toBe("/admin/builder/collections");
+  });
+
   it("draws no Builders entry for that reader where the builder is off", () => {
     showBuilder = false;
     mayChangeSchema = false;
@@ -245,6 +267,19 @@ describe("DualSidebar's rail and who Translations is for", () => {
     expect(railLabels()).toContain("Translations");
   });
 
+  // The dashboard's capabilities are judged in the default language, which
+  // this translator's rule refuses; the server, asking in French, names it.
+  it("draws Translations for a translator whose rule allows French alone, refused in the page's language", () => {
+    locales = TWO_LANGUAGES;
+    translatableEntities = ["articles"];
+    contentAnswer = {
+      posts: { canRead: true },
+      articles: { canRead: true, canUpdate: false },
+    };
+    render(<DualSidebar />);
+    expect(railLabels()).toContain("Translations");
+  });
+
   it("draws Translations for a translator who may update only a translated Single", () => {
     locales = TWO_LANGUAGES;
     translatableEntities = ["notice"];
@@ -256,9 +291,12 @@ describe("DualSidebar's rail and who Translations is for", () => {
     expect(railLabels()).toContain("Translations");
   });
 
+  // What the reader may translate is the server's answer, asked in each
+  // target language: for a reader of three collections who may update none,
+  // it names nothing.
   it("draws no Translations for a reader of three collections who may update none of them", () => {
     locales = TWO_LANGUAGES;
-    translatableEntities = ["posts", "pages", "events"];
+    translatableEntities = [];
     contentAnswer = {
       posts: { canRead: true },
       pages: { canRead: true },
