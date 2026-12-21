@@ -1611,6 +1611,8 @@ describe.each(getConfiguredTestDialects())(
         expect(ran.code, ran.said).toBe(1);
         expect(ran.said).toContain(INDEX);
         expect(ran.said).toContain("does not drop the index first");
+        // A refusal the CLI names, not an error it did not expect.
+        expect(ran.said).toContain("FOREIGN_ELEMENT_REMOVED");
         // Nothing ran, the earlier file included.
         expect(after.columns).toContain("extra");
         expect(after.columns).toContain("code");
