@@ -96,11 +96,15 @@ export async function membersOf(
         collection.id === undefined ||
         collection.id === kept.collectionId);
     if (!same) {
+      // The collection is not named: a gone one is asked no permission
+      // before this, so the caller may not be allowed to read it.
       throw NextlyError.conflict({
-        message: `This entry was deleted together with an entry of "${kept.collection}", and that collection is gone, was made again, or stores its entries elsewhere now, so they cannot be restored.`,
+        message:
+          "This entry was deleted together with entries of another collection, and that collection is gone, was made again, or stores its entries elsewhere now, so they cannot be restored.",
         logContext: {
           trashId,
           member: kept.entryId,
+          collection: kept.collection,
           reason: "restore-member-collection-changed",
         },
       });

@@ -87,6 +87,13 @@ export interface MoveEntryToTrashInput {
   actorName?: string | null;
   /** When it was deleted; now unless a test fixes the clock. */
   now?: Date;
+  /**
+   * Whether the caller may delete entries of `collection`, asked of each
+   * other collection the delete takes entries of: one it may not delete is
+   * refused before anything is written (`captureDeletedWith`). Left out
+   * for trusted code, which is not asked.
+   */
+  mayDeleteWith?: (collection: string) => Promise<boolean>;
 }
 
 /** Whether the entry went to the trash, and its record's id when it did. */
@@ -195,7 +202,9 @@ function trashLabelOf(
  * delete removes them. Answers `trashed: false`, with nothing written, where
  * the database has no trash table yet, and where the entry's row is not there.
  * The entries the delete takes with it, through relations the database deletes
- * with their target, are kept in the same record (`captureDeletedWith`).
+ * with their target, are kept in the same record (`captureDeletedWith`);
+ * where the caller may not delete one of their collections
+ * (`input.mayDeleteWith`), the delete is refused, with nothing written.
  */
 export async function moveEntryToTrash(
   tx: TransactionContext,
@@ -270,6 +279,11 @@ export async function moveEntryToTrash(
       fieldGroups,
       tableExists: table => db.tableExistsThrough(tx, table),
       dialect: db.getCapabilities().dialect,
+      // Each other collection it reaches is asked as it is found, before any
+      // of its entries is read or named.
+      ...(input.mayDeleteWith === undefined
+        ? {}
+        : { mayDeleteWith: input.mayDeleteWith }),
     }
   );
   // Every other entry whose reference to the entry, or to one deleted with

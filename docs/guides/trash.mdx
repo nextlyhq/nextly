@@ -34,7 +34,13 @@ The site's `entry.created` event fires for a restore, with one extra field, `res
 
 A relation made in the Schema Builder can delete its entries with their target (`onDelete: cascade`). Deleting the target then takes those entries with it, and the trash keeps them in the target's own record. One restore brings the whole group back together; emptying the record removes them all for good.
 
-Restoring such a group needs `restore-<collection>` on every collection in it, not only the target's. Without one of them, the restore is refused and the whole group stays in the trash. The preset roles are not affected: Admin and Editor hold the permission on every collection.
+A group is deleted, restored and emptied whole, so each needs the permission on every collection in it, not only the target's:
+
+- **Deleting** the target needs `delete-<collection>` on every collection it would take entries of. A rule that allows the delete of only some entries does not allow it here.
+- **Restoring** the group needs `restore-<collection>` on every collection in it.
+- **Emptying** it needs `empty-<collection>` on every collection in it. The activity log records each entry removed, those taken with the target included.
+
+Without one of them, nothing is changed: the delete leaves every entry where it is, and a refused restore or emptying leaves the whole group in the trash. The refusal does not name the collections, since you may not be allowed to read one of them. A dry run of an emptying counts the entries taken with each target only in collections you may read, and says there are more where there are. The preset roles are not affected: Admin and Editor hold these permissions on every collection.
 
 ### When a value it held is taken
 

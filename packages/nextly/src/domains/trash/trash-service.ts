@@ -77,14 +77,16 @@ import {
   TRASH_EMPTY_ACTION,
   TRASH_RESTORE_ACTION,
 } from "./trash-actions";
+import { requireGroupGranted } from "./group-permission";
 import {
-  deletedWithCounts,
+  deletedWithOf,
   collectionsHoldingItem,
   labelFieldsOf,
   listItemOfRecord,
   listTrash,
   readTrashRecord,
   removeFromTrash,
+  type DeletedWithEntry,
   type TrashListItem,
   type TrashPosition,
   type TrashRecord,
@@ -236,22 +238,92 @@ async function visibleCollections(
   return visible;
 }
 
-/** Whether the caller holds `action` on the collection `slug`. */
+/**
+ * The caller's standing on the trash's permission `action` on the
+ * collection `slug`: held or lacking, or `another` where a permission of
+ * that name is one the trash's own seeding did not make, which the trash
+ * does not act on. Trusted code holds every one.
+ */
+async function standingOn(
+  caller: TrashCaller,
+  action: string,
+  slug: string
+): Promise<"held" | "lacking" | "another"> {
+  if (caller.overrideAccess === true) return "held";
+  if (await heldByAnother(action, slug)) return "another";
+  return (await callerHoldsPermission(
+    permissionSlug(action, slug),
+    readerOf(caller)
+  ))
+    ? "held"
+    : "lacking";
+}
+
+/**
+ * Whether the caller holds `action` on the collection `slug`, one they
+ * named or one whose trash they see. A permission another holds fails the
+ * collection closed, naming why.
+ */
 async function holds(
   caller: TrashCaller,
   action: string,
   slug: string
 ): Promise<boolean> {
-  if (caller.overrideAccess === true) return true;
-  // A permission of that name the trash's own seeding did not make is
-  // another's: the trash fails closed on the collection, naming why.
-  if (await heldByAnother(action, slug)) {
+  const standing = await standingOn(caller, action, slug);
+  if (standing === "another") {
     throw NextlyError.trashPermissionHeldByAnother({
       permission: permissionSlug(action, slug),
       collection: slug,
     });
   }
-  return callerHoldsPermission(permissionSlug(action, slug), readerOf(caller));
+  return standing === "held";
+}
+
+/**
+ * Whether the caller holds `action` on `slug`, a collection of a group in
+ * the trash they did not name: as `holds`, but a permission another holds
+ * counts as not held, and is named in the log only, since the refusal must
+ * not name a collection the caller may not be allowed to read.
+ */
+async function holdsForGroup(
+  caller: TrashCaller,
+  action: string,
+  slug: string
+): Promise<boolean> {
+  const standing = await standingOn(caller, action, slug);
+  if (standing === "another") {
+    getNextlyLogger().warn({
+      kind: "trash-group-permission-held-by-another",
+      message:
+        "A trash permission on a collection in a deleted group was not made by the trash, so the trash does not act on it, and the group is refused",
+      permission: permissionSlug(action, slug),
+      collection: slug,
+    });
+  }
+  return standing === "held";
+}
+
+/**
+ * The collection each of `members` is in now, by the registry id it kept
+ * (a rename since is followed), each looked up once however many of its
+ * entries there are; undefined for one gone since.
+ */
+async function collectionsNowOf(
+  members: readonly DeletedWithEntry[]
+): Promise<Map<DeletedWithEntry, string | undefined>> {
+  const found = new Map<string, string | undefined>();
+  const now = new Map<DeletedWithEntry, string | undefined>();
+  for (const member of members) {
+    const key = `${member.collectionId ?? ""}\u0000${member.collection}`;
+    if (!found.has(key)) {
+      found.set(
+        key,
+        (await collectionOf(member.collection, member.collectionId))?.slug
+      );
+    }
+    now.set(member, found.get(key));
+  }
+  return now;
 }
 
 /**
@@ -972,43 +1044,28 @@ async function restorableRecordFor(
  * Refuses, before anything is written, a restore by a caller who may not
  * restore every collection of what the entry's delete took with it: one
  * restore brings the whole group back, so it needs `restore-<collection>` on
- * each, asked as the entry's own is (`holds`). Each collection is judged
- * under its slug now, found by its registry id as the restore finds it, so
- * a rename since the delete is judged by the name it has; one gone since is
- * left to the restore, which refuses it. Trusted code is not asked.
+ * each (`holdsForGroup`, which names none of them). Each collection is
+ * judged under its slug now, found by its registry id as the restore finds
+ * it, so a rename since the delete is judged by the name it has; one gone
+ * since is left to the restore, which refuses it. Trusted code is not asked.
  */
 async function requireGroupRestorable(
   caller: TrashCaller,
   record: TrashListItem
 ): Promise<void> {
   if (caller.overrideAccess === true) return;
-  const kept = await readTrashRecord(adapter(), record.id);
-  // Each collection once, however many of its entries the group holds: a
-  // group can hold hundreds, and each lookup reads the registry.
-  const collections = new Map<string, { slug: string; id?: string }>();
-  for (const member of kept?.stored.deletedWith ?? []) {
-    collections.set(`${member.collectionId ?? ""}\u0000${member.collection}`, {
-      slug: member.collection,
-      ...(member.collectionId === undefined ? {} : { id: member.collectionId }),
-    });
-  }
-  const slugs = new Set<string>();
-  for (const { slug, id } of collections.values()) {
-    const now = await collectionOf(slug, id);
-    if (now !== undefined && now.slug !== record.scopeSlug) slugs.add(now.slug);
-  }
-  const lacking: string[] = [];
-  for (const slug of slugs) {
-    if (!(await holds(caller, RESTORE_ACTION, slug))) lacking.push(slug);
-  }
-  if (lacking.length === 0) return;
-  throw NextlyError.trashGroupRestoreNotGranted({
-    logContext: {
-      reason: "restore-group-not-granted",
-      collection: record.scopeSlug,
-      lacking,
-    },
-  });
+  const members =
+    (await deletedWithOf(adapter(), [record.id])).get(record.id) ?? [];
+  const now = await collectionsNowOf(members);
+  await requireGroupGranted(
+    "restore",
+    [...now.values()].filter(
+      (slug): slug is string =>
+        slug !== undefined && slug !== record.scopeSlug
+    ),
+    slug => holdsForGroup(caller, RESTORE_ACTION, slug),
+    { collection: record.scopeSlug }
+  );
 }
 
 /**
@@ -1165,18 +1222,19 @@ export interface EmptyTrashQuery {
  * but not empty is refused; with none named, those they may not empty are
  * left alone. Returns what was removed.
  *
- * Each entry removed is recorded in the activity log as a delete by the
- * caller, in the transaction that removed it (`recordEmptied`), so a refused
- * emptying, or one that removed nothing, records nothing.
+ * Each entry removed, and each entry its deletion took with it, is recorded
+ * in the activity log as a delete by the caller, in the transaction that
+ * removed it (`recordEmptied`), so a refused emptying, or one that removed
+ * nothing, records nothing.
  */
 export async function emptyTrashFor(
   caller: TrashCaller,
   query: EmptyTrashQuery = {}
 ): Promise<TrashListItem[]> {
-  const selection = await emptySelectionFor(caller, query);
+  const plan = await emptyPlanFor(caller, query);
   const actor = actorOf(caller);
-  const removed = await removeFromTrash(adapter(), selection, {
-    record: (tx, batch) => recordEmptied(tx, batch, actor),
+  const removed = await removeFromTrash(adapter(), plan.selection, {
+    record: (tx, batch) => recordEmptied(tx, batch, actor, plan.deletedWith),
   });
   // The removal has committed: a failure judging the labels never turns it
   // into an error its caller could not retry. Each label it could not judge
@@ -1188,64 +1246,142 @@ export async function emptyTrashFor(
   }
 }
 
+/** An emptying, as it was judged before anything is removed. */
+interface EmptyPlan {
+  /** Exactly the records judged, by id: the emptying removes no other. */
+  selection: TrashSelection;
+  /** Those records, newest first. */
+  records: TrashListItem[];
+  /** What each record's deletion took with it, by record id. */
+  deletedWith: Map<string, DeletedWithEntry[]>;
+}
+
 /**
  * The records an emptying of `query` takes, refused as that emptying is: an
  * emptying and the answer to what one would remove (`describeEmptyFor`) both
  * start here, so the two cannot disagree.
+ *
+ * Each record goes for good with the entries its deletion took, so the
+ * emptying needs `empty-<collection>` on each of their collections too
+ * (`holdsForGroup`, which names none of them): refused whole, before
+ * anything is removed, where one is not held. A collection gone since is
+ * not asked: its entries cannot be restored, so removing them loses nothing
+ * a restore could bring back. The records are then removed by the ids
+ * judged, so one trashed meanwhile, its group not judged, stays.
  */
-async function emptySelectionFor(
+async function emptyPlanFor(
   caller: TrashCaller,
   query: EmptyTrashQuery
-): Promise<TrashSelection> {
+): Promise<EmptyPlan> {
   await requireTrash();
   const collections = await collectionsToEmpty(caller, query.collection);
-  return {
+  const records = await recordsOf({
     ...(await ofCollectionsNow(caller, collections)),
     ...(query.ids === undefined ? {} : { ids: query.ids }),
-  };
+  });
+  const ids = records.map(record => record.id);
+  const deletedWith = await deletedWithOf(adapter(), ids);
+  if (caller.overrideAccess !== true) {
+    // Those it empties as named were asked already (`collectionsToEmpty`).
+    const asked = new Set(collections);
+    const now = await collectionsNowOf([...deletedWith.values()].flat());
+    await requireGroupGranted(
+      "empty",
+      [...now.values()].filter(
+        (slug): slug is string => slug !== undefined && !asked.has(slug)
+      ),
+      slug => holdsForGroup(caller, EMPTY_ACTION, slug),
+      { collection: query.collection ?? null, records: ids.length }
+    );
+  }
+  return { selection: { ids }, records, deletedWith };
 }
 
-/** The most records one read of `describeEmptyFor` takes. */
-const DESCRIBE_PAGE = 100;
+/** The most records one read of `recordsOf` takes. */
+const RECORDS_PAGE = 100;
 
 /**
- * What an emptying of `query` would remove for good, newest first, removing
- * nothing: exactly the records it takes, or the refusal it would meet.
+ * Every record `selection` takes, newest first, page after page by the
+ * list's own order, so no record is read twice.
  */
-export async function describeEmptyFor(
-  caller: TrashCaller,
-  query: EmptyTrashQuery = {}
-): Promise<TrashListItem[]> {
-  const selection = await emptySelectionFor(caller, query);
+async function recordsOf(selection: TrashSelection): Promise<TrashListItem[]> {
   const records: TrashListItem[] = [];
-  // Page after page by the list's own order, so no record is read twice.
   for (let after: TrashPosition | undefined; ; ) {
     const { items } = await listTrash(adapter(), selection, {
-      limit: DESCRIBE_PAGE,
+      limit: RECORDS_PAGE,
       offset: 0,
       ...(after === undefined ? {} : { after }),
     });
     records.push(...items);
     const last = items.at(-1);
-    if (items.length < DESCRIBE_PAGE || last === undefined) {
-      // What each would take for good with it: the entries its deletion
-      // took, which go with it, so a person is told before they empty.
-      const counts = await deletedWithCounts(
-        adapter(),
-        records.map(record => record.id)
-      );
-      return labelsAnswered(
-        caller,
-        records.map(record => {
-          const count = counts.get(record.id);
-          return count === undefined
-            ? record
-            : { ...record, deletedWith: count };
-        })
-      );
-    }
+    if (items.length < RECORDS_PAGE || last === undefined) return records;
     after = { trashedAt: last.trashedAt, id: last.id };
   }
+}
+
+/**
+ * What an emptying of `query` would remove for good, newest first, removing
+ * nothing: exactly the records it takes, or the refusal it would meet. Each
+ * says how many entries its deletion took, which go with it, so a person is
+ * told before they empty: counted only in collections whose deleted entries
+ * they may read, as a listing shows them, with `deletedWithMore` where there
+ * are others besides.
+ */
+export async function describeEmptyFor(
+  caller: TrashCaller,
+  query: EmptyTrashQuery = {}
+): Promise<TrashListItem[]> {
+  const plan = await emptyPlanFor(caller, query);
+  const shown = await deletedWithShown(caller, plan.deletedWith);
+  return labelsAnswered(
+    caller,
+    plan.records.map(record => ({ ...record, ...shown.get(record.id) }))
+  );
+}
+
+/**
+ * How much of what each record's deletion took the caller is told of, by
+ * record id: how many entries in collections whose deleted entries they may
+ * read (`mayReadDeletedDocument`, asked once per collection), and whether
+ * there are others besides, in collections they may not read or gone since.
+ */
+async function deletedWithShown(
+  caller: TrashCaller,
+  deletedWith: ReadonlyMap<string, readonly DeletedWithEntry[]>
+): Promise<
+  Map<string, Pick<TrashListItem, "deletedWith" | "deletedWithMore">>
+> {
+  const now = await collectionsNowOf([...deletedWith.values()].flat());
+  const readable = new Map<string, boolean>();
+  const mayRead = async (slug: string | undefined): Promise<boolean> => {
+    if (slug === undefined) return false;
+    if (caller.overrideAccess === true) return true;
+    if (!readable.has(slug)) {
+      readable.set(
+        slug,
+        await mayReadDeletedDocument(
+          { kind: "collection", slug },
+          readerOf(caller)
+        )
+      );
+    }
+    return readable.get(slug) === true;
+  };
+  const shown = new Map<
+    string,
+    Pick<TrashListItem, "deletedWith" | "deletedWithMore">
+  >();
+  for (const [id, members] of deletedWith) {
+    let count = 0;
+    for (const member of members) {
+      if (await mayRead(now.get(member))) count += 1;
+    }
+    shown.set(id, {
+      ...(count > 0 ? { deletedWith: count } : {}),
+      ...(count < members.length ? { deletedWithMore: true as const } : {}),
+    });
+  }
+  return shown;
 }
 
 /**

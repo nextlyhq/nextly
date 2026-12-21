@@ -15,6 +15,10 @@
  * anything is removed, rather than keeping only part of it; so is one whose entries' required
  * relations name each other, which no restore could put back in any order (`putBackOrder`).
  *
+ * Each collection the walk reaches, but the deleted entry's own, is asked whether the caller may
+ * delete its entries the first time entries of it are found, before any of them is read: one they
+ * may not delete refuses the whole delete, naming none, so no later refusal names it either.
+ *
  * @module domains/trash/capture-deleted-with
  */
 import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
@@ -44,6 +48,7 @@ import { VERSION_PINS_TABLE } from "../versions/version-pins";
 
 import { captureEntry, type CaptureEntryInput } from "./capture-entry";
 import { storedFields } from "./capture-incoming";
+import { requireGroupGranted } from "./group-permission";
 import { keptColumn } from "./kept-values";
 import { holdsPendingEdits } from "./pending-edits";
 import {
@@ -116,7 +121,17 @@ interface Root extends Reached {
 type CaptureContext = Pick<
   CaptureEntryInput,
   "fieldGroupTables" | "fieldGroups" | "tableExists"
-> & { dialect: SupportedDialect };
+> & {
+  dialect: SupportedDialect;
+  /**
+   * Whether the caller may delete entries of `collection`, asked of each
+   * collection other than the deleted entry's own the first time the walk
+   * finds entries of it, before any of them is read: one it may not delete
+   * refuses the whole delete, naming none (`requireGroupGranted`). Left out
+   * for trusted code, which is not asked.
+   */
+  mayDeleteWith?: (collection: string) => Promise<boolean>;
+};
 
 /**
  * The lock a cascade's rows are found under, held to the end of the delete's
@@ -241,6 +256,8 @@ interface Walk {
   /** The cached reads of each entry kept, to drop once the delete commits. */
   revalidation: (RevalidationIntent | undefined)[];
   seen: Set<string>;
+  /** The collections the caller may delete, each found so once. */
+  granted: Set<string>;
 }
 
 /** What a delete takes with the entry: each entry kept, and the cached reads to drop. */
@@ -349,6 +366,8 @@ export async function captureDeletedWith(
     nodes: [],
     revalidation: [],
     seen: new Set([`${root.tableName}\u0000${root.entryId}`]),
+    // Its own collection was asked of the delete itself.
+    granted: new Set([root.slug]),
   };
   let collections: Map<string, CollectionAtTable> | undefined;
   for (let level: Reached[] = [root]; level.length > 0; walk.depth += 1) {
@@ -405,13 +424,15 @@ async function takeChildren(
   }
 ): Promise<Reached[]> {
   const taken: Reached[] = [];
-  for (const entryId of await rowsPointingAt(
+  const found = await rowsPointingAt(
     reads,
     context.dialect,
     at.key,
     at.parent,
     readBound(walk)
-  )) {
+  );
+  if (found.length > 0) await requireMayDelete(walk, context, at.child.slug);
+  for (const entryId of found) {
     if (!reach(walk, at.key.table, entryId)) continue;
     const member = await captureMember(reads, context, at.child, entryId);
     // Found and locked, so the cascade deletes it; a row the trash cannot
@@ -434,6 +455,25 @@ async function takeChildren(
     taken.push({ tableName: at.key.table, entryId });
   }
   return taken;
+}
+
+/**
+ * Refuses the delete, before any entry of `collection` is read, where the
+ * caller may not delete that collection's entries (`context.mayDeleteWith`);
+ * each collection asked once.
+ */
+async function requireMayDelete(
+  walk: Walk,
+  context: CaptureContext,
+  collection: string
+): Promise<void> {
+  const { mayDeleteWith } = context;
+  if (mayDeleteWith === undefined || walk.granted.has(collection)) return;
+  await requireGroupGranted("delete", [collection], mayDeleteWith, {
+    table: walk.root.tableName,
+    entryId: walk.root.entryId,
+  });
+  walk.granted.add(collection);
 }
 
 /** The refusal of a delete that would take an entry the trash cannot read. */

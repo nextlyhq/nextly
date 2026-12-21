@@ -1083,6 +1083,15 @@ interface DeleteEntryWriteParams {
   actor?: RequestActor;
 }
 
+/**
+ * Who deletes, as the entries a delete takes with the one asked are judged:
+ * each of their collections asked of the delete gate as this caller.
+ */
+type MemberDeleteCaller = Pick<
+  DeleteEntryWriteParams,
+  "user" | "overrideAccess" | "authenticatedScope"
+>;
+
 /** The only things that differ between the two delete entry points. */
 /**
  * A batch's delete gate, asked once before its transaction opened, where its
@@ -3029,6 +3038,11 @@ export class CollectionMutationService extends BaseService {
       /** The collection's registry row, whose id the trash record keeps. */
       collection: unknown;
       /**
+       * Who deletes: the entries the delete takes with this one are deleted
+       * only where they may delete each of their collections too.
+       */
+      deleteBy: MemberDeleteCaller;
+      /**
        * Handed what the delete takes with this one: their cached reads, to drop
        * with its own once it commits, and the entries, to take out of their
        * workflow once its own row is gone.
@@ -3043,6 +3057,7 @@ export class CollectionMutationService extends BaseService {
       typeof args.collection === "object" && args.collection !== null
         ? (args.collection as { id?: unknown }).id
         : undefined;
+    const { deleteBy } = args;
     const moved = await moveEntryToTrash(
       tx,
       this.adapter,
@@ -3056,6 +3071,13 @@ export class CollectionMutationService extends BaseService {
         actor: args.actor,
         actorName: args.actorName,
         ...(typeof registryId === "string" ? { collectionId: registryId } : {}),
+        // Trusted code is not asked, as it is not of the entry itself.
+        ...(deleteBy.overrideAccess === true
+          ? {}
+          : {
+              mayDeleteWith: (collection: string) =>
+                this.mayDeleteEntriesOf(tx, collection, deleteBy),
+            }),
       },
       this.logger
     );
@@ -3065,6 +3087,30 @@ export class CollectionMutationService extends BaseService {
       entries: moved.taken,
     });
     return moved.trashId;
+  }
+
+  /**
+   * Whether `caller` may delete the entries of `collection` that a delete
+   * takes with the entry it was asked for: asked of the gate a delete of one
+   * of them asks (`checkCollectionWrite`), on the delete's own transaction,
+   * and always of the caller itself, since a route that authorized the
+   * delete judged the entry's own collection, not this one. Allowed only
+   * outright: a rule that allows only the entries its filter matches is not
+   * matched against the entries taken, so it allows none of them.
+   */
+  private async mayDeleteEntriesOf(
+    tx: TransactionContext,
+    collection: string,
+    caller: MemberDeleteCaller
+  ): Promise<boolean> {
+    const asked = await this.accessService.checkCollectionWrite({
+      collectionName: collection,
+      operation: "delete",
+      user: caller.user,
+      authenticatedScope: caller.authenticatedScope,
+      executor: tx.getDrizzle(),
+    });
+    return asked.denied === null && asked.filter === undefined;
   }
 
   /**
@@ -25078,6 +25124,7 @@ export class CollectionMutationService extends BaseService {
             actor: actorForWrite(params.actor, params.user),
             actorName: params.user?.name ?? null,
             collection,
+            deleteBy: params,
             takenAlong: taken => {
               takenAlongRevalidation = taken.revalidation;
               takenAlongEntries = taken.entries;
@@ -30242,6 +30289,7 @@ export class CollectionMutationService extends BaseService {
         actor: actorForWrite(params.actor, params.user),
         actorName: params.user?.name ?? null,
         collection,
+        deleteBy: params,
         takenAlong: taken => {
           takenAlongRevalidation = taken.revalidation;
           takenAlongEntries = taken.entries;
