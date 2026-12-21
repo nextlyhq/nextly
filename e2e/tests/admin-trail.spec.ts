@@ -86,9 +86,11 @@ test("on a crowded bar, the title is cut short and the way back keeps its whole 
   const trail = barTrail(page);
   const back = trail.getByRole("link", { name: "Posts" });
   await expect(back).toBeVisible();
+  // The way back's own step: `has` is matched inside each step, so it is
+  // given from the page rather than from the trail.
   const separator = trail
     .locator("li")
-    .filter({ has: back })
+    .filter({ has: page.getByRole("link", { name: "Posts" }) })
     .locator('span[aria-hidden="true"]');
   const current = trail.locator('[aria-current="page"]');
 
