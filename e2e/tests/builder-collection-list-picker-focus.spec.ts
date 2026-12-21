@@ -119,11 +119,14 @@ async function typingAsTheCollectionsArrive(page: Page): Promise<{
   await page.keyboard.type("pad", { delay: 120 });
   const panels = await pressedPanels(page);
   held.release();
-  // The collections are drawn: the picker has had its answer.
+  // The collections are drawn: the picker has had its answer. A collection's
+  // own button, since the step shows Skip while it waits as well.
   const sources = page
     .locator(".nx-first-add__plate")
     .getByRole("group", { name: "Show entries from" });
-  await expect(sources.getByRole("button").first()).toBeVisible();
+  await expect(
+    sources.getByRole("button", { name: "Posts", exact: true })
+  ).toBeVisible();
   const block = (await canvasRoot(page)).locator(`[data-nx-node="${list}"]`);
   return { find, list, block, sources, panels };
 }

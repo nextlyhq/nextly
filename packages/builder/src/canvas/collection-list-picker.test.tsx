@@ -192,6 +192,28 @@ describe("the first step", () => {
     canvas.remove();
   });
 
+  it("takes focus from the canvas's frame when nothing in its page is", async () => {
+    let answer = (_collections: readonly LoopCollection[]): void => {};
+    const listing = new Promise<readonly LoopCollection[]>(resolve => {
+      answer = resolve;
+    });
+    mount({ listing });
+    // The canvas's frame focused with nothing inside its page: the canvas
+    // itself, which the new list stands on.
+    const canvas = document.createElement("div");
+    canvas.setAttribute(CANVAS_FRAME_BOX_ATTRIBUTE, "");
+    const frame = document.createElement("iframe");
+    frame.tabIndex = 0;
+    canvas.append(frame);
+    document.body.append(canvas);
+    frame.focus();
+    expect(document.activeElement).toBe(frame);
+    answer([POSTS, AUTHORS]);
+    await settled();
+    expect(document.activeElement?.textContent).toBe("Authors");
+    canvas.remove();
+  });
+
   it("still takes focus from the control it was opened from", async () => {
     let answer = (_collections: readonly LoopCollection[]): void => {};
     const listing = new Promise<readonly LoopCollection[]>(resolve => {
