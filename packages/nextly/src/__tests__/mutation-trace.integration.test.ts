@@ -112,7 +112,12 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
         localized: true,
         status: true,
         versions: { drafts: true },
-        fields: [text({ name: "title" }), meta()],
+        fields: [
+          text({ name: "title" }),
+          // Shared: one value in every language, so a take has one to copy.
+          text({ name: "code", localized: false }),
+          meta(),
+        ],
       }),
     ],
   });
@@ -194,6 +199,18 @@ async function singleVersionOf(t: TestNextly, slug: string): Promise<string> {
 }
 
 const overwrite = { _overwrite: true };
+
+/**
+ * What each take scenario's take answered, by scenario name. A take that finds
+ * nothing out of date copies nothing and saves nothing, so its trace would hold
+ * none of the writes a take makes: the assertions below check that each one
+ * took the shared value its setup left behind.
+ */
+const takeAnswers = new Map<string, unknown>();
+
+/** The fields a take answered that it took. */
+const takenBy = (answer: unknown): unknown =>
+  (answer as { data?: { taken?: unknown } } | undefined)?.data?.taken;
 
 const SCENARIOS: Scenario[] = [
   // A collection with no status and no versions.
@@ -343,16 +360,37 @@ const SCENARIOS: Scenario[] = [
   {
     name: "i18n: take the live shared values",
     run: async (t, trace) => {
-      const id = await liveWithDraft(t, I18N);
-      await trace.run("i18n: take the live shared values", () =>
-        doors(t).entries.takeLiveSharedValues({
+      // English and French go live with the shared code "a"; English then
+      // holds a draft, and French publishes "b" after it, so the draft's code
+      // is out of date and the take has it to copy.
+      const id = await entry(t, I18N, {
+        title: "live",
+        code: "a",
+        status: "published",
+      });
+      const save = (locale: string, data: Record<string, unknown>) =>
+        t.nextly.update({
+          collection: I18N,
+          id,
+          locale,
+          data: { ...data, ...overwrite },
+          overrideAccess: true,
+        });
+      await save("fr", { title: "fr", status: "published" });
+      await save("en", { title: "held" });
+      await save("fr", { code: "b" });
+      await save("fr", { status: "published" });
+      await trace.run("i18n: take the live shared values", async () => {
+        const answer = await doors(t).entries.takeLiveSharedValues({
           collectionName: I18N,
           entryId: id,
           locale: "en",
           overrideAccess: true,
           version: overwrite,
-        })
-      );
+        });
+        takeAnswers.set("i18n: take the live shared values", answer);
+        return answer;
+      });
     },
   },
   {
@@ -655,20 +693,35 @@ const SCENARIOS: Scenario[] = [
   {
     name: "settings i18n: take the live shared values",
     run: async (t, trace) => {
+      // As for the collection: French publishes the shared code "b" after
+      // English's draft began on "a", so the take has it to copy.
       await saveSingle(
         t,
         SETTINGS_I18N,
-        { title: "live", status: "published" },
+        { title: "live", code: "a", status: "published" },
         "en"
       );
+      await saveSingle(
+        t,
+        SETTINGS_I18N,
+        { title: "fr", status: "published" },
+        "fr"
+      );
       await saveSingle(t, SETTINGS_I18N, { title: "held" }, "en");
-      await trace.run("settings i18n: take the live shared values", () =>
-        doors(t).singles.takeLiveSharedValues({
-          slug: SETTINGS_I18N,
-          locale: "en",
-          overrideAccess: true,
-          version: overwrite,
-        })
+      await saveSingle(t, SETTINGS_I18N, { code: "b" }, "fr");
+      await saveSingle(t, SETTINGS_I18N, { status: "published" }, "fr");
+      await trace.run(
+        "settings i18n: take the live shared values",
+        async () => {
+          const answer = await doors(t).singles.takeLiveSharedValues({
+            slug: SETTINGS_I18N,
+            locale: "en",
+            overrideAccess: true,
+            version: overwrite,
+          });
+          takeAnswers.set("settings i18n: take the live shared values", answer);
+          return answer;
+        }
       );
     },
   },
@@ -692,6 +745,7 @@ describe.each(getConfiguredTestDialects())(
     let trace: MutationTrace;
 
     beforeAll(async () => {
+      takeAnswers.clear();
       t = await boot(dialect);
       trace = await traceMutations(t, dialect);
       // The one in-transaction handler: it says where in the write it ran.
@@ -740,7 +794,12 @@ describe.each(getConfiguredTestDialects())(
       }
     });
 
-    it("runs a held effect only once the commit holding it is sent", () => {
+    it("holds an effect inside the write's transaction, and runs it only once the commit is sent", () => {
+      // The draft's create holds its first effect between its BEGIN and its
+      // COMMIT. An adapter that ran an effect at once would show it running
+      // before the COMMIT; a write that registered it only after committing
+      // would show it held after the COMMIT, which the run order alone does
+      // not tell from a held one.
       const lines = linesOf(trace, "drafts: create a draft");
       const held = at(lines, /^effect #1 held$/);
       const runs = at(lines, /^effect #1 runs$/);
@@ -748,7 +807,19 @@ describe.each(getConfiguredTestDialects())(
         /^sql \S+ COMMIT\b/i.test(line)
       );
       expect(held, lines.join("\n")).toBeGreaterThanOrEqual(0);
+      expect(commit, lines.join("\n")).toBeGreaterThan(held);
       expect(runs, lines.join("\n")).toBeGreaterThan(commit);
+    });
+
+    it("takes the out-of-date shared value in each take scenario", () => {
+      expect(
+        Object.fromEntries(
+          [...takeAnswers].map(([name, answer]) => [name, takenBy(answer)])
+        )
+      ).toEqual({
+        "i18n: take the live shared values": ["code"],
+        "settings i18n: take the live shared values": ["code"],
+      });
     });
 
     it("sees the hooks a write runs, and the event it emits", () => {
