@@ -100,6 +100,35 @@ describe("the pages built in code the running site lists", () => {
     expect(routes.map(route => route.path)).toEqual(["/pricing"]);
   });
 
+  it("counts a page the build prerendered as calling seoMetadata where the options state it, and only there", () => {
+    const prerendered: CodeBuild = {
+      routes: [
+        { path: "/compare/x", source: "dynamic", route: "/compare/[slug]" },
+        { path: "/compare/y", source: "dynamic", route: "/compare/[slug]" },
+      ],
+      dynamic: [
+        { address: "/compare/[slug]", route: "app/compare/[slug]/page" },
+      ],
+    };
+    const routes = withKnownAddresses(
+      prerendered,
+      [{ path: "/compare/y", route: "/compare/[slug]", declared: false }],
+      [{ path: "/compare/x", pattern: "/compare/[slug]" }]
+    );
+    expect(routes).toEqual([
+      // Stated: listed as the build's files list it, its route calling the
+      // function.
+      {
+        path: "/compare/x",
+        source: "dynamic",
+        route: "/compare/[slug]",
+        declared: true,
+      },
+      // Named by the build alone, and recorded: as the build's files list it.
+      { path: "/compare/y", source: "dynamic", route: "/compare/[slug]" },
+    ]);
+  });
+
   it("keeps a recorded address where the build's app paths name no route at all", () => {
     const routes = withKnownAddresses(
       { routes: [], dynamic: [] },

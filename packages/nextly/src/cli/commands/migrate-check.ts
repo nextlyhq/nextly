@@ -111,7 +111,10 @@ import {
   departedPluginEntities,
   type EntityProvenance,
 } from "../../domains/schema/migrate-create/departed-plugin-entities";
-import { describeSettingsChange } from "../../domains/schema/migrate-create/entity-settings";
+import {
+  describeSettingsChange,
+  lostFieldSettingsAdvice,
+} from "../../domains/schema/migrate-create/entity-settings";
 import type { MinimalConfigEntity } from "../../domains/schema/migrate-create/generate";
 import { reportMigrationSiblingFields } from "../../domains/schema/migrate-create/sibling-fields";
 import {
@@ -127,6 +130,7 @@ import {
 import { templateStartFor } from "../../domains/schema/migrate-create/template-start";
 import {
   SETTINGS_NOT_RECORDED_NOTICE,
+  collationsNotRecordedNotice,
   translationsNotRecordedNotice,
 } from "../../domains/schema/pending/pending-changes";
 import type { NextlySchemaSnapshot } from "../../domains/schema/pipeline/diff/types";
@@ -876,6 +880,9 @@ async function pendingFindings(
   if (changes.besideNotRecorded !== undefined) {
     logger.warn(translationsNotRecordedNotice(changes.besideNotRecorded));
   }
+  if (changes.collationsNotRecorded !== undefined) {
+    logger.warn(collationsNotRecordedNotice(changes.collationsNotRecorded));
+  }
   return [];
 }
 
@@ -890,7 +897,8 @@ function checkDriftError(changes: UnwrittenChanges): CliError | undefined {
   if (settingsAlone(changes)) {
     return settingsChangeWithoutMigration(
       changes.settings.length,
-      changes.settings.map(change => `~ ${describeSettingsChange(change)}`)
+      changes.settings.map(change => `~ ${describeSettingsChange(change)}`),
+      lostFieldSettingsAdvice(changes.settings)
     );
   }
   const lines = unwrittenChangeLines(changes);

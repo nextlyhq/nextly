@@ -69,6 +69,7 @@ import {
   LAYERS_ROW_WORDS,
   MENU_WORDS,
   menuLinkCount,
+  marginOverridesGapFrom,
   ownMarginOverridesGap,
   showOnScreenSize,
   parentIsNowItsFrame,
@@ -172,6 +173,15 @@ describe("the glossary", () => {
       defaultGap: "Default gap",
       gapBetweenColumns: "Gap between columns",
     });
+  });
+
+  it("names the gap a block's own margin overrides, with its size where it is known", () => {
+    expect(marginOverridesGapFrom("24 px", "Section")).toBe(
+      "This block's own margin overrides the 24 px gap from Section."
+    );
+    expect(marginOverridesGapFrom(undefined, "Section")).toBe(
+      "This block's own margin overrides the gap from Section."
+    );
   });
 
   it("names the blocks whose own margin overrides a gap, three and then a count", () => {

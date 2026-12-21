@@ -64,6 +64,16 @@ export const AI_CASES = {
       "AI_IMAGE_INPUT_UNAVAILABLE",
       `The AI task "${TASK}" needs a model to see an image, which this version of @nextlyhq/plugin-ai can't send yet. Nothing was sent to a model, and nothing was written.`
     ),
+  AI_BUDGET_USED_UP: () =>
+    runError(
+      "AI_BUDGET_USED_UP",
+      `The AI task "${TASK}" wasn't run: it would take the site's monthly AI budget past its limit. The budget starts again on 1 January 2027 (UTC). Nothing was sent to a model.`
+    ),
+  AI_MODEL_NOT_PRICED: () =>
+    runError(
+      "AI_MODEL_NOT_PRICED",
+      `The AI task "${TASK}" wasn't run: a monthly AI budget applies to it, and the model "llama3.2" on the AI provider "ollama" has no price, so its cost can't be estimated. Give the model a price in the AI settings (a local model can be given a price of zero). Nothing was read or sent to a model.`
+    ),
   AI_PROVIDER_REFUSED: () =>
     runError(
       "AI_PROVIDER_REFUSED",

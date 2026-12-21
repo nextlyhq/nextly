@@ -178,7 +178,9 @@ export function ShellRegions({
       // carries (the shell hands it none here).
       className={cn(
         BUILDER_CHROME_CLASS,
-        "relative flex h-full w-full flex-col overflow-hidden"
+        // Clipped rather than hidden: a hidden overflow can still be scrolled
+        // by focus or `scrollIntoView`, which moved the whole editor up.
+        "relative flex h-full w-full flex-col overflow-clip"
       )}
     >
       <ShowInspectorContext.Provider value={showInspector}>

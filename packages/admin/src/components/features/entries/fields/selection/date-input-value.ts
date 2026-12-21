@@ -26,7 +26,13 @@ export function toInputValue(
     if (Number.isNaN(date.getTime())) return "";
 
     const local = format === "datetime";
-    const Y = local ? date.getFullYear() : date.getUTCFullYear();
+    // At least four digits, as the input's own value writes it. A year is
+    // typed one digit at a time, and the browser reports the "2" of 2026 as
+    // the year 0002; written back as "2", the value is not one a date input
+    // takes, and the browser empties the field under the person typing.
+    const Y = String(
+      local ? date.getFullYear() : date.getUTCFullYear()
+    ).padStart(4, "0");
     const M = String(
       (local ? date.getMonth() : date.getUTCMonth()) + 1
     ).padStart(2, "0");
@@ -57,4 +63,17 @@ export function toInputValue(
   } catch {
     return "";
   }
+}
+
+/**
+ * An input's value with a year past four digits written as `Date` reads one:
+ * signed and six digits long (`+020261-12-01`). A date input with no latest
+ * date takes a year of up to six digits, so one digit too many is a keystroke
+ * away; `Date` reads `20261-12-01` as no date at all, and the field was
+ * emptied under the person typing. Any other value is returned as it is.
+ */
+export function withReadableYear(inputValue: string): string {
+  const year = /^(\d{5,6})-/.exec(inputValue)?.[1];
+  if (year === undefined) return inputValue;
+  return `+${year.padStart(6, "0")}${inputValue.slice(year.length)}`;
 }

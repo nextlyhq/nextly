@@ -79,6 +79,12 @@ export interface SpacingRow {
   readonly controls: readonly StyleControl[];
 }
 
+/** A length as a row says it: "24 px", "1.5 rem", "10%". */
+export function lengthWords(text: string): string {
+  const match = /^(-?[\d.]+)([a-z]+)$/i.exec(text.trim());
+  return match === null ? text.trim() : `${match[1]} ${match[2]}`;
+}
+
 /** The side a control sets. */
 export function sideOfControl(control: StyleControl): LogicalSide {
   return control.path[0] as LogicalSide;

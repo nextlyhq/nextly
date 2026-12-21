@@ -27,7 +27,6 @@ import {
 import { useDocumentHistory } from "@admin/components/features/versions/document-history-context";
 import { REVIEW_REREADING } from "@admin/hooks/queries/useReviewState";
 import type { RestoreOutcome } from "@admin/hooks/useAutosaveRecovery";
-import { useCan } from "@admin/hooks/useCan";
 import { useLocalization } from "@admin/hooks/useLocalization";
 import type { PartReview } from "@admin/types/workflows";
 
@@ -46,6 +45,9 @@ import {
 } from "./DocumentActionBar";
 import { useCopyIdAction } from "./DocumentIdCopy";
 import { effectiveEntryStatus, everPublishedOnRecord } from "./entry-address";
+import { keepRefusalOf, type KeepRefusal } from "./keep-refusals";
+import { usePublishPermissions } from "./publish-permissions";
+import { useSavedPending } from "./saved-pending";
 import type {
   DeleteOutcome,
   SubmitOutcome,
@@ -58,6 +60,7 @@ import {
   type StoringGate,
   type TrackedWritesVerdict,
 } from "./useStoringGate";
+import type { ConflictSettled } from "./useVersionConflict";
 
 /** The actions this editor builds in, which a contribution may still take over. */
 type BuiltInActionId =
@@ -178,6 +181,11 @@ export interface DocumentActionBindingsInput {
   isInvalid?: boolean;
   /** Whether the form has unsaved changes. */
   isDirty?: boolean;
+  /**
+   * How the form's last refused save was settled (`useVersionConflict`):
+   * the failure kept from it then goes, as the work was stored or replaced.
+   */
+  conflictSettled?: ConflictSettled | null;
   /**
    * The form this editor's save submits.
    *
@@ -315,8 +323,6 @@ export interface PendingRecovery {
    * `edited`) when it says no.
    */
   restoreChecked: (stillWanted: () => boolean) => Promise<KeepOutcome>;
-  /** Stops offering it. */
-  dismiss: () => void;
 }
 
 /**
@@ -432,6 +438,12 @@ export interface DocumentActionBindings {
    */
   keepsOffer: boolean;
   /**
+   * Whether a Save just found the changes on offer changed since they were
+   * offered, and stored nothing: the offer is drawn again from what the
+   * server holds, and says why (see `reofferedNotice`).
+   */
+  keepReoffered: boolean;
+  /**
    * The storing action under way (`save`, `publish`), or null: what a
    * surface naming the work on each action's own control reads, since
    * `saveState` says "saving" for both and for a tracked write alone.
@@ -474,6 +486,12 @@ export interface DocumentLifecycle {
   draftsEnabled: boolean;
   /** Whether this person may publish it. */
   canPublish: boolean;
+  /**
+   * Whether the answer behind `canPublish` is in hand: while it is not
+   * (`false`), `canPublish` is false for now rather than a refusal. Left out,
+   * it is in hand, as for a lifecycle a surface builds for itself.
+   */
+  publishAccessKnown?: boolean;
   /** The active language's lifecycle status. */
   status: "draft" | "published";
   /** Whether saved changes wait beside the live version. */
@@ -696,6 +714,7 @@ export function useDocumentActionBindings({
   isSubmitting = false,
   isInvalid = false,
   isDirty = false,
+  conflictSettled = null,
   formId = "entry-form",
   entry,
   collectionSlug,
@@ -732,7 +751,10 @@ export function useDocumentActionBindings({
 
   // What a storing action waits for, and what the last one came to, for this
   // document in this language.
-  const gate = useStoringGate(storingScope(collectionSlug, entry, locale));
+  const gate = useStoringGate(
+    storingScope(collectionSlug, entry, locale),
+    conflictSettled
+  );
   const { storing } = gate;
   // "Copy ID" in the title's menu: the panel button's own copy.
   const copyId = useCopyIdAction(entry?.id);
@@ -759,8 +781,11 @@ export function useDocumentActionBindings({
   // that moves a document into `published` from a caller lacking it. An author
   // keeps Save Draft and stops there. Unpublish is gated separately, since
   // taking content down is a different responsibility from putting it up.
-  const canPublishDocument = useCan(`publish-${collectionSlug}`);
-  const canUnpublishDocument = useCan(`unpublish-${collectionSlug}`);
+  const {
+    canPublish: canPublishDocument,
+    canUnpublish: canUnpublishDocument,
+    publishAccessKnown,
+  } = usePublishPermissions(collectionSlug);
 
   // - hasStatus + create or hasStatus+edit+draft → Save Draft + Publish
   //   (the user is working on something not yet live).
@@ -782,9 +807,13 @@ export function useDocumentActionBindings({
   // collection that stopped holding drafts can still hold one saved before,
   // which the editor must be able to see and discard (the server refuses to
   // publish it, since it names no language).
-  const hasWorkingDraft =
+  // From a save until the entry is read again, what that save left.
+  const savedPending = useSavedPending(
+    entry,
     (entry as { _isWorkingDraft?: boolean } | null | undefined)
-      ?._isWorkingDraft === true;
+      ?._isWorkingDraft === true
+  );
+  const hasWorkingDraft = savedPending.pending;
   // The "Discard draft" revert is offered for a Changed document (a pending
   // working draft over a published row). The server authorizes it as an update,
   // and the working-draft split is code-first only, so update can be granted by a
@@ -851,13 +880,13 @@ export function useDocumentActionBindings({
     draftsEnabled,
     onSaveDraft,
     onSaveChanges,
-    onSaveWorkingDraft,
+    onSaveWorkingDraft: savedPending.noting(true, onSaveWorkingDraft),
   });
   const builtIn = builtInPerformers({
     hasStatus,
     runSave,
     onSubmit,
-    onPublish,
+    onPublish: savedPending.noting(false, onPublish),
     publishDefersGoingLive,
     storing,
     onDuplicate,
@@ -961,6 +990,7 @@ export function useDocumentActionBindings({
     ),
     saveState,
     keepsOffer: keep.waiting,
+    keepReoffered: keep.refusal?.reoffered === true,
     lastStoredAt: storedAt(gate.lastStore),
     storingAction: gate.storingAction,
     failedAction: failedActionOf(saveState, gate.lastStore, keep.refusal),
@@ -973,6 +1003,7 @@ export function useDocumentActionBindings({
       hasStatus,
       draftsEnabled,
       canPublish: canPublishDocument,
+      publishAccessKnown,
       status: effectiveStatus === "published" ? "published" : "draft",
       hasWorkingDraft,
       everPublished:
@@ -1019,7 +1050,9 @@ function failedActionOf(
   keepRefusal: KeepRefusal | null
 ): string | null {
   if (saveState.kind !== "failed") return null;
-  if (keepRefusal === null && lastStore.kind === "failed") {
+  // On offer again, a refusal is no failure (see `deriveSaveState`).
+  const keepFailed = keepRefusal !== null && keepRefusal.reoffered !== true;
+  if (!keepFailed && lastStore.kind === "failed") {
     return lastStore.action;
   }
   return "save";
@@ -1579,7 +1612,8 @@ function deriveSaveState({
   keepRefusal: KeepRefusal | null;
 }): DocumentSaveState {
   if (isSubmitting || gate.inFlight) return { kind: "saving" };
-  if (keepRefusal !== null) {
+  // On offer again, the offer says why nothing was saved: no failure here.
+  if (keepRefusal !== null && keepRefusal.reoffered !== true) {
     return {
       kind: "failed",
       message: keepRefusal.message,
@@ -1627,28 +1661,16 @@ interface KeepLatest {
   run?: (id: string) => Promise<DocumentActionOutcome>;
 }
 
-/** Why a Save could not keep the changes on offer, and its Retry if any. */
-interface KeepRefusal {
-  message: string;
-  retry?: Performer;
-}
-
-/** What each refused restore says, in the save chip. */
-const KEEP_REFUSED: Record<Exclude<RestoreOutcome, "restored">, string> = {
-  changed:
-    "Your earlier changes weren't saved because this page changed after them.",
-  unchecked:
-    "Couldn't check your earlier changes, so nothing was saved. Try again.",
-};
-
 /**
  * Save, while changes from the last visit are on offer and nothing else has
  * changed: restore them, then save them.
  *
- * The restore asks first whether the point is still what was offered. Written
- * since, or gone, nothing is saved, the offer closes and the chip says why;
- * not checked (the read failed), nothing is saved, the offer stays and the
- * chip offers Retry. Never a save of the document without them, which would
+ * The restore asks first whether the point is still what was offered.
+ * Written since (newer work, or the page saved over it), nothing is saved and
+ * the offer is drawn again from what the server holds, saying why; it is
+ * never closed or put off here, so the newest copy stays in front of the
+ * author. Gone, nothing is saved and the chip says why; not checked (the read
+ * failed), nothing is saved, the offer stays and the chip offers Retry. Never a save of the document without them, which would
  * report "Saved" over changes that are still only in the recovery point.
  *
  * Restored (the checked restore answers once the restore has reached the
@@ -1741,10 +1763,15 @@ function useKeepOfferedChanges({
   useEffect(() => {
     setRefusal(null);
   }, [scope]);
-  // Retry tries the offer again, so it goes once nothing is on offer.
+  // Retry tries the offer again, and an offer drawn again says why nothing
+  // was saved, so both go once nothing is on offer.
   useEffect(() => {
     if (offered === null) {
-      setRefusal(current => (current?.retry === undefined ? current : null));
+      setRefusal(current =>
+        current?.retry === undefined && current?.reoffered !== true
+          ? current
+          : null
+      );
     }
   }, [offered]);
 
@@ -1766,27 +1793,23 @@ function useKeepOfferedChanges({
   /*
    * Nothing was restored. An edit made since (while the point was checked,
    * or one the restore declined to write over) is what Save stores, as it
-   * would be had it come before the press; otherwise the chip says why
-   * nothing was saved. A point that changed is no longer offered either way.
+   * would be had it come before the press; otherwise the chip, or the offer
+   * drawn again, says why nothing was saved (see `keepRefusalOf`). A point
+   * that changed is never put off here: the recovery has drawn the offer
+   * again from the server's answer, and that is the author's newest copy.
    */
   const settleUnrestored = (
-    outcome: Exclude<KeepOutcome, "restored">,
-    offer: PendingRecovery
+    outcome: Exclude<KeepOutcome, "restored">
   ): Promise<DocumentActionOutcome> => {
-    if (outcome === "changed") offer.dismiss();
     if (outcome === "edited" || dirtyNow.current) {
       return (latest.current.save ?? unavailableSave)();
     }
-    const message = KEEP_REFUSED[outcome];
-    setRefusal(
-      outcome === "unchecked"
-        ? { message, retry: () => runLatest(latest, "save") }
-        : { message }
-    );
+    const refused = keepRefusalOf(outcome, () => runLatest(latest, "save"));
+    setRefusal(refused);
     return Promise.resolve({
       ok: false,
       reason: "refused",
-      message,
+      message: refused.message,
       reported: true,
     });
   };
@@ -1805,7 +1828,7 @@ function useKeepOfferedChanges({
     // Moved to another document or language meanwhile: whatever the answer,
     // it is about the one left behind, so nothing is saved or said here.
     if (!samePage()) return pageChanged();
-    if (outcome !== "restored") return settleUnrestored(outcome, offer);
+    if (outcome !== "restored") return settleUnrestored(outcome);
     await new Promise<void>(resolve => {
       landed.current = resolve;
       setPhase("landing");

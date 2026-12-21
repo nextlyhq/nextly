@@ -64,6 +64,10 @@ import type { ClassListEdit } from "../../styles/block-style-actions";
 import { colourGroups } from "./colour-groups";
 import { labelClashes, setFluidRange } from "./tokens-studio";
 import {
+  conflictFields,
+  type ConflictField,
+} from "./tokens-transfer-conflicts";
+import {
   followingAdoption,
   importExtras,
   type Adoption,
@@ -201,12 +205,7 @@ export interface ImportConflict {
   readonly fields: readonly ConflictField[];
 }
 
-/** One field a conflict differs in: the site's value and the file's. */
-export interface ConflictField {
-  readonly field: string;
-  readonly mine: string;
-  readonly imported: string;
-}
+export type { ConflictField } from "./tokens-transfer-conflicts";
 
 /** What an import WOULD do, shown to the author before anything changes. */
 export type ImportPlan =
@@ -236,6 +235,8 @@ export type ImportPlan =
       readonly extras: ImportExtras;
       /** Whether a file is one a Nextly site exported. */
       readonly fromNextly: boolean;
+      /** Whether the files state a dark value for any colour. */
+      readonly darkInFile: boolean;
     }
   | {
       readonly ok: false;
@@ -367,6 +368,9 @@ export function planImport(
     ...planned(unique, into),
     extras: reached,
     fromNextly: parsed.some(file => holdsOwnData(file.document)),
+    darkInFile: unique.some(
+      token => token.kind === "color" && token.values.dark !== undefined
+    ),
   };
 }
 
@@ -496,7 +500,7 @@ function sortAgainst(
       added.push(imported);
       continue;
     }
-    const fields = conflictFields(held, imported);
+    const fields = conflictFields(held, imported, stated);
     if (fields.length > 0) {
       conflicts.push({ identity, mine: held, imported, fields });
     } else if (sameSiteToken(held, imported)) {
@@ -601,41 +605,6 @@ function adoptedIds(
     if (held !== undefined) adopted.set(token.name, held);
   }
   return adopted;
-}
-
-/** Whether both sides state something and the statements differ. */
-function differs(
-  mine: string | undefined,
-  theirs: string | undefined
-): boolean {
-  return mine !== undefined && theirs !== undefined && mine !== theirs;
-}
-
-/**
- * Each field the site's variable and the file's state differently. Kind, code
- * name and light value always count; dark value, name and description count
- * only where both state one, since one side leaving a field unset is the file
- * filling it in rather than contradicting it.
- */
-function conflictFields(mine: SiteToken, imported: SiteToken): ConflictField[] {
-  const fields: ConflictField[] = [];
-  const note = (field: string, a: string | undefined, b: string | undefined) =>
-    fields.push({ field, mine: a ?? "none", imported: b ?? "none" });
-  if (mine.kind !== imported.kind) note("Kind", mine.kind, imported.kind);
-  if (mine.name !== imported.name) note("Code name", mine.name, imported.name);
-  if (mine.values.light !== imported.values.light) {
-    note("Light", mine.values.light, imported.values.light);
-  }
-  if (differs(mine.values.dark, imported.values.dark)) {
-    note("Dark", mine.values.dark, imported.values.dark);
-  }
-  if (differs(mine.label, imported.label)) {
-    note("Name", mine.label, imported.label);
-  }
-  if (differs(mine.description, imported.description)) {
-    note("Description", mine.description, imported.description);
-  }
-  return fields;
 }
 
 /**

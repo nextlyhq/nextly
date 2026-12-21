@@ -19,6 +19,7 @@
 import { useCallback, useEffect, useRef } from "react";
 import type { UseFormReturn } from "react-hook-form";
 
+import { unansweredFieldsOf } from "@admin/components/features/entries/unanswered-fields";
 import {
   lastStoredRecording,
   recordingsSent,
@@ -218,10 +219,13 @@ export function useDocumentAutosave({
   const save = useCallback(async () => {
     if (!scope) throw new Error("autosave: no scope");
     const startedFrom = version?.();
+    // Without the fields the document's answer left out and nobody changed:
+    // the form shows them blank, which is not what is stored.
+    const values = unansweredFieldsOf(form).recorded(form.getValues());
     const snapshot =
       startedFrom === undefined
-        ? form.getValues()
-        : { ...form.getValues(), [DOCUMENT_VERSION_KEY]: startedFrom };
+        ? values
+        : { ...values, [DOCUMENT_VERSION_KEY]: startedFrom };
     const stored = await versionApi.saveAutosave(scope, snapshot, locale);
     // What this recorder last stored, as the server will answer it back: see
     // `holdsOwnRecording`.

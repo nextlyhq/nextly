@@ -102,6 +102,37 @@ export function viewArgs(
   }
 }
 
+/**
+ * The arguments asking `manager` for one release's own `package.json` as the registry publishes
+ * it, as JSON: what `nextly upgrade` reads that release's peer ranges from. Each manager prints the
+ * whole manifest for `name@version` this way; Yarn 1 wraps it in `{ type, data }`.
+ */
+export function manifestArgs(
+  manager: PackageManager,
+  name: string,
+  version: string,
+  yarn: YarnKind = {}
+): string[] {
+  const spec = `${name}@${version}`;
+  switch (manager) {
+    case "yarn":
+      return yarn.classic === true
+        ? ["info", spec, "--json"]
+        : [
+            "npm",
+            "info",
+            spec,
+            "--fields",
+            "version,peerDependencies",
+            "--json",
+          ];
+    case "bun":
+      return ["pm", "view", spec, "--json"];
+    default:
+      return ["view", spec, "--json"];
+  }
+}
+
 export interface ManagerRun {
   /** The exit status, or null where the manager could not be started or was stopped. */
   status: number | null;

@@ -264,7 +264,9 @@ describe.each(getConfiguredTestDialects())(
       };
       const made = await t.nextly.create({
         collection: ENTRIES,
-        data: { ...valid, status: "draft" },
+        // Titled, as publishing refuses an untitled entry: the issues these
+        // cases count are the hidden fields', not the title's.
+        data: { ...valid, title: "An entry", status: "draft" },
       });
       entryId = String(made.item.id);
       await singles(t).update(
@@ -300,7 +302,8 @@ describe.each(getConfiguredTestDialects())(
       // a German value the schema now refuses, or a shared count over its cap.
       const langMade = await t.nextly.create({
         collection: LANG_ENTRIES,
-        data: { headline: "h", status: "draft" },
+        // Titled, as publishing refuses an untitled entry.
+        data: { title: "An entry", headline: "h", status: "draft" },
       });
       langEntryId = String(langMade.item.id);
       await t.nextly.update({

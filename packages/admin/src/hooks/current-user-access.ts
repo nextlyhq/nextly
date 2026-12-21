@@ -155,13 +155,55 @@ export function invalidateCurrentUserAccess(queryClient: QueryClient): void {
  * would let it stand in for the refresh when no answer is cached yet, and its
  * answer from before the change would then land looking current.
  */
-export function askAccessAgain(
+function askAccessAgain(
   queryClient: QueryClient,
   queryKey: readonly unknown[]
 ): void {
   void queryClient
     .cancelQueries({ queryKey })
     .then(() => queryClient.invalidateQueries({ queryKey }));
+}
+
+/**
+ * Ask an access answer again after a change that says nothing about the
+ * user's access itself: a schema change, which adds, removes or renames the
+ * entities the answer names. Unlike {@link askAccessAgain}, the answer on
+ * screen goes on counting until the new one arrives, so a screen its guard
+ * opened stays open, with everything it holds (an editor's open popover, the
+ * field being typed in), and only the new answer can close it. Marked
+ * invalid, it would count as no answer, and the guard would take the screen
+ * away while it was asked.
+ *
+ * A request already under way was asked before the change, so it never
+ * stands in for the new answer. One with an answer on screen is replaced by
+ * the fresh request (`cancelRefetch`); one with none yet (a first visit, a
+ * language just moved to) is cancelled first, since the fresh request would
+ * otherwise join it, and a guard already waits while there is no answer. One
+ * for an answer not on screen is cancelled too, so it cannot land after the
+ * mark below and clear it. Answers not on screen (another content
+ * language's) are then marked stale without being asked, so returning to one
+ * asks again.
+ */
+export function askAccessAgainInPlace(
+  queryClient: QueryClient,
+  queryKey: readonly unknown[]
+): void {
+  void queryClient
+    .cancelQueries({
+      queryKey,
+      predicate: query => query.state.data === undefined || !query.isActive(),
+    })
+    .then(() => {
+      void queryClient.invalidateQueries({
+        queryKey,
+        type: "inactive",
+        refetchType: "none",
+      });
+      void queryClient.refetchQueries(
+        { queryKey, type: "active" },
+        { cancelRefetch: true }
+      );
+    });
 }
 
 /**

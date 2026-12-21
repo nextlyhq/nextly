@@ -73,6 +73,7 @@ import {
   useSharedFieldsRecovery,
 } from "@admin/hooks/useSharedFieldsRecovery";
 import { useTranslationMode } from "@admin/hooks/useTranslationMode";
+import { failureWords } from "@admin/lib/api/no-answer";
 import { apiErrorMessage } from "@admin/lib/api/parseApiError";
 import { staleVersionOf, type ShownCopy } from "@admin/lib/document-version";
 import { navigateTo } from "@admin/lib/navigation";
@@ -576,9 +577,7 @@ function useSingleSaveFailure(args: {
         return;
       }
       if (!recover(error, form)) {
-        toast.error(
-          error instanceof Error ? error.message : "Failed to save changes"
-        );
+        toast.error(failureWords(error, "Failed to save changes"));
       }
     },
     [recover, queryClient, slug]

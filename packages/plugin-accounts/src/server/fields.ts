@@ -1,3 +1,5 @@
+import type { LinkPage } from "../http/link-arrival";
+
 import type {
   AccountOutcome,
   AccountsServer,
@@ -111,6 +113,39 @@ const FIELD_CALLS: Record<AccountAction, FieldCall> = {
     };
   },
 };
+
+/**
+ * The link page each action's form is on, for the actions a link from an
+ * email leads to: where the site asked for the cookie, the page's cookie
+ * holds the link's token.
+ */
+export const LINK_PAGE_OF: Readonly<Partial<Record<AccountAction, LinkPage>>> =
+  {
+    verifyAddress: "verify",
+    removeUnverifiedAccount: "notMe",
+    resetPassword: "reset",
+    confirmAddressChange: "confirmAddress",
+    cancelAddressChange: "cancelAddressChange",
+    acceptInvitation: "acceptInvitation",
+  };
+
+/**
+ * `read`, with the token a link page's cookie holds (`held`) standing in
+ * for the one the visitor didn't send: the one rule the Next.js actions and
+ * the REST endpoints read a link's token by. A token the visitor did send
+ * is used as it is, and so is a code: a visitor typing the emailed code
+ * after opening an older link confirms by the code, not by that link.
+ */
+export function withHeldToken(
+  read: FieldReader,
+  held: string | undefined
+): FieldReader {
+  return name => {
+    const value = read(name);
+    if (name !== "token" || value !== "" || held === undefined) return value;
+    return read("code") === "" ? held : value;
+  };
+}
 
 /** Runs `action`'s server function with the fields a visitor sent. */
 export function callWithFields(

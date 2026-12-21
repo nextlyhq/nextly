@@ -61,6 +61,7 @@ import {
   reloadDocument,
   useSharedFieldsRecovery,
 } from "@admin/hooks/useSharedFieldsRecovery";
+import { noAnswerWords } from "@admin/lib/api/no-answer";
 import { staleVersionOf } from "@admin/lib/document-version";
 import {
   parseServerErrorMessage,
@@ -403,6 +404,7 @@ export function useUpdateEntry<
       if (showToast && !handledByForm) {
         const message =
           placed.toastMessage ??
+          noAnswerWords(error) ??
           (parseServerErrorMessage(error) ||
             error.message ||
             "Failed to update entry");
