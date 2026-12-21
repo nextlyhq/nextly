@@ -231,6 +231,14 @@ export const JUDGED_PROJECT = "nextly (isolated)";
  * versions, widgets), nine new ones are heavy, and one went back under. The two
  * boot apply tests stand in for the plugins' ready pass rather than load the
  * registry for it, and stay under the line.
+ * The heavy-file pin rose to 182 when product modules a feature needs pushed
+ * files over the line: the one instance of several field groups
+ * (`field-groups/one-instance.ts`), the text an earlier restore left
+ * (`versions/left-over-text.ts`) and the refusal of a value that is no
+ * instance (`shared/lib/not-an-instance.ts`), which the drafts and the shared
+ * structures load. No new edge reaches the registry or a dialect bundle; six
+ * files that sat just under the line load these three more and crossed it.
+ * Measured 179 heavy files, and a tail mean of 1,728 under its pin.
  * Each
  * pin is the higher measurement plus its margin, at
  * most the lower measurement plus it, so it holds on both. A run that
@@ -238,7 +246,7 @@ export const JUDGED_PROJECT = "nextly (isolated)";
  * the list is refreshed with them. The pins are edited by hand so that a
  * change to one is a line a reviewer reads; only the list has a command.
  */
-export const BUDGET = { heavyFiles: 176, tailMeanModules: 1_757 };
+export const BUDGET = { heavyFiles: 182, tailMeanModules: 1_757 };
 const MARGIN = { heavyFiles: 3, tailMeanModules: 35 };
 const PINNED_HEAVY_FILES = new URL(
   "./module-budget-heavy-files.json",
