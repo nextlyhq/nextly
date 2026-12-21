@@ -153,6 +153,10 @@ export { nextlyNoticeSettingsPg as nextlyNoticeSettings } from "../notice-settin
 // creates.
 export { nextlyDashboardPinsPg as nextlyDashboardPins } from "../dashboard-pins/postgres";
 export { nextlyDashboardPreferencesPg as nextlyDashboardPreferences } from "../dashboard-preferences/postgres";
+// The entries and Singles each person opened in their editor; in the bundle
+// for the reason the releases note above gives — this map is what the push
+// creates.
+export { nextlyRecentItemsPg as nextlyRecentItems } from "../recent-items/postgres";
 // Which media items each document uses; in the bundle for the reason the
 // releases note above gives — this map is what the push creates.
 export { nextlyMediaUsagePg as nextlyMediaUsage } from "../media-usage/postgres";

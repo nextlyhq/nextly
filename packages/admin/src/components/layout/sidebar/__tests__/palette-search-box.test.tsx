@@ -46,6 +46,17 @@ vi.mock("@admin/hooks/useCurrentUserPermissions", () => ({
 }));
 vi.mock("@admin/lib/navigation", () => ({ navigateTo: vi.fn() }));
 
+// The person's recently visited items are read through the page's query
+// client, which this test does not mount: none are listed here.
+vi.mock("@admin/hooks/queries/useRecentItems", async importOriginal => ({
+  ...(await importOriginal<object>()),
+  useRecentItems: () => ({ data: [] }),
+  useRecordPick: () => () => {},
+}));
+vi.mock("@admin/lib/navigation/useDocumentAddress", () => ({
+  useDocumentAddress: () => () => "",
+}));
+
 import { AdminCommandPalette } from "@admin/components/shared/command-palette";
 import {
   isPaletteOpen,
