@@ -21,7 +21,7 @@
  * @module collection-list-picker
  */
 import { findNode } from "@nextlyhq/blocks-engine";
-import { Button } from "@nextlyhq/ui";
+import { Button, useIsomorphicLayoutEffect } from "@nextlyhq/ui";
 import * as React from "react";
 
 import type {
@@ -30,12 +30,14 @@ import type {
 } from "../inspector/content/content-services";
 import { radioGroupStep } from "../shared/roving-radios";
 
+import { isTextEntry } from "./canvas-escape";
 import {
   planStartingList,
   type ItemSource,
   type StartingLayout,
 } from "./collection-list-item";
 import type { FirstAdd } from "./first-add";
+import { CANVAS_FRAME_BOX_ATTRIBUTE } from "./geometry-dom";
 
 /** The words the two steps use, in one place. */
 const COLLECTION_PICKER_WORDS = {
@@ -164,6 +166,56 @@ export interface CollectionListPickerProps {
   readonly onDone?: () => void;
 }
 
+/**
+ * The element focus is really on: inside the canvas's frame where focus has
+ * gone into its page, since the editor's document then names only the frame.
+ */
+function focusedWithin(active: Element): Element {
+  if (active.tagName !== "IFRAME") return active;
+  const inner = (active as HTMLIFrameElement).contentDocument?.activeElement;
+  return inner === null || inner === undefined || isPageRoot(inner)
+    ? active
+    : inner;
+}
+
+/** Whether an element is a document's body or root: focus on nothing. */
+function isPageRoot(element: Element): boolean {
+  const doc = element.ownerDocument;
+  return element === doc.body || element === doc.documentElement;
+}
+
+/**
+ * Whether something takes typed text: a field, a select, a block's text
+ * being edited in place, or a widget that says it is a text box.
+ */
+function takesText(element: Element): boolean {
+  return (
+    isTextEntry(element) ||
+    element.tagName === "SELECT" ||
+    element.getAttribute("role") === "textbox"
+  );
+}
+
+/**
+ * Whether the picker may take focus from where it is now: from nothing, from
+ * the control it was opened from, from inside itself, or from the canvas's
+ * frame. Never from anything that takes typed text and is not the picker's,
+ * a field in a panel or a block's text on the canvas, where the person may be
+ * typing: their next keys would go to the picker and the editor instead.
+ */
+function focusIsFree(picker: HTMLElement, openedOn: Element | null): boolean {
+  const active = picker.ownerDocument.activeElement;
+  if (active === null || isPageRoot(active) || picker.contains(active)) {
+    return true;
+  }
+  if (takesText(focusedWithin(active))) return false;
+  if (active === openedOn) return true;
+  return (
+    active.tagName === "IFRAME" &&
+    active.closest(`[${CANVAS_FRAME_BOX_ATTRIBUTE}]`) !== null
+  );
+}
+
 /** The two steps over a list that has no source yet. */
 export function CollectionListPicker({
   firstAdd,
@@ -177,10 +229,32 @@ export function CollectionListPicker({
   const buttons = React.useRef<(HTMLButtonElement | null)[]>([]);
   const heading = React.useRef<HTMLParagraphElement | null>(null);
 
+  // Where focus was as the picker opened, read before its first step is
+  // focused: the control the list was added from. The picker is drawn over
+  // the canvas in the editor's own document, which `globalThis` names here
+  // because the page's document is a prop of the same name.
+  const openedOn = React.useRef<Element | null>(null);
+  useIsomorphicLayoutEffect(() => {
+    openedOn.current = globalThis.document.activeElement;
+  }, []);
+
   // Each step starts with its first button focused, so the keyboard carries
-  // on from a pick to the next step.
+  // on from a pick to the next step. Only while focus is still where the
+  // picker found it: the collections may arrive after the person has gone on
+  // to type in a field, and a focus moved from there would send their next
+  // keys to the picker and the editor (Backspace deleting the new list).
   React.useEffect(() => {
-    buttons.current[0]?.focus({ preventScroll: true });
+    const first = buttons.current[0];
+    // The step the button is in, each step being the picker's whole body.
+    const picker = first?.closest(".nx-list-picker");
+    if (
+      first !== undefined &&
+      first !== null &&
+      picker instanceof HTMLElement &&
+      focusIsFree(picker, openedOn.current)
+    ) {
+      first.focus({ preventScroll: true });
+    }
   }, [source, listing.kind]);
 
   const skip = (): void => {
