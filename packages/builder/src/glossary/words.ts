@@ -100,6 +100,36 @@ export function ownMarginOverridesGap(names: readonly string[]): string {
     : `${who} have their own margins, which override this gap.`;
 }
 
+/** The site's widths in Design › Spacing. */
+export const WIDTH_WORDS = {
+  // Beside Content width, the width a page's content takes unless a block
+  // says otherwise.
+  siteDefault: "Site default",
+} as const;
+
+/**
+ * Under a block's Width while a site width holds it: picked in Width, it is
+ * kept in Max width, where it is changed and taken away.
+ */
+export function heldInMaxWidth(name: string): string {
+  return `No wider than ${name}, set in Max width.`;
+}
+
+/**
+ * Said under a block's Margin where its own margin overrides the gap of the
+ * container holding it, the same rule the container's gap names it by
+ * ({@link ownMarginOverridesGap}), told from the block's side: "This block's
+ * own margin overrides the 24 px gap from Section." Without a size where the
+ * gap's is not known.
+ */
+export function marginOverridesGapFrom(
+  gap: string | undefined,
+  container: string
+): string {
+  const named = gap === undefined ? "gap" : `${gap} gap`;
+  return `This block's own margin overrides the ${named} from ${container}.`;
+}
+
 /** A block's size, set in one place. */
 export const SIZE_WORDS = {
   width: "Width",

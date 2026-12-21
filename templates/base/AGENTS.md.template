@@ -19,7 +19,7 @@ service to start.
 | `src/collections/`     | code-first collection definitions, when this project uses them     |
 | `src/app/(frontend)/`  | the public site                                                    |
 | `src/app/admin/`       | the admin panel, served at `/admin`                                |
-| `migrations/`          | SQL migrations, in this project's dialect                          |
+| `{{migrationsDir}}/`   | SQL migrations, in this project's dialect                          |
 | `src/types/generated/` | generated types — never edit by hand                               |
 
 ## Commands
@@ -68,7 +68,7 @@ const slug = typeof doc.slug === "string" ? doc.slug : undefined;
   `search`; it does not support a `where` filter.
 - **A migration you generate is one file, in THIS project's dialect.**
   `{{execCommand}} nextly migrate:create <name>` (no package.json script exists for it) writes a
-  single `migrations/<timestamp>_<slug>.sql` containing **{{databaseDialect}}**
+  single `{{migrationsDir}}/<timestamp>_<slug>.sql` containing **{{databaseDialect}}**
   SQL — no `.mysql.sql` or `.sqlite.sql` beside it. Edit that file.
 - **A suffixed set means the migration was shipped, not generated.** A template
   that supports every dialect ships `0001_x.sql` (Postgres) alongside

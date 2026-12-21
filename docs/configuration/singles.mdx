@@ -5,11 +5,11 @@ description: Define single-document content like site settings, headers, and foo
 
 import { Tab, Tabs } from "fumadocs-ui/components/tabs";
 
-A single is a one-off document — content that exists as exactly one instance. Site settings, navigation headers, footers, and homepage configurations are typical singles. Unlike [collections](/docs/configuration/collections), singles have no list view, no create/delete operations, and are auto-created on first access. When several requests reach a single that has no document yet at the same moment, such as the first page views of a new site, one document is created from its defaults and every request gets it.
+A single is a one-off document — content that exists as exactly one instance. Site settings, navigation headers, footers, and homepage configurations are typical singles. Unlike [collections](/docs/configuration/collections), singles have no list view, no create/delete operations, and are auto-created on first access. When several requests reach a single that has no document yet at the same moment, such as the first page views of a new site, one document is created from its defaults and every request gets it. On a site whose database login may only read, a read that would create the document answers its default values instead, stores nothing, and logs once per single that it could not store them; the SEO plugin's settings read never creates them.
 
 > **Source of truth:** the `SingleConfig` interface lives in `packages/nextly/src/singles/config/types.ts`. The `defineSingle()` helper is in `packages/nextly/src/singles/config/define-single.ts`.
 
-<Tabs items={["Code-first", "Visual Schema Builder"]}>
+<Tabs items={["Code-first", "Schema Builder"]}>
 <Tab value="Code-first">
 
 ## Defining a single
@@ -81,16 +81,16 @@ export default defineConfig({
 ```
 
 </Tab>
-<Tab value="Visual Schema Builder">
+<Tab value="Schema Builder">
 
-## Creating a single in the Visual Schema Builder
+## Creating a single in the Schema Builder
 
-The Nextly admin panel ships with a Visual Schema Builder for creating singles without writing code. (We'll just call it the Schema Builder below.)
+The Nextly admin panel ships with a Schema Builder for creating singles without writing code.
 
 1. Open the admin panel and navigate to **Builder > Singles**.
 2. Click **Create Single**.
 3. Enter a slug (e.g. `site-settings`) and a display label.
-4. Add fields using the drag-and-drop field editor.
+4. Add fields with **Add field**, and drag them to reorder.
 5. Configure access control and hooks through the UI.
 6. Click **Save**.
 
@@ -370,4 +370,4 @@ export default defineSingle({
 - [Collections](/docs/configuration/collections) — content types with multiple entries
 - [Fields](/docs/configuration/fields) — every field type and validation option
 - [Field Groups](/docs/configuration/field-groups) — reusable field groups for collections and singles
-- [Visual Schema Builder](/docs/schema-builder) — create singles visually with drag-and-drop
+- [Schema Builder](/docs/schema-builder) — create singles in the admin

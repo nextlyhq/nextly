@@ -73,10 +73,26 @@ function withoutMigrateStepColumns(columns: ColumnSpec[]): ColumnSpec[] {
 /** The declared types whose sequence default is part of the type itself. */
 const SERIAL_TYPES = new Set(["serial", "bigserial", "smallserial"]);
 
+/** How `diffSnapshots` compares two snapshots, where a caller asks something other than a migration. */
+export interface DiffOptions {
+  /**
+   * Compare the per-document columns a step of `nextly migrate` owns (`isNextlyOwnedDocumentColumn`)
+   * as any other column, rather than leaving them out on both sides. For a comparison that holds
+   * them against their own declaration (`migrate:status --schema`): a migration file never carries
+   * them, so a migration's comparison leaves them out.
+   */
+  documentColumns?: boolean;
+}
+
 export function diffSnapshots(
   prev: NextlySchemaSnapshot,
-  cur: NextlySchemaSnapshot
+  cur: NextlySchemaSnapshot,
+  options: DiffOptions = {}
 ): Operation[] {
+  const columnsOf =
+    options.documentColumns === true
+      ? (columns: ColumnSpec[]) => columns
+      : withoutMigrateStepColumns;
   const prevByName = new Map<string, TableSpec>();
   for (const t of prev.tables) prevByName.set(t.name, t);
 
@@ -114,12 +130,9 @@ export function diffSnapshots(
       // left out of the comparison on both sides: no migration file carries
       // them, so a file's snapshot without them beside a table with them is
       // the same schema, and reporting them would refuse the file as drift.
+      // Compared only where the caller asks (`DiffOptions.documentColumns`).
       columnOps.push(
-        ...diffColumns(
-          name,
-          withoutMigrateStepColumns(prevT.columns),
-          withoutMigrateStepColumns(curT.columns)
-        )
+        ...diffColumns(name, columnsOf(prevT.columns), columnsOf(curT.columns))
       );
       // Pass 3: index-level ops (sentinel: skip when either side untracked).
       // A RE-KEYED index (same name, changed predicate/expression) is the one

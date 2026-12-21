@@ -171,6 +171,8 @@ const keptKey = (id: string) => `${ENGINE_KEY_PREFIX}kept.${id}`;
  * loops and filters as text the previous engine wrote.
  */
 const authoredKey = (id: string) => `${ENGINE_KEY_PREFIX}authored.${id}`;
+/** The id of a template sent as its owner ships it, with no row: no row's id, which is a UUID. */
+const shippedId = (slug: string) => `shipped:${slug}`;
 
 /** Why a template is kept on the old engine, field by field. */
 export interface OldEngineStatus {
@@ -505,6 +507,16 @@ type StoredTemplateRow = Omit<
   baseDigest: string | null;
   baseVersion: KeptBase | null;
 };
+
+/** A template as a send treats it: off as well while `other`, the one it is sent in place of, is off. */
+function offWith(
+  template: EmailTemplateRecord,
+  other: { isActive: boolean } | null
+): EmailTemplateRecord {
+  return other !== null && !other.isActive
+    ? { ...template, isActive: false }
+    : template;
+}
 
 // ============================================================
 // Email Template Service
@@ -1485,7 +1497,13 @@ export class EmailTemplateService extends BaseService {
     const layout = template.useLayout
       ? await this.getLayoutFor(template)
       : null;
-    const legacy = await this.keptOnOldEngine(template, "render");
+    // A template sent as its owner ships it has no row for an engine to be
+    // recorded against: it renders on the one its owner wrote it for.
+    const shipped = this.registry.owned.get(template.slug);
+    const legacy =
+      shipped && template.id === shippedId(template.slug)
+        ? this.keepsOwnersVersion(shipped)
+        : await this.keptOnOldEngine(template, "render");
     return renderTemplate(
       { ...template, legacy },
       layout && {
@@ -1709,17 +1727,63 @@ export class EmailTemplateService extends BaseService {
    * boot reconciliation has not reached yet is treated as it was before
    * ownership existed, when a stored row always won, so an existing site sends
    * what it sent until the reconciliation decides.
+   *
+   * An owned template with no row yet is sent as its owner ships it: the row
+   * is written by the first start that runs the owner's release, after the
+   * server begins answering, and never on a database that takes no writes. An
+   * email asked for in the meantime would otherwise be lost.
+   *
+   * A template sent in place of another is answered as off while that one is
+   * off, so every send, whoever asks for it, follows the site's one switch.
    */
   async resolveForSend(slug: string): Promise<{
     template: EmailTemplateRecord | null;
     preferCode: boolean;
   }> {
+    this.learnOwners();
+    const asked = await this.storedOrShipped(slug);
+    // Nobody can say whether a plugin's template follows another's switch
+    // while the running plugins are unknown. Refused rather than sent against
+    // it: the caller sees a failed send, which it can try again.
+    if (!this.registry.complete && asked.template?.owner.kind === "plugin") {
+      throw NextlyError.internal({
+        logContext: { reason: "email-template-owners-unknown", slug },
+      });
+    }
+    const replaced = this.registry.owned.get(slug)?.sentInPlaceOf;
+    if (asked.template === null || replaced === undefined) return asked;
+    const { template: other } = await this.storedOrShipped(replaced);
+    return { ...asked, template: offWith(asked.template, other) };
+  }
+
+  /**
+   * Register the running owners where this process has not yet: a start does
+   * so after it begins answering, and a send or a read can come first.
+   */
+  private learnOwners(): void {
+    if (!this.registry.complete) this.configureOwnershipFromConfig();
+  }
+
+  /** A template's row, or with none, its owner's shipped copy; and whether the site's code comes first. */
+  private async storedOrShipped(slug: string): Promise<{
+    template: EmailTemplateRecord | null;
+    preferCode: boolean;
+  }> {
     const row = await this.getRowBySlug(slug);
-    if (!row) return { template: null, preferCode: true };
-    return {
-      template: this.toRecord(row),
-      preferCode: prefersCode(row),
-    };
+    return row
+      ? { template: this.toRecord(row), preferCode: prefersCode(row) }
+      : { template: this.shippedCopy(slug), preferCode: true };
+  }
+
+  /**
+   * An owned template as its running owner ships it, for a send that finds no
+   * row of it; null for a slug no running owner has. Nothing is written.
+   */
+  private shippedCopy(slug: string): EmailTemplateRecord | null {
+    const entry = this.registry.owned.get(slug);
+    return entry
+      ? this.toRecord(this.ownedRow(entry, shippedId(slug), new Date()))
+      : null;
   }
 
   /**
@@ -2695,7 +2759,7 @@ export class EmailTemplateService extends BaseService {
   private async reconcileStoredTemplates(): Promise<
     EngineMarks | null | undefined
   > {
-    if (!this.registry.complete) this.configureOwnershipFromConfig();
+    this.learnOwners();
     await this.migrateLegacyLayout();
 
     await this.backfillTemplateKinds();
@@ -2800,6 +2864,37 @@ export class EmailTemplateService extends BaseService {
     };
   }
 
+  /** An owned template's row, as first stored: its owner's version and settings. */
+  private ownedRow(
+    entry: OwnedTemplate,
+    id: string,
+    now: Date
+  ): StoredTemplateRow {
+    const t = entry.defaults;
+    return {
+      id,
+      slug: t.slug,
+      name: t.name,
+      useLayout: t.useLayout ?? true,
+      ...this.ownerColumns(entry),
+      layoutId: t.layoutId ?? null,
+      fromOverride: t.fromOverride ?? null,
+      replyTo: t.replyTo ?? null,
+      cc: null,
+      bcc: null,
+      isActive: t.isActive ?? true,
+      providerId: t.providerId ?? null,
+      attachments: t.attachments ?? null,
+      carriesSecret: entry.carriesSecret,
+      ...storedOwner(entry.owner),
+      overridden: false,
+      baseVersion: null,
+      baseDigest: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+  }
+
   /** Create an owned template that has no row. */
   private async insertOwned(entry: OwnedTemplate): Promise<void> {
     const now = new Date();
@@ -2810,26 +2905,7 @@ export class EmailTemplateService extends BaseService {
     const { created } = await this.keepIfWrittenForOldEngine(id, entry);
     try {
       await this.writeTemplateRow(id, db =>
-        db.insert(this.emailTemplates).values({
-          id,
-          slug: t.slug,
-          name: t.name,
-          useLayout: t.useLayout ?? true,
-          ...this.ownerColumns(entry),
-          layoutId: t.layoutId ?? null,
-          fromOverride: t.fromOverride ?? null,
-          replyTo: t.replyTo ?? null,
-          isActive: t.isActive ?? true,
-          providerId: t.providerId ?? null,
-          attachments: t.attachments ?? null,
-          carriesSecret: entry.carriesSecret,
-          ...storedOwner(entry.owner),
-          overridden: false,
-          baseVersion: null,
-          baseDigest: null,
-          createdAt: now,
-          updatedAt: now,
-        })
+        db.insert(this.emailTemplates).values(this.ownedRow(entry, id, now))
       );
       this.logger.info(`Created email template: ${t.slug}`);
     } catch (error) {
@@ -3182,6 +3258,7 @@ export class EmailTemplateService extends BaseService {
    * there are.
    */
   async brandReach(): Promise<BrandReach[]> {
+    this.learnOwners();
     const rows = (await this.db
       .select()
       .from(this.emailTemplates)
@@ -3204,6 +3281,9 @@ export class EmailTemplateService extends BaseService {
         await this.reachOf(row, records[i], {
           find: id => byId.get(id) ?? null,
           defaultLayout,
+          bySlug: slug =>
+            records.find(other => other.slug === slug) ??
+            this.shippedCopy(slug),
           kept,
         })
       );
@@ -3218,6 +3298,7 @@ export class EmailTemplateService extends BaseService {
     layouts: {
       find: (id: string) => EmailTemplateRecord | null;
       defaultLayout: EmailTemplateRecord | null;
+      bySlug: (slug: string) => EmailTemplateRecord | null;
       /** The ids of the templates kept on the engine before Liquid. */
       kept: ReadonlySet<string>;
     }
@@ -3228,8 +3309,12 @@ export class EmailTemplateService extends BaseService {
       name: template.name,
     };
     // Whichever version a send of it uses, as the send decides.
+    const replaced = this.registry.owned.get(template.slug)?.sentInPlaceOf;
     const source = sendSource({
-      stored: template,
+      stored: offWith(
+        template,
+        replaced === undefined ? null : layouts.bySlug(replaced)
+      ),
       preferCode: prefersCode(row),
       hasCode: this.registry.setInCode.has(template.slug),
     });

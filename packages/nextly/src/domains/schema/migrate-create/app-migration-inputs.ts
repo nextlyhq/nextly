@@ -27,8 +27,10 @@ import {
   type FieldGroupNaming,
   type FieldGroupStorageNames,
 } from "../../field-groups/services/field-group-storage-names";
+import { configuredPluginNames } from "../extension/active-schema";
 import { refuseForkedHistory } from "../migrate/history-line";
 import {
+  definitionsWithUnsaidSettings,
   judgeBuilderDefinitions,
   readBuilderDefinitions,
 } from "../ui-schema/builder-definitions";
@@ -37,6 +39,10 @@ import {
   buildComponentMetadataUpsert,
   buildSingleMetadataUpsert,
 } from "../ui-schema/metadata-sql";
+import {
+  keptSettingsLine,
+  type KeptSettings,
+} from "../ui-schema/unsaid-settings";
 
 import { assertMigrationAddresses, type JudgedEntity } from "./addresses";
 import {
@@ -44,6 +50,16 @@ import {
   hasAppStreamTables,
   type AppStreamTables,
 } from "./app-stream";
+import {
+  declaredPermissionsOf,
+  type PermissionRecord,
+} from "./declared-permissions";
+import {
+  departedPluginEntities,
+  withKeptPluginPermissions,
+  withPluginProvenance,
+  type EntityProvenance,
+} from "./departed-plugin-entities";
 import type { EntitySettingsRecord, SettingsObject } from "./entity-settings";
 import {
   removedEntityTables,
@@ -136,6 +152,13 @@ export interface AppMigrationInputsArgs {
    * name from `fieldGroupNaming`.
    */
   fieldGroupTables?: ReadonlyMap<string, string>;
+  /**
+   * Which plugin each entity the database's registries record belongs to (`readEntityProvenance`),
+   * asked only for an entity the newest snapshot records without naming its plugin, as one written
+   * before snapshots recorded it does. Absent, for a caller that reads no database: the snapshot's
+   * own record is all that tells a departed plugin's entity from the app's.
+   */
+  entityProvenance?: () => Promise<EntityProvenance | undefined>;
 }
 
 /** The inputs `generateMigration` takes, as `appMigrationInputs` prepares them. */
@@ -159,6 +182,13 @@ export interface AppMigrationInputs {
   fieldGroupNaming: FieldGroupNaming;
   /** Whether there is nothing a migration could be generated from (`nothingToGenerate`). */
   nothing: boolean;
+  /**
+   * Every permission a migration from these inputs records, by owner: what the configuration
+   * declares for the entities above (`declaredPermissionsOf`), with each departed plugin's own
+   * permissions kept as the newest snapshot records them (`withKeptPluginPermissions`). One record
+   * for every writer and check, so a departed plugin's permissions are never read as removed.
+   */
+  permissions: PermissionRecord;
 }
 
 /**
@@ -194,7 +224,7 @@ export async function appMigrationInputs(
     singles: config.singles,
     fieldGroups: config.fieldGroups,
   });
-  const definitions = await readBuilderDefinitions({
+  const read = await readBuilderDefinitions({
     config,
     ...(input.deferredExtends === undefined
       ? {}
@@ -209,20 +239,53 @@ export async function appMigrationInputs(
   const latest = await loadLatestSnapshot(
     resolve(input.migrationsDir, "meta"),
     templateStartFor({
-      collections: definitions.merged.collections,
-      singles: definitions.merged.singles,
+      collections: read.merged.collections,
+      singles: read.merged.singles,
       plugins: config.plugins,
       dialect,
     })
   );
+  // The settings the file leaves out that the newest snapshot records are read as the snapshot has
+  // them, and named. A Builder save names none: it runs once per save of any entity, and the
+  // commands a person reads say it.
+  const { definitions, kept } = definitionsWithUnsaidSettings(
+    read,
+    latest?.data.entities,
+    input.judged
+  );
+  if (input.judged === undefined) {
+    nameKeptSettings(logger, definitions.definitionFile, kept);
+  }
   // The names the history keeps field groups under, unless the caller read the site's own: a
   // history moved to the current names generates every group there, and `generateMigration`
   // refuses a caller's naming that differs from the history's (`refuseNamingAgainstHistory`).
   const fieldGroupNaming = await namingOfInputs(input, latest);
   // Each field group under the table it is stored in on this site (`withFieldGroupTables`).
   const fieldGroupNames = storageNamesFor(fieldGroupNaming);
-  const merged = withFieldGroupTables(
+  // A plugin taken out of the configuration keeps its collections, Singles and field groups: each
+  // one the newest snapshot records for it is carried forward as recorded, so no migration drops
+  // it and no check reads it as a change (`departed-plugin-entities.ts`). Every entity a configured
+  // plugin contributes is marked with it, so the snapshot records whose it is.
+  const departed = await departedPluginEntities({
+    recorded: latest?.data.entities,
+    permissions: latest?.data.permissions,
+    declared: definitions.merged,
+    configured: configuredPluginNames(config.plugins ?? []),
+    ...(input.entityProvenance === undefined
+      ? {}
+      : { fromDatabase: input.entityProvenance }),
+  });
+  const declared = withPluginProvenance(
     definitions.merged,
+    config.plugins ?? []
+  );
+  const merged = withFieldGroupTables(
+    {
+      ...declared,
+      collections: [...declared.collections, ...departed.collections],
+      singles: [...declared.singles, ...departed.singles],
+      components: [...declared.components, ...departed.components],
+    },
     fieldGroupNames,
     input.fieldGroupTables
   );
@@ -256,6 +319,8 @@ export async function appMigrationInputs(
     definitions,
     recorded: latest?.data.entities,
     ...(input.judged === undefined ? {} : { judged: input.judged }),
+    // A departed plugin's collections are carried above, so a relationship to one keeps its table.
+    keptCollections: departed.collections.map(collection => collection.slug),
   });
 
   // Before the app stream compiles: a plugin hook still extending a removed
@@ -369,6 +434,10 @@ export async function appMigrationInputs(
     latest,
     fieldGroupNaming,
     nothing,
+    permissions: withKeptPluginPermissions(
+      declaredPermissionsOf(config, { collections, singles }),
+      departed.permissions
+    ),
   };
 }
 
@@ -562,6 +631,17 @@ function builderEntriesOf(record: EntitySettingsRecord | undefined): {
     singles: of(record?.singles),
     components: of(record?.fieldGroups),
   };
+}
+
+/** Says which settings were kept although the definition file leaves them out, a line for each entity. */
+function nameKeptSettings(
+  logger: AppMigrationInputsArgs["logger"],
+  definitionFile: string,
+  kept: readonly KeptSettings[]
+): void {
+  for (const each of kept) {
+    logger.warn(keptSettingsLine(definitionFile, each));
+  }
 }
 
 /**

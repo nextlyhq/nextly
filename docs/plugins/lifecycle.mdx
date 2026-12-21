@@ -160,7 +160,10 @@ which calls `onInstall` again, and an uninstall that stopped part-way is finishe
 running it again, which calls `onUninstall` again. Once an install has finished, running
 it again calls no `onInstall` and records no second install: it applies only the
 migration modules, permissions and roles an upgraded package added (see
-[Installing](/docs/guides/production-migrations#installing)). A plugin counts as installed only
+[Installing](/docs/guides/production-migrations#installing)). A plugin taken out of the
+config and added back is reinstated by `nextly plugins install <name>`, which calls
+`onInstall` again with no `onUninstall` before it, so keep `onInstall` safe to repeat over
+the data it finds. A plugin counts as installed only
 once `nextly plugins install` has finished on that database: a production boot
 refuses it before then while it is enabled, and so does the install of a plugin that depends on it.
 `nextly plugins install --all` installs every enabled plugin in your config, its

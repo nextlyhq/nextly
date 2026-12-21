@@ -21,6 +21,7 @@ import { NextlyError } from "../errors/nextly-error";
 
 import { drizzleTableToTableSpec } from "./_internal/drizzle-to-tablespec";
 import { apiKeyTables } from "./api-keys";
+import { approvalRequestsTables } from "./approval-requests";
 import { auditTables } from "./audit";
 import { authTokenTables } from "./auth-tokens";
 import { cacheTagExpiriesTables } from "./cache-tag-expiries";
@@ -53,6 +54,7 @@ import { previewLinksTables } from "./preview-links";
 import { rbacTables } from "./rbac";
 import { rbacEpochTables } from "./rbac-epoch";
 import { receivedWebhooksTables } from "./received-webhooks";
+import { recentItemsTables } from "./recent-items";
 import { releasesTables } from "./releases";
 import { reviewStatesTables } from "./review-states";
 import { scheduleWindowsTables } from "./schedule-windows";
@@ -236,6 +238,11 @@ export function getCoreSchema(
     // as its neighbours: a table outside this set is never created on a real
     // installation.
     ...Object.values(heldWritesTables(dialect)),
+    // `nextly_approval_requests` — the runs held for a person's approval on
+    // the approval page, and what each ended with. Declared here for the
+    // same reason as its neighbours: a table outside this set is never
+    // created on a real installation.
+    ...Object.values(approvalRequestsTables(dialect)),
     // `nextly_spent_challenges` — the two-factor challenges already answered,
     // so an answer is accepted once on every instance. Declared here for the
     // same reason as its neighbours: a table outside this set is never created
@@ -334,6 +341,10 @@ export function getCoreSchema(
     // `nextly_media_usage` — which media items each document uses. In the
     // snapshot for the reason every table above is.
     ...Object.values(mediaUsageTables(dialect)),
+    // `nextly_recent_items` — the entries and Singles each person opened in
+    // their editor, their last 20. In the snapshot for the reason every table
+    // above is.
+    ...Object.values(recentItemsTables(dialect)),
     // `email_brand` — the site's email brand settings, one row. In the
     // snapshot for the reason every table above is.
     ...Object.values(emailBrandTables(dialect)),

@@ -103,6 +103,25 @@ export interface PluginPermission {
    * @experimental
    */
   grantOnCreationToHoldersOf?: readonly PermissionHolding[];
+  /**
+   * A preset role that holds this permission keeps it when `presets` stops
+   * naming it: the seeding that brings the preset roles back in line with
+   * their rules preserves what a role holds of it, so the change that drops
+   * it from a preset takes nothing a role had away. A role that never held
+   * it gets none, a new install's presets included — keeping is not
+   * granting — and taking it away by hand sticks, since the next seeding
+   * preserves only what is still held. Where the permission sits on a
+   * collection and `presets` name the role, the collection's opening
+   * decides beside them: a closure takes a held grant back, from a plugin's
+   * permission alone — the app's own declaration keeps the presets it
+   * names, and no closure is asked of it. A declaration with no `presets`
+   * asks neither: the flag alone keeps what is held. Only the preset roles
+   * are revisited; a custom role's grants were never the seeding's to
+   * change.
+   *
+   * @experimental
+   */
+  keepWhenPresetsDropIt?: boolean;
 }
 
 /**
@@ -347,6 +366,17 @@ export interface PluginEmailTemplate {
    * harmless to share; it cannot be changed from the admin.
    */
   carriesSecret?: boolean;
+  /**
+   * @experimental The slug of the template this one is sent in place of, such
+   * as a shorter version of the same email. A site that switches that one off
+   * has switched this one off too: it is sent only while both are on.
+   *
+   * It names another template of the same plugin, and one that names none
+   * itself; anything else is refused at startup and this template is not
+   * registered. Today it decides only whether the template is sent. Its
+   * wording, sender, reply-to and layout are its own.
+   */
+  sentInPlaceOf?: string;
   /**
    * @experimental Real records the template's test data can be filled from in
    * the admin, such as "A real order": what they are, what they read (`"users"`

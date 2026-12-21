@@ -75,15 +75,11 @@ function collection(
 
 /** Steps for each kind: the field groups' given, the collections' spies. */
 function creators(
-  create: (payload: CreateComponentPayload) => Promise<unknown>,
-  mirror: (entity: UnsavedEntity) => Promise<void> = async () => {}
+  create: (payload: CreateComponentPayload) => Promise<unknown>
 ) {
   return {
-    "field-group": { create, mirror },
-    collection: {
-      create: vi.fn(async (_payload: CreateCollectionPayload) => ({})),
-      mirror: vi.fn(async (_entity: UnsavedEntity) => {}),
-    },
+    "field-group": create,
+    collection: vi.fn(async (_payload: CreateCollectionPayload) => ({})),
   };
 }
 
@@ -307,46 +303,6 @@ describe("createFieldGroupsFirst", () => {
     expect(unsavedEntity("field-group", "banner")).toBeUndefined();
   });
 
-  it("writes each created group's definition to the schema file, then lets its draft go", async () => {
-    addUnsavedEntity(group("hero", POSTS));
-    const order: string[] = [];
-    const create = vi.fn(async (payload: CreateComponentPayload) => {
-      order.push(`create ${payload.slug}`);
-      return {};
-    });
-    const mirror = vi.fn(async (made: UnsavedEntity) => {
-      order.push(`write ${made.address}`);
-      // Still held while its definition is written.
-      expect(unsavedEntity("field-group", made.address)).toBeDefined();
-    });
-
-    await createFieldGroupsFirst(
-      [group("hero", POSTS)],
-      creators(create, mirror)
-    );
-
-    expect(order).toEqual(["create hero", "write hero"]);
-    expect(unsavedEntity("field-group", "hero")).toBeUndefined();
-  });
-
-  it("writes no definition for a group refused before its create", async () => {
-    addUnsavedEntity(group("hero", POSTS));
-    refusals = {
-      hero: { code: "DUPLICATE", message: "Resource already exists." },
-    };
-    const mirror = vi.fn(async () => {});
-
-    await createFieldGroupsFirst(
-      [group("hero", POSTS)],
-      creators(
-        vi.fn(async () => ({})),
-        mirror
-      )
-    );
-
-    expect(mirror).not.toHaveBeenCalled();
-  });
-
   it("stops at a refused address, creating none after it and keeping it unsaved", async () => {
     addUnsavedEntity(group("hero", POSTS));
     addUnsavedEntity(group("banner", POSTS));
@@ -389,23 +345,13 @@ describe("createFieldGroupsFirst", () => {
     addUnsavedEntity(collection("authors", POSTS));
     addUnsavedEntity(group("hero", POSTS));
     const order: string[] = [];
-    const mirror = (entity: UnsavedEntity) => {
-      order.push(`write ${entity.kind}:${entity.address}`);
-      return Promise.resolve();
-    };
     const create = {
-      "field-group": {
-        create: vi.fn(async (payload: CreateComponentPayload) => {
-          order.push(`field-group:${payload.slug}`);
-        }),
-        mirror,
-      },
-      collection: {
-        create: vi.fn(async (payload: CreateCollectionPayload) => {
-          order.push(`collection:${payload.name}`);
-        }),
-        mirror,
-      },
+      "field-group": vi.fn(async (payload: CreateComponentPayload) => {
+        order.push(`field-group:${payload.slug}`);
+      }),
+      collection: vi.fn(async (payload: CreateCollectionPayload) => {
+        order.push(`collection:${payload.name}`);
+      }),
     };
 
     const refused = await createFieldGroupsFirst(
@@ -414,14 +360,8 @@ describe("createFieldGroupsFirst", () => {
     );
 
     expect(refused).toBeNull();
-    // Each written by its own kind's write, after its create.
-    expect(order).toEqual([
-      "collection:authors",
-      "write collection:authors",
-      "field-group:hero",
-      "write field-group:hero",
-    ]);
-    expect(create.collection.create).toHaveBeenCalledWith(
+    expect(order).toEqual(["collection:authors", "field-group:hero"]);
+    expect(create.collection).toHaveBeenCalledWith(
       expect.objectContaining({
         name: "authors",
         labels: { singular: "Authors", plural: "Authors" },
@@ -436,15 +376,11 @@ describe("createFieldGroupsFirst", () => {
     addUnsavedEntity(collection("authors", POSTS));
     addUnsavedEntity(group("hero", POSTS));
     const fieldGroup = vi.fn(async (_payload: CreateComponentPayload) => ({}));
-    const collectionMirror = vi.fn(async (_entity: UnsavedEntity) => {});
     const create = {
-      "field-group": { create: fieldGroup, mirror: async () => {} },
-      collection: {
-        create: vi.fn(async (_payload: CreateCollectionPayload) => {
-          throw new Error("The server is unavailable.");
-        }),
-        mirror: collectionMirror,
-      },
+      "field-group": fieldGroup,
+      collection: vi.fn(async (_payload: CreateCollectionPayload) => {
+        throw new Error("The server is unavailable.");
+      }),
     };
 
     const refused = await createFieldGroupsFirst(
@@ -456,7 +392,6 @@ describe("createFieldGroupsFirst", () => {
       "The collection “Authors” was not created: The server is unavailable."
     );
     expect(fieldGroup).not.toHaveBeenCalled();
-    expect(collectionMirror).not.toHaveBeenCalled();
     expect(unsavedEntity("collection", "authors")).toBeDefined();
     expect(unsavedEntity("field-group", "hero")).toBeDefined();
   });

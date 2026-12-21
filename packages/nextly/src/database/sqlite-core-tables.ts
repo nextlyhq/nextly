@@ -1,3 +1,4 @@
+import { APPROVAL_REQUESTS_TABLE } from "../schemas/approval-requests/table-name";
 import { CACHE_TAG_EXPIRIES_TABLE } from "../schemas/cache-tag-expiries/table-name";
 import { CLI_CREDENTIALS_TABLE } from "../schemas/cli-credentials/table-name";
 import { CLI_SIGN_IN_REQUESTS_TABLE } from "../schemas/cli-sign-in-requests/table-name";
@@ -16,6 +17,7 @@ import { MEDIA_USAGE_TABLE } from "../schemas/media-usage/table-name";
 import { NOTICE_SETTINGS_TABLE } from "../schemas/notice-settings/table-name";
 import { NOTICES_TABLE } from "../schemas/notices/table-name";
 import { RBAC_EPOCH_TABLE } from "../schemas/rbac-epoch/table-name";
+import { RECENT_ITEMS_TABLE } from "../schemas/recent-items/table-name";
 import { SCHEMA_OWNERS_TABLE } from "../schemas/schema-owners/table-name";
 import { SPENT_CHALLENGES_TABLE } from "../schemas/spent-challenges/table-name";
 import { STORAGE_FORMAT } from "../schemas/storage-format";
@@ -1041,6 +1043,44 @@ export function generateSqliteCoreTableStatements(): string[] {
       "created_at" INTEGER NOT NULL,
       PRIMARY KEY ("run_id", "scope_kind", "scope_slug", "entry_id")
     )`,
+    // The runs held for a person's approval. Columns match
+    // schemas/approval-requests/sqlite.ts; JSON is text and times are
+    // integer milliseconds.
+    `CREATE TABLE IF NOT EXISTS "${APPROVAL_REQUESTS_TABLE}" (
+      "id" TEXT PRIMARY KEY NOT NULL,
+      "state" TEXT NOT NULL,
+      "person_id" TEXT NOT NULL,
+      "caller_kind" TEXT NOT NULL,
+      "credential_id" TEXT NOT NULL,
+      "credential_family_id" TEXT NOT NULL,
+      "agent_name" TEXT,
+      "door" TEXT NOT NULL,
+      "machine" TEXT,
+      "environment" TEXT NOT NULL,
+      "items" TEXT NOT NULL,
+      "summary" TEXT NOT NULL,
+      "dedupe_key" TEXT,
+      "run_id" TEXT,
+      "created_at" INTEGER NOT NULL,
+      "ends_at" INTEGER NOT NULL,
+      "decided_at" INTEGER,
+      "decided_by" TEXT,
+      "decided_via" TEXT,
+      "decided_device" TEXT,
+      "decided_place" TEXT,
+      "pass_at_approval" TEXT,
+      "result" TEXT,
+      "error_code" TEXT,
+      "ran_at" INTEGER,
+      "inputs_cleared_at" INTEGER,
+      "updated_at" INTEGER NOT NULL
+    )`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "nar_dedupe_key_unique"
+      ON "${APPROVAL_REQUESTS_TABLE}" ("dedupe_key")`,
+    `CREATE INDEX IF NOT EXISTS "nar_person_state_created_idx"
+      ON "${APPROVAL_REQUESTS_TABLE}" ("person_id", "state", "created_at")`,
+    `CREATE INDEX IF NOT EXISTS "nar_family_created_idx"
+      ON "${APPROVAL_REQUESTS_TABLE}" ("credential_family_id", "created_at")`,
     // The two-factor challenges already answered, so an answer is accepted
     // once on every instance. An integer of milliseconds for the expiry, as
     // the Drizzle bundle declares.
@@ -1125,6 +1165,23 @@ export function generateSqliteCoreTableStatements(): string[] {
     )`,
     `CREATE UNIQUE INDEX IF NOT EXISTS "nextly_dashboard_preferences_key_uidx"
       ON "${DASHBOARD_PREFERENCES_TABLE}" ("user_id", "preference_key")`,
+    // The entries and Singles each person opened in their editor. Columns
+    // match schemas/recent-items/sqlite.ts; a Single's `entry_id` is "" so the
+    // unique index holds without a partial index.
+    `CREATE TABLE IF NOT EXISTS "${RECENT_ITEMS_TABLE}" (
+      "id" TEXT PRIMARY KEY NOT NULL,
+      "user_id" TEXT NOT NULL REFERENCES "users"("id") ON DELETE CASCADE,
+      "target_type" TEXT NOT NULL,
+      "target_slug" TEXT NOT NULL,
+      "entry_id" TEXT NOT NULL,
+      "opened_at" INTEGER NOT NULL
+    )`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "nextly_recent_items_target_uidx"
+      ON "${RECENT_ITEMS_TABLE}" ("user_id", "target_type", "target_slug", "entry_id")`,
+    `CREATE INDEX IF NOT EXISTS "nextly_recent_items_user_idx"
+      ON "${RECENT_ITEMS_TABLE}" ("user_id", "opened_at")`,
+    `CREATE INDEX IF NOT EXISTS "nextly_recent_items_target_idx"
+      ON "${RECENT_ITEMS_TABLE}" ("target_type", "target_slug", "entry_id")`,
     // Which media items each document uses. Columns match
     // schemas/media-usage/sqlite.ts; a Single's `document_id` and a shared
     // value's `locale` are "" so the unique index holds without a partial

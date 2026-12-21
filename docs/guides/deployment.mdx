@@ -115,7 +115,7 @@ Use PostgreSQL from the [Vercel Marketplace](https://vercel.com/marketplace?cate
 - **[Supabase](https://vercel.com/marketplace/supabase)** sets `POSTGRES_URL` and `POSTGRES_URL_NON_POOLING`, and no `DATABASE_URL`.
 - **[Prisma Postgres](https://vercel.com/marketplace/prisma)** sets `DATABASE_URL` to its direct connection. See [Prisma Postgres](#prisma-postgres) below.
 
-SQLite is great on your own machine and on a single server; on Vercel, choose PostgreSQL, because a function's file would be wiped on every cold start. See [Database](/docs/database) for adapter-specific guidance.
+SQLite works on your own computer and on a single server. On Vercel and similar hosts, use PostgreSQL or MySQL, because a function's file would be wiped on every cold start. See [Database](/docs/database) for adapter-specific guidance.
 
 #### Pooled and direct connection strings
 
@@ -189,6 +189,10 @@ Nextly does not ship a connection pooler. When the budget does not fit, because 
 - **Self-hosted PostgreSQL**: PgBouncer.
 
 A transaction-mode pooler hands each transaction whichever server connection is free, so session state does not carry from one transaction to the next. If you set the adapter's `schema`, Nextly sends `search_path` as a connection startup option; check that your pooler passes it through. See [PostgreSQL connection pool](/docs/database/postgres#connection-pool) and [MySQL connection pool](/docs/database/mysql#connection-pool).
+
+#### Keep functions in the database's region
+
+Run your functions in the region your database is in (on Vercel, the project's **Functions Region** setting, or `regions` in `vercel.json`). Every query is a round trip, and a request makes many: a function in the US reading a database in Europe waits about 90 ms or more for each one. Pages slow down, and so does each counted sign-in, which is a short transaction of several statements. Sign-in is refused while the [limit store](/docs/configuration/limit-store#when-a-store-does-not-answer) does not answer within `rateLimit.storeTimeoutMs`: 5 seconds by default, enough for a database in another region with round trips up to about 150 ms.
 
 ### 6. Client addresses
 
@@ -336,7 +340,7 @@ Before going live, verify:
 
 - [ ] `NODE_ENV=production`.
 - [ ] `NEXTLY_SECRET` is at least 32 characters (generated with `openssl rand -base64 32`).
-- [ ] `DATABASE_URL` points to your production database, not one on your own machine, and `DATABASE_URL_UNPOOLED`, where set, to the same database. SQLite is great on your own machine and on a single server; on Vercel, choose PostgreSQL.
+- [ ] `DATABASE_URL` points to your production database, not one on your own machine, and `DATABASE_URL_UNPOOLED`, where set, to the same database. SQLite works on your own computer and on a single server. On Vercel and similar hosts, use PostgreSQL or MySQL.
 - [ ] Emails, invites and preview links can name your site: `NEXT_PUBLIC_APP_URL` is its public URL, or the address browsers use is listed in `NEXTLY_ALLOWED_ORIGINS` (on Vercel, the deployment's own addresses count already).
 - [ ] `NEXTLY_ALLOWED_ORIGINS` lists the origin browsers use whenever it differs from the address the self-hosted server listens on (behind a proxy, by IP or hostname, or in a container), and any additional CSRF origins (separate frontend domain, mobile bundle, etc.).
 - [ ] Storage adapter is configured for non-ephemeral filesystems (no local disk on serverless). On local disk, `.nextly/` is on a persistent volume and in your backups.

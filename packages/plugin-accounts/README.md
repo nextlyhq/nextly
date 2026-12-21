@@ -1,21 +1,30 @@
 # @nextlyhq/plugin-accounts
 
-Site accounts for Nextly: the visitors of a site, such as a shop's buyers, sign
-up, verify their address, sign in and look after their own account. A site
-account is its own kind of signed-in person and can never reach the admin.
+Experimental site accounts for visitors, for [Nextly](https://nextlyhq.com).
 
-**Status:** experimental. Published to npm with the Nextly release, and
-`@experimental` throughout: its exports may change between alpha releases.
+> [!IMPORTANT]
+> Nextly is in alpha. APIs may change before 1.0. Pin exact versions in production.
+> This package is experimental: its exports may change between alpha releases.
+
+An experimental accounts plugin lets a site's visitors sign up, sign in and look after their own
+account, never reaching the admin. Visitors verify their address, reset and change their
+password, change their address and delete their account. Staff see and manage the accounts in
+the admin.
 
 ## Install
 
 ```bash
-npm install @nextlyhq/plugin-accounts
+npm install --save-exact @nextlyhq/plugin-accounts@alpha @nextlyhq/plugin-sdk@alpha
 ```
 
-Install it at the same version as `nextly`, then add it to the site's config
-with the site's own origin, which every link in an email is built on, and run
-`nextly migrate:create` and `nextly migrate` for the collections it adds:
+Use the same version as `nextly`. `@nextlyhq/plugin-sdk` is a peer dependency that a new Nextly
+project does not have. `next` and `react` are optional peers, needed only for the
+`@nextlyhq/plugin-accounts/next` entry.
+
+## Usage
+
+Add the plugin to your config with the site's own origin, which every link in an email is built
+on:
 
 ```ts
 import { defineConfig } from "nextly";
@@ -26,55 +35,82 @@ export default defineConfig({
 });
 ```
 
-## Server functions
+Then run `nextly migrate:create` and `nextly migrate` for the collections it adds. A visitor can
+now sign up through the plugin's REST endpoints, server actions or server functions.
 
-`accountsServer()` gives a site's server code the plugin's typed functions,
-one for every action a visitor takes: `signUp`, `verifyAddress`,
-`resendVerification`, `removeUnverifiedAccount`, `signIn`, `signOut`,
-`signOutEverywhere`, `requestPasswordReset`, `resetPassword`,
-`changePassword`, `changeAddress`, `confirmAddressChange`,
-`cancelAddressChange`, `deleteAccount`, `acceptInvitation` and
-`currentAccount`; and, for the site's own code alone, `invite`,
-`withdrawInvitation`, `endAccountSessions`, `deactivateAccount` and
-`reactivateAccount`. Another plugin reaches the same functions with
-`accountsServices(ctx)`.
+### Server functions
 
-Each takes the visitor, read from a request with `visitorFrom`, and answers
-the cookie changes for the caller to write with `cookieWrite`; a refusal is
-thrown with one of the plugin's stable `ACCOUNTS_*` codes. The functions do
-not check where a request came from, so code acting on a browser's request
-calls `checkOrigin` first. The REST endpoints are these same functions behind
-the plugin's origin and CSRF checks.
+`accountsServer()` gives server code a typed function for every visitor action: `signUp`,
+`verifyAddress`, `resendVerification`, `removeUnverifiedAccount`, `signIn`, `signOut`,
+`signOutEverywhere`, `requestPasswordReset`, `resetPassword`, `changePassword`,
+`changeAddress`, `confirmAddressChange`, `cancelAddressChange`, `deleteAccount`,
+`acceptInvitation` and `currentAccount`. For the site's own code only, it adds `invite`,
+`withdrawInvitation`, `endAccountSessions`, `deactivateAccount` and `reactivateAccount`.
+Another plugin reaches the same functions with `accountsServices(ctx)`.
 
-## Closing sign-up
+Each takes the visitor, read from a request with `server.visitorFrom(request)`, and answers the
+cookie changes for you to write, which `server.cookieWrite(change)` turns into a name, a value
+and options. A refusal is thrown with one of the plugin's `ACCOUNTS_*` codes.
 
-Sign-up is open by default. A site where only the people it chooses may have
-an account closes it:
+### Next.js
+
+`@nextlyhq/plugin-accounts/next` is the only entry that imports Next.js.
+
+- **Server actions** for every visitor action (`signInAction` and the rest), shaped for React's
+  `useActionState`, so forms work before JavaScript loads. Re-export them from a `"use server"`
+  file of your own. A `next` form field sends the visitor on afterwards, only to a path on your
+  origin.
+- **`requireAccount({ returnTo })`** answers the signed-in account in a server component, or
+  sends the visitor to sign in and back. `currentAccount()` answers the account or `null`.
+- **Pages an email link lands on** spend the link only when the visitor confirms with a form,
+  never on opening. By default the link's token stays in the page's address, where your page
+  reads it from `searchParams`, as before. **We recommend `linkTokens: "cookie"`**, which takes
+  it out:
+  1. Wire your site's Proxy (`proxy.ts` handing requests to `createNextlyProxy(config)`, as the
+     Proxy docs show).
+  2. In each link page, read the token with `linkPageToken`, not from `searchParams`:
+     `const link = await linkPageToken(options, "reset", await searchParams)`. Send `link.token`
+     in the form's hidden `token` field, and where it is `null` show `link.message` in place of
+     the form ("Your browser didn't keep this link…"). It works with the option off too, so
+     change the pages first.
+  3. Then pass `linkTokens: "cookie"` to `accounts()`.
+
+  With it on, the plugin answers a visitor arriving from the link with a redirect to the same
+  page without the token, keeps the token for 10 minutes in an HTTP-only cookie of that page's
+  own, and gives the page its referrer rule. `link.token` is then empty and the plugin's actions
+  and REST endpoints read the cookie, so the page, its scripts and what it loads never hold the
+  token; a code the form sends is used as it is. The one request that opens the link still
+  carries it, so your own server sees it once, in that request and its access log. A
+  confirmation that went through clears the cookie; a second link of the same kind, opened
+  before then, replaces the first. A page still reading `searchParams` finds no token once the
+  option is on, which is why it is off by default.
+
+  With the option off, or without the Proxy, set `linkPageHeaders(options)` in `next.config`'s
+  `headers()`: what these pages load, from your site or another, is then told the site's address
+  only, never the page's with the link's token. `export const metadata = linkPageMetadata` on
+  each page sends the same rule; the tag alone makes the form work, but the page's first loads
+  can still carry its full address, token included, to your own server. Don't set `no-referrer`
+  on them yourself: the form would fail until the page's JavaScript has loaded.
+  If your site renders the page builder's `<SiteCode>` in a layout that also holds these pages,
+  keep its scripts off them: the referrer rule doesn't stop a script on the page from reading a
+  token in the address or the form. Name them in `skip` from the same options, and keep `/admin`,
+  since your list replaces that default:
+  `<SiteCode slot="head" skip={["/admin", ...linkPageHeaders(options).map(rule => rule.source)]} />`.
+  That is all six pages at the paths you gave them, and one `<SiteCode>` naming a path skips it in
+  both places. On a site with a Next.js `basePath`, your page paths include it, since the links
+  are built on them, and `skip` adds it again: take it off them first.
+
+### Invite-only sites
+
+Close sign-up, and invite people from your own server code:
 
 ```ts
+import { accounts, accountsServer } from "@nextlyhq/plugin-accounts";
+
+// In nextly.config.ts:
 accounts({ origin: "https://example.com", signUp: "closed" });
-```
 
-Closed, every sign-up is refused with `ACCOUNTS_SIGN_UP_CLOSED` (403), through
-the server function, the REST endpoint, the server action and another
-plugin's service alike. The refusal comes before anything the visitor sent is
-read, so a free address and one that has an account are answered the same,
-and nothing is counted, hashed or emailed. Accounts made before sign-up
-closed keep signing in.
-
-## Invite-only sites
-
-A site where only the people it chooses have accounts, such as a staff
-portal or a client area, closes sign-up and invites people from its own
-server code:
-
-```ts
-accounts({ origin: "https://example.com", signUp: "closed" });
-```
-
-```ts
-import { accountsServer } from "@nextlyhq/plugin-accounts";
-
+// In your server code:
 const server = await accountsServer();
 const { link, expiresAt } = await server.invite({
   address: "dana@example.com",
@@ -83,128 +119,57 @@ const { link, expiresAt } = await server.invite({
 });
 ```
 
-`invite` works whether sign-up is open or closed, and is for the site's
-code only: no endpoint or action offers it to a visitor.
+The plugin emails the link with its `accounts-invitation` template, editable in the admin; pass
+`sendEmail: false` to send `link` yourself. The link lands on `pages.acceptInvitation`
+(`/account/invitation` by default), lasts `invitationLinkDays` (7 by default, 1 to 30), works
+once, and is replaced by a new invitation to the same address. `withdrawInvitation({ address })`
+withdraws it. The `timeZone` option (an IANA name; UTC when unset) sets the time the email gives.
+Accepting creates the account with the password chosen, signs the visitor in, and tells other
+plugins through `nextlyhq-plugin-accounts.invitation.accepted`.
 
-- **The plugin sends the email** with its `accounts-invitation` template,
-  which the site edits in the admin like its other emails. The link lands on
-  `pages.acceptInvitation` (`/account/invitation` by default). Pass
-  `sendEmail: false` to send the returned `link` or `token` some other way.
-  Besides `{{link}}`, the template is given `{{name}}`, the name invited
-  with, and when the link stops working: `{{expiresAt}}` (ISO 8601, UTC) and
-  `{{expiresAtText}}`, such as "30 November 2026, 5:00 PM", written in
-  `{{timeZone}}`, the plugin's `timeZone` option (an IANA name such as
-  `Asia/Karachi`; UTC when unset).
-- **The link** is a one-purpose link kept by core only as a hash, for that
-  address alone. It lasts `invitationLinkDays` (7 by default, 1 to 30) and is
-  spent once. Inviting the same address again replaces the earlier link, and
-  `withdrawInvitation({ address })` withdraws it.
-- **It says nothing about who has an account.** An address that already has
-  one gets the same answer as any other. Its email, `accounts-invitation-has-account`,
-  asks them to sign in instead, and its link is refused when used
-  (`ACCOUNTS_LINK_REFUSED`, `data.reason` `"has-account"`).
-- **Limits.** Invitations to one address are counted as every email the
-  plugin sends to an address is: 3 in 15 minutes, 10 a day. Pass the
-  `visitor` when a visitor's request asked for the invitation, so their
-  client's limit applies too.
-- **`data`** is a flat record of short strings, numbers, booleans and nulls,
-  for the site to tie the new account to a record of its own.
+## Before you use it
 
-The invitation page shows a password form and accepts with
-`acceptInvitationAction` (fields `token`, `password`, optional `next`), the
-REST endpoint `POST /invitation/accept`, or the server function:
+- **Run the job queue at least every 5 minutes.** Every email goes out from a background job, and
+  the code in a confirmation email works for 10 minutes by default. An email that waited longer is
+  sent with its link alone, by a second template ("…, sent after its code expired"): edit it too
+  if you translated or branded the first. Once the link has expired, the job fails with
+  `ACCOUNTS_EMAIL_LINK_EXPIRED` instead. See
+  [Sending its emails](https://nextlyhq.com/docs/plugins/accounts#sending-its-emails).
+- **Sign-up is open by default.** With `signUp: "closed"`, every sign-up is refused with
+  `ACCOUNTS_SIGN_UP_CLOSED` (403) before anything sent is read. Accounts made earlier keep
+  signing in, and `invite` works either way.
+- **Server functions don't check where a request came from.** Code acting on a browser's
+  request calls `server.checkOrigin(headers)` first. The REST endpoints and server actions check the origin for
+  you; the REST endpoints also need a CSRF token.
+- **The site-only functions take no visitor.** Never reach `invite`, `endAccountSessions`,
+  `deactivateAccount` or `reactivateAccount` from a visitor's request without your own check
+  that the caller may. Each of the last three is recorded in the audit log.
+- **Invitations say nothing about who has an account.** An address that has one gets the same
+  answer, an email asking them to sign in, and its link is refused when used. Emails to one
+  address are limited to 3 in 15 minutes and 10 a day; pass `visitor` when a visitor's request
+  asked for the invitation, so their limit applies too.
+- **Deactivating** an account ends its sessions, voids its links and codes, cancels a pending
+  address change and stops it signing in until `reactivateAccount`. `endAccountSessions` alone
+  leaves links already emailed working.
+- **Sessions last across browser restarts** until the visitor signs out or the session runs
+  out. Say so beside the sign-in button, so a visitor on a shared computer knows to sign out.
+- **Staff access.** Only Admin holds the plugin's `read-accounts` and `manage-accounts`
+  permissions by default.
 
-```ts
-import type { AccountVisitor } from "@nextlyhq/plugin-accounts";
+## Documentation
 
-declare const visitor: AccountVisitor; // read from the request with visitorFrom
-declare const token: string, password: string; // the invitation page's form
-const accepted = await server.acceptInvitation({ visitor, token, password });
-// accepted.account.id, accepted.data, and accepted.cookies to write
-```
-
-Accepting creates the account for the invited address, with the name the
-site gave and the password chosen. The password is held to every rule a new
-password is, including the breached-password check where the site turns it
-on, and a refused password leaves the link usable. The address counts as
-verified, the visitor is signed in, and the link is spent. If the same link
-is used twice at the same moment, exactly one use makes the account. With
-`address`, a use that names another address is refused (`data.reason`
-`"other-address"`), and nothing is spent.
-
-Only the server function answers the account and `data`. The action and
-the endpoint answer the browser with the message and cookies alone. Other
-plugins hear `nextlyhq-plugin-accounts.invitation.accepted`, with the
-account's id and `data`.
-
-## Ending someone's access
-
-Staff end an account's sessions, deactivate it and reactivate it from its
-page in the admin. A site's own server code does the same through three
-server functions, for when its own records say someone's access has ended:
-
-```ts
-import { accountsServer } from "@nextlyhq/plugin-accounts";
-
-declare const accountId: string; // the account whose access has ended
-const server = await accountsServer();
-await server.endAccountSessions({ accountId });
-await server.deactivateAccount({ accountId });
-await server.reactivateAccount({ accountId });
-```
-
-Each has the effect of staff's action of the same name.
-`endAccountSessions` signs the account out everywhere, so its next request
-has no account; links and codes already emailed keep working.
-`deactivateAccount` also voids every link and code, cancels a pending change
-of address, and keeps the account from signing in until
-`reactivateAccount`. Other plugins hear of a deactivation and a reactivation
-through the plugin's events.
-
-Each is recorded in core's audit log, under
-`nextlyhq-plugin-accounts.app.sessions-ended`, `.app.deactivated` or
-`.app.reactivated`, naming the account and no staff member. An id that names
-no account is refused with `ACCOUNTS_NOT_FOUND`; deactivating a deactivated
-account, or reactivating an active one, with `ACCOUNTS_NOT_APPLICABLE` and
-`data.reason` `"already-deactivated"` or `"already-active"`. None of these
-take a visitor, so never reach them from a visitor's request without the
-site's own check that its caller may.
-
-## Next.js
-
-`@nextlyhq/plugin-accounts/next` is the only entry that imports Next.js, which
-is an optional peer dependency.
-
-- **Server actions** for every action above (`signInAction` and the rest),
-  shaped for React's `useActionState`, so their forms work before JavaScript
-  loads. Each is a plain async function: re-export it from a `"use server"`
-  file of the site's own. Form fields carry the names the REST endpoints read
-  (`address`, `password`, `token`, `code`, `currentPassword`, `newPassword`,
-  `newAddress`), and a `next` field sends the visitor on afterwards, only ever
-  to a path on the site's own origin.
-- **`requireAccount({ returnTo })`** answers the signed-in account in a server
-  component, or sends the visitor to the site's sign-in page and back to
-  `returnTo`. `currentAccount()` answers the account or `null`.
-- **Pages a link from an email lands on** show what the link will do and spend
-  its token only when the visitor confirms with a form, never on opening. They
-  send no referrer: `export const metadata = linkPageMetadata`, and
-  `linkPageHeaders(options)` in `next.config`'s `headers()`.
-
-An action is refused unless its `Origin` (or, without one, its `Referer`) is
-the site's configured origin, on top of Next.js's own check of a server
-action's origin. It asks for no CSRF token: the plugin's cookies are
-`SameSite=Lax` and HTTP-only, and only its REST endpoints, which any page can
-reach, need one.
-
-A visitor who signs in stays signed in across browser restarts until they sign
-out or the session runs out. Say so beside the sign-in button, so a visitor on
-a shared computer knows to sign out.
+- [Accounts plugin](https://nextlyhq.com/docs/plugins/accounts)
+- [Signed-in people](https://nextlyhq.com/docs/plugins/signed-in-people)
 
 ## Related packages
 
-- [`nextly`](../nextly) — the core whose signed-in people and one-purpose links this plugin uses
-- [`@nextlyhq/plugin-sdk`](../plugin-sdk) — the SDK this plugin is built on
+- [`nextly`](https://www.npmjs.com/package/nextly): the CMS core, whose signed-in people and
+  one-purpose links this plugin uses
+- [`@nextlyhq/plugin-sdk`](https://www.npmjs.com/package/@nextlyhq/plugin-sdk): the SDK this
+  plugin is built on
 
 ## License
 
-MIT © Nextly
+[MIT](https://github.com/nextlyhq/nextly/blob/main/LICENSE.md). Part of
+[Nextly](https://github.com/nextlyhq/nextly): [Discussions](https://github.com/nextlyhq/nextly/discussions) ·
+[Contributing](https://github.com/nextlyhq/nextly/blob/main/CONTRIBUTING.md)

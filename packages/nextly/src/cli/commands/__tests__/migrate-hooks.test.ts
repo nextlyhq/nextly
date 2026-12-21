@@ -16,6 +16,7 @@ import type {
   PluginContext,
   PluginDefinition,
 } from "../../../plugins/plugin-context";
+import { NextlyError } from "../../../errors/nextly-error";
 import { runOnMigrateHooks, runPluginsOnMigrate } from "../migrate-hooks";
 import type { withBootedPlugins } from "../plugin-hook-boot";
 
@@ -169,6 +170,39 @@ describe("running the plugins' onMigrate", () => {
     expect(logged).toContain("ok @acme/next: onMigrate done.");
     expect(failure?.publicMessage).toBe(
       "The schema was applied, but the after-migrate step of @acme/broken failed. Run nextly migrate again to finish it."
+    );
+  });
+
+  it("says what a configuration error asks the operator to change, with no credential", async () => {
+    // A boot refused over a Next.js outside nextly's range: its public message is only "Server
+    // configuration error.", and the version to install is in its log message.
+    const { withBoot } = bootDouble();
+    const logged: string[] = [];
+    const logger = {
+      success: (line: string) => logged.push(`ok ${line}`),
+      info: (line: string) => logged.push(`info ${line}`),
+      error: (line: string) => logged.push(`error ${line}`),
+    } as unknown as Parameters<typeof runPluginsOnMigrate>[0]["logger"];
+    await runPluginsOnMigrate({
+      plugins: [
+        plugin("@acme/pages", () => {
+          throw NextlyError.configuration({
+            logMessage:
+              "nextly cannot start: this app installs next@16.4.6 (supported: ^16.5.1). Install versions inside those ranges.",
+            cause: new Error(
+              "connect ECONNREFUSED postgres://site:hunter2@db.internal:5432/site"
+            ),
+          });
+        }),
+      ],
+      applied: 1,
+      boot: BOOT,
+      lifecycle: async () => new Map([["@acme/pages", INSTALLED]]),
+      logger,
+      withBoot,
+    });
+    expect(logged).toContain(
+      "error @acme/pages: onMigrate failed: nextly cannot start: this app installs next@16.4.6 (supported: ^16.5.1). Install versions inside those ranges. connect ECONNREFUSED postgres://[redacted]@db.internal:5432/site"
     );
   });
 

@@ -181,12 +181,13 @@ export interface Walk {
 /**
  * What `entry` loads. With `lazy`, an `import()` is followed too. A module in `stopAt` is reached
  * but not walked past: what it loads is left out, as for a registry whose entries load only when
- * one is chosen.
+ * one is chosen. `stopAt` is anything that answers `has`, so a set of modules or a rule over them,
+ * such as every module outside one folder, which keeps a walk inside that folder.
  */
 export function loads(
   entry: string,
   lazy = false,
-  stopAt: ReadonlySet<string> = new Set()
+  stopAt: Pick<ReadonlySet<string>, "has"> = new Set()
 ): Walk {
   const walk: Walk = { from: new Map([[entry, null]]), problems: [] };
   const queue = [entry];

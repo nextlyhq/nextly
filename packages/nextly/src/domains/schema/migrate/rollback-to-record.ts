@@ -64,6 +64,7 @@ import { clearRegistryRowCache } from "../../dynamic-collections/services/collec
 import { resolveRegistryTableName } from "../../field-groups/storage/resolve-storage-names";
 import {
   mediaUsageTablePresent,
+  recentItemsPresent,
   type DashboardTables,
 } from "../../versions/entity-teardown";
 import { newestMigrationName } from "../build-schema-version";
@@ -822,6 +823,7 @@ async function baselineRestore(args: {
   const tables: DashboardTables = {
     dashboardPinsPresent: await dashboardPinsPresent(adapter),
     mediaUsagePresent: await mediaUsageTablePresent(adapter),
+    recentItemsPresent: await recentItemsPresent(adapter),
   };
   const decide = (await args.judge())(
     { kind: "baseline", slugs: baseline.permissions },

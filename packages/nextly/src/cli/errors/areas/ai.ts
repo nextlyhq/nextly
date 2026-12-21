@@ -1,10 +1,11 @@
 /**
  * Codes for an AI task's run that ended without a result: the task came
  * without its description, named no entry to read or no one to read as, its
- * caller no longer stood or couldn't be asked about, the provider refused
- * it, took too long, couldn't be reached or failed, the model's answer
- * wasn't in the task's shape, or the task keeps its result somewhere the
- * site can't write yet.
+ * caller no longer stood or couldn't be asked about, a monthly budget had no
+ * room for it or its model had no price to estimate it with, the provider
+ * refused it, took too long, couldn't be reached or failed, the model's
+ * answer wasn't in the task's shape, or the task keeps its result somewhere
+ * the site can't write yet.
  *
  * The AI package's run pipeline throws each as a `NextlyError` under the
  * same code, so a run started from the admin, an agent or the command line
@@ -111,6 +112,24 @@ export const AI_CODES = defineCodes({
       "AI_IMAGE_INPUT_UNAVAILABLE",
       "Every request this version of the AI package builds is text, so a model asked about an image would answer about one it never saw. A task that declares it needs image input is refused before its content is read or sent, so the run costs nothing.",
       "Upgrade @nextlyhq/plugin-ai and Nextly together, then run the task again."
+    ),
+  },
+  AI_BUDGET_USED_UP: {
+    cause:
+      "An AI task's estimated cost would have taken a monthly AI budget (the site's, the person's own or the task's) past its limit, so it was refused before anything was sent to a model.",
+    from: from(
+      "AI_BUDGET_USED_UP",
+      "Before a run reads anything, its cost is estimated from the model's price and a default size of 2,000 tokens in and 1,000 out (tasks don't carry a size of their own yet), and again before it sends anything, from the size of what it would send; each is added to what the budget's runs have cost this month. A run that would go past the limit is refused; the budget starts again on the 1st of next month (UTC). Every amount is an estimate.",
+      "Wait for the budget to start again, or raise it in Settings › AI."
+    ),
+  },
+  AI_MODEL_NOT_PRICED: {
+    cause:
+      "A monthly AI budget applies to an AI task, and a model its role may call has no price, so its cost couldn't be estimated and it was refused before anything was read or sent to a model.",
+    from: from(
+      "AI_MODEL_NOT_PRICED",
+      "A budget is checked against each run's estimated cost, which needs the model's price per million tokens. The AI package ships prices for the models of OpenAI, Anthropic, Google and Mistral it lists; a model it doesn't list, a deployment's own name, or a model run locally has none until the owner gives it one.",
+      "Give the model a price in Settings › AI (a local model can be given a price of zero), then run the task again."
     ),
   },
   AI_PROVIDER_REFUSED: {

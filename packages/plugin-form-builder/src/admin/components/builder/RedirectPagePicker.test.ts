@@ -66,6 +66,7 @@ describe("groupChoices", () => {
     collection,
     id,
     label: id,
+    reachability: "reachable" as const,
   });
 
   it("orders groups by configuration", () => {

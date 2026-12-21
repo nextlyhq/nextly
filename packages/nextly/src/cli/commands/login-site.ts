@@ -134,6 +134,8 @@ export async function callSite(
     headers?: Readonly<Record<string, string>>;
     /** The call's time limit, for a test; one shared limit otherwise. */
     timeoutMs?: number;
+    /** Ends the call early, as its time limit would, such as when a person stops waiting. */
+    signal?: AbortSignal;
   }
 ): Promise<SiteAnswer | null> {
   const headers: Record<string, string> = {
@@ -145,7 +147,13 @@ export async function callSite(
     headers.authorization = `Bearer ${options.bearer}`;
   }
   const url = `${site}${SITE_API_PATH}${path}`;
-  const signal = AbortSignal.timeout(options.timeoutMs ?? SITE_CALL_TIMEOUT_MS);
+  const timeout = AbortSignal.timeout(
+    options.timeoutMs ?? SITE_CALL_TIMEOUT_MS
+  );
+  const signal =
+    options.signal === undefined
+      ? timeout
+      : AbortSignal.any([timeout, options.signal]);
   let status: number;
   let body: unknown;
   let location: string | null | undefined;

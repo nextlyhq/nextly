@@ -13,7 +13,8 @@
  * - A collection removed from code is kept out of the everyday headings and
  *   listed under Removed, last.
  *
- * A heading with nothing the search matches is not drawn.
+ * A heading holding nothing the reader may read is not drawn. The panel is
+ * never filtered: its box opens the command palette instead.
  *
  * @module components/layout/sidebar/ContentCollections
  */
@@ -26,6 +27,11 @@ import { isRemovedFromCode } from "@admin/components/features/entries/removed-fr
 import { buildRoute, ROUTES } from "@admin/constants/routes";
 import { useBranding } from "@admin/context/providers/BrandingProvider";
 import { pluginDisplayName } from "@admin/lib/plugins/plugin-display-name";
+import {
+  everydayContentKeys,
+  headingRuns,
+  type ContentRun,
+} from "@admin/lib/sidebar-landing";
 import type {
   ContentMenuGroup,
   ContentMenuItem,
@@ -38,7 +44,7 @@ import { groupFoldKey, type ContentFolds } from "./lib/content-folds";
 
 import { SidebarMenu } from "./index";
 
-/** Content types by kind, and how many plugin menu items, for one search. */
+/** Content types by kind, and how many plugin menu items. */
 export interface ContentMatches {
   collections: readonly ApiCollection[];
   singles: readonly ApiSingle[];
@@ -54,33 +60,28 @@ interface ByKind<T> {
 export function ContentCollections({
   groups,
   listed: all,
-  matched,
   available,
   complete,
-  search,
   isActive,
   folds,
 }: {
   /** The menu's headings, as the server arranged them. */
   groups: readonly ContentMenuGroup[];
-  /** Everything the reader's lists hold, before the search. */
+  /** Everything the reader's lists hold. */
   listed: ContentMatches;
-  /** What the search matched. */
-  matched: ContentMatches;
   /** Which kinds the reader may read; a kind they may not draws nothing. */
   available: ByKind<boolean>;
   /** Whether every page of each kind's list has arrived, so its counts are final. */
   complete: ByKind<boolean>;
-  search: string;
   isActive: (href?: string) => boolean;
   folds: ContentFolds;
 }): JSX.Element {
   const branding = useBranding();
   // A collection removed from code is kept out of the everyday headings: it
   // waits to be retired, and listed among the rest it is noise for editors.
-  const removed = matched.collections.filter(isRemovedFromCode);
-  const held = keysOf(all, available);
-  const found = keysOf(matched, available);
+  const removed = all.collections.filter(isRemovedFromCode);
+  // The everyday rows, as Content's landing reads them too (`everydayContentKeys`).
+  const held = everydayContentKeys(all, available);
   // A plugin group starts folded, where every other heading starts open, so
   // it is remembered the other way round: by whether it has been opened.
   const openedFolds: ContentFolds = {
@@ -112,14 +113,12 @@ export function ContentCollections({
       {withPluginItemHeadings(groups, all.plugin).map(group => {
         const view = headingView(group, {
           all,
-          matched,
           available,
           complete,
           held,
-          found,
         });
         if (view === null) return null;
-        const { items, count, final } = view;
+        const { runs, count, final } = view;
         const heading = headingOf(group, branding?.plugins);
         return (
           <ContentFold
@@ -133,31 +132,26 @@ export function ContentCollections({
             folds={group.kind === "plugin" ? openedFolds : folds}
           >
             <SidebarMenu>
-              {runsOf(items).map(run =>
-                run.kind === "collection" ? (
+              {runs.map(run => {
+                const slugs = run.items.map(item => item.slug);
+                return run.kind === "collection" ? (
                   <DynamicCollectionNav
-                    key={`collection:${run.slugs[0]}`}
+                    key={`collection:${slugs[0]}`}
                     isActive={isActive}
-                    search={search}
-                    slugs={run.slugs}
+                    slugs={slugs}
                     removed="kept"
                   />
                 ) : (
                   <DynamicSingleNav
-                    key={`single:${run.slugs[0]}`}
+                    key={`single:${slugs[0]}`}
                     isActive={isActive}
-                    search={search}
-                    slugs={run.slugs}
+                    slugs={slugs}
                     markKind
                   />
-                )
-              )}
+                );
+              })}
               {group.kind === "collections" || group.kind === "singles" ? (
-                <PluginMenuItems
-                  isActive={isActive}
-                  section={group.kind}
-                  search={search}
-                />
+                <PluginMenuItems isActive={isActive} section={group.kind} />
               ) : null}
             </SidebarMenu>
           </ContentFold>
@@ -172,11 +166,7 @@ export function ContentCollections({
           folds={openedFolds}
         >
           <SidebarMenu>
-            <DynamicCollectionNav
-              isActive={isActive}
-              search={search}
-              removed="only"
-            />
+            <DynamicCollectionNav isActive={isActive} removed="only" />
           </SidebarMenu>
         </ContentFold>
       ) : null}
@@ -207,35 +197,26 @@ function headingOf(
   }
 }
 
-/** A Content menu item's key, as `keysOf` lists them. */
-function itemKey(item: ContentMenuItem): string {
-  return `${item.kind}:${item.slug}`;
-}
-
-/** What a heading draws for this search, or null when it holds nothing for the reader. */
+/** What a heading draws, or null when it holds nothing for the reader. */
 function headingView(
   group: ContentMenuGroup,
   lists: {
     all: ContentMatches;
-    matched: ContentMatches;
     available: ByKind<boolean>;
     complete: ByKind<boolean>;
     held: ReadonlySet<string>;
-    found: ReadonlySet<string>;
   }
-): { items: ContentMenuItem[]; count: number; final: boolean } | null {
-  const { all, matched, available, complete, held, found } = lists;
-  // A heading shows while the reader has anything under it, a search matching
-  // none of it included: its count then says 0, as the panel's headings
-  // always have.
-  const heldCount =
-    group.items.filter(item => held.has(itemKey(item))).length +
-    pluginItemCount(group, all, available);
-  if (heldCount === 0) return null;
-  const items = group.items.filter(item => found.has(itemKey(item)));
+): { runs: ContentRun[]; count: number; final: boolean } | null {
+  const { all, available, complete, held } = lists;
+  // The runs where Content lands reads too (`headingRuns`), so its first item
+  // is the row drawn first here.
+  const runs = headingRuns(group, held);
+  const listed = runs.reduce((sum, run) => sum + run.items.length, 0);
+  const count = listed + pluginItemCount(group, all, available);
+  if (count === 0) return null;
   return {
-    items,
-    count: items.length + pluginItemCount(group, matched, available),
+    runs,
+    count,
     final: headingComplete(group, available, complete),
   };
 }
@@ -278,21 +259,6 @@ function headingComplete(
 }
 
 /**
- * The everyday rows of the kinds the reader may read, by kind and slug: a
- * collection removed from code is listed under Removed instead.
- */
-function keysOf(of: ContentMatches, available: ByKind<boolean>): Set<string> {
-  return new Set([
-    ...(available.collections ? of.collections : [])
-      .filter(collection => !isRemovedFromCode(collection))
-      .map(collection => `collection:${collection.name}`),
-    ...(available.singles ? of.singles : []).map(
-      single => `single:${single.slug}`
-    ),
-  ]);
-}
-
-/**
  * The headings, with Collections or Singles added where the server answers
  * no type under it but plugin menu items are placed there: in place, before
  * Singles and the plugin groups, so those items keep the heading they had.
@@ -318,19 +284,6 @@ function withPluginItemHeadings(
     arranged.splice(firstOf("plugin"), 0, { kind: "singles", items: [] });
   }
   return arranged;
-}
-
-/** A heading's items as runs of one kind, so each run draws through its kind's list. */
-function runsOf(
-  items: readonly ContentMenuItem[]
-): Array<{ kind: ContentMenuItem["kind"]; slugs: string[] }> {
-  const runs: Array<{ kind: ContentMenuItem["kind"]; slugs: string[] }> = [];
-  for (const item of items) {
-    const last = runs.at(-1);
-    if (last?.kind === item.kind) last.slugs.push(item.slug);
-    else runs.push({ kind: item.kind, slugs: [item.slug] });
-  }
-  return runs;
 }
 
 /** The key the Removed fold is remembered under, while it is open. */

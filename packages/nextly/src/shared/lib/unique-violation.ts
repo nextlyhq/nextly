@@ -30,34 +30,26 @@
  * @module shared/lib/unique-violation
  */
 
-import { isDbError } from "../../database/errors";
-
-/**
- * Raw driver unique-violation identifiers by dialect. The transaction-context
- * insert path throws the driver error directly — it is NOT normalized to a
- * nextly `DbError` until it escapes the transaction — so a caller must be able
- * to recognize the raw driver codes at the insert site.
- */
-const RAW_UNIQUE_CODES = new Set<string>([
-  "23505", // PostgreSQL unique_violation (SQLSTATE)
-  "ER_DUP_ENTRY", // MySQL
-  "SQLITE_CONSTRAINT_UNIQUE", // better-sqlite3
-  "SQLITE_CONSTRAINT_PRIMARYKEY",
-]);
+import { isDbError, isUniqueViolationCode } from "../../database/errors";
+import { NextlyError } from "../../errors/nextly-error";
 
 /** One error object, in any of the three shapes described above. */
 function isUniqueViolationShape(err: unknown): boolean {
   // Fully-normalized nextly DbError (service-layer boundary).
   if (isDbError(err) && err.kind === "unique-violation") return true;
   if (typeof err !== "object" || err === null) return false;
-  const e = err as { code?: unknown; errno?: unknown; kind?: unknown };
+  const { code, errno, kind } = err as Record<
+    "code" | "errno" | "kind",
+    unknown
+  >;
   // Adapter-layer DatabaseError: distinct name, underscore kind.
-  if (e.kind === "unique_violation") return true;
-  // MySQL surfaces the duplicate as errno 1062.
-  if (e.errno === 1062) return true;
-  // pg SQLSTATE / mysql code string / sqlite constraint code.
-  if (typeof e.code === "string" && RAW_UNIQUE_CODES.has(e.code)) return true;
-  return false;
+  if (kind === "unique_violation") return true;
+  // The driver's own code, by name or, as MySQL also gives it, by number.
+  return [code, errno].some(
+    each =>
+      (typeof each === "string" || typeof each === "number") &&
+      isUniqueViolationCode(String(each))
+  );
 }
 
 /**
@@ -74,4 +66,24 @@ export function isUniqueViolation(err: unknown): boolean {
     cursor = (cursor as { cause?: unknown }).cause;
   }
   return false;
+}
+
+/**
+ * Whether `error` itself says the thing is there already: core's own
+ * `DUPLICATE` refusal, or the database's refusal of the write. Read from the
+ * codes, never from the words, which change with the server's language and
+ * version.
+ *
+ * Unlike {@link isUniqueViolation} it does not look through another failure:
+ * an error that merely wraps a duplicate is a fault of its own, and a caller
+ * that goes on as if the thing were there would hide it. Drizzle's query
+ * error is looked through, since it only carries the driver's.
+ */
+export function isDuplicate(error: unknown): boolean {
+  if (NextlyError.is(error)) return error.code === "DUPLICATE";
+  return isUniqueViolationShape(
+    error instanceof Error && error.name === "DrizzleQueryError"
+      ? error.cause
+      : error
+  );
 }

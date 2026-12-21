@@ -8,6 +8,15 @@
  * translation overview no longer calls out of date has its item marked read, for everyone who has
  * it.
  *
+ * A changed language counts only where readers are served it once the write commits, as the read
+ * path decides (`readPartIsLive`): the document's state, a due release's decision, and a
+ * language's own state where it keeps one. Telling happens at a write and nowhere else: a release
+ * that comes due reveals a draft to readers but tells nobody by itself. Its translators hear of a
+ * change at the next save that changes or publishes that change's language (a settlement judges
+ * only the languages its own write changed or put live, so a save of another language does not
+ * tell of it), or when the release's run writes the published status, which settles as any
+ * publish does.
+ *
  * Done once the change has committed (`afterCommit`), on the pool: a change rolled back tells
  * nobody, and the access questions asked here never wait behind the write's own transaction. A
  * failure is logged, never thrown: the change it reports has already been made, and telling
@@ -30,6 +39,7 @@ import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { runDetachedFromRequest } from "../../../auth/caller-scope";
 import { runAsPrincipal } from "../../../auth/principal-scope";
 import type { RequestActor } from "../../../auth/request-actor";
+import { getService } from "../../../di";
 import { container } from "../../../di/container";
 import { getNextlyLogger } from "../../../observability/logger";
 import { loadNextModule, requireNextApi } from "../../../runtime/next-api";
@@ -39,6 +49,8 @@ import { noticesReadyFor } from "../../../services/lib/notices-ready";
 import { afterCommit } from "../../../shared/lib/run-adapter-transaction";
 import { API_KEYS_TABLE } from "../../auth/api-key-expiry-notice";
 import type { NoticesService } from "../../notices/notices-service";
+import { releaseVisibilityFor } from "../../releases/release-visibility";
+import { readPartIsLive } from "../../versions/part-liveness";
 import { appLocalization } from "../configured-locales";
 import {
   mayUpdateIn,
@@ -52,6 +64,7 @@ import {
   translationSubjectOf,
 } from "../translation-out-of-date-notice";
 
+import { decidedOnce } from "./decided-once";
 import { outOfDateRecordsOf, type OutOfDateRecord } from "./field-status";
 import type { SourceDocument } from "./source-text";
 
@@ -413,20 +426,15 @@ async function settleDocument(
   }
 }
 
-/**
- * The document as the translation overview gives it: each language's state (its own status, where
- * it keeps one, and whether it is behind), and the document's own status, where it keeps one.
- */
+/** The document as the translation overview gives it: each language it has, and whether it is behind. */
 interface TranslationOverview {
-  languages: ReadonlyMap<string, { status?: unknown; stale?: unknown }>;
-  status: unknown;
+  languages: ReadonlyMap<string, { stale?: unknown }>;
 }
 
 /**
  * The document's translation overview, as the translation pages read it, as the site itself: the
  * one answer to "is this language out of date" (`languageOutOfDateSql`, by its records or, where
- * they cannot say, its language-level stamp), and each language's draft or published state. Empty
- * for a document that is gone.
+ * they cannot say, its language-level stamp). Empty for a document that is gone.
  */
 async function translationOverviewOf(
   document: SourceDocument,
@@ -440,32 +448,77 @@ async function translationOverviewOf(
   );
   const languages = read?._translations;
   if (typeof languages !== "object" || languages === null) {
-    return { languages: new Map(), status: undefined };
+    return { languages: new Map() };
   }
   return {
     languages: new Map(
       Object.entries(languages as Record<string, unknown>).flatMap(
         ([code, state]) =>
           typeof state === "object" && state !== null
-            ? [[code, state as { status?: unknown; stale?: unknown }]]
+            ? [[code, state as { stale?: unknown }]]
             : []
       )
     ),
-    status: read?.status,
   };
 }
 
 /**
- * Whether a change put its language live for readers: published, by the language's own status
- * where it keeps one, else by the document's where the document publishes as one, or saved where
- * there are no draft and published states at all (each save is its publish). A save of a document
- * never published also writes live values, but they are a draft to everyone: it tells nobody.
+ * Which of `locales` of the document readers are served now, asked of the read path's own rule
+ * (`readPartIsLive`): its main row's state, what a due release reveals or withdraws, and, where
+ * each language keeps its own state, that language's. A document whose collection or Single is
+ * gone is served in no language, and so is a language the site no longer has.
+ *
+ * The due releases are asked once for the document, not once per language: every language is
+ * judged by the same decisions at the same instant.
  */
-function isPublished(locale: string, overview: TranslationOverview): boolean {
-  if (!overview.languages.has(locale)) return false;
-  const status = overview.languages.get(locale)?.status ?? overview.status;
-  // A status kept but empty is not published, as `languagesGoingLiveFrom` reads it.
-  return status === undefined || status === "published";
+async function languagesServed(
+  adapter: DrizzleAdapter,
+  document: SourceDocument,
+  locales: readonly string[]
+): Promise<string[]> {
+  const entity = await entityForRead(document);
+  if (entity === null) return [];
+  const now = new Date();
+  const visibility = decidedOnce(releaseVisibilityFor(adapter));
+  const site = new Set(siteLanguages());
+  const served: string[] = [];
+  for (const locale of locales) {
+    // Readers can ask only for the site's languages: one it removed is served to nobody.
+    if (!site.has(locale)) continue;
+    const live = await readPartIsLive({
+      adapter,
+      scopeKind: document.scopeKind,
+      entity,
+      entryId: document.entryId,
+      part: locale,
+      defaultLocale: appLocalization()?.defaultLocale ?? null,
+      visibility,
+      now,
+    });
+    if (live) served.push(locale);
+  }
+  return served;
+}
+
+/**
+ * The document's collection or Single, as registered, read through the registry's row cache: a
+ * collection with `getCollectionBySlugForRead`, a Single with `getSingleBySlug`, which reads
+ * through the same cache outside a transaction. It spares a query per settlement.
+ *
+ * The record decides which notices are written, not the change: that has committed before this
+ * runs. A cached record can trail a change another instance made to the collection (its Draft/
+ * Published lifecycle, its languages or its table) by up to `REGISTRY_ROW_STALENESS_MS`, about 2
+ * s; a settlement in that window may write an item the newer record would not, or leave one out,
+ * and never changes content. A Single's settlement has always read it so, and the history read
+ * decides which part is live from the same cached read (`registryEntityOf` in
+ * `api/versions-access.ts`, this lookup's twin).
+ */
+function entityForRead(document: SourceDocument) {
+  return document.scopeKind === "collection"
+    ? getService("collectionRegistryService").getCollectionBySlugForRead(
+        document.scopeSlug
+      )
+    : getService("singleRegistryService").getSingleBySlug(document.scopeSlug);
 }
 
 /** The codes of the languages the site has now. */
@@ -770,9 +823,9 @@ async function keyOwnersOf(
 
 /**
  * Who the changes left behind, by language, with the changed languages' live values their items
- * announce; null where nobody is, or no changed language is published. The records are read once,
- * the overview only where someone is behind, and the source values of every published changed
- * language in one read.
+ * announce; null where nobody is, or no changed language is one readers are served. The records are
+ * read once, whether each changed language is served only where someone is behind, and the source
+ * values of every served changed language in one read.
  */
 async function translatorsBehind(
   adapter: DrizzleAdapter,
@@ -789,10 +842,7 @@ async function translatorsBehind(
   if (translatorsByLanguage(new Set(told.locales), records).size === 0) {
     return null;
   }
-  const overview = await translationOverviewOf(told.document, told.locales[0]);
-  const published = told.locales.filter(locale =>
-    isPublished(locale, overview)
-  );
+  const published = await languagesServed(adapter, told.document, told.locales);
   const behind = translatorsByLanguage(new Set(published), records);
   if (behind.size === 0) return null;
   return {
@@ -804,7 +854,7 @@ async function translatorsBehind(
 /**
  * Give each translator of a language the changes left behind their item, where their account is
  * active and they may still update that language of the document, as their own save would be
- * judged, and only for a changed language that is published. The people who made the changes are
+ * judged, and only for a changed language readers are served. The people who made the changes are
  * not told of them. One person's failure is logged and leaves the others told.
  */
 async function tellTranslators(

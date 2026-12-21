@@ -46,7 +46,7 @@ const collection = {
 } as never;
 
 /** One saved draft, the same object every render, as the query cache hands it. */
-const draft = { id: "g1", title: "Draft", status: "draft" };
+const draft = { id: "g1", title: "Draft", summary: null, status: "draft" };
 
 let holds: readonly DocumentPublishHold[] | null | undefined;
 let entryForm: UseEntryFormReturn | undefined;

@@ -291,7 +291,23 @@ describe("the allowlist", () => {
   // longer exists, and its entry went with it.
   // 189 -> 188: the three recorded offences in `cli/commands/migrate-check.ts`
   // now describe the code, and its entry went with them.
-  const EXPECTED_ENTRIES = 188;
+  // 188 -> 190: `route-parser.ts` was split into `route-handler/routes/`; its
+  // three recorded offences stayed as they were, now under the three files that
+  // hold them, so the total does not move.
+  // 190 -> 194: `companion-join.ts` was split into `src/domains/i18n/companion-join/`; its recorded
+  // offences stayed as they were, now under the files that hold them, so the
+  // total does not move.
+  // 194 -> 195: `register.ts` was split into `src/di/boot/`; its recorded
+  // offences stayed as they were, now under the files that hold them, so the
+  // total does not move.
+  // 195 -> 196: `routeHandler.ts` was split into `src/route-handler/request/`; its recorded
+  // offences stayed as they were, now under the files that hold them, so the
+  // total does not move.
+  // 196 -> 189: the admin's second write of `ui-schema.json` and the development
+  // endpoint it used no longer exist, and the five entries for their files went
+  // with them; the comments of `lib/builder/ui-schema-mode.ts` and
+  // `ui-schema/mutate.ts` now describe the code, and their entries went too.
+  const EXPECTED_ENTRIES = 189;
   // 503 -> 498: recorded offences in `services/users.ts`, the Direct API auth
   // namespace and its test, and `auth-service.ts` no longer exist, so the list
   // shrank by five digests. Each entry itself remains, which is why the count
@@ -354,7 +370,9 @@ describe("the allowlist", () => {
   // 404 -> 403: one of the four recorded offences in
   // `migrate-create/snapshot-io.ts`, `verifyMigrationHash`'s comment, now
   // describes the code; its entry remains.
-  const EXPECTED_TOTAL = 403;
+  // 403 -> 396: the seven entries that went with the second write of
+  // `ui-schema.json` each recorded one offence.
+  const EXPECTED_TOTAL = 396;
 
   it("matches its pinned size exactly", () => {
     expect(readAllowlist().size).toBe(EXPECTED_ENTRIES);

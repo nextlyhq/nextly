@@ -271,8 +271,11 @@ export function arrangedAway(
   return !(property.set && property.applies);
 }
 
-/** The properties Arrange draws in plain words, out of the raw rows. */
-const ARRANGED_PROPERTIES: ReadonlySet<string> = new Set([
+/**
+ * The properties Arrange draws in plain words, out of the raw rows: what it
+ * writes, which "Find a setting" finds it by and counts it set by.
+ */
+export const ARRANGED_PROPERTIES: ReadonlySet<string> = new Set([
   "display",
   "flexDirection",
   "flexWrap",
@@ -498,7 +501,7 @@ export function ArrangeFields({
   );
   return (
     <div className="nx-arrange" data-control="arrange">
-      <FieldRow label="Arrange" labelId={labelId}>
+      <FieldRow label={ARRANGE_WORDS.name} labelId={labelId}>
         <SegmentChoices
           options={MODES}
           on={arrange.mode === "custom" ? undefined : arrange.mode}
@@ -805,7 +808,7 @@ function AlignGrid({
       [next]?.focus();
   };
   return (
-    <FieldRow label="Align" labelId={labelId}>
+    <FieldRow label={ARRANGE_WORDS.align} labelId={labelId}>
       <div className="nx-align-grid__wrap">
         <div
           role="radiogroup"
@@ -870,6 +873,26 @@ const SPREAD_LABELS = {
 } as const;
 
 /**
+ * Arrange's words as its rows say them, and as "Find a setting" finds it
+ * (`settings-entries`): its name, its three ways, and the names and choices
+ * of the rows it draws, so a search for any of them keeps Layout, where
+ * Arrange is drawn, in view. One spelling for the rows and the search.
+ */
+export const ARRANGE_WORDS: {
+  readonly name: string;
+  readonly modes: Readonly<Record<(typeof MODES)[number], string>>;
+  readonly align: string;
+  readonly spread: string;
+  readonly spreads: Readonly<Record<Spread, string>>;
+} = {
+  name: "Arrange",
+  modes: MODE_LABELS,
+  align: "Align",
+  spread: "Spread",
+  spreads: SPREAD_LABELS,
+};
+
+/**
  * Where Packed puts a Row's blocks on screen along `axis`: at Align's place
  * there, else at the row's own start (`mainStartPoint`), which the line's
  * direction, the writing mode and Reverse order decide. `start` is the left
@@ -913,7 +936,7 @@ function SpreadRow({
 }): React.JSX.Element {
   const labelId = React.useId();
   return (
-    <FieldRow label="Spread" labelId={labelId}>
+    <FieldRow label={ARRANGE_WORDS.spread} labelId={labelId}>
       <IconChoices
         options={SPREADS.map(each => ({
           value: each,

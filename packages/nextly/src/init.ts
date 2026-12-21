@@ -51,6 +51,7 @@ import type { RegistryReadAdapter } from "./domains/field-groups/services/field-
 import { recordBuildSchemaVersion } from "./domains/schema/build-schema-version";
 import { NextlyError } from "./errors/nextly-error";
 import {
+  bootApplyEnabled,
   markNotInLine,
   recordStartFingerprints,
   runBootTimeApplyIfDev,
@@ -81,6 +82,7 @@ import {
 } from "./init/seed-permissions";
 import { markStartFailure } from "./init/start-failure";
 import {
+  awaitPluginsReady,
   awaitStartInFlight,
   clearStart,
   publishStart,
@@ -442,6 +444,8 @@ export async function getNextly(options: GetNextlyOptions): Promise<Nextly> {
     // Released once this boot has seeded, or by the `finally` on any other way
     // out, so a boot waiting on the gate is never left waiting.
     let releaseSeeding: (() => void) | undefined;
+    // Whether this start held the plugins' `onReady` pass for its apply.
+    let readyHeld = false;
     try {
       // INSIDE the published promise, never before it. An `await` above this
       // point yields after the `startInFlight()` check but before the
@@ -470,8 +474,14 @@ export async function getNextly(options: GetNextlyOptions): Promise<Nextly> {
         // waits on this hold rather than serving.
         releaseSeeding = holdBootSeeding();
         // A start, so in production it writes no bookkeeping
-        // (`isProductionStart`).
-        await registerServices(finalConfig, { start: true });
+        // (`isProductionStart`). In development the plugins' `onReady` waits
+        // for this start's schema apply, below, which may add a column an
+        // `onReady` reads.
+        readyHeld = bootApplyEnabled();
+        await registerServices(finalConfig, {
+          start: true,
+          readyAfterBootApply: readyHeld,
+        });
         // What these services hold, so the request path can tell an
         // unchanged `localization` block from an edited one rather than
         // registering them again on its first request.
@@ -664,10 +674,20 @@ export async function getNextly(options: GetNextlyOptions): Promise<Nextly> {
 
       return instance;
     } finally {
-      releaseSeeding?.();
-      // Always clear the in-flight promise so future calls use the cached
-      // instance (or retry on failure).
-      clearStart();
+      try {
+        // The `onReady` pass this start held, where a step before its apply
+        // failed and never ran it: no plugin is left started but never ready.
+        // Before the seeding is released, so nothing is served before it.
+        if (readyHeld) {
+          const { readyPluginsAfterBootApply } = await import("./di/register");
+          await readyPluginsAfterBootApply();
+        }
+      } finally {
+        releaseSeeding?.();
+        // Always clear the in-flight promise so future calls use the cached
+        // instance (or retry on failure).
+        clearStart();
+      }
     }
   })();
 
@@ -710,6 +730,10 @@ export async function getNextly(options: GetNextlyOptions): Promise<Nextly> {
  */
 export async function awaitStartOrRetry(): Promise<void> {
   await awaitStartInFlight();
+  // A development start registered from a request runs its plugins' `onReady`
+  // after its schema apply, once the services already read as registered:
+  // wait for that pass too, so a reader never writes before a plugin's hooks.
+  await awaitPluginsReady();
   if (isServicesRegistered()) return;
   const failed = globalForInit.__nextly_failedStartOptions;
   if (failed !== undefined) await getNextly(failed);
@@ -944,12 +968,17 @@ export interface RegisterHost {
 /** What `register()` does: record the host's settings, then begin the start. */
 function beginStart(config: SanitizedNextlyConfig, host: RegisterHost): void {
   // Kept for the cached reads: under Cache Components they go through the
-  // app's `"use cache"` function, and one that was never registered is said.
+  // app's `"use cache"` function, one that was never registered is said, and
+  // their lifetime takes no release bound (`release-cache-window`).
   // Nextly cannot read this itself: Next.js inlines the setting only into
   // code it bundles, and Nextly is a server-external package.
   // `__NEXT_CACHE_COMPONENTS` is an undocumented Next.js internal;
   // `cache-components.test.ts` pins it, so a rename fails loudly there.
-  recordCacheComponents(cacheComponentsEnabled(host.cacheComponents));
+  recordCacheComponents(
+    host.cacheComponents === undefined
+      ? undefined
+      : cacheComponentsEnabled(host.cacheComponents)
+  );
   // Before Nextly starts, so the line comes first in the server's output.
   warnIfRegisteredWithCacheComponentsOff(host.cacheComponents);
   // Kept for the production start's schema version comparison, which reads
