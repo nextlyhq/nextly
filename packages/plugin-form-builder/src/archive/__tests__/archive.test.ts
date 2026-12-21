@@ -63,7 +63,7 @@ describe("the Forms plugin's archive hook", () => {
       note: "see 0190f5d2 in the archive",
       count: 3,
     };
-    expect(fileAnswers.visit(data, at)).toEqual({
+    expect(fileAnswers.visit(data, at, undefined)).toEqual({
       name: "Ada",
       cv: NEW_FILE,
       papers: [OTHER_FILE, NEW_FILE],
@@ -73,15 +73,20 @@ describe("the Forms plugin's archive hook", () => {
     });
     // Nothing moved: the same value back, untouched.
     const unmoved = { name: "Grace", cv: OTHER_FILE };
-    expect(fileAnswers.visit(unmoved, at)).toBe(unmoved);
+    expect(fileAnswers.visit(unmoved, at, undefined)).toBe(unmoved);
   });
 
   it("offers only ids, so a text answer is never taken for a file", () => {
     const asked: string[] = [];
-    fileAnswers.visit({ name: "Ada", cv: FILE }, reference => {
-      if ("collection" in reference) asked.push(reference.id);
-      return undefined;
-    });
+    fileAnswers.visit(
+      { name: "Ada", cv: FILE },
+      reference => {
+        if ("collection" in reference) asked.push(reference.id);
+        return undefined;
+      },
+      // This shape reads no lookups.
+      undefined
+    );
     expect(asked).toEqual([FILE, FILE]);
   });
 });

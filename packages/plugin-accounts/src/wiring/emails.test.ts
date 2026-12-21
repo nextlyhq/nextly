@@ -2,7 +2,15 @@ import { describe, expect, it } from "vitest";
 
 import type { AccountsEmail } from "../flows/mail";
 
-import { accountsEmailTemplates, emailVariables, templateSlug } from "./emails";
+import {
+  accountsEmailTemplates,
+  emailVariables,
+  templateSlug,
+  templateSlugWithoutCode,
+} from "./emails";
+
+/** When each sample's secrets expire. */
+const UNTIL = "2026-11-30T12:00:00.000Z";
 
 const base = { accountId: "a-1", to: "dana@example.com" };
 
@@ -17,6 +25,7 @@ const SAMPLES: {
     code: "123456",
     notMeLink: "N",
     refs: { link: "ref-1", code: "ref-2", notMeLink: "ref-3" },
+    refsExpireAt: { link: UNTIL, code: UNTIL, notMeLink: UNTIL },
   },
   "sign-up-taken": {
     ...base,
@@ -30,12 +39,14 @@ const SAMPLES: {
     kind: "reset-password",
     link: "L",
     refs: { link: "ref-1" },
+    refsExpireAt: { link: UNTIL },
   },
   "reset-required": {
     ...base,
     kind: "reset-required",
     link: "L",
     refs: { link: "ref-1" },
+    refsExpireAt: { link: UNTIL },
   },
   "address-change-asked": {
     ...base,
@@ -43,6 +54,7 @@ const SAMPLES: {
     newAddress: "new@example.com",
     cancelLink: "C",
     refs: { cancelLink: "ref-1" },
+    refsExpireAt: { cancelLink: UNTIL },
   },
   "confirm-new-address": {
     ...base,
@@ -50,6 +62,7 @@ const SAMPLES: {
     link: "L",
     code: "123456",
     refs: { link: "ref-1", code: "ref-2" },
+    refsExpireAt: { link: UNTIL, code: UNTIL },
   },
   "address-in-use": { ...base, kind: "address-in-use" },
   "address-changed": {
@@ -69,6 +82,7 @@ const SAMPLES: {
     expiresAtText: "30 November 2026, 5:00 PM",
     timeZone: "Asia/Karachi",
     refs: { link: "ref-1" },
+    refsExpireAt: { link: UNTIL },
   },
   "invitation-has-account": {
     ...base,
@@ -77,6 +91,9 @@ const SAMPLES: {
     resetLink: "R",
   },
 };
+
+/** The kinds whose email carries a code beside its link. */
+const WITH_CODE = Object.values(SAMPLES).filter(email => "code" in email);
 
 describe("the accounts email templates", () => {
   it("give every kind a template whose variables its email carries", () => {
@@ -95,12 +112,44 @@ describe("the accounts email templates", () => {
         ).toBeTruthy();
       }
     }
-    expect(templates.size).toBe(Object.keys(SAMPLES).length);
+    expect(templates.size).toBe(Object.keys(SAMPLES).length + WITH_CODE.length);
+  });
+
+  it("give every kind with a code a second template, which names the first and reads nothing but the email's links", () => {
+    const templates = new Map(
+      accountsEmailTemplates().map(template => [template.slug, template])
+    );
+
+    expect(WITH_CODE.map(email => email.kind)).toEqual([
+      "verify-address",
+      "confirm-new-address",
+    ]);
+    for (const email of WITH_CODE) {
+      const first = templates.get(templateSlug(email.kind));
+      const late = templates.get(templateSlugWithoutCode(email.kind));
+      const names = late?.variables?.map(variable => variable.name) ?? [];
+      expect(names, email.kind).toContain("link");
+      expect(names, email.kind).not.toContain("code");
+      for (const name of names)
+        expect(emailVariables(email)[name], name).toBeTruthy();
+      // Nothing in it speaks of a code, in words or as a variable.
+      expect(`${late?.subject} ${late?.htmlContent}`).not.toMatch(/code/i);
+      // A site that reworded the first finds this one from its description.
+      expect(late?.description).toContain(`"${first?.name}"`);
+    }
+  });
+
+  it("refuse a code-free template for a kind that never goes without a secret", () => {
+    expect(() => templateSlugWithoutCode("reset-password")).toThrow(
+      "no template without a code"
+    );
   });
 
   it("say when each is sent", () => {
     const templates = accountsEmailTemplates();
-    expect(templates).toHaveLength(Object.keys(SAMPLES).length);
+    expect(templates).toHaveLength(
+      Object.keys(SAMPLES).length + WITH_CODE.length
+    );
     for (const template of templates) {
       expect(template.description?.trim(), template.slug).toBeTruthy();
     }
@@ -108,7 +157,9 @@ describe("the accounts email templates", () => {
 
   it("say what sends each template", () => {
     const templates = accountsEmailTemplates();
-    expect(templates).toHaveLength(Object.keys(SAMPLES).length);
+    expect(templates).toHaveLength(
+      Object.keys(SAMPLES).length + WITH_CODE.length
+    );
     for (const template of templates) {
       expect(template.sentBy?.length, template.slug).toBeGreaterThan(0);
       for (const line of template.sentBy ?? []) {
@@ -139,7 +190,12 @@ describe("the accounts email templates", () => {
       .filter(template => template.carriesSecret === true)
       .map(template => template.slug)
       .sort();
-    expect(marked).toEqual(secret.map(templateSlug).sort());
+    expect(marked).toEqual(
+      [
+        ...secret.map(templateSlug),
+        ...WITH_CODE.map(email => templateSlugWithoutCode(email.kind)),
+      ].sort()
+    );
   });
 
   it("never hands a template the recipient, the account's id or its secrets' refs", () => {

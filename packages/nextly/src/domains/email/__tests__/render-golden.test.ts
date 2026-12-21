@@ -93,6 +93,16 @@ const ACCOUNTS_TEMPLATES: Array<
     subject: "You're invited to sign in",
     htmlContent: `<p>You're invited to use your account here, and this address already has one. <a href="{{signInLink}}">Sign in</a>, or <a href="{{resetLink}}">reset your password</a> if you've forgotten it. If your account was closed, contact us.</p>`,
   },
+  {
+    slug: "accounts-verify-address-code-expired",
+    subject: "Confirm your email address",
+    htmlContent: `<p>Confirm your email address: <a href="{{link}}">confirm</a>.</p><p>Didn't sign up? <a href="{{notMeLink}}">Remove this account</a>.</p>`,
+  },
+  {
+    slug: "accounts-confirm-new-address-code-expired",
+    subject: "Confirm your new email address",
+    htmlContent: `<p>Confirm this as your account's new address: <a href="{{link}}">confirm</a> while signed in.</p>`,
+  },
 ];
 
 /** Exercises the subject, preheader and plain text, which the others leave empty. */
@@ -227,7 +237,7 @@ describe("every template renders exactly as before", () => {
         ...ACCOUNTS_TEMPLATES.map(t => t.slug),
       ])
     );
-    expect(ACCOUNTS_TEMPLATES).toHaveLength(12);
+    expect(ACCOUNTS_TEMPLATES).toHaveLength(14);
   });
 
   it("pins the accounts plugin's templates as its source holds them now", async () => {

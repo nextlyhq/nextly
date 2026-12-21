@@ -139,13 +139,13 @@ export function styleSubjectFor(
 /**
  * The element a node's own box is rendered as, read off the canvas.
  *
- * The typographic baseline compiles to `:where(h1)` — a rule on the ELEMENT —
- * so nothing else in a subject can say whether one reaches this node. The
- * document cannot answer it either: the tag lives inside a block's render, and
- * `core/heading` picks it from a PROP while `core/rich-text` renders a plain
- * `div` with its headings INSIDE. A reader that guessed from the block type
- * would get the second case backwards and report a heading baseline as styling
- * a rich-text block's own box.
+ * The typographic baseline compiles to `:where(.nx-pb-page) h1` — a rule on
+ * the ELEMENT — so nothing else in a subject can say whether one reaches this
+ * node. The document cannot answer it either: the tag lives inside a block's
+ * render, and `core/heading` picks it from a PROP while `core/rich-text`
+ * renders a plain `div` with its headings INSIDE. A reader that guessed from
+ * the block type would get the second case backwards and report a heading
+ * baseline as styling a rich-text block's own box.
  *
  * So the canvas answers. It is the page a visitor sees, so its tag cannot
  * disagree with the cascade the browser actually ran, and it needs no new field

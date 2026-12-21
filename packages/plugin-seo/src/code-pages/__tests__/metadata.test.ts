@@ -33,6 +33,7 @@ vi.mock("@nextlyhq/plugin-sdk", async importOriginal => ({
 }));
 
 vi.mock("nextly/runtime", () => ({
+  cachedReadRegistered: () => false,
   cachedFind: async () => {
     if (nextly.readFails !== undefined) throw nextly.readFails;
     return null;

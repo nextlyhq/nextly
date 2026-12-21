@@ -6,7 +6,11 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { validateEntryData, type ValidatableField } from "../entry-validation";
+import {
+  numberRule,
+  validateEntryData,
+  type ValidatableField,
+} from "../entry-validation";
 
 const FIELDS: ValidatableField[] = [
   { name: "title", type: "text", required: true, minLength: 3, maxLength: 10 },
@@ -752,5 +756,120 @@ describe("validateEntryData: icon fields", () => {
         await validateEntryData({ title: "t" }, laidOut, { mode: "update" })
       ).toEqual([]);
     });
+  });
+});
+
+/**
+ * A bound is a JavaScript number, and a decimal's text is judged as the number
+ * it names. MySQL's driver hands a bound beyond 9007199254740991 in a stored
+ * definition back as text: it holds exactly as the number does.
+ */
+describe("validateEntryData: a decimal's bounds", () => {
+  const weigh = async (
+    bounds: Record<string, unknown>,
+    weight: number | string
+  ) =>
+    (
+      await validateEntryData(
+        { weight },
+        [
+          {
+            name: "weight",
+            type: "number",
+            dbType: "decimal",
+            ...bounds,
+          } as ValidatableField,
+        ],
+        { mode: "update", fieldGroupRow: true }
+      )
+    ).map(({ code }) => code);
+
+  it.each([
+    ["a number", 1e18],
+    ["its text", "1000000000000000000"],
+    ["its text with an exponent", "1e18"],
+  ])("hold a maximum and a minimum given as %s", async (_, bound) => {
+    const negative = typeof bound === "number" ? -bound : `-${bound}`;
+    for (const write of [(v: string) => v, Number]) {
+      const above = write("1000000000000001000");
+      const below = write("999999999999999000");
+      for (const max of [{ max: bound }, { validation: { max: bound } }]) {
+        expect(await weigh(max, above)).toEqual(["TOO_HIGH"]);
+        expect(await weigh(max, below)).toEqual([]);
+      }
+      expect(await weigh({ min: bound }, above)).toEqual([]);
+      expect(await weigh({ min: bound }, below)).toEqual(["TOO_LOW"]);
+      expect(
+        await weigh({ min: negative }, write("-1000000000000001000"))
+      ).toEqual(["TOO_LOW"]);
+      expect(
+        await weigh({ max: negative }, write("-999999999999999000"))
+      ).toEqual(["TOO_HIGH"]);
+    }
+    expect(await weigh({ max: bound }, Infinity)).toEqual(["TOO_HIGH"]);
+    // At the bound, and nearer to it than a JavaScript number can tell.
+    for (const at of [
+      "1000000000000000000",
+      "1000000000000000000.000001",
+      "999999999999999999.999999",
+    ]) {
+      expect(await weigh({ min: bound, max: bound }, at), at).toEqual([]);
+      const below = `-${at}`;
+      expect(
+        await weigh({ min: negative, max: negative }, below),
+        below
+      ).toEqual([]);
+    }
+  });
+
+  it("let the bound's own number pass, however SQLite spells it", async () => {
+    for (const [bound, read, beyond] of [
+      [98765432109876.7, "98765432109876.703", "98765432109876.8"],
+      [80198430807771.8, "80198430807771.797", "80198430807771.9"],
+      [0.000012, "1.2e-05", "1.3e-05"],
+    ] as const) {
+      expect(await weigh({ min: bound, max: bound }, read), read).toEqual([]);
+      expect(await weigh({ max: bound }, beyond), beyond).toEqual(["TOO_HIGH"]);
+      expect(await weigh({ min: -bound }, `-${beyond}`), beyond).toEqual([
+        "TOO_LOW",
+      ]);
+    }
+  });
+
+  it("is no rule where a number could hold it, or it is none, as before", async () => {
+    for (const bound of [
+      "5",
+      "-5",
+      "1.5",
+      "9007199254740991",
+      "-9007199254740991",
+      "",
+      " ",
+      "many",
+      "1,5",
+      "0x10",
+      "Infinity",
+      "1e999",
+    ]) {
+      for (const weight of ["-7", "7"]) {
+        expect(await weigh({ min: bound }, weight), bound).toEqual([]);
+        expect(await weigh({ max: bound }, weight), bound).toEqual([]);
+      }
+      expect(
+        numberRule({ name: "n", type: "number", max: bound } as never, "max"),
+        bound
+      ).toBeUndefined();
+    }
+  });
+
+  it("starts no length rule given as text", async () => {
+    const write = (maxLength: unknown) =>
+      validateEntryData(
+        { word: "longer" },
+        [{ name: "word", type: "text", maxLength } as ValidatableField],
+        { mode: "update" }
+      );
+    expect(await write("5")).toEqual([]);
+    expect((await write(5)).map(({ code }) => code)).toEqual(["TOO_LONG"]);
   });
 });

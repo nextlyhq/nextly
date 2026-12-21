@@ -55,6 +55,7 @@ import type {
 import { entitySaveDeps } from "../../schema/builder-save/entity-save-deps";
 import type { PendingCreateJournal } from "../../schema/builder-save/file-road-journal";
 import { fieldGroupEntity } from "../../schema/builder-save/stored-entity";
+import { adminAfterUpdate } from "../../schema/builder-save/update-save";
 import { writeRegistryRowsWith } from "../../schema/schema-version";
 import { identifierBytes } from "../../schema/services/index-name";
 import { withSchemaChangeExcluded } from "../../schema/services/schema-change-exclusion";
@@ -459,7 +460,7 @@ export class FieldGroupMetadataService {
   }
 
   private async updateFieldGroupExcluded(
-    input: UpdateFieldGroupInput,
+    requested: UpdateFieldGroupInput,
     /** Already validated by the caller, which runs outside the lock. */
     requestedLocalized: boolean | undefined
   ): Promise<UpdateFieldGroupResult> {
@@ -473,7 +474,16 @@ export class FieldGroupMetadataService {
     // while proving nothing.
     // As stored, past the registry row cache: a row cached before the lock was taken describes
     // the state this read exists to re-establish.
-    const existing = await this.registry.getComponentForWrite(input.slug);
+    const existing = await this.registry.getComponentForWrite(requested.slug);
+    // The admin options the update sends, over the stored ones as they are now, so one it does not
+    // name stays (`adminAfterUpdate`). A code-first sync declares them all, and replaces them.
+    const input: UpdateFieldGroupInput =
+      requested.admin == null || requested.source === "code"
+        ? requested
+        : {
+            ...requested,
+            admin: adminAfterUpdate(existing.admin, requested.admin),
+          };
     // 🔴 A diverged field group is REFUSED for any edit that would move storage again.
     //
     // Recording the state is only half of it. Without this, an editor opened after the mark reads

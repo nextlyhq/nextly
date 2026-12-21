@@ -155,6 +155,7 @@ describe("migrate --dry-run", () => {
           degraded: false,
           deletions: [],
           retiredDrops: [],
+          drops: [],
           unsupported:
             "This version of Nextly cannot bring users up to date from this database in one step, so it changed nothing.",
         }),

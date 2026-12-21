@@ -33,7 +33,7 @@ import {
 import { gotoAdmin } from "./support/admin";
 import { expectNoAxeViolations } from "./support/axe";
 import { emptyScanReason, scanAxe } from "./support/axe-scan.mjs";
-import { test } from "./support/test";
+import { includingHidden, test } from "./support/test";
 
 // Each test builds on the list the one before it left. A retry runs the
 // file again from its first test, on the server the failed attempt left, so
@@ -214,9 +214,11 @@ test("a site of one language: English, the default, and where a second is added"
   await expect(
     page.getByRole("button", { name: "Add language" })
   ).toBeVisible();
-  await expect(page.getByText(/set in this site's configuration/)).toHaveCount(
-    0
-  );
+  // Hidden ones too: an absence on a visible-only locator would pass with
+  // the note still rendered and merely hidden.
+  await expect(
+    includingHidden(page).getByText(/set in this site's configuration/)
+  ).toHaveCount(0);
   await expectNoAxeViolations(page);
 
   await page.setViewportSize({ width: 390, height: 844 });

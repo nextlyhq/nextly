@@ -85,9 +85,16 @@ import {
   addableRows,
   arrangeCssProperties,
   CSS_PROPERTIES_SECTION,
+  offersArrange,
   writtenCss,
   type CssPropertyRow,
 } from "./style-inspector/css-properties";
+import {
+  ARRANGE_WORDS,
+  ARRANGED_PROPERTIES,
+  arrangesLayout,
+  SPACE_PROPERTIES,
+} from "./style-inspector/plain-layout-controls";
 import {
   ALIGN_WORDS,
   axisChoiceWords,
@@ -558,6 +565,56 @@ function optionsOf(property: StyleSection["properties"][number]): string[] {
   }
   return [...labels];
 }
+
+/**
+ * Arrange, at the top of a container's Layout, by the words it is drawn
+ * with: its name, its ways, and its Align and Spread rows with Spread's
+ * choices. Drawn above the section's rows rather than as one, so without
+ * this entry a search for "Arrange" or "Align" hid the Layout it is in.
+ *
+ * Listed where the Style tab draws it: in the Layout section it draws
+ * (`drawn`, as `arrangeCssProperties` places the sections) where that
+ * section offers a display, for a selected block whose Layout is Arrange's
+ * (`selectedType`: the selected block's own type, whatever is edited, as the
+ * tab reads it; a Columns row lays out by its tiles). Set where the block
+ * stores a way, an alignment or a spread of its own (`all`, the sections
+ * before any row was moved out): its Gap rows are listed, and counted, apart.
+ */
+export function arrangeEntries(
+  drawn: readonly StyleSection[],
+  all: readonly StyleSection[],
+  selectedType: string | undefined
+): SettingEntry[] {
+  const layout = drawn.find(offersArrange);
+  if (layout === undefined || !arrangesLayout(selectedType)) return [];
+  const stored = (all.find(each => each.key === layout.key) ?? layout)
+    .properties;
+  return sectionEntries("style", layout, [
+    {
+      id: ARRANGE_ID,
+      label: ARRANGE_WORDS.name,
+      options: [
+        ...Object.values(ARRANGE_WORDS.modes),
+        ARRANGE_WORDS.align,
+        ARRANGE_WORDS.spread,
+        ...Object.values(ARRANGE_WORDS.spreads),
+      ],
+      // No CSS of its own: the section's raw rows (or CSS properties) are
+      // what the index lists as writing those values, so the one-writer
+      // rule still reads one row per value; a CSS name finds those.
+      css: [],
+      set: stored.some(
+        property =>
+          property.set &&
+          ARRANGED_PROPERTIES.has(property.property) &&
+          !SPACE_PROPERTIES.has(property.property)
+      ),
+    },
+  ]);
+}
+
+/** The id Arrange's entry is listed by. */
+const ARRANGE_ID = "arrange";
 
 /**
  * "CSS properties"' settings: those holding a value, drawn as its rows, and

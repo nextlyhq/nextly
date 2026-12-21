@@ -603,6 +603,14 @@ export interface ExposedProperty {
    * system to the instance author.
    */
   options?: readonly { value: string; label: string }[];
+  /**
+   * For a `visibility` property only: whether its block is shown where a
+   * placement and its variant choose nothing. Left out, the block is shown,
+   * as it was before this field existed; `false` hides it until a variant or
+   * a placement shows it. The component's own view still draws the block, so
+   * it can be edited.
+   */
+  shown?: boolean;
 }
 
 /**

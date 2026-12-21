@@ -9,6 +9,12 @@
  * adds only to pages drawing a form that has a bot check. A form with none
  * needs no script, and the page carries none.
  *
+ * The provider's own script (Google's or Cloudflare's, the heavy part) is
+ * loaded only once a visitor first uses a form that needs it: a focus, a
+ * press or a key inside it, or its send. A page whose forms nobody touches
+ * never loads it, and a send made before it is ready is held until its
+ * token is made.
+ *
  * Without JavaScript no token is sent, and the plugin keeps such a send as
  * spam, as it does at its JSON address.
  *
@@ -17,6 +23,7 @@
 import type { PluginRoute } from "nextly";
 
 import { CHOICE_SCRIPT } from "./choice-script";
+import { PREFILL_SCRIPT } from "./prefill-script";
 import { UPLOAD_SCRIPT } from "./upload-script";
 
 /** Where the module is served, within the plugin's routes. */
@@ -52,6 +59,25 @@ function spentOnSend(form, input, renew) {
     }, 0);
   });
 }
+// The first use of a form: a focus, a press or a key inside it, or its
+// send. \`start\` runs once, on the first of them; the listeners are on the
+// capture phase, so a field that stops an event's bubbling still counts.
+// A check with no form to watch starts at once.
+const FIRST_USE = ["focusin", "pointerdown", "keydown", "submit"];
+function onFirstUse(form, start) {
+  if (!form) {
+    start();
+    return;
+  }
+  let started = false;
+  const begin = () => {
+    if (started) return;
+    started = true;
+    for (const type of FIRST_USE) form.removeEventListener(type, begin, true);
+    start();
+  };
+  for (const type of FIRST_USE) form.addEventListener(type, begin, true);
+}
 const loaded = new Map();
 function load(src) {
   if (!loaded.has(src)) {
@@ -84,7 +110,7 @@ function turnstile(input, siteKey) {
       if (widget !== undefined && window.turnstile) window.turnstile.reset(widget);
     });
   }
-  load("https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit").then(() => {
+  onFirstUse(form, () => load("https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit").then(() => {
     widget = window.turnstile.render(box, {
       sitekey: siteKey,
       "response-field": false,
@@ -105,25 +131,38 @@ function turnstile(input, siteKey) {
         input.value = "";
       },
     });
-  });
+  }));
 }
 function recaptcha(input, siteKey) {
   const form = input.form;
   if (!form) return;
   // The next send makes its own token, as a first one does.
   spentOnSend(form, input, () => undefined);
-  const ready = load("https://www.google.com/recaptcha/api.js?render=" + encodeURIComponent(siteKey));
+  // Google's script, asked for on the form's first use, which a send is;
+  // \`load\` asks for it once however often it is called.
+  const start = () => load("https://www.google.com/recaptcha/api.js?render=" + encodeURIComponent(siteKey));
+  onFirstUse(form, start);
+  // A send already waiting for its token: a second press while Google's
+  // script loads is held with it, not sent again once the token is made.
+  let held = false;
   form.addEventListener("submit", event => {
     if (input.value !== "") return;
     // Held until the token is made, even while Google's script still loads:
     // a send without one is kept as spam.
     event.preventDefault();
-    ready
+    if (held) return;
+    held = true;
+    start()
       .then(() => new Promise(resolve => window.grecaptcha.ready(resolve)))
       .then(() => window.grecaptcha.execute(siteKey, { action: "submit" }))
       .then(token => {
+        held = false;
         input.value = token;
         resume(form);
+      })
+      // A token that could not be made: the next press asks again.
+      .catch(() => {
+        held = false;
       });
   });
 }
@@ -163,7 +202,9 @@ new MutationObserver(ready).observe(document.documentElement, { childList: true,
 /**
  * The public route serving the plugin's one page module: the bot check and
  * browser token ({@link BOT_CHECK_SCRIPT}), then the file uploads
- * (`upload-script`), then the choices' order and count (`choice-script`). Each part readies only the inputs it is for, so one
+ * (`upload-script`), then the choices' order and count (`choice-script`),
+ * then the hidden fields filled from the page (`prefill-script`). Each part
+ * readies only the inputs it is for, so one
  * module serves every form that needs any of them.
  */
 export function botCheckScriptRoute(): PluginRoute {
@@ -172,12 +213,15 @@ export function botCheckScriptRoute(): PluginRoute {
     path: BOT_CHECK_SCRIPT_PATH,
     public: true,
     handler: () =>
-      new Response(`${BOT_CHECK_SCRIPT}${UPLOAD_SCRIPT}${CHOICE_SCRIPT}`, {
-        status: 200,
-        headers: {
-          "content-type": "text/javascript; charset=utf-8",
-          "cache-control": "public, max-age=3600",
-        },
-      }),
+      new Response(
+        `${BOT_CHECK_SCRIPT}${UPLOAD_SCRIPT}${CHOICE_SCRIPT}${PREFILL_SCRIPT}`,
+        {
+          status: 200,
+          headers: {
+            "content-type": "text/javascript; charset=utf-8",
+            "cache-control": "public, max-age=3600",
+          },
+        }
+      ),
   };
 }
