@@ -261,7 +261,8 @@ describe.each(getConfiguredTestDialects())(
     async function change(
       when: Date,
       slug: string,
-      by?: string
+      by?: string,
+      through: "session" | "apiKey" = "session"
     ): Promise<void> {
       vi.setSystemTime(when);
       const writer = journal();
@@ -275,7 +276,13 @@ describe.each(getConfiguredTestDialects())(
         by === undefined
           ? await start()
           : await runWithRequestCaller(
-              { userId: by, actor: { type: "user", id: by } },
+              {
+                userId: by,
+                actor:
+                  through === "apiKey"
+                    ? { type: "apiKey", id: "scn-key" }
+                    : { type: "user", id: by },
+              },
               start
             );
       await writer.recordEnd(id, { success: true, statementsExecuted: 1 });
@@ -539,6 +546,55 @@ describe.each(getConfiguredTestDialects())(
       ]);
       expect(after[0]?.readAt).toEqual(readItem?.readAt);
       expect(after[0]?.updatedAt).toEqual(readItem?.updatedAt);
+    });
+
+    it("takes a key's owner id as the database compares it, so its change is its owner's own", async () => {
+      // An API key authenticates with its row's owner id as stored, which on
+      // MySQL may spell the account's id in another case and still be it.
+      const { sara, omar } = await site("production");
+      await change(at(5, 5), "scn-posts");
+      const [mine] = await items(omar);
+      await notices().markRead({ userId: omar, ids: [mine!.id] });
+      const readItem = (await items(omar))[0];
+
+      await change(at(5, 10), "scn-pages", omar.toUpperCase(), "apiKey");
+      await change(at(5, 15), "scn-authors", omar);
+      const after = await items(omar);
+      const sarasItem = (await items(sara)).map(item => [
+        item.title,
+        item.body,
+      ]);
+      if (dialect === "mysql") {
+        // Omar's own changes, however his id is spelled: his read item is
+        // left as it was, and Sara hears of him once.
+        expect(after.map(item => [item.title, item.body])).toEqual([
+          ["Schema changed by a deploy", "Posts"],
+        ]);
+        expect(after[0]?.readAt).toEqual(readItem?.readAt);
+        expect(after[0]?.updatedAt).toEqual(readItem?.updatedAt);
+        expect(sarasItem).toEqual([
+          [
+            "Schema changed by Omar and 1 other · 3 changes",
+            "Posts, and 2 more",
+          ],
+        ]);
+      } else {
+        // PostgreSQL and SQLite compare ids exactly: an id in another case
+        // names no account, so its change is someone else's, as before.
+        expect(after.map(item => [item.title, item.body])).toEqual([
+          [
+            "Schema changed by Someone and 1 other · 2 changes",
+            "Posts, and 1 more",
+          ],
+        ]);
+        expect(after[0]?.readAt).toBeNull();
+        expect(sarasItem).toEqual([
+          [
+            "Schema changed by Someone and 2 others · 3 changes",
+            "Posts, and 2 more",
+          ],
+        ]);
+      }
     });
 
     it("gives one item, counted right, when two instances catch up on the same hour at once", async () => {

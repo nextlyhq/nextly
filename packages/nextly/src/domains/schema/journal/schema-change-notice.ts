@@ -30,6 +30,7 @@ import { z } from "zod";
 
 import { container } from "../../../di/container";
 import { isSuperAdmin } from "../../../services/lib/permissions";
+import { userIdMatchFor } from "../../../services/lib/user-id-match";
 import { consoleLogger, type Logger } from "../../../shared/types";
 import { superAdmins } from "../../auth/api-key-expiry-alerts";
 import { readThisDatabaseEnvironment } from "../../environments/this-database";
@@ -262,12 +263,30 @@ async function changesByHour(
   return byHour;
 }
 
-/** Each person's name as people see it: their name, else their email. */
-async function namesOf(
+/** The people behind the journal's changes, by their accounts' own ids. */
+interface Appliers {
+  /** Each id as the journal spells it, to the account's own spelling. */
+  accountOf: Map<string, string>;
+  /** Each account's name as people see it: their name, else their email. */
+  names: Map<string, string>;
+}
+
+/**
+ * The accounts `ids` name, in one read. On MySQL an API key's row may spell
+ * its owner's id in another case, which the journal keeps, while the users
+ * row and the super-admin list spell it the account's way: matched as the
+ * database compares ids (`userIdMatchFor`), each id is brought to the
+ * account's spelling, so one person is one person in every comparison the
+ * item makes. PostgreSQL and SQLite compare exactly, so there each id stays
+ * as it is. An id no account answers (one deleted since) stays as written.
+ */
+async function appliersOf(
   adapter: DrizzleAdapter,
   ids: readonly string[]
-): Promise<Map<string, string>> {
-  if (ids.length === 0) return new Map();
+): Promise<Appliers> {
+  const accountOf = new Map<string, string>();
+  const names = new Map<string, string>();
+  if (ids.length === 0) return { accountOf, names };
   const rows = await adapter.select<{
     id: unknown;
     name: unknown;
@@ -276,14 +295,25 @@ async function namesOf(
     columns: ["id", "name", "email"],
     where: { and: [{ column: "id", op: "IN", value: [...ids] }] },
   });
-  return new Map(
-    rows.map(row => [
+  const accounts = rows.map(row => String(row.id));
+  for (const row of rows) {
+    names.set(
       String(row.id),
       typeof row.name === "string" && row.name.length > 0
         ? row.name
-        : String(row.email),
-    ])
-  );
+        : String(row.email)
+    );
+  }
+  const sameUser = userIdMatchFor(adapter.dialect);
+  for (const id of ids) {
+    // The exact spelling first; the database's comparison only where the
+    // journal spells an account's id another way.
+    const account = accounts.includes(id)
+      ? id
+      : accounts.find(each => sameUser(id, each));
+    accountOf.set(id, account ?? id);
+  }
+  return { accountOf, names };
 }
 
 /** A collection's plural label from its stored labels, text or parsed. */
@@ -457,13 +487,26 @@ export async function recordSchemaChangeNotices(
     if (byHour.size === 0) return;
     const admins = await superAdmins(deps.adapter);
     if (admins.length === 0) return;
+    // Every change's applier, superseded ones included: who made a change
+    // decides whose item leaves it out and what `seen` counts, so each is
+    // brought to the account's own spelling before any item is built.
+    const { accountOf, names } = await appliersOf(
+      deps.adapter,
+      once(
+        [...byHour.values()]
+          .flat()
+          .flatMap(change => (change.by === null ? [] : [change.by]))
+      )
+    );
+    for (const changes of byHour.values()) {
+      for (const change of changes) {
+        if (change.by !== null)
+          change.by = accountOf.get(change.by) ?? change.by;
+      }
+    }
     const every = [...byHour.values()]
       .flat()
       .filter(change => change.status === "applied");
-    const names = await namesOf(
-      deps.adapter,
-      once(every.flatMap(change => (change.by === null ? [] : [change.by])))
-    );
     const labels = await labelsOf(deps.adapter, every);
     const notices =
       deps.notices ??
