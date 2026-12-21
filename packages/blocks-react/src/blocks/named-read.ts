@@ -655,13 +655,8 @@ function failed(
   } catch {
     // Nothing more to do: the outcome below is what the page draws.
   }
-  // Outside that guard: a host that fails the render for this failure means it, and no block
-  // boundary is to contain it as the list's placeholder.
-  try {
-    context.host.failRender?.(failure);
-  } catch (error) {
-    throw failingTheRender(error);
-  }
+  // Outside that guard: a host that fails the render for this failure means it.
+  askFailRender(context.host, failure);
   return {
     items: [],
     failed: true,
@@ -676,6 +671,40 @@ function failed(
     },
     failure: { code, detail, ref },
   };
+}
+
+/**
+ * Ask the host whether `failure` fails the whole render (`failRender`): what it throws is marked
+ * so no block boundary contains it as the list's placeholder.
+ */
+function askFailRender(host: NamedQueryHost, failure: NamedQueryFailure): void {
+  try {
+    host.failRender?.(failure);
+  } catch (error) {
+    throw failingTheRender(error);
+  }
+}
+
+/**
+ * A list whose stored query (`stored`, its `namedQuery` prop as stored) cannot run at all
+ * (`namedListBase`'s `blocking`), asked about as a failed run of its inputs (`params`): a host
+ * that fails the render for any failed run fails it for this one too. Logged nowhere, as before;
+ * the list draws its empty state otherwise.
+ */
+export function refuseBlockedRun(
+  host: NamedQueryHost,
+  stored: unknown,
+  nodeId: string
+): void {
+  // Stored props a read refuses may hold anything where the name should be.
+  const name: unknown = isPlainRecord(stored) ? stored.name : undefined;
+  const query = typeof name === "string" ? name : "";
+  askFailRender(host, {
+    code: "params",
+    query,
+    nodeId,
+    ref: referenceFor(query, nodeId),
+  });
 }
 
 /** Claim `count` reads again, for a result this render did not make. */

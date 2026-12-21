@@ -65,7 +65,7 @@ import {
   wholeCount,
   type ListOutcome,
 } from "./list-read";
-import { readNamedList } from "./named-read";
+import { readNamedList, refuseBlockedRun } from "./named-read";
 import { readClaimOf } from "./props";
 
 export interface CollectionLoopProps
@@ -339,6 +339,7 @@ async function readNamedSource(
       itemSource: rowsCollection,
     });
   if ("blocking" in base) {
+    refuseBlockedRun(ctx.namedQueries, props.namedQuery, nodeId);
     return {
       outcome: {
         items: [],

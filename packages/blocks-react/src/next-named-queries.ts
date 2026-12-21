@@ -28,11 +28,7 @@ import type { RenderContext } from "nextly/runtime";
 import { listPagesOf, namedListBase } from "./blocks/list-read";
 import { namedQueryFailureLine, readNamedList } from "./blocks/named-read";
 import { createStandaloneContext } from "./context";
-import type {
-  NamedQueryFailureCode,
-  NamedQueryHost,
-  QueryBudget,
-} from "./context";
+import type { NamedQueryHost, QueryBudget } from "./context";
 import type { BlocksPageConfig } from "./next-page-config";
 import { readSite, cachedFieldShapes } from "./next-read-sources";
 import {
@@ -98,16 +94,6 @@ async function siteZone(
   }
   return site.timezone ?? undefined;
 }
-
-/**
- * The failures of a named query's run that the next render may not meet: its time up, or a read
- * (its own, or the day's or a collection's fields before it) that threw. Every other failure is
- * the query's or the page's own, and meets every render alike.
- */
-const PASSING_FAILURES: ReadonlySet<NamedQueryFailureCode> = new Set([
-  "timeout",
-  "threw",
-]);
 
 /** How long a cached "today" may live before it is asked again, in seconds. */
 const TODAY_LIFETIME = 60;
@@ -229,12 +215,14 @@ export function namedQueryHostFor(args: {
         )
       );
     },
-    // A render kept for later visitors (a build, a page drawn again once due) fails rather than
-    // keep the list empty for a run the next render may well make: out of time, or a read that
-    // threw. Next.js keeps serving the page's last good render, and a build fails naming it. A
-    // render drawn for one visit draws the empty state, which no later visitor is served.
+    // A render kept for later visitors (a build, a page drawn again once due) fails for every
+    // failed run, whatever failed: a list kept empty in place of its rows is the harm either way.
+    // Next.js keeps serving the page's last good render, and a build fails naming the query, the
+    // list and the page. Rows the run read that visitors may not see (`rows-hidden`) are no
+    // failure of the read, and draw the empty state, as a run with no rows does. A render drawn
+    // for one visit draws the empty state, which no later visitor is served.
     failRender: failure => {
-      if (!PASSING_FAILURES.has(failure.code)) return;
+      if (failure.code === "rows-hidden") return;
       failKeptRender(
         failure.error,
         namedQueryFailureLine(

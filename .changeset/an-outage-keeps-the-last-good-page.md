@@ -37,7 +37,7 @@ A page that was never drawn before, or whose address is new, has no good version
 
 A page drawn anew on every visit keeps nothing for anyone else, so it is still drawn while the database is away: its content, without the header and footer, and the server log says why.
 
-A list whose rows come from a named query is treated the same way. If its query runs out of time or a read in it fails, a render kept for later visitors fails and names the query, the list and the page, so a build no longer ships the list's empty state in place of its rows. A page drawn on every visit still shows the empty state.
+A list whose rows come from a named query is treated the same way. Whatever makes its query fail (its time running out, a read failing, its own code throwing, inputs it refuses, too many reads, rows it can't show), a render kept for later visitors fails and names the query, the list and the page. A build no longer ships the list's empty state in place of its rows. A query that reads fine but has nothing visitors may see still shows the empty state, and so does a page drawn on every visit, or in development, with the message an author sees.
 
 Such a failure is now reported as itself during a prerender. Before, Next.js stopped the page for reading the current time while the error was made, and named that instead.
 
