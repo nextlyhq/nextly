@@ -403,6 +403,19 @@ describe("resolvePromotedDocument", () => {
 });
 
 describe("keepDeniedAtStored", () => {
+  // Lined up with the update only to be compared: a value the rules deny goes back as it is stored.
+  // JSON may hold an object that names a field group, and there a list of one is not the object.
+  it("puts a denied value back in the shape it is stored in", async () => {
+    const key = currentFieldGroupTypeKey;
+    const stored = { panel: { settings: [{ [key]: "hero", label: "old" }] } };
+    const { kept } = await keepDeniedAtStored({
+      update: { panel: { settings: { [key]: "hero", label: "new" } } },
+      stored,
+      applyRules: denies("panel.settings"),
+    });
+    expect(kept.panel).toEqual(stored.panel);
+  });
+
   /** Removes `locked` from every row of `rows`, as a rule denying it would. */
   const deniesLockedRows = (document: Record<string, unknown>) => {
     const rows = document.rows;

@@ -56,7 +56,7 @@ import {
   lookupOncePerFieldGroup,
   type FieldGroupFieldsSource,
 } from "./live-read-access";
-import { instanceHeld } from "./one-instance";
+import { instanceHeld, isStoredOne } from "./one-instance";
 import type { FieldGroupWriteAccess } from "./services/field-group-mutation-service";
 import {
   asComponentReferenceList,
@@ -611,6 +611,47 @@ export async function keepDeniedInDraft(params: {
 }
 
 /**
+ * A pending change's shared part as a cleanup leaves it, `cleaned`, in place, with each value the
+ * caller may not change kept as `stored` holds it: the rules a save of it asks, the entity's own
+ * `update` rules (`ownRules`) on a field and on a field inside a container, and its field groups'
+ * own. `names` are the fields the cleanup changed.
+ */
+export async function keepDeniedInCleanedPart(params: {
+  cleaned: Record<string, unknown>;
+  stored: Record<string, unknown>;
+  names: readonly string[];
+  fields: readonly FieldConfig[];
+  fieldGroupFields: FieldGroupFieldsBySlug;
+  access: FieldGroupWriteAccess;
+  ownRules: (document: Record<string, unknown>) => Promise<void>;
+}): Promise<void> {
+  const { cleaned, stored, names } = params;
+  const pick = (document: Record<string, unknown>) =>
+    Object.fromEntries(
+      names
+        .filter(name => Object.hasOwn(document, name))
+        .map(name => [name, document[name]])
+    );
+  const { kept } = await keepDeniedAtStored({
+    update: detachData(pick(cleaned)),
+    stored: detachData(pick(stored)),
+    applyRules: params.ownRules,
+  });
+  // A field the rules deny whole stays as it is stored.
+  for (const name of names) {
+    cleaned[name] = Object.hasOwn(kept, name) ? kept[name] : stored[name];
+  }
+  await keepDeniedFieldGroupsInDraft({
+    draft: cleaned,
+    replaces: stored,
+    names,
+    fields: params.fields,
+    fieldGroupFields: params.fieldGroupFields,
+    access: params.access,
+  });
+}
+
+/**
  * A held draft's field-group values, judged as its publish will judge them,
  * in place: each value the writer may not set is kept at what the draft
  * replaces (the previous draft, or the live document).
@@ -889,7 +930,7 @@ async function keptSingleInstance(
   return (await holdsProtectedValue(row, slug, params)) ? row : undefined;
 }
 
-/** Whether `sent` names the stored block `row`: its id, as its type. */
+/** Whether `sent` is the stored block `row`: of its type, under its id or none (`isStoredOne`). */
 function isStoredBlock(
   sent: unknown,
   row: Record<string, unknown>,
@@ -900,7 +941,7 @@ function isStoredBlock(
     return false;
   }
   const block = sent as Record<string, unknown>;
-  return block.id === row.id && slugOf(block) === slugOf(row);
+  return isStoredOne(block, slugOf(block), row, slugOf(row));
 }
 
 /**

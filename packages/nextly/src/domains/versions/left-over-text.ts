@@ -48,6 +48,8 @@ interface TextPlace {
   readonly path: readonly string[];
   /** The field group of the nearest instance around it. */
   readonly kind: string;
+  /** The id of each instance on the way there, where it has one. */
+  readonly ids: readonly (string | undefined)[];
   readonly texts: Values;
 }
 
@@ -75,19 +77,30 @@ function atEachPlace(
     texts: readonly string[]
   ) => Values,
   path: readonly string[] = [],
-  around?: string
+  around?: string,
+  ids: readonly (string | undefined)[] = []
 ): unknown {
   const level = (
     values: Values,
     own: SharedStructureShape,
     at: readonly string[],
-    kind: string | undefined
+    kind: string | undefined,
+    within: readonly (string | undefined)[]
   ): Values => {
     let next =
-      kind === undefined ? values : each(values, { path: at, kind }, own.texts);
+      kind === undefined
+        ? values
+        : each(values, { path: at, kind, ids: within }, own.texts);
     for (const [name, inner] of Object.entries(own.inner)) {
       if (!Object.hasOwn(next, name)) continue;
-      const held = atEachPlace(next[name], inner, each, [...at, name], kind);
+      const held = atEachPlace(
+        next[name],
+        inner,
+        each,
+        [...at, name],
+        kind,
+        within
+      );
       if (held !== next[name]) next = { ...next, [name]: held };
     }
     return next;
@@ -97,7 +110,8 @@ function atEachPlace(
     const held = instanceHeld(read);
     if (!isPlainObject(held)) return value;
     const kind = readFieldGroupType(held) ?? around;
-    const next = level(held, shapeOfRow(held, shape), path, kind);
+    const id = typeof held.id === "string" ? held.id : undefined;
+    const next = level(held, shapeOfRow(held, shape), path, kind, [...ids, id]);
     return next === held ? value : next;
   }
   if (!Array.isArray(read)) return value;
@@ -105,10 +119,23 @@ function atEachPlace(
   const rows = read.map((row: unknown, index) => {
     const key = keys[index];
     return isPlainObject(row) && key !== undefined
-      ? level(row, shapeOfRow(row, shape), [...path, key], around)
+      ? level(row, shapeOfRow(row, shape), [...path, key], around, ids)
       : row;
   });
   return rows.every((row, index) => row === read[index]) ? value : rows;
+}
+
+/** Every place inside an instance of `value`, a field's shared part, text could be in. */
+function placesIn(
+  value: unknown,
+  shape: SharedStructureShape
+): Omit<TextPlace, "texts">[] {
+  const places: Omit<TextPlace, "texts">[] = [];
+  atEachPlace(value, shape, (values, at) => {
+    places.push(at);
+    return values;
+  });
+  return places;
 }
 
 /** Every place `value`, a field's shared part, holds text in. */
@@ -126,10 +153,19 @@ function textPlaces(value: unknown, shape: SharedStructureShape): TextPlace[] {
   return places;
 }
 
+/**
+ * Whether two places are one: of the same field group, on the same path, and in the same instance
+ * at every level where both name one. Another instance put in a place has text of its own; one
+ * that names no id, as an earlier release's may not, is placed by its path.
+ */
 const samePlace = (a: Omit<TextPlace, "texts">, b: Omit<TextPlace, "texts">) =>
   a.kind === b.kind &&
   a.path.length === b.path.length &&
-  a.path.every((step, index) => step === b.path[index]);
+  a.path.every((step, index) => step === b.path[index]) &&
+  a.ids.every(
+    (id, index) =>
+      id === undefined || b.ids[index] === undefined || id === b.ids[index]
+  );
 
 /** The fields whose shared part, `shared`, still holds text. */
 export function leftOverFields(
@@ -237,7 +273,10 @@ export async function leftOverText(
   return [...kept.values()];
 }
 
-/** Whether some language has the text of `place` live there already. */
+/**
+ * Whether some language has the text of `place` live there already, in the same instance: another
+ * one put there has text of its own, and the waiting change's would not go live in it.
+ */
 async function isLive(
   field: string,
   shape: SharedStructureShape,
@@ -247,6 +286,9 @@ async function isLive(
 ): Promise<boolean> {
   for (const locale of configuredLocales() ?? waiting) {
     const live = splitSharedStructure((await liveIn(locale))[field], shape);
+    if (!placesIn(live.structure, shape).some(at => samePlace(place, at))) {
+      continue;
+    }
     const there = shareAt(live.overlay, place);
     const texts = Object.keys(place.texts).map(name => [
       name,

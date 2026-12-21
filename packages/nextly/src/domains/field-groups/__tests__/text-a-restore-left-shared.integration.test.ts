@@ -49,6 +49,8 @@ perLanguageStorageSuite();
 const VERSIONS = "nextly_versions";
 const published = { status: "published" };
 const EARLIER = "first en";
+/** An instance of its own, never stored before. */
+const OTHER_ID = "8d0f7b9e-5a43-4c4e-9a52-2f3c1b6e7d10";
 /** The one grant of a key that holds less than its owner. */
 const NARROW = "read-narrow";
 
@@ -165,7 +167,14 @@ describeEachDialect("text a restore left in the shared part", dialect => {
         defineFieldGroup({
           slug: "hero",
           fields: [
-            text({ name: "heading" }),
+            // "inner" may change the field holding the instance, but not this text inside it.
+            text({
+              name: "heading",
+              access: {
+                update: ({ req }: AccessRuleContext) =>
+                  req.user?.id !== "inner",
+              },
+            }),
             number({ name: "size", localized: false }),
           ],
         }),
@@ -402,6 +411,10 @@ describeEachDialect("text a restore left in the shared part", dialect => {
     // group no one can open.
     it.each([
       ["another kind is chosen", { _componentType: "quote", words: "neu" }],
+      [
+        "another of its kind is put in its place",
+        { _componentType: "hero", id: OTHER_ID, heading: null, size: 1 },
+      ],
       ["it is taken out", null],
     ])(
       "goes with the group when %s, while another language still waits",
@@ -415,7 +428,7 @@ describeEachDialect("text a restore left in the shared part", dialect => {
         for (const locale of ["en", "de"]) {
           const now = site.leadIn(await site.read(site.path, locale));
           expect(now?._componentType).toBe(lead?._componentType);
-          expect(now?.heading).toBeUndefined();
+          expect(now?.heading ?? undefined).toBeUndefined();
         }
       }
     );
@@ -439,6 +452,17 @@ describeEachDialect("text a restore left in the shared part", dialect => {
         expect(await site.leftOver()).toBe(true);
         await translator.ok(translator.discard(site.path, "de"));
         expect(await site.leftOver()).toBe(false);
+      });
+
+      // A discard's cleanup asks what a save asks, the rules of the fields inside the field too.
+      it("stays after a discard by a person who may not change the text inside it", async () => {
+        const site = await restored();
+        await discardedEarlier(site);
+        const inner = await as("inner", site);
+        await inner.ok(inner.discard(site.path, "en"));
+        expect(await site.leftOver()).toBe(true);
+        await site.ok(everyLanguage(site));
+        expect(await site.live()).toEqual(unchanged);
       });
 
       // Kept for who may change the field, and in nobody's way: nothing is refused over it.

@@ -123,6 +123,33 @@ describe("text left in a shared part", () => {
     }
   );
 
+  // Live already only where the same instance holds it: another one with the same words has text
+  // of its own, and the waiting change's would not go live in it.
+  it.each(
+    PLACES.flatMap(([place, field, holding]) =>
+      [
+        ["in another instance", "i2", [{ field: "at", locale: "en" }]],
+        ["in the same instance", "i1", []],
+      ].map(
+        ([where, id, kept]) => [place, where, field, holding, id, kept] as const
+      )
+    )
+  )(
+    "keeps a language waiting %s, with its text live %s",
+    async (_place, _where, field, holding, id, kept) => {
+      const shared = { locale: null, snapshot: { at: holding([hero()]) } };
+      const waiting = { locale: "en", snapshot: { title: "New" } };
+      const live = { at: holding([{ ...hero(), id }]) };
+      expect(
+        await leftOverText(shared, {
+          keys: { structured: new Map([["at", shapeOf(field)]]) },
+          parts: () => Promise.resolve([shared, waiting]),
+          liveIn: () => Promise.resolve(live),
+        })
+      ).toEqual(kept);
+    }
+  );
+
   it.each(CASES)(
     "stays for that language when another one saves %s, %s",
     (_place, _form, field, value) => {

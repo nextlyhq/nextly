@@ -295,6 +295,7 @@ import {
   applyInlineFieldGroupWriteAccess,
   keepDeniedAtStoredOnUpdate,
   keepDeniedFieldGroupsInDraft,
+  keepDeniedInCleanedPart,
   mayHideInside,
   reachesFieldGroup,
   unreadBy,
@@ -7500,20 +7501,45 @@ export class CollectionMutationService extends BaseService {
             partKeysOf(collectionFields(collection), {
               executor: tx.getDrizzle(),
             }),
-          mayChange: async (names, values) => {
-            const data = structuredClone(values);
-            await applyFieldWriteAccess({
-              kind: "collection",
-              slug: params.collectionName,
-              data,
-              operation: "update",
-              user: params.user,
-              authenticatedScope,
-              overrideAccess: params.overrideAccess && !params.routeAuthorized,
-              id: params.entryId,
-              grants,
+          keepDenied: async (cleaned, values, names) => {
+            const fields = collectionFields(
+              collection
+            ) as unknown as FieldConfig[];
+            const trusted = params.overrideAccess && !params.routeAuthorized;
+            await keepDeniedInCleanedPart({
+              cleaned,
+              stored: values,
+              names,
+              fields,
+              fieldGroupFields: this.fieldGroupDataService
+                ? await resolveComponentFieldMap(fields, slug =>
+                    this.fieldGroupDataService!.getComponentFields(
+                      slug,
+                      tx.getDrizzle()
+                    )
+                  )
+                : new Map<string, FieldConfig[]>(),
+              access: {
+                ...this.fieldGroupAccess({
+                  user: params.user,
+                  authenticatedScope,
+                  overrideAccess: trusted,
+                }),
+                grants,
+              },
+              ownRules: document =>
+                applyFieldWriteAccess({
+                  kind: "collection",
+                  slug: params.collectionName,
+                  data: document,
+                  operation: "update",
+                  user: params.user,
+                  authenticatedScope,
+                  overrideAccess: trusted,
+                  id: params.entryId,
+                  grants,
+                }),
             });
-            return names.filter(name => name in data);
           },
         });
         // The author's unsaved work recorded in the discarded language goes

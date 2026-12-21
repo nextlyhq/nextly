@@ -71,26 +71,6 @@ const isInstance = (value: unknown): value is Record<string, unknown> =>
   readFieldGroupType(value) !== undefined;
 
 /**
- * `value` with every list of one field-group instance given as the instance, at every depth: for
- * telling whether two documents hold the same, never for storing one. A repeatable field's list of
- * one is given so on both sides, so it reads as different only from a list that differs.
- */
-export function withInstancesAlike(value: unknown): unknown {
-  if (Array.isArray(value)) {
-    const rows = value.map(withInstancesAlike);
-    return rows.length === 1 && readFieldGroupType(rows[0]) !== undefined
-      ? rows[0]
-      : rows;
-  }
-  if (value === null || typeof value !== "object" || value instanceof Date) {
-    return value;
-  }
-  return Object.fromEntries(
-    Object.entries(value).map(([key, held]) => [key, withInstancesAlike(held)])
-  );
-}
-
-/**
  * The field group an instance of a field offering several is written as, or `undefined` where
  * nothing is written for it.
  *
@@ -166,6 +146,29 @@ export function nameStoredInstance(
 ): void {
   if (field.repeatable || instance.id) return;
   for (const [id, row] of stored) {
-    if (row.tableName === tableName) instance.id = id;
+    if (isStoredOne(instance, tableName, { id }, row.tableName)) {
+      instance.id = id;
+    }
   }
+}
+
+/**
+ * Whether an instance sent for a field that holds one is the stored one: of its field group, and
+ * under its id or under none. The one answer every pass of a save gives, so that none takes for a
+ * new instance what another updates in place.
+ *
+ * @param sentKind The sent instance's field group, as the caller names field groups.
+ * @param storedKind The stored instance's, named the same way.
+ */
+export function isStoredOne(
+  sent: { readonly id?: unknown },
+  sentKind: string | undefined,
+  stored: { readonly id?: unknown },
+  storedKind: string | undefined
+): boolean {
+  return (
+    sentKind !== undefined &&
+    sentKind === storedKind &&
+    (sent.id === undefined || sent.id === "" || sent.id === stored.id)
+  );
 }

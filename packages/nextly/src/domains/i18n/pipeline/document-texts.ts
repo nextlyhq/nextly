@@ -205,8 +205,10 @@ export function shownTextUnits(
     atShape: SharedStructureShape
   ): void => {
     if (atShape.kind === "group") {
-      if (!isPlainObject(at)) return;
-      walkLevel(prefix, at, shapeOfRow(at, atShape));
+      // The one instance of several field groups may stand in a list, as it is listed.
+      const held = instanceHeld(at);
+      if (!isPlainObject(held)) return;
+      walkLevel(prefix, held, shapeOfRow(held, atShape));
       return;
     }
     if (!Array.isArray(at)) return;

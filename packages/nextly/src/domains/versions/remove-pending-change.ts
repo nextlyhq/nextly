@@ -64,19 +64,23 @@ export async function removePendingChangeJudged<T>(
  * Take the text an earlier release left in the shared part (`left-over-text`) out of a document no
  * language waits on any more, after a discard, whether or not that discard found a change of its
  * own: it belongs to no change, so nothing else would ever remove it. Other shared values waiting
- * there stay: they may be somebody else's. So does the text of a field `mayChange` leaves out,
- * which holds up no publish.
+ * there stay: they may be somebody else's. So does each text the caller may not change, as a save
+ * of the shared part would judge it (`keepDenied`): it holds up no publish.
  */
 export async function clearLeftOverText(
   tx: TransactionContext,
   ref: VersionRef,
   judge: {
     keys: () => Promise<PartKeys>;
-    /** Of `fields`, those the caller may change, told the values that hold them. */
-    mayChange: (
-      fields: string[],
-      values: Record<string, unknown>
-    ) => Promise<string[]>;
+    /**
+     * `cleaned`, the shared part without the text of `fields`, in place, with each value the caller
+     * may not change kept as `values`, the shared part as stored, holds it.
+     */
+    keepDenied: (
+      cleaned: Record<string, unknown>,
+      values: Record<string, unknown>,
+      fields: string[]
+    ) => Promise<void>;
   }
 ): Promise<void> {
   if (!draftsKeptByPart()) return;
@@ -88,15 +92,17 @@ export async function clearLeftOverText(
   const { structured } = await judge.keys();
   const fields = leftOverFields(values, structured);
   if (fields.length === 0) return;
-  const cleared = await judge.mayChange(fields, values);
-  if (cleared.length === 0) return;
+  const cleaned = withoutLeftOver(values, structured);
+  await judge.keepDenied(cleaned, values, fields);
+  // Nothing the caller may change: the part stays as it is stored.
+  const unchanged = fields.every(
+    name => JSON.stringify(cleaned[name]) === JSON.stringify(values[name])
+  );
+  if (unchanged) return;
   await versions.upsertWorkingDraft({
     ref,
     locale: SHARED_DRAFT_SLOT,
-    snapshot: withoutLeftOver(
-      values,
-      new Map([...structured].filter(([name]) => cleared.includes(name)))
-    ),
+    snapshot: cleaned,
     createdBy: shared.createdBy,
     parts: draftSlotParts(SHARED_DRAFT_SLOT),
   });

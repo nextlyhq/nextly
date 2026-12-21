@@ -13,6 +13,7 @@ import {
   documentTexts,
   overlayTexts,
   readTexts,
+  shownTextUnits,
   type TranslatableFields,
 } from "../document-texts";
 import { unitProvenancePath } from "../unit-address";
@@ -322,6 +323,15 @@ describe("the texts of one field-group instance", () => {
       field: "lead",
       value: { ...hero, heading: "Adiós" },
     });
+  });
+
+  // A review reads the text it lists: in either shape, or a listed text could not be reviewed.
+  it.each([
+    ["by itself", hero],
+    ["in the list a read gives", [hero]],
+  ])("are shown for a review %s", (_what, lead) => {
+    const shown = shownTextUnits("lead", lead, LEAD);
+    expect(shown.get("lead#.heading")?.value).toBe("Hola");
   });
 
   it("are none where the list holds no instance", () => {

@@ -205,6 +205,7 @@ import {
   judgesStoredValues,
   keepDeniedAtStoredOnUpdate,
   keepDeniedFieldGroupsInDraft,
+  keepDeniedInCleanedPart,
   keepDeniedInDraft,
   unreadBy,
   withStoredFieldGroups,
@@ -1811,20 +1812,46 @@ export class SingleMutationService extends BaseService {
         await clearLeftOverText(tx, discardedRef, {
           keys: () =>
             partKeysOf(singleMeta.fields, { executor: tx.getDrizzle() }),
-          mayChange: async (names, values) => {
-            const data = structuredClone(values);
-            await applyFieldWriteAccess({
-              kind: "single",
-              slug: params.slug,
-              data,
-              operation: "update",
-              user: params.user,
-              authenticatedScope: params.authenticatedScope,
-              overrideAccess: params.overrideAccess && !params.routeAuthorized,
-              id: entryId,
-              grants,
+          keepDenied: async (cleaned, values, names) => {
+            const fields = singleMeta.fields;
+            const trusted = params.overrideAccess && !params.routeAuthorized;
+            await keepDeniedInCleanedPart({
+              cleaned,
+              stored: values,
+              names,
+              fields,
+              fieldGroupFields: this.fieldGroupDataService
+                ? await resolveComponentFieldMap(fields, slug =>
+                    this.fieldGroupDataService!.getComponentFields(
+                      slug,
+                      tx.getDrizzle()
+                    )
+                  )
+                : new Map<string, FieldConfig[]>(),
+              access: {
+                ...fieldGroupWriteAccessOf(
+                  {
+                    user: params.user,
+                    authenticatedScope: params.authenticatedScope,
+                    overrideAccess: trusted,
+                  },
+                  this.fieldRuleVisitor
+                ),
+                grants,
+              },
+              ownRules: document =>
+                applyFieldWriteAccess({
+                  kind: "single",
+                  slug: params.slug,
+                  data: document,
+                  operation: "update",
+                  user: params.user,
+                  authenticatedScope: params.authenticatedScope,
+                  overrideAccess: trusted,
+                  id: entryId,
+                  grants,
+                }),
             });
-            return names.filter(name => name in data);
           },
         });
         // The author's unsaved work recorded in the discarded language goes

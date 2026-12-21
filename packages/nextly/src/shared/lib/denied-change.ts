@@ -881,7 +881,7 @@ function restoreDenied(
   }
   if (!isRecord(before)) return before;
   // The rules removed this whole level, so the row keeps what it has.
-  if (!isRecord(permitted)) return live;
+  if (!isRecord(permitted)) return asStored(live);
   return restoreRecord(
     before,
     permitted,
@@ -899,7 +899,7 @@ function restoreArray(
   settled?: WeakSet<object>
 ): unknown {
   // The rules removed the whole list, so the row keeps what it has.
-  if (!Array.isArray(permitted)) return live;
+  if (!Array.isArray(permitted)) return asStored(live);
   // Paired by row identity, not by position: a list that is merely reordered
   // pairs each row with whatever row now sits at its index, and a denied value
   // taken from there is written onto a row it never belonged to — the
@@ -938,7 +938,7 @@ function keepDeniedLiveOnlyRows(
   for (const [index, row] of rows.entries()) {
     if (paired.has(index)) continue;
     if (!removedAValue(row, itemAt(permittedLive, index))) continue;
-    out.splice(Math.min(index, out.length), 0, row);
+    out.splice(Math.min(index, out.length), 0, asStored(row));
   }
 }
 
@@ -1034,12 +1034,30 @@ function idIndex(
 function inShapeOf(value: unknown, like: unknown): unknown {
   const given = Array.isArray(value) === Array.isArray(like);
   const shaped = given ? value : inOtherShape(value, like);
-  if (Array.isArray(shaped) && Array.isArray(like)) {
-    return rowsInShapeOf(shaped, like);
+  const lined =
+    Array.isArray(shaped) && Array.isArray(like)
+      ? rowsInShapeOf(shaped, like)
+      : isRecord(shaped) && isRecord(like)
+        ? fieldsInShapeOf(shaped, like)
+        : shaped;
+  if (lined !== value && typeof lined === "object" && lined !== null) {
+    storedAs.set(lined, value);
   }
-  return isRecord(shaped) && isRecord(like)
-    ? fieldsInShapeOf(shaped, like)
-    : shaped;
+  return lined;
+}
+
+/**
+ * What each value {@link inShapeOf} lined up was before: the shapes are lined up only to be
+ * compared, and a value the rules deny goes back as it is stored. Without the definitions here,
+ * an object that names a field group could be a JSON value's, where a list of one is not the object.
+ */
+const storedAs = new WeakMap<object, unknown>();
+
+/** `value` as it was before it was lined up, or as it is. */
+function asStored(value: unknown): unknown {
+  return typeof value === "object" && value !== null && storedAs.has(value)
+    ? storedAs.get(value)
+    : value;
 }
 
 /** One instance out of its list, or in one, where `like` holds it so; anything else as it is. */
@@ -1150,7 +1168,7 @@ function restoreRecord(
       );
     } else if (live && hasOwn(live, key)) {
       // Denied: the row keeps what it has.
-      assign(out, key, live[key]);
+      assign(out, key, asStored(live[key]));
     }
   }
   keepDeniedLiveOnlyKeys(out, before, live, permittedLive);
@@ -1175,7 +1193,7 @@ function keepDeniedLiveOnlyKeys(
   for (const key of Object.keys(live)) {
     if (hasOwn(before, key)) continue;
     if (!holdsDenied(live[key], permittedLive, key)) continue;
-    assign(out, key, live[key]);
+    assign(out, key, asStored(live[key]));
   }
 }
 

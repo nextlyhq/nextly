@@ -23,6 +23,7 @@ import {
   defineSingle,
   fieldGroup,
   group,
+  json,
   number,
   text,
 } from "../../../config";
@@ -73,6 +74,8 @@ describeEachDialect("one instance, sent back", dialect => {
           ...(drafts ? { status: true, versions: { drafts: true } } : {}),
           fields: [
             text({ name: "title" }),
+            // JSON that happens to look like an instance: an object and a list of one differ there.
+            json({ name: "extra" }),
             fieldGroup({ name: "fixed", component: "quote" }),
             fieldGroup({ name: "lead", components: ["quote", "note"] }),
             fieldGroup({
@@ -312,6 +315,33 @@ describeEachDialect("one instance, sent back", dialect => {
         });
       });
 
+      // Sent without its id, an instance of the stored one's kind is the stored one: every pass of the
+      // save takes it so, the one that keeps a value its writer may not change among them.
+      it.each([
+        ["with its id", true],
+        ["without its id", false],
+      ])(
+        "takes a permitted change sent %s, beside a value its writer may not change",
+        async (_how, withId) => {
+          const { path, code } = await boot();
+          await userWhoMay(t!, EDITOR, "read", ["pages", "home"]);
+          await grantTo(t!, EDITOR, "update", ["pages", "home"]);
+          const { send } = await documentRequests(t!, EDITOR);
+          const stored = one((await code.read()).lead)!;
+          const { id: _id, ...withoutId } = stored;
+          const { status, json } = await send("PATCH", path, {
+            lead: { ...(withId ? stored : withoutId), words: "theirs" },
+            _overwrite: true,
+          });
+          expect(status, JSON.stringify(json)).toBe(200);
+          expect(one((await code.read()).lead)).toMatchObject({
+            id: stored.id,
+            words: "theirs",
+            shut: "kept",
+          });
+        }
+      );
+
       // The other shape of what is stored is no change: no version, no field an event names, no
       // translation made again. `fixed` offers one field group and is the control.
       describe.each(SHAPES)("is no change sent %s", (_shape, send) => {
@@ -501,6 +531,34 @@ describeEachDialect("one instance, sent back", dialect => {
           }
         );
       });
+
+      // Only a field offering several field groups holds its instance in either shape.
+      it.each([
+        ["waiting", {}],
+        ["published", published],
+      ])(
+        "records a version of a JSON value changed from an object to a list of one, %s",
+        async (_how, more) => {
+          const { path } = await boot({ drafts: true });
+          const { ok, send } = await documentRequests(t!);
+          const like = quote("first");
+          const versions = async () =>
+            (
+              await t!.adapter.select<{ versionNo: number | null }>(
+                "nextly_versions",
+                {}
+              )
+            ).filter(row => row.versionNo !== null).length;
+          await ok(
+            send("PATCH", path, { extra: like, ...published, _overwrite: true })
+          );
+          const before = await versions();
+          await ok(
+            send("PATCH", path, { extra: [like], ...more, _overwrite: true })
+          );
+          expect(await versions()).toBe(before + 1);
+        }
+      );
 
       it.each([
         ["null", null],
