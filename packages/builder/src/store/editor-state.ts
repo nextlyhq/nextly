@@ -58,7 +58,6 @@ import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { useFirstAdd, type FirstAdd } from "../canvas/first-add";
 import {
-  EMPTY_SELECTION,
   applySelection,
   pruneSelection,
   type BlockSelection,
@@ -102,6 +101,7 @@ import {
   type ApplyGroup,
   type RefusedEdit,
 } from "./refused-edit";
+import { readerOf, useSessionDocument } from "./session-document";
 
 // The history's bound, exported here since this is where it was always read.
 export { MAX_HISTORY } from "./editor-history";
@@ -109,6 +109,12 @@ export { MAX_HISTORY } from "./editor-history";
 export interface EditorState extends EditorSteps {
   /** The document as it currently stands. */
   document: BlockDocument;
+  /**
+   * The document as the editor holds it at this moment, edits applied since
+   * the last render included: for an edit planned from the whole document,
+   * which a copy kept from an earlier render would plan from stale.
+   */
+  documentNow: () => BlockDocument;
   /** The selected node's id, or null when nothing is selected. */
   selectedId: string | null;
   /**
@@ -314,6 +320,7 @@ export function useDocumentView(
     () =>
       withoutAbsent({
         document: editor.document,
+        documentNow: editor.documentNow,
         select: editor.select,
         apply: editor.apply,
         applyAll: editor.applyAll,
@@ -343,6 +350,7 @@ export function useDocumentView(
     // Each field rather than `editor`, whose identity a selection changes.
     [
       editor.document,
+      editor.documentNow,
       editor.select,
       editor.apply,
       editor.applyAll,
@@ -1146,33 +1154,6 @@ export function useEditorState(args: UseEditorStateArgs): EditorState {
   );
 }
 
-/**
- * The document and its selection, started again in the render that sees
- * `session` change (never on the first), with the history `clearHistory`
- * forgets. During that render rather than after it, so no surface ever reads
- * the old document under the new session: the updates are this component's
- * own, so React drops that render and renders again at once with them.
- */
-function useSessionDocument(
-  initialDocument: BlockDocument,
-  session: unknown,
-  clearHistory: () => void,
-  // The selection a kept state started this mount with.
-  startSelection: BlockSelection = EMPTY_SELECTION
-) {
-  const [document, setDocument] = useState<BlockDocument>(initialDocument);
-  const [selection, setSelection] = useState<BlockSelection>(startSelection);
-  // The selection as it stands, for what is kept as the editor unmounts.
-  const latestSelection = useRef(selection);
-  latestSelection.current = selection;
-  useRestartOn(session, () => {
-    setDocument(initialDocument);
-    setSelection(EMPTY_SELECTION);
-    clearHistory();
-  });
-  return { document, setDocument, selection, setSelection, latestSelection };
-}
-
 /** The document, its selection and its history: see {@link useEditorState}. */
 function useDocumentState({
   initialDocument,
@@ -1456,9 +1437,12 @@ function useDocumentState({
     [setSelection]
   );
 
+  // Read through the ref `apply` itself reads: see `documentNow`.
+  const documentNow = readerOf(latestDocument);
   return useMemo(
     () => ({
       document,
+      documentNow,
       selectedId: selection.primary,
       selection,
       select,
@@ -1480,6 +1464,7 @@ function useDocumentState({
     }),
     [
       document,
+      documentNow,
       selection,
       select,
       apply,

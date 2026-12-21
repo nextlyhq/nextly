@@ -90,7 +90,7 @@ import {
   type GlobalOptions,
 } from "../context";
 import { projectPath } from "../dry-run";
-import { exitWithError } from "../errors";
+import { endingStatusOf, exitWithError } from "../errors";
 import { packageInstallFailed } from "../errors/areas/commands";
 import {
   pluginAddFailed,
@@ -130,6 +130,7 @@ import {
   runDatabaseStep,
   runEnvStep,
   runFilesStep,
+  wasPrintedByStep,
   type StepDone,
 } from "./plugins-add/apply";
 import { buildScriptEdit } from "./plugins-add/build-script";
@@ -1156,14 +1157,31 @@ export async function installStep(
     .filter(each => each.name !== read.name)
     // An exact version, or the range the declaration gives where none was
     // read: never the bare name, which would install whatever is newest.
-    .map(each => ({ name: each.name, spec: `${each.name}@${each.version}` }));
-  const packages = [{ name: read.name, spec: read.install }, ...companions];
+    // Each is recorded as the plan shows it: exactly where it says "(exact)".
+    .map(each => ({
+      name: each.name,
+      spec: `${each.name}@${each.version}`,
+      exact: each.exact,
+    }));
+  // The plugin itself is recorded exactly where the plan shows its version so
+  // and the install names that version; a folder is installed from its path,
+  // which the package manager records as the path whatever the flag.
+  const shown = plan.packages.find(each => each.name === read.name);
+  const packages = [
+    {
+      name: read.name,
+      spec: read.install,
+      exact: shown?.exact === true && read.readFrom !== "folder",
+    },
+    ...companions,
+  ];
   // The one detection the upgrade uses: lockfiles, Bun's included, then the
   // manifest's packageManager field, up to the repository's root.
   const pm = detectPackageManager(cwd).manager;
-  // One run, or two where Nextly's own packages and others are installed
-  // together: only Nextly's are recorded at exactly the version installed.
-  // An update records the version its plan approved exactly, whoever made it.
+  // One run, or two where packages recorded exactly and others are installed
+  // together: Nextly's own and each one the plan shows at an exact version
+  // are recorded at that version. An update records every version its plan
+  // approved exactly, whoever made it.
   for (const { specs, args } of installRuns(
     pm,
     packages,
@@ -1667,6 +1685,12 @@ export async function addAction(
       exitWithError(context.logger, error, exitCodeOf(error));
     }
     if (outcome?.error !== undefined) {
+      // The error a step printed as it ended is in the result above already:
+      // the run ends on it with its code, and prints it once.
+      if (wasPrintedByStep(outcome.error)) {
+        await exitRun(endingStatusOf(outcome.error, exitCodeOf(outcome.error)));
+        return;
+      }
       exitWithError(context.logger, outcome.error, exitCodeOf(outcome.error));
     }
     // A run stopped part-way has put its files back and said so; it ends as interrupted.

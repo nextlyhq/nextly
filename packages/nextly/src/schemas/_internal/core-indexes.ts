@@ -222,6 +222,29 @@ export const DASHBOARD_PINS_INDEXES = [
   },
 ] as const satisfies readonly CoreIndex<string>[];
 
+export const RECENT_ITEMS_INDEXES = [
+  // One record per person per item: opening it again moves it to the top
+  // rather than adding a second. A Single's `entryId` is "", as a pin's is,
+  // so this holds on every dialect.
+  {
+    name: "nextly_recent_items_target_uidx",
+    columns: ["userId", "targetType", "targetSlug", "entryId"],
+    unique: true,
+  },
+  // A person's records newest first: the order they are listed in, and the
+  // order the oldest beyond their last 20 are trimmed in.
+  {
+    name: "nextly_recent_items_user_idx",
+    columns: ["userId", "openedAt"],
+  },
+  // The records of an item, so deleting an entry or a Single removes every
+  // person's record of it.
+  {
+    name: "nextly_recent_items_target_idx",
+    columns: ["targetType", "targetSlug", "entryId"],
+  },
+] as const satisfies readonly CoreIndex<string>[];
+
 export const MEDIA_USAGE_INDEXES = [
   // One row per item per field per language of a document. It also serves
   // replacing a document's rows, which reads them by its leading columns.

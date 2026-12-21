@@ -5,7 +5,7 @@
  * surface, where the server checks each against the caller's permissions.
  */
 
-import { mediaFetchJson } from "@admin/services/mediaApi";
+import { mediaFetchJson, withFileReason } from "@admin/services/mediaApi";
 import type { Media } from "@admin/types/media";
 
 const MEDIA_BASE = "/admin/api/media";
@@ -193,9 +193,12 @@ export async function replaceMediaFile(
 ): Promise<Media> {
   const form = new FormData();
   form.append("file", file);
+  // A refused file says why, as an upload's refusal does.
   const body = await mediaJson<{ item: Media }>(
     `/${encodeURIComponent(mediaId)}/replace`,
     { method: "POST", body: form }
-  );
+  ).catch((error: unknown) => {
+    throw withFileReason(error);
+  });
   return body.item;
 }

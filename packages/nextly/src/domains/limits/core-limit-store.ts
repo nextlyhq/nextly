@@ -194,15 +194,18 @@ export function coreLimitStore(
  * @param selected - The limit store `rateLimit.store` selected, already held
  *   to its time.
  * @param secret - The install's secret, from which the key hash is derived.
+ * @param timeoutMs - How long an app's store of the older contract may take
+ *   (`rateLimit.storeTimeoutMs`); the default when absent.
  */
 export function coreRateLimitStoreFor(
   configured: RateLimitStore | undefined,
   selected: () => LimitStore,
-  secret: string | undefined
+  secret: string | undefined,
+  timeoutMs?: number
 ): RateLimitStore {
   return configured === undefined
     ? watchCoreLimitOutage(coreLimitStore(selected(), secret))
-    : guardedAppRateLimitStore(configured);
+    : guardedAppRateLimitStore(configured, timeoutMs);
 }
 
 /**
@@ -212,7 +215,8 @@ export function coreRateLimitStoreFor(
  * it.
  */
 export function guardedAppRateLimitStore(
-  store: RateLimitStore
+  store: RateLimitStore,
+  timeoutMs?: number
 ): RateLimitStore {
-  return watchCoreLimitOutage(withRateLimitStoreDeadline(store));
+  return watchCoreLimitOutage(withRateLimitStoreDeadline(store, timeoutMs));
 }

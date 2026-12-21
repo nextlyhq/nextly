@@ -363,7 +363,10 @@ export function formBuilder(
   const submissionsCol = openToPresetRoles(
     submissionsCollection(resolvedConfig)
   );
-  const submissionFields = submissionExtensionFields(resolvedConfig);
+  const submissionFields = submissionExtensionFields(
+    resolvedConfig,
+    submissionsCol
+  );
   const sendsCol = openToPresetRoles(submissionSendsCollection());
   const uploadsCol = openToPresetRoles(formUploadsCollection());
   const resendsCol = openToPresetRoles(submissionResendsCollection());

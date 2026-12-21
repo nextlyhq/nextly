@@ -45,6 +45,8 @@ export type OwnerTemplate = EmailTemplateInsert & {
   carriesSecret?: boolean;
   /** What sends it, as its owner says; never stored on the row. */
   sentBy?: string[];
+  /** The slug of the template it is sent in place of; never stored on the row. */
+  sentInPlaceOf?: string;
   /**
    * @experimental Real records its test data can be filled from, as its
    * owner offers them; never stored on the row.
@@ -78,6 +80,11 @@ export interface OwnedTemplate {
   carriesSecret: boolean;
   /** What sends it, as its owner says; empty when it says nothing. */
   sentBy: string[];
+  /**
+   * @experimental The slug of the owner's template it is sent in place of:
+   * it is on only while that one is too.
+   */
+  sentInPlaceOf?: string;
   /**
    * @experimental Real records its test data can be filled from, where its
    * owner offers a well-formed loader.
@@ -145,11 +152,13 @@ export const KNOWN_PLUGIN_TEMPLATES: ReadonlyArray<{
     plugin: "@nextlyhq/plugin-accounts",
     slugs: [
       "verify-address",
+      "verify-address-code-expired",
       "sign-up-taken",
       "reset-password",
       "reset-required",
       "address-change-asked",
       "confirm-new-address",
+      "confirm-new-address-code-expired",
       "address-in-use",
       "address-changed",
       "account-deleted",
@@ -323,7 +332,8 @@ function owned(
     earlier?: ReadonlyArray<EmailTemplateVersion>;
   } = {}
 ): OwnedTemplate {
-  const { carriesSecret, sentBy, sampleRecords, ...defaults } = declared;
+  const { carriesSecret, sentBy, sentInPlaceOf, sampleRecords, ...defaults } =
+    declared;
   const records = sampleRecordsOf(sampleRecords);
   const version = versionOf(defaults);
   const blocks =
@@ -346,6 +356,7 @@ function owned(
     sentBy: (Array.isArray(sentBy) ? sentBy : []).filter(
       (line): line is string => typeof line === "string" && line.trim() !== ""
     ),
+    ...(sentInPlaceOf === undefined ? {} : { sentInPlaceOf }),
     ...(records ? { sampleRecords: records } : {}),
     ...(extras.engine ? { engine: extras.engine } : {}),
     earlier: (extras.earlier ?? []).map(versionDigest),
@@ -383,6 +394,7 @@ function pluginDefaults(
     replyTo: template.replyTo ?? null,
     carriesSecret: template.carriesSecret,
     sentBy: template.sentBy,
+    sentInPlaceOf: template.sentInPlaceOf,
     sampleRecords: template.sampleRecords,
   };
 }
@@ -679,7 +691,50 @@ function registerPluginTemplates(
       }
     }
   }
+  refused.push(...refuseMisplaced(map));
   return { conflicts, refused, unread };
+}
+
+/**
+ * Take out every plugin template that says it is sent in place of one it
+ * can't be, with why. Judged once all are registered, so the order a plugin
+ * lists them in makes no difference, and together, so taking one out never
+ * changes the answer for another.
+ */
+function refuseMisplaced(map: Map<string, OwnedTemplate>): RefusedEngine[] {
+  const refused: RefusedEngine[] = [];
+  for (const entry of map.values()) {
+    const reason = misplacedReason(entry, map);
+    if (reason === null || entry.owner.kind !== "plugin") continue;
+    refused.push({
+      slug: entry.slug,
+      plugin: entry.owner.name,
+      engine: entry.engine,
+      reason,
+    });
+  }
+  for (const { slug } of refused) map.delete(slug);
+  return refused;
+}
+
+/** Why a template can't be sent in place of the one it names, or null when it can, or names none. */
+function misplacedReason(
+  { slug, owner, sentInPlaceOf }: OwnedTemplate,
+  map: ReadonlyMap<string, OwnedTemplate>
+): string | null {
+  if (sentInPlaceOf === undefined) return null;
+  const named = `its sentInPlaceOf names "${String(sentInPlaceOf)}"`;
+  if (sentInPlaceOf === slug) return `${named}, which is itself`;
+  const other = map.get(sentInPlaceOf);
+  if (
+    other?.owner.kind !== "plugin" ||
+    owner.kind !== "plugin" ||
+    other.owner.name !== owner.name
+  )
+    return `${named}, which is not a template this plugin has registered`;
+  if (other.sentInPlaceOf !== undefined)
+    return `${named}, which is itself sent in place of another`;
+  return null;
 }
 
 /**

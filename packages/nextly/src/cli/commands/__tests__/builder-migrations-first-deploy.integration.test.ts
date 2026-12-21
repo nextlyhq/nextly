@@ -3,9 +3,10 @@
  * holds nothing, applies them with no data-loss consent, on every dialect.
  *
  * A Builder save writes its migration with the registry rows beside the table: an INSERT or
- * UPDATE of Nextly's own `dynamic_collections` and `nextly_meta`. On a new database those tables
- * are not there until the run makes them, so a write to them can run no code a table carried,
- * and nothing of it needs consent. The same holds for a translations table: the save that turns
+ * UPDATE of Nextly's own `dynamic_collections` and `nextly_meta`, and for a field group of the
+ * field-group registry, under the name the project's history begins on. On a new database those
+ * tables are not there until the run makes them, so a write to them can run no code a table
+ * carried, and nothing of it needs consent. The same holds for a translations table: the save that turns
  * a collection's translation on creates it only if absent and then fills it, and on a new
  * database, where no relation has its name and nothing in the run named it before, the run
  * makes it.
@@ -38,6 +39,7 @@ import {
 } from "../../../database/test-database-ddl";
 import { clearServices } from "../../../di/register";
 import { dispatchCollections } from "../../../dispatcher/handlers/collection-dispatcher";
+import { dispatchComponents } from "../../../dispatcher/handlers/component-dispatcher";
 import { setNonInteractive } from "../../../domains/schema/migrate/can-prompt";
 import { introspectLiveSnapshot } from "../../../domains/schema/pipeline/diff/introspect-live";
 import { NextlyError } from "../../../errors/nextly-error";
@@ -237,6 +239,16 @@ describe.each(getConfiguredTestDialects())(
           localized: true,
         }
       );
+      // And a field group, whose registry row goes to a table of its own.
+      await dispatchComponents(
+        "createComponent",
+        {},
+        {
+          slug: "card",
+          label: "Card",
+          fields: [{ name: "caption", type: "text" }],
+        }
+      );
       const files = readdirSync(join(project, "database", "history"))
         .filter(file => file.endsWith(".sql"))
         .map(file =>
@@ -252,6 +264,11 @@ describe.each(getConfiguredTestDialects())(
       );
       expect(translation).toBeDefined();
       expect(translation).toMatch(/INSERT INTO\s+["`]dc_notes_locales["`]/);
+      expect(
+        files.filter(file =>
+          /INSERT INTO\s+["`]dynamic_field_groups["`]/.test(file)
+        )
+      ).toHaveLength(1);
       await current.destroy();
       current = undefined;
     }, 180_000);
@@ -274,7 +291,7 @@ describe.each(getConfiguredTestDialects())(
 
     /**
      * What the deployed database holds: `posts`' registry row's field names and its table's
-     * columns, and the columns of the translations table of `notes`.
+     * columns, the columns of the translations table of `notes`, and the field groups registered.
      */
     async function deployed(adapter: DrizzleAdapter): Promise<{
       registered: string[] | undefined;
@@ -282,6 +299,7 @@ describe.each(getConfiguredTestDialects())(
       translations: string[];
       /** The headings the translations table holds, copied from the entries by the run. */
       headings: unknown[];
+      groups: unknown[];
     }> {
       const rows = await adapter
         .executeQuery<{
@@ -320,6 +338,13 @@ describe.each(getConfiguredTestDialects())(
             )
             .catch(() => [])
         ).map(row => row.heading),
+        groups: (
+          await adapter
+            .executeQuery<{
+              slug: unknown;
+            }>(`SELECT ${q("slug")} AS slug FROM ${q("dynamic_field_groups")}`)
+            .catch(() => [])
+        ).map(row => row.slug),
       };
     }
 
@@ -356,6 +381,7 @@ describe.each(getConfiguredTestDialects())(
       );
       // A deploy onto an empty database has no entry to copy: the fill ran, and moved none.
       expect(after.headings).toEqual([]);
+      expect(after.groups).toEqual(["card"]);
     }, 180_000);
 
     it("is applied by a production start that runs its own migrations, with no consent", async () => {
@@ -400,6 +426,7 @@ describe.each(getConfiguredTestDialects())(
       );
       // A deploy onto an empty database has no entry to copy: the fill ran, and moved none.
       expect(after.headings).toEqual([]);
+      expect(after.groups).toEqual(["card"]);
       // The deployed site serves the collection.
       const written = await current.nextly.create({
         collection: "posts",

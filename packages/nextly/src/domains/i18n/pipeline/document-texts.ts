@@ -14,10 +14,9 @@
 import { parsedValue } from "../../../shared/lib/json-column-value";
 import { isPlainObject } from "../../../shared/lib/plain-copy";
 import {
-  isWholeValue,
+  overlayOf,
   rowKeys,
   shapeOfRow,
-  splitSharedStructure,
   type SharedStructureShape,
 } from "../shared-structure";
 
@@ -349,12 +348,13 @@ function textsOfOverlayLevel(
   ];
 }
 
-/** The texts an overlay holds, each row's by the id it is kept under. */
+/** The texts an overlay holds, each row's by the id it is kept under, read as {@link overlayOf} does. */
 function textsOfOverlay(
-  overlay: unknown,
+  stored: unknown,
   shape: SharedStructureShape,
   prefix: Prefix
 ): AddressedText[] {
+  const overlay = overlayOf(stored, shape);
   if (!isPlainObject(overlay)) return [];
   if (shape.kind === "group") {
     return textsOfOverlayLevel(overlay, shape, prefix);
@@ -376,10 +376,5 @@ export function overlayTexts(
   stored: unknown,
   shape: SharedStructureShape
 ): AddressedText[] {
-  const value = parsedValue(stored);
-  // A container copied over from before it kept its text apart.
-  const overlay = isWholeValue(value, shape)
-    ? splitSharedStructure(value, shape).overlay
-    : value;
-  return textsOfOverlay(overlay, shape, [{ field }]);
+  return textsOfOverlay(stored, shape, [{ field }]);
 }

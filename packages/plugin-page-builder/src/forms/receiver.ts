@@ -218,11 +218,16 @@ export async function takePagePost(
   };
 }
 
-/** Where the receiver's own answer to `taken` sends the visitor. */
+/**
+ * Where the receiver's own answer to `taken` sends the visitor, and whether
+ * the send was accepted, so the form sends its event before going on. A spam
+ * trap's post is answered as accepted, as everywhere else.
+ */
 function goTo(taken: TakenPost): FormPostTaken {
   return {
     kind: "go",
     location: answerTakenPost(taken).headers.get("location") ?? "/",
+    ...(taken.outcome.kind === "sent" ? { sent: true as const } : {}),
   };
 }
 

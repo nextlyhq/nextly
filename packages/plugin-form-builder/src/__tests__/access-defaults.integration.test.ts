@@ -117,7 +117,8 @@ async function boot(dialect: TestDialect) {
       fields: [{ type: "text", name: "message", label: "Message" }],
     },
   });
-  const formId = form.item.id;
+  // A created row's id, which the Direct API types as unknown.
+  const formId = form.item.id as string;
   const submission = await nextly.create({
     collection: "form-submissions",
     data: {
@@ -127,7 +128,7 @@ async function boot(dialect: TestDialect) {
       submittedAt: new Date().toISOString(),
     },
   });
-  const submissionId = submission.item.id;
+  const submissionId = submission.item.id as string;
 
   return { nextly, staffHolding, formId, submissionId };
 }

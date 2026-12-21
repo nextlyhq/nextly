@@ -284,8 +284,8 @@ export function codeRenameCases(args: {
     };
   }
 
-  /** `migrate`, consenting to the drops it makes; it must apply every file. */
-  async function applied(): Promise<void> {
+  /** `migrate`, consenting to the drops it makes; it must apply every file. What it said. */
+  async function applied(): Promise<string> {
     setNonInteractive(true);
     const run = command();
     expect(
@@ -294,6 +294,7 @@ export function codeRenameCases(args: {
       ),
       run.said.join("\n")
     ).toBeUndefined();
+    return run.said.join("\n");
   }
 
   /** What the files a run wrote do when applied, together: each one's UP, without its DOWN. */
@@ -889,8 +890,15 @@ export function codeRenameCases(args: {
       });
 
       if (layout === "per-language") {
-        /** The project dev's generator wrote: its files and its snapshot, applied. */
-        const fromDev = async (): Promise<string> => {
+        /**
+         * The project dev's generator wrote: its files and its snapshot, applied. That snapshot
+         * predates recorded collations, so on MySQL `nextly migrate` gives a notice of the slug's
+         * exact collation, which it does not count as a change: what it said is returned.
+         */
+        const fromDev = async (): Promise<{
+          url: string;
+          migrated: string;
+        }> => {
           const source = join(FIXTURES, "snapshot-from-dev", dialect);
           expect(existsSync(source)).toBe(true);
           cpSync(source, join(dir, "migrations"), { recursive: true });
@@ -898,12 +906,29 @@ export function codeRenameCases(args: {
           await start(dialect, url);
           // The configuration the project was recorded with, which `nextly migrate` compares too.
           loaded.config = configOf(notes("heading"));
-          await applied();
-          return url;
+          return { url, migrated: await applied() };
         };
 
         it("writes nothing for a project dev's generator recorded, with nothing changed", async () => {
-          await fromDev();
+          const { migrated } = await fromDev();
+          if (dialect === "mysql") {
+            // The snapshot records no collation, and MySQL's slug now compares exactly: the
+            // first run after the upgrade writes that move, alone, and the next writes nothing.
+            expect(migrated).toContain("Column collations not recorded yet");
+            const upgrade = await create("upgrade", notes("heading"));
+            expect(upgrade.code, upgrade.said).toBeUndefined();
+            expect(upgrade.files).toHaveLength(1);
+            const sql = textOf(upgrade.files);
+            expect(sql).toMatch(
+              /ALTER TABLE `dc_rtl_notes` MODIFY COLUMN `slug` varchar\(255\) COLLATE utf8mb4_0900_bin NOT NULL/
+            );
+            expect(sql).not.toMatch(/\b(?:ADD|DROP|RENAME)\b/);
+            await applied();
+          } else {
+            expect(migrated).not.toContain(
+              "Column collations not recorded yet"
+            );
+          }
           const run = await create("nothing", notes("heading"));
           // "No changes": the command ends with success, having written nothing.
           expect(run.code ?? 0, run.said).toBe(0);
@@ -912,7 +937,7 @@ export function codeRenameCases(args: {
         });
 
         it("writes only an unrelated change for a project dev's generator recorded", async () => {
-          const url = await fromDev();
+          const { url } = await fromDev();
           const app = await start(dialect, url, notes("heading"));
           const note = await app.nextly.create({
             collection: SLUG as never,

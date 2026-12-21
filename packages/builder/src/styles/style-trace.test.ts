@@ -191,12 +191,12 @@ describe("the cascade fetched for the panel", () => {
     // panel explained a cascade the page does not have.
     //
     // And ANCHORED rather than merely present. The asserted selector weighs
-    // `0-1-0` — `:where(h1)` contributes nothing, the single `.nx-pb-page`
-    // contributes one class — which is what clears a bare `h1` reset at
-    // `0-0-1` while still yielding to a host's own `.content h1` at `0-1-1`.
+    // `0-0-1` — the page root inside `:where()` contributes nothing, the `h1`
+    // one element — which ties a bare `h1` reset and beats it on order, and
+    // yields to any class: a block's own, a text style's, a host's.
     // Wrapping the selector WHOLE would weigh `0-0-0` and lose to that reset,
     // so asserting "contains `h1`" would pass on a sheet that changes nothing.
-    expect(compiled.css).toContain(".nx-pb-page :where(h1)");
+    expect(compiled.css).toContain(":where(.nx-pb-page) h1 {");
     // And the trace belongs to that same compile rather than to a different one.
     expect(
       pageStyleTrace(page, { breakpoints: BREAKPOINTS }, undefined)?.entries

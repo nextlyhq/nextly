@@ -126,19 +126,18 @@ test.describe(
         await gotoAdmin(page, "/singles/site-settings");
         await expect(tagline(page)).toBeEditable({ timeout: 30_000 });
         // A's claim has landed before B arrives, so B finds it held by A.
-        expect(
-          await claimedBy(page.request, {
-            scopeKind: "single",
-            slug: "site-settings",
-            entryId,
-          })
-        ).not.toBe(SECOND_EDITOR);
+        const holder = await claimedBy(page.request, {
+          scopeKind: "single",
+          slug: "site-settings",
+          entryId,
+        });
+        expect(holder).not.toBe(SECOND_EDITOR);
 
         const other = await secondEditor(browser, page, baseURL);
         try {
           await gotoAdmin(other.page, "/singles/site-settings");
           await expect(
-            other.page.getByText(/is editing this document/)
+            other.page.getByText(`${holder} is editing this document.`)
           ).toBeVisible({ timeout: 30_000 });
           await expect(tagline(other.page)).toHaveValue(before);
           await expect(tagline(other.page)).not.toBeEditable();
@@ -195,19 +194,18 @@ test.describe(
       const saved = `Saved by A ${uniqueTag()}`;
       await gotoAdmin(page, "/singles/site-settings");
       await expect(tagline(page)).toBeEditable({ timeout: 30_000 });
-      expect(
-        await claimedBy(page.request, {
-          scopeKind: "single",
-          slug: "site-settings",
-          entryId,
-        })
-      ).not.toBe(SECOND_EDITOR);
+      const holder = await claimedBy(page.request, {
+        scopeKind: "single",
+        slug: "site-settings",
+        entryId,
+      });
+      expect(holder).not.toBe(SECOND_EDITOR);
 
       const other = await secondEditor(browser, page, baseURL);
       try {
         await gotoAdmin(other.page, "/singles/site-settings");
         await expect(
-          other.page.getByText(/is editing this document/)
+          other.page.getByText(`${holder} is editing this document.`)
         ).toBeVisible({ timeout: 30_000 });
         // Saved outside A's form: what B is kept from is the point here.
         const stored = await page.request.patch(SINGLE_API, {

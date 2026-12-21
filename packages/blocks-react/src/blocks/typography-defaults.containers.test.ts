@@ -131,12 +131,12 @@ describe("a dark Section with white text, on the published path", () => {
     const { css } = published();
     const own = `.nx-pb-page.nx-pb-page .${sectionClass(css)}`;
     expect(css).toContain(`:where(${own} a) { color: inherit }`);
-    expect(css).not.toMatch(/:where\(a\) \{[^}]*color/);
+    expect(css).not.toMatch(/:where\(\.nx-pb-page\) a \{[^}]*color/);
   });
 
   it("leaves the link to the Links row's colour once the row sets one", () => {
     const { css } = published({ link: { color: "#ffcc00" } });
-    expect(css).toMatch(/:where\(a\) \{ color: #ffcc00 \}/);
+    expect(css).toMatch(/:where\(\.nx-pb-page\) a \{ color: #ffcc00 \}/);
     expect(css).not.toContain(" a) { color: inherit }");
     // The rest of the Section is still white.
     expect(sectionClass(css)).not.toBe("");

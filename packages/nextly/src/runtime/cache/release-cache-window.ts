@@ -32,20 +32,24 @@
  * caller's own lifetime and nothing else, and a scheduled release reaches the
  * page only through the tags its schedule flushes.
  *
- * Whether Cache Components is on is the value Next.js inlines for
- * `process.env.__NEXT_CACHE_COMPONENTS` into code it bundles. A runtime that
- * loads nextly unbundled cannot see it, and keeps the bound.
+ * Whether Cache Components is on is what the app told Nextly
+ * (`cacheComponentsOn`): its cached-read module, which the root layout loads
+ * during `next build` as at run time, and its `instrumentation.ts`. Never
+ * `process.env.__NEXT_CACHE_COMPONENTS` read here: Next.js inlines that only
+ * into code it bundles, so in an installed, server-external Nextly it is
+ * always unset, and the bound's clock read failed every prerender of a page.
  *
  * @module runtime/cache/release-cache-window
  */
 
-import { cacheComponentsEnabled } from "../../cache-components";
 import { container } from "../../di/container";
 import {
   NO_RELEASE_CACHE_BOUND,
   releaseCacheBoundFor,
 } from "../../domains/releases/release-cache-bound";
 import type { ReleaseCacheBound } from "../../domains/releases/release-cache-bound";
+
+import { cacheComponentsOn } from "./registered-read";
 
 /**
  * The bound for the currently registered adapter, or the null bound.
@@ -80,7 +84,7 @@ export async function releaseBoundedRevalidate(
 
   // Before the clock is taken: a default parameter would take it on every
   // call, and taking it is what a Cache Components prerender refuses.
-  if (cacheComponentsEnabled(process.env.__NEXT_CACHE_COMPONENTS)) {
+  if (cacheComponentsOn()) {
     return caller;
   }
 
