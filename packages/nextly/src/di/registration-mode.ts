@@ -39,6 +39,39 @@ export function registrationMode(): RegistrationMode {
   return current;
 }
 
+/**
+ * What a registration starts the site for:
+ *
+ * - `serve`: to answer requests, as a server or a serverless function does;
+ * - `build`: inside `next build`, to prerender pages;
+ * - `plugin-hooks`: inside a command that boots the site only to run plugin hooks
+ *   (`nextly migrate`'s `onMigrate`, `nextly plugins install`), and tears it down
+ *   as soon as they return.
+ *
+ * A plugin reads it from its context (`ctx.startPurpose`) to leave out background work that
+ * only a start that goes on serving can finish.
+ *
+ * @experimental
+ */
+export type StartPurpose = "serve" | "build" | "plugin-hooks";
+
+/** What the current registration started the site for; `serve` before any has. */
+let purpose: StartPurpose = "serve";
+
+/** Records what a registration starts the site for, as it begins. */
+export function publishStartPurpose(next: StartPurpose): void {
+  purpose = next;
+}
+
+/**
+ * What the current registration started the site for.
+ *
+ * @experimental
+ */
+export function startPurpose(): StartPurpose {
+  return purpose;
+}
+
 /** What the guards below read of a start: whether it is plan-only. */
 export interface PlanOnlyMark {
   readonly planOnly: boolean;

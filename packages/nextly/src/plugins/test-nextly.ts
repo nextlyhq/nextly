@@ -412,6 +412,14 @@ export interface CreateTestNextlyOptions {
    */
   seedPublic?: boolean;
   /**
+   * Boot as a command that starts the site only to run plugin hooks (`nextly migrate`,
+   * `nextly plugins install`) does, so plugins read `ctx.startPurpose` as `plugin-hooks`. Left
+   * out, the instance starts as a site that serves, or as `next build` inside one.
+   *
+   * @experimental
+   */
+  startPurpose?: "plugin-hooks";
+  /**
    * The directory the instance writes generated files under, as
    * `registerServices` takes it: the Builder's migrations go to
    * `src/db/migrations/dynamic` below it. Used as given and left in place.
@@ -1092,64 +1100,67 @@ async function bootServices(
   // A consent refusal names the `pluginConsent` option to pass rather than
   // the `nextly.config.ts` line a test has no file to write.
   try {
-    await registerServices({
-      adapter,
-      // Every generated-file path (migrations, schemas) is derived from this;
-      // left out, it would be the working directory.
-      basePath: dirs.basePath,
-      imageProcessor: getImageProcessor(),
-      logger,
-      // Wire the (freshly reset) global hook registry into the collection
-      // services so the entry/query/mutation/bulk paths run hooks — without it
-      // those services get `hookRegistry: undefined` and any read/bulk-write
-      // through `ctx.services.collections` throws "executeBeforeOperation is not
-      // a function". Mirrors production boot (registerServices always gets one).
-      hookRegistry: getHookRegistry(),
-      plugins: opts.plugins,
-      pluginConsent: opts.pluginConsent,
-      ...(opts.storagePlugins ? { storagePlugins: opts.storagePlugins } : {}),
-      collections: opts.collections,
-      // A site's own widgets and environment reach boot where a site config
-      // puts them.
-      ...adminConfigOf(opts),
-      singles: opts.singles,
-      fieldGroups: opts.fieldGroups,
-      ...(opts.workflows === undefined ? {} : { workflows: opts.workflows }),
-      ...(opts.db === undefined && opts.postgresSchema === undefined
-        ? {}
-        : {
-            db: {
-              migrationsDir: "./migrations",
-              uiSchemaFile: "./ui-schema.json",
-              ...opts.db,
-              ...(opts.postgresSchema === undefined
-                ? {}
-                : { postgres: { schema: opts.postgresSchema } }),
-            },
-          }),
-      localization: opts.localization
-        ? normalizeLocalization(opts.localization)
-        : undefined,
-      ...(opts.languageAddresses === undefined
-        ? {}
-        : { languageAddresses: opts.languageAddresses }),
-      security: opts.security,
-      ...(opts.permissions === undefined
-        ? {}
-        : { permissions: opts.permissions }),
-      passwordHasher: opts.passwordHasher,
-      ...(opts.rateLimit === undefined ? {} : { rateLimit: opts.rateLimit }),
-      // Record every event by default so machinery tests are independent of
-      // webhook endpoint setup; suites that exercise the endpoint gate turn this
-      // off. Passed through the config (not set after) so it is published before
-      // plugin init() runs, and boot-time plugin events are recorded too.
-      webhookAuditEnabled: true,
-      // Passed only where a test sets it: the setting chooses no layout, and a site that sets it
-      // is told it is deprecated, which a test of that warning reads.
-      ...(opts.perLanguageStorage === undefined
-        ? {}
-        : { perLanguageStorage: opts.perLanguageStorage }),
-    });
+    await registerServices(
+      {
+        adapter,
+        // Every generated-file path (migrations, schemas) is derived from this;
+        // left out, it would be the working directory.
+        basePath: dirs.basePath,
+        imageProcessor: getImageProcessor(),
+        logger,
+        // Wire the (freshly reset) global hook registry into the collection
+        // services so the entry/query/mutation/bulk paths run hooks — without it
+        // those services get `hookRegistry: undefined` and any read/bulk-write
+        // through `ctx.services.collections` throws "executeBeforeOperation is not
+        // a function". Mirrors production boot (registerServices always gets one).
+        hookRegistry: getHookRegistry(),
+        plugins: opts.plugins,
+        pluginConsent: opts.pluginConsent,
+        ...(opts.storagePlugins ? { storagePlugins: opts.storagePlugins } : {}),
+        collections: opts.collections,
+        // A site's own widgets and environment reach boot where a site config
+        // puts them.
+        ...adminConfigOf(opts),
+        singles: opts.singles,
+        fieldGroups: opts.fieldGroups,
+        ...(opts.workflows === undefined ? {} : { workflows: opts.workflows }),
+        ...(opts.db === undefined && opts.postgresSchema === undefined
+          ? {}
+          : {
+              db: {
+                migrationsDir: "./migrations",
+                uiSchemaFile: "./ui-schema.json",
+                ...opts.db,
+                ...(opts.postgresSchema === undefined
+                  ? {}
+                  : { postgres: { schema: opts.postgresSchema } }),
+              },
+            }),
+        localization: opts.localization
+          ? normalizeLocalization(opts.localization)
+          : undefined,
+        ...(opts.languageAddresses === undefined
+          ? {}
+          : { languageAddresses: opts.languageAddresses }),
+        security: opts.security,
+        ...(opts.permissions === undefined
+          ? {}
+          : { permissions: opts.permissions }),
+        passwordHasher: opts.passwordHasher,
+        ...(opts.rateLimit === undefined ? {} : { rateLimit: opts.rateLimit }),
+        // Record every event by default so machinery tests are independent of
+        // webhook endpoint setup; suites that exercise the endpoint gate turn this
+        // off. Passed through the config (not set after) so it is published before
+        // plugin init() runs, and boot-time plugin events are recorded too.
+        webhookAuditEnabled: true,
+        // Passed only where a test sets it: the setting chooses no layout, and a site that sets it
+        // is told it is deprecated, which a test of that warning reads.
+        ...(opts.perLanguageStorage === undefined
+          ? {}
+          : { perLanguageStorage: opts.perLanguageStorage }),
+      },
+      opts.startPurpose === "plugin-hooks" ? { forPluginHooks: true } : {}
+    );
   } catch (error) {
     seeding?.settle(error);
     throw namingTestConsentOption(error, opts.pluginConsent);
