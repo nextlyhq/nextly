@@ -142,7 +142,12 @@ vi.mock("@admin/context/providers/BrandingProvider", () => ({
     isBrandingUnavailable: false,
   }),
 }));
-vi.mock("@admin/hooks/useCurrentUserPermissions", () => ({
+// The real module, for the capability checks the rail derives its answers
+// from (`capabilitiesAllow`); only the reader's answers are stubbed.
+vi.mock("@admin/hooks/useCurrentUserPermissions", async importOriginal => ({
+  ...(await importOriginal<
+    typeof import("@admin/hooks/useCurrentUserPermissions")
+  >()),
   useCurrentUserPermissions: () => ({
     capabilities: {
       ...(answers.permissionsLoading ? {} : EVERYTHING),
