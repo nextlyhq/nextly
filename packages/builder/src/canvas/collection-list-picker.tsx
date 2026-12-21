@@ -36,7 +36,12 @@ import {
   type ItemSource,
   type StartingLayout,
 } from "./collection-list-item";
-import { isHTMLElement, isIFrame, isSelect } from "./dom-kind";
+import {
+  deepActiveElement,
+  isHTMLElement,
+  isIFrame,
+  isSelect,
+} from "./dom-kind";
 import type { FirstAdd } from "./first-add";
 import { CANVAS_FRAME_BOX_ATTRIBUTE } from "./geometry-dom";
 
@@ -167,18 +172,6 @@ export interface CollectionListPickerProps {
   readonly onDone?: () => void;
 }
 
-/**
- * The element focus is really on: inside the canvas's frame where focus has
- * gone into its page, since the editor's document then names only the frame.
- */
-function focusedWithin(active: Element): Element {
-  if (!isIFrame(active)) return active;
-  const inner = active.contentDocument?.activeElement;
-  return inner === null || inner === undefined || isPageRoot(inner)
-    ? active
-    : inner;
-}
-
 /** Whether an element is a document's body or root: focus on nothing. */
 function isPageRoot(element: Element): boolean {
   const doc = element.ownerDocument;
@@ -209,7 +202,10 @@ function focusIsFree(picker: HTMLElement, openedOn: Element | null): boolean {
   if (active === null || isPageRoot(active) || picker.contains(active)) {
     return true;
   }
-  if (takesText(focusedWithin(active))) return false;
+  // Where the person types: inside the canvas's frame when focus has gone
+  // into its page, where the editor's document names only the frame.
+  const typing = deepActiveElement(picker.ownerDocument);
+  if (typing !== null && takesText(typing)) return false;
   if (active === openedOn) return true;
   return (
     isIFrame(active) &&

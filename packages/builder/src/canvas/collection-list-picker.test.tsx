@@ -169,20 +169,26 @@ describe("the first step", () => {
       answer = resolve;
     });
     mount({ listing });
-    // A block's text edited in place, inside the canvas's frame box as the
-    // picker itself is.
+    // A block's text edited in place in the canvas's page, in its own frame
+    // inside the frame box, where the editor's document sees only the frame.
     const canvas = document.createElement("div");
     canvas.setAttribute(CANVAS_FRAME_BOX_ATTRIBUTE, "");
-    const text = document.createElement("div");
+    const frame = document.createElement("iframe");
+    canvas.append(frame);
+    document.body.append(canvas);
+    const page = frame.contentDocument;
+    if (page === null) throw new Error("the frame has no page");
+    const text = page.createElement("div");
     text.setAttribute("contenteditable", "true");
     text.tabIndex = 0;
-    canvas.append(text);
-    document.body.append(canvas);
+    page.body.append(text);
     text.focus();
+    expect(document.activeElement).toBe(frame);
     answer([POSTS, AUTHORS]);
     await settled();
     expect(screen.getByRole("button", { name: "Authors" })).toBeTruthy();
-    expect(document.activeElement).toBe(text);
+    expect(document.activeElement).toBe(frame);
+    expect(page.activeElement).toBe(text);
     canvas.remove();
   });
 
