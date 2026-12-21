@@ -72,6 +72,48 @@ test("an entry's trail links only its list, the way back on a narrow bar", async
   await expect(trail.getByText(title)).toBeHidden();
 });
 
+test("on a crowded bar, the title is cut short and the way back keeps its whole label", async ({
+  page,
+}) => {
+  const title = `A long trail title that runs past the bar ${Date.now()} and on`;
+  const id = await createEntry(page.request, "posts", { title });
+
+  // 1024px: the rail and its panel are on screen, and the editor's controls
+  // leave the trail less room than its steps and title together want.
+  await page.setViewportSize({ width: 1024, height: 900 });
+  await gotoAdmin(page, `/collections/posts/${id}`);
+  await waitForShellAnswers(page);
+  const trail = barTrail(page);
+  const back = trail.getByRole("link", { name: "Posts" });
+  await expect(back).toBeVisible();
+  const separator = trail
+    .locator("li")
+    .filter({ has: back })
+    .locator('span[aria-hidden="true"]');
+  const current = trail.locator('[aria-current="page"]');
+
+  const backBox = await back.boundingBox();
+  const separatorBox = await separator.boundingBox();
+  const currentBox = await current.boundingBox();
+  expect(backBox && separatorBox && currentBox).toBeTruthy();
+  // In order along the bar, none drawn over the next.
+  expect(backBox!.x + backBox!.width).toBeLessThanOrEqual(separatorBox!.x);
+  expect(separatorBox!.x + separatorBox!.width).toBeLessThanOrEqual(
+    currentBox!.x
+  );
+  // The title is the one cut short; the way back's label is whole (within a
+  // pixel of rounding: it gives way a hundredth as fast as the title).
+  expect(
+    await current.evaluate(node => node.scrollWidth > node.clientWidth)
+  ).toBe(true);
+  expect(
+    await back
+      .locator("span")
+      .last()
+      .evaluate(node => node.scrollWidth <= node.clientWidth + 1)
+  ).toBe(true);
+});
+
 test("a Single's way back on a phone is Content, which opens the menu", async ({
   page,
 }) => {

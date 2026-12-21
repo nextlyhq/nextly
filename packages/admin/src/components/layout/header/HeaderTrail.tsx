@@ -248,6 +248,20 @@ const SIDEBAR_ON_SCREEN_QUERY = "(min-width: 1024px)";
 const NARROW_SHOWN_ROW = "hidden @max-[37.5rem]/topbar:inline-flex";
 
 /**
+ * The way back's size. A collection's label has no length limit, so the way
+ * back may shrink and truncate rather than run into the controls on the
+ * right. On a wide bar it gives way only after the current page, which is the
+ * one cut short (a hundredth of the title's shrink), and never below its own
+ * link's 24px floor and "/" (`min-w-12`): with no floor it shrank below them,
+ * and they were drawn over the title. Below 600px of bar it is the trail's
+ * only item and may shrink fully; a phone's compact trail is that one item at
+ * every width.
+ */
+const BACK_STEP_WIDE =
+  "min-w-12 shrink-[0.01] @max-[37.5rem]/topbar:min-w-0 @max-[37.5rem]/topbar:shrink";
+const BACK_STEP_COMPACT = "min-w-0";
+
+/**
  * A step's link or button classes: at least 24px each way, WCAG 2.2's
  * smallest target, also as the chevron alone on a phone.
  */
@@ -405,6 +419,7 @@ export function BarTrail({
   const back = wayBackOf(steps, openMenu !== undefined);
   const narrow = compactClasses(compact);
   const shownRow = compact ? "inline-flex" : NARROW_SHOWN_ROW;
+  const backStep = compact ? BACK_STEP_COMPACT : BACK_STEP_WIDE;
   return (
     <nav aria-label="Breadcrumb" className="min-w-0">
       <ol className="flex min-w-0 items-center gap-1.5 text-[13px] text-muted-foreground">
@@ -415,11 +430,9 @@ export function BarTrail({
               key={index}
               className={cn(
                 "flex items-center gap-1.5",
-                // The way back may shrink and truncate: below 600px it is the
-                // trail's only item, and a collection's label has no length
-                // limit, so held whole it would run into the controls on the
-                // right. The outer steps are short and keep their size.
-                isBack ? "min-w-0" : "shrink-0",
+                // The way back's size (`backStep`); the outer steps are short
+                // and keep theirs.
+                isBack ? backStep : "shrink-0",
                 !isBack && narrow.hidden
               )}
             >

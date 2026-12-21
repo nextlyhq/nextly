@@ -431,8 +431,13 @@ describe("the top bar's trail", () => {
     expect(toList).toHaveAttribute("title", long);
     // Its floor is a 24px target, not its words' width, so it still shrinks.
     expect(toList.className).toMatch(/(^|\s)min-w-6(\s|$)/);
+    // The step shrinks too, after the title (a hundredth of its weight), and
+    // never below its own link and "/" (`min-w-12`), which would otherwise be
+    // drawn over the title; under 600px of bar it may shrink fully.
     const step = toList.closest("li")!;
-    expect(step.className).toMatch(/(^|\s)min-w-0(\s|$)/);
+    expect(step.className).toMatch(/(^|\s)min-w-12(\s|$)/);
+    expect(step.className).toMatch(/(^|\s)shrink-\[0\.01\](\s|$)/);
+    expect(step.className).toContain("@max-[37.5rem]/topbar:min-w-0");
     expect(step.className).not.toMatch(/(^|\s)shrink-0(\s|$)/);
     expect(within(toList).getByText(long).className).toMatch(
       /(^|\s)truncate(\s|$)/
