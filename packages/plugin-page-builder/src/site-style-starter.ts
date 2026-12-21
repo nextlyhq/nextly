@@ -1,6 +1,6 @@
 /**
- * The spacing steps, corner sizes and growing heading sizes a new site starts
- * with, and the one rule for which sites count as new.
+ * The spacing steps, corner sizes, growing heading sizes and widths a new
+ * site starts with, and the one rule for which sites count as new.
  *
  * ## The values
  *
@@ -15,9 +15,15 @@
  * fluid range, each the site's own value of the built-in `font-size.h1` to
  * `h3`, as an author would make it with "Fluid". The built-in sizes stay
  * fixed, since every existing site that never set its own reads them; H4 to
- * H6 and Small are left on them. The headings are a list of their own: the
- * Design panel's "Add the starter spacing and radius" and the import's
- * offer to remove the starter values read only the spacing and radius.
+ * H6 and Small are left on them.
+ *
+ * And two widths: Content width, the site's own value of the built-in
+ * `content.width` at the built-in's width, and Reading width, 720px, the
+ * first width a site names beside it.
+ *
+ * The headings and the widths are lists of their own: the Design panel's
+ * "Add the starter spacing and radius" and the import's offer to remove the
+ * starter values read only the spacing and radius.
  *
  * ## Which sites are new
  *
@@ -34,8 +40,9 @@
  * Design before the process ends. A record that exists is never touched, and
  * a site with an account is never seeded, so nothing is written to an
  * existing site on upgrade. A host whose code already supplies spacing steps
- * or radius values gets no spacing or radius seed, and one whose code
- * supplies type sizes gets no heading seed, so a coded kit isn't doubled.
+ * or radius values gets no spacing or radius seed, one whose code supplies
+ * type sizes gets no heading seed, and one whose code supplies a width gets
+ * no width seed, so a coded kit isn't doubled.
  *
  * Not the starter header's rule (`default-layout/ensure-default`), which
  * asks whether the starter layout was ever seeded: a site upgraded from a
@@ -50,6 +57,7 @@
 import {
   DEFAULT_FLUID_RANGE,
   codeNameOf,
+  defaultSiteTokens,
   fluidValue,
   tokenCustomProperty,
   tokenIdentity,
@@ -149,6 +157,55 @@ function headingSizesAcross(range: FluidRangeWidths): SiteToken[] {
 export const STARTER_HEADING_SIZES: readonly SiteToken[] =
   headingSizesAcross(DEFAULT_FLUID_RANGE);
 
+/** The built-in content width's code name, and what every width's starts with. */
+const CONTENT_WIDTH = "content.width";
+const WIDTH_PREFIX = "content.";
+
+/**
+ * The widths a new site starts with, as stored: Content width first, under
+ * the built-in variable's name so it takes the built-in's place, at the width
+ * the built-in has, then Reading width. Not in {@link STARTER_DESIGN_VALUES},
+ * which an existing site can add by hand: no path but a new site's first
+ * record writes these.
+ */
+export const STARTER_WIDTHS: readonly SiteToken[] = [
+  ...defaultSiteTokens()
+    .filter(token => token.name === CONTENT_WIDTH)
+    .map(
+      ({ name, kind, values }): SiteToken => ({
+        name,
+        kind,
+        values: { ...values },
+        purpose: "width",
+      })
+    ),
+  {
+    name: `${WIDTH_PREFIX}${codeNameOf("Reading width")}`,
+    label: "Reading width",
+    kind: "dimension",
+    values: { light: "720px" },
+    purpose: "width",
+  },
+];
+
+/**
+ * Whether the host's code already supplies a width, in which case a new site
+ * gets no widths: its coded kit would be doubled. A length that says it is for
+ * width is one, whatever its name; one that says nothing goes by its name.
+ *
+ * The editor's `isWidth` asks the same of each value, and the builder doesn't
+ * export it: `site-widths-parity.test.ts` holds the two together.
+ */
+export function suppliesWidths(supplied: SiteTokenSet | undefined): boolean {
+  return (supplied?.tokens ?? []).some(
+    ({ kind, name, purpose }) =>
+      kind === "dimension" &&
+      (purpose === undefined
+        ? name.startsWith(WIDTH_PREFIX)
+        : purpose === "width")
+  );
+}
+
 /**
  * Whether the host's code already supplies type sizes, in which case a new
  * site gets no heading sizes: the host's would be stored over.
@@ -221,13 +278,26 @@ function foundNew(key: JudgedKey): boolean {
   return key[FOUND_KEY] === true;
 }
 
+/** The starter values of each kind the host's code supplies none of. */
+function starterValuesBeside(
+  supplied: SiteTokenSet | undefined,
+  range: FluidRangeWidths
+): SiteToken[] {
+  return [
+    ...(suppliesStarterGroups(supplied) ? [] : STARTER_DESIGN_VALUES),
+    ...(suppliesTypeSizes(supplied) ? [] : headingSizesAcross(range)),
+    ...(suppliesWidths(supplied) ? [] : STARTER_WIDTHS),
+  ];
+}
+
 /**
  * The `tokens` field's default for the definition `key`: while this boot
  * found the site new, the spacing and radius values unless the host's code
- * supplies one of their groups, and the growing heading sizes unless it
- * supplies type sizes; nothing otherwise. A starter value whose CSS variable
- * the host's code already writes is left out, so the host's value is never
- * stored over. Read by core only when it creates the record.
+ * supplies one of their groups, the growing heading sizes unless it supplies
+ * type sizes, and the widths unless it supplies a width; nothing otherwise. A
+ * starter value whose CSS variable the host's code already writes is left
+ * out, so the host's value is never stored over. Read by core only when it
+ * creates the record.
  */
 export function firstTokensOf(
   key: object,
@@ -240,10 +310,7 @@ export function firstTokensOf(
     // it: the code's where it sets a valid one, else the default. The
     // record has no range of its own yet, being created now.
     const range = siteFluidRange(undefined, supplied) ?? DEFAULT_FLUID_RANGE;
-    const starter = [
-      ...(suppliesStarterGroups(supplied) ? [] : STARTER_DESIGN_VALUES),
-      ...(suppliesTypeSizes(supplied) ? [] : headingSizesAcross(range)),
-    ];
+    const starter = starterValuesBeside(supplied, range);
     if (starter.length === 0) return undefined;
     // By the CSS variable each writes: `space-m` and `space.m` write one.
     const written = (token: SiteToken): string =>
@@ -310,7 +377,7 @@ export async function judgeStarterAtStart(
     isNew = isNewSite(await deps.facts());
   } catch (error) {
     deps.warn(
-      "[page-builder] could not tell whether this is a new site, so its design starts with no starter spacing, radius or heading sizes",
+      "[page-builder] could not tell whether this is a new site, so its design starts with no starter spacing, radius, heading sizes or widths",
       { error: error instanceof Error ? error.message : String(error) }
     );
   }
@@ -318,7 +385,7 @@ export async function judgeStarterAtStart(
   if (!isNew) return;
   void storeStarterOnNewSite(key, deps).catch((error: unknown) => {
     deps.warn(
-      "[page-builder] the new site's starter spacing, radius and heading sizes could not be stored at start; the design record gets them when it is first created",
+      "[page-builder] the new site's starter spacing, radius, heading sizes and widths could not be stored at start; the design record gets them when it is first created",
       { error: error instanceof Error ? error.message : String(error) }
     );
   });
@@ -345,6 +412,6 @@ export async function storeStarterOnNewSite(
   if (tokens === undefined) return;
   await deps.writeTokens(tokens, record.rev);
   deps.info(
-    "[page-builder] a new site: its design starts with the starter spacing steps, corner sizes and growing heading sizes"
+    "[page-builder] a new site: its design starts with the starter spacing steps, corner sizes, growing heading sizes and widths"
   );
 }
