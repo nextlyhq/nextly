@@ -36,6 +36,7 @@ import {
   type ItemSource,
   type StartingLayout,
 } from "./collection-list-item";
+import { isHTMLElement, isIFrame, isSelect } from "./dom-kind";
 import type { FirstAdd } from "./first-add";
 import { CANVAS_FRAME_BOX_ATTRIBUTE } from "./geometry-dom";
 
@@ -171,8 +172,8 @@ export interface CollectionListPickerProps {
  * gone into its page, since the editor's document then names only the frame.
  */
 function focusedWithin(active: Element): Element {
-  if (active.tagName !== "IFRAME") return active;
-  const inner = (active as HTMLIFrameElement).contentDocument?.activeElement;
+  if (!isIFrame(active)) return active;
+  const inner = active.contentDocument?.activeElement;
   return inner === null || inner === undefined || isPageRoot(inner)
     ? active
     : inner;
@@ -191,7 +192,7 @@ function isPageRoot(element: Element): boolean {
 function takesText(element: Element): boolean {
   return (
     isTextEntry(element) ||
-    element.tagName === "SELECT" ||
+    isSelect(element) ||
     element.getAttribute("role") === "textbox"
   );
 }
@@ -211,7 +212,7 @@ function focusIsFree(picker: HTMLElement, openedOn: Element | null): boolean {
   if (takesText(focusedWithin(active))) return false;
   if (active === openedOn) return true;
   return (
-    active.tagName === "IFRAME" &&
+    isIFrame(active) &&
     active.closest(`[${CANVAS_FRAME_BOX_ATTRIBUTE}]`) !== null
   );
 }
@@ -250,7 +251,7 @@ export function CollectionListPicker({
     if (
       first !== undefined &&
       first !== null &&
-      picker instanceof HTMLElement &&
+      isHTMLElement(picker) &&
       focusIsFree(picker, openedOn.current)
     ) {
       first.focus({ preventScroll: true });
