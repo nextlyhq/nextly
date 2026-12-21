@@ -87,7 +87,7 @@ const CONTENT: TrailStep = { label: "Content", opensMenu: true };
  * under a fallback heading (Collections, Singles) or a plugin's, or not
  * listed at all.
  */
-export function contentGroupOf(
+function contentGroupOf(
   headings: readonly MenuHeading[] | undefined,
   item: MenuItem
 ): string | undefined {

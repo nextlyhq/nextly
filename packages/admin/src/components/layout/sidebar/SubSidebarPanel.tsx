@@ -125,6 +125,48 @@ function trackClass(
   );
 }
 
+/**
+ * The panel's title band: its way back to the list (in the phone's drawer)
+ * and its title, both only while the panel is open. The band itself stays
+ * while the track is empty, so the rule under it continues the header's own
+ * across the shell.
+ */
+function PanelTitleBand({
+  open,
+  onBack,
+  selectedMain,
+  standaloneLabel,
+  contentTitleHref,
+}: {
+  open: boolean;
+  onBack: (() => void) | undefined;
+  selectedMain: string;
+  standaloneLabel: string;
+  contentTitleHref: string | undefined;
+}): JSX.Element {
+  return (
+    <div className="h-(--admin-bar-height) shrink-0 px-6 flex items-center border-b border-border">
+      {open && onBack !== undefined ? (
+        <button
+          type="button"
+          onClick={onBack}
+          aria-label="Back to the menu"
+          className="-ml-2 mr-2 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover-unified cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring"
+        >
+          <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+        </button>
+      ) : null}
+      {open ? (
+        <PanelTitle
+          selectedMain={selectedMain}
+          standaloneLabel={standaloneLabel}
+          contentHref={contentTitleHref}
+        />
+      ) : null}
+    </div>
+  );
+}
+
 export function SubSidebarPanel({
   isMobile,
   selectedMain,
@@ -209,25 +251,13 @@ export function SubSidebarPanel({
         track's edge. What arrives in the track fades in, under motion-safe, so
         it reads as the panel opening in place rather than appearing.
       */}
-      <div className="h-(--admin-bar-height) shrink-0 px-6 flex items-center border-b border-border">
-        {hasSubSidebar && onBack !== undefined ? (
-          <button
-            type="button"
-            onClick={onBack}
-            aria-label="Back to the menu"
-            className="-ml-2 mr-2 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover-unified cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring"
-          >
-            <ChevronLeft className="h-4 w-4" aria-hidden="true" />
-          </button>
-        ) : null}
-        {hasSubSidebar ? (
-          <PanelTitle
-            selectedMain={selectedMain}
-            standaloneLabel={standaloneLabel}
-            contentHref={contentTitleHref}
-          />
-        ) : null}
-      </div>
+      <PanelTitleBand
+        open={hasSubSidebar}
+        onBack={onBack}
+        selectedMain={selectedMain}
+        standaloneLabel={standaloneLabel}
+        contentTitleHref={contentTitleHref}
+      />
 
       {/*
         Not rendered while closed, rather than hidden. Zero width, zero opacity

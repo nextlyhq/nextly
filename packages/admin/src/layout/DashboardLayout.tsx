@@ -223,18 +223,50 @@ function MainRegion({ children }: { children: React.ReactNode }) {
   );
 }
 
-function DashboardChrome({
-  children,
-  sessionConfirmed = true,
-}: DashboardLayoutProps) {
+/**
+ * The phone's navigation drawer: whether it is open, and which panel it opens
+ * on, the page's own section's (the bar's menu button) or Content's where a
+ * trail's "< Content" opened it.
+ */
+function useNavigationDrawer(pathname: string): {
+  isMobileMenuOpen: boolean;
+  setIsMobileMenuOpen: (open: boolean) => void;
+  menuOpensOn: "content" | undefined;
+  openMenu: (on?: "content") => void;
+  openMenuOnSection: () => void;
+} {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
-  // Which panel the drawer opens on: the page's own section's, or Content's
-  // where a trail's "< Content" opened it.
   const [menuOpensOn, setMenuOpensOn] = useState<"content" | undefined>();
   const openMenu = useCallback((on?: "content") => {
     setMenuOpensOn(on);
     setIsMobileMenuOpen(true);
   }, []);
+  const openMenuOnSection = useCallback(() => openMenu(), [openMenu]);
+  // Close the drawer on a route change.
+  useEffect(() => {
+    setIsMobileMenuOpen(false);
+  }, [pathname]);
+  return {
+    isMobileMenuOpen,
+    setIsMobileMenuOpen,
+    menuOpensOn,
+    openMenu,
+    openMenuOnSection,
+  };
+}
+
+function DashboardChrome({
+  children,
+  sessionConfirmed = true,
+}: DashboardLayoutProps) {
+  const { pathname } = useRouter();
+  const {
+    isMobileMenuOpen,
+    setIsMobileMenuOpen,
+    menuOpensOn,
+    openMenu,
+    openMenuOnSection,
+  } = useNavigationDrawer(pathname);
   const hidden = useSuppressedChrome();
   /*
    * The rail and the panel live in one component, so "hide the rail" is asked of
@@ -244,7 +276,6 @@ function DashboardChrome({
    */
   const hideSidebarColumn =
     hidden.has("primaryRail") && hidden.has("subSidebar");
-  const { pathname } = useRouter();
   const branding = useBranding();
   /*
    * A panel pinned to the window's edge is `position: fixed`, so it is outside
@@ -254,11 +285,6 @@ function DashboardChrome({
    * instead of sitting under it, unclickable and silent about it.
    */
   const reservedInlineEnd = useReservedInlineEnd();
-
-  // Close mobile menu on route change
-  useEffect(() => {
-    setIsMobileMenuOpen(false);
-  }, [pathname]);
 
   return (
     <MediaProvider>
@@ -289,7 +315,7 @@ function DashboardChrome({
                     variant="ghost"
                     size="icon"
                     className="-ml-2 h-9 w-9 text-foreground"
-                    onClick={() => openMenu()}
+                    onClick={openMenuOnSection}
                   >
                     <Menu className="h-5 w-5" />
                     <span className="sr-only">Open the navigation menu</span>

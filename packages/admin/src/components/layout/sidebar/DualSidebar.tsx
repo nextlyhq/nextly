@@ -64,11 +64,7 @@ import {
   canAccessWebhooks,
   hasSettingsSection as hasSettingsSectionHelper,
 } from "./lib/has-settings-section";
-import {
-  isPanelReleased,
-  isSubSidebarCategory,
-  isSubSidebarOpen,
-} from "./lib/has-sub-sidebar";
+import { isPanelReleased, isSubSidebarCategory } from "./lib/has-sub-sidebar";
 import {
   placeStandalonePlugins,
   standaloneEntryId,
@@ -95,6 +91,7 @@ import type {
 } from "./sidebar-types";
 import { getFilteredMenuItems } from "./sidebar-types";
 import { SubSidebarPanel } from "./SubSidebarPanel";
+import { initialSidebarSection, useDrawerColumn } from "./use-drawer-column";
 
 /** Whether each rail entry's section has something to show, keyed by entry id. */
 type RailSections = Readonly<Record<string, boolean>>;
@@ -212,6 +209,20 @@ function useContentSections(inputs: {
   };
 }
 
+/**
+ * One of the sidebar's two columns, drawn where `drawn` holds: both off a
+ * phone, one at a time in the phone's drawer (`useDrawerColumn`).
+ */
+function DrawerColumn({
+  drawn,
+  children,
+}: {
+  drawn: boolean;
+  children: React.ReactNode;
+}): React.JSX.Element | null {
+  return drawn ? <>{children}</> : null;
+}
+
 interface DualSidebarProps {
   isMobile?: boolean;
   /**
@@ -221,9 +232,6 @@ interface DualSidebarProps {
    */
   opensOn?: "content";
 }
-
-/** What the phone's drawer shows in its one column. */
-type DrawerShows = "list" | "panel";
 
 export function DualSidebar({
   isMobile,
@@ -483,20 +491,16 @@ export function DualSidebar({
     ]
   );
 
-  // Content's own part where the drawer was opened on Content, decided as the
-  // rail's Content entry decides it; else the route's section.
+  // Content's own part where the drawer was opened on Content; else the
+  // route's section (`initialSidebarSection`).
+  const mobile = Boolean(isMobile);
   const [selectedMain, setSelectedMain] = useState<MainMenuCategory>(() =>
-    isMobile && opensOn === "content"
-      ? contentSectionToOpen(activeCategory, {
-          collections: hasCollectionsSection,
-          singles: hasSinglesSection,
-        })
-      : activeCategory
+    initialSidebarSection(
+      activeCategory,
+      { isMobile: mobile, opensOn },
+      { collections: hasCollectionsSection, singles: hasSinglesSection }
+    )
   );
-  // The drawer mounts each time it opens, so this starts afresh each time:
-  // on a panel (Content's, or the page's own section's), and on the list
-  // where the shown section has none (see `drawerPanelShown`).
-  const [drawerShows, setDrawerShows] = useState<DrawerShows>("panel");
   // Which content kinds the reader can see now, read by every content decision
   // below so none can answer from a different pair.
   const contentAvailable = {
@@ -544,21 +548,18 @@ export function DualSidebar({
     contentAvailable
   );
 
-  // The phone's drawer is one column: one entry's panel, or the list of
-  // entries by name. A panel is shown where one was chosen and the panel
-  // itself is open for it, by the panel's own rule (`isSubSidebarOpen`, asked
-  // for the drawer, where a page's fold does not apply); otherwise the list,
-  // so the drawer always draws one of the two and is never empty.
-  const drawerPanelShown =
-    Boolean(isMobile) &&
-    drawerShows === "panel" &&
-    isSubSidebarOpen(
-      shownMain,
-      panelIds,
-      isFolderTreeVisible,
-      suppressedChrome,
-      true
-    );
+  // Which of the rail and the panel are drawn: on a phone, the drawer's one
+  // column (`useDrawerColumn`); elsewhere both.
+  const drawer = useDrawerColumn({
+    isMobile: mobile,
+    shownMain,
+    panelIds,
+    isFolderTreeVisible,
+    suppressed: suppressedChrome,
+  });
+  // Whether a page took the panel's width back, which never holds in the
+  // phone's drawer.
+  const panelReleased = isPanelReleased(suppressedChrome, mobile);
 
   // The Settings icon lands on the first subpage the user can actually OPEN.
   // Read off the panel's own table rather than listed here: this chain named
@@ -640,9 +641,9 @@ export function DualSidebar({
       />
       {/* 1. Icon Sidebar (Main Menu); on a phone, the list of entries by name,
           in the drawer's one column while no panel is shown. */}
-      {isMobile && drawerPanelShown ? null : (
+      <DrawerColumn drawn={drawer.railDrawn}>
         <RailColumn
-          named={Boolean(isMobile)}
+          named={mobile}
           settled={rail.settled}
           // The rail's foot: the reader's Inbox and account menu, the same on
           // every page.
@@ -654,24 +655,21 @@ export function DualSidebar({
             return (
               <RailEntry
                 key={item.id}
-                named={Boolean(isMobile)}
+                named={mobile}
                 label={item.label}
                 icon={item.icon}
                 href={href}
                 selected={railItemOf(shownMain) === item.id}
                 asLink={railEntryNavigates({
                   href,
-                  isMobile: Boolean(isMobile),
+                  isMobile: mobile,
                   opensPanel: hasSubSidebarCategory(item.id),
-                  panelReleased: isPanelReleased(
-                    suppressedChrome,
-                    Boolean(isMobile)
-                  ),
+                  panelReleased,
                 })}
                 onSelect={() => {
                   selectRailItem(item.id);
                   // On a phone, the chosen entry's panel takes the list's place.
-                  setDrawerShows("panel");
+                  drawer.showPanel();
                 }}
               />
             );
@@ -686,14 +684,14 @@ export function DualSidebar({
             />
           )}
         </RailColumn>
-      )}
+      </DrawerColumn>
 
       {/* 2. Sub Sidebar (Detail Menu); on a phone, only while it is the
           drawer's one column, with its way back to the list. */}
-      {isMobile && !drawerPanelShown ? null : (
+      <DrawerColumn drawn={drawer.panelDrawn}>
         <SubSidebarPanel
-          isMobile={Boolean(isMobile)}
-          {...(isMobile ? { onBack: () => setDrawerShows("list") } : {})}
+          isMobile={mobile}
+          {...drawer.backProps}
           selectedMain={shownMain}
           contentAnswered={content.hasAnswer}
           contentTitleHref={contentTitleHref}
@@ -715,7 +713,7 @@ export function DualSidebar({
             showBuilder,
           }}
         />
-      )}
+      </DrawerColumn>
     </div>
   );
 }

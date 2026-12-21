@@ -248,6 +248,133 @@ const SIDEBAR_ON_SCREEN_QUERY = "(min-width: 1024px)";
 const NARROW_SHOWN_ROW = "hidden @max-[37.5rem]/topbar:inline-flex";
 
 /**
+ * A step's link or button classes: at least 24px each way, WCAG 2.2's
+ * smallest target, also as the chevron alone on a phone.
+ */
+const STEP_CLASS =
+  "inline-flex min-h-6 min-w-6 items-center gap-1 whitespace-nowrap underline-offset-2 transition-colors hover:text-foreground hover:underline";
+
+/** A step drawn as plain text, kept on one line. */
+const PLAIN_STEP_CLASS =
+  "inline-flex min-w-0 items-center gap-1 whitespace-nowrap";
+
+/**
+ * How a step is drawn: plain text; the Content step that opens the menu on a
+ * narrow bar (plain text on a wide one); a link to its page; or a button that
+ * runs its action. Where the panel is on screen (`sidebarOnScreen`), Content
+ * stays plain text at every bar width.
+ */
+type TrailStepForm = "plain" | "menu" | "link" | "action";
+
+function trailStepForm(
+  step: BarTrailStep,
+  isBack: boolean,
+  backOpensMenu: boolean,
+  sidebarOnScreen: boolean
+): TrailStepForm {
+  if (backOpensMenu && isBack) return sidebarOnScreen ? "plain" : "menu";
+  if (step.href !== undefined) return "link";
+  if (step.onClick !== undefined) return "action";
+  return "plain";
+}
+
+/** A step's words, after the narrow bar's chevron where it has one. */
+function TrailStepLabel({
+  label,
+  chevronClass,
+  words,
+}: {
+  label: ReactNode;
+  /** The chevron's classes, or no chevron. */
+  chevronClass?: string;
+  words?: string;
+}): JSX.Element {
+  return (
+    <>
+      {chevronClass !== undefined ? (
+        <ChevronLeft
+          className={cn("h-3.5 w-3.5 shrink-0", chevronClass)}
+          aria-hidden="true"
+        />
+      ) : null}
+      <span className={cn("truncate", words)}>{label}</span>
+    </>
+  );
+}
+
+/** One step of the trail, drawn in its form (`trailStepForm`). */
+function TrailStep({
+  step,
+  isBack,
+  form,
+  openMenu,
+  narrow,
+  shownRow,
+}: {
+  step: BarTrailStep;
+  isBack: boolean;
+  form: TrailStepForm;
+  openMenu: (() => void) | undefined;
+  narrow: ReturnType<typeof compactClasses>;
+  shownRow: string;
+}): JSX.Element {
+  // The whole label for a pointer, where the way back's is cut short.
+  const title =
+    isBack && typeof step.label === "string" ? step.label : undefined;
+  // The way back carries the narrow bar's chevron and its words' classes.
+  const backLabel = (
+    <TrailStepLabel
+      label={step.label}
+      {...(isBack ? { chevronClass: narrow.shown, words: narrow.label } : {})}
+    />
+  );
+  switch (form) {
+    case "menu":
+      return (
+        <>
+          {/* Plain text on a wide bar: Content has no page. */}
+          <span className={cn(PLAIN_STEP_CLASS, narrow.hidden)}>
+            <TrailStepLabel label={step.label} />
+          </span>
+          {/* On a narrow bar, the way back: the menu, on Content. */}
+          <button
+            type="button"
+            onClick={openMenu}
+            className={cn(STEP_CLASS, "cursor-pointer", shownRow)}
+            title={title}
+          >
+            <ChevronLeft className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span className={cn("truncate", narrow.label)}>{step.label}</span>
+          </button>
+        </>
+      );
+    case "link":
+      return (
+        <Link href={step.href ?? ""} className={STEP_CLASS} title={title}>
+          {backLabel}
+        </Link>
+      );
+    case "action":
+      return (
+        <button
+          type="button"
+          onClick={step.onClick}
+          className={cn(STEP_CLASS, "cursor-pointer")}
+          title={title}
+        >
+          {backLabel}
+        </button>
+      );
+    case "plain":
+      return (
+        <span className={PLAIN_STEP_CLASS}>
+          <TrailStepLabel label={step.label} />
+        </span>
+      );
+  }
+}
+
+/**
  * The trail as the bar draws it, for every page: the editors' registered
  * trail and the breadcrumb a list or form page draws into the bar.
  *
@@ -278,29 +405,11 @@ export function BarTrail({
   const back = wayBackOf(steps, openMenu !== undefined);
   const narrow = compactClasses(compact);
   const shownRow = compact ? "inline-flex" : NARROW_SHOWN_ROW;
-  // At least 24px each way, WCAG 2.2's smallest target, also as the chevron
-  // alone on a phone.
-  const stepClass =
-    "inline-flex min-h-6 min-w-6 items-center gap-1 whitespace-nowrap underline-offset-2 transition-colors hover:text-foreground hover:underline";
   return (
     <nav aria-label="Breadcrumb" className="min-w-0">
       <ol className="flex min-w-0 items-center gap-1.5 text-[13px] text-muted-foreground">
         {steps.map((step, index) => {
           const isBack = index === back.index;
-          // The whole label for a pointer, where the way back's is cut short.
-          const title =
-            isBack && typeof step.label === "string" ? step.label : undefined;
-          const label = (withChevron: boolean, words?: string) => (
-            <>
-              {withChevron ? (
-                <ChevronLeft
-                  className={cn("h-3.5 w-3.5 shrink-0", narrow.shown)}
-                  aria-hidden="true"
-                />
-              ) : null}
-              <span className={cn("truncate", words)}>{step.label}</span>
-            </>
-          );
           return (
             <li
               key={index}
@@ -314,57 +423,19 @@ export function BarTrail({
                 !isBack && narrow.hidden
               )}
             >
-              {back.opensMenu && isBack && sidebarOnScreen ? (
-                // The panel is on screen: Content is plain text at every
-                // bar width, the one step a narrow bar keeps.
-                <span className="inline-flex min-w-0 items-center gap-1 whitespace-nowrap">
-                  {label(false)}
-                </span>
-              ) : back.opensMenu && isBack ? (
-                <>
-                  {/* Plain text on a wide bar: Content has no page. */}
-                  <span
-                    className={cn(
-                      "inline-flex min-w-0 items-center gap-1 whitespace-nowrap",
-                      narrow.hidden
-                    )}
-                  >
-                    {label(false)}
-                  </span>
-                  {/* On a narrow bar, the way back: the menu, on Content. */}
-                  <button
-                    type="button"
-                    onClick={openMenu}
-                    className={cn(stepClass, "cursor-pointer", shownRow)}
-                    title={title}
-                  >
-                    <ChevronLeft
-                      className="h-3.5 w-3.5 shrink-0"
-                      aria-hidden="true"
-                    />
-                    <span className={cn("truncate", narrow.label)}>
-                      {step.label}
-                    </span>
-                  </button>
-                </>
-              ) : step.href !== undefined ? (
-                <Link href={step.href} className={stepClass} title={title}>
-                  {label(isBack, isBack ? narrow.label : undefined)}
-                </Link>
-              ) : step.onClick !== undefined ? (
-                <button
-                  type="button"
-                  onClick={step.onClick}
-                  className={cn(stepClass, "cursor-pointer")}
-                  title={title}
-                >
-                  {label(isBack, isBack ? narrow.label : undefined)}
-                </button>
-              ) : (
-                <span className="inline-flex min-w-0 items-center gap-1 whitespace-nowrap">
-                  {label(false)}
-                </span>
-              )}
+              <TrailStep
+                step={step}
+                isBack={isBack}
+                form={trailStepForm(
+                  step,
+                  isBack,
+                  back.opensMenu,
+                  sidebarOnScreen
+                )}
+                openMenu={openMenu}
+                narrow={narrow}
+                shownRow={shownRow}
+              />
               {/* The muted token at full strength: faded, it falls below the
                   contrast the admin holds every text colour to. */}
               <span
