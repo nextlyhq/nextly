@@ -39,6 +39,21 @@ export interface RevalidationIntent {
   tags: string[];
   /** Optional path targets; present only when a known route must be flipped. */
   paths?: RevalidatePathTarget[];
+  /**
+   * Set where the write left an entry nobody could read before or after it, by
+   * the statuses it stores: `tags` then leave out `collectionTag`, which every
+   * list of the collection carries. A release that is due shows an entry before
+   * its stored status says so, so whoever flushes the intent asks that too and
+   * expires the tag where the entry is shown (`withRevealedEntries`).
+   */
+  unpublished?: UnpublishedEntry;
+}
+
+/** An entry no visitor can read by its stored statuses, and the tag left out for it. */
+export interface UnpublishedEntry {
+  collection: string;
+  id: string;
+  collectionTag: string;
 }
 
 /**
@@ -70,6 +85,12 @@ export interface EntryRevalidationInput {
   localizedSlugs?: string[];
   /** Extra tags from the collection's `revalidate.tags` config, merged in verbatim. */
   extraTags?: string[];
+  /**
+   * Whether the write is known to have left the entry unreadable to visitors
+   * both before and after it. The collection tag is then left out: no public
+   * list changed. Anything else, an unknown state included, expires it.
+   */
+  unpublished?: boolean;
 }
 
 /**

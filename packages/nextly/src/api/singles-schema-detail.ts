@@ -188,7 +188,7 @@ export const PATCH = withErrorHandler(
     }
 
     if (body.fields !== undefined) {
-      // Same rules as the ui-schema.json mirror (see api/fields-payload).
+      // Same rules as ui-schema.json has (see api/fields-payload).
       // The names are judged under the lock below, against the row as stored then.
       assertValidFieldsPayload(body.fields, { stored: "under-lock" });
       updateData.fields = body.fields;

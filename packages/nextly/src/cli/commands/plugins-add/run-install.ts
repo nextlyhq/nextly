@@ -51,6 +51,12 @@ const EXACT_FLAG: Readonly<Record<PackageManager, string>> = {
 export interface PackageToInstall {
   name: string;
   spec: string;
+  /**
+   * Whether the plan shows this package at an exact version read from the
+   * registry, so it is recorded at that version and not the range the
+   * package manager writes by default.
+   */
+  exact?: boolean;
 }
 
 /** One run of the package manager: the specs it installs and its arguments. */
@@ -60,14 +66,16 @@ export interface PlannedInstallRun {
 }
 
 /**
- * The runs that install `packages` with `pm`. Nextly's own packages version
- * in lockstep and are recorded at exactly the version installed, as the
- * scaffold and `nextly upgrade` declare them; any other package is recorded
- * as the package manager records it by default. The exact flag applies to a
- * whole run, so a mix of the two takes two runs: the others first, as they
- * may be peers Nextly's packages need, then Nextly's. `exact` records every
- * package at exactly its version, as an update records the one its plan
- * approved.
+ * The runs that install `packages` with `pm`. A package is recorded at
+ * exactly the version installed where the plan shows it so: Nextly's own
+ * packages, which version in lockstep as the scaffold and `nextly upgrade`
+ * declare them, and any package read from the registry at an exact version,
+ * so a later install without the lockfile can't move to a version the fit and
+ * access checks never saw. A range read without the registry is recorded as
+ * the package manager records it by default. The exact flag applies to a
+ * whole run, so a mix takes two runs: the others first, as they may be peers
+ * the exact ones need, then the exact ones. `exact` records every package at
+ * exactly its version, as an update records the one its plan approved.
  */
 export function installRuns(
   pm: PackageManager,
@@ -75,12 +83,11 @@ export function installRuns(
   dev = false,
   exact = false
 ): PlannedInstallRun[] {
+  const recordedExactly = (each: PackageToInstall) =>
+    exact || each.exact === true || isNextlyPackage(each.name);
   const groups = [
-    {
-      exact,
-      specs: packages.filter(p => !isNextlyPackage(p.name)),
-    },
-    { exact: true, specs: packages.filter(p => isNextlyPackage(p.name)) },
+    { exact: false, specs: packages.filter(p => !recordedExactly(p)) },
+    { exact: true, specs: packages.filter(recordedExactly) },
   ];
   return groups
     .filter(group => group.specs.length > 0)

@@ -30,6 +30,10 @@
  * @module domains/document-lock/__tests__/document-lock-repository.integration.test
  */
 
+import type {
+  TransactionContext,
+  TransactionOptions,
+} from "@nextlyhq/adapter-drizzle/types";
 import { sql } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -88,6 +92,47 @@ const GRACE: DocumentLockClaimant = {
   ownerLabel: "Grace",
   actor: { type: "user", id: "user-grace" },
 };
+const LINUS: DocumentLockClaimant = {
+  ownerId: "user-linus",
+  ownerLabel: "Linus",
+  actor: { type: "user", id: "user-linus" },
+};
+
+/**
+ * The adapter, counting how often a transaction's work is run. A transaction
+ * the database rolled back and that was run again counts each time, so a
+ * conflict that a retry hides from the answers still shows here.
+ */
+function countingTries(adapter: TestNextly["adapter"]) {
+  const count = { tries: 0 };
+  const proxy = new Proxy(adapter, {
+    get(target, prop) {
+      if (prop === "transaction") {
+        return <T>(
+          work: (ctx: TransactionContext) => Promise<T>,
+          options?: TransactionOptions
+        ): Promise<T> =>
+          target.transaction(ctx => {
+            count.tries += 1;
+            return work(ctx);
+          }, options);
+      }
+      const value: unknown = Reflect.get(target, prop, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  return { adapter: proxy, count };
+}
+
+/** Each call's answer, or the error it ended with, once all have ended. */
+async function statusesOf(
+  calls: ReadonlyArray<Promise<{ status: string }>>
+): Promise<string[]> {
+  const settled = await Promise.allSettled(calls);
+  return settled.map(one =>
+    one.status === "fulfilled" ? one.value.status : String(one.reason)
+  );
+}
 
 /**
  * Push a claim's expiry into the past.
@@ -556,5 +601,43 @@ describe.each(getConfiguredTestDialects())("document soft lock (%s)", d => {
 
     const outcomes = [first.status, second.status].sort();
     expect(outcomes).toEqual(["acquired", "held"]);
+  });
+
+  it("tells everyone who asks at once for a held document that it is held, and renews its holder", async () => {
+    const app = await boot(d);
+
+    // Several documents, so one lucky order of arrival proves nothing.
+    for (const entryId of ["entry-1", "entry-2", "entry-3", "entry-4"]) {
+      const doc = { ...DOC, entryId };
+      const ada = await acquireDocumentLock(app.adapter, doc, ADA);
+      if (ada.status !== "acquired") throw new Error("Ada got no claim");
+
+      const { adapter, count } = countingTries(app.adapter);
+      const answers = await statusesOf([
+        acquireDocumentLock(adapter, doc, GRACE),
+        acquireDocumentLock(adapter, doc, GRACE),
+        acquireDocumentLock(adapter, doc, LINUS, { requestAccess: true }),
+        renewDocumentLock(adapter, doc, ada.claimToken),
+      ]);
+
+      expect(answers).toEqual(["held", "held", "held", "renewed"]);
+      // Waiting in turn, not colliding and being run again: one try each.
+      expect(count.tries).toBe(4);
+    }
+  });
+
+  it("gives a lapsed claim to exactly one of two who ask at once", async () => {
+    const app = await boot(d);
+    await acquireDocumentLock(app.adapter, DOC, ADA);
+    await expireClaim(app);
+
+    const { adapter, count } = countingTries(app.adapter);
+    const answers = await statusesOf([
+      acquireDocumentLock(adapter, DOC, GRACE),
+      acquireDocumentLock(adapter, DOC, LINUS),
+    ]);
+
+    expect(answers.sort()).toEqual(["acquired", "held"]);
+    expect(count.tries).toBe(2);
   });
 });

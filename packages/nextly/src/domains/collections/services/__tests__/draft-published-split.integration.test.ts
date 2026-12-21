@@ -1465,6 +1465,8 @@ describe("draft/published split — promote on publish (integration)", () => {
     await entries.createEntry(
       { collectionName: COLLECTION, overrideAccess: true },
       {
+        // Titled, as publishing refuses an untitled entry.
+        title: "A promo",
         approved: "yes",
         promo: { label: "live", tagline: "live-tagline" },
         status: "published",
@@ -1555,7 +1557,13 @@ describe("draft/published split — promote on publish (integration)", () => {
 
     await entries.createEntry(
       { collectionName: COLLECTION, overrideAccess: true },
-      { approved: "yes", promo: { label: "live" }, status: "published" }
+      // Titled, as publishing refuses an untitled entry.
+      {
+        title: "A promo",
+        approved: "yes",
+        promo: { label: "live" },
+        status: "published",
+      }
     );
     const [row] = await handle.adapter.select<{ id: string }>(TABLE);
     const id = row.id;

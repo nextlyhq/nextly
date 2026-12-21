@@ -316,6 +316,38 @@ function checkExposedProperty(
 
   checkExposedPointer(raw, id, path, index, issues);
   checkExposedOptions(raw.options, raw.type, id, path, issues);
+  checkExposedShown(raw, id, path, issues);
+}
+
+/**
+ * Whether the block is shown by default, which only a `visibility` property
+ * may say, as a boolean. Anything else is a default nothing reads: a
+ * placement would show what the definition looks like it hides.
+ */
+function checkExposedShown(
+  raw: RawExposed,
+  id: string,
+  path: string,
+  issues: ValidationIssue[]
+): void {
+  if (!declares(raw, "shown")) return;
+  if (raw.type !== "visibility") {
+    issues.push({
+      path: pointer(path, "shown"),
+      code: "exposed-property-invalid",
+      severity: "error",
+      message: `Exposed property "${id}" says whether its block is shown by default, which only a visibility property may.`,
+    });
+    return;
+  }
+  if (typeof raw.shown !== "boolean") {
+    issues.push({
+      path: pointer(path, "shown"),
+      code: "exposed-property-invalid",
+      severity: "error",
+      message: `Exposed property "${id}" has ${describeValue(raw.shown)} for shown, which must be true or false.`,
+    });
+  }
 }
 
 /**

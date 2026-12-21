@@ -72,6 +72,8 @@ SVG files are allowed by default but **sanitized** via DOMPurify with an explici
 
 Output may differ from input. Designers using Adobe Illustrator's "Embed raster" option will lose embedded raster layers — link them by sanitized URL instead. The `<style>` block ban means CSS animations and `@import`-driven styling are dropped; use `style="…"` attributes on individual elements.
 
+DOMPurify runs on jsdom, which needs Node's `require(esm)`. It's on by default in every Node version Nextly supports, but AWS Lambda, and hosts built on it such as Vercel functions, turn it off. There, Nextly runs the same sanitizer in a worker thread that turns it back on, so SVG uploads work with no setting. If a host blocks that too, the SVG upload is refused with `SVG_SANITIZATION_FAILED`, and the server log says why. Setting `NODE_OPTIONS=--experimental-require-module` on the host fixes it. An SVG is never stored unsanitized.
+
 ## Magic-byte polyglot defense
 
 The validator sniffs the file's actual bytes via `file-type` and compares against the claimed MIME. Mismatches are rejected:

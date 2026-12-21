@@ -55,7 +55,7 @@ export const DEFERRED_FILL_WINDOW_MS = 60_000;
 interface RegistryState {
   cachedRead: CachedRead | undefined;
   readers: Map<string, Registered>;
-  /** Whether the app's build has Cache Components on, as `createRegister` was told. */
+  /** Whether the app's build has Cache Components on, as `registerCachedRead` or `createRegister` was told. */
   cacheComponents: boolean;
   /** Whether a read under Cache Components without a registered function has been said. */
   unregisteredReported: boolean;
@@ -87,14 +87,18 @@ export function setCachedRead(cachedRead: CachedRead | undefined): void {
  * copy of the function is not a cached one. `cacheComponents` is the value
  * Next.js inlines into that module for `process.env.__NEXT_CACHE_COMPONENTS`;
  * the function is used only when it says Cache Components is on.
+ *
+ * The setting is kept as well: the root layout loads this module on every
+ * route, during `next build` too, where `register()` never runs, so it is the
+ * one place a prerender learns the app's setting before it reads.
  */
 export function registerCachedRead(
   cachedRead: CachedRead,
   cacheComponents: unknown
 ): void {
-  setCachedRead(
-    cacheComponentsEnabled(cacheComponents) ? cachedRead : undefined
-  );
+  const on = cacheComponentsEnabled(cacheComponents);
+  state().cacheComponents = on;
+  setCachedRead(on ? cachedRead : undefined);
 }
 
 /** Where the cached-read file and how to turn Cache Components on are described. */
@@ -104,11 +108,24 @@ const CACHED_READ_DOCS_URL =
 /**
  * Records whether the app's build has Cache Components on, from
  * `createRegister`. Each boot starts the once-only warning afresh.
+ * `undefined` is an `instrumentation.ts` that passed no setting: it cannot
+ * tell, so what the app's cached-read module said stands.
  */
-export function recordCacheComponents(on: boolean): void {
+export function recordCacheComponents(on: boolean | undefined): void {
   const current = state();
-  current.cacheComponents = on;
+  if (on !== undefined) current.cacheComponents = on;
   current.unregisteredReported = false;
+}
+
+/**
+ * Whether the app's build has Cache Components on, as the app told Nextly:
+ * through `registerCachedRead` from its cached-read module, or through
+ * `createRegister` from its `instrumentation.ts`. Nextly cannot read the
+ * setting itself: Next.js inlines it only into code it bundles, and an
+ * installed Nextly is a server-external package. Off until the app says so.
+ */
+export function cacheComponentsOn(): boolean {
+  return state().cacheComponents;
 }
 
 /**

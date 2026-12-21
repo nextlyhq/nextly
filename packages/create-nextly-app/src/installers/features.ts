@@ -9,6 +9,10 @@
  *
  * @module installers/features
  */
+import path from "node:path";
+
+import fs from "fs-extra";
+
 import type { Feature } from "../plan/values";
 import type { PackageManager } from "../types";
 
@@ -34,6 +38,57 @@ export const FEATURE_PLUGINS: Readonly<
   seo: { pkg: "@nextlyhq/plugin-seo", label: "SEO" },
   forms: { pkg: "@nextlyhq/plugin-form-builder", label: "Forms" },
 };
+
+/**
+ * The files of a new project's Blank start a feature takes the place of, and
+ * the file its add writes in their place, as paths from the project. The Page
+ * Builder adds a pages route that serves `/`, and the Blank start's welcome
+ * page serves `/` too: two routes for one address stop the build, and while
+ * the welcome page is there `nextly plugins add` names it as a conflict and
+ * copies no route. Until a page is set as the homepage, the route shows a
+ * welcome of its own at `/`.
+ */
+const START_FILES_REPLACED: Partial<
+  Record<
+    PluginFeature,
+    { readonly files: readonly string[]; readonly by: string }
+  >
+> = {
+  "page-builder": {
+    files: ["src/app/(frontend)/page.tsx"],
+    by: "src/app/(frontend)/[[...slug]]/page.tsx",
+  },
+};
+
+/** A project-relative path, written with `/`, in the project. */
+const inProject = (cwd: string, file: string) =>
+  path.join(cwd, ...file.split("/"));
+
+/**
+ * Takes the start's files a feature replaces out of a new project before its
+ * add, keeping their bytes, and returns what puts them back. Nothing to take
+ * in an app that was there already, whose files are its own.
+ */
+async function setAsideStartFiles(
+  cwd: string,
+  feature: PluginFeature,
+  newProject: boolean
+): Promise<{ restore: () => Promise<void>; by: string | undefined }> {
+  const replaced = newProject ? START_FILES_REPLACED[feature] : undefined;
+  const kept: { file: string; bytes: Buffer }[] = [];
+  for (const file of replaced?.files ?? []) {
+    const at = inProject(cwd, file);
+    if (!(await fs.pathExists(at))) continue;
+    kept.push({ file: at, bytes: await fs.readFile(at) });
+    await fs.remove(at);
+  }
+  return {
+    by: replaced?.by,
+    restore: async () => {
+      for (const { file, bytes } of kept) await fs.outputFile(file, bytes);
+    },
+  };
+}
 
 /** The features in `features` that are plugins, in the order given. */
 export function pluginFeatures(
@@ -79,22 +134,41 @@ export class FeatureAddError extends Error {
   }
 }
 
+/** How {@link addFeatures} runs. */
+export interface AddFeaturesOptions {
+  /**
+   * Whether the project was made from a start by this run, so the start's
+   * files a feature takes the place of are this run's own, and make way for
+   * the feature's. An app that was there already keeps its own:
+   * `nextly plugins add` names any that conflict, and never deletes one.
+   */
+  newProject: boolean;
+  /** How a command runs in the project; the tests stand one in. */
+  run?: RunCommand;
+}
+
 /**
  * Adds each of `features`, in order, through the project's own CLI. Stops at
  * the first that fails, with a {@link FeatureAddError} naming it, its cause
  * and the command that adds it again; those before it stay added. Calls
  * `onAdded` as each finishes, so the caller can show a line per feature.
+ *
+ * In a new project, the start's files a feature takes the place of are set
+ * aside before its add, which would otherwise name them as conflicts and add
+ * nothing in their place, and put back unless the add succeeds and wrote its
+ * own: a failed add leaves the project whole, with its welcome page.
  */
 export async function addFeatures(
   cwd: string,
   features: readonly PluginFeature[],
   packageManager: PackageManager,
   onAdded: (added: FeatureAdded) => void,
-  run: RunCommand = runInProject
+  { newProject, run = runInProject }: AddFeaturesOptions
 ): Promise<void> {
   const env = await projectEnvironment(cwd);
   for (const feature of features) {
     const command = featureAdd(feature, packageManager);
+    const aside = await setAsideStartFiles(cwd, feature, newProject);
     try {
       // `--yes` because ticking the feature at install is the approval
       // `nextly plugins add` asks for, and the add runs with no terminal to
@@ -102,7 +176,15 @@ export async function addFeatures(
       // person who types it reads the plan before it applies.
       await run(command.file, [...command.args, "--yes"], cwd, env);
     } catch (error) {
+      await aside.restore();
       throw new FeatureAddError(feature, command.shown, failureReason(error));
+    }
+    // An add that wrote nothing in their place leaves the project its own.
+    if (
+      aside.by !== undefined &&
+      !(await fs.pathExists(inProject(cwd, aside.by)))
+    ) {
+      await aside.restore();
     }
     onAdded({ feature, label: FEATURE_PLUGINS[feature].label });
   }

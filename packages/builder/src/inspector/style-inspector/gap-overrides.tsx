@@ -61,32 +61,45 @@ function sameNames(a: readonly string[], b: readonly string[]): boolean {
 }
 
 /**
- * {@link gapOverridesIn} for the edited block, kept current: read after each
- * change to the page, the device or the state, once more on the next frame,
- * as the canvas may draw a change a frame after the panel, whenever the
- * canvas draws blocks inside the container (one that loads later), and
- * whenever the canvas is resized. `asked`
- * is false where the panel edits no block of the page.
+ * What `read` makes of the canvas, kept current: read after each change to
+ * the page, the device or the state, once more on the next frame, as the
+ * canvas may draw a change a frame after the panel, whenever the canvas
+ * draws blocks inside the element `watched` names (one that loads later),
+ * and whenever the canvas is resized. `asked` is false where the panel edits
+ * no block of the page, and `empty` is read then. A reading the same as the
+ * last by `same` keeps the last, so the panel does not draw again for it.
  */
-function useGapOverrides(
-  surroundings: StyleFieldSurroundings,
-  asked: boolean
-): readonly string[] {
+export function useCanvasReading<T>({
+  surroundings,
+  asked,
+  empty,
+  read: readFrom,
+  watched,
+  same,
+}: {
+  surroundings: StyleFieldSurroundings;
+  asked: boolean;
+  empty: T;
+  read: (root: HTMLElement) => T;
+  watched: (root: HTMLElement) => Element | null;
+  same: (a: T, b: T) => boolean;
+}): T {
   const canvas = useCanvasFrame().document;
-  const { nodeId, editor, state, breakpoint } = surroundings;
-  const [names, setNames] = React.useState<readonly string[]>(NO_OVERRIDES);
+  const { editor, state, breakpoint } = surroundings;
+  const [reading, setReading] = React.useState<T>(empty);
+  // Held in refs, so a caller's inline functions start no new watch.
+  const latest = React.useRef({ readFrom, watched, same, empty });
+  latest.current = { readFrom, watched, same, empty };
   React.useEffect(() => {
     const root = asked ? canvas?.body : undefined;
     const read = () => {
-      const next =
-        root == null
-          ? NO_OVERRIDES
-          : gapOverridesIn(root, editor.document, nodeId);
-      setNames(current => (sameNames(current, next) ? current : next));
+      const { readFrom: from, same: alike, empty: none } = latest.current;
+      const next = root == null ? none : from(root);
+      setReading(current => (alike(current, next) ? current : next));
     };
     read();
     if (root == null) return;
-    const container = nodeElement(root, nodeId);
+    const container = latest.current.watched(root);
     const stop =
       container === null ? undefined : observeRenderedTree(container, read);
     // And on a resize of the canvas, whose width a media or container query
@@ -104,8 +117,24 @@ function useGapOverrides(
       stopSizes();
       if (frame !== undefined) view?.cancelAnimationFrame(frame);
     };
-  }, [asked, canvas, nodeId, editor.document, state, breakpoint]);
-  return names;
+  }, [asked, canvas, surroundings.nodeId, editor.document, state, breakpoint]);
+  return reading;
+}
+
+/** {@link gapOverridesIn} for the edited block, kept current. */
+function useGapOverrides(
+  surroundings: StyleFieldSurroundings,
+  asked: boolean
+): readonly string[] {
+  const { nodeId, editor } = surroundings;
+  return useCanvasReading({
+    surroundings,
+    asked,
+    empty: NO_OVERRIDES,
+    read: root => gapOverridesIn(root, editor.document, nodeId),
+    watched: root => nodeElement(root, nodeId),
+    same: sameNames,
+  });
 }
 
 /**

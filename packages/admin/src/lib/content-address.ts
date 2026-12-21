@@ -1,5 +1,6 @@
 /**
- * Content's address from a Single, and the Single a page is open on.
+ * Content's address from a Single, and the Single or collection a page is
+ * open on.
  *
  * Kept apart from the sidebar's landing rules, importing nothing but the
  * routes: what sends a person's preferences reads a Single's page from here,
@@ -28,6 +29,16 @@ const SINGLE_PAGE = new RegExp(
 /** The Single a path is open on, in its form or one of its own views, or null. */
 export function singleOnPath(path: string): string | null {
   return SINGLE_PAGE.exec(path)?.[1] ?? null;
+}
+
+// A collection's page: its list, its create form, or any page of a document.
+const COLLECTION_PAGE = new RegExp(
+  `^${ROUTES.COLLECTION_ENTRIES.replace("[slug]", "([^/?#]+)")}(?:[/?#]|$)`
+);
+
+/** The collection an address is open on, in its list or any page under it, or null. */
+export function collectionOnPath(path: string): string | null {
+  return COLLECTION_PAGE.exec(path)?.[1] ?? null;
 }
 
 /**
