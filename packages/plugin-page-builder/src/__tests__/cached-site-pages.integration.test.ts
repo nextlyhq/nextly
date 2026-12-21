@@ -169,13 +169,6 @@ describe.each(getConfiguredTestDialects())(
       // The write did expire something: "the page was not hit" against a
       // write that expired nothing would pass for the wrong reason.
       expect(expired.length).toBeGreaterThan(0);
-      // eslint-disable-next-line no-console -- temporary diagnostic
-      console.log(
-        "DIAG reaches expired:",
-        JSON.stringify(expired),
-        "pageTags:",
-        JSON.stringify([...pageTags])
-      );
       return expired.some(tag => pageTags.has(tag));
     }
 
