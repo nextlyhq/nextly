@@ -290,6 +290,7 @@ describe("the top bar's trail", () => {
         collections: ["posts"],
         appearance: { label: "Site Builder" },
         landing: "/admin/plugins/acme-builder/overview",
+        menu: [{ label: "Blog posts", to: "/admin/collections/posts" }],
       },
     ];
     try {
@@ -303,6 +304,29 @@ describe("the top bar's trail", () => {
         "href",
         "/admin/plugins/acme-builder/overview"
       );
+    } finally {
+      branding.plugins = [];
+    }
+  });
+
+  it("starts at Content for a plugin's collection its own menu does not list, as the sidebar lights it", () => {
+    branding.plugins = [
+      {
+        name: "@acme/builder",
+        placement: "standalone",
+        collections: ["posts"],
+        appearance: { label: "Site Builder" },
+        landing: "/admin/plugins/acme-builder/overview",
+        menu: [{ label: "Parts", to: "/admin/collections/parts" }],
+      },
+    ];
+    try {
+      renderHeader(<Editor trail={ENTRY} title="Spring is here" />);
+      const links = within(trail()).getAllByRole("link");
+      expect(links.map(link => link.textContent)).toEqual([
+        "Content",
+        "Blog posts",
+      ]);
     } finally {
       branding.plugins = [];
     }

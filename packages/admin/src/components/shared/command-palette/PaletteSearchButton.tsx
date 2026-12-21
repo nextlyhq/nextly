@@ -11,7 +11,7 @@
 import { detectApplePlatform } from "@nextlyhq/ui";
 import { useRef, useSyncExternalStore, type JSX } from "react";
 
-import { Search } from "@admin/components/icons";
+import { Search, type LucideIcon } from "@admin/components/icons";
 import { RailEntry } from "@admin/components/layout/sidebar/RailColumn";
 
 import { openCommandPalette } from "./palette-store";
@@ -24,6 +24,13 @@ import { openCommandPalette } from "./palette-store";
 function searchButtonLabel(apple: boolean): string {
   return apple ? "Search (⌘K)" : "Search (Ctrl+K)";
 }
+
+/**
+ * The icon the rail's Search entry draws. Named so the sidebar's icon test
+ * holds it apart from every other rail item: a second magnifier on the rail
+ * reads as a second way into search.
+ */
+export const RAIL_SEARCH_ICON: LucideIcon = Search;
 
 /** The platform never changes while the page is open. */
 const subscribeNever = () => () => {};
@@ -49,7 +56,7 @@ export function RailSearchButton(): JSX.Element {
     <span ref={wrapper} className="contents">
       <RailEntry
         label={searchButtonLabel(apple)}
-        icon={Search}
+        icon={RAIL_SEARCH_ICON}
         // A button, not a link: it opens the palette and goes nowhere.
         href=""
         asLink={false}

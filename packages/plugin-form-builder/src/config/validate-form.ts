@@ -29,6 +29,7 @@ import type { FormConfig, FormField, FormFieldType } from "../types";
 import { OTHER_VALUE, otherChoiceOf } from "../utils/other-choice";
 import { parseRedirectReference } from "../utils/redirect-reference";
 
+import { hiddenPrefillProblems } from "./hidden-prefill";
 import { warnIfWebhooksConfigured } from "./removed-options";
 
 // ============================================================
@@ -67,6 +68,10 @@ export type FormValidationErrorCode =
   | "OTHER_VALUE_TAKEN"
   | "CHOICE_LIMITS_INVALID"
   | "KEEP_IN_PLACE_INVALID"
+  // A hidden field's prefill: a source the page can't fill it from, or an
+  // address parameter without a usable name
+  | "PREFILL_SOURCE_INVALID"
+  | "PREFILL_PARAM_INVALID"
   // Conditional logic errors
   | "CONDITIONS_REQUIRED"
   | "CONDITION_FIELD_REQUIRED"
@@ -643,6 +648,9 @@ function validateField(
 
   // Type-specific validation
   validateFieldByType(field as FormField, path, errors);
+  // Where a hidden field's value is filled from on the page, by the rule a
+  // form saved from the admin is held to as well.
+  errors.push(...hiddenPrefillProblems(field as FormField, path));
 
   // Validate conditional logic if present
   if (f.conditionalLogic) {

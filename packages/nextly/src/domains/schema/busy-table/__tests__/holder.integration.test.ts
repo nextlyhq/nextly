@@ -13,6 +13,7 @@ import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 import { sql } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { createMysqlUser } from "../../../../__tests__/helpers/mysql-user";
 import {
   LOCK_DIALECTS,
   lockWorld,
@@ -196,7 +197,6 @@ describe.each(SERVERS)("the holder of a busy table on %s", dialect => {
   });
 
   it("names what a reader without the right to see other sessions could not read", async () => {
-    const url = new URL(world.url);
     const remove = async () => {
       if (dialect === "postgresql") {
         await adapter.executeQuery(`DROP OWNED BY ${READER}`);
@@ -205,31 +205,36 @@ describe.each(SERVERS)("the holder of a busy table on %s", dialect => {
         await adapter.executeQuery(`DROP USER '${READER}'@'%'`);
       }
     };
-    try {
-      if (dialect === "postgresql") {
+    let readerUrl: string;
+    if (dialect === "postgresql") {
+      try {
         await adapter.executeQuery(
           `CREATE ROLE ${READER} LOGIN PASSWORD 'reader'`
         );
-      } else {
-        const database = url.pathname.replace(/^\//, "");
-        await adapter.executeQuery(
-          `CREATE USER '${READER}'@'%' IDENTIFIED BY 'reader'`
-        );
-        await adapter.executeQuery(
-          `GRANT ALL ON \`${database}\`.* TO '${READER}'@'%'`
-        );
+      } catch (error) {
+        await remove().catch(() => {});
+        throw error;
       }
-    } catch (error) {
-      await remove().catch(() => {});
-      throw error;
+      const url = new URL(world.url);
+      url.username = READER;
+      url.password = "reader";
+      readerUrl = url.toString();
+    } else {
+      // The helper removes a user it made only in part, so a failed setup leaves none behind.
+      const database = new URL(world.url).pathname.replace(/^\//, "");
+      readerUrl = await createMysqlUser(
+        statement => adapter.executeQuery(statement),
+        world.url,
+        {
+          name: READER,
+          password: "reader",
+          grants: [`ALL ON \`${database}\`.*`],
+        }
+      );
     }
-    url.username = READER;
-    url.password = "reader";
     const reader = (dialect === "postgresql"
-      ? createPostgresAdapter({ url: url.toString() })
-      : createMySqlAdapter({
-          url: url.toString(),
-        })) as unknown as DrizzleAdapter;
+      ? createPostgresAdapter({ url: readerUrl })
+      : createMySqlAdapter({ url: readerUrl })) as unknown as DrizzleAdapter;
     try {
       await reader.connect();
       const waiting = await waitingAlter();

@@ -129,10 +129,12 @@ function replacingCreate(collections: string[]): AdminContributionsMeta {
   } as unknown as AdminContributionsMeta;
 }
 
+/** A plugin in the main menu whose own entry links to the list it declares. */
 const BUILDER = {
   name: "@acme/builder",
   placement: "standalone",
   collections: ["notes"],
+  menu: [{ label: "Notes", to: "/admin/collections/notes" }],
   appearance: { label: "Site Builder" },
   landing: "/admin/plugins/acme-builder/overview",
 };
@@ -239,5 +241,17 @@ describe("EntryList header", () => {
       within(trail).getByRole("link", { name: "Site Builder" })
     ).toHaveAttribute("href", "/admin/plugins/acme-builder/overview");
     expect(within(trail).queryByRole("link", { name: /Dashboard/ })).toBeNull();
+  });
+
+  it("starts the trail at Dashboard where the plugin declares the collection and its entry leaves it out", async () => {
+    state.plugins = [{ ...BUILDER, menu: [] }];
+    renderWithProviders(<EntryList collectionSlug="notes" />);
+    const trail = await screen.findByRole("navigation", { name: "Breadcrumb" });
+    expect(
+      within(trail).getByRole("link", { name: /Dashboard/ })
+    ).toBeVisible();
+    expect(
+      within(trail).queryByRole("link", { name: "Site Builder" })
+    ).toBeNull();
   });
 });

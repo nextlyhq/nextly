@@ -494,6 +494,8 @@ export function EntryForm({
     recovering,
     isDirty,
     versionConflict,
+    conflictSettled,
+    viewVersion,
     saveAnyway,
     loadCurrentVersion,
     versionStartedFrom,
@@ -1099,6 +1101,8 @@ export function EntryForm({
       // The language the form shows: a point recorded in another is never
       // taken for the document.
       locale: locale ?? null,
+      // What the offer counts the fields it would empty by.
+      fields: declaredFields,
       savedCount,
       // A save of restored edits is judged by the version they began from.
       onRestored: adoptRecoveredVersion,
@@ -1341,6 +1345,7 @@ export function EntryForm({
     // Includes work a field holds, so Save is offered for it — and Mod+S,
     // which runs Save — while the page builder holds the change.
     isDirty: hasUnsavedWork,
+    conflictSettled,
     entry,
     collectionSlug: collection.name,
     locale,
@@ -1413,7 +1418,11 @@ export function EntryForm({
             )
           : null
       }
-      onLoadCurrent={() => lock.now.keepEditsAndLoad()}
+      // A document view may keep its own copy, so it goes first, handing over
+      // what it holds, and is drawn again on the version loaded.
+      onLoadCurrent={
+        documentView ? lock.loadCurrent : () => lock.now.keepEditsAndLoad()
+      }
       onSaveAnyway={saveAnyway}
     />
   );
@@ -1868,6 +1877,9 @@ above). */}
                   // So a field recording its own state, the Page Builder's
                   // canvas, stays quiet where the editor's recording does.
                   keepsRecoveryPoints={keepsRecoveryPoints}
+                  // And records the version its edits began from, as the
+                  // editor's own recording does.
+                  recordingVersion={versionStartedFrom}
                   // Only where a takeover can happen. The embedded branch renders
                   // the whole body in a modal and hides nothing, so a panel there
                   // would offer a second copy of fields already on screen.
@@ -1955,6 +1967,7 @@ above). */}
                             target={{ collectionSlug, entryId: savedEntryId }}
                             form={form}
                             lock={lock}
+                            version={viewVersion}
                             recovery={recovery}
                             viewingVersion={viewingVersion}
                             recovering={recovering}

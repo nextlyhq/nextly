@@ -1,13 +1,12 @@
 /**
  * UI-schema field-type allowlist for the admin schema builder.
  *
- * The builder always dual-writes — every create/edit/delete applies to the dev
- * DB and mirrors to the committable `ui-schema.json` — so there is no longer a
- * mode flag. This module just owns the canonical field-type set the picker and
- * the manifest mappers share with the package zod schema.
+ * Every save goes through the server, which writes the committable
+ * `ui-schema.json` with the migration. This module owns the canonical field-type
+ * set the picker shares with the package zod schema.
  *
  * @module lib/builder/ui-schema-mode
- * @since v0.0.3-alpha (Plan D4)
+ * @since v0.0.3-alpha
  */
 
 /**
@@ -42,5 +41,3 @@ export const UI_SCHEMA_FIELD_TYPES = [
   // A page built from blocks.
   "blocks",
 ] as const;
-
-export type UiSchemaFieldType = (typeof UI_SCHEMA_FIELD_TYPES)[number];

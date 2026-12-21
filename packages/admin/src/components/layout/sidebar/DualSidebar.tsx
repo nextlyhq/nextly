@@ -3,8 +3,8 @@
 import type React from "react";
 import { useCallback, useState, useMemo } from "react";
 
-import * as Icons from "@admin/components/icons";
 import { Database } from "@admin/components/icons";
+import { iconByName } from "@admin/components/icons/icon-by-name";
 import { RailSearchButton } from "@admin/components/shared/command-palette/PaletteSearchButton";
 import { SIDEBAR_NAVIGATION } from "@admin/constants/navigation";
 import {
@@ -259,7 +259,6 @@ export function DualSidebar({
   // its entry shows: the rail then knows where an entry would go before the
   // answer that decides it arrives, so it can hold the entries after it back.
   const filteredMenuItems = useMemo(() => {
-    const iconMap = Icons as unknown as Record<string, React.ElementType>;
     return placeStandalonePlugins(baseMenuItems, standalonePlugins, {
       slugOf: pluginSlug,
       iconFor: plugin => {
@@ -271,7 +270,7 @@ export function DualSidebar({
           fallback: "Database",
           allowAsset: false,
         });
-        return iconMap[resolved.name] || Database;
+        return iconByName(resolved.name) ?? Database;
       },
     });
   }, [baseMenuItems, standalonePlugins]);

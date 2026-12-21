@@ -15,7 +15,12 @@
 import { walkNodes, type BlockNode } from "@nextlyhq/blocks-engine";
 import { menuLinksOf, type MenuLink } from "@nextlyhq/blocks-react";
 
-import { refKey } from "../inspector/content/menu-link-edits";
+import {
+  drawnOnPage,
+  drawsNoWords,
+  goesNowhere,
+  refKey,
+} from "../inspector/content/menu-link-edits";
 
 import type {
   PageCheck,
@@ -80,7 +85,8 @@ function whereOf(menu: PlacedMenu): string {
 function linkFinding(
   menu: PlacedMenu,
   link: MenuLink,
-  page: ResolvedPage
+  page: ResolvedPage,
+  top: boolean
 ): PageCheckResult | undefined {
   const at = pointAt(menu, { tab: "content", id: "links", item: link.id });
   const where = whereOf(menu);
@@ -106,11 +112,25 @@ function linkFinding(
       todo: "Publish the page, or pick another one in Links.",
     };
   }
+  // Nowhere to go is said first: a label written for it would not bring it
+  // back. One answer with the Links row's.
+  // A top link opens its dropdown where one of its sub-links is drawn, as
+  // the block draws it (a typed address standing in for a page that's gone
+  // included).
+  const opensDropdown =
+    top && link.children.some(child => mayDraw(child, page));
+  if (goesNowhere(link, opensDropdown)) {
+    return {
+      ...at,
+      part: `link:${link.id}:unlinked`,
+      what: `Menu link has no address${where}`,
+      why: "There is nowhere for it to go, so it is left out of the menu on the site.",
+      todo: "Pick a page or paste a link for it in Links.",
+    };
+  }
   // A picked page's title stands in for an empty label; where it has none,
-  // or the link is typed, nothing does.
-  const title = picked?.title.trim() ?? "";
-  const pickedUnread = link.entryId !== undefined && picked === undefined;
-  if (link.label === "" && title === "" && !pickedUnread) {
+  // or the link is typed, nothing does. One answer with the Links row's.
+  if (drawsNoWords(link, picked)) {
     return {
       ...at,
       part: `link:${link.id}:unlabelled`,
@@ -129,32 +149,27 @@ export const MENU_LINKS_CHECK: PageCheck = {
   run: page =>
     menusOf(page).flatMap(menu =>
       menuLinksOf(menu.node.props.links)
-        .flatMap(link => [link, ...link.children])
-        .flatMap(link => {
-          const found = linkFinding(menu, link, page);
+        .flatMap(link => [
+          { link, top: true },
+          ...link.children.map(child => ({ link: child, top: false })),
+        ])
+        .flatMap(({ link, top }) => {
+          const found = linkFinding(menu, link, page, top);
           return found === undefined ? [] : [found];
         })
     ),
 };
 
 /**
- * Whether a link may be drawn on the published page, as the block decides:
- * it needs somewhere to go and words to show. A picked page visitors can
- * read goes to its address and lends its title to an empty label; one that
- * is gone or not published goes nowhere, so only a typed address and label
- * stand in. A picked page whose standing wasn't read counts as drawn.
+ * Whether a link may be drawn on the published page ({@link drawnOnPage}),
+ * by where its picked page stands in the one read made for the page.
  */
 function mayDraw(link: MenuLink, page: ResolvedPage): boolean {
-  const typed = link.href !== undefined && link.label !== "";
-  if (link.entryCollection === undefined || link.entryId === undefined) {
-    return typed;
-  }
-  const picked = page.facts.linkedPages?.get(
-    refKey(link.entryCollection, link.entryId)
-  );
-  if (picked === undefined) return true;
-  if (picked === null || !picked.published) return typed;
-  return link.label !== "" || picked.title.trim() !== "";
+  const picked =
+    link.entryCollection === undefined || link.entryId === undefined
+      ? undefined
+      : page.facts.linkedPages?.get(refKey(link.entryCollection, link.entryId));
+  return drawnOnPage(link, picked);
 }
 
 /** The name screen readers call a menu by, as the block draws it. */

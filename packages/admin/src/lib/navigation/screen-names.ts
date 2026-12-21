@@ -19,6 +19,8 @@ import { MAIN_MENU_ITEMS } from "@admin/components/layout/sidebar/sidebar-types"
 import { EMAIL_HUB_TABS } from "@admin/constants/email-hub";
 import type { NavSection } from "@admin/constants/nav-sections";
 import { ROUTES } from "@admin/constants/routes";
+import { pluginDisplayName } from "@admin/lib/plugins/plugin-display-name";
+import { pluginPageAt } from "@admin/lib/plugins/plugin-page-access";
 import type { PluginMenuItemMeta, PluginMetadata } from "@admin/types/branding";
 import type { ApiSingle } from "@admin/types/entities";
 
@@ -155,16 +157,23 @@ function pathOf(address: string): string {
 }
 
 /**
- * A plugin's page is called by the menu entry that links to it, and by its
- * address when the plugin gave it none. The admin knows nothing else about a
- * plugin's page, and the address is at least what the reader can see.
+ * A plugin's page is called by the menu entry that links to it, else by the
+ * plugin that owns it, as its rail item and its plugin's heading call it (a
+ * plugin's landing page is often linked by no menu entry: its rail item opens
+ * it). The admin knows nothing else about a plugin's page. Only while the
+ * plugin list hasn't come, or for an address no plugin owns, is it called by
+ * its address, which is at least what the reader can see.
  */
 export const pluginPageScreen: ScreenName = ({ pathname, plugins }) => {
   const path = pathOf(pathname);
   const entry = flattenMenu(
     (plugins ?? []).flatMap(plugin => plugin.menu ?? [])
   ).find(item => pathOf(item.to) === path);
-  return entry?.label ?? pathname;
+  if (entry !== undefined) return entry.label;
+  const owner = (plugins ?? []).find(
+    plugin => pluginPageAt(plugin, path) !== undefined
+  );
+  return pluginDisplayName(owner) ?? pathname;
 };
 
 /** The separator between a title's parts, as in "Posts · Golden Shop". */

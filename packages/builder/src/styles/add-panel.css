@@ -958,6 +958,7 @@
 }
 
 .nx-components-panel__list {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 0.125rem;
@@ -1342,6 +1343,7 @@
 
 .nx-insert-picker__grid,
 .nx-insert-picker__list {
+  position: relative;
   display: grid;
   gap: 0.25rem;
   min-height: 0;

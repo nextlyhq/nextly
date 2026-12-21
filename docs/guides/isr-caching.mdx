@@ -197,6 +197,33 @@ Every write that changes what a read returns:
   Single it sits in. Inside `ctx.db.transaction` the expiry waits for the
   commit, and a rolled-back write expires nothing.
 
+A save of an entry that no visitor can read, before the save or after it,
+changes no public page. So creating, editing, renaming or deleting a draft that
+was never published, or is unpublished again, does not expire the collection's
+tag (`nextly:posts`), and the pages carrying it stay cached. It still expires
+the entry's own id and address tags and the collection's `revalidate.tags`. An
+entry counts as a draft only while every language of it stores the status
+`draft` and no due release shows it. A collection without drafts, and any
+status Nextly doesn't know, count as public.
+
+<Callout type="warn" title="If you cache a read that includes drafts">
+  A cached read that returns drafts too, such as a list for your own team, no
+  longer refreshes when a draft is saved if `nextlyTags("posts")` is all it is
+  tagged with. Give the collection a tag of its own for that read, which every
+  save expires, drafts included:
+
+```ts
+// the collection's config
+revalidate: { tags: ["posts-with-drafts"] },
+
+// the read
+tags: [...nextlyTags("posts"), "posts-with-drafts"],
+```
+
+Reads that only return published entries need no change.
+
+</Callout>
+
 ## Tag a read
 
 Use `cachedFind` to cache a data read and `nextlyTags` to tag it:
@@ -235,13 +262,15 @@ export default async function Post({
 
 Publishing or editing any post now busts `nextly:posts` and this page
 regenerates. For a listing page, tag it the same way — `nextlyTags("posts")` —
-and it revalidates on any change in the collection.
+and it revalidates on any change a visitor could see in the collection.
 
 ### `nextlyTags(collection, id?, locale?)`
 
 Builds the tags a read should carry:
 
-- `nextlyTags("posts")` — the collection tag; for lists, indexes, sitemaps.
+- `nextlyTags("posts")` — the collection tag; for lists, indexes, sitemaps of
+  published entries. [Saving a draft](#which-writes-expire-a-page) doesn't
+  expire it.
 - `nextlyTags("posts", id)` — adds the entry-id tag; for a detail page, so a
   change to that one entry invalidates it. Tags by the **immutable id**, so a
   slug rename or a status change still invalidates.

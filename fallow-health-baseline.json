@@ -4008,6 +4008,24 @@
         "count": 1
       }
     },
+    "packages/plugin-seo/src/import/plan/content-types.ts": {
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "packages/plugin-seo/src/import/plan/decisions.ts": {
+      "crap_high": {
+        "count": 1
+      },
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "packages/plugin-seo/src/import/plan/matching.ts": {
+      "crap_moderate": {
+        "count": 1
+      }
+    },
     "packages/plugin-seo/src/sitemap.ts": {
       "complexity_critical": {
         "count": 1

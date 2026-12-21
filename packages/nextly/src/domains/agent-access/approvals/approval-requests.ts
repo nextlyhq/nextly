@@ -117,7 +117,7 @@ export interface HoldRequest {
  *
  * @experimental
  */
-export interface ApprovalDecision {
+export interface ApprovalRequestDecision {
   readonly approve: boolean;
   /** The person deciding: only the person the request is for may. */
   readonly by: string;
@@ -272,6 +272,19 @@ export class ApprovalRequests {
     });
   }
 
+  /**
+   * The request as stored, or null, with nothing written: not settled, so a
+   * reader that has not yet decided it may act on the request (the approval
+   * page, before it knows the request is the signed-in person's) records no
+   * expiry by reading it. Its view still derives the state the clock gives
+   * (`stateWordAt`).
+   */
+  // Reached through the runner's dependencies (`api/approvals/page-routes`).
+  // fallow-ignore-next-line unused-class-member
+  peek(id: string): Promise<ApprovalRequestRow | null> {
+    return this.repo.get(id);
+  }
+
   /** The request, as it reads now (a waiting one past its hour as expired), or null. */
   async get(id: string): Promise<ApprovalRequestRow | null> {
     const row = await this.repo.get(id);
@@ -380,7 +393,7 @@ export class ApprovalRequests {
    */
   async decide(
     id: string,
-    decision: ApprovalDecision
+    decision: ApprovalRequestDecision
   ): Promise<{ decided: boolean; request: ApprovalRequestRow }> {
     const row = await this.get(id);
     if (row === null || row.personId !== decision.by) {

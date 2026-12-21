@@ -595,6 +595,91 @@ const TYPE_CASES: TypeCase[] = [
     },
   },
   {
+    // A place as content models keep one: an address group with its state
+    // and postal code, a map point, a phone and rows of opening hours, of
+    // a kind of business every place of the type shares.
+    type: "localBusiness",
+    needs: ["streetAddress", "openingHours"],
+    mapping: { businessType: { value: "AutoDealer" } },
+    fields: {
+      address: {
+        street: "1 Main St",
+        street2: "Unit 4",
+        city: "Springfield",
+        state: "CO",
+        postalCode: "80525",
+        country: "US",
+      },
+      geo: { latitude: 40.58, longitude: "-105.08" },
+      phone: "+1 555 0100",
+      openingHours: [
+        {
+          days: ["Mon", "Tue", "Wed", "Thu", "Fri"],
+          opens: "7:30",
+          closes: "17:00",
+        },
+        { days: "Saturday", opens: "08:00", closes: "12:00" },
+      ],
+    },
+    expected: {
+      "@type": "AutoDealer",
+      url: PAGE_URL,
+      address: {
+        "@type": "PostalAddress",
+        streetAddress: "1 Main St, Unit 4",
+        addressLocality: "Springfield",
+        addressRegion: "CO",
+        postalCode: "80525",
+        addressCountry: "US",
+      },
+      telephone: "+1 555 0100",
+      geo: { "@type": "GeoCoordinates", latitude: 40.58, longitude: -105.08 },
+      openingHoursSpecification: [
+        {
+          "@type": "OpeningHoursSpecification",
+          dayOfWeek: [
+            "https://schema.org/Monday",
+            "https://schema.org/Tuesday",
+            "https://schema.org/Wednesday",
+            "https://schema.org/Thursday",
+            "https://schema.org/Friday",
+          ],
+          opens: "07:30",
+          closes: "17:00",
+        },
+        {
+          "@type": "OpeningHoursSpecification",
+          dayOfWeek: "https://schema.org/Saturday",
+          opens: "08:00",
+          closes: "12:00",
+        },
+      ],
+    },
+  },
+  {
+    type: "newsArticle",
+    needs: ["author", "datePublished", "image"],
+    mapping: {},
+    fields: { writer: "Sara Khan", publishedAt: "2026-11-01" },
+    expected: {
+      "@type": "NewsArticle",
+      headline: "Surfer SEO vs Rext AI",
+      datePublished: "2026-11-01",
+      author: { "@type": "Person", name: "Sara Khan" },
+    },
+  },
+  {
+    type: "service",
+    needs: [],
+    mapping: {},
+    fields: {},
+    expected: {
+      "@type": "Service",
+      name: "Surfer SEO vs Rext AI",
+      url: PAGE_URL,
+    },
+  },
+  {
     type: "review",
     needs: ["author", "itemReviewed", "itemType", "rating"],
     mapping: { itemType: { value: "software application" } },
@@ -879,6 +964,7 @@ describe("the type a page is described as", () => {
     expect(STRUCTURED_DATA_TYPE_KEYS).toEqual([
       "article",
       "blogPosting",
+      "newsArticle",
       "techArticle",
       "webPage",
       "aboutPage",
@@ -893,6 +979,7 @@ describe("the type a page is described as", () => {
       "videoObject",
       "review",
       "localBusiness",
+      "service",
     ]);
   });
 });
