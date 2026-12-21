@@ -243,14 +243,21 @@ describe("a repeat of a notice already recorded", () => {
 
   it("asks keepStanding again of the row a newer write left, when that write landed between its read and its update", async () => {
     registerNoticeKind(kind);
-    // The first read finds n 1; the update then misses, because another
-    // write made the row n 3 meanwhile; the read after it finds n 3.
-    const select = vi
-      .fn()
-      .mockResolvedValueOnce([{ data: { n: 1 }, updatedAt: WRITTEN }])
-      .mockResolvedValueOnce([
-        { data: { n: 3 }, updatedAt: new Date(WRITTEN.getTime() + 1) },
-      ]);
+    // The first read of the standing row finds n 1; the update then misses,
+    // because another write made the row n 3 meanwhile; the read after it
+    // finds n 3. Only the replace's own read of the row (by its columns)
+    // takes these rows: the table probe, and any other read, finds nothing.
+    const reads = [
+      [{ data: { n: 1 }, updatedAt: WRITTEN }],
+      [{ data: { n: 3 }, updatedAt: new Date(WRITTEN.getTime() + 1) }],
+    ];
+    const select = vi.fn(
+      async (_table: string, query: { columns?: string[] }) =>
+        JSON.stringify(query.columns) ===
+        JSON.stringify(["data", "updatedAt", "resolvedAt"])
+          ? (reads.shift() ?? [])
+          : []
+    );
     const updateCount = vi.fn(async () => 0);
     const svc = new NoticesService({
       db: {
@@ -271,7 +278,7 @@ describe("a repeat of a notice already recorded", () => {
     expect(result).toEqual({ created: false, id: "earlier" });
     // One update, which missed; the newer row was then kept, not overwritten.
     expect(updateCount).toHaveBeenCalledTimes(1);
-    expect(select).toHaveBeenCalledTimes(2);
+    expect(reads).toEqual([]);
   });
 });
 
