@@ -45,7 +45,7 @@ import {
 } from "../address-claims/start-pass";
 import {
   boundedRun,
-  PASS_TRANSACTION_BOUNDS,
+  passTransactionBounds,
   runsStartPasses,
   settleAtStart,
   unsettledPlace,
@@ -699,15 +699,16 @@ export function installAddressClaims(ctx: InitContext, def: Definition): void {
           )
         ),
     };
-    // One run of the passes, each transaction they open bounded, noting where
-    // it could not settle.
+    // One run of the passes, each transaction they open bounded as this
+    // start's purpose says (`passTransactionBounds`), noting where it could
+    // not settle.
     const unsettled = new Set<string>();
     const runPasses = (): Promise<boolean> => {
       unsettled.clear();
       unsettledInRun = unsettled;
       passTransactions.reset();
       return ctx.db
-        .withTransactionBounds(PASS_TRANSACTION_BOUNDS, () =>
+        .withTransactionBounds(passTransactionBounds(ctx.startPurpose), () =>
           runAddressStartupOnce()
         )
         .finally(() => {

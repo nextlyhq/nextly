@@ -8,20 +8,23 @@
  * that booted the site for a hook waited for it at its teardown, so a deploy
  * never finished. What these cases hold:
  *
- * - a pass transaction left idle is ended within its idle bound, so its locks
- *   reach whoever waits for them, and a teardown waits for a pass no longer
- *   than its own bound;
+ * - a pass transaction left idle, or whose process stops running, is ended
+ *   by the database within its idle bound, so its locks reach whoever waits
+ *   for them, and a teardown waits for a pass no longer than its own bound;
  * - a command that boots the site for a plugin hook runs no passes at all;
- * - a build whose pass cannot get its locks within the bound, twice, fails
- *   with words saying so, rather than prerendering from a store that is not
- *   settled;
+ * - a build's pass waits for another build's pass that keeps working past
+ *   the lock bound, and settles, rather than failing a build that only had
+ *   to wait;
+ * - a build whose passes fail twice fails with words saying so, rather than
+ *   prerendering from a store that is not settled;
  * - the first serving start after such a deploy, on a server and as a
  *   serverless function, still settles every claim.
  *
  * What separates the cure from a plausibly broken one: a pass that waits
  * without a bound leaves the other connection waiting past 20 s; a teardown
  * that waits without one never returns; a build that only warns resolves its
- * listing from the unsettled store; a start that skips the passes whenever
+ * listing from the unsettled store; a build bounded by the lock wait gives
+ * up on a working holder at the bound; a start that skips the passes whenever
  * it is not a build leaves the serving start's pages unclaimed.
  *
  * @module __tests__/address-claims-bounded-passes.integration.test
@@ -37,6 +40,7 @@ import {
 } from "@nextlyhq/plugin-sdk/testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { PASS_TRANSACTION_BOUNDS } from "../address-claims/start-run";
 import { ADDRESS_CLAIMS_SLUG } from "../collections/address-claims";
 import { pageBuilder } from "../plugin";
 
@@ -106,6 +110,9 @@ let hold: {
  * rows, or that it gave up after 25 s.
  */
 let freezeOn: string | null = null;
+
+/** Set, every claim delete fails, as a pass meeting an error each time does. */
+let failClaimDeletes = false;
 let frozenWaiter: string | null = null;
 
 /** node-postgres, as the PostgreSQL adapter loads it. */
@@ -148,6 +155,9 @@ const holdingClaimWrites = definePlugin({
           { encoding: "utf8", timeout: 60_000 }
         ).trim();
       }
+      if (failClaimDeletes) {
+        throw new Error("a claim delete refused by the test");
+      }
       const current = hold;
       if (current !== null) {
         hold = null;
@@ -184,35 +194,29 @@ async function longestIdleInTransaction(
 }
 
 /**
- * A connection of the test's own holding every claim row locked, as another
- * start's pass would, until released.
+ * A connection of the test's own holding every claim row locked while it
+ * keeps working, statement after statement, for `forMs`, then committing:
+ * another build's pass that takes a while against a distant database.
+ * Never idle for long, so no idle bound ends it.
  */
-async function claimsHeldElsewhere(
-  on: SiteDatabase
-): Promise<{ release: () => Promise<void> }> {
+async function claimsHeldWhileWorking(
+  on: SiteDatabase,
+  forMs: number
+): Promise<{ locked: Promise<void>; done: Promise<void> }> {
   const other = await adapterOn(on);
-  let release: () => void = () => undefined;
-  const released = new Promise<void>(resolve => {
-    release = resolve;
-  });
   let locked: () => void = () => undefined;
   const lockedNow = new Promise<void>(resolve => {
     locked = resolve;
   });
-  const holding = other.transaction(async tx => {
-    await tx.execute(`SELECT id FROM ${CLAIMS_TABLE} FOR UPDATE`);
-    locked();
-    await released;
-  });
-  holding.catch(() => undefined);
-  await lockedNow;
-  return {
-    release: async () => {
-      release();
-      await holding.catch(() => undefined);
-      await other.disconnect().catch(() => undefined);
-    },
-  };
+  const done = other
+    .transaction(async tx => {
+      await tx.execute(`SELECT id FROM ${CLAIMS_TABLE} FOR UPDATE`);
+      locked();
+      const until = Date.now() + forMs;
+      while (Date.now() < until) await tx.execute("SELECT pg_sleep(0.2)");
+    })
+    .finally(() => other.disconnect().catch(() => undefined));
+  return { locked: lockedNow, done };
 }
 
 describe("the address store's start-up passes within their bounds (postgresql)", () => {
@@ -230,6 +234,7 @@ describe("the address store's start-up passes within their bounds (postgresql)",
     hold = null;
     freezeOn = null;
     frozenWaiter = null;
+    failClaimDeletes = false;
     for (const cleanup of cleanups.splice(0)) await cleanup();
     await current?.destroy().catch(() => undefined);
     current = undefined;
@@ -404,19 +409,47 @@ describe("the address store's start-up passes within their bounds (postgresql)",
     expect(await held(next)).toEqual(settled);
   }, 180_000);
 
-  it("fails a build whose passes cannot get the claims within the bound, twice, naming why, rather than prerendering from them", async () => {
-    const on = await siteDatabase("postgresql", "pb_claims_build_bound");
+  it("lets a build's passes wait for another build's pass that works past the lock bound, and settles", async () => {
+    const on = await siteDatabase("postgresql", "pb_claims_build_waits");
     database = on;
-    await siteWithPagesToClaim(on);
+    const settled = await siteWithPagesToClaim(on);
 
-    // Another build's start holds every claim row for longer than both tries.
-    const elsewhere = await claimsHeldElsewhere(on);
-    cleanups.push(elsewhere.release);
+    // Another build's pass holds every claim row, working, for longer than
+    // two waits of the lock bound.
+    const elsewhere = await claimsHeldWhileWorking(on, 25_000);
+    cleanups.push(() => elsewhere.done.catch(() => undefined));
+    await elsewhere.locked;
     vi.stubEnv("NEXT_PHASE", "phase-production-build");
     const t = await boot(on);
+    const listing = await settledWithin(startupSettled(t), 60_000);
+    expect(listing.outcome).toBe("resolved");
+    // It waited for the holder rather than giving up at the lock bound.
+    expect(listing.ms).toBeGreaterThan(PASS_TRANSACTION_BOUNDS.lockWaitMs);
+    await elsewhere.done;
+    expect(await held(t)).toEqual(settled);
+  }, 180_000);
+
+  it("fails a build whose passes fail twice, naming why, rather than prerendering from them", async () => {
+    const on = await siteDatabase("postgresql", "pb_claims_build_fails");
+    database = on;
+    const first = await boot(on);
+    await startupSettled(first);
+    for (let n = 1; n <= 3; n += 1) {
+      await savePage(first, `Page ${n}`, `page-${n}`);
+    }
+    await startupSettled(first);
+    await first.destroy();
+    current = undefined;
+
+    // The build's pages' pass gives up the pages' old claims, and every try fails.
+    failClaimDeletes = true;
+    vi.stubEnv("NEXT_PHASE", "phase-production-build");
+    const t = await boot(on, [], undefined, "/p/{slug}");
     const listing = await settledWithin(startupSettled(t), 45_000);
     expect(listing.outcome).toBe("rejected");
-    expect(String(listing.error)).toMatch(/another build or start/i);
+    expect(String(listing.error)).toMatch(
+      /could not settle the address claims/i
+    );
     expect(String(listing.error)).toMatch(/pages/);
     expect(String(listing.error)).toMatch(/try the build again/i);
   }, 180_000);

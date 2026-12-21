@@ -12,12 +12,12 @@
  *   tears it down as soon as the hook returns, so passes it began could only
  *   hold its teardown. The next start that serves runs them, since no start
  *   that stopped part way leaves its mark.
- * - **Each pass transaction is bounded** (`PASS_TRANSACTION_BOUNDS`): a
- *   statement waits for a lock at most `lockWaitMs`, and a transaction left
- *   idle is ended by the server after `idleMs`, releasing its locks. A pass
- *   that meets a bound warns and leaves its page or collection to the next
- *   run, as any failure it meets does. PostgreSQL keeps the bounds; MySQL and
- *   SQLite run the work as given.
+ * - **Each pass transaction is bounded** (`passTransactionBounds`): one left
+ *   idle is ended by the server after `idleMs`, releasing its locks, and in a
+ *   start that serves a statement also waits for a lock at most `lockWaitMs`.
+ *   A pass that meets a bound warns and leaves its page or collection to the
+ *   next run, as any failure it meets does. PostgreSQL keeps the bounds;
+ *   MySQL and SQLite run the work as given.
  * - **A build never prerenders from claims it could not settle.** `next
  *   build` lists the addresses it prerenders once the passes end. Where they
  *   did not settle, it runs them once more; settling neither time, the build
@@ -33,15 +33,35 @@ import { NextlyError, type PluginContext } from "@nextlyhq/plugin-sdk";
 export type StartPurpose = NonNullable<PluginContext["startPurpose"]>;
 
 /**
- * The bounds every start-up pass transaction is opened with, on PostgreSQL.
+ * The bounds a start-up pass transaction may be opened with, on PostgreSQL.
  * A pass runs its statements back to back, so five seconds with none running
- * is a pass waiting on something it will not get; ten seconds for a lock
- * covers a save holding the same claims.
+ * is a pass waiting on something it will not get, or one whose process was
+ * paused; ten seconds for a lock covers a save holding the same claims.
  */
 export const PASS_TRANSACTION_BOUNDS = {
   lockWaitMs: 10_000,
   idleMs: 5_000,
 } as const;
+
+/**
+ * The bounds a pass transaction of a start that began for `purpose` is opened
+ * with. A build waits for a lock as long as its holder works: several build
+ * workers run the passes over the same claims, and against a distant
+ * database one worker's pass may work for minutes, so a waiter bounded at ten
+ * seconds would fail a build that only had to wait. A holder that stops
+ * working is still ended by its own idle bound, and two passes waiting on
+ * each other are ended by PostgreSQL's deadlock check, so a build never
+ * waits for good. A start that serves keeps both bounds: its passes hold no
+ * boot, and a request finding claims unsettled is answered by the next start.
+ */
+export function passTransactionBounds(purpose: StartPurpose | undefined): {
+  readonly lockWaitMs?: number;
+  readonly idleMs: number;
+} {
+  return purpose === "build"
+    ? { idleMs: PASS_TRANSACTION_BOUNDS.idleMs }
+    : PASS_TRANSACTION_BOUNDS;
+}
 
 /**
  * How long a teardown waits for the passes before it goes on without them.
@@ -54,7 +74,8 @@ export const PASS_TEARDOWN_WAIT_MS = 10_000;
 /**
  * Whether `error`, or one it was made over (`cause`, a few deep), is a pass
  * transaction meeting its bound: a statement that waited for a lock past
- * `lockWaitMs`, or a session the server ended after `idleMs` idle. Read by the
+ * `lockWaitMs` (55P03), or a session the server ended after `idleMs` idle
+ * inside a transaction (25P03; 57P05 for one idle outside any). Read by the
  * database's own codes, which survive every wrapping core adds.
  */
 function metPassBound(error: unknown): boolean {
@@ -62,7 +83,7 @@ function metPassBound(error: unknown): boolean {
   for (let depth = 0; depth < 8 && current !== undefined; depth += 1) {
     if (typeof current !== "object" || current === null) return false;
     const { code, cause } = current as { code?: unknown; cause?: unknown };
-    if (code === "55P03" || code === "57P05") return true;
+    if (code === "55P03" || code === "25P03" || code === "57P05") return true;
     current = cause;
   }
   return false;
@@ -135,13 +156,12 @@ export async function settleAtStart(
 export function unsettledBuildMessage(places: readonly string[]): string {
   const where =
     places.length === 0 ? "the address store" : [...new Set(places)].join(", ");
-  const seconds = PASS_TRANSACTION_BOUNDS.lockWaitMs / 1000;
   return (
     `The page builder could not settle the address claims of ${where} during this build, ` +
-    `in two tries: another build or start of this site held them past the ${String(seconds)} s ` +
-    `bound, or the database could not answer. Nothing was prerendered from them, since an ` +
-    `address not settled would answer not found. Try the build again once the other build ` +
-    `or start has finished.`
+    `in two tries: a pass stopped working inside its transaction, another build or start ` +
+    `of this site held the same claims in a way the database had to refuse, or the database ` +
+    `could not answer. Nothing was prerendered from them, since an address not settled would ` +
+    `answer not found. Try the build again once any other build or start has finished.`
   );
 }
 

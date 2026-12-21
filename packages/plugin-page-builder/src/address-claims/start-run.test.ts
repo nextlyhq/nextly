@@ -11,7 +11,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  boundedRun,
   PASS_TEARDOWN_WAIT_MS,
+  PASS_TRANSACTION_BOUNDS,
+  passTransactionBounds,
   runsStartPasses,
   settleAtStart,
   unsettledBuildMessage,
@@ -31,6 +34,63 @@ describe("which starts run the passes", () => {
     expect(runsStartPasses("build")).toBe(true);
     expect(runsStartPasses(undefined)).toBe(true);
     expect(runsStartPasses("plugin-hooks")).toBe(false);
+  });
+});
+
+describe("the bounds a pass transaction is opened with", () => {
+  it("is both bounds for a start that serves, and the idle bound alone in a build", () => {
+    expect(passTransactionBounds("serve")).toEqual(PASS_TRANSACTION_BOUNDS);
+    expect(passTransactionBounds(undefined)).toEqual(PASS_TRANSACTION_BOUNDS);
+    // A build waits for a working holder; one that stops is ended by its own
+    // idle bound.
+    expect(passTransactionBounds("build")).toEqual({
+      idleMs: PASS_TRANSACTION_BOUNDS.idleMs,
+    });
+  });
+});
+
+describe("a run of passes once a transaction met its bound", () => {
+  /** A failure carrying the database's code under a wrapper, as core raises it. */
+  const wrapped = (code: string) =>
+    Object.assign(new Error("wrapped"), {
+      cause: Object.assign(new Error("database"), { code }),
+    });
+
+  it.each([
+    ["waited for a lock past its bound", "55P03"],
+    ["was ended idle inside its transaction", "25P03"],
+  ])(
+    "refuses every later transaction at once after one %s, until reset",
+    async (_, code) => {
+      const opened = vi.fn();
+      const run = boundedRun(async <T>(work: (tx: string) => Promise<T>) => {
+        opened();
+        return work("tx");
+      });
+      await expect(
+        run.withTransaction(() => Promise.reject(wrapped(code)))
+      ).rejects.toThrow("wrapped");
+      await expect(
+        run.withTransaction(() => Promise.resolve("later"))
+      ).rejects.toThrow();
+      expect(opened).toHaveBeenCalledTimes(1);
+      run.reset();
+      await expect(
+        run.withTransaction(() => Promise.resolve("next run"))
+      ).resolves.toBe("next run");
+    }
+  );
+
+  it("goes on after a failure that is no bound", async () => {
+    const run = boundedRun(async <T>(work: (tx: string) => Promise<T>) =>
+      work("tx")
+    );
+    await expect(
+      run.withTransaction(() => Promise.reject(wrapped("23505")))
+    ).rejects.toThrow();
+    await expect(
+      run.withTransaction(() => Promise.resolve("later"))
+    ).resolves.toBe("later");
   });
 });
 
