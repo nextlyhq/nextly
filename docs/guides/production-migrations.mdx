@@ -1760,7 +1760,9 @@ ones, so the schema can be checked before anything is run again.
 
 Once the database has its [registry record](#the-first-nextly-migrate-on-this-release), every
 point a rollback can leave it at must have something recording the registry there: that point's
-own snapshot, or the registry baseline at the point the record was taken at.
+own snapshot, or the registry baseline at the point the record was taken at. Where the file at that
+point has no snapshot, as a translations table's file or one written by hand has none, the newest
+snapshot before it is what records the registry there.
 
 A rollback that brings the database back to the record's point, where the record keeps a
 baseline, undoes what the rolled-back migrations did to the registry and the permissions, and
