@@ -37,9 +37,24 @@ interface FoundRow {
 interface AskedSearch {
   q: string;
   answer: (rows: FoundRow[]) => void;
+  /** The search fails, as a server or network error would. */
+  fail: () => void;
 }
 
 const asked: AskedSearch[] = [];
+/** The opens the palette records, as the person picks. */
+const recorded = vi.hoisted(() => ({
+  picks: [] as unknown[],
+  /** The person's recently visited items, set per case. */
+  recent: [] as unknown[],
+}));
+vi.mock("@admin/hooks/queries/useRecentItems", async importOriginal => ({
+  ...(await importOriginal<object>()),
+  useRecentItems: () => ({ data: recorded.recent }),
+  useRecordPick: () => (target: unknown) => {
+    recorded.picks.push(target);
+  },
+}));
 /** The Singles the palette lists by name, set per case. */
 const listed = vi.hoisted(() => ({
   singles: [] as { slug: string; label: string }[],
@@ -52,7 +67,7 @@ vi.mock("@admin/lib/api/protectedApi", () => ({
       if (!url.pathname.endsWith("/admin-search")) {
         return Promise.reject(new Error(`unexpected read: ${path}`));
       }
-      return new Promise(resolve => {
+      return new Promise((resolve, reject) => {
         asked.push({
           q: url.searchParams.get("q") ?? "",
           answer: rows =>
@@ -60,6 +75,7 @@ vi.mock("@admin/lib/api/protectedApi", () => ({
               items: rows,
               meta: { total: rows.length, page: 1, limit: 8, totalPages: 1 },
             }),
+          fail: () => reject(new Error("The search could not be answered")),
         });
       });
     },
@@ -199,6 +215,8 @@ const SALE: FoundRow = {
 beforeEach(() => {
   asked.length = 0;
   listed.singles = [];
+  recorded.picks.length = 0;
+  recorded.recent = [];
   navigateTo.mockClear();
 });
 
@@ -348,14 +366,28 @@ describe("entries found by title", () => {
 
       const onPalette = (target: unknown) =>
         target instanceof Element && target.matches("[cmdk-root]");
-      const watching = add.mock.calls.filter(
-        ([type], index) =>
-          (type === "keydown" || type === "pointermove") &&
-          onPalette(add.mock.contexts[index])
-      );
+      const watching = add.mock.calls
+        .map(([type, listener], index) => ({
+          type,
+          listener,
+          target: add.mock.contexts[index],
+        }))
+        .filter(
+          ({ type, target }) =>
+            (type === "keydown" || type === "pointermove") && onPalette(target)
+        );
       expect(watching.length).toBe(2);
-      for (const [type, listener] of watching) {
-        expect(remove).toHaveBeenCalledWith(type, listener);
+      // Each taken off the element it was put on, not off another.
+      for (const { type, listener, target } of watching) {
+        expect(
+          remove.mock.calls.some(
+            ([removedType, removedListener], index) =>
+              removedType === type &&
+              removedListener === listener &&
+              remove.mock.contexts[index] === target
+          ),
+          `${String(type)} taken off the palette`
+        ).toBe(true);
       }
     } finally {
       add.mockRestore();
@@ -455,5 +487,129 @@ describe("entries found by title", () => {
 
     await waitFor(() => expect(optionsUnder("Entries")).toHaveLength(1));
     await waitFor(() => expect(highlighted()).toBe(optionsUnder("Entries")[0]));
+  });
+
+  it("still highlights the first entry after the pointer moved over the field, not a row", async () => {
+    listed.singles = [{ slug: "office", label: "Springfield office" }];
+    openPalette();
+    typeInto("spring");
+    const search = await searchFor("spring");
+    await waitFor(() => expect(highlighted()).toHaveTextContent(/Spring/));
+    // Over the field: no row is crossed, so the highlight has not moved.
+    fireEvent.pointerMove(screen.getByPlaceholderText("Search or jump to…"));
+
+    act(() => search.answer([LAUNCH]));
+
+    await waitFor(() => expect(highlighted()).toBe(optionsUnder("Entries")[0]));
+  });
+
+  it("says nothing was found only once the search for the text has answered with nothing", async () => {
+    openPalette();
+    typeInto("zqxwv");
+    const search = await searchFor("zqxwv");
+    // Still out: not shown, and not said by the list's status line.
+    expect(screen.queryByText("No results found.")).toBeNull();
+    expect(
+      document.querySelector('[data-slot="command-empty-status"]')
+        ?.textContent ?? ""
+    ).not.toContain("No results found.");
+
+    act(() => search.answer([]));
+
+    await waitFor(() =>
+      expect(screen.getAllByText("No results found.")).toHaveLength(1)
+    );
+  });
+
+  it("says nothing was found when the search fails, so the palette is never left blank", async () => {
+    openPalette();
+    typeInto("zqxwv");
+    const search = await searchFor("zqxwv");
+
+    act(() => search.fail());
+
+    await waitFor(() =>
+      expect(screen.getAllByText("No results found.")).toHaveLength(1)
+    );
+  });
+
+  it("records an entry opened from here as opened, as every pick is", async () => {
+    openPalette();
+    typeInto("spring");
+    const search = await searchFor("spring");
+    act(() => search.answer([LAUNCH, ABOUT]));
+    await waitFor(() => expect(highlighted()).toBe(optionsUnder("Entries")[0]));
+
+    fireEvent.keyDown(screen.getByPlaceholderText("Search or jump to…"), {
+      key: "Enter",
+    });
+
+    expect(recorded.picks).toEqual([
+      { targetType: "entry", targetSlug: "posts", entryId: "p1" },
+    ]);
+  });
+
+  it("never shows the recently visited items and the entries found together", async () => {
+    recorded.recent = [
+      {
+        targetType: "entry",
+        targetSlug: "posts",
+        entryId: "p9",
+        title: "Spring notes from last week",
+        openedAt: "2026-12-20T10:00:00.000Z",
+      },
+    ];
+    openPalette();
+    // The empty box: the recently visited items, and no search.
+    await waitFor(() => expect(headings()).toContain("Recently visited"));
+    expect(headings()).not.toContain("Entries");
+
+    typeInto("spring");
+    const search = await searchFor("spring");
+    act(() => search.answer([LAUNCH]));
+
+    await waitFor(() => expect(optionsUnder("Entries")).toHaveLength(1));
+    expect(headings()).not.toContain("Recently visited");
+  });
+
+  it("records the same open as a recently visited row for that entry, so the two keep one record", async () => {
+    openPalette();
+    typeInto("spring");
+    const search = await searchFor("spring");
+    act(() => search.answer([LAUNCH]));
+    await waitFor(() => expect(highlighted()).toBe(optionsUnder("Entries")[0]));
+    fireEvent.keyDown(screen.getByPlaceholderText("Search or jump to…"), {
+      key: "Enter",
+    });
+
+    // What a recently visited row for the same entry records: one target,
+    // which the record of opens keeps once.
+    const { recentTargetOf } = await vi.importActual<
+      typeof import("@admin/hooks/queries/useRecentItems")
+    >("@admin/hooks/queries/useRecentItems");
+    expect(recorded.picks).toEqual([
+      recentTargetOf({
+        targetType: "entry",
+        targetSlug: LAUNCH.slug,
+        entryId: LAUNCH.id,
+        title: LAUNCH.title,
+        openedAt: "2026-12-20T10:00:00.000Z",
+      }),
+    ]);
+  });
+
+  it("is never left waiting on a search for one character or only spaces", async () => {
+    openPalette();
+    const status = () =>
+      document.querySelector('[data-slot="command-empty-status"]');
+
+    for (const text of ["z", "   "]) {
+      typeInto(text);
+      // Longer than the wait before a search is asked.
+      await new Promise(resolve => setTimeout(resolve, 400));
+      // Nothing is asked, and the notice stays ready to be shown and said.
+      expect(asked).toEqual([]);
+      expect(status()).not.toBeNull();
+    }
   });
 });

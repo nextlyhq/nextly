@@ -30,10 +30,8 @@ import {
 } from "@nextlyhq/ui";
 import { useEffect, useRef, type JSX } from "react";
 
-import {
-  useAdminSearch,
-  type AdminSearchRow,
-} from "@admin/hooks/queries/useAdminSearch";
+import type { AdminSearchRow } from "@admin/hooks/queries/useAdminSearch";
+import { useRecordPick } from "@admin/hooks/queries/useRecentItems";
 import { navigateTo } from "@admin/lib/navigation";
 import { useDocumentAddress } from "@admin/lib/navigation/useDocumentAddress";
 
@@ -90,22 +88,31 @@ function statusText(status: string | undefined): string | undefined {
 
 export function EntrySearchResults({
   search,
+  rows,
   onSelect,
 }: {
   /** What the reader has typed in the palette. */
   search: string;
+  /**
+   * The rows found for it (`useAdminSearch`), asked for by the palette's list,
+   * which also reads whether the search is still out for its empty notice.
+   */
+  rows: readonly AdminSearchRow[];
   /** Closes the palette, then runs what the pick does. */
   onSelect: (run: () => void) => void;
 }): JSX.Element {
-  const { rows } = useAdminSearch(search);
   const addressOf = useDocumentAddress();
+  // An entry or Single opened from here is recorded as opened, as every pick
+  // from the palette is, whatever it opens in.
+  const recordPick = useRecordPick();
   // Nothing at all before the palette first highlights a row, not only "".
   const highlighted = useCommandHighlight() ?? "";
   const typed = search.trim();
 
   // Whether the person moved the highlight since typing this text: a key that
-  // moves it, or the pointer over the palette, which highlights what it
-  // crosses. Cleared when the text changes. Watched on this palette's own
+  // moves it, or the pointer over one of the palette's rows, which highlights
+  // what it crosses (over the field, or between rows, it moves nothing).
+  // Cleared when the text changes. Watched on this palette's own
   // element, found from a marker drawn whenever text is typed, so it sees only
   // this palette's keys; it only notes them, and never stops or prevents one.
   const marker = useRef<HTMLSpanElement>(null);
@@ -125,8 +132,12 @@ export function EntrySearchResults({
         (event.ctrlKey && MOVING_CTRL_KEYS.has(event.key));
       if (moves) moved.current = true;
     };
-    const onPointer = () => {
-      moved.current = true;
+    const onPointer = (event: Event) => {
+      if (
+        event.target instanceof Element &&
+        event.target.closest("[cmdk-item]")
+      )
+        moved.current = true;
     };
     palette.addEventListener("keydown", onKey);
     palette.addEventListener("pointermove", onPointer);
@@ -197,15 +208,24 @@ export function EntrySearchResults({
               key={value}
               value={value}
               onSelect={() =>
-                onSelect(() =>
+                onSelect(() => {
+                  recordPick(
+                    row.kind === "single"
+                      ? { targetType: "single", targetSlug: row.slug }
+                      : {
+                          targetType: "entry",
+                          targetSlug: row.slug,
+                          entryId: row.id,
+                        }
+                  );
                   navigateTo(
                     addressOf({
                       kind: row.kind === "single" ? "single" : "collection",
                       slug: row.slug,
                       ...(row.kind === "single" ? {} : { id: row.id }),
                     })
-                  )
-                )
+                  );
+                })
               }
             >
               <span className="min-w-0 truncate">{row.title}</span>

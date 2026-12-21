@@ -64,10 +64,15 @@ export function useAdminSearch(text: string): {
     enabled,
     staleTime: ADMIN_SEARCH_STALE_MS,
   });
-  if (!enabled) return { rows: [], searching: false };
-  // The text has changed since this answer's text was asked: its rows would
-  // be found for something no longer typed.
+  // Text too short to be searched: nothing is asked, nothing is pending.
+  if (typed.length < ADMIN_SEARCH_MIN_LENGTH) {
+    return { rows: [], searching: false };
+  }
+  // The text has changed since this answer's text was asked (the wait before
+  // it is asked included): its rows would be found for something no longer
+  // typed, and the text now typed is still to be searched.
   if (q !== typed) return { rows: [], searching: true };
+  // A search that failed is no longer pending: it has no rows to give.
   return {
     rows: Array.isArray(query.data?.items) ? query.data.items : [],
     searching: query.isFetching,

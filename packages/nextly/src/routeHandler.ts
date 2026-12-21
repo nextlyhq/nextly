@@ -972,7 +972,11 @@ async function handleGet(req: Request, params: string[]): Promise<Response> {
     params[0] === "admin-search" &&
     req.method === "GET"
   ) {
-    return withinBuiltInLimit(() => getAdminSearch(req));
+    // One language list from start to end, as every REST read: the search
+    // reads titles in the site's default language as it is now.
+    return withinBuiltInLimit(() =>
+      withCurrentLanguages(() => getAdminSearch(req))
+    );
   }
   if (params[0] === "admin-meta") {
     return withinBuiltInLimit(() => handleAdminMetaRequest());

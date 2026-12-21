@@ -29,6 +29,7 @@ import {
   usePluginMenuAction,
 } from "@admin/components/layout/sidebar/plugin-user-menu";
 import { ROUTES } from "@admin/constants/routes";
+import { useAdminSearch } from "@admin/hooks/queries/useAdminSearch";
 import {
   recentTargetOf,
   useRecentItems,
@@ -312,6 +313,10 @@ function PaletteResultsList({
 }): JSX.Element {
   const results = usePaletteResults();
   const { hasPermission } = useCurrentUserPermissions();
+  // Entries found by title, asked here once: their rows are drawn by
+  // `EntrySearchResults`, and while the search is out the list says nothing
+  // was found neither on screen nor to a screen reader.
+  const found = useAdminSearch(search);
   // The person's recently visited items, for the empty box: read again each
   // time the palette opens (this is drawn only while it is open), so an item
   // deleted or retitled since shows as it is now; drawn only while nothing
@@ -361,17 +366,25 @@ function PaletteResultsList({
       <CommandList>
         {/* "Nothing matched" only once every collection and Single is in: one
           still arriving, or on a page that failed, may be the one searched. */}
-        <CommandEmpty>
-          {lists.failed
-            ? "No results among what loaded."
-            : lists.complete
-              ? "No results found."
-              : "Still loading collections and Singles…"}
-        </CommandEmpty>
+        {/* Held back while entries are still being searched for the text: it
+          shows, and is said, once that search is answered or has failed. */}
+        {found.searching ? null : (
+          <CommandEmpty>
+            {lists.failed
+              ? "No results among what loaded."
+              : lists.complete
+                ? "No results found."
+                : "Still loading collections and Singles…"}
+          </CommandEmpty>
+        )}
         {/* Entries and Singles found by title, first, once text is typed:
           the server's search, as this reader. */}
         {search.trim() !== "" && (
-          <EntrySearchResults search={search} onSelect={onSelect} />
+          <EntrySearchResults
+            search={search}
+            rows={found.rows}
+            onSelect={onSelect}
+          />
         )}
         {drawn.map((group, index) => (
           <PaletteGroup
