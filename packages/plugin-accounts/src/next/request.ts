@@ -33,7 +33,7 @@ export async function requestHeaders(): Promise<RequestHeaders> {
   return next.headers();
 }
 
-/** The request's cookies, from `next/headers`, for an action to write. */
+/** The request's cookies, from `next/headers`: for an action to write, or a page to read. */
 export async function requestCookies(): Promise<RequestCookies> {
   const next = await import("next/headers");
   return next.cookies();

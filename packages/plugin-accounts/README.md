@@ -63,8 +63,42 @@ and options. A refusal is thrown with one of the plugin's `ACCOUNTS_*` codes.
 - **`requireAccount({ returnTo })`** answers the signed-in account in a server component, or
   sends the visitor to sign in and back. `currentAccount()` answers the account or `null`.
 - **Pages an email link lands on** spend the link only when the visitor confirms with a form,
-  never on opening. They send no referrer: `export const metadata = linkPageMetadata`, and
-  `linkPageHeaders(options)` in `next.config`'s `headers()`.
+  never on opening. By default the link's token stays in the page's address, where your page
+  reads it from `searchParams`, as before. **We recommend `linkTokens: "cookie"`**, which takes
+  it out:
+  1. Wire your site's Proxy (`proxy.ts` handing requests to `createNextlyProxy(config)`, as the
+     Proxy docs show).
+  2. In each link page, read the token with `linkPageToken`, not from `searchParams`:
+     `const link = await linkPageToken(options, "reset", await searchParams)`. Send `link.token`
+     in the form's hidden `token` field, and where it is `null` show `link.message` in place of
+     the form ("Your browser didn't keep this link…"). It works with the option off too, so
+     change the pages first.
+  3. Then pass `linkTokens: "cookie"` to `accounts()`.
+
+  With it on, the plugin answers a visitor arriving from the link with a redirect to the same
+  page without the token, keeps the token for 10 minutes in an HTTP-only cookie of that page's
+  own, and gives the page its referrer rule. `link.token` is then empty and the plugin's actions
+  and REST endpoints read the cookie, so the page, its scripts and what it loads never hold the
+  token; a code the form sends is used as it is. The one request that opens the link still
+  carries it, so your own server sees it once, in that request and its access log. A
+  confirmation that went through clears the cookie; a second link of the same kind, opened
+  before then, replaces the first. A page still reading `searchParams` finds no token once the
+  option is on, which is why it is off by default.
+
+  With the option off, or without the Proxy, set `linkPageHeaders(options)` in `next.config`'s
+  `headers()`: what these pages load, from your site or another, is then told the site's address
+  only, never the page's with the link's token. `export const metadata = linkPageMetadata` on
+  each page sends the same rule; the tag alone makes the form work, but the page's first loads
+  can still carry its full address, token included, to your own server. Don't set `no-referrer`
+  on them yourself: the form would fail until the page's JavaScript has loaded.
+  If your site renders the page builder's `<SiteCode>` in a layout that also holds these pages,
+  keep its scripts off them: the referrer rule doesn't stop a script on the page from reading a
+  token in the address or the form. Name them in `skip` from the same options, and keep `/admin`,
+  since your list replaces that default:
+  `<SiteCode slot="head" skip={["/admin", ...linkPageHeaders(options).map(rule => rule.source)]} />`.
+  That is all six pages at the paths you gave them, and one `<SiteCode>` naming a path skips it in
+  both places. On a site with a Next.js `basePath`, your page paths include it, since the links
+  are built on them, and `skip` adds it again: take it off them first.
 
 ### Invite-only sites
 

@@ -18,6 +18,7 @@ import { accountsError } from "./errors";
 import { ACCOUNTS_EVENTS } from "./flows/deps";
 import { primedPasswordPacer, type PasswordPacer } from "./flows/pacer";
 import { reportEveryAccountDeleted } from "./flows/uninstall";
+import { linkArrivalHandler } from "./http/link-arrival";
 import { accountKind } from "./http/principal";
 import { accountsRoutes } from "./http/routes";
 import {
@@ -124,6 +125,14 @@ export function buildAccounts(
       limits: accountsLimitRules(settings),
       principals: [accountKind(deps)],
       routes: [...accountsRoutes(deps), ...staffRoutes(deps)],
+      // Where the site asked for the cookie (`linkTokens`), a visitor
+      // arriving from an email link is sent on to the page without the
+      // token in its address, which a cookie keeps instead, and the page
+      // gets its referrer rule, on a site whose Proxy hands requests to
+      // Nextly. By default nothing is contributed, as before the option.
+      ...(settings.linkTokens === "cookie"
+        ? { proxy: [linkArrivalHandler(settings)] }
+        : {}),
       permissions: STAFF_PERMISSIONS,
       audit: STAFF_AUDIT,
       // The typed server functions, for other plugins; a site's own server
