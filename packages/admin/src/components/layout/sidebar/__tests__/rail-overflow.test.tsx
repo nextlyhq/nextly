@@ -93,6 +93,36 @@ describe("the rail's entries on a short window", () => {
     expect(document.querySelector("[data-rail-fade]")).toBeNull();
   });
 
+  it("drop the cue once the entries fit without More's slot, as a window resized taller leaves them", () => {
+    const list = renderRail(8);
+    // Short: the entries run 20px past the list, so More's slot shows.
+    sizeAndScroll(list, { scrollHeight: 420, clientHeight: 400, scrollTop: 0 });
+    const more = screen.getByRole("button", { name: "More" });
+    // The slot takes its 28px from the list; the entries fit the list with
+    // that height given back, as a fresh load at this size shows them.
+    Object.defineProperty(more.parentElement!, "offsetHeight", {
+      configurable: true,
+      value: 28,
+    });
+    sizeAndScroll(list, { scrollHeight: 420, clientHeight: 400, scrollTop: 0 });
+
+    expect(screen.queryByRole("button", { name: "More" })).toBeNull();
+    expect(document.querySelector("[data-rail-fade]")).toBeNull();
+  });
+
+  it("keep the cue where the entries run past even the slot's height", () => {
+    const list = renderRail(12);
+    sizeAndScroll(list, { scrollHeight: 800, clientHeight: 400, scrollTop: 0 });
+    const more = screen.getByRole("button", { name: "More" });
+    Object.defineProperty(more.parentElement!, "offsetHeight", {
+      configurable: true,
+      value: 28,
+    });
+    sizeAndScroll(list, { scrollHeight: 800, clientHeight: 400, scrollTop: 0 });
+
+    expect(screen.getByRole("button", { name: "More" })).toBeVisible();
+  });
+
   it("keep the foot outside the scrolling list, so it is always in view", () => {
     const list = renderRail(12);
     expect(list.contains(screen.getByTestId("rail-foot"))).toBe(false);

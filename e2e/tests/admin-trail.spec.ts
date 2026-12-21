@@ -116,6 +116,63 @@ test("on a crowded bar, the title is cut short and the way back keeps its whole 
   ).toBe(true);
 });
 
+test("a long Content group is cut short, its whole name a tooltip, and the title keeps room", async ({
+  page,
+}) => {
+  const long = "Quarterly investor relations announcements and filings";
+  const title = `Group trail post ${Date.now()}`;
+  const id = await createEntry(page.request, "posts", { title });
+  // The Content menu as the server arranges it, with Posts under a group
+  // whose name is longer than the bar has room for.
+  await page.route(
+    url => url.pathname === "/admin/api/admin-meta/content-menu",
+    async route => {
+      const response = await route.fetch();
+      const body = (await response.json()) as {
+        data?: { groups?: unknown[] };
+        groups?: unknown[];
+      };
+      const menu = body.data ?? body;
+      menu.groups = [
+        {
+          kind: "group",
+          key: "long-group",
+          name: long,
+          items: [{ kind: "collection", slug: "posts" }],
+        },
+      ];
+      await route.fulfill({ response, json: body });
+    }
+  );
+
+  await page.setViewportSize({ width: 1024, height: 900 });
+  await gotoAdmin(page, `/collections/posts/${id}`);
+  await waitForShellAnswers(page);
+  const trail = barTrail(page);
+  const group = trail.getByText(long, { exact: true });
+  await expect(group).toBeVisible();
+  const current = trail.locator('[aria-current="page"]');
+
+  // Cut short within its 10rem, its whole name a tooltip.
+  expect(
+    await group.evaluate(node => node.scrollWidth > node.clientWidth)
+  ).toBe(true);
+  await expect(
+    trail
+      .locator("li")
+      .filter({ has: page.getByText(long, { exact: true }) })
+      .locator("[title]")
+      .first()
+  ).toHaveAttribute("title", long);
+  const groupBox = await group.boundingBox();
+  const currentBox = await current.boundingBox();
+  expect(groupBox && currentBox).toBeTruthy();
+  expect(groupBox!.width).toBeLessThanOrEqual(160);
+  // The title keeps room on the bar, after the group, not under it.
+  expect(currentBox!.width).toBeGreaterThan(24);
+  expect(groupBox!.x + groupBox!.width).toBeLessThanOrEqual(currentBox!.x);
+});
+
 test("a Single's way back on a phone is Content, which opens the menu", async ({
   page,
 }) => {

@@ -262,6 +262,14 @@ const BACK_STEP_WIDE =
 const BACK_STEP_COMPACT = "min-w-0";
 
 /**
+ * The outer steps' size: Content and a Content menu group, short as a rule,
+ * keep their size, but a group's name has no length limit, and drawn whole
+ * it could push the current page out of view. Held to 10rem, a long one is cut
+ * short (its whole name a tooltip) and the title keeps the rest of the bar.
+ */
+const OUTER_STEP = "max-w-40 shrink-0";
+
+/**
  * A step's link or button classes: at least 24px each way, WCAG 2.2's
  * smallest target, also as the chevron alone on a phone.
  */
@@ -381,7 +389,11 @@ function TrailStep({
       );
     case "plain":
       return (
-        <span className={PLAIN_STEP_CLASS}>
+        // The whole name for a pointer, where a long group's is cut short.
+        <span
+          className={PLAIN_STEP_CLASS}
+          title={typeof step.label === "string" ? step.label : undefined}
+        >
           <TrailStepLabel label={step.label} />
         </span>
       );
@@ -432,7 +444,7 @@ export function BarTrail({
                 "flex items-center gap-1.5",
                 // The way back's size (`backStep`); the outer steps are short
                 // and keep theirs.
-                isBack ? backStep : "shrink-0",
+                isBack ? backStep : OUTER_STEP,
                 !isBack && narrow.hidden
               )}
             >

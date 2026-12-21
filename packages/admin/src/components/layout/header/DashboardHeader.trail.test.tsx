@@ -197,6 +197,22 @@ describe("the top bar's trail", () => {
     ).toEqual(["Blog posts"]);
   });
 
+  it("holds a long group name to 10rem, cut short with its whole name as a tooltip, so the title keeps the bar", () => {
+    const long = "Quarterly investor relations announcements and filings";
+    menu.groups = [{ ...POSTS_IN_BLOG[0], name: long }];
+    renderHeader(<Editor trail={ENTRY} title="Spring is here" />);
+
+    const group = within(trail()).getByText(long);
+    // jsdom lays nothing out, so the widths' rules are read instead.
+    expect(group.className).toMatch(/(^|\s)truncate(\s|$)/);
+    const step = group.closest("li")!;
+    expect(step.className).toMatch(/(^|\s)max-w-40(\s|$)/);
+    expect(group.closest("[title]")).toHaveAttribute("title", long);
+    // The title is the one that may shrink to make room.
+    const here = within(trail()).getByText("Spring is here");
+    expect(here.closest("li")?.className).toMatch(/(^|\s)min-w-0(\s|$)/);
+  });
+
   it("names a Single's place: Content, its group, then the Single by its name, with no link", () => {
     menu.groups = [
       {

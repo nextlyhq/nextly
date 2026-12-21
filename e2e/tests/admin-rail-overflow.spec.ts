@@ -102,20 +102,31 @@ async function tabTo(page: Page, target: Locator): Promise<void> {
 }
 
 /**
- * Whether `target`'s focus ring (2px around it) lies wholly inside the rail's
- * column and the window, so neither clips it.
+ * Whether `target`'s focus ring (2px around it) lies wholly inside the window
+ * and every box that clips it: the rail's column, and for an entry the
+ * scrolling list it sits in.
  */
-async function ringInside(page: Page, target: Locator): Promise<boolean> {
-  const column = await railColumn(page).boundingBox();
+async function ringInside(
+  page: Page,
+  target: Locator,
+  clips: Locator[]
+): Promise<boolean> {
   const box = await target.boundingBox();
   const size = page.viewportSize();
-  if (column === null || box === null || size === null) return false;
+  if (box === null || size === null) return false;
   const ring = 2;
-  return (
-    box.x - ring >= column.x &&
-    box.x + box.width + ring <= column.x + column.width &&
-    box.y - ring >= Math.max(column.y, 0) &&
-    box.y + box.height + ring <= Math.min(column.y + column.height, size.height)
+  const boxes = [{ x: 0, y: 0, width: size.width, height: size.height }];
+  for (const clip of clips) {
+    const clipBox = await clip.boundingBox();
+    if (clipBox === null) return false;
+    boxes.push(clipBox);
+  }
+  return boxes.every(
+    clip =>
+      box.x - ring >= clip.x &&
+      box.x + box.width + ring <= clip.x + clip.width &&
+      box.y - ring >= clip.y &&
+      box.y + box.height + ring <= clip.y + clip.height
   );
 }
 
@@ -143,7 +154,9 @@ test("keeps two entries in view on a window too short for the whole column, and 
   const last = lastEntry(page);
   await tabTo(page, last);
   await expect(last).toBeInViewport({ ratio: 1 });
-  expect(await ringInside(page, last)).toBe(true);
+  expect(await ringInside(page, last, [railColumn(page), railList(page)])).toBe(
+    true
+  );
 
   // The foot's last item, the account menu, is reached too, the column
   // scrolling to it, its focus ring unclipped.
@@ -152,7 +165,7 @@ test("keeps two entries in view on a window too short for the whole column, and 
   });
   await tabTo(page, account);
   await expect(account).toBeInViewport({ ratio: 1 });
-  expect(await ringInside(page, account)).toBe(true);
+  expect(await ringInside(page, account, [railColumn(page)])).toBe(true);
 });
 
 test("leaves the column unscrolled where the window holds it", async ({

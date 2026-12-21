@@ -75,7 +75,8 @@ export function RailColumn({
   named?: boolean;
 }): JSX.Element {
   const branding = useBranding();
-  const { listRef, overflow, measure, showMore } = useRailOverflow(children);
+  const { listRef, slotRef, overflow, measure, showMore } =
+    useRailOverflow(children);
   return (
     <aside
       className={cn(
@@ -157,7 +158,10 @@ export function RailColumn({
           has scrolled to the end, so the list does not change height and
           jump as the button comes and goes. */}
       {overflow.above || overflow.below ? (
-        <div className="flex h-7 shrink-0 items-center justify-center">
+        <div
+          ref={slotRef}
+          className="flex h-7 shrink-0 items-center justify-center"
+        >
           {overflow.below ? (
             <button
               type="button"
@@ -196,11 +200,13 @@ const EDGE_SLACK = 1;
  */
 function useRailOverflow(entries: ReactNode): {
   listRef: RefObject<HTMLElement | null>;
+  slotRef: RefObject<HTMLDivElement | null>;
   overflow: RailOverflow;
   measure: () => void;
   showMore: () => void;
 } {
   const listRef = useRef<HTMLElement | null>(null);
+  const slotRef = useRef<HTMLDivElement | null>(null);
   const [overflow, setOverflow] = useState<RailOverflow>({
     above: false,
     below: false,
@@ -208,8 +214,17 @@ function useRailOverflow(entries: ReactNode): {
   const measure = useCallback(() => {
     const list = listRef.current;
     if (list === null) return;
-    const above = list.scrollTop > EDGE_SLACK;
+    // While More's slot shows, it takes its height from the list. Entries
+    // that fit the list with that height given back are all in view once the
+    // slot goes, as a fresh load at this size shows them: measured as if the
+    // slot were not there, or a window resized taller keeps More for nothing.
+    const slot = slotRef.current?.offsetHeight ?? 0;
+    const fits =
+      list.scrollTop <= EDGE_SLACK &&
+      list.scrollHeight <= list.clientHeight + slot + EDGE_SLACK;
+    const above = !fits && list.scrollTop > EDGE_SLACK;
     const below =
+      !fits &&
       list.scrollTop + list.clientHeight < list.scrollHeight - EDGE_SLACK;
     // The same answer keeps the same object, so a scroll redraws nothing.
     setOverflow(prev =>
@@ -242,7 +257,7 @@ function useRailOverflow(entries: ReactNode): {
     });
   }, []);
 
-  return { listRef, overflow, measure, showMore };
+  return { listRef, slotRef, overflow, measure, showMore };
 }
 
 /**
