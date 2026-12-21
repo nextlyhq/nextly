@@ -577,9 +577,7 @@ export class NoticesService {
       {
         kind: input.kind,
         reopen: input.onRepeat === "reopen",
-        ...(input.keepStanding === undefined
-          ? {}
-          : { keepStanding: input.keepStanding }),
+        keepStanding: input.keepStanding,
       }
     );
     const replaced = reportedAt !== null;
@@ -1397,7 +1395,7 @@ export class NoticesService {
     repeat: {
       kind: NoticeKind<TData>;
       reopen: boolean;
-      keepStanding?: (standing: TData) => boolean;
+      keepStanding: ((standing: TData) => boolean) | undefined;
     }
   ): Promise<Date | null> {
     for (let attempt = 0; attempt < REPLACE_ATTEMPTS; attempt += 1) {
@@ -2110,7 +2108,7 @@ function writtenAfter(now: Date, replaced: unknown): Date {
 function keepsStanding<TData>(
   repeat: {
     kind: NoticeKind<TData>;
-    keepStanding?: (standing: TData) => boolean;
+    keepStanding?: ((standing: TData) => boolean) | undefined;
   },
   stored: unknown
 ): boolean {

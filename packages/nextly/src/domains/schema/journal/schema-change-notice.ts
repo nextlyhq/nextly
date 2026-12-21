@@ -132,7 +132,7 @@ export interface SchemaChangeNoticeDeps {
  * `nextly migrate`): a day, so a deploy that migrates hours before the site
  * restarts still reaches the super admins, in the hour it was applied.
  */
-export const CATCH_UP_HOURS = 24;
+const CATCH_UP_HOURS = 24;
 
 /** The journal's table. */
 const SCHEMA_EVENTS_TABLE = "nextly_schema_events";
@@ -465,6 +465,59 @@ async function onProductionDatabase(deps: SchemaChangeNoticeDeps) {
 }
 
 /**
+ * Bring every change's applier, superseded ones included, to the account's
+ * own spelling (`appliersOf`), in place, before any item is built: who made
+ * a change decides whose item leaves it out and what `seen` counts. Answers
+ * the appliers' names, by those ids.
+ */
+async function byAccountIds(
+  adapter: DrizzleAdapter,
+  byHour: ReadonlyMap<string, AppliedChange[]>
+): Promise<Map<string, string>> {
+  const every = [...byHour.values()].flat();
+  const { accountOf, names } = await appliersOf(
+    adapter,
+    once(every.flatMap(change => (change.by === null ? [] : [change.by])))
+  );
+  for (const change of every) {
+    if (change.by !== null) change.by = accountOf.get(change.by) ?? change.by;
+  }
+  return names;
+}
+
+/**
+ * Record, or update, each super admin's item for each hour: only where they
+ * have others' changes to hear of. No actor is named, since each item
+ * already leaves its reader's own changes out: the service would drop the
+ * whole item of the hour's newest applier, who must still hear of what
+ * others changed.
+ */
+async function recordEach(
+  notices: NoticesService,
+  hours: {
+    byHour: ReadonlyMap<string, AppliedChange[]>;
+    admins: readonly string[];
+    names: ReadonlyMap<string, string>;
+    labels: ReadonlyMap<string, string>;
+  }
+): Promise<void> {
+  for (const [occurrence, changes] of hours.byHour) {
+    for (const admin of hours.admins) {
+      const data = snapshotFor(admin, changes, hours.names, hours.labels);
+      if (data === null) continue;
+      await notices.record({
+        kind: SCHEMA_CHANGED_NOTICE,
+        userId: admin,
+        subjectId: SCHEMA_SUBJECT,
+        occurrence,
+        data,
+        keepStanding: standing => keepsStanding(standing, data),
+      });
+    }
+  }
+}
+
+/**
  * Record, or update, each super admin's item for the hour of a change just
  * applied, when the database is production's. Never throws: a failure is
  * logged once, and the apply it reports stands.
@@ -487,47 +540,16 @@ export async function recordSchemaChangeNotices(
     if (byHour.size === 0) return;
     const admins = await superAdmins(deps.adapter);
     if (admins.length === 0) return;
-    // Every change's applier, superseded ones included: who made a change
-    // decides whose item leaves it out and what `seen` counts, so each is
-    // brought to the account's own spelling before any item is built.
-    const { accountOf, names } = await appliersOf(
+    const names = await byAccountIds(deps.adapter, byHour);
+    const labels = await labelsOf(
       deps.adapter,
-      once(
-        [...byHour.values()]
-          .flat()
-          .flatMap(change => (change.by === null ? [] : [change.by]))
-      )
+      [...byHour.values()].flat().filter(change => change.status === "applied")
     );
-    for (const changes of byHour.values()) {
-      for (const change of changes) {
-        if (change.by !== null)
-          change.by = accountOf.get(change.by) ?? change.by;
-      }
-    }
-    const every = [...byHour.values()]
-      .flat()
-      .filter(change => change.status === "applied");
-    const labels = await labelsOf(deps.adapter, every);
-    const notices =
+    await recordEach(
       deps.notices ??
-      new NoticesService({ db: deps.adapter, logger: deps.logger });
-    for (const [occurrence, changes] of byHour) {
-      for (const admin of admins) {
-        // Already without the reader's own changes, so no actor is named:
-        // the service would drop the whole item of the hour's newest
-        // applier, who must still hear of what others changed.
-        const data = snapshotFor(admin, changes, names, labels);
-        if (data === null) continue;
-        await notices.record({
-          kind: SCHEMA_CHANGED_NOTICE,
-          userId: admin,
-          subjectId: SCHEMA_SUBJECT,
-          occurrence,
-          data,
-          keepStanding: standing => keepsStanding(standing, data),
-        });
-      }
-    }
+        new NoticesService({ db: deps.adapter, logger: deps.logger }),
+      { byHour, admins, names, labels }
+    );
   } catch (error) {
     deps.logger.warn(
       `The super admins' schema-change item was not recorded: ${error instanceof Error ? error.message : String(error)}. The schema change itself is applied.`
