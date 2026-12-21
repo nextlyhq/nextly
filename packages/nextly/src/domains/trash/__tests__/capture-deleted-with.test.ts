@@ -70,9 +70,7 @@ const tx = {
   ],
 };
 
-function captureRoot(
-  mayDeleteWith?: (collection: string) => Promise<boolean>
-) {
+function captureRoot(mayDeleteWith?: (collection: string) => Promise<boolean>) {
   return captureDeletedWith(
     tx as never,
     tx as never,
@@ -123,7 +121,10 @@ describe("asking whether the caller may delete what a delete takes", () => {
     const refused = await captureRoot(async collection => {
       asked.push(collection);
       return false;
-    }).then(() => undefined, (error: unknown) => error);
+    }).then(
+      () => undefined,
+      (error: unknown) => error
+    );
 
     expect(refused).toMatchObject({ code: "FORBIDDEN" });
     // What the caller is told names no collection; the log keeps them.

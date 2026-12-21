@@ -1060,8 +1060,7 @@ async function requireGroupRestorable(
   await requireGroupGranted(
     "restore",
     [...now.values()].filter(
-      (slug): slug is string =>
-        slug !== undefined && slug !== record.scopeSlug
+      (slug): slug is string => slug !== undefined && slug !== record.scopeSlug
     ),
     slug => holdsForGroup(caller, RESTORE_ACTION, slug),
     { collection: record.scopeSlug }
