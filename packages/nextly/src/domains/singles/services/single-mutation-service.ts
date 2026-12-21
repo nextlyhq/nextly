@@ -302,6 +302,14 @@ import {
   type SharedStructureShape,
   splitSharedStructure,
 } from "../../i18n/shared-structure";
+import {
+  answerWithTexts,
+  besideWritten,
+  NO_TRANSLATION,
+  readStoredTranslation,
+  withTranslation,
+  type StoredTranslation,
+} from "../../i18n/stored-translation";
 import { stopReleasesHolding } from "../../releases/early-stop";
 import { liveColumnNames } from "../../schema/pipeline/diff/introspect-live";
 import {
@@ -1142,14 +1150,13 @@ export class SingleMutationService extends BaseService {
     companion: CompanionSchema | null,
     writeLocale: string | undefined,
     tx?: { getDrizzle<T = unknown>(): T }
-  ): Promise<Record<string, unknown>> {
-    if (!companion || writeLocale === undefined) return {};
-    const row: Record<string, unknown> = { id };
-    await populateCompanionFields({
+  ): Promise<StoredTranslation> {
+    if (!companion || writeLocale === undefined) return NO_TRANSLATION;
+    return readStoredTranslation({
       db: (tx ?? this.adapter).getDrizzle<
-        Parameters<typeof populateCompanionFields>[0]["db"]
+        Parameters<typeof readStoredTranslation>[0]["db"]
       >(),
-      companionTable: companion.table,
+      companion,
       readiness:
         tx === undefined
           ? await resolveCompanionSchemaReadiness(this.adapter, companion)
@@ -1157,17 +1164,9 @@ export class SingleMutationService extends BaseService {
               this.adapter,
               companion.companionTableName
             ),
-      localizedFields: companion.localizedFields,
-      rows: [row],
-      localeChain: [writeLocale],
+      id,
+      language: writeLocale,
     });
-    // A field the read filled is set on `row`, its value `undefined` where the
-    // language holds none; nothing is set where there was nothing to read.
-    const values: Record<string, unknown> = {};
-    for (const field of companion.localizedFields) {
-      if (field.name in row) values[field.name] = row[field.name];
-    }
-    return values;
   }
 
   private translationsOf(
@@ -3455,7 +3454,8 @@ export class SingleMutationService extends BaseService {
       // for, its translated values included, rather than its own row alone.
       const hookOriginal = {
         ...existingDeserialized,
-        ...(await this.translationIn(existingDoc.id, companion, writeLocale)),
+        ...(await this.translationIn(existingDoc.id, companion, writeLocale))
+          .values,
         // The links its many-to-many fields hold, which neither its row nor
         // its translations have a column for (a translated one reads null
         // there), so a hook comparing old with new sees them as stored.
@@ -4160,6 +4160,8 @@ export class SingleMutationService extends BaseService {
       // durable, and a later save committed in between would be handed to
       // this one's hooks as its own.
       let writtenTranslation: Record<string, unknown> = {};
+      // What the language holds beside what this save wrote, for its answer.
+      let answeredTranslation = NO_TRANSLATION;
       // What it answers of its field groups, read likewise. Empty for a held
       // save, whose answer holds them itself.
       let answeredGroups: AnsweredFieldGroups = {};
@@ -7299,26 +7301,36 @@ export class SingleMutationService extends BaseService {
             before: previousDoc ?? undefined,
           });
           // After the in-transaction phase, whose writes go through this `tx`
-          // too, so the after-hooks see what the transaction commits; read
-          // only where there are after-hooks to hand it to. Decoded as the
+          // too, so the after-hooks and the answer have what the transaction
+          // commits; a held save answers with its pending change. Decoded as the
           // document is: a group or other JSON value comes back from the
           // translations table as stored, and laid over the decoded document
           // as such it would reach the hooks and the answer as text.
-          writtenTranslation = this.hookRegistry.hasHooks(
+          const hasAfterHooks = this.hookRegistry.hasHooks(
             "afterUpdate",
             hookCollection
-          )
-            ? this.queryService.deserializeJsonFields(
-                // The language's values alone, decoded as a document's are.
-                (await this.translationIn(
+          );
+          const stored =
+            held.answer && !hasAfterHooks
+              ? NO_TRANSLATION
+              : await this.translationIn(
                   existingDoc.id,
                   companion,
                   writeLocale,
                   tx
-                )) as SingleDocument,
-                fieldConfigs
-              )
-            : {};
+                );
+          const translation = {
+            ...stored,
+            // The language's values alone, decoded as a document's are.
+            values: this.queryService.deserializeJsonFields(
+              stored.values as SingleDocument,
+              fieldConfigs
+            ),
+          };
+          writtenTranslation = hasAfterHooks ? translation.values : {};
+          answeredTranslation = held.answer
+            ? NO_TRANSLATION
+            : besideWritten(translation, companionData);
           answeredGroups = held.answer
             ? {}
             : await answeredFieldGroups({
@@ -7493,7 +7505,12 @@ export class SingleMutationService extends BaseService {
           singleMeta.tableName
         );
       };
-      updatedDoc = await expanded(updatedDoc);
+      updatedDoc = await expanded(
+        withTranslation(
+          updatedDoc,
+          answeredTranslation.values
+        ) as SingleDocument
+      );
 
       // 11. Execute afterChange hooks (afterUpdate equivalent for Singles)
       // Held like the field hooks above. What a hook returns reshapes the
@@ -7531,6 +7548,7 @@ export class SingleMutationService extends BaseService {
           this.queryService.deserializeJsonFields(held.answer, fieldConfigs)
         );
       }
+      answerWithTexts(updatedDoc, answeredTranslation.inside);
       // Everything that takes values out of the answer comes after this.
       answerWithFieldGroups(updatedDoc, answeredGroups);
 

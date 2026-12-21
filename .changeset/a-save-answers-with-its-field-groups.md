@@ -33,6 +33,8 @@ Saving an entry or a Single now answers with its field groups too. They were lef
 
 A new instance in a list now has its id at once. Saving again keeps it, along with its text in other languages; before, a second save without the id stored it as a new one.
 
+A save that left out a repeater or a group answered with its rows but without their texts. If that answer was sent back, or if somebody unpublished a document in the admin and saved again before the page had read it, those texts were deleted, without a message. The answer now holds every repeater and group whole, for entries and Singles. A Single's answer also has the translated fields the save didn't name.
+
 Through the API, a create, an update and a saved Single answer with the field groups as a read of them would, in the language you saved. Fields you may not read and passwords are left out. A bulk update and a duplicated entry do the same. Hooks, webhooks and events get what they always did.
 
 So these answers have new fields. If your API client refuses fields it does not know, or uses types written from an earlier answer, add the field groups there. Nothing was removed or renamed.
