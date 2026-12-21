@@ -35,6 +35,18 @@ const canConnect = async (url: string): Promise<boolean> => {
 const sleep = (ms: number) =>
   new Promise<void>(resolve => setTimeout(resolve, ms));
 
+/** The database's code on `error`, or on one it was made over (`cause`). */
+function codeIn(error: unknown): unknown {
+  let current: unknown = error;
+  for (let depth = 0; depth < 8; depth += 1) {
+    if (typeof current !== "object" || current === null) return undefined;
+    const { code, cause } = current as { code?: unknown; cause?: unknown };
+    if (typeof code === "string" && /^[0-9A-Z]{5}$/.test(code)) return code;
+    current = cause;
+  }
+  return undefined;
+}
+
 /** Ends the session `pid` from a connection of the test's own. */
 async function endSession(pid: number): Promise<void> {
   const client = new pg.Client({ connectionString: TEST_DB_URL });
@@ -101,7 +113,14 @@ describe("a PostgreSQL transaction whose session is ended while it is idle", asy
       await sleep(500);
       ended();
 
-      await expect(running).rejects.toThrow();
+      const failure = await running.then(
+        () => undefined,
+        (error: unknown) => error
+      );
+      expect(failure).toBeDefined();
+      // It names what ended the session (57P01, ended by an operator), not
+      // only the "not queryable" its next statement met.
+      expect(codeIn(failure)).toBe("57P01");
       expect(unhandled).toEqual([]);
       // The adapter still answers, on a connection of its own.
       await expect(adapter.executeQuery("SELECT 1 AS one")).resolves.toEqual([
@@ -110,6 +129,33 @@ describe("a PostgreSQL transaction whose session is ended while it is idle", asy
     },
     30_000
   );
+
+  it("fails with the idle bound's own code when the server ends the session at that bound", async () => {
+    unhandled.length = 0;
+    let started: () => void = () => undefined;
+    const idle = new Promise<void>(resolve => {
+      started = resolve;
+    });
+    const running = adapter.withTransactionBounds({ idleMs: 1_000 }, () =>
+      adapter.transaction(async tx => {
+        await tx.execute("SELECT 1");
+        started();
+        // Idle past the bound: the server ends the session, then this goes on.
+        await sleep(1_800);
+        await tx.execute("SELECT 1");
+      })
+    );
+    running.catch(() => undefined);
+    await idle;
+    const failure = await running.then(
+      () => undefined,
+      (error: unknown) => error
+    );
+    // 25P03: idle_in_transaction_session_timeout, which a caller reads to
+    // learn its transaction met the bound.
+    expect(codeIn(failure)).toBe("25P03");
+    expect(unhandled).toEqual([]);
+  }, 30_000);
 
   it.each([
     ["ends it by its own idle bound", "bound"],

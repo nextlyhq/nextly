@@ -1023,7 +1023,14 @@ export class PostgresAdapter extends DrizzleAdapter {
       released = true;
       client.release(error);
     };
+    // The error the server ended the session with, which names why (an idle
+    // bound, 25P03; an operator, 57P01). node-postgres fails every later
+    // statement with a plain "not queryable" error instead, so a transaction
+    // that failed after its session ended reports this one: a caller reading
+    // the database's code learns what ended it.
+    let sessionError: Error | undefined;
     const sessionEnded = (error: Error) => {
+      sessionError ??= error;
       discard = error;
       release(error);
     };
@@ -1063,11 +1070,15 @@ export class PostgresAdapter extends DrizzleAdapter {
       options
     );
     client.removeListener("error", sessionEnded);
+    const outcome =
+      !settled.committed && sessionError !== undefined
+        ? { ...settled, error: sessionError }
+        : settled;
     // node-postgres destroys a client released with an error or `true`, and
     // pools one released with nothing. Released before anything held runs,
     // so an effect that opens a transaction takes one client, not two.
     release(discard);
-    return settled;
+    return outcome;
   }
 
   /**

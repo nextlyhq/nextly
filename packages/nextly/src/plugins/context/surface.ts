@@ -210,7 +210,8 @@ export interface PluginContext {
    * @experimental What this start began for (`StartPurpose`): `serve` to answer requests,
    * `build` inside `next build`, `plugin-hooks` inside a command that boots the site only to run
    * plugin hooks and tears it down once they return. A plugin leaves out background work only a
-   * serving start can finish. Read only. Left out by a context made outside a start.
+   * serving start can finish. Read only. Taken as the context is made: one made outside a
+   * start reads the purpose the last start published, `serve` before any has.
    */
   readonly startPurpose?: StartPurpose;
 
