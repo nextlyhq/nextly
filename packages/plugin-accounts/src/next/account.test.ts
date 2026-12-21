@@ -109,9 +109,16 @@ describe("the signed-in account for a server component", () => {
   });
 });
 
+/**
+ * The value is the point, for all six pages and by either way. `no-referrer`
+ * makes a browser post the form with `Origin: null` until the page's
+ * JavaScript runs, which Next.js refuses, so the visitor's press fails.
+ * `same-origin` sends the page's whole address, the link's token in it, with
+ * every request to the site itself, and so into the site's own logs.
+ */
 describe("a page a link from an email lands on", () => {
-  it("sends no referrer, by its metadata and by its header", () => {
-    expect(linkPageMetadata).toEqual({ referrer: "no-referrer" });
+  it("sends the site's address only, by its metadata and by its header", () => {
+    expect(linkPageMetadata).toEqual({ referrer: "strict-origin" });
     expect(
       linkPageHeaders({
         origin: ORIGIN,
@@ -127,7 +134,7 @@ describe("a page a link from an email lands on", () => {
         "/account/invitation",
       ].map(source => ({
         source,
-        headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
+        headers: [{ key: "Referrer-Policy", value: "strict-origin" }],
       }))
     );
   });
