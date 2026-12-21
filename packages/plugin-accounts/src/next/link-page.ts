@@ -32,10 +32,11 @@ const LINK_PAGES = [
 const LINK_PAGE_REFERRER = "strict-origin";
 
 /**
- * The metadata for a page a link from an email lands on: it sends the
- * site's address only, so the token in the page's own address never reaches
- * another site, an image host or an analytics report. `export const metadata
- * = linkPageMetadata` on each such page.
+ * The metadata for a page a link from an email lands on, with the same rule
+ * as `linkPageHeaders`: `export const metadata = linkPageMetadata` on each
+ * such page. The tag alone makes the form work, but the page's first loads
+ * can still carry its full address, token included, to the site's own
+ * server: set the header as well.
  *
  * @experimental
  */
@@ -50,7 +51,8 @@ export const linkPageMetadata: {
  * email lands on, at the paths the plugin's options give them, for
  * `headers()` in `next.config`: `async headers() { return
  * linkPageHeaders(accountsOptions); }`, with the options the site passes to
- * `accounts()`.
+ * `accounts()`. The header is what keeps the token in the page's address out
+ * of what the page loads, from the site itself or another.
  *
  * @experimental
  * @throws `ACCOUNTS_INVALID_OPTIONS` for an option outside its bounds

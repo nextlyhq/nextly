@@ -29,6 +29,6 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-The pages an email link opens, such as a password reset or an invitation, now work before their JavaScript has loaded, and without JavaScript. Pressing the button there failed with a server error, because the accounts plugin told the browser to send no referrer, and a browser then leaves out where the form came from, which Next.js requires. `linkPageMetadata` and `linkPageHeaders` from `@nextlyhq/plugin-accounts/next` now send `strict-origin`: the site's address, never the page's own with the link's token.
+The pages an email link opens, such as a password reset or an invitation, now work before their JavaScript has loaded, and without JavaScript. Pressing the button there failed with a server error, because the accounts plugin told the browser to send no referrer, and a browser then leaves out where the form came from, which Next.js requires. `linkPageMetadata` and `linkPageHeaders` from `@nextlyhq/plugin-accounts/next` now send `strict-origin`, which tells others the site's address, never the page's own with the link's token.
 
-A site that uses these two has nothing to change; one that set `no-referrer` on such a page by hand, or wrote that value into a type, should use `strict-origin` instead.
+A site that uses both has nothing to change. Set the header with `linkPageHeaders` in `next.config`: the tag from `linkPageMetadata` alone makes the form work, but the page's first loads can still carry its full address, token included, to the site's own server. A site that set `no-referrer` on such a page by hand, or wrote that value into a type, should use `strict-origin` instead.

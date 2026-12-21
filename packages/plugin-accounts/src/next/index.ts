@@ -45,8 +45,9 @@
  *
  * **Links from emails.** A link's page shows what the link will do and
  * spends its token only when the visitor confirms with a form, never on
- * opening; it sends the site's address only, never its own with the token
- * (`linkPageMetadata`, `linkPageHeaders`), and a confirming form that names a
+ * opening; with the header from `linkPageHeaders` it sends the site's address
+ * only, never its own with the token (`linkPageMetadata` alone makes the
+ * form work, not more), and a confirming form that names a
  * `next` takes the token out of the address once it is spent.
  *
  * Everything here is `@experimental` until the plugin graduates.

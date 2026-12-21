@@ -63,10 +63,12 @@ and options. A refusal is thrown with one of the plugin's `ACCOUNTS_*` codes.
 - **`requireAccount({ returnTo })`** answers the signed-in account in a server component, or
   sends the visitor to sign in and back. `currentAccount()` answers the account or `null`.
 - **Pages an email link lands on** spend the link only when the visitor confirms with a form,
-  never on opening. What they load, from your site or another, is told the site's address only,
-  never the page's with the link's token: `export const metadata = linkPageMetadata`, and
-  `linkPageHeaders(options)` in `next.config`'s `headers()`. Don't set `no-referrer` on them
-  yourself: the form would fail until the page's JavaScript has loaded.
+  never on opening. Set `linkPageHeaders(options)` in `next.config`'s `headers()`: what these
+  pages load, from your site or another, is then told the site's address only, never the page's
+  with the link's token. `export const metadata = linkPageMetadata` on each page sends the same
+  rule; the tag alone makes the form work, but the page's first loads can still carry its full
+  address, token included, to your own server. Don't set `no-referrer` on them yourself: the form
+  would fail until the page's JavaScript has loaded.
   If your site renders the page builder's `<SiteCode>` in a layout that also holds these pages,
   keep its scripts off them: the referrer rule doesn't stop a script on the page from reading the
   token in the address. Name them in `skip` from the same options, and keep `/admin`, since your
