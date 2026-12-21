@@ -239,7 +239,7 @@ function readStoredToken(
     ? { token }
     : {
         token,
-        issue: `tokens[${index}] has a purpose that cannot be used: it must be padding, margin, gap or any.`,
+        issue: `tokens[${index}] has a purpose that cannot be used: it must be padding, margin, gap, any or width.`,
       };
 }
 
