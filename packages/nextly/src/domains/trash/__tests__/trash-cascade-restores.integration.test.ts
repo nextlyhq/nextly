@@ -12,7 +12,10 @@
  * - an entry of a collection renamed since, refused as if its collection were gone;
  * - a link from a surviving entry to two entries of the group, judged changed because the other
  *   was not back yet;
- * - cached reads of the restored entries, and of what points at them, left as they were.
+ * - cached reads of the restored entries, and of what points at them, left as they were;
+ * - a group deleted, restored or emptied by a person who may not do that to every collection in
+ *   it (done in part, or refused naming a collection they may not read), and an emptying's
+ *   activity rows or its count of what it takes leaving out, or naming, entries of the group.
  *
  * @module domains/trash/__tests__/trash-cascade-restores.integration.test
  */
@@ -113,6 +116,20 @@ afterEach(async () => {
   current = undefined;
   vi.unstubAllEnvs();
 });
+
+/**
+ * A refusal as its caller is told it: its code, its message and its public
+ * data, so a test can hold that none of them names what it must not.
+ */
+function publicRefusalOf(error: unknown): unknown {
+  return NextlyError.is(error)
+    ? {
+        code: error.code,
+        message: error.publicMessage,
+        data: error.publicData,
+      }
+    : error;
+}
 
 /** A relationship to `target` with what deleting the target does, maybe required. */
 function pointsAt(
@@ -1521,6 +1538,205 @@ describe.each(getConfiguredTestDialects())(
         ).item
       ).toMatchObject({ restored: true });
       expect(await read(t, BOOKS, book)).toBeDefined();
+    });
+
+    it.each([
+      { way: "a delete", many: false },
+      { way: "a bulk delete", many: true },
+    ])(
+      "refuses $way, changing nothing and naming no collection, to a person who may not delete every collection it would take entries of",
+      async ({ many }) => {
+        const t = await boot(dialect);
+        const { author, book } = await authorWithBook(t);
+        // May read and delete authors, and not books.
+        const deleter = await userWhoMay(t, "trashgrp-deleter", "read", [
+          AUTHORS,
+        ]);
+        await grantTo(t, deleter, "delete", [AUTHORS]);
+        const both = await userWhoMay(t, "trashgrp-deletes-both", "read", [
+          AUTHORS,
+        ]);
+        await grantTo(t, both, "delete", [AUTHORS, BOOKS]);
+        // The refusal each way answers it, or undefined where it deleted.
+        const deleteAs = async (user: string) => {
+          const as = { user: { id: user }, overrideAccess: false };
+          if (many) {
+            const [failure] = (
+              await t.nextly.bulkDelete({
+                collection: AUTHORS,
+                ids: [author],
+                ...as,
+              })
+            ).failures;
+            return failure === undefined
+              ? undefined
+              : { code: failure.code, message: failure.message };
+          }
+          return t.nextly
+            .delete({ collection: AUTHORS, id: author, ...as })
+            .then(() => undefined, publicRefusalOf);
+        };
+
+        const refused = await deleteAs(deleter);
+
+        expect(refused).toMatchObject({
+          code: "FORBIDDEN",
+          message: expect.stringContaining("other collections"),
+        });
+        expect(JSON.stringify(refused)).not.toContain(BOOKS);
+        // Nothing changed: both entries stand, and the trash is empty.
+        expect(await read(t, AUTHORS, author)).toBeDefined();
+        expect(await read(t, BOOKS, book)).toBeDefined();
+        expect((await t.nextly.trash.list({})).items).toEqual([]);
+
+        // A person who may delete books too deletes the group.
+        expect(await deleteAs(both)).toBeUndefined();
+        expect(await read(t, BOOKS, book)).toBeUndefined();
+        expect(
+          (await t.nextly.trash.list({})).items.map(item => item.itemId)
+        ).toEqual([author]);
+      }
+    );
+
+    it("refuses an emptying, removing nothing and naming no collection, to a person who may not empty every collection in the group", async () => {
+      const t = await boot(dialect);
+      const { author, book } = await authorWithBook(t);
+      await t.nextly.delete({ collection: AUTHORS, id: author });
+      // May read and empty authors, and not empty books.
+      const emptier = await userWhoMay(t, "trashgrp-emptier", "read", [
+        AUTHORS,
+      ]);
+      await grantTo(t, emptier, "empty", [AUTHORS]);
+      const as = { user: { id: emptier }, overrideAccess: false };
+
+      // Named, unnamed, and what one would remove are refused alike.
+      const refusals = await Promise.all(
+        [
+          { collection: AUTHORS },
+          {},
+          { collection: AUTHORS, describe: true },
+        ].map(query =>
+          t.nextly.trash
+            .empty({ ...query, ...as })
+            .then(() => undefined, publicRefusalOf)
+        )
+      );
+
+      for (const refused of refusals) {
+        expect(refused).toMatchObject({
+          code: "FORBIDDEN",
+          message: expect.stringContaining("other collections"),
+        });
+        expect(JSON.stringify(refused)).not.toContain(BOOKS);
+      }
+      expect(
+        (await t.nextly.trash.list({})).items.map(item => item.itemId)
+      ).toEqual([author]);
+
+      // A person who may empty books too removes the group, and the activity
+      // log records the book it took as removed too.
+      const both = await userWhoMay(t, "trashgrp-empties-both", "read", [
+        AUTHORS,
+      ]);
+      await grantTo(t, both, "empty", [AUTHORS, BOOKS]);
+      const before = new Set(
+        (await t.adapter.select<{ id: unknown }>("activity_log")).map(row =>
+          String(row.id)
+        )
+      );
+      const { removed } = (
+        await t.nextly.trash.empty({
+          collection: AUTHORS,
+          user: { id: both },
+          overrideAccess: false,
+        })
+      ).item;
+
+      expect(removed.map(item => item.itemId)).toEqual([author]);
+      expect((await t.nextly.trash.list({})).items).toEqual([]);
+      const written = (
+        await t.adapter.select<{
+          id: unknown;
+          action: unknown;
+          collection: unknown;
+          entryId: unknown;
+        }>("activity_log")
+      )
+        .filter(row => !before.has(String(row.id)))
+        .map(row => [row.action, row.collection, String(row.entryId)])
+        .sort();
+      expect(written).toEqual(
+        [
+          ["delete", AUTHORS, author],
+          ["delete", BOOKS, book],
+        ].sort()
+      );
+    });
+
+    it("counts in what an emptying would remove only the entries taken in collections the person may read, and says there are more", async () => {
+      const t = await boot(dialect);
+      const { author } = await authorWithBook(t);
+      await t.nextly.delete({ collection: AUTHORS, id: author });
+      // May empty both, and read authors only.
+      const emptier = await userWhoMay(t, "trashgrp-counter", "read", [
+        AUTHORS,
+      ]);
+      await grantTo(t, emptier, "empty", [AUTHORS, BOOKS]);
+      const describe = async (as: Record<string, unknown>) =>
+        (
+          await t.nextly.trash.empty({
+            collection: AUTHORS,
+            describe: true,
+            ...as,
+          })
+        ).item.removed;
+
+      const [shown] = await describe({
+        user: { id: emptier },
+        overrideAccess: false,
+      });
+      const [trusted] = await describe({});
+
+      expect(shown).not.toHaveProperty("deletedWith");
+      expect(shown).toMatchObject({ deletedWithMore: true });
+      expect(trusted).toMatchObject({ deletedWith: 1 });
+      expect(trusted).not.toHaveProperty("deletedWithMore");
+    });
+
+    it("refuses the group's restore, naming no collection, where the restore permission of another collection in it is one the trash did not make", async () => {
+      const t = await boot(dialect);
+      const { author } = await authorWithBook(t);
+      await t.nextly.delete({ collection: AUTHORS, id: author });
+      const restorer = await userWhoMay(t, "trashgrp-restorer-of", "read", [
+        AUTHORS,
+      ]);
+      await grantTo(t, restorer, "restore", [AUTHORS, BOOKS]);
+      // Books' restore permission keeps its grant, but is filed under no
+      // group now: the trash's own seeding did not make it, so the trash
+      // does not act on it.
+      await t.adapter.update(
+        "permissions",
+        { permissionGroup: null },
+        {
+          and: [
+            { column: "action", op: "=", value: "restore" },
+            { column: "resource", op: "=", value: BOOKS },
+          ],
+        }
+      );
+
+      const refused = await t.nextly.trash
+        .restore({ id: author, user: { id: restorer }, overrideAccess: false })
+        .then(() => undefined, publicRefusalOf);
+
+      expect(refused).toMatchObject({
+        code: "FORBIDDEN",
+        message: expect.stringContaining("other collections"),
+      });
+      expect(JSON.stringify(refused)).not.toContain(BOOKS);
+      expect(
+        (await t.nextly.trash.list({})).items.map(item => item.itemId)
+      ).toEqual([author]);
     });
 
     it("never shows a taken value of an entry it took to a person who may not read its collection", async () => {

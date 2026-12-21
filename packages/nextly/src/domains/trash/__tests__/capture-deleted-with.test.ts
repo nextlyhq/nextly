@@ -12,6 +12,8 @@ import { PgDialect } from "drizzle-orm/pg-core";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const statements: SQL[] = [];
+/** How many entries the walk has read whole, as it keeps each it takes. */
+let captured = 0;
 /** How many rows point at the deleted entry, of which the database answers up to the bound. */
 let pointing = 0;
 
@@ -38,12 +40,10 @@ vi.mock(
 );
 
 vi.mock("../capture-entry", () => ({
-  captureEntry: async () => ({
-    tables: [],
-    links: [],
-    languageRevisions: [],
-    incoming: [],
-  }),
+  captureEntry: async () => {
+    captured += 1;
+    return { tables: [], links: [], languageRevisions: [], incoming: [] };
+  },
 }));
 
 const { captureDeletedWith } = await import("../capture-deleted-with");
@@ -70,7 +70,9 @@ const tx = {
   ],
 };
 
-function captureRoot() {
+function captureRoot(
+  mayDeleteWith?: (collection: string) => Promise<boolean>
+) {
   return captureDeletedWith(
     tx as never,
     tx as never,
@@ -80,12 +82,14 @@ function captureRoot() {
       fieldGroupTables: [],
       fieldGroups: [],
       tableExists: async () => true,
+      ...(mayDeleteWith === undefined ? {} : { mayDeleteWith }),
     }
   );
 }
 
 beforeEach(() => {
   statements.length = 0;
+  captured = 0;
 });
 
 describe("reading what a delete takes with an entry", () => {
@@ -108,5 +112,51 @@ describe("reading what a delete takes with an entry", () => {
     pointing = 500;
 
     expect((await captureRoot()).members).toHaveLength(500);
+  });
+});
+
+describe("asking whether the caller may delete what a delete takes", () => {
+  it("refuses before reading any entry of a collection the caller may not delete, naming none", async () => {
+    pointing = 3;
+    const asked: string[] = [];
+
+    const refused = await captureRoot(async collection => {
+      asked.push(collection);
+      return false;
+    }).then(() => undefined, (error: unknown) => error);
+
+    expect(refused).toMatchObject({ code: "FORBIDDEN" });
+    // What the caller is told names no collection; the log keeps them.
+    const told = refused as { publicMessage?: unknown; publicData?: unknown };
+    expect(
+      JSON.stringify([told.publicMessage, told.publicData ?? null])
+    ).not.toContain("kids");
+    expect(asked).toEqual(["kids"]);
+    expect(captured).toBe(0);
+  });
+
+  it("asks each collection once, however many of its entries it takes", async () => {
+    pointing = 3;
+    const asked: string[] = [];
+
+    const { members } = await captureRoot(async collection => {
+      asked.push(collection);
+      return true;
+    });
+
+    expect(members).toHaveLength(3);
+    expect(asked).toEqual(["kids"]);
+  });
+
+  it("asks nothing where the delete takes no other entry", async () => {
+    pointing = 0;
+    const asked: string[] = [];
+
+    await captureRoot(async collection => {
+      asked.push(collection);
+      return false;
+    });
+
+    expect(asked).toEqual([]);
   });
 });
