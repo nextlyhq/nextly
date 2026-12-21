@@ -231,15 +231,31 @@ export function undoneGroup(
   stored: unknown,
   page: PlannedPage
 ): Record<string, unknown> | undefined {
-  const now =
-    isRecord(stored) && isRecord(stored[SEO_GROUP]) ? stored[SEO_GROUP] : {};
-  const back: Record<string, unknown> = {};
-  for (const [name, value] of Object.entries(page.writes)) {
-    if (comparable(now[name]) === comparable(value)) {
-      back[name] = page.seo[name] ?? null;
-    }
-  }
-  return Object.keys(back).length === 0 ? undefined : seoWith(now, back);
+  const held = heldPlaces(stored, page);
+  if (held.length === 0) return undefined;
+  const back = Object.fromEntries(
+    held.map(name => [name, page.seo[name] ?? null])
+  );
+  return seoWith(groupOf(stored), back);
+}
+
+/** A version's `seo` group as stored, or an empty one. */
+function groupOf(stored: unknown): Record<string, unknown> {
+  return isRecord(stored) && isRecord(stored[SEO_GROUP])
+    ? stored[SEO_GROUP]
+    : {};
+}
+
+/**
+ * The places of a version as stored that still hold what the import wrote
+ * there: the ones putting it back would set back, and the ones left holding
+ * the import's value where it is not put back.
+ */
+function heldPlaces(stored: unknown, page: PlannedPage): string[] {
+  const now = groupOf(stored);
+  return Object.entries(page.writes)
+    .filter(([name, value]) => comparable(now[name]) === comparable(value))
+    .map(([name]) => name);
 }
 
 /**
@@ -311,8 +327,24 @@ export function refusedBeforeStoring(error: unknown): boolean {
   return BEFORE_STORING.some(code => NextlyError.isCode(error, code));
 }
 
-/** A version written as a step of its own, which a later refusal puts back. */
-export type Written = PlannedPage[];
+/**
+ * A version written as a step of its own, which a later refusal puts back,
+ * with the revisions that tell its write apart from a save made after it.
+ */
+export interface WrittenStep {
+  page: PlannedPage;
+  /** The revision the write named: the version as it stood before it. */
+  from: string | undefined;
+  /**
+   * The revision the write left the version at, once it answered. Absent
+   * where it was refused as it answered, so whether it stored anything, and
+   * at which revision, is not known.
+   */
+  at?: string;
+}
+
+/** The versions written as steps, in the order they were written. */
+export type Written = WrittenStep[];
 
 /**
  * Write a version outside the transaction as the actor, then read it back
@@ -336,34 +368,43 @@ export async function writeStep(
   // its answer is drawn, and putting back undoes only what is there. A
   // refusal made before anything is stored takes the note back, so a value
   // someone else saved meanwhile is never undone as if it were the import's.
-  written.push(page);
+  // The revision it is written over is noted with it, and the one it leaves
+  // once it answers, so putting back can tell the import's write from a
+  // save made after it.
+  const step: WrittenStep = { page, from: revFor(revs, page) };
+  written.push(step);
   let rev: string | undefined;
   try {
     rev = await writeVersion(
       plan,
       page,
       seoWith(page.seo, page.writes),
-      revFor(revs, page),
+      step.from,
       "actor"
     );
   } catch (error) {
     if (refusedBeforeStoring(error)) written.pop();
     throw refusalAbout(publishRefusalAbout(error, page), page.label);
   }
+  if (rev !== undefined) step.at = rev;
   revs.set(revKey(page), rev);
   refuseDroppedValues(await storedVersion(page), page.writes, page.id);
 }
 
 /**
  * Put each version written as a step back as it was stored, newest first,
- * as the site, at the revision the import left it at.
+ * as the site, while it is still at the revision the import left it at.
+ * Answers whether every one was put back: a version saved since keeps that
+ * save, and is answered as not put back where it still holds a value the
+ * import wrote.
  */
 export async function putBack(
   plan: ImportPlan,
   written: Written
 ): Promise<boolean> {
   let restored = true;
-  for (const page of [...written].reverse()) {
+  for (const step of [...written].reverse()) {
+    const { page } = step;
     try {
       const left = await leftWhereItIs(page);
       if (left !== undefined) {
@@ -375,7 +416,22 @@ export async function putBack(
         restored = false;
         continue;
       }
-      await putOneBack(plan, page);
+      const kept = await putOneBack(plan, step);
+      if (kept.length > 0) {
+        // Each place named still holds the import's value, kept so as not
+        // to undo the save made since.
+        plan.engine.ctx.logger.warn(
+          "An imported version was saved since the import wrote it, so it is not put back",
+          {
+            type: page.type,
+            id: page.id,
+            locale: page.locale,
+            form: page.form,
+            fields: kept,
+          }
+        );
+        restored = false;
+      }
     } catch (error) {
       // Logged, and answered as not put back, so the refusal says part of
       // the import may be in place rather than that nothing was written.
@@ -413,16 +469,36 @@ async function leftWhereItIs(page: PlannedPage): Promise<string | undefined> {
 }
 
 /**
- * Put one written version back, read again as stored: at the revision it
- * is at now, and only in the places still holding what the import wrote,
- * so a save someone made since is never undone.
+ * Whether a written version is as the import left it, judged by the
+ * revision it is at `now`: the one the import's write answered, or, where
+ * that write was refused as it answered, the one it was written over (it
+ * stored nothing, and nobody saved since).
  */
-async function putOneBack(plan: ImportPlan, page: PlannedPage): Promise<void> {
+function stillTheImports(step: WrittenStep, now: unknown): boolean {
+  const rev = isRecord(now) ? now._rev : undefined;
+  if (typeof rev !== "string") return false;
+  return step.at !== undefined ? rev === step.at : rev === step.from;
+}
+
+/**
+ * Put one written version back, read again as stored: only while it is at
+ * the revision the import left it at, and only in the places still holding
+ * what the import wrote. A save made since moved its revision, and a value
+ * it saved may be the same as the import's, so a version saved since is left
+ * as it is, never written over. Answers the places left holding the import's
+ * value, none where it was put back or nothing of the import's is there.
+ */
+async function putOneBack(
+  plan: ImportPlan,
+  step: WrittenStep
+): Promise<string[]> {
+  const { page } = step;
   const now = await storedVersion(page);
   const back = undoneGroup(now, page);
   // Nothing of the import's is there any more: someone changed every place
   // since, or the write kept none of it.
-  if (back === undefined) return;
+  if (back === undefined) return [];
+  if (!stillTheImports(step, now)) return heldPlaces(now, page);
   const rev = isRecord(now) ? now._rev : undefined;
   await writeVersion(
     plan,
@@ -431,6 +507,7 @@ async function putOneBack(plan: ImportPlan, page: PlannedPage): Promise<void> {
     typeof rev === "string" ? rev : undefined,
     "site"
   );
+  return [];
 }
 
 /**

@@ -30,7 +30,12 @@ import { noSocialCardRules } from "../../social/card";
 import { rulesFromOptions } from "../../structured-data/rules";
 import { siteActor } from "../actor";
 import { applyImport, planImport, type ImportEngine } from "../plan";
-import type { DryRunBody, ImportReportEntry, ImportSource } from "../contract";
+import {
+  IMPORT_PARTLY_APPLIED,
+  type DryRunBody,
+  type ImportReportEntry,
+  type ImportSource,
+} from "../contract";
 
 /** The old SEO group each type keeps, translated where `localized` is set. */
 function meta(localized: boolean) {
@@ -452,6 +457,41 @@ function engineOf(): ImportEngine {
       pagePermissions: false,
     },
   };
+}
+
+/** `target` with its methods bound to it, and `name` answered by `instead`. */
+function replacing<T extends object>(
+  target: T,
+  name: PropertyKey,
+  instead: unknown
+): T {
+  return new Proxy(target, {
+    get(object, key) {
+      if (key === name) return instead;
+      const value: unknown = Reflect.get(object, key, object);
+      return typeof value === "function" ? value.bind(object) : value;
+    },
+  });
+}
+
+/**
+ * The import engine as the site, with `between` run once the versions
+ * written as steps are written and before the import's transaction starts:
+ * a save someone makes while the import is under way.
+ */
+function engineSavingBetween(between: () => Promise<void>): ImportEngine {
+  const engine = engineOf();
+  const { collections } = engine.ctx.services;
+  const withTransaction: typeof collections.withTransaction = async work => {
+    await between();
+    return collections.withTransaction(work);
+  };
+  const services = replacing(
+    engine.ctx.services,
+    "collections",
+    replacing(collections, "withTransaction", withTransaction)
+  );
+  return { ...engine, ctx: replacing(engine.ctx, "services", services) };
 }
 
 describe.each(getConfiguredTestDialects())(
@@ -1048,6 +1088,116 @@ describe.each(getConfiguredTestDialects())(
           .filter(entry => entry.set.length > 0)
           .map(entry => [entry.label, entry.locale, entry.version, entry.set]);
       expect(wanted(after)).toEqual(wanted(run));
+    });
+
+    it("keeps a save made after the import wrote a version when a later save fails, and puts back the rest", async () => {
+      const { t } = await boot(dialect, { languages: true });
+      const about = await create(
+        t,
+        "pages",
+        { title: "About", slug: "about", meta: { seoTitle: "About us" } },
+        "en"
+      );
+      await save(
+        t,
+        "pages",
+        about,
+        { title: "Über uns", meta: { seoTitle: "Wer wir sind" } },
+        "de"
+      );
+      for (const [locale, title, seoTitle] of [
+        ["en", "Home", "Welcome"],
+        ["de", "Start", "Willkommen"],
+      ]) {
+        await t.nextly.updateSingle({
+          slug: "home",
+          locale,
+          data: { _overwrite: true, title, meta: { seoTitle } },
+        } as never);
+      }
+      // An editor opens the German home page the import has just written,
+      // changes its title, and saves it back with the title it was given.
+      const editorSaves = async () => {
+        const counting = saves;
+        saves = undefined;
+        const read = await home(t, "de");
+        await t.nextly.updateSingle({
+          slug: "home",
+          locale: "de",
+          data: { _rev: read._rev, title: "Startseite", seo: read.seo },
+        } as never);
+        saves = counting;
+      };
+      const plan = await planImport(engineSavingBetween(editorSaves), {
+        source: SOURCE,
+      });
+      // Both languages of the home page and the German About page are
+      // written as steps; the English About page on the transaction.
+      const steps = plan.pages.filter(page => !page.inTransaction);
+      expect(steps.map(page => [page.type, page.locale]).sort()).toEqual([
+        ["pages", "de"],
+        ["single:home", "de"],
+        ["single:home", "en"],
+      ]);
+      expect(plan.pages.filter(page => page.inTransaction)).toHaveLength(1);
+      // The transaction's save fails, after the editor's save.
+      saves = 0;
+      failing = steps.length + 1;
+      const refusal: unknown = await applyImport(plan).then(
+        () => undefined,
+        (error: unknown) => error
+      );
+      failing = undefined;
+      saves = undefined;
+
+      // The editor's save is kept whole, the imported title it saved with it.
+      const german = await home(t, "de");
+      expect(german.title).toBe("Startseite");
+      expect(typedTitle(german)).toBe("Willkommen");
+      // Every version nobody saved since is put back.
+      expect(typedTitle(await home(t, "en"))).toBe("");
+      for (const locale of ["en", "de"]) {
+        expect(typedTitle(await version(t, "pages", about, { locale }))).toBe(
+          ""
+        );
+      }
+      // The refusal says part of the import is still in place.
+      expect(refusal).toMatchObject({ code: IMPORT_PARTLY_APPLIED });
+    });
+
+    it("puts back a working draft written as a step when nothing was saved since, as the refusal it was", async () => {
+      const { t } = await boot(dialect, { languages: false });
+      const pricing = await create(t, "notes", {
+        title: "Pricing",
+        slug: "pricing",
+        status: "published",
+        meta: { seoTitle: "Plans" },
+      });
+      await save(t, "notes", pricing, { title: "Pricing (new)" });
+      const plan = await planImport(engineOf(), { source: SOURCE });
+      // The draft is written as a step, its published version on the
+      // transaction after it.
+      expect(
+        plan.pages.map(page => [page.write, page.inTransaction]).sort()
+      ).toEqual([
+        ["held", false],
+        ["live", true],
+      ]);
+      saves = 0;
+      failing = 2;
+      const refusal: unknown = await applyImport(plan).then(
+        () => undefined,
+        (error: unknown) => error
+      );
+      failing = undefined;
+      saves = undefined;
+
+      expect(
+        typedTitle(await version(t, "notes", pricing, { draft: true }))
+      ).toBe("");
+      expect(typedTitle(await version(t, "notes", pricing))).toBe("");
+      expect(refusal).toBeInstanceOf(Error);
+      expect(refusal).not.toMatchObject({ code: IMPORT_PARTLY_APPLIED });
     });
   }
 );
