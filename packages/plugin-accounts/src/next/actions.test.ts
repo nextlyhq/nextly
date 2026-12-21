@@ -20,6 +20,7 @@ import {
   changePasswordAction,
   initialAccountFormState,
   resendVerificationAction,
+  resetPasswordAction,
   signInAction,
   signOutAction,
   verifyAddressAction,
@@ -36,7 +37,8 @@ class Redirected extends Error {
 
 const next = vi.hoisted(() => ({
   headers: new Headers(),
-  jar: { set: vi.fn() },
+  jar: { set: vi.fn(), get: vi.fn() },
+  cookies: new Map<string, string>(),
   server: undefined as unknown,
 }));
 
@@ -105,6 +107,12 @@ const signedIn = vi.fn(() =>
 beforeEach(() => {
   next.headers = new Headers({ origin: ORIGIN });
   next.jar.set.mockReset();
+  next.cookies = new Map();
+  next.jar.get.mockReset();
+  next.jar.get.mockImplementation((name: string) => {
+    const value = next.cookies.get(name);
+    return value === undefined ? undefined : { name, value };
+  });
   signedIn.mockClear();
 });
 
@@ -307,5 +315,106 @@ describe("where an action sends the visitor", () => {
         )
       )
     ).toBe("/account/verify/sent");
+  });
+});
+
+/**
+ * The cookie that keeps a link's token once the Proxy took it out of the
+ * page's address: a confirmation that went through clears it, so the token
+ * is held no longer than it is needed; a refused one keeps it, so the
+ * visitor can try again.
+ */
+describe("a link page's form", () => {
+  it("clears that page's own token cookie once the confirmation went through", async () => {
+    serve({
+      resetPassword: () =>
+        Promise.resolve({ message: "Password set.", cookies: [] }),
+    });
+
+    expect(
+      await resetPasswordAction(
+        initialAccountFormState,
+        form({ token: "t", password: "a new long password" })
+      )
+    ).toEqual({ status: "done", message: "Password set.", signedIn: false });
+    expect(next.jar.set).toHaveBeenCalledTimes(1);
+    expect(next.jar.set).toHaveBeenCalledWith(
+      "__Host-nx-account-link-reset",
+      "",
+      {
+        httpOnly: true,
+        sameSite: "lax",
+        path: "/",
+        secure: true,
+        maxAge: 0,
+      }
+    );
+  });
+
+  it("reads the token from that page's cookie when the form sends none, so the page never held it", async () => {
+    const reset = vi.fn(() =>
+      Promise.resolve({ message: "Password set.", cookies: [] })
+    );
+    serve({ resetPassword: reset });
+    next.cookies.set("__Host-nx-account-link-reset", "kept-token");
+    next.cookies.set("__Host-nx-account-link-verify", "other-kind");
+
+    await resetPasswordAction(
+      initialAccountFormState,
+      form({ token: "", password: "a new long password" })
+    );
+    expect(reset).toHaveBeenCalledWith(
+      expect.objectContaining({ token: "kept-token" })
+    );
+  });
+
+  it("uses the token the form sends, as a site without the Proxy has it", async () => {
+    const reset = vi.fn(() =>
+      Promise.resolve({ message: "Password set.", cookies: [] })
+    );
+    serve({ resetPassword: reset });
+    next.cookies.set("__Host-nx-account-link-reset", "kept-token");
+
+    await resetPasswordAction(
+      initialAccountFormState,
+      form({ token: "from-address", password: "a new long password" })
+    );
+    expect(reset).toHaveBeenCalledWith(
+      expect.objectContaining({ token: "from-address" })
+    );
+  });
+
+  it("keeps it when the confirmation is refused", async () => {
+    serve({
+      resetPassword: () =>
+        Promise.reject(
+          accountsError("ACCOUNTS_INVALID_INPUT", {}, { reason: "too-short" })
+        ),
+    });
+
+    expect(
+      await resetPasswordAction(
+        initialAccountFormState,
+        form({ token: "t", password: "short" })
+      )
+    ).toMatchObject({ status: "refused", code: "ACCOUNTS_INVALID_INPUT" });
+    expect(next.jar.set).not.toHaveBeenCalled();
+  });
+
+  it("leaves link cookies alone in an action no link leads to", async () => {
+    serve({ signIn: signedIn });
+
+    await sentTo(
+      signInAction(
+        initialAccountFormState,
+        form({ address: "dana@example.com", password: "x" })
+      )
+    );
+    expect(next.jar.set).toHaveBeenCalledTimes(1);
+    expect(next.jar.set).toHaveBeenCalledWith(
+      "__Host-nx-account",
+      "session-token",
+      expect.anything()
+    );
   });
 });

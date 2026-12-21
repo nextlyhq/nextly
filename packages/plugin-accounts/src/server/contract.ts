@@ -1,6 +1,7 @@
 import type { InvitationData } from "../flows/invitations";
 import type { SignedInAccount } from "../flows/sessions";
 import type { CookieKind, CookieWrite } from "../http/cookies";
+import type { LinkPage } from "../http/link-arrival";
 
 /**
  * A visitor as the server functions see them: the limiter's key for their
@@ -285,4 +286,14 @@ export interface AccountsServer {
   signInPath(returnTo?: string): string;
   /** How to write a cookie change: its name, value and attributes. */
   cookieWrite(change: AccountCookieChange): CookieWrite;
+  /**
+   * The cookie that keeps a link page's token, which the site's Proxy set
+   * when the visitor arrived from the link: its name, which the page's
+   * action reads the token by when the form sends none, and the write that
+   * removes it once the confirmation went through.
+   */
+  linkCookie(page: LinkPage): {
+    readonly name: string;
+    readonly clear: CookieWrite;
+  };
 }
