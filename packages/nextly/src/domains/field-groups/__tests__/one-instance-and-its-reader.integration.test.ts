@@ -292,18 +292,23 @@ describeEachDialect("a value taken from live and its reader", dialect => {
         const { by, path } = await heldWithout(kind, place);
         const events = async () =>
           (
-            await t!.adapter.select<{ type: string; payload: unknown }>(
-              "nextly_events",
-              {}
-            )
+            await t!.adapter.select<{
+              id: string;
+              type: string;
+              payload: unknown;
+            }>("nextly_events", {})
           ).map(
-            ({ type, payload }) =>
-              ({ type, ...(parsed(payload) as Doc) }) as Doc & { type: string }
+            ({ id, type, payload }) =>
+              ({ ...(parsed(payload) as Doc), rowId: id, type }) as Doc & {
+                type: string;
+                rowId: string;
+              }
           );
         // What a held save itself records is followed up on its own; here only the publish counts.
-        const before = (await events()).length;
+        // Told apart by id: a database needn't hand the rows back in the order they were written.
+        const before = new Set((await events()).map(({ rowId }) => rowId));
         await by.allowed.ok(by.allowed.save(path, "en", published));
-        const sent = (await events()).slice(before);
+        const sent = (await events()).filter(({ rowId }) => !before.has(rowId));
         // The control: the change went live and its publish was recorded.
         expect(JSON.stringify(sent)).toContain("waiting words");
         // The value is live already where it was taken from: the publish neither empties it nor

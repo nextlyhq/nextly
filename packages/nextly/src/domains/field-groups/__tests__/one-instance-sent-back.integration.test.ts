@@ -329,17 +329,41 @@ describeEachDialect("one instance, sent back", dialect => {
               ({ versionNo }) => versionNo != null
             ).length;
           };
-          /** The fields the newest event names as changed. */
-          const named = async () => {
-            const rows = await t!.adapter.select<{
-              payload: unknown;
-              occurredAt?: unknown;
-            }>("nextly_events");
-            const { payload } = rows.at(-1)!;
-            const event = (
-              typeof payload === "string" ? JSON.parse(payload) : payload
-            ) as { changedFields: string[] };
-            return event.changedFields.filter(name =>
+          /** Every event recorded so far, by what it holds. */
+          const events = async () =>
+            (
+              await t!.adapter.select<{
+                id: string;
+                type: string;
+                payload: unknown;
+              }>("nextly_events")
+            ).map(
+              ({ id, type, payload }) =>
+                ({
+                  ...((typeof payload === "string"
+                    ? JSON.parse(payload)
+                    : payload) as Doc),
+                  rowId: id,
+                  type,
+                }) as Doc & {
+                  rowId: string;
+                  type: string;
+                  changedFields: string[];
+                }
+            );
+          /**
+           * The fields named as changed by the one update event `act` records. Told apart by id: a
+           * database needn't hand the rows back in the order they were written.
+           */
+          const named = async (act: () => Promise<unknown>) => {
+            const before = new Set((await events()).map(({ rowId }) => rowId));
+            await act();
+            const updates = (await events()).filter(
+              event =>
+                !before.has(event.rowId) && event.type.endsWith(".updated")
+            );
+            expect(updates).toHaveLength(1);
+            return updates[0].changedFields.filter(name =>
               ["title", "lead", "fixed", "many", "box"].includes(name)
             );
           };
@@ -371,12 +395,15 @@ describeEachDialect("one instance, sent back", dialect => {
 
         it("to the fields an event names", async () => {
           const { save, sent, named } = await unchanged();
-          await save({ ...(await sent()), title: "two", ...published });
-          expect(await named()).toEqual(["title"]);
+          expect(
+            await named(async () =>
+              save({ ...(await sent()), title: "two", ...published })
+            )
+          ).toEqual(["title"]);
 
+          // What a held save itself records is followed up on its own; here only the publish counts.
           await save({ ...(await sent()), title: "three" });
-          await save(published);
-          expect(await named()).toEqual(["title"]);
+          expect(await named(() => save(published))).toEqual(["title"]);
         });
 
         it.each([true, false])(
@@ -441,20 +468,17 @@ describeEachDialect("one instance, sent back", dialect => {
                 })
               );
             };
-            /** The numbered versions, and which parts hold a waiting change. */
-            const recorded = async () => {
-              const rows = await t!.adapter.select<{
-                versionNo: number | null;
-                locale: string | null;
-              }>("nextly_versions", {});
-              return {
-                versions: rows.filter(row => row.versionNo !== null).length,
-                waiting: rows
-                  .filter(row => row.versionNo === null)
-                  .map(row => String(row.locale))
-                  .sort(),
-              };
-            };
+            /**
+             * The numbered versions. Whether such a save starts a waiting change of the shared part
+             * is followed up on its own.
+             */
+            const recorded = async () =>
+              (
+                await t!.adapter.select<{ versionNo: number | null }>(
+                  "nextly_versions",
+                  {}
+                )
+              ).filter(row => row.versionNo !== null).length;
             await save("1.250000", true, published);
             // What sending the stored value back as it is leaves.
             await save("1.250000", true);
@@ -473,7 +497,7 @@ describeEachDialect("one instance, sent back", dialect => {
             }
             // The control: another number, in the other shape, is a change.
             await save("1.250001", true);
-            expect((await recorded()).versions).toBe(before.versions + 1);
+            expect(await recorded()).toBe(before + 1);
           }
         );
       });
