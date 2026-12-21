@@ -778,7 +778,7 @@ function EditorBody<TFieldValues extends FieldValues>({
   // list on an entry whose collection opens in the builder, else the form;
   // while a header is edited, after Done has asked about its changes. To the
   // form, past each held component setting written first.
-  const toForm = useLeavingWithHeldSettings(mount.writeHeldSettings, done);
+  const toForm = useLeavingWithHeldSettings(mount.writeHeldBeforeLeaving, done);
   const leave = regionLeave(regionEditing, back?.go ?? toForm);
   const openAsForm = regionLeave(regionEditing, toForm);
   const {

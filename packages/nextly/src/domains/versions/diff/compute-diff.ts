@@ -26,7 +26,9 @@ import {
   SYSTEM_COLUMNS,
   type SystemColumnEntity,
 } from "../../../lib/system-columns";
+import { isDecimalText, sameDecimal } from "../../../shared/lib/decimal-text";
 import { normalizeStoredValue } from "../../../shared/lib/normalize-stored-value";
+import { isDecimalOfRow } from "../../field-groups/decimals-by-value";
 import { extractFieldGroupReferences } from "../../field-groups/storage/field-group-field-type";
 import { readFieldGroupType } from "../../field-groups/storage/field-group-type-key";
 import { documentSystemKeys } from "../snapshot-system-keys";
@@ -536,6 +538,34 @@ function valueNode(
 }
 
 /**
+ * An exact decimal, compared by its digits: the same number written two ways
+ * has not changed, and two that differ past what a JavaScript number holds
+ * have. Such a number is shown as it is stored, or both would look the same.
+ */
+function decimalNode(
+  meta: NodeMeta,
+  field: FieldConfig,
+  rawBefore: unknown,
+  rawAfter: unknown,
+  before: unknown,
+  after: unknown
+): FieldDiff {
+  const shown = (raw: unknown, read: unknown) =>
+    isDecimalText(raw) && !sameDecimal(raw, read) ? raw : read;
+  return valueNode(
+    meta,
+    shown(rawBefore, before),
+    shown(rawAfter, after),
+    pickFieldDisplay(field),
+    statusFromPresence(
+      before,
+      after,
+      !sameDecimal(rawBefore, rawAfter) && !dequal(rawBefore, rawAfter)
+    )
+  );
+}
+
+/**
  * One side of a source comparison, with its presence decided from the RAW
  * stored value.
  *
@@ -976,6 +1006,9 @@ function diffField(
   if (isWordDiffable(field)) return textNode(meta, before, after);
   if (isSourceField(field)) {
     return sourceFieldNode(meta, field, rawBefore, rawAfter, before, after);
+  }
+  if (isDecimalOfRow(field)) {
+    return decimalNode(meta, field, rawBefore, rawAfter, before, after);
   }
   return valueNode(meta, before, after, pickFieldDisplay(field));
 }

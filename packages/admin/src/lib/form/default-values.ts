@@ -48,6 +48,17 @@ export function storedValueOf(
   return data?.[name] ?? data?.[toSnakeCase(name)];
 }
 
+/**
+ * Whether `data` names a value for the field, `null` among them: under its own
+ * name or its column name, as {@link storedValueOf} reads them.
+ */
+export function answersField(
+  data: Record<string, unknown>,
+  name: string
+): boolean {
+  return data[name] !== undefined || data[toSnakeCase(name)] !== undefined;
+}
+
 /** Convert camelCase to snake_case, for the DB column-name fallback above. */
 function toSnakeCase(str: string): string {
   return str.replace(/[A-Z]/g, c => `_${c.toLowerCase()}`);

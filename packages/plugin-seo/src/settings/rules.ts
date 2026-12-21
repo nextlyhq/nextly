@@ -18,6 +18,7 @@ import {
 } from "@nextlyhq/plugin-sdk";
 
 import { siteProductionAddresses } from "../canonical";
+import { isNextBuild } from "../code-pages/building";
 import { isRecord, textOf } from "../plain-values";
 import { imageOf } from "../resolver/page-levels";
 import type {
@@ -402,6 +403,45 @@ async function readSeoSettingsDocument(
   ctx: Pick<PluginContext, "self" | "logger">,
   locale?: string
 ): Promise<SeoSettingsDocument> {
+  if (!isNextBuild()) return readSeoSettingsNow(ctx, locale);
+  // While `next build` renders the site, every page's head and structured
+  // data ask for the settings several times over, each a round trip to a
+  // database the build often runs far from, and nothing changes them while
+  // the site is built: so each build process reads them once per language
+  // and Nextly instance. While the site is served every read is made
+  // afresh, so a save shows at once.
+  const nextly: object = await getCachedNextly();
+  let kept = settingsReadWhileBuilt.get(nextly);
+  if (kept === undefined) {
+    kept = new Map();
+    settingsReadWhileBuilt.set(nextly, kept);
+  }
+  const key = `${settingsSingleFor(ctx)}\u0000${locale ?? ""}`;
+  let read = kept.get(key);
+  if (read === undefined) {
+    read = readSeoSettingsNow(ctx, locale);
+    kept.set(key, read);
+    const held = kept;
+    // A read that failed is not kept: the next one asks again.
+    read.catch(() => held.delete(key));
+  }
+  return read;
+}
+
+/**
+ * The settings each build process read, by Nextly instance, then by the
+ * Single and the language: kept only while `next build` renders the site.
+ */
+const settingsReadWhileBuilt = new WeakMap<
+  object,
+  Map<string, Promise<SeoSettingsDocument>>
+>();
+
+/** The stored SEO settings in `locale`, read now. */
+async function readSeoSettingsNow(
+  ctx: Pick<PluginContext, "self" | "logger">,
+  locale?: string
+): Promise<SeoSettingsDocument> {
   const slug = settingsSingleFor(ctx);
   const left = new Set<string>();
   // Bounded by the Single's fields: each retry leaves one more out, and a
@@ -427,6 +467,11 @@ async function readSettingsOnce(
   const nextly = await getCachedNextly();
   const document: unknown = await nextly.findSingle({
     slug,
+    // A read stores nothing: settings nobody has saved are read as their
+    // defaults, built and not stored, so a page served on a database login
+    // that may only read still has its SEO.
+    createIfMissing: false,
+    whenAbsent: "default",
     overrideAccess: true,
     depth: 0,
     ...(locale === undefined ? {} : { locale }),

@@ -559,6 +559,13 @@ exports[`each code, as a command ends with it > AI_ANSWER_UNUSABLE 1`] = `
   Docs: https://nextlyhq.com/docs/cli/errors/ai-answer-unusable  (AI_ANSWER_UNUSABLE)"
 `;
 
+exports[`each code, as a command ends with it > AI_BUDGET_USED_UP 1`] = `
+"✗ The AI task "@acme/seo/meta-description" wasn't run: it would take the site's monthly AI budget past its limit. The budget starts again on 1 January 2027 (UTC). Nothing was sent to a model.
+  Why:  Before a run reads anything, its cost is estimated from the model's price and a default size of 2,000 tokens in and 1,000 out (tasks don't carry a size of their own yet), and again before it sends anything, from the size of what it would send; each is added to what the budget's runs have cost this month. A run that would go past the limit is refused; the budget starts again on the 1st of next month (UTC). Every amount is an estimate.
+  Next: Wait for the budget to start again, or raise it in Settings › AI.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-budget-used-up  (AI_BUDGET_USED_UP)"
+`;
+
 exports[`each code, as a command ends with it > AI_CALLER_NO_LONGER_STANDS 1`] = `
 "✗ The AI task "@acme/seo/meta-description" stopped: whoever it runs for may no longer use it (their API key revoked, expired or changed, or their account no longer active). Nothing more was sent to a model.
   Why:  Before each model call, the first try, each retry and a fallback, the AI package asks Nextly again whether whoever the run is for still stands. They didn't, so the run stopped there, whatever it had done before.
@@ -578,6 +585,13 @@ exports[`each code, as a command ends with it > AI_IMAGE_INPUT_UNAVAILABLE 1`] =
   Why:  Every request this version of the AI package builds is text, so a model asked about an image would answer about one it never saw. A task that declares it needs image input is refused before its content is read or sent, so the run costs nothing.
   Next: Upgrade @nextlyhq/plugin-ai and Nextly together, then run the task again.
   Docs: https://nextlyhq.com/docs/cli/errors/ai-image-input-unavailable  (AI_IMAGE_INPUT_UNAVAILABLE)"
+`;
+
+exports[`each code, as a command ends with it > AI_MODEL_NOT_PRICED 1`] = `
+"✗ The AI task "@acme/seo/meta-description" wasn't run: a monthly AI budget applies to it, and the model "llama3.2" on the AI provider "ollama" has no price, so its cost can't be estimated. Give the model a price in the AI settings (a local model can be given a price of zero). Nothing was read or sent to a model.
+  Why:  A budget is checked against each run's estimated cost, which needs the model's price per million tokens. The AI package ships prices for the models of OpenAI, Anthropic, Google and Mistral it lists; a model it doesn't list, a deployment's own name, or a model run locally has none until the owner gives it one.
+  Next: Give the model a price in Settings › AI (a local model can be given a price of zero), then run the task again.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-model-not-priced  (AI_MODEL_NOT_PRICED)"
 `;
 
 exports[`each code, as a command ends with it > AI_PROVIDER_FAILED 1`] = `
@@ -1865,8 +1879,8 @@ exports[`each code, as a command ends with it > PLUGIN_ADD_CONSENT_NAME_DIFFERS 
 `;
 
 exports[`each code, as a command ends with it > PLUGIN_ADD_FAILED 1`] = `
-"✗ Adding @acme/seo failed at its types step.
-  Why:  It ended with exit code 1, after the error printed above. Put back as they were: nextly.config.ts, package.json, pnpm-lock.yaml. node_modules was installed again from the restored lockfile.
+"✗ Adding @acme/seo failed at its database step.
+  Why:  connect ECONNREFUSED 127.0.0.1:5432. Put back as they were: nextly.config.ts, package.json, pnpm-lock.yaml. node_modules was installed again from the restored lockfile.
   Next: Fix what the reason names, then run the command again.
   Docs: https://nextlyhq.com/docs/cli/errors/plugin-add-failed  (PLUGIN_ADD_FAILED)"
 `;
@@ -2237,6 +2251,13 @@ exports[`each code, as a command ends with it > PLUGIN_NOT_A_NEXTLY_PLUGIN 1`] =
   Docs: https://nextlyhq.com/docs/cli/errors/plugin-not-a-nextly-plugin  (PLUGIN_NOT_A_NEXTLY_PLUGIN)"
 `;
 
+exports[`each code, as a command ends with it > PLUGIN_NOT_ADDED 1`] = `
+"✗ @acme/notes is not added to this project, so there is nothing to update.
+  Why:  Its package is not in the project's package.json and node_modules. Nothing was changed.
+  Next: Run \`nextly plugins add @acme/notes\` to add it, or \`nextly plugins list\` to see the plugins this project has.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-not-added  (PLUGIN_NOT_ADDED)"
+`;
+
 exports[`each code, as a command ends with it > PLUGIN_NOT_FOUND 1`] = `
 "✗ Plugin "@acme/sitemap" not found.
   Why:  No plugin the configuration lists has that name or admin slug.
@@ -2417,6 +2438,55 @@ exports[`each code, as a command ends with it > PLUGIN_UNINSTALL_WOULD_DROP_OTHE
   Why:  Dropping it would delete data that belongs to the app or another plugin, which no consent to this uninstall covers. Nothing was changed.
   Next: Remove each from its owner's code (and migrate), or run the uninstall with --keep-data, which keeps the tables and drops nothing.
   Docs: https://nextlyhq.com/docs/cli/errors/plugin-uninstall-would-drop-others  (PLUGIN_UNINSTALL_WOULD_DROP_OTHERS)"
+`;
+
+exports[`each code, as a command ends with it > PLUGIN_UPDATE_FAILED 1`] = `
+"✗ Updating @acme/notes failed at its database step; the site keeps 1.0.0.
+  Why:  relation "missing" does not exist. Put back as they were: nextly.config.ts, package.json, pnpm-lock.yaml. node_modules was installed again from the restored lockfile.
+  Next: Fix what the reason names, then run the command again.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-update-failed  (PLUGIN_UPDATE_FAILED)"
+`;
+
+exports[`each code, as a command ends with it > PLUGIN_UPDATE_LABS_STILL_REQUIRED 1`] = `
+"✗ @nextly-labs/notes can't move to @nextlyhq/plugin-notes yet: @acme/reports (^0.3.0) requires @nextly-labs/notes.
+  Why:  The update takes @nextly-labs/notes out, and a plugin that requires it would stop your site from starting. Nothing was changed.
+  Next: Update or remove that plugin so nothing requires @nextly-labs/notes, then run \`nextly plugins update @nextly-labs/notes\` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-update-labs-still-required  (PLUGIN_UPDATE_LABS_STILL_REQUIRED)"
+`;
+
+exports[`each code, as a command ends with it > PLUGIN_UPDATE_NEEDS_APPROVAL 1`] = `
+"✗ The plan to update @acme/notes was not applied: nobody approved it.
+  Why:  There is no terminal to ask at. Updating a plugin installs new code and changes the project, so it needs \`--yes\` to go on without a question. Nothing was changed.
+  Next: Read the plan, then run \`nextly plugins update @acme/notes@2.0.0 --yes\` to apply it.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-update-needs-approval  (PLUGIN_UPDATE_NEEDS_APPROVAL)"
+`;
+
+exports[`each code, as a command ends with it > PLUGIN_UPDATE_NEW_ACCESS 1`] = `
+"✗ @acme/notes 2.0.0 asks for access that was not approved before: it calls api.notes.example.
+  Why:  There is no terminal to ask at. An update never widens what a plugin may do without the person approving it again, and \`--yes\` does not approve access. Nothing was changed.
+  Next: Run \`nextly plugins update @acme/notes\` at a terminal and answer the question, or stay on the version you have.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-update-new-access  (PLUGIN_UPDATE_NEW_ACCESS)"
+`;
+
+exports[`each code, as a command ends with it > PLUGIN_UPDATE_NEXT_CONFIG_IMPORTS_LABS 1`] = `
+"✗ @nextly-labs/notes can't move to @nextlyhq/plugin-notes yet: next.config.mjs imports from @nextly-labs/notes.
+  Why:  The update takes @nextly-labs/notes out and moves only the plugin's import in nextly.config.ts, so the Next.js build would no longer find what next.config.mjs imports. Nothing was changed.
+  Next: Change next.config.mjs to import from @nextlyhq/plugin-notes instead of @nextly-labs/notes, then run \`nextly plugins update @nextly-labs/notes\` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-update-next-config-imports-labs  (PLUGIN_UPDATE_NEXT_CONFIG_IMPORTS_LABS)"
+`;
+
+exports[`each code, as a command ends with it > PLUGIN_UPDATE_OPTION_NOT_SET 1`] = `
+"✗ @acme/notes 2.0.0 needs color, which the notesPlugin(...) entry in nextly.config.ts does not set.
+  Why:  An update keeps the plugin's entry in your configuration as you wrote it and never adds to it, and the newer version can't run without it. Nothing was changed.
+  Next: Add \`color\` to the notesPlugin(...) entry in nextly.config.ts, then run \`nextly plugins update @acme/notes\` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-update-option-not-set  (PLUGIN_UPDATE_OPTION_NOT_SET)"
+`;
+
+exports[`each code, as a command ends with it > PLUGIN_UPDATE_TARGET_UNCLEAR 1`] = `
+"✗ \`nextly plugins update\` was not told which plugin to update.
+  Why:  It updates one named plugin, or every plugin the project has added with \`--all\`, never both. Nothing was changed.
+  Next: Name one plugin to update, or pass --all to update every plugin: "nextly plugins update <name>" or "nextly plugins update --all".
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-update-target-unclear  (PLUGIN_UPDATE_TARGET_UNCLEAR)"
 `;
 
 exports[`each code, as a command ends with it > PLUGIN_WIDGET_SOURCE_COLLISION 1`] = `
@@ -2627,6 +2697,13 @@ exports[`each code, as a command ends with it > SAFETY_COPY_NOT_AVAILABLE 1`] = 
   Why:  A bulk change, or one that removes data for good, on a staging or live site takes a copy of the data at risk first, so it can be put back; this version can't take that copy, so it refuses the run rather than make it without one.
   Next: Change fewer items at a time, run it on the machine the database is on, or wait for a version of Nextly that takes safety copies.
   Docs: https://nextlyhq.com/docs/cli/errors/safety-copy-not-available  (SAFETY_COPY_NOT_AVAILABLE)"
+`;
+
+exports[`each code, as a command ends with it > SCHEMA_COMPARISON_FAILED 1`] = `
+"✗ Could not compare the database's tables with the declared schema.
+  Why:  Connection terminated unexpectedly
+  Next: Check that \`DATABASE_URL\` reaches the database and that the database user can read its catalog, then run the command again; \`--verbose\` shows the details.
+  Docs: https://nextlyhq.com/docs/cli/errors/schema-comparison-failed  (SCHEMA_COMPARISON_FAILED)"
 `;
 
 exports[`each code, as a command ends with it > SCHEMA_DRIFT 1`] = `

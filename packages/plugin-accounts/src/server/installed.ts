@@ -114,6 +114,7 @@ const METHODS = Object.keys({
   returnPath: true,
   signInPath: true,
   cookieWrite: true,
+  linkCookie: true,
 } satisfies Record<keyof AccountsServer, true>);
 
 function isAccountsServer(value: unknown): value is AccountsServer {

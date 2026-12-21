@@ -219,7 +219,7 @@ describe("resolveItemHref", () => {
     ).toBe("#");
   });
 
-  it("sends the Content item to the Content overview", () => {
+  it("sends the Content item to Content's own address, which forwards where Content lands", () => {
     const content = makeItem({ id: "content", label: "Content", href: "#" });
     expect(resolveItemHref(content, [], NO_READER)).toBe("/admin/content");
   });

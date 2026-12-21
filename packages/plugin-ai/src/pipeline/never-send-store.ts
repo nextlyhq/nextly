@@ -7,7 +7,7 @@ import { NEVER_SEND_LIST, type NeverSendField } from "./never-send";
 import type { CollectionFacts } from "./site";
 
 /** The settings row the never-send list is saved under. */
-const SETTING_KEY = "never-send";
+export const NEVER_SEND_KEY = "never-send";
 
 /** The owner's never-send list, saved in the AI settings. */
 export interface NeverSendStore {
@@ -60,7 +60,7 @@ export function createNeverSendStore(db: PluginContext["db"]): NeverSendStore {
     read: async () => {
       const row = await db
         .select(settings)
-        .where(eq(table.key, SETTING_KEY))
+        .where(eq(table.key, NEVER_SEND_KEY))
         .first();
       if (row === null) return [];
       const parsed = NEVER_SEND_LIST.safeParse(row.value);
@@ -93,11 +93,11 @@ export function createNeverSendStore(db: PluginContext["db"]): NeverSendStore {
       const replace = () =>
         db
           .update(settings, { value, updatedBy: actorUserId })
-          .where(eq(table.key, SETTING_KEY));
+          .where(eq(table.key, NEVER_SEND_KEY));
       if ((await replace()) === 0) {
         try {
           await db.insert(settings, {
-            key: SETTING_KEY,
+            key: NEVER_SEND_KEY,
             value,
             updatedBy: actorUserId,
           });

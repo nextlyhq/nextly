@@ -36,7 +36,10 @@ export { entryIdTag };
  * The tags a content read should carry so an on-write bust invalidates it.
  *
  * - `nextlyTags("posts")` → the collection tag: for a listing / index / sitemap
- *   read, invalidated by any change in the collection.
+ *   read of published entries, invalidated by any change in the collection a
+ *   visitor could see. A save of an entry no visitor can read leaves it: a read
+ *   that returns drafts needs a tag of its own beside it, named in the
+ *   collection's `revalidate.tags`.
  * - `nextlyTags("posts", id)` → the collection tag + the entry-id tag: for an
  *   entry detail read, invalidated when that entry changes in any locale (tag by
  *   the immutable id, not the slug, so a rename still invalidates).
