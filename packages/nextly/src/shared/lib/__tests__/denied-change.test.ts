@@ -86,6 +86,33 @@ describe("resolvePromotedDocument", () => {
     expect(out).toEqual({ title: "new", guarded: "live" });
   });
 
+  // A JSON value may hold an object that names a field group: there a list of one isn't the
+  // object, and a publisher the field's rule refuses may not put the change live.
+  it("refuses a denied JSON value changed from an object to a list of one", async () => {
+    const hero = { [currentFieldGroupTypeKey]: "hero", heading: "Hello" };
+    await expect(
+      resolve({
+        before: { title: "new", settings: [hero] },
+        live: { title: "old", settings: hero },
+        applyRules: denies("settings"),
+      })
+    ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+  });
+
+  // Where the definitions say the field offers several field groups, the same instance in either
+  // shape is no change, so a publisher its rule refuses may still publish the rest.
+  it("publishes the same instance of several field groups given in the other shape", async () => {
+    const hero = { [currentFieldGroupTypeKey]: "hero", heading: "Hello" };
+    const out = await resolve({
+      before: { title: "new", lead: [hero] },
+      live: { title: "old", lead: hero },
+      applyRules: denies("lead"),
+      oneOfSeveral: (owner, path) =>
+        owner === undefined && path.join(".") === "lead",
+    });
+    expect(out.title).toBe("new");
+  });
+
   it("refuses when the promotion CHANGES a denied field", async () => {
     await expect(
       resolve({
@@ -1224,6 +1251,9 @@ describe("one instance, stored in one shape and sent in the other", () => {
           live: { spot: live },
           pending: { spot: pending },
           applyRules: denied,
+          // As the definitions say: `spot` offers several field groups.
+          oneOfSeveral: (owner, path) =>
+            owner === undefined && path.join(".") === "spot",
           slug: "pages",
         })
       ).resolves.toEqual(before);

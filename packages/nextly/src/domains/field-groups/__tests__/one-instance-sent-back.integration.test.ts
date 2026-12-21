@@ -75,7 +75,13 @@ describeEachDialect("one instance, sent back", dialect => {
           fields: [
             text({ name: "title" }),
             // JSON that happens to look like an instance: an object and a list of one differ there.
-            json({ name: "extra" }),
+            json({
+              name: "extra",
+              access: {
+                update: ({ user }: { user?: { id?: string } | null }) =>
+                  user?.id !== EDITOR,
+              },
+            }),
             fieldGroup({ name: "fixed", component: "quote" }),
             fieldGroup({ name: "lead", components: ["quote", "note"] }),
             fieldGroup({
@@ -530,6 +536,28 @@ describeEachDialect("one instance, sent back", dialect => {
             expect(await recorded()).toBe(before + 1);
           }
         );
+      });
+
+      // A publisher the rule refuses may not put a JSON value changed from an object to a list of
+      // one live: only a field offering several field groups holds its instance in either shape.
+      it("refuses to publish a JSON value changed from an object to a list of one", async () => {
+        const { path, code } = await boot({ drafts: true });
+        const { ok, send } = await documentRequests(t!);
+        const like = quote("first");
+        await ok(
+          send("PATCH", path, { extra: like, ...published, _overwrite: true })
+        );
+        await ok(send("PATCH", path, { extra: [like], _overwrite: true }));
+        await userWhoMay(t!, EDITOR, "read", ["pages", "home"]);
+        await grantTo(t!, EDITOR, "update", ["pages", "home"]);
+        await grantTo(t!, EDITOR, "publish", ["pages", "home"]);
+        const editor = await documentRequests(t!, EDITOR);
+        const { status } = await editor.send("PATCH", path, {
+          ...published,
+          _overwrite: true,
+        });
+        expect(status).toBe(400);
+        expect((await code.read()).extra).toEqual(like);
       });
 
       // Only a field offering several field groups holds its instance in either shape.

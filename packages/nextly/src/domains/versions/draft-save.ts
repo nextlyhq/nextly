@@ -21,6 +21,7 @@ import type { FieldConfig } from "../../collections/fields/types";
 import { getService } from "../../di";
 import type { SystemColumnEntity } from "../../lib/system-columns";
 import { sameDecimal } from "../../shared/lib/decimal-text";
+import type { OneOfSeveral } from "../../shared/lib/denied-change";
 import { fieldsOfRow, isDecimalOfRow } from "../field-groups/decimals-by-value";
 import { componentRowContentEntries } from "../field-groups/storage/component-row-content";
 import {
@@ -356,6 +357,21 @@ function fieldAt(
     level = fieldsOfRow(inner as FieldConfig[]);
   }
   return undefined;
+}
+
+/**
+ * Whether the field at `path` of the field group `owner`, or of the document where there is none,
+ * offers several field groups and holds one: for the rules of a publish, which line up the one
+ * instance's two shapes only there.
+ */
+export function oneOfSeveralIn(
+  fields: readonly FieldConfig[],
+  groupFields: (slug: string) => readonly FieldConfig[] | undefined
+): OneOfSeveral {
+  return (owner, path) =>
+    holdsOneOfSeveral(
+      fieldAt(owner === undefined ? fields : (groupFields(owner) ?? []), path)
+    );
 }
 
 /** Whether `field` offers several field groups and holds one of them. */

@@ -132,6 +132,11 @@ export interface PromotionAccessInput {
    * that has no schema to hand.
    */
   authoredFieldNames?: ReadonlySet<string>;
+  /**
+   * Whether a field offers several field groups, from the definitions: only there are the one
+   * instance in a list and by itself the same value. Omitted, no shapes are lined up.
+   */
+  oneOfSeveral?: OneOfSeveral;
   slug: string;
   /** The language being published, for the log context; `null` when there is none. */
   locale?: string | null;
@@ -147,9 +152,17 @@ export async function resolvePromotedDocument(
   asked: PromotionAccessInput
 ): Promise<Record<string, unknown>> {
   // The four documents come from a read, a draft and a request, which need not hold a field's one
-  // instance in the same shape; a path of one would then be no path of another.
+  // instance in the same shape; a path of one would then be no path of another. Lined up only where
+  // the definitions say the field offers several field groups: elsewhere, a JSON value among them,
+  // a list of one is not the object, and changing one into the other is a change.
+  const { oneOfSeveral } = asked;
   const alike = (document: Record<string, unknown>) =>
-    inShapeOf(document, asked.before) as Record<string, unknown>;
+    oneOfSeveral === undefined
+      ? document
+      : (inShapeOf(document, asked.before, {
+          oneOfSeveral,
+          path: [],
+        }) as Record<string, unknown>);
   const input: PromotionAccessInput = {
     ...asked,
     live: alike(asked.live),
@@ -1031,14 +1044,18 @@ function idIndex(
  * here goes by key and by row, so in two shapes the same instance would read as one taken out and
  * another added. Only a value that names its field group is one; every other is left as it is.
  */
-function inShapeOf(value: unknown, like: unknown): unknown {
+function inShapeOf(
+  value: unknown,
+  like: unknown,
+  where: ShapePlace = { path: [] }
+): unknown {
   const given = Array.isArray(value) === Array.isArray(like);
-  const shaped = given ? value : inOtherShape(value, like);
+  const shaped = given ? value : inOtherShape(value, like, where);
   const lined =
     Array.isArray(shaped) && Array.isArray(like)
-      ? rowsInShapeOf(shaped, like)
+      ? rowsInShapeOf(shaped, like, where)
       : isRecord(shaped) && isRecord(like)
-        ? fieldsInShapeOf(shaped, like)
+        ? fieldsInShapeOf(shaped, like, where)
         : shaped;
   if (lined !== value && typeof lined === "object" && lined !== null) {
     storedAs.set(lined, value);
@@ -1060,8 +1077,33 @@ function asStored(value: unknown): unknown {
     : value;
 }
 
+/**
+ * Where a value sits, for the definitions to say whether its field offers several field groups:
+ * the field group whose instance holds it (none for the document's own fields) and the field's
+ * name through the plain groups and repeaters around it, rows left out. Without `oneOfSeveral`, a
+ * value that names a field group is taken for one by its shape alone.
+ */
+interface ShapePlace {
+  readonly oneOfSeveral?: OneOfSeveral;
+  readonly owner?: string;
+  readonly path: readonly string[];
+}
+
+/** Whether the field at `path` of `owner` (or of the document) offers several field groups. */
+export type OneOfSeveral = (
+  owner: string | undefined,
+  path: readonly string[]
+) => boolean;
+
 /** One instance out of its list, or in one, where `like` holds it so; anything else as it is. */
-function inOtherShape(value: unknown, like: unknown): unknown {
+function inOtherShape(
+  value: unknown,
+  like: unknown,
+  where: ShapePlace
+): unknown {
+  if (where.oneOfSeveral && !where.oneOfSeveral(where.owner, where.path)) {
+    return value;
+  }
   if (Array.isArray(value)) {
     const [one] = value as unknown[];
     return value.length === 1 && isRecord(like) && isInstance(one)
@@ -1075,23 +1117,31 @@ function inOtherShape(value: unknown, like: unknown): unknown {
 
 function rowsInShapeOf(
   rows: readonly unknown[],
-  like: readonly unknown[]
+  like: readonly unknown[],
+  where: ShapePlace
 ): unknown[] {
   const pairing = rowPairing(rows, like);
   return rows.map((row, index) => {
     const at = pairing(index);
-    return at === undefined ? row : inShapeOf(row, like[at]);
+    return at === undefined ? row : inShapeOf(row, like[at], where);
   });
 }
 
 function fieldsInShapeOf(
   value: Record<string, unknown>,
-  like: Record<string, unknown>
+  like: Record<string, unknown>,
+  where: ShapePlace
 ): Record<string, unknown> {
+  // Inside an instance, its fields are its field group's.
+  const group = readFieldGroupType(value) ?? readFieldGroupType(like);
   const out: Record<string, unknown> = {};
   for (const key of Object.keys(value)) {
     const held = value[key];
-    assign(out, key, hasOwn(like, key) ? inShapeOf(held, like[key]) : held);
+    const at: ShapePlace =
+      group === undefined
+        ? { ...where, path: [...where.path, key] }
+        : { ...where, owner: group, path: [key] };
+    assign(out, key, hasOwn(like, key) ? inShapeOf(held, like[key], at) : held);
   }
   return out;
 }
