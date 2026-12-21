@@ -29,4 +29,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-When an SEO import stops part-way, it puts back only a page that is still as the import wrote it. A page someone saved after the import wrote it keeps that save, even where it kept the imported value, and the import says part of it is still in place rather than that nothing was imported.
+When an SEO import stops part-way, it puts back only a page that is still as the import wrote it. A page someone saved after the import wrote it keeps that save, even where it kept the imported value, and the import says part of it is still in place rather than that nothing was imported. A page whose save failed as it answered, and which has changed since, is left as it is and reported the same way, since it can't be told whether the change was the import's. A page whose SEO fields include one kept once for every language still can't be imported in two of its languages in one run: the second is refused as changed since the dry run, and the first is put back.

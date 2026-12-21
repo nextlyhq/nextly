@@ -473,7 +473,16 @@ async function leftWhereItIs(page: PlannedPage): Promise<string | undefined> {
  * Whether a written version is as the import left it, judged by the
  * revision it is at `now`: the one the import's write answered, or, where
  * that write was refused as it answered, the one it was written over (it
- * stored nothing, and nobody saved since).
+ * stored nothing, and nobody saved since). Any other revision may be a save
+ * someone else made, so the version is left as it is.
+ *
+ * A version's revision is the page's own counter and its language's. A step
+ * in another language of the same page moves only its language's counter,
+ * unless it writes a value kept once for every language, which moves the
+ * page's own; then each later step names a revision that is out of date and
+ * is refused before it stores anything. So no step of this import, nor
+ * putting one back, moves another step's revision, and a step's own answer
+ * is the one to compare.
  */
 function stillTheImports(step: WrittenStep, now: unknown): boolean {
   const rev = isRecord(now) ? now._rev : undefined;

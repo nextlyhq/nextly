@@ -150,6 +150,11 @@ async function boot(
     domains?: boolean;
     titleUnread?: boolean;
     /**
+     * Whether the SEO title is one value in every language, where the
+     * languages are on: a field naming `localized: false` keeps it.
+     */
+    sharedTitle?: boolean;
+    /**
      * Whether the importer may publish the types that keep drafts: writing a
      * published version of one names its published state, which needs the
      * publish permission. Yes unless asked.
@@ -188,6 +193,14 @@ async function boot(
                 collections: ["articles", "pages"],
                 singles: ["home"],
                 sitemap: false,
+                ...(options.sharedTitle === true
+                  ? {
+                      fields: [
+                        text({ name: "metaTitle", localized: false }),
+                        textarea({ name: "metaDescription" }),
+                      ],
+                    }
+                  : {}),
               }
             : {
                 collections: ["notes"],
@@ -1198,6 +1211,44 @@ describe.each(getConfiguredTestDialects())(
       expect(typedTitle(await version(t, "notes", pricing))).toBe("");
       expect(refusal).toBeInstanceOf(Error);
       expect(refusal).not.toMatchObject({ code: IMPORT_PARTLY_APPLIED });
+    });
+
+    it("refuses a page whose SEO title is one value in every language in a second language, putting the first back", async () => {
+      const { t } = await boot(dialect, { languages: true, sharedTitle: true });
+      for (const [locale, title, seoTitle] of [
+        ["en", "Home", "Welcome"],
+        ["de", "Start", "Willkommen"],
+      ]) {
+        await t.nextly.updateSingle({
+          slug: "home",
+          locale,
+          data: { _overwrite: true, title, meta: { seoTitle } },
+        } as never);
+      }
+      const plan = await planImport(engineOf(), { source: SOURCE });
+      // Both languages of the home page are written, each as a step.
+      expect(
+        plan.pages
+          .map(page => [page.type, page.locale, page.inTransaction])
+          .sort()
+      ).toEqual([
+        ["single:home", "de", false],
+        ["single:home", "en", false],
+      ]);
+      const refusal: unknown = await applyImport(plan).then(
+        () => undefined,
+        (error: unknown) => error
+      );
+
+      // A title kept once for every language is on the Single's own row, so
+      // the English write moved the revision the German one names, and the
+      // German one is refused before it stores anything. The English one is
+      // still the import's, and is put back.
+      expect(refusal).toMatchObject({ code: "CONFLICT" });
+      expect(refusal).not.toMatchObject({ code: IMPORT_PARTLY_APPLIED });
+      for (const locale of ["en", "de"]) {
+        expect(typedTitle(await home(t, locale))).toBe("");
+      }
     });
   }
 );
