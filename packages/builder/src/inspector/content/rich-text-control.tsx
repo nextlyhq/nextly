@@ -781,48 +781,59 @@ export function RichTextField({
 
   return (
     <>
+      {/*
+       * The site's colours as the admin's theme reads them, set one element
+       * up and inherited: the editor saves the field's own style attribute
+       * when it attaches and puts it back when it lets go, so values set on
+       * the field would be the ones from before a theme change while it was
+       * being edited.
+       */}
       <div
-        id={id}
-        ref={holdField}
-        className="nx-inspector__rich-text"
-        style={colours.properties}
-        role="textbox"
-        aria-multiline="true"
-        aria-labelledby={labelledBy}
-        aria-readonly={!editable}
-        aria-busy={loading}
-        // Not editable until the shared editor attaches and makes it so:
-        // keys typed into the bare element would be replaced by the stored
-        // passage the moment the editor took the element over. Keys typed
-        // before then are kept by the field instead (`takeEarlyKey`), and
-        // handed to the editor with the passage.
-        tabIndex={0}
-        onFocus={() => {
-          focused.current = true;
-          void attach();
-        }}
-        onBlur={finish}
-        // Heard in the capture phase, before the editor's own key handling
-        // on the field, which would type Enter as a line break; Shift+Enter
-        // is still the break. Not while an input method is composing, Safari's
-        // confirming Enter included.
-        onKeyDownCapture={event => {
-          if (!enterEnds || event.key !== "Enter") return;
-          if (event.shiftKey || composingKey(event.nativeEvent)) return;
-          event.preventDefault();
-          event.stopPropagation();
-          event.currentTarget.blur();
-        }}
-        onKeyDown={event => {
-          takeEarlyKey(event);
-          // Escape discards a change the document refused, deliberately.
-          if (event.key !== "Escape" || refused !== "unsaved") return;
-          const live = session.current;
-          if (live === null) return;
-          event.preventDefault();
-          discard(live);
-        }}
-      />
+        className="nx-inspector__rich-text-colours"
+        style={{ ...colours.properties, display: "contents" }}
+      >
+        <div
+          id={id}
+          ref={holdField}
+          className="nx-inspector__rich-text"
+          role="textbox"
+          aria-multiline="true"
+          aria-labelledby={labelledBy}
+          aria-readonly={!editable}
+          aria-busy={loading}
+          // Not editable until the shared editor attaches and makes it so:
+          // keys typed into the bare element would be replaced by the stored
+          // passage the moment the editor took the element over. Keys typed
+          // before then are kept by the field instead (`takeEarlyKey`), and
+          // handed to the editor with the passage.
+          tabIndex={0}
+          onFocus={() => {
+            focused.current = true;
+            void attach();
+          }}
+          onBlur={finish}
+          // Heard in the capture phase, before the editor's own key handling
+          // on the field, which would type Enter as a line break; Shift+Enter
+          // is still the break. Not while an input method is composing, Safari's
+          // confirming Enter included.
+          onKeyDownCapture={event => {
+            if (!enterEnds || event.key !== "Enter") return;
+            if (event.shiftKey || composingKey(event.nativeEvent)) return;
+            event.preventDefault();
+            event.stopPropagation();
+            event.currentTarget.blur();
+          }}
+          onKeyDown={event => {
+            takeEarlyKey(event);
+            // Escape discards a change the document refused, deliberately.
+            if (event.key !== "Escape" || refused !== "unsaved") return;
+            const live = session.current;
+            if (live === null) return;
+            event.preventDefault();
+            discard(live);
+          }}
+        />
+      </div>
       {refused === null ? null : (
         <p className="nx-inspector__note" role="status">
           {refused === "held"

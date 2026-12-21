@@ -91,6 +91,28 @@ export interface AddFormHost {
   readonly again: boolean;
 }
 
+/** How long a new row may take to be drawn after its form has closed. */
+const ROW_DRAWN_MS = 2_000;
+
+/**
+ * Moves focus from the button to a new row drawn only once the panel has read
+ * the site's values again. Stops as soon as the author has gone elsewhere.
+ */
+function focusOnceDrawn(find: FindAdded, from: HTMLElement): void {
+  const page = from.ownerDocument;
+  const until = performance.now() + ROW_DRAWN_MS;
+  const look = (): void => {
+    if (page.activeElement !== from) return;
+    const row = find(page);
+    if (row !== null && row !== undefined) {
+      if (!row.hasAttribute("data-open")) row.focus();
+      return;
+    }
+    if (performance.now() < until) window.requestAnimationFrame(look);
+  };
+  window.requestAnimationFrame(look);
+}
+
 /**
  * The button and its form. `kinds` is what it adds: one kind opens its form
  * at once, several are offered in a short menu first.
@@ -178,6 +200,7 @@ export function AddPopover<Kind extends string>({
       const row = to(from.ownerDocument);
       if (row?.hasAttribute("data-open") !== true) (row ?? from).focus();
       onSettled?.();
+      if (row === null || row === undefined) focusOnceDrawn(to, from);
     }, 0);
   };
   return (
