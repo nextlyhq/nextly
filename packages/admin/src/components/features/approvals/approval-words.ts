@@ -1,0 +1,546 @@
+/**
+ * What the approval page says of a request, worked out from the request as
+ * the server answers it (@experimental). Pure: the page passes the times
+ * already written in the site's clock, so every sentence can be tested
+ * without a clock, a locale or a render.
+ *
+ * The words name who asked from the request itself: the agent by its own
+ * name, or the person's own command line where no agent asked. A count is
+ * written in the form its number takes ("1 post", "3 posts"), and a change in
+ * the past tense of its action ("Delete" becomes "deleted").
+ */
+import type {
+  ApprovalCount,
+  ApprovalPageView,
+  ApprovalUnit,
+} from "@admin/services/approvalsApi";
+
+/** Why an approval can’t be taken now, as the server's refusal says. */
+export type ApprovalBlocked =
+  | { reason: "permission" | "ai-access-off" | "ai-access-locked" }
+  /** A refusal the page has no words of its own for: the server's, as-is. */
+  | { reason: "other"; message: string };
+
+/** How a result box looks: its edge, surface and icon. */
+export type ApprovalResultTone =
+  | "done"
+  | "refused"
+  | "withdrawn"
+  | "expired"
+  | "warning"
+  | "running";
+
+/** The box under a request that says where it stands. */
+export interface ApprovalResult {
+  tone: ApprovalResultTone;
+  title: string;
+  lines: string[];
+}
+
+/** The times the words name, written in the site's clock: "10:42". */
+export interface ApprovalTimes {
+  requested: string;
+  ends: string;
+  decided: string | null;
+  withdrawn: string | null;
+}
+
+/**
+ * The request's times, each written by `at` (the site's clock, as hours and
+ * minutes); a time not reached is null.
+ *
+ * @experimental
+ */
+export function timesOf(
+  view: Pick<
+    ApprovalPageView,
+    "createdAt" | "expiresAt" | "decidedAt" | "withdrawnAt"
+  >,
+  at: (iso: string) => string
+): ApprovalTimes {
+  return {
+    requested: at(view.createdAt),
+    ends: at(view.expiresAt),
+    decided: view.decidedAt === null ? null : at(view.decidedAt),
+    withdrawn: view.withdrawnAt === null ? null : at(view.withdrawnAt),
+  };
+}
+
+/** `text` with its first letter in lower case, for the middle of a sentence. */
+function lowerFirst(text: string): string {
+  return text.charAt(0).toLowerCase() + text.slice(1);
+}
+
+/** `text` with its first letter in upper case, to start a sentence. */
+function upperFirst(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/** A reason as the middle of a sentence: no capital, no full stop. */
+function asClause(text: string): string {
+  return lowerFirst(text.trim().replace(/[.\s]+$/, ""));
+}
+
+/** Verbs whose past participle doesn’t end in -ed. */
+const IRREGULAR: Readonly<Record<string, string>> = {
+  build: "built",
+  get: "got",
+  give: "given",
+  make: "made",
+  put: "put",
+  run: "run",
+  send: "sent",
+  set: "set",
+  take: "taken",
+  write: "written",
+};
+
+/** One verb's past participle: "delete" → "deleted", "copy" → "copied". */
+function participleOf(verb: string): string {
+  const lower = verb.toLowerCase();
+  const irregular = IRREGULAR[lower];
+  if (irregular !== undefined) return irregular;
+  if (lower.endsWith("e")) return `${lower}d`;
+  if (/[^aeiou]y$/.test(lower)) return `${lower.slice(0, -1)}ied`;
+  return `${lower}ed`;
+}
+
+/**
+ * An action's words in the past: "Permanently delete" → "permanently
+ * deleted", "Move to trash" → "moved to trash". The verb is the first word
+ * that isn’t an adverb ending in -ly; the words around it stay as they are.
+ *
+ * @experimental
+ */
+export function pastOf(action: string): string {
+  const words = action.trim().split(/\s+/);
+  const verb = words.findIndex(word => !/ly$/i.test(word));
+  if (verb === -1) return lowerFirst(action);
+  return words
+    .map((word, index) =>
+      index === verb ? participleOf(word) : word.toLowerCase()
+    )
+    .join(" ");
+}
+
+/** `count` things in the form the number takes: "1 post", "40 posts". */
+function counted(count: number, unit: ApprovalUnit): string {
+  return `${count} ${count === 1 ? unit.one : unit.other}`;
+}
+
+/** The request's kinds of change, each with its words, or null where one has none. */
+function wordedKinds(
+  view: ApprovalPageView
+): (ApprovalCount & { unit: ApprovalUnit })[] | null {
+  const kinds = view.summary.counts;
+  if (kinds.length === 0) return null;
+  const worded = kinds.filter(
+    (kind): kind is ApprovalCount & { unit: ApprovalUnit } => kind.unit !== null
+  );
+  return worded.length === kinds.length ? worded : null;
+}
+
+/** Who asked, as a sentence names them: the agent, or "your command line". */
+function askerOf(view: Pick<ApprovalPageView, "agent">): string {
+  return view.agent ?? "your command line";
+}
+
+/** Who asked, at the start of a sentence. */
+function askerAtStart(view: Pick<ApprovalPageView, "agent">): string {
+  return upperFirst(askerOf(view));
+}
+
+/** What to do for the same change again: ask the agent, or run it again. */
+function askAgain(view: Pick<ApprovalPageView, "agent">): string {
+  return view.agent === null
+    ? "run it again from your command line"
+    : `ask ${view.agent} again`;
+}
+
+/**
+ * The page's heading: who asks, and what. "Claude Code wants to permanently
+ * delete 40 form submissions".
+ *
+ * @experimental
+ */
+export function headingOf(view: ApprovalPageView): string {
+  return `${askerAtStart(view)} wants to ${lowerFirst(view.summary.title)}`;
+}
+
+/** Where a decision was made, as the page says it: "on phone", "in browser". */
+function placeOf(via: string | null): string | null {
+  if (via === "phone") return "on phone";
+  if (via === "browser") return "in browser";
+  return null;
+}
+
+/** " on phone at 10:51", or as much of it as is known. */
+function whereAndWhen(view: ApprovalPageView, times: ApprovalTimes): string {
+  const place = placeOf(view.decidedVia);
+  return [place, times.decided === null ? null : `at ${times.decided}`]
+    .filter((part): part is string => part !== null)
+    .map(part => ` ${part}`)
+    .join("");
+}
+
+/** "Approved by you on phone at 10:51." */
+function approvedBy(view: ApprovalPageView, times: ApprovalTimes): string {
+  return `Approved by you${whereAndWhen(view, times)}.`;
+}
+
+/** What the run changed, as one sentence: "40 form submissions were deleted." */
+function doneSentence(view: ApprovalPageView): string {
+  const kinds = wordedKinds(view);
+  if (kinds === null) return "It ran.";
+  const parts = kinds.map(
+    kind =>
+      `${counted(kind.count, kind.unit)} ${kind.count === 1 ? "was" : "were"} ${pastOf(kind.action)}`
+  );
+  return `${upperFirst(parts.join(" and "))}.`;
+}
+
+/** What the run is changing: "The 40 form submissions are being deleted now." */
+function runningSentence(view: ApprovalPageView): string {
+  const kinds = wordedKinds(view);
+  if (kinds === null) return "It is running now.";
+  const parts = kinds.map(
+    kind =>
+      `the ${counted(kind.count, kind.unit)} ${kind.count === 1 ? "is" : "are"} being ${pastOf(kind.action)}`
+  );
+  return `${upperFirst(parts.join(" and "))} now.`;
+}
+
+/** Whether an operation's run went on: it ran, or started its background run. */
+function wentOn(status: string | undefined): boolean {
+  return status === "done" || status === "started";
+}
+
+/** One operation of a run that stopped part-way, as its list shows it. */
+export interface RanRow {
+  /** "Delete 18 form submissions", or the command where its plan gave no count. */
+  label: string;
+  ran: boolean;
+  /** "Deleted", "Ran", or "Not changed". */
+  mark: string;
+}
+
+/** Each operation of the request, and whether its run went on. */
+function whichRan(view: ApprovalPageView): RanRow[] {
+  return view.operations.map((operation, index) => {
+    const ran = wentOn(view.result?.[index]?.status);
+    const { summary } = operation;
+    const done = summary === null ? "Ran" : upperFirst(pastOf(summary.action));
+    return {
+      label:
+        summary === null
+          ? `nextly ${operation.command.join(" ")}`
+          : `${summary.action} ${counted(summary.count, summary.unit)}`,
+      ran,
+      mark: ran ? done : "Not changed",
+    };
+  });
+}
+
+/** Why a run stopped, as the end of "then it stopped: …". */
+const STOP_REASONS: Readonly<Record<string, string>> = {
+  APPROVAL_CALLER_REVOKED: "the sign-in it ran as was revoked",
+  APPROVAL_CALLER_SIGNED_OUT: "the sign-in it ran as was signed out",
+  APPROVAL_CALLER_DEACTIVATED: "the account it ran for was deactivated",
+  APPROVAL_CALLER_GONE: "the sign-in it ran as no longer exists",
+  APPROVAL_RUN_INTERRUPTED: "the site stopped before it finished",
+};
+
+/** Why the run stopped: the site's reason for its code, else the run's own words. */
+function stopReason(view: ApprovalPageView): string {
+  const known =
+    view.errorCode === null ? undefined : STOP_REASONS[view.errorCode];
+  if (known !== undefined) return known;
+  const said = [...(view.result ?? [])]
+    .reverse()
+    .find(result => result.error !== undefined)?.error?.message;
+  return said === undefined || said.trim() === ""
+    ? "something went wrong"
+    : asClause(said);
+}
+
+/** The words for a run that stopped part-way, or before anything ran. */
+function failedResult(
+  view: ApprovalPageView,
+  times: ApprovalTimes
+): ApprovalResult {
+  const reason = stopReason(view);
+  const told = `${askerAtStart(view)} has been told.`;
+  const ran = whichRan(view).filter(operation => operation.ran).length;
+  if (ran === 0) {
+    return {
+      tone: "warning",
+      title: "It didn’t run",
+      lines: [
+        `It didn’t run: ${reason}. Nothing was changed. ${told}`,
+        `${approvedBy(view, times)} If you still want this, ${askAgain(view)}.`,
+      ],
+    };
+  }
+  const kinds = wordedKinds(view);
+  const kind = kinds?.length === 1 ? kinds[0] : null;
+  let first: string;
+  let rest: string;
+  if (kind === null) {
+    const total = view.operations.length;
+    const left = total - ran;
+    first = `${ran} of ${total} steps ran, then it stopped: ${reason}. The other ${left} ${left === 1 ? "wasn’t" : "weren’t"} changed.`;
+    rest = "the rest";
+  } else {
+    // The count of the operations that went on, out of the request's whole.
+    const done = view.operations.reduce(
+      (sum, operation, index) =>
+        wentOn(view.result?.[index]?.status)
+          ? sum + (operation.summary?.count ?? 0)
+          : sum,
+      0
+    );
+    const left = kind.count - done;
+    const past = pastOf(kind.action);
+    first = `${done} of ${counted(kind.count, kind.unit)} ${done === 1 ? "was" : "were"} ${past}, then it stopped: ${reason}. The other ${left} ${left === 1 ? "wasn’t" : "weren’t"} changed.`;
+    rest = `the rest ${past}`;
+  }
+  return {
+    tone: "warning",
+    title: "It stopped part-way",
+    lines: [
+      `${first} ${told}`,
+      `${approvedBy(view, times)} What ran is in the Activity log. If you still want ${rest}, ${askAgain(view)}.`,
+    ],
+  };
+}
+
+/** "You can still say no. Otherwise it ends at 11:42." */
+function stillWaits(times: ApprovalTimes): string {
+  return `You can still say no. Otherwise it ends at ${times.ends}.`;
+}
+
+/**
+ * The words for an approval the server refused while the request still
+ * waits: what changed since it was asked, and that saying no still works.
+ *
+ * @experimental
+ */
+export function blockedResult(
+  view: ApprovalPageView,
+  blocked: ApprovalBlocked,
+  times: ApprovalTimes,
+  site: string
+): ApprovalResult {
+  if (blocked.reason === "ai-access-off") {
+    return {
+      tone: "warning",
+      title: "AI access is Off on this site",
+      lines: [
+        `An owner turned it Off after ${askerOf(view)} asked, so agents’ requests can’t be approved now. Nothing was changed.`,
+        `${stillWaits(times)} An owner can turn AI access back on in Settings › AI › Access.`,
+      ],
+    };
+  }
+  if (blocked.reason === "ai-access-locked") {
+    return {
+      tone: "warning",
+      title: "AI access is off where this site is deployed",
+      lines: [
+        "So agents’ requests can’t be approved. Nothing was changed. Only the site’s deploy settings can change this.",
+        stillWaits(times),
+      ],
+    };
+  }
+  if (blocked.reason === "other") {
+    return {
+      tone: "warning",
+      title: "You can’t approve this now",
+      lines: [blocked.message, stillWaits(times)],
+    };
+  }
+  const kind = wordedKinds(view)?.[0];
+  const what =
+    kind === undefined
+      ? "do what it asks"
+      : `${lowerFirst(kind.action)} ${kind.unit.other}`;
+  return {
+    tone: "warning",
+    title: "You can’t approve this now",
+    lines: [
+      `Your permissions changed after ${askerOf(view)} asked. You can no longer ${what}. Nothing was changed.`,
+      `${stillWaits(times)} If this looks wrong, ask an owner of ${site}.`,
+    ],
+  };
+}
+
+/**
+ * The box for a request that no longer waits, by where it stands; null for
+ * one still waiting, which shows its buttons instead.
+ *
+ * @experimental
+ */
+export function resultOf(
+  view: ApprovalPageView,
+  times: ApprovalTimes
+): ApprovalResult | null {
+  const asker = askerAtStart(view);
+  switch (view.state) {
+    case "waiting":
+      return null;
+    case "approved":
+      return {
+        tone: "running",
+        title: "Running",
+        lines: [
+          `You approved this${whereAndWhen(view, times)}. ${runningSentence(view)}`,
+          `You can close this page. It carries on, and ${askerOf(view)} will be told when it’s done.`,
+        ],
+      };
+    case "ran":
+      return {
+        tone: "done",
+        title: "Done",
+        lines: [
+          `${doneSentence(view)} ${asker} has been told and can go on.`,
+          `${approvedBy(view, times)} It’s in the Activity log.`,
+        ],
+      };
+    case "failed":
+      return failedResult(view, times);
+    case "refused":
+      return {
+        tone: "refused",
+        title: "Not allowed",
+        lines: [`Nothing was changed. ${asker} has been told.`],
+      };
+    case "withdrawn": {
+      const when = times.withdrawn === null ? "" : ` at ${times.withdrawn}`;
+      return view.agent === null
+        ? {
+            tone: "withdrawn",
+            title: "This request was taken back",
+            lines: [
+              `It was withdrawn from ${view.machine ?? "your command line"}${when}, before you answered. Nothing was changed. You don’t need to do anything.`,
+            ],
+          }
+        : {
+            tone: "withdrawn",
+            title: `${view.agent} took this request back`,
+            lines: [
+              `It withdrew the request${when}, before you answered. Nothing was changed. You don’t need to do anything.`,
+            ],
+          };
+    }
+    case "expired":
+      return {
+        tone: "expired",
+        title: "This request has ended",
+        lines: [
+          `Requests last one hour. Nothing was changed. If you still want this, ${askAgain(view)}.`,
+        ],
+      };
+    case "out of date": {
+      const said = [...(view.result ?? [])]
+        .reverse()
+        .find(result => result.error !== undefined)?.error?.message;
+      const what =
+        said === undefined || said.trim() === "" ? "" : `: ${asClause(said)}`;
+      const next =
+        view.agent === null
+          ? "Make a new request from your command line."
+          : `Ask ${view.agent} to make a new request.`;
+      return {
+        tone: "warning",
+        title: "This request is out of date",
+        lines: [
+          `Something changed since ${askerOf(view)} asked${what}. Nothing was changed. ${next}`,
+        ],
+      };
+    }
+  }
+}
+
+/**
+ * The one line added when the person's tap didn’t count because the request
+ * was already decided the other way; null when it counted, or agreed.
+ *
+ * @experimental
+ */
+export function tapNotUsed(
+  tapped: "approve" | "refuse",
+  view: ApprovalPageView,
+  times: ApprovalTimes
+): string | null {
+  const when = whereAndWhen(view, times);
+  if (tapped === "approve" && view.state === "refused") {
+    return `Your Approve wasn’t used. You had already said no${when}.`;
+  }
+  const approved = ["approved", "ran", "failed", "out of date"];
+  if (
+    tapped === "refuse" &&
+    approved.includes(view.state) &&
+    view.decidedAt !== null
+  ) {
+    return `Your Don’t allow wasn’t used. You had already approved this${when}.`;
+  }
+  return null;
+}
+
+/** Whether a request's words are dimmed: it ended without anything changing. */
+export function isDimmed(view: Pick<ApprovalPageView, "state">): boolean {
+  return (
+    view.state === "withdrawn" ||
+    view.state === "expired" ||
+    view.state === "out of date"
+  );
+}
+
+/**
+ * The list one tap away under a request: every line of what it would do
+ * while it still holds them, or, for a run that stopped part-way, which of
+ * its operations ran. Null where there is none: a request that ended keeps no
+ * plan, and a run that stopped before anything ran has nothing to mark.
+ *
+ * @experimental
+ */
+export function requestListOf(
+  view: ApprovalPageView
+): { kind: "plan"; lines: string[] } | { kind: "ran"; rows: RanRow[] } | null {
+  if (view.state === "failed") {
+    const rows = whichRan(view);
+    return rows.some(row => row.ran) ? { kind: "ran", rows } : null;
+  }
+  const lines = view.operations.flatMap(operation => operation.steps ?? []);
+  return lines.length === 0 ? null : { kind: "plan", lines };
+}
+
+/**
+ * The box under a request: why an approval wasn't taken while it waits, or
+ * how it stands once it doesn't; null for one waiting with nothing to say.
+ *
+ * @experimental
+ */
+export function boxOf(
+  view: ApprovalPageView,
+  blocked: ApprovalBlocked | null,
+  times: ApprovalTimes,
+  site: string
+): ApprovalResult | null {
+  if (view.state !== "waiting") return resultOf(view, times);
+  return blocked === null ? null : blockedResult(view, blocked, times, site);
+}
+
+/** The environment's mark above the heading: "LIVE" for production. */
+export function environmentMark(environment: string): string {
+  return environment === "production" ? "LIVE" : environment.toUpperCase();
+}
+
+/** "Asked from Sara's MacBook Pro · ends 11:42", or "Ends 11:42". */
+export function askedFromLine(
+  view: Pick<ApprovalPageView, "machine">,
+  times: ApprovalTimes
+): string {
+  return view.machine === null
+    ? `Ends ${times.ends}`
+    : `Asked from ${view.machine} · ends ${times.ends}`;
+}
