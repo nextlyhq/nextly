@@ -20,11 +20,12 @@
  *
  * Recorded after a change is committed, never inside it, by
  * {@link recordSchemaChangeNotices}. The recorder never throws into the apply
- * it reports.
+ * it reports, and writes nothing in `next build`.
  *
  * @module domains/schema/journal/schema-change-notice
  */
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
+import { isNextBuildPhase } from "@nextlyhq/adapter-drizzle/build-phase";
 import { z } from "zod";
 
 import { container } from "../../../di/container";
@@ -47,6 +48,17 @@ const schemaChangedData = z.object({
   changed: z.array(z.string()),
   /** How many changes the hour holds. */
   changes: z.number().int().nonnegative(),
+  /**
+   * How far the journal had come for this reader's hour when it was read:
+   * each of the others' rows of the hour counts 1 applied and 2 superseded,
+   * so every step a row can take (in progress to applied, applied to
+   * superseded, in progress to superseded) raises it and none lowers it. A
+   * snapshot read later never has less. Never shown; absent on an item
+   * recorded before it, which counts as 0. It holds only while no journal
+   * row inside the lookback is deleted: nothing prunes the journal today
+   * (`SchemaEventsRepository.prune` has no caller outside its tests).
+   */
+  seen: z.number().int().nonnegative().optional(),
 });
 
 /** The snapshot of one person's schema-change item. */
@@ -137,9 +149,20 @@ const HOUR_MS = 60 * 60 * 1000;
 /** The one subject every schema-change item is about: the site's schema. */
 const SCHEMA_SUBJECT = "site";
 
-/** One applied change of the journal, as the item needs it. */
+/**
+ * The statuses a change of the hour is read in: applied, and superseded,
+ * which an applied change becomes when a later one takes its place (a
+ * migration adopting the saves that already made its schema). Only applied
+ * changes are told of; superseded ones count towards how far the journal
+ * has come (`seen`).
+ */
+const READ_STATUSES = ["applied", "superseded"];
+
+/** One finished change of the journal, as the item needs it. */
 interface AppliedChange {
   endedAt: Date;
+  /** Whether it stands applied, or a later change superseded it. */
+  status: "applied" | "superseded";
   /** The person who applied it (or whose key did), or null for a deploy. */
   by: string | null;
   /** Where it was scoped, or null for a migration file or the whole schema. */
@@ -150,6 +173,7 @@ interface AppliedChange {
 /** A journal row as the adapter reads it back. */
 interface EventRow {
   endedAt: unknown;
+  status: unknown;
   appliedBy: unknown;
   scopeKind: unknown;
   scopeSlug: unknown;
@@ -192,7 +216,14 @@ async function changesByHour(
   // Read on the started-at index: a change ending in the window started at
   // most an hour before it, for any apply that takes under an hour.
   const rows = await adapter.select<EventRow>(SCHEMA_EVENTS_TABLE, {
-    columns: ["endedAt", "appliedBy", "scopeKind", "scopeSlug", "filename"],
+    columns: [
+      "endedAt",
+      "status",
+      "appliedBy",
+      "scopeKind",
+      "scopeSlug",
+      "filename",
+    ],
     where: {
       and: [
         {
@@ -200,7 +231,7 @@ async function changesByHour(
           op: ">=",
           value: new Date(from.getTime() - HOUR_MS),
         },
-        { column: "status", op: "=", value: "applied" },
+        { column: "status", op: "IN", value: READ_STATUSES },
         { column: "eventType", op: "IN", value: SCHEMA_CHANGE_EVENTS },
       ],
     },
@@ -219,6 +250,7 @@ async function changesByHour(
       typeof row.scopeKind === "string" && typeof row.scopeSlug === "string";
     const change: AppliedChange = {
       endedAt,
+      status: row.status === "applied" ? "applied" : "superseded",
       by: readAppliedBy(row.appliedBy)?.userId ?? null,
       scope: scoped
         ? { kind: String(row.scopeKind), slug: String(row.scopeSlug) }
@@ -343,8 +375,10 @@ function once(values: readonly string[]): string[] {
 }
 
 /**
- * `reader`'s item for an hour of changes: only the changes others made, or
- * null where every change is the reader's own.
+ * `reader`'s item for an hour of changes: only the applied changes others
+ * made, or null where none stands applied. Their own changes are left out of
+ * everything, `seen` included, so a change of their own never alters their
+ * item.
  */
 function snapshotFor(
   reader: string,
@@ -353,17 +387,44 @@ function snapshotFor(
   labels: ReadonlyMap<string, string>
 ): SchemaChangedData | null {
   const others = changes.filter(change => change.by !== reader);
-  if (others.length === 0) return null;
+  const told = others.filter(change => change.status === "applied");
+  if (told.length === 0) return null;
   return {
     people: once(
-      others.flatMap(change =>
+      told.flatMap(change =>
         change.by === null ? [] : [names.get(change.by) ?? "Someone"]
       )
     ),
-    byDeploy: others.some(change => change.by === null),
-    changed: once(others.map(change => nameOfChange(change, labels))),
-    changes: others.length,
+    byDeploy: told.some(change => change.by === null),
+    changed: once(told.map(change => nameOfChange(change, labels))),
+    changes: told.length,
+    seen: others.reduce(
+      (sum, change) => sum + (change.status === "applied" ? 1 : 2),
+      0
+    ),
   };
+}
+
+/** What a reader sees of an item: everything but `seen`. */
+function shown(data: SchemaChangedData): string {
+  const { seen: _seen, ...visible } = data;
+  return JSON.stringify(visible);
+}
+
+/**
+ * Whether the item standing for a reader stays as it is rather than take
+ * `data`: when it shows the same (a step only `seen` counts, which must not
+ * mark a read item unread), or when it was read from further on in the
+ * journal than `data` was (an overlapping pass that read earlier and
+ * finished later).
+ */
+function keepsStanding(
+  standing: SchemaChangedData,
+  data: SchemaChangedData
+): boolean {
+  return (
+    shown(standing) === shown(data) || (standing.seen ?? 0) > (data.seen ?? 0)
+  );
 }
 
 /** Whether the database is production's, by its own stamp. */
@@ -382,6 +443,11 @@ export async function recordSchemaChangeNotices(
   deps: SchemaChangeNoticeDeps
 ): Promise<void> {
   try {
+    // `next build` writes nothing, whichever path asked: a content read it
+    // makes finds the stored version moved (a deploy migrating meanwhile)
+    // and catches up as a running site would, against a database live sites
+    // share.
+    if (isNextBuildPhase()) return;
     if (!(await onProductionDatabase(deps))) return;
     const byHour = await changesByHour(
       deps.adapter,
@@ -391,7 +457,9 @@ export async function recordSchemaChangeNotices(
     if (byHour.size === 0) return;
     const admins = await superAdmins(deps.adapter);
     if (admins.length === 0) return;
-    const every = [...byHour.values()].flat();
+    const every = [...byHour.values()]
+      .flat()
+      .filter(change => change.status === "applied");
     const names = await namesOf(
       deps.adapter,
       once(every.flatMap(change => (change.by === null ? [] : [change.by])))
@@ -401,9 +469,10 @@ export async function recordSchemaChangeNotices(
       deps.notices ??
       new NoticesService({ db: deps.adapter, logger: deps.logger });
     for (const [occurrence, changes] of byHour) {
-      // Whose act the newest change of the hour is: they are not told of it.
-      const actor = changes[changes.length - 1]?.by ?? null;
       for (const admin of admins) {
+        // Already without the reader's own changes, so no actor is named:
+        // the service would drop the whole item of the hour's newest
+        // applier, who must still hear of what others changed.
         const data = snapshotFor(admin, changes, names, labels);
         if (data === null) continue;
         await notices.record({
@@ -412,7 +481,7 @@ export async function recordSchemaChangeNotices(
           subjectId: SCHEMA_SUBJECT,
           occurrence,
           data,
-          actor,
+          keepStanding: standing => keepsStanding(standing, data),
         });
       }
     }

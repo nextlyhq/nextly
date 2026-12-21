@@ -348,6 +348,199 @@ describe.each(getConfiguredTestDialects())(
       ]);
     });
 
+    it("tells each of two super admins who changed it in one hour of the other's change, on a catch-up", async () => {
+      // Sara, then Omar, both journaled before anything records them: the
+      // catch-up meets an hour whose newest change is Omar's, and he must
+      // still hear of Sara's, as she must of his.
+      const { sara, omar } = await site("local");
+      await change(at(5, 5), "scn-posts", sara);
+      await change(at(5, 10), "scn-pages", omar);
+      const adapter = current!.adapter as unknown as DrizzleAdapter;
+      await stampAs(adapter, "production");
+      vi.setSystemTime(at(5, 20));
+      await recordSchemaChangeNotices({
+        adapter,
+        logger: consoleLogger,
+        notices: notices(),
+        lookbackHours: 24,
+      });
+      expect((await items(omar)).map(item => [item.title, item.body])).toEqual([
+        ["Schema changed by Sara", "Posts"],
+      ]);
+      expect((await items(sara)).map(item => [item.title, item.body])).toEqual([
+        ["Schema changed by Omar", "Pages"],
+      ]);
+    });
+
+    /**
+     * A notices service whose writes wait until `release` is called, the
+     * first of them saying so through `reached`: a pass that has read the
+     * journal and stops before it writes, as one held up looking up its
+     * recipients does.
+     */
+    function held(): {
+      service: NoticesService;
+      reached: Promise<void>;
+      release: () => void;
+    } {
+      const real = notices();
+      let arrived: () => void = () => {};
+      const reached = new Promise<void>(resolve => {
+        arrived = resolve;
+      });
+      let release: () => void = () => {};
+      const gate = new Promise<void>(resolve => {
+        release = resolve;
+      });
+      const service = {
+        record: async (...args: Parameters<NoticesService["record"]>) => {
+          arrived();
+          await gate;
+          return real.record(...args);
+        },
+      } as unknown as NoticesService;
+      return { service, reached, release };
+    }
+
+    /** A catch-up of the last day through `service`, as a start runs one. */
+    function catchUpThrough(service: NoticesService): Promise<void> {
+      return recordSchemaChangeNotices({
+        adapter: current!.adapter as unknown as DrizzleAdapter,
+        logger: consoleLogger,
+        notices: service,
+        lookbackHours: 24,
+      });
+    }
+
+    /**
+     * The applied changes to `slug` superseded, as a migration that adopts
+     * the saves which already made its schema leaves them.
+     */
+    async function supersede(slug: string): Promise<void> {
+      const adapter = current!.adapter as unknown as DrizzleAdapter;
+      const moved = await adapter.updateCount(
+        "nextly_schema_events",
+        { status: "superseded", supersededAt: new Date() },
+        {
+          and: [
+            { column: "scopeSlug", op: "=", value: slug },
+            { column: "status", op: "=", value: "applied" },
+          ],
+        }
+      );
+      // Positive control: the case's change was there to supersede.
+      expect(moved).toBe(1);
+    }
+
+    it("never lets a pass that read the journal earlier replace the item a later pass wrote", async () => {
+      // The order the overlap takes: a catch-up reads one change and stops
+      // before it writes; a second change commits and its own write records
+      // both; the first pass then writes its one change last.
+      const { sara, omar } = await site("local");
+      await change(at(5, 5), "scn-posts", sara);
+      await stampAs(
+        current!.adapter as unknown as DrizzleAdapter,
+        "production"
+      );
+      vi.setSystemTime(at(5, 7));
+      const first = held();
+      const earlier = catchUpThrough(first.service);
+      await first.reached;
+      await change(at(5, 10), "scn-pages");
+      const [later] = await items(omar);
+      expect([later?.title, later?.body]).toEqual([
+        "Schema changed by Sara and 1 other · 2 changes",
+        "Posts, and 1 more",
+      ]);
+      await notices().markRead({ userId: omar, ids: [later!.id] });
+      first.release();
+      await earlier;
+      const after = await items(omar);
+      expect(after.map(item => [item.title, item.body])).toEqual([
+        ["Schema changed by Sara and 1 other · 2 changes", "Posts, and 1 more"],
+      ]);
+      // Still read: the earlier pass's write was refused, not counted anew.
+      expect(after[0]?.readAt).not.toBeNull();
+    });
+
+    it("keeps the item a migration's adoption left when a pass that read before it writes last", async () => {
+      // Sara's save and a deploy's push; a pass reads both and stops; the
+      // migration then adopts Sara's save (superseded), and a pass after it
+      // records the hour as it now stands, before the first writes.
+      const { sara, omar } = await site("local");
+      await change(at(5, 5), "scn-posts", sara);
+      await change(at(5, 10), "scn-pages");
+      await stampAs(
+        current!.adapter as unknown as DrizzleAdapter,
+        "production"
+      );
+      vi.setSystemTime(at(5, 20));
+      const first = held();
+      const earlier = catchUpThrough(first.service);
+      await first.reached;
+      await supersede("scn-posts");
+      await catchUpThrough(notices());
+      const adopted = (await items(omar)).map(item => [item.title, item.body]);
+      expect(adopted).toEqual([["Schema changed by a deploy", "Pages"]]);
+      first.release();
+      await earlier;
+      expect((await items(omar)).map(item => [item.title, item.body])).toEqual(
+        adopted
+      );
+    });
+
+    it("leaves a read item read when the reader then changes the schema themselves", async () => {
+      const { omar } = await site("production");
+      await change(at(5, 5), "scn-posts");
+      const [mine] = await items(omar);
+      await notices().markRead({ userId: omar, ids: [mine!.id] });
+      const readItem = (await items(omar))[0];
+      expect(readItem?.readAt).not.toBeNull();
+
+      await change(at(5, 10), "scn-pages", omar);
+      await catchUpThrough(notices());
+      const after = await items(omar);
+      expect(after.map(item => [item.title, item.body])).toEqual([
+        ["Schema changed by a deploy", "Posts"],
+      ]);
+      // Neither unread again nor moved: nothing was reported anew.
+      expect(after[0]?.readAt).toEqual(readItem?.readAt);
+      expect(after[0]?.updatedAt).toEqual(readItem?.updatedAt);
+    });
+
+    it("leaves a read item read when a step the reader cannot see moves the journal on", async () => {
+      // Another writer's attempt in the same hour that lost its race: it
+      // ends superseded without ever applying, which says nothing new.
+      const { omar } = await site("production");
+      await change(at(5, 5), "scn-posts");
+      const [mine] = await items(omar);
+      await notices().markRead({ userId: omar, ids: [mine!.id] });
+      const readItem = (await items(omar))[0];
+
+      vi.setSystemTime(at(5, 10));
+      const writer = journal();
+      const attempt = await writer.recordStart({
+        source: "code",
+        statementsPlanned: 1,
+        scope: { kind: "collection", slug: "scn-authors" },
+      });
+      const adapter = current!.adapter as unknown as DrizzleAdapter;
+      expect(
+        await adapter.updateCount(
+          "nextly_schema_events",
+          { status: "superseded", supersededAt: at(5, 10), endedAt: at(5, 10) },
+          { and: [{ column: "id", op: "=", value: attempt }] }
+        )
+      ).toBe(1);
+      await catchUpThrough(notices());
+      const after = await items(omar);
+      expect(after.map(item => [item.title, item.body])).toEqual([
+        ["Schema changed by a deploy", "Posts"],
+      ]);
+      expect(after[0]?.readAt).toEqual(readItem?.readAt);
+      expect(after[0]?.updatedAt).toEqual(readItem?.updatedAt);
+    });
+
     it("gives one item, counted right, when two instances catch up on the same hour at once", async () => {
       // The changes journaled while the database reads as local, so nothing
       // records them yet; then production's, and two catch-ups run at once,

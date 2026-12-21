@@ -198,6 +198,81 @@ describe("a repeat of a notice already recorded", () => {
     expect(result).toEqual({ created: false, id: "earlier" });
     expect(updateCount).not.toHaveBeenCalled();
   });
+
+  it("leaves it standing when its writer's keepStanding says so, judged on the stored snapshot read through the kind", async () => {
+    const { svc, updateCount } = standing(JSON.stringify({ n: 3 }));
+    const seen: unknown[] = [];
+    const result = await svc.record({
+      ...notice,
+      data: { n: 2 },
+      keepStanding: stored => {
+        seen.push(stored);
+        return stored.n > 2;
+      },
+    });
+    expect(result).toEqual({ created: false, id: "earlier" });
+    expect(updateCount).not.toHaveBeenCalled();
+    // Decoded from the text the database handed back.
+    expect(seen).toEqual([{ n: 3 }]);
+  });
+
+  it("replaces as usual when keepStanding throws or the stored snapshot no longer reads", async () => {
+    const thrown = standing({ n: 1 });
+    expect(
+      await thrown.svc.record({
+        ...notice,
+        data: { n: 2 },
+        keepStanding: () => {
+          throw new Error("a writer's predicate broke");
+        },
+      })
+    ).toEqual({ created: false, id: "earlier", replaced: true });
+    expect(thrown.updateCount).toHaveBeenCalledTimes(1);
+
+    const unreadable = standing({ n: "not a number" });
+    const asked = vi.fn(() => true);
+    expect(
+      await unreadable.svc.record({
+        ...notice,
+        data: { n: 2 },
+        keepStanding: asked,
+      })
+    ).toEqual({ created: false, id: "earlier", replaced: true });
+    expect(asked).not.toHaveBeenCalled();
+  });
+
+  it("asks keepStanding again of the row a newer write left, when that write landed between its read and its update", async () => {
+    registerNoticeKind(kind);
+    // The first read finds n 1; the update then misses, because another
+    // write made the row n 3 meanwhile; the read after it finds n 3.
+    const select = vi
+      .fn()
+      .mockResolvedValueOnce([{ data: { n: 1 }, updatedAt: WRITTEN }])
+      .mockResolvedValueOnce([
+        { data: { n: 3 }, updatedAt: new Date(WRITTEN.getTime() + 1) },
+      ]);
+    const updateCount = vi.fn(async () => 0);
+    const svc = new NoticesService({
+      db: {
+        dialect: "sqlite",
+        tableExists: async () => true,
+        upsert: async () => ({ id: "earlier" }),
+        select,
+        count: async () => 0,
+        delete: async () => 0,
+        updateCount,
+      } as never,
+    });
+    const result = await svc.record({
+      ...notice,
+      data: { n: 2 },
+      keepStanding: stored => stored.n > 2,
+    });
+    expect(result).toEqual({ created: false, id: "earlier" });
+    // One update, which missed; the newer row was then kept, not overwritten.
+    expect(updateCount).toHaveBeenCalledTimes(1);
+    expect(select).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe("a changed repeat of a summed-up notice", () => {

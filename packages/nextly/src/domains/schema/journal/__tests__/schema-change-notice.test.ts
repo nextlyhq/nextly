@@ -212,4 +212,18 @@ describe("what a site's catch-up costs", () => {
     await catchUpSchemaChangeNotices("version-moved");
     expect([stamp.reads, select.mock.calls.length]).toEqual([3, 3]);
   });
+
+  it("reads nothing and records nothing in `next build`, whichever path asks", async () => {
+    vi.stubEnv("NEXT_PHASE", "phase-production-build");
+    try {
+      const { select } = site();
+      await catchUpSchemaChangeNotices("version-moved");
+      await catchUpSchemaChangeNotices("start");
+      // Not even the stamp: a build's content read is its first version
+      // read, which a running site takes for its start.
+      expect([stamp.reads, select.mock.calls.length]).toEqual([0, 0]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 });
