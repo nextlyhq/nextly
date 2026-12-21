@@ -9,9 +9,11 @@
  *   and either wrapped by a service as a cause;
  * - a refusal, an answer of the wrong shape or a bug is not, nor a read that
  *   found nothing to start;
- * - the render fails only for production, `next build` included, and only
- *   for an unavailable Nextly; it fails with the error itself where that
- *   already says so, and as SERVICE_UNAVAILABLE carrying it otherwise.
+ * - the render fails only for production, `next build` included, only for
+ *   an unavailable Nextly, and only where Next.js may keep the render (not
+ *   one it draws for one visit); it fails with the error itself where that
+ *   already says so, and as SERVICE_UNAVAILABLE carrying it otherwise;
+ * - a kept render's own failure (`failKeptRender`) reads no wall clock.
  */
 import {
   createDatabaseError,
@@ -19,14 +21,26 @@ import {
 } from "@nextlyhq/adapter-drizzle/types";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { createRequire } from "node:module";
+
 import { DbError } from "../../database/errors";
 import { markStartFailure } from "../../init/start-failure";
 import { NextlyError } from "../nextly-error";
 import {
+  failKeptRender,
   failRenderWhenUnavailable,
   isNextlyUnavailable,
   markedUnavailable,
 } from "../unavailable";
+
+/** Next.js's record of the render under way, as its server code sets it. */
+const { workUnitAsyncStorage } = createRequire(import.meta.url)(
+  "next/dist/server/app-render/work-unit-async-storage.external.js"
+) as { workUnitAsyncStorage: { run<T>(store: unknown, run: () => T): T } };
+
+/** `run` inside a render Next.js records as `type`. */
+const inRender = <T>(type: string, run: () => T): T =>
+  workUnitAsyncStorage.run({ type }, run);
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -352,4 +366,89 @@ describe("failRenderWhenUnavailable", () => {
       expect(thrownBy(lost)).toBeUndefined();
     }
   );
+
+  // Nothing of a render drawn for one visit is kept: that visit alone is shown the fallback.
+  it("returns in production in a render drawn for one visit", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    expect(inRender("request", () => thrownBy(busy))).toBeUndefined();
+    expect(inRender("request", () => thrownBy(wrapped(lost)))).toBeUndefined();
+  });
+
+  // A kind of render Next.js adds later is taken as one that may be kept.
+  it.each(["prerender", "prerender-runtime", "cache", "unstable-cache", "new"])(
+    "throws in production in a render Next.js names %s, which may be kept",
+    type => {
+      vi.stubEnv("NODE_ENV", "production");
+      expect(inRender(type, () => thrownBy(busy))).toBe(busy);
+      const thrown = inRender(type, () => thrownBy(wrapped(lost)));
+      expect(NextlyError.isCode(thrown, "SERVICE_UNAVAILABLE")).toBe(true);
+    }
+  );
+});
+
+describe("failKeptRender", () => {
+  const late = new Error("The read did not answer in time.");
+  const thrownBy = (run: () => void): unknown => {
+    try {
+      run();
+      return undefined;
+    } catch (thrown) {
+      return thrown;
+    }
+  };
+
+  it("fails a production render that may be kept, saying why, over the failure", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    const thrown = inRender("prerender", () =>
+      thrownBy(() => failKeptRender(late, "The list could not be read."))
+    );
+    expect(NextlyError.isCode(thrown, "SERVICE_UNAVAILABLE")).toBe(true);
+    expect((thrown as NextlyError).logMessage).toBe(
+      "The list could not be read."
+    );
+    expect((thrown as Error).cause).toBe(late);
+  });
+
+  it("fails while `next build` prerenders, whatever NODE_ENV the build kept", () => {
+    vi.stubEnv("NODE_ENV", "test");
+    vi.stubEnv("NEXT_PHASE", "phase-production-build");
+    expect(
+      inRender("prerender", () => thrownBy(() => failKeptRender(late, "why")))
+    ).toBeInstanceOf(NextlyError);
+  });
+
+  it("returns in a render drawn for one visit, and outside production", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    expect(
+      inRender("request", () => thrownBy(() => failKeptRender(late, "why")))
+    ).toBeUndefined();
+    vi.stubEnv("NODE_ENV", "development");
+    expect(
+      inRender("prerender", () => thrownBy(() => failKeptRender(late, "why")))
+    ).toBeUndefined();
+  });
+
+  // Next.js reads `new Date()` in a prerender as the page using the current time, and fails the
+  // render naming that instead of the error being made.
+  it("makes its error without reading the wall clock", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    const RealDate = globalThis.Date;
+    const asked: string[] = [];
+    globalThis.Date = new Proxy(RealDate, {
+      construct(target, args: unknown[]) {
+        if (args.length === 0) asked.push("new Date()");
+        return Reflect.construct(target, args) as object;
+      },
+      get(target, name, receiver) {
+        if (name === "now") asked.push("Date.now()");
+        return Reflect.get(target, name, receiver) as unknown;
+      },
+    });
+    try {
+      inRender("prerender", () => thrownBy(() => failKeptRender(late, "why")));
+    } finally {
+      globalThis.Date = RealDate;
+    }
+    expect(asked).toEqual([]);
+  });
 });
