@@ -239,8 +239,8 @@ export const PLUGIN_CASES = {
   PLUGIN_ADD_FAILED: () =>
     pluginAddFailed({
       name: "@acme/seo",
-      step: "types",
-      reason: "It ended with exit code 1, after the error printed above.",
+      step: "database",
+      reason: "connect ECONNREFUSED 127.0.0.1:5432",
       restored: ["nextly.config.ts", "package.json", "pnpm-lock.yaml"],
       reinstalled: true,
     }),

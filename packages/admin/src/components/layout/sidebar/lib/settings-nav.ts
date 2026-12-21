@@ -16,6 +16,7 @@ import {
   Activity,
   Key,
   Languages,
+  ListTodo,
   Mail,
   Server,
   Settings,
@@ -195,7 +196,9 @@ export const SETTINGS_NAV: readonly SettingsNavGroup[] = [
       {
         id: "background-jobs",
         label: "Background Jobs",
-        icon: Activity,
+        // A list with items done and to do, which is what a job queue is.
+        // Not `Activity`, which the Activity log wears.
+        icon: ListTodo,
         href: ROUTES.SETTINGS_BACKGROUND_JOBS,
         // The same permission the queue trigger takes. `lastError` carries
         // whatever a handler threw, which is internal detail rather than

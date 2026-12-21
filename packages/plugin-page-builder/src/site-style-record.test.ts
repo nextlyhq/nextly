@@ -1132,13 +1132,13 @@ describe("colour groups and the colour order", () => {
     }
   });
 
-  it("keeps what a spacing value is for, and refuses to save a use there is none of", () => {
+  it("keeps what a value is for, and refuses to save a use there is none of", () => {
     const card = {
       name: "space.card",
       kind: "dimension",
       values: { light: "24px" },
     };
-    for (const purpose of ["padding", "margin", "gap", "any"]) {
+    for (const purpose of ["padding", "margin", "gap", "any", "width"]) {
       const checked = checkStoredTokens({ tokens: [{ ...card, purpose }] });
       expect(checked.issues).toEqual([]);
       expect(checked.value?.tokens[0]?.purpose).toBe(purpose);
@@ -1152,7 +1152,7 @@ describe("colour groups and the colour order", () => {
         checkStoredTokens({ tokens: [{ ...card, purpose }] }).issues,
         String(purpose)
       ).toEqual([
-        "tokens[0] has a purpose that cannot be used: it must be padding, margin, gap or any.",
+        "tokens[0] has a purpose that cannot be used: it must be padding, margin, gap, any or width.",
       ]);
     }
   });

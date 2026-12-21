@@ -126,6 +126,19 @@ export interface StyleCompileContext {
    */
   elementBases?: Readonly<Partial<Record<ElementBaseKey, NodeStyles>>>;
   /**
+   * Site text rows per HTML element that a text style replaces, keyed by
+   * tag: each heading level's. Written after {@link elementBases}, at the
+   * same weight, on a heading that wears none of the site's text styles, so a
+   * heading wearing one takes that text style's look whole rather than laid
+   * over its level's row.
+   *
+   * The block library fills it from a site's text (`siteTextElementTiers`).
+   * Absent, every row is wherever {@link elementBases} put it.
+   *
+   * @experimental
+   */
+  elementRows?: Readonly<Partial<Record<ElementBaseKey, NodeStyles>>>;
+  /**
    * The site's text rows, as its token set states them.
    *
    * The compiler does not read this. It travels with the compile for the

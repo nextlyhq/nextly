@@ -68,6 +68,17 @@ export interface PlacementValueIssue {
 }
 
 /**
+ * A placement as a refusal names it: by the name an author gave it, with the
+ * id a caller editing the document finds it by.
+ */
+function placementNamed(node: BlockNode): string {
+  const name = typeof node.name === "string" ? node.name.trim() : "";
+  return name === ""
+    ? `The placement with id "${node.id}"`
+    : `The placement "${name}" (id "${node.id}")`;
+}
+
+/**
  * Every value `document` newly sets on a placement that its component does not
  * accept: an id the component does not expose, or a value of the wrong type for
  * the field.
@@ -136,7 +147,7 @@ export function placementValueIssues(
           componentId,
           exposureId: key,
           problem: "unknown-field",
-          message: `A placement of component "${componentId}" sets "${key}", which that component does not expose. Remove the value, or expose the field on the component first.`,
+          message: `${placementNamed(node)} of component "${componentId}" sets "${key}", which that component does not expose. Remove "${key}" from the placement's overrides, or expose the field on the component first.`,
         });
         continue;
       }

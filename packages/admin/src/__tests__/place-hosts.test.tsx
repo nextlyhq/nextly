@@ -95,6 +95,7 @@ vi.mock("@admin/hooks/useCurrentUserPermissions", async importOriginal => {
       capabilities,
       hasPermission: () => true,
       canAccessCollection: () => true,
+      knows: () => true,
       content: { isPlaceholder: false, hasAnswer: true },
       retry: vi.fn(),
     }),

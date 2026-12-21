@@ -2670,3 +2670,26 @@ describe("the scans themselves, at a depth no stack would survive recursively", 
     expect(moves).toEqual([]);
   });
 });
+
+describe("RichText and a stored style a browser would end early", () => {
+  // Server rendering writes the style attribute as text, so a quoted value
+  // holding a raw line break would reach the browser's CSS parser whole.
+  it("renders the words without that declaration, and keeps the others", () => {
+    const value = doc([
+      {
+        type: "paragraph",
+        children: [
+          {
+            type: "text",
+            text: "Hi",
+            style:
+              'color: #ff0000; font-family: "A\n; position: fixed; inset: 0; x: "',
+          },
+        ],
+      },
+    ]);
+    const markup = renderToStaticMarkup(<RichText value={value} />);
+    expect(markup).toContain("color:#ff0000");
+    expect(markup).not.toContain("position");
+  });
+});

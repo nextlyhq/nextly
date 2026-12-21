@@ -1380,6 +1380,8 @@ export type {
   JobDefinitionInput,
   JobRetryPolicy,
 } from "./domains/jobs/job-registry";
+// @experimental Ends a job as failed with no retry; see the class.
+export { UnrecoverableJobError } from "./domains/jobs/unrecoverable-job-error";
 export { JobsRepository } from "./domains/jobs/jobs-repository";
 export type {
   EnqueueResult,

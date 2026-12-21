@@ -272,7 +272,9 @@ the path it names in your project. It never overwrites a file:
   as it is, and the plan prints the lines to add. A file wrapped already is left alone.
 - **A file of yours that stops the plugin working.** For example, your own `app/sitemap.ts` keeps
   the SEO plugin's sitemap from being served. The plan and the health check name the file and the
-  reason. The command never deletes it: you decide.
+  reason. The command never deletes it: you decide. While it is there, the command copies none of
+  the plugin's files, since a file beside yours could stop the build (two routes for `/`, or a
+  `middleware.ts` beside a `proxy.ts`); the plan says to copy each once yours is moved or removed.
 
 Nothing is written outside your project folder: a declaration naming a path that climbs out of it
 (`../x`) or an absolute one is refused, and a path that leads out through a link, or into `.git` or

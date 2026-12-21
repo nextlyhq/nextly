@@ -44,6 +44,14 @@ import {
   type StructuredDataDetail,
   type StructuredDataTypeKey,
 } from "./catalog";
+import {
+  businessTypeOf,
+  geoOf,
+  openingHoursOf,
+  openingHoursProperties,
+  postalAddressOf,
+  telephoneOf,
+} from "./local-business";
 import { absolute, linksOf, node } from "./node-parts";
 import { peopleOf, personEntryNode, type People } from "./people";
 import type {
@@ -191,25 +199,6 @@ function availabilityOf(value: unknown): string | undefined {
   return known === undefined ? undefined : `https://schema.org/${known}`;
 }
 
-/** A street address as structured data states it, from text or a group. */
-function postalAddressOf(value: unknown): StructuredDataNode | undefined {
-  if (isRecord(value)) {
-    const parts = node({
-      "@type": "PostalAddress",
-      streetAddress: textOf(value.streetAddress) ?? textOf(value.street),
-      addressLocality: textOf(value.addressLocality) ?? textOf(value.city),
-      addressRegion: textOf(value.addressRegion) ?? textOf(value.region),
-      postalCode: textOf(value.postalCode),
-      addressCountry: textOf(value.addressCountry) ?? textOf(value.country),
-    });
-    return parts.streetAddress === undefined ? undefined : parts;
-  }
-  const street = textOf(value);
-  return street === undefined
-    ? undefined
-    : { "@type": "PostalAddress", streetAddress: street };
-}
-
 /** Where an event is held: a place's name and street address. */
 function placeOf(value: unknown): StructuredDataNode | undefined {
   if (isRecord(value)) {
@@ -222,15 +211,6 @@ function placeOf(value: unknown): StructuredDataNode | undefined {
   // Text alone is a name or an address, never both: a venue is stated only
   // where the page gives its name and its address apart.
   return undefined;
-}
-
-/** Opening hours as text (`Mo-Fr 09:00-17:00`), one or several. */
-function openingHoursOf(value: unknown): Json | undefined {
-  if (Array.isArray(value)) {
-    const hours = value.map(textOf).filter(each => each !== undefined);
-    return hours.length > 0 ? hours : undefined;
-  }
-  return textOf(value);
 }
 
 /**
@@ -602,6 +582,9 @@ const DETAIL_READERS: Readonly<Record<StructuredDataDetail, DetailReader>> = {
   location: valueRead(placeOf),
   streetAddress: valueRead(postalAddressOf),
   openingHours: valueRead(openingHoursOf),
+  telephone: valueRead(telephoneOf),
+  geo: valueRead(geoOf),
+  businessType: valueRead(businessTypeOf),
   videoFile: (facts, read) => fileOf(read.value, facts.origin),
   itemType: valueRead(itemTypeOf),
   operatingSystem: valueRead(textOf),
@@ -909,6 +892,7 @@ const articleFields: SubjectFields = (details, page, links) => ({
 const SUBJECT_FIELDS: Partial<Record<StructuredDataTypeKey, SubjectFields>> = {
   article: articleFields,
   blogPosting: articleFields,
+  newsArticle: articleFields,
   techArticle: articleFields,
   product: (details, page) => ({
     name: page.subjectName,
@@ -966,13 +950,26 @@ const SUBJECT_FIELDS: Partial<Record<StructuredDataTypeKey, SubjectFields>> = {
       ...scaleOfRating(details),
     },
   }),
+  // Its kind of business, such as `AutoDealer`, is its type where given.
   localBusiness: (details, page) => ({
+    ...(details.businessType === undefined
+      ? {}
+      : { "@type": details.businessType }),
     name: page.subjectName,
     description: page.description,
     image: details.image,
     url: page.url,
     address: details.streetAddress,
-    openingHours: details.openingHours,
+    telephone: details.telephone,
+    geo: details.geo,
+    ...openingHoursProperties(details.openingHours),
+  }),
+  service: (details, page, links) => ({
+    name: page.subjectName,
+    description: page.description,
+    url: page.url,
+    image: details.image,
+    provider: ref(links.publisher),
   }),
 };
 

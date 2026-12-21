@@ -32,6 +32,10 @@ import {
 } from "../dashboard/table-presence";
 import { clearRegistryRowCache } from "../dynamic-collections/services/collection-row-cache";
 import { deletedEntityIntent } from "../flush-content-change";
+import {
+  deleteRecentOfTarget,
+  recentItemsPresent,
+} from "../recent-items/recent-items";
 import { countRegistryWriteOn } from "../schema/schema-version";
 
 import type { VersionsDbApi } from "./db-api";
@@ -52,7 +56,15 @@ import { VersionsRepository, type VersionRef } from "./versions-repository";
 export interface DashboardTables {
   dashboardPinsPresent: boolean;
   mediaUsagePresent: boolean;
+  /** Whether each person's record of what they opened last is kept yet. */
+  recentItemsPresent: boolean;
 }
+
+/**
+ * Whether each person's record of what they opened last is kept yet, for
+ * {@link DashboardTables}: asked by every path that builds the flags itself.
+ */
+export { recentItemsPresent };
 
 /**
  * Whether the media usage table is there, for {@link DashboardTables} and for
@@ -86,6 +98,7 @@ export async function entityTablesOn(
   return {
     dashboardPinsPresent: await dashboardPinsPresent(adapter, logger, probe),
     mediaUsagePresent: await mediaUsageTablePresent(adapter, logger, probe),
+    recentItemsPresent: await recentItemsPresent(adapter, logger, probe),
   };
 }
 
@@ -147,6 +160,12 @@ export async function deleteEntityRegistryRow(
       targetType: scopeKind,
       targetSlug: scopeSlug,
     });
+    // And every person's record of having opened it, or any entry of it, so
+    // a Single or collection made again under this name starts with none.
+    await deleteRecentOfTarget(tx, tables.recentItemsPresent, {
+      targetType: scopeKind === "single" ? "single" : "entry",
+      targetSlug: scopeSlug,
+    });
   }
   // The record of the media its documents used: every entry of a collection,
   // or the Single itself. A page's media is recorded as its collection's.
@@ -192,6 +211,12 @@ export async function sweepDeletedDocument(
   if (ref.scopeKind !== "page") {
     await deletePinsOfTarget(tx, tables.dashboardPinsPresent, {
       targetType: ref.scopeKind,
+      targetSlug: ref.scopeSlug,
+      entryId: ref.scopeKind === "collection" ? ref.entryId : "",
+    });
+    // And every person's record of having opened it.
+    await deleteRecentOfTarget(tx, tables.recentItemsPresent, {
+      targetType: ref.scopeKind === "collection" ? "entry" : "single",
       targetSlug: ref.scopeSlug,
       entryId: ref.scopeKind === "collection" ? ref.entryId : "",
     });

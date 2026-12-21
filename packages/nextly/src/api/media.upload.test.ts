@@ -262,6 +262,83 @@ describe("POST /api/media — unified validation pipeline", () => {
   });
 });
 
+/**
+ * What the admin reads from a refused file. The response's top-level message
+ * is the validation shape's "Validation failed."; the reason is the file's
+ * issue in `error.data.errors`, which the admin's upload client puts in front.
+ * A plain vector (a single path, as a design tool exports a decorative shape)
+ * is accepted, so a refusal of one names a reason rather than a policy.
+ */
+describe("POST through the mounted media handlers — SVG", () => {
+  const STRIPE = Buffer.from(
+    '<svg preserveAspectRatio="none" width="605" height="544" viewBox="0 0 605 544" fill="none" xmlns="http://www.w3.org/2000/svg">' +
+      '<g clip-path="url(#c)"><path d="M438.5 0H605V544H0L438.5 0Z" fill="#E1E4E8"/></g>' +
+      '<defs><clipPath id="c"><rect width="605" height="544" fill="white"/></clipPath></defs></svg>',
+    "utf8"
+  );
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    container.clear();
+    mocks.requirePermission.mockResolvedValue({ userId: TEST_USER_ID });
+  });
+
+  afterEach(() => {
+    container.clear();
+  });
+
+  it("accepts a plain vector, sanitized and stored as an attachment", async () => {
+    const bundle = buildStubBundle();
+    container.registerSingleton("mediaService", () => bundle.service);
+    const { POST } = await mountedHandlers();
+
+    const res = await POST(
+      ...mountedRequest(STRIPE, "stripe.svg", "image/svg+xml")
+    );
+
+    expect(res.status).toBe(201);
+    const stored = bundle.legacyUploadMedia.mock.calls[0]?.[0] as {
+      file: Buffer;
+      mimeType: string;
+      contentDisposition?: string;
+    };
+    expect(stored.mimeType).toBe("image/svg+xml");
+    expect(stored.contentDisposition).toBe("attachment");
+    expect(stored.file.toString("utf8")).toContain("<path");
+  });
+
+  it("answers a refused SVG with the file's reason in the error's issues", async () => {
+    // An install that allows no SVG: the refusal a policy makes on purpose.
+    const bundle = buildStubBundle({
+      security: { uploads: { allowedMimeTypes: ["image/png"] } },
+    });
+    container.registerSingleton("mediaService", () => bundle.service);
+    const { POST } = await mountedHandlers();
+
+    const res = await POST(
+      ...mountedRequest(STRIPE, "stripe.svg", "image/svg+xml")
+    );
+
+    expect(res.status).toBe(400);
+    expect(bundle.legacyUploadMedia).not.toHaveBeenCalled();
+    const body = (await res.json()) as {
+      error: {
+        code: string;
+        message: string;
+        data?: { errors?: unknown[] };
+      };
+    };
+    expect(body.error.code).toBe("VALIDATION_ERROR");
+    expect(body.error.data?.errors).toEqual([
+      {
+        path: "file",
+        code: "MIME_NOT_ALLOWED",
+        message: "This file type is not allowed.",
+      },
+    ]);
+  });
+});
+
 describe("MediaService.upload — svgCsp honored", () => {
   const legitimateSvg = Buffer.from(
     `<?xml version="1.0" encoding="UTF-8"?><svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="red"/></svg>`,

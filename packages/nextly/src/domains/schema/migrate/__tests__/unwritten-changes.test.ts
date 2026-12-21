@@ -24,7 +24,10 @@ import {
 } from "../../migrate-create/generate";
 import { NO_APP_STREAM_TABLES } from "../../migrate-create/app-stream";
 import type { SnapshotFile } from "../../migrate-create/snapshot-io";
-import { translationsNotRecordedNotice } from "../../pending/pending-changes";
+import {
+  collationsNotRecordedNotice,
+  translationsNotRecordedNotice,
+} from "../../pending/pending-changes";
 import { pendingChanges } from "../../pending/plan-pending";
 import {
   compareWithNewestSnapshot,
@@ -749,5 +752,103 @@ describe("unwrittenChangesError", () => {
       expect(why).not.toContain("Nothing is lost");
       expect(next).not.toContain("localized: false");
     });
+  });
+});
+
+// MySQL's slug compares exactly by a collation the desired side states; a snapshot written before
+// collations were recorded states none. `migrate:create` reads that silence as the table's default
+// and writes the move; the comparison that refuses a configuration ahead of its migrations does
+// not count it, as it never counts what an older snapshot did not record.
+describe("a MySQL slug collation the newest snapshot never recorded", () => {
+  const posts = entitiesOf(collection([TITLE]));
+
+  /** The newest snapshot of `posts` on MySQL, its slug column recording `collation` (none: unset). */
+  function mysqlSnapshot(collation: string | undefined) {
+    const latest = {
+      filename: "20261101_000000_posts.snapshot.json",
+      data: {
+        version: 1 as const,
+        migrationHash: "",
+        snapshot: buildDesiredSnapshotFromConfig(
+          [...posts.collections],
+          [],
+          [],
+          "mysql"
+        ),
+        entities: settingsRecordOf(posts) ?? {
+          collections: {},
+          singles: {},
+          fieldGroups: {},
+        },
+        permissions: NO_PERMISSIONS,
+      },
+    };
+    const table = latest.data.snapshot.tables.find(t => t.name === "dc_posts")!;
+    const slug = table.columns.find(c => c.name === "slug")!;
+    if (collation === undefined) delete slug.collation;
+    else slug.collation = collation;
+    return latest;
+  }
+
+  /** The comparison over the MySQL changes `migrate:create` plans from `latest`. */
+  async function compareMysql(latest: ReturnType<typeof mysqlSnapshot>) {
+    const pending = await pendingChanges({
+      inputs: {
+        collections: [...posts.collections],
+        singles: [],
+        components: [],
+        appStream: NO_APP_STREAM_TABLES,
+        latest,
+      },
+      dialect: "mysql",
+      migrationsDir: MIGRATIONS,
+      permissions: NO_PERMISSIONS,
+    });
+    return {
+      pending,
+      changes: compareWithNewestSnapshot({
+        pending,
+        entities: posts,
+        permissions: NO_PERMISSIONS,
+        latest,
+        readsDatabase: true,
+      }),
+    };
+  }
+
+  it("is a notice, never a change, while migrate:create still writes the move", async () => {
+    const { pending, changes } = await compareMysql(mysqlSnapshot(undefined));
+    // What `migrate:create` writes is unchanged: the move from the table's default.
+    expect(pending.tables.map(op => op.type)).toEqual([
+      "change_column_collation",
+    ]);
+    expect(nothingUnwritten(changes)).toBe(true);
+    expect(unwrittenChangesError(changes)).toBeUndefined();
+    expect(changes.collationsNotRecorded?.map(op => op.type)).toEqual([
+      "change_column_collation",
+    ]);
+    const notice = collationsNotRecordedNotice(changes.collationsNotRecorded!);
+    expect(notice).toContain("Column collations not recorded yet");
+    expect(notice).toContain(
+      "~ change_column_collation dc_posts.slug (table default -> utf8mb4_0900_bin)"
+    );
+  });
+
+  it.each([
+    ["another collation", "utf8mb4_bin"],
+    ["the table's default", ""],
+  ])("is a change where the snapshot recorded %s", async (_what, recorded) => {
+    const { changes } = await compareMysql(mysqlSnapshot(recorded));
+    expect(changes.collationsNotRecorded).toBeUndefined();
+    expect(unwrittenChangeLines(changes)).toContain(
+      `~ change_column_collation dc_posts.slug (${recorded || "table default"} -> utf8mb4_0900_bin)`
+    );
+    expect(unwrittenChangesError(changes)?.code).toBe("SCHEMA_DRIFT");
+  });
+
+  it("names nothing, and gives no notice, where the snapshot recorded the declared collation", async () => {
+    const { changes } = await compareMysql(mysqlSnapshot("utf8mb4_0900_bin"));
+    expect(nothingUnwritten(changes)).toBe(true);
+    expect(changes.collationsNotRecorded).toBeUndefined();
   });
 });

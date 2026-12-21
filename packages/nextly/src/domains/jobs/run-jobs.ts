@@ -98,6 +98,7 @@ import type {
   RecordedOutcome,
   StartConfirmation,
 } from "./jobs-repository";
+import { isUnrecoverableJobError } from "./unrecoverable-job-error";
 import { resolveRunAs, type RunAsDeps } from "../../shared/lib/resolve-run-as";
 
 /** Rows claimed and finalized per pass when the caller does not say. */
@@ -585,7 +586,7 @@ async function runOne(
       nextAttemptAt: null,
       lastError,
       now: now(),
-      // The refusal's own code (`JOB_IDENTITY_DISABLED`), never its text.
+      // The refusal's own code (`JOB_IDENTITY_DISABLED`), never any text.
       failedReason: failureCode({ code: lastError }),
     };
   };
@@ -710,6 +711,10 @@ async function runOne(
       )
     );
   } catch (error) {
+    // The handler says no later attempt could do the work, so its attempts
+    // left are not spent on it. Kept as a code alone, as `terminal` keeps a
+    // refusal: never the error's own text.
+    if (isUnrecoverableJobError(error)) return terminal(failureCode(error));
     return failed(error);
   }
 
