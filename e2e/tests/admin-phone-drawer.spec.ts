@@ -104,7 +104,7 @@ test("opens on the Content panel from a trail's Content", async ({ page }) => {
   await expect(drawer).toBeHidden();
 });
 
-test("opens on the panel from an editor whose panel is folded away", async ({
+test("opens on the panel from entry and Single editors whose panel is folded away", async ({
   page,
 }) => {
   const stamp = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
@@ -146,7 +146,17 @@ test("opens on the panel from an editor whose panel is folded away", async ({
     await page.keyboard.press("Escape");
     await expect(drawer).toBeHidden();
 
-    // And the trail's "< Content" opens it on the Content panel too.
+    // A Single's editor, folded too (checked wide), where the narrow bar's way
+    // back is "< Content": it opens the drawer on the Content panel. An
+    // entry's way back is the link to its list instead, so the entry above
+    // opens the drawer by the menu button.
+    await page.setViewportSize(WIDE);
+    await gotoAdmin(page, "/singles/site-settings");
+    await waitForShellAnswers(page);
+    await expect(
+      page.getByRole("button", { name: "Show the panel" })
+    ).toBeVisible();
+    await page.setViewportSize(PHONE);
     await page
       .getByRole("banner")
       .getByRole("navigation", { name: "Breadcrumb" })
@@ -154,6 +164,9 @@ test("opens on the panel from an editor whose panel is folded away", async ({
       .click();
     await expect(
       drawer.getByRole("navigation", { name: "Content" })
+    ).toBeVisible();
+    await expect(
+      drawer.getByRole("button", { name: "Back to the menu" })
     ).toBeVisible();
   } finally {
     await page.request.patch(PREFERENCES_PATH, {

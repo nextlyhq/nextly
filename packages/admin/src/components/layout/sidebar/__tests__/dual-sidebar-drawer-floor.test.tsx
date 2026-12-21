@@ -7,7 +7,9 @@
  * here, so a decision and a panel that disagree would leave the drawer empty
  * and fail. Every input of that rule is varied: a folded editor's suppression,
  * the sections the reader may see, a section still loading, and pages with
- * and without a panel, opened by the menu button and by a trail's "< Content".
+ * and without a panel, opened by the menu button and, where the narrow bar's
+ * way back is "< Content" (a list, a Single), by that button; an
+ * entry's way back is the link to its list.
  * In the drawer a page's fold does not apply, so a folded editor's drawer
  * opens on its panel as any other's does.
  */
@@ -257,9 +259,10 @@ const ROWS: Row[] = [
     panel: true,
   },
   {
-    name: "an entry's editor, folded, from Content",
-    path: "/admin/collections/posts/p1",
-    folded: true,
+    name: "a Single's editor, from Content",
+    path: "/admin/singles/homepage",
+    folded: false,
+    withSingle: true,
     opensOn: "content",
     panel: true,
   },
@@ -292,8 +295,8 @@ const ROWS: Row[] = [
   },
   { name: "the dashboard, which has no panel", path: "/admin", folded: false },
   {
-    name: "the dashboard, from Content",
-    path: "/admin",
+    name: "a collection's list, from Content",
+    path: "/admin/collections/posts",
     folded: false,
     opensOn: "content",
     panel: true,
