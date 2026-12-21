@@ -22,6 +22,7 @@
  * @module services/upload-validation/validate-upload
  */
 
+import { NextlyError } from "../../errors/nextly-error";
 import { isSvgMimeType } from "../../storage/svg-security";
 
 import { isBlockedExtension } from "./extensions";
@@ -201,7 +202,15 @@ export async function validateAndSanitizeUpload(
         "This SVG file could not be processed.",
         {
           reason: "sanitizer-threw",
-          cause: err instanceof Error ? err.message : String(err),
+          // A NextlyError keeps the operator's explanation (what failed and
+          // what to change on the host) in logMessage; its message is the
+          // generic public one.
+          cause:
+            err instanceof NextlyError && err.logMessage
+              ? err.logMessage
+              : err instanceof Error
+                ? err.message
+                : String(err),
         }
       );
     }

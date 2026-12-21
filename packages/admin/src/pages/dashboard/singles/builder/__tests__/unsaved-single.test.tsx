@@ -35,13 +35,6 @@ vi.mock("@admin/services/addressCheckApi", () => ({
   },
 }));
 
-const writeSingle = vi.fn();
-vi.mock("@admin/services/schemaFileApi", () => ({
-  schemaFileApi: {
-    writeSingle: (...args: unknown[]) => writeSingle(...args),
-  },
-}));
-
 const navigate = vi.fn();
 vi.mock("@admin/lib/navigation", async importOriginal => ({
   ...(await importOriginal<typeof import("@admin/lib/navigation")>()),
@@ -141,7 +134,6 @@ beforeEach(() => {
     } as ApiSingle;
     return { message: "Single created", data: saved };
   });
-  writeSingle.mockResolvedValue(undefined);
   addUnsavedEntity({
     kind: "single",
     address: "home-page",
@@ -187,7 +179,6 @@ describe("the Single editor on a Single not saved yet", () => {
     await waitFor(() =>
       expect(unsavedEntity("single", "home-page")).toBeUndefined()
     );
-    expect(writeSingle).toHaveBeenCalledTimes(1);
     expect(await screen.findByText("No unsaved changes")).toBeInTheDocument();
   });
 

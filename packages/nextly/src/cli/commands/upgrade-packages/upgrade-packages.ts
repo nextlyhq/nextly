@@ -15,7 +15,13 @@
  * @module cli/commands/upgrade-packages/upgrade-packages
  */
 
-import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 
 import type { DryRunPlan } from "../../dry-run";
@@ -43,6 +49,12 @@ import {
   type Manifest,
 } from "./project-packages";
 import { releasePeersOf, releasesOf } from "./registry-releases";
+import {
+  describeChange,
+  PNPM_WORKSPACE_FILE,
+  trimmedWorkspaceFile,
+  workspaceFileOf,
+} from "./release-age-exemptions";
 import {
   chooseRelease,
   type RegistryReleases,
@@ -225,6 +237,12 @@ const installedOf = (project: Project, frameworks: FrameworkPlan) =>
 interface Saved {
   manifest: string;
   lockfile: { file: string; bytes: Buffer } | undefined;
+  /**
+   * pnpm's settings file, where pnpm writes a release-age exemption for a
+   * release it installs before its wait is over: put back with the other two,
+   * so a failed run leaves no exemption for a release it did not install.
+   */
+  workspaceFile: { file: string; bytes: Buffer | undefined } | undefined;
   installed: Map<string, string | undefined>;
   /** The framework packages moved with this run, read back with the rest on a failure. */
   frameworks: FrameworkPlan;
@@ -232,18 +250,38 @@ interface Saved {
 
 function save(project: Project, frameworks: FrameworkPlan): Saved {
   const file = project.detected.lockfile;
+  const workspaceFile = workspaceFileOf(project.dir, project.detected.root);
   return {
     manifest: project.manifestText,
     lockfile:
       file === undefined ? undefined : { file, bytes: readFileSync(file) },
+    workspaceFile:
+      project.detected.manager === "pnpm"
+        ? {
+            file: workspaceFile,
+            bytes: existsSync(workspaceFile)
+              ? readFileSync(workspaceFile)
+              : undefined,
+          }
+        : undefined,
     installed: installedOf(project, frameworks),
     frameworks,
   };
 }
 
-/** Puts both files back; a lockfile the failed install created is removed. */
+/**
+ * Puts both files back, and pnpm's settings file where there was one; a
+ * lockfile the failed install created is removed.
+ */
 function putFilesBack(project: Project, saved: Saved): void {
   replaceFile(join(project.dir, "package.json"), saved.manifest);
+  // One the failed install created goes, as a created lockfile does.
+  const workspace = saved.workspaceFile;
+  if (workspace?.bytes !== undefined) {
+    replaceFile(workspace.file, workspace.bytes);
+  } else if (workspace !== undefined) {
+    rmSync(workspace.file, { force: true });
+  }
   if (saved.lockfile !== undefined) {
     replaceFile(saved.lockfile.file, saved.lockfile.bytes);
     return;
@@ -320,6 +358,35 @@ function replaceFile(file: string, content: string | Buffer): void {
 }
 
 /**
+ * After a pnpm install that moved the packages: each of Nextly's release-age
+ * exemptions in `pnpm-workspace.yaml` keeps only the versions the new lockfile
+ * installs. pnpm adds the new version beside the old one, and the old one's
+ * exemption would otherwise stay after it is gone. The packages have moved by
+ * then, so a file that cannot be written is said, not failed on.
+ */
+function trimReleaseAgeExemptions(
+  project: Project,
+  log: UpgradePackagesArgs["log"]
+): void {
+  const { root } = project.detected;
+  const lockfile = lockfileOf("pnpm", root);
+  if (lockfile === undefined) return;
+  try {
+    const trimmed = trimmedWorkspaceFile(
+      workspaceFileOf(project.dir, root),
+      lockfile
+    );
+    if (trimmed === undefined) return;
+    replaceFile(trimmed.file, trimmed.text);
+    for (const change of trimmed.changes) log(describeChange(change));
+  } catch (error) {
+    log(
+      `${PNPM_WORKSPACE_FILE} could not be updated (${error instanceof Error ? error.message : String(error)}): remove the exemptions of earlier Nextly releases from its minimumReleaseAgeExclude by hand.`
+    );
+  }
+}
+
+/**
  * Moves every Nextly package to `version`, and each framework package of `frameworks` to its
  * version, in one install; or puts the project back and fails.
  */
@@ -365,7 +432,10 @@ async function move(
   ]
     .filter(({ name, at }) => installedVersion(project.dir, name) !== at)
     .map(({ name, at }) => `${name} (${at})`);
-  if (run.status === 0 && left.length === 0) return;
+  if (run.status === 0 && left.length === 0) {
+    if (manager === "pnpm") trimReleaseAgeExemptions(project, log);
+    return;
+  }
   await restoreAndFail(
     project,
     saved,

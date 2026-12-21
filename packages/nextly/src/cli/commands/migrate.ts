@@ -4296,8 +4296,15 @@ async function missingFromAppStream(
  * time starts its field groups on the names its history keeps them under
  * (`newDatabaseFieldGroupNaming`, then `newSiteNaming`); every other keeps the registry it holds.
  */
-async function phaseOneFieldGroupRegistry(deps: MigrateCoreDeps) {
-  const newSiteNaming = await newDatabaseFieldGroupNaming(deps);
+async function phaseOneFieldGroupRegistry(
+  deps: Pick<MigrateCoreDeps, "db" | "dialect" | "migrationsDir"> & {
+    adapter?: unknown;
+  }
+) {
+  const newSiteNaming = await newDatabaseFieldGroupNaming({
+    adapter: deps.adapter,
+    migrationsDir: deps.migrationsDir,
+  });
   const fieldGroupRegistryTable =
     newSiteNaming === undefined
       ? await resolveRegistryNameFromCatalog({
@@ -5021,19 +5028,17 @@ function pluginModuleUnits(
 
 /**
  * Nextly's own tables as the run's first phase makes them, by the names the deletion facts
- * use: the core schema's, with the field-group registry under the name that phase resolves
- * for this database (`resolveRegistryNameFromCatalog`, as Phase 1 asks it). None where that
- * name could not be read, so nothing is taken for made that may not be.
+ * use: the core schema's, with the field-group registry under the name that phase gives it
+ * (`phaseOneFieldGroupRegistry`, the one answer both take): on a database that holds nothing,
+ * the one its history begins on. Read from the catalog alone, an empty database names the legacy
+ * registry, and the rows of a field group's file went to a table the run did not know for its own.
+ * None where that name could not be read, so nothing is taken for made that may not be.
  */
 async function coreTablesTheRunMakes(
-  db: unknown,
-  dialect: SupportedDialect
+  deps: Parameters<typeof phaseOneFieldGroupRegistry>[0]
 ): Promise<ReadonlySet<string>> {
   try {
-    const fieldGroupRegistryTable = await resolveRegistryNameFromCatalog({
-      dialect,
-      getDrizzle: <T>() => db as T,
-    });
+    const { fieldGroupRegistryTable } = await phaseOneFieldGroupRegistry(deps);
     return new Set(
       getCoreTableNames({ fieldGroupRegistryTable }).map(name =>
         name.toLowerCase()
@@ -5067,7 +5072,8 @@ async function pendingRunDeletions(
    * Whether the run these units belong to makes Nextly's own tables before any of them runs:
    * `nextly migrate` and a start's migrations do, in their first phase (the core reconcile),
    * so a registry row a unit writes on a database that holds nothing lands in a plain new
-   * table. An install of a plugin's modules makes nothing first.
+   * table. An install of a plugin's modules makes nothing first, and passes no `entities`, which
+   * name the folder the run's history is in.
    */
   makesCoreTablesFirst: boolean
 ): Promise<{ unit: RunUnit; deletions: Deletion[] }[]> {
@@ -5076,8 +5082,14 @@ async function pendingRunDeletions(
     db,
     dialect,
     runStatements(lists),
-    makesCoreTablesFirst
-      ? { madeBeforeTheFiles: await coreTablesTheRunMakes(db, dialect) }
+    makesCoreTablesFirst && entities !== undefined
+      ? {
+          madeBeforeTheFiles: await coreTablesTheRunMakes({
+            db,
+            dialect,
+            ...entities,
+          }),
+        }
       : {}
   );
   const read = runDeletions(lists, dialect, facts);

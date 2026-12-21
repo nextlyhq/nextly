@@ -114,6 +114,16 @@ const EXTERNAL_SYNC_TAG = "external-value-sync";
 const FIELD_HISTORY = configExtension(HistoryExtension, { delay: 1000 });
 
 /**
+ * The matchers `AutoLinkPlugin` is handed (it takes a mutable list), as ONE
+ * array for every render. The plugin registers them again whenever the array
+ * changes, and registering marks every text in the editor as changed: given a
+ * new array per render, each redraw of the form while the author was in
+ * another field made an editor update, which put the caret the editor still
+ * held back into the page and took the focus, and the next keys, with it.
+ */
+const FIELD_LINK_MATCHERS = [...AUTO_LINK_MATCHERS];
+
+/**
  * Whether `value` is the editor's own last emission coming back through the
  * form: the very object it handed over, or, while that emission still awaits
  * its echo, a value with exactly its content.
@@ -400,9 +410,7 @@ export function RichTextInput<TFieldValues extends FieldValues = FieldValues>({
             that offers links: one whose toolbar leaves the link out gets no
             link made for it either, which it would have no way to remove. */}
         <LinkPlugin validateUrl={offersLinks ? isLinkUrl : undefined} />
-        {offersLinks ? (
-          <AutoLinkPlugin matchers={[...AUTO_LINK_MATCHERS]} />
-        ) : null}
+        {offersLinks ? <AutoLinkPlugin matchers={FIELD_LINK_MATCHERS} /> : null}
         <MarkdownShortcutPlugin transformers={TRANSFORMERS} />
         <CodeHighlightPlugin />
         <TablePlugin />

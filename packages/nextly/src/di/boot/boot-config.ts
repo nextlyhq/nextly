@@ -325,13 +325,17 @@ export function validateBootContributions(
   // the start names them all. An entity declared through `define*` stops the start before the
   // adapter connects. One written as a plain object was never judged at the start before: a
   // site serving one is told of each problem, with where and what to do, and starts as it did;
-  // every command refuses it. A plugin's contributions keep the checks of their own type below.
+  // every command refuses it. So is a site whose problem keeps something from being made and
+  // nothing from running (`startsAnyway`), which has always started: an upgrade must not stop it.
+  // A plugin's contributions keep the checks of their own type below.
   const problems = configurationProblems(declaredConfig, transformedConfig);
   // Refused for an entity declared through `define*`, and for any rule across entities, which
-  // `defineConfig` refused at import before.
+  // `defineConfig` refused at import before. The refusal names the others too.
   if (
     problems.some(
-      problem => problem.declaredByDefine || problem.crossEntity === true
+      problem =>
+        (problem.declaredByDefine && problem.startsAnyway !== true) ||
+        problem.crossEntity === true
     )
   ) {
     throw NextlyError.validation({

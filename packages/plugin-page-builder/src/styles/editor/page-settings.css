@@ -76,6 +76,7 @@ body:has(.nx-pb-site-settings[data-state="open"]) [data-sonner-toast] {
 
 .nx-pb-page-settings__body,
 .nx-pb-site-settings__body {
+  position: relative;
   flex: 1;
   min-height: 0;
   overflow-y: auto;

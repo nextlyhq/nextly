@@ -20,7 +20,10 @@ import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 
 import { APP_OWNER } from "../../../plugins/permissions/collect-permissions";
 import type { EntitySettingsChange } from "../migrate-create/entity-settings";
-import { translationsNotRecordedNotice } from "../pending/pending-changes";
+import {
+  collationsNotRecordedNotice,
+  translationsNotRecordedNotice,
+} from "../pending/pending-changes";
 import type { Operation } from "../pipeline/diff/types";
 
 import { configurationRegistryRows } from "./first-run";
@@ -99,6 +102,13 @@ export async function refuseUnwrittenChanges(
   if (error !== undefined) throw error;
   if (changes.besideNotRecorded !== undefined) {
     args.logger.warn(translationsNotRecordedNotice(changes.besideNotRecorded));
+  }
+  // A collation the newest snapshot never recorded: a notice, as for the files above, never a
+  // refusal, so an upgrade with an unchanged configuration still migrates and starts.
+  if (changes.collationsNotRecorded !== undefined) {
+    args.logger.warn(
+      collationsNotRecordedNotice(changes.collationsNotRecorded)
+    );
   }
 }
 

@@ -249,7 +249,7 @@ export const POST = withErrorHandler(async (request: Request) => {
   }
   const validated = parseResult.data;
 
-  // Same rules as the ui-schema.json mirror (see api/fields-payload).
+  // Same rules as ui-schema.json has (see api/fields-payload).
   assertValidFieldsPayload(validated.fields, { kind: "collection" });
   // A new collection holds no pair of sibling fields yet, so every pair it is created with is
   // new. Asked here because this route writes the registry row itself, through the create the

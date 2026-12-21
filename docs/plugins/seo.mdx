@@ -2020,8 +2020,9 @@ shapes content models keep them in:
 - **kind of business**: one of schema.org's
   [kinds of LocalBusiness](https://schema.org/LocalBusiness), such as `Store`, `AutoDealer` or
   `Dentist`, which the business is then written as. Every place of a type is usually one kind, so
-  give it as a fixed value. Any other value is ignored, and the business stays a `LocalBusiness`, so
-  check the spelling: a misspelled kind is not reported.
+  give it as a fixed value. Any other value is ignored, and the business stays a `LocalBusiness`.
+  A fixed value that is none of them is named in a warning when the site starts, so check the
+  log for a misspelling; a kind read from a page's own field is not checked.
 
 ```ts
 seoPlugin({
@@ -2910,6 +2911,15 @@ the build's own reads of content do; a build with no database records nothing, a
 lists from the prerender manifest alone. The plugin's table for it (`seo__code_addresses`) is
 created by its migration: run `nextly migrate` after upgrading. Rows of other builds are
 dropped once they are 90 days old.
+
+A record that fails for any reason but Nextly being unavailable costs only the record: the page
+is still built with its SEO, and each build process logs one warning saying so, however many
+pages it misses. Nextly being unavailable fails the build, as below. With Cache Components on, the record
+runs inside a cached read keyed by the build process and the page's address, so `next build` can
+wait for it: each build process leaves one small cache entry per page it renders, under a key no
+later build reads. Nextly's cache handlers keep entries in each process's memory, so these go
+with the build. A cache handler of your own that keeps entries elsewhere, such as in Redis, keeps
+them until its own expiry drops them.
 
 The prerender manifest stays the cross-check where it is there: an address it says answered not
 found is left out, however else it is known, and so is an address no route of the build serves.

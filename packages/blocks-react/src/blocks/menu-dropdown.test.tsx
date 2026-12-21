@@ -344,11 +344,11 @@ describe("a dropdown's room inside, on a site's page", () => {
     // written in that order: the later rule of equal weight wins there.
     const page = sheets
       .map(match => match[1] ?? "")
-      .find(css => css.includes(":where(ul)"));
+      .find(css => css.includes(":where(.nx-pb-page) ul {"));
     // CONTROL: every list on the page is given room for its markers, which
     // a dropdown, drawn as a list, would otherwise take.
     expect(page).toMatch(
-      /:where\(ul\) \{[^}]*padding-inline-start: max\(2\.5em/
+      /:where\(\.nx-pb-page\) ul \{[^}]*padding-inline-start: max\(2\.5em/
     );
     const dropdown = [...(page ?? "").matchAll(/([^{}]+)\{([^}]*)\}/g)]
       .filter(([, selector]) =>

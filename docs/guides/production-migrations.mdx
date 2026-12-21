@@ -186,6 +186,19 @@ back and the next run applies it whole. On MySQL each drop commits as it runs, s
 refuses, naming each drop as done or not done, until you finish the drops and record the file with
 `migrate:resolve`; the run after that removes the rows.
 
+### A setting `ui-schema.json` leaves out
+
+Earlier releases could write an entity into `ui-schema.json` without some of its admin settings,
+such as its icon, menu group or order, or without its stored hooks. When the newest migration
+records such a setting and the file doesn't mention it, Nextly keeps the setting. `migrate:check`,
+`migrate:create`, `nextly migrate` and a production start that runs migrations each print one line
+naming what was kept, and none of them stops for it. The next save in the Schema Builder writes the
+setting back into the file.
+
+To clear one of these settings, write its empty value into the file instead of deleting the key:
+`"icon": ""`, `"group": ""`, `"hidden": false`, `"hooks": []`. The order has no empty value; `100`
+is the place an entity without one takes in the menu. Then run `nextly migrate:create`.
+
 ### Renaming a field
 
 A migration compares your config with the last snapshot, so a renamed field first looks like one
@@ -1274,9 +1287,9 @@ has no effect there. Make schema changes in development, commit them with their 
 
 ### Commit `ui-schema.json`
 
-The Builder dual-writes every entity it creates or saves into the UI-schema manifest — the file
-`db.uiSchemaFile` names, `./ui-schema.json` by default — for all three entity kinds. Commit that
-file with your migrations: it is the **input** `nextly migrate:create` reads to know a Builder
+Each save in the Builder writes the entity into the UI-schema manifest, together with its
+migration: the file `db.uiSchemaFile` names, `./ui-schema.json` by default, for all three entity
+kinds. Commit that file with your migrations: it is the **input** `nextly migrate:create` reads to know a Builder
 entity exists, and a Builder change missing from the commit cannot appear in any migration.
 Nextly's scaffold does not ignore it; if your project's `.gitignore` lists it, remove that line.
 `nextly migrate:check` refuses a definition file git ignores, as
@@ -1698,6 +1711,8 @@ With no version it follows the channel of the installed `nextly` release: the np
 Before it changes anything it checks that every Nextly package the project declares has the release (`UPGRADE_PACKAGE_CANNOT_MOVE` otherwise). It then writes that one exact version for each into `package.json`, where each is declared, and runs the package manager's install. If the install fails, it puts `package.json` and the lockfile back byte for byte, installs from them again, and reads every package back at the version it had (`UPGRADE_INSTALL_FAILED`); where that second install cannot put the packages back, it says exactly which are at another version and what to run (`UPGRADE_NOT_RESTORED`).
 
 A release also declares the Next.js, React and React DOM it runs on, and refuses to start outside those ranges. So the upgrade reads the chosen release's ranges from the registry, and moves each of `next`, `react` and `react-dom` that is installed outside its range to the newest version inside it, in the same install. It keeps a `^` or `~` the old declaration had, lists the move in `--dry-run`, and puts it back with the rest if the install fails. Run on a project whose Nextly packages are already at the release, it moves just those. Where the registry can't be read, or a package is not declared in this `package.json` as a registry version, it leaves that package as it is and says which range to install.
+
+With pnpm, a release younger than the project's `minimumReleaseAge` installs only where `pnpm-workspace.yaml` exempts it. Where that wait is not strict (pnpm's default when `minimumReleaseAge` is not set, or `minimumReleaseAgeStrict: false`), pnpm adds the new version to the exemption already naming the package, beside the old one (`nextly@0.0.2-alpha.95 || 0.0.2-alpha.97`). After the install, the upgrade leaves each exemption naming a Nextly package at exact versions with only the versions the new lockfile installs, removes one whose versions are all gone, and prints each change. It edits the list as pnpm writes it, one `- ` item per line. Other packages' exemptions, bare names, wildcards such as `'@nextlyhq/*'`, and the exemption of a Nextly package the lockfile does not install at all are left as written, and so is the file of a workspace whose projects keep lockfiles of their own (`sharedWorkspaceLockfile: false`). If the install fails, `pnpm-workspace.yaml` is put back with `package.json` and the lockfile.
 
 After a move it prints the link to the release's notes and what to run next: `nextly migrate:create`, which captures a migration if the release changes your schema and says so if not, then `nextly migrate`.
 
