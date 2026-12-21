@@ -44,6 +44,8 @@ import type { LocaleTranslationMeta } from "../../i18n/companion-join";
 import { documentRequests, one, type Doc } from "./helpers/document-requests";
 
 const EDITOR = "editor-in-part";
+/** A person who may change everything but the JSON field. */
+const JSON_EDITOR = "editor-but-json";
 const published = { status: "published" };
 const quote = (words: string, more: Doc = {}): Doc => ({
   _componentType: "quote",
@@ -79,7 +81,7 @@ describeEachDialect("one instance, sent back", dialect => {
               name: "extra",
               access: {
                 update: ({ user }: { user?: { id?: string } | null }) =>
-                  user?.id !== EDITOR,
+                  user?.id !== JSON_EDITOR,
               },
             }),
             fieldGroup({ name: "fixed", component: "quote" }),
@@ -548,10 +550,10 @@ describeEachDialect("one instance, sent back", dialect => {
           send("PATCH", path, { extra: like, ...published, _overwrite: true })
         );
         await ok(send("PATCH", path, { extra: [like], _overwrite: true }));
-        await userWhoMay(t!, EDITOR, "read", ["pages", "home"]);
-        await grantTo(t!, EDITOR, "update", ["pages", "home"]);
-        await grantTo(t!, EDITOR, "publish", ["pages", "home"]);
-        const editor = await documentRequests(t!, EDITOR);
+        await userWhoMay(t!, JSON_EDITOR, "read", ["pages", "home"]);
+        await grantTo(t!, JSON_EDITOR, "update", ["pages", "home"]);
+        await grantTo(t!, JSON_EDITOR, "publish", ["pages", "home"]);
+        const editor = await documentRequests(t!, JSON_EDITOR);
         const { status } = await editor.send("PATCH", path, {
           ...published,
           _overwrite: true,

@@ -35,24 +35,17 @@ export function instanceHeld(value: unknown): unknown {
  * A save writes every value it knows, one emptied on purpose as `null`. One that is not named at
  * all was never spoken of: alpha releases up to 103 left out those an update rule kept from the
  * person who saved. Its publish leaves such a value alone, so it is read as it is live; shown as
- * empty, the next save of the form would send it so. `held` keeps its shape: a list of one is
- * answered as a list, since inside the instance it can be a repeatable field's only row.
+ * empty, the next save of the form would send it so. Only the instance's own fields are filled,
+ * and `held` keeps its shape.
  */
 export function withUnnamedFromLive(held: unknown, live: unknown): unknown {
   const instance = instanceHeld(held);
   const stored = instanceHeld(live);
   if (!isInstance(instance) || !isInstance(stored)) return held;
   if (isAnother(instance, stored)) return held;
-  const filled = {
-    ...stored,
-    ...Object.fromEntries(
-      Object.entries(instance).map(([key, value]) => [
-        key,
-        withUnnamedFromLive(value, stored[key]),
-      ])
-    ),
-  };
-  // In the shape it came in: a list of one inside the instance may be a repeatable field's.
+  // Its own fields alone: a value it names is the change's as it is, whatever it holds, a JSON
+  // value or a list among them, and is not filled from live by its shape.
+  const filled = { ...stored, ...instance };
   return Array.isArray(held) ? [filled] : filled;
 }
 

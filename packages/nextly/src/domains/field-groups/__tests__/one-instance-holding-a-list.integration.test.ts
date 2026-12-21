@@ -12,6 +12,7 @@ import {
   defineFieldGroup,
   defineSingle,
   fieldGroup,
+  json,
   text,
 } from "../../../config";
 import { describeEachDialect } from "../../../plugins/__tests__/helpers/dialect-matrix";
@@ -52,6 +53,7 @@ describeEachDialect("one instance holding a list of one", dialect => {
           slug: "quote",
           fields: [
             text({ name: "words" }),
+            json({ name: "data" }),
             fieldGroup({
               name: "items",
               components: ["note", "mark"],
@@ -129,6 +131,24 @@ describeEachDialect("one instance holding a list of one", dialect => {
       await ok(publish(path, { locales: "all" }));
       expect(await words("en")).toBe("words new");
       expect(await words("de")).toBe("words de");
+    });
+
+    // A value the change names is the change's: only values it doesn't name at all are read as
+    // live, and only the instance's own. A JSON value is written as it is sent.
+    it("keeps a key a waiting change took out of a JSON value", async () => {
+      const { ok, read, save, publish, path } = await boot(kind);
+      const like = { _componentType: "note", words: "kept", extra: "gone" };
+      const { lead } = await read(path, "en", "&draft=1");
+      await ok(save(path, "en", { lead: { ...one(lead), data: like } }));
+      await ok(publish(path, { locales: "all" }));
+      const { extra: _gone, ...left } = like;
+      const { lead: held } = await read(path, "en", "&draft=1");
+      await ok(save(path, "en", { lead: { ...one(held), data: left } }));
+      const data = async (more = "") =>
+        one((await read(path, "en", more)).lead)?.data;
+      expect(await data("&draft=1")).toEqual(left);
+      await ok(publish(path, { locales: "all" }));
+      expect(await data()).toEqual(left);
     });
 
     it("puts the row's waiting edit live", async () => {
