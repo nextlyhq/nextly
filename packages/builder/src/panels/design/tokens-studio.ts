@@ -73,6 +73,7 @@ import {
   renamedInOrder,
   withoutIdentity,
 } from "./colour-groups";
+import { isWidth, siteDefaultFirst, type NamedValue } from "./widths";
 
 /**
  * What each kind is called in the interface.
@@ -170,6 +171,8 @@ export interface TokenRow {
   /** What the author reads and edits. */
   readonly name: string;
   readonly kind: TokenKind;
+  /** What it says it is for, where it says: a kind of spacing, or width. */
+  readonly purpose?: SiteToken["purpose"];
   /** The value for the mode being shown, falling back to light. */
   readonly value: string;
   /**
@@ -278,6 +281,7 @@ function rowOf(
     identity: tokenIdentity(token),
     name: token.name,
     kind: token.kind,
+    purpose: token.purpose,
     value: own ?? token.values.light,
     inherited: own === undefined,
     issues:
@@ -831,7 +835,7 @@ const VARIABLE_GROUP_LABELS: Readonly<Record<VariableGroup, string>> = {
   spacing: "Spacing",
   radius: "Radius",
   shadows: "Shadows",
-  content: "Content width",
+  content: "Widths",
   other: "Other values",
 };
 
@@ -900,8 +904,6 @@ const SPACING_PREFIXES = ["space.", "spacing.", "gap."];
  */
 const BUTTON_PADDING_PREFIX = "button.padding";
 
-/** The site's content width, which has a group of its own. */
-const CONTENT_WIDTH = "content.width";
 const RADIUS_PREFIX = "radius.";
 
 /** The families a length variable belongs to, each made for its own fields. */
@@ -910,21 +912,21 @@ export type LengthFamily = "font-size" | "line-height" | "spacing" | "radius";
 /**
  * The family a length variable belongs to, read from its code name as the
  * Design panel groups it, or `undefined` for a length that names none (a
- * content width) and for anything that is not a length.
+ * width) and for anything that is not a length.
  *
  * The inspector offers each field its own family, so a padding lists the
  * spacing steps and a radius the radii; asked here so the Design panel's
  * groups and the inspector's lists cannot disagree about what a variable is.
  */
-export function lengthFamilyOf(token: {
-  name: string;
-  kind: TokenKind;
-}): LengthFamily | undefined {
+export function lengthFamilyOf(token: NamedValue): LengthFamily | undefined {
+  if (isWidth(token)) return undefined;
   const type = typeScaleProperty(token);
   if (type !== undefined) return type;
   if (token.kind !== "dimension") return undefined;
   if (token.name.startsWith(RADIUS_PREFIX)) return "radius";
-  return SPACING_PREFIXES.some(prefix => token.name.startsWith(prefix))
+  // One that says what spacing it is for is spacing, whatever its name.
+  return token.purpose !== undefined ||
+    SPACING_PREFIXES.some(prefix => token.name.startsWith(prefix))
     ? "spacing"
     : undefined;
 }
@@ -938,10 +940,9 @@ export function lengthFamilyOf(token: {
  * once so the panel's "Type scale" group and the inspector's offer of a type
  * size only where text is sized cannot disagree about what a type size is.
  */
-export function typeScaleProperty(token: {
-  name: string;
-  kind: TokenKind;
-}): "font-size" | "line-height" | undefined {
+export function typeScaleProperty(
+  token: NamedValue
+): "font-size" | "line-height" | undefined {
   if (token.kind !== "dimension" && token.kind !== "number") return undefined;
   if (token.name.startsWith(SIZE_PREFIX)) return "font-size";
   if (token.name.startsWith(LINE_HEIGHT_PREFIX)) return "line-height";
@@ -955,13 +956,10 @@ export function typeScaleProperty(token: {
  *
  * Exported so the inspector's variable list groups exactly as Design does.
  */
-export function variableGroupOf(token: {
-  name: string;
-  kind: TokenKind;
-}): VariableGroup {
+export function variableGroupOf(token: NamedValue): VariableGroup {
   if (token.kind === "color") return "colours";
   if (token.kind === "shadow") return "shadows";
-  if (token.name === CONTENT_WIDTH) return "content";
+  if (isWidth(token)) return "content";
   if (token.kind === "fontFamily" || token.kind === "fontWeight") {
     return "fonts";
   }
@@ -990,6 +988,7 @@ export interface VariableEntry {
 
 /** A row's kind in words, as the panel tells two rows of one name apart. */
 function kindWordOf(row: TokenRow): string {
+  if (isWidth(row)) return "width";
   const family = lengthFamilyOf(row);
   if (family === "font-size") return "type size";
   if (family === "line-height") return "line height";
@@ -1090,7 +1089,8 @@ export function variableGroups(
  * A group's rows in the order they are listed: colours in the site's colour
  * order; every other kind in the site's stored order, read by the one rule
  * every list shares, so a move in one list never reorders another. Spacing
- * lists its own values first, then the Spacing steps, each in its order.
+ * lists its own values first, then the Spacing steps, each in its order, and
+ * Widths lists Content width first.
  */
 function inListedOrder(
   group: VariableGroup,
@@ -1110,6 +1110,7 @@ function inListedOrder(
     entry => entry.row.identity,
     tokens?.order
   );
+  if (group === "content") return siteDefaultFirst(listed);
   if (group !== "spacing") return listed;
   const step = (entry: VariableEntry) => isSpacingStep(tokens, entry);
   return [...listed.filter(e => !step(e)), ...listed.filter(step)];
@@ -1239,6 +1240,7 @@ export type NewVariable =
   | "type size"
   | "spacing"
   | "radius"
+  | "width"
   | "shadow"
   | Exclude<TokenKind, "color" | "shadow">;
 
@@ -1252,6 +1254,7 @@ const NEW_VARIABLES: Readonly<
   "type size": { prefix: "font-size", kind: "dimension", value: "1rem" },
   spacing: { prefix: "space", kind: "dimension", value: "16px" },
   radius: { prefix: "radius", kind: "dimension", value: "4px" },
+  width: { prefix: "content", kind: "dimension", value: "960px" },
   shadow: { prefix: "shadow", kind: "shadow", value: TOKEN_KIND_SEEDS.shadow },
   dimension: { prefix: "size", kind: "dimension", value: "0px" },
   fontFamily: { prefix: "font", kind: "fontFamily", value: "sans-serif" },
@@ -1276,6 +1279,7 @@ const NEW_WORDS: Readonly<Record<NewVariable, string>> = {
   "type size": "new-size",
   spacing: "new-spacing",
   radius: "new-radius",
+  width: "new-width",
   shadow: "new-shadow",
   dimension: "new-size",
   fontFamily: "new-font",
@@ -1309,6 +1313,7 @@ export function addVariable(
       name: `${spec.prefix}.${words}`,
       kind: spec.kind,
       values: { light: spec.value },
+      ...(what === "width" ? { purpose: "width" } : {}),
     },
   ];
   if (what === "type size") {

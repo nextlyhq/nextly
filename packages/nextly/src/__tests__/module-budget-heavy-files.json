@@ -32,6 +32,8 @@
     "src/auth/handlers/__tests__/fetch-custom-fields.test.ts",
     "src/auth/handlers/__tests__/proxy-posture.test.ts",
     "src/auth/handlers/__tests__/register-allow-registration.test.ts",
+    "src/auth/handlers/__tests__/session-roles-read-failure.test.ts",
+    "src/auth/handlers/__tests__/session-row-lock.test.ts",
     "src/auth/handlers/__tests__/unknown-source-rate-limit.test.ts",
     "src/cli/__tests__/config-validation-every-command.test.ts",
     "src/cli/__tests__/data-loss-judgement-is-told-who-can-answer.test.ts",
@@ -133,6 +135,7 @@
     "src/domains/widgets/__tests__/needs-attention-declaration.test.ts",
     "src/domains/widgets/__tests__/note-declaration.test.ts",
     "src/domains/widgets/__tests__/system-health-declaration.test.ts",
+    "src/domains/widgets/attention/__tests__/items.test.ts",
     "src/domains/widgets/declaration/__tests__/boot.test.ts",
     "src/domains/widgets/declaration/__tests__/metadata-without-views.test.ts",
     "src/domains/widgets/declaration/__tests__/site-dashboard.test.ts",
@@ -149,6 +152,7 @@
     "src/plugins/__tests__/plugin-context-private-hosts.test.ts",
     "src/plugins/admin-meta.test.ts",
     "src/plugins/ai-tasks/__tests__/refused-before-connect.test.ts",
+    "src/plugins/archive/__tests__/rebuild-on-import.test.ts",
     "src/plugins/plugin-context.test.ts",
     "src/plugins/plugin-singles.test.ts",
     "src/plugins/routes/dispatch-rest-limit.test.ts",
@@ -172,6 +176,7 @@
     "src/runtime/routing/__tests__/single-route-cache-key.test.ts",
     "src/services/dashboard/__tests__/admin-counts.test.ts",
     "src/services/dashboard/__tests__/attention-source-parts.test.ts",
-    "src/services/dashboard/__tests__/list-read-gates-readers.test.ts"
+    "src/services/dashboard/__tests__/list-read-gates-readers.test.ts",
+    "src/services/dashboard/__tests__/summary-widget-sources.test.ts"
   ]
 }
