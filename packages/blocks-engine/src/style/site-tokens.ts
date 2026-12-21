@@ -1014,12 +1014,15 @@ const SPACING_DEFAULTS: readonly SpacingDefault[] = [
 
 /**
  * The plain names of the built-in variables that have one, by identity:
- * the spacing table's, and the content width. Read by
+ * the spacing table's, the two fonts and the content width. Read by
  * {@link tokenDisplayLabel}, so every surface that names a variable says
  * the same words, and a stored override, which carries no label, keeps them.
  */
 const BUILT_IN_LABELS: ReadonlyMap<string, string> = new Map([
   ["content.width", "Content width"],
+  // As the Type tab names them: "Body" alone is a type size's name too.
+  ["font.body", "Body font"],
+  ["font.heading", "Headings font"],
   ...SPACING_DEFAULTS.map(row => [row.name, row.label] as const),
 ]);
 

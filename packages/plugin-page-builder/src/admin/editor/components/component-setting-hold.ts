@@ -24,6 +24,7 @@
 import {
   boundSettingId,
   COMPONENT_INSTANCE_TYPE,
+  findNode,
   isComponentDocument,
   isPlainRecord,
   settingBindingKey,
@@ -34,12 +35,17 @@ import {
   type ComponentDocument,
   type DefinitionsById,
 } from "@nextlyhq/blocks-engine";
+import { layerLabel } from "@nextlyhq/builder";
 import type {
   ComponentSettingAnswer,
   ComponentSettingAsk,
   DefinitionAction,
 } from "@nextlyhq/builder/ops";
-import type { EditorState } from "@nextlyhq/builder/shell";
+import type {
+  EditingTargetState,
+  EditorState,
+  LockRefusalFacts,
+} from "@nextlyhq/builder/shell";
 import {
   useBeforeDocumentAction,
   useDocumentActions,
@@ -47,7 +53,7 @@ import {
   writePluginRoute,
 } from "@nextlyhq/plugin-sdk/admin";
 import { toast } from "@nextlyhq/ui";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   definitionActionPath,
@@ -73,6 +79,9 @@ export interface HeldComponentSetting {
   /** The language it was planned in, and is written in. */
   readonly locale?: string;
 }
+
+/** The editor's side of the hold: the page, its edits, and its locks' answer. */
+type HeldEditor = Pick<EditorState, "document" | "applyAll" | "lockRefusalFor">;
 
 /** The held settings, one per component. */
 type Holds = ReadonlyMap<string, HeldComponentSetting>;
@@ -176,34 +185,95 @@ function refusedHold(
   };
 }
 
+/** What the clean-up before a store did with the uses of settings never made. */
+interface UnmadeUsesTaken {
+  /** Whether any came off, so the page has an edit still to draw. */
+  readonly took: boolean;
+  /** Why the store can't go on, where a lock kept one, in the author's words. */
+  readonly kept?: string;
+}
+
 /**
- * Take off each placement binding of a setting its component doesn't have,
- * which no hold here will make and the page was not stored with, as one
- * edit, and say so.
+ * Take off each placement's use, a binding or a value of its own, of a
+ * property its component doesn't have, which no hold here will make and the
+ * page was not stored with, as one edit, and say so, with what happens `next`.
+ *
+ * Every one its lock allows: a locked block keeps its own, which the store
+ * would be refused for, so the words answered name the block to unlock.
  */
-function takeOffUnmadeBindings(
+function takeOffUnmadeUses(
   now: {
-    readonly editor: Pick<EditorState, "document" | "applyAll">;
+    readonly editor: HeldEditor;
     readonly held: Holds;
     readonly library: ComponentLibraryRead;
     readonly stored: BlockDocument | undefined;
   },
-  written: ReadonlySet<string>
-): void {
+  written: ReadonlySet<string>,
+  next: "goes on" | "save again"
+): UnmadeUsesTaken {
   const { editor: at, held: holds, library: read } = now;
-  const unmade = unmadeSettingBindings(at.document, read, holds, {
+  const unmade = unmadeSettingUses(at.document, read, holds, {
     written,
-    stored: storedBindingKeys(now.stored),
+    stored: storedUseKeys(now.stored),
   });
-  if (unmade.length === 0) return;
-  if (at.applyAll(unmade.map(entry => entry.op)) === null) return;
-  const titles = [...new Set(unmade.map(entry => entry.componentId))].map(
+  const free = unmade.filter(
+    entry => at.lockRefusalFor([entry.op]) === undefined
+  );
+  const locked = unmade.find(entry => !free.includes(entry));
+  const kept =
+    locked === undefined ? {} : { kept: keptByLock(at, read, locked) };
+  if (free.length === 0) return { took: false, ...kept };
+  if (at.applyAll(free.map(entry => entry.op)) === null) {
+    return { took: false, ...kept };
+  }
+  const titles = [...new Set(free.map(entry => entry.componentId))].map(
     id => read.titleOf(id) ?? "the component"
   );
+  // Named as the page held it, as a refused hold's words name it.
+  const what = usesNamed(free);
   toast.warning(
-    `This page connected a setting that ${titles.join(" and ")} doesn't have, which was never made, so that connection was taken off before saving.`,
+    `This page used a property that ${titles.join(" and ")} doesn't have, which was never made, so this page's ${what} was taken off${next === "goes on" ? " before saving." : ". Save again to store it without it."}`,
     { duration: REFUSED_TOAST_MS }
   );
+  return { took: true, ...kept };
+}
+
+/** Uses of a setting as the page holds them: bound, or storing a value. */
+function usesNamed(uses: readonly { readonly bound: boolean }[]): string {
+  return uses.some(use => use.bound) ? "connection to it" : "value of it";
+}
+
+/**
+ * Why the page can't be stored while a lock keeps a placement's use of a
+ * property never made: the placement, by its name in Layers, and the block
+ * to unlock, which is the placement or one around it.
+ */
+function keptByLock(
+  editor: HeldEditor,
+  library: ComponentLibraryRead,
+  use: UnmadeSettingUse
+): string {
+  const title = library.titleOf(use.componentId) ?? "its component";
+  const node = findNode(editor.document.nodes, use.nodeId);
+  const placement =
+    node === undefined
+      ? title
+      : layerLabel(node, undefined, id => library.titleOf(id));
+  const what = use.bound ? "is connected to" : "has a value of";
+  const lock = editor.lockRefusalFor([use.op]);
+  return `“${placement}” ${what} a property that ${title} doesn't have, which was never made, and it is locked. ${unlockWords(lock, placement)}, then save again.`;
+}
+
+/** "Unlock Offers": the block an author locked in Layers, by its name there. */
+function unlockWords(
+  lock: LockRefusalFacts | undefined,
+  placement: string
+): string {
+  const named =
+    lock?.code === "layers-locked" && lock.relation === "around"
+      ? lock.label
+      : placement;
+  return `Unlock ${named}`;
 }
 
 /**
@@ -290,117 +360,174 @@ function refuseSave(
   throw new Error(refused.reason);
 }
 
+/** Refuse the page's Save where a lock kept a use of a setting never made. */
+function refuseKept(kept: string | undefined, saveAgain: () => void): void {
+  refuseSave(
+    kept === undefined ? undefined : { words: kept, reason: kept },
+    saveAgain
+  );
+}
+
+/** Say why a store asked outside the page's Save can't go on for a lock. */
+function sayKept(kept: string): void {
+  toast.error(kept, { duration: REFUSED_TOAST_MS });
+}
+
 /** A written setting's key: its component and its id. */
 function writtenKey(componentId: string, settingId: string): string {
   return `${componentId}\u0000${settingId}`;
 }
 
-/** A stored binding's key: its placement and the key it binds under. */
-function bindingKey(nodeId: string, key: string): string {
+/** The key of a placement's use of a setting, bound or storing a value. */
+function useKey(nodeId: string, key: string): string {
   return `${nodeId}\u0000${key}`;
 }
 
-/** Every binding the page as stored holds, by placement and key. */
-function storedBindingKeys(stored: BlockDocument | undefined): Set<string> {
-  const keys = new Set<string>();
-  if (stored === undefined || !Array.isArray(stored.nodes)) return keys;
+/**
+ * Every binding and every value of a setting the page as stored holds, by
+ * placement and the key a binding has, which a value is told by too.
+ */
+function storedUseKeys(stored: BlockDocument | undefined): {
+  readonly bindings: ReadonlySet<string>;
+  readonly values: ReadonlySet<string>;
+} {
+  const bindings = new Set<string>();
+  const values = new Set<string>();
+  if (stored === undefined || !Array.isArray(stored.nodes)) {
+    return { bindings, values };
+  }
   walkNodes(stored.nodes, node => {
-    if (!isPlainRecord(node.bindings)) return;
-    for (const key of Object.keys(node.bindings)) {
-      keys.add(bindingKey(node.id, key));
+    if (isPlainRecord(node.bindings)) {
+      for (const key of Object.keys(node.bindings)) {
+        bindings.add(useKey(node.id, key));
+      }
+    }
+    for (const id of Object.keys(storedValues(node))) {
+      values.add(useKey(node.id, id));
     }
   });
-  return keys;
+  return { bindings, values };
+}
+
+/** The ids of the settings a component has, or `undefined` if unreadable. */
+function settingIdsOf(
+  definition: BlockDocument | undefined
+): ReadonlySet<string> | undefined {
+  if (definition === undefined || !isComponentDocument(definition)) {
+    return undefined;
+  }
+  const exposed: unknown = definition.exposed;
+  return new Set(
+    (Array.isArray(exposed) ? (exposed as unknown[]) : []).flatMap(entry =>
+      isPlainRecord(entry) && typeof entry.id === "string" ? [entry.id] : []
+    )
+  );
+}
+
+/** One placement's uses of settings never made, and the edit taking them off. */
+interface UnmadeSettingUse {
+  readonly nodeId: string;
+  readonly componentId: string;
+  /** Whether it binds one, rather than only storing a value. */
+  readonly bound: boolean;
+  readonly op: BuilderOp;
 }
 
 /**
- * Each placement binding of a setting its component doesn't have, and the
- * edit taking it off: judged only against a library read whole, for a
- * component it holds, past the settings held or written here.
+ * Each placement's bindings and values of settings its component doesn't
+ * have, and the edit taking them off: judged only against a library read
+ * whole, for a component it holds, past the settings held or written here.
  *
  * Never one the page was stored with: the library reads each component's
  * draft, which may have taken off a setting its live version still has, so
- * absence there proves nothing about a binding already stored. One this page
+ * absence there proves nothing about a use already stored. One this page
  * holds and never stored, as a page recovered after a reload holds for a
- * setting it planned and never wrote, is what was never made.
+ * setting it planned and never wrote, is what was never made; a value left
+ * there is a field the page's Save refuses as unknown.
  */
-function unmadeSettingBindings(
+function unmadeSettingUses(
   document: BlockDocument,
   library: ComponentLibraryRead,
   held: Holds,
   past: {
     readonly written: ReadonlySet<string>;
-    readonly stored: ReadonlySet<string>;
+    readonly stored: ReturnType<typeof storedUseKeys>;
   }
-): { readonly componentId: string; readonly op: BuilderOp }[] {
+): UnmadeSettingUse[] {
   if (library.state !== "ready" || library.truncated) return [];
-  const found: { componentId: string; op: BuilderOp }[] = [];
+  const found: UnmadeSettingUse[] = [];
   walkNodes(document.nodes, node => {
     if (node.type !== COMPONENT_INSTANCE_TYPE) return;
-    if (!isPlainRecord(node.props) || !isPlainRecord(node.bindings)) return;
+    if (!isPlainRecord(node.props)) return;
     const componentId = node.props.componentId;
     if (typeof componentId !== "string") return;
-    const definition = library.definitions.get(componentId);
-    if (definition === undefined) return;
-    const exposed: unknown = isComponentDocument(definition)
-      ? definition.exposed
-      : undefined;
-    const has = new Set(
-      (Array.isArray(exposed) ? (exposed as unknown[]) : []).flatMap(entry =>
-        isPlainRecord(entry) && typeof entry.id === "string" ? [entry.id] : []
-      )
-    );
-    const kept: NonNullable<BlockNode["bindings"]> = {};
-    let dropped = false;
-    for (const [key, binding] of Object.entries(node.bindings)) {
+    const has = settingIdsOf(library.definitions.get(componentId));
+    if (has === undefined) return;
+    const neverMade = (id: string): boolean =>
+      !has.has(id) &&
+      held.get(componentId)?.settingId !== id &&
+      !past.written.has(writtenKey(componentId, id));
+    const bindings = Object.keys(
+      isPlainRecord(node.bindings) ? node.bindings : {}
+    ).filter(key => {
       const id = boundSettingId(key);
-      const unmade =
+      return (
         id !== undefined &&
-        !has.has(id) &&
-        held.get(componentId)?.settingId !== id &&
-        !past.written.has(writtenKey(componentId, id)) &&
-        !past.stored.has(bindingKey(node.id, key));
-      if (unmade) dropped = true;
-      else kept[key] = binding;
-    }
-    if (!dropped) return;
+        neverMade(id) &&
+        !past.stored.bindings.has(useKey(node.id, key))
+      );
+    });
+    const values = Object.keys(storedValues(node)).filter(
+      id => neverMade(id) && !past.stored.values.has(useKey(node.id, id))
+    );
+    if (bindings.length === 0 && values.length === 0) return;
     found.push({
+      nodeId: node.id,
       componentId,
-      op:
-        Object.keys(kept).length === 0
-          ? { kind: "update", id: node.id, patch: {}, unset: ["bindings"] }
-          : { kind: "update", id: node.id, patch: { bindings: kept } },
+      bound: bindings.length > 0,
+      op: withoutUses(node, bindings, values),
     });
   });
   return found;
 }
 
 /**
+ * The edit taking bindings, by their keys, and values, by their settings'
+ * ids, off a placement, its others kept. The props go whole, as an update
+ * merges them at the top level, and each record goes once none is left, as a
+ * placement holding none stores it.
+ */
+function withoutUses(
+  node: BlockNode,
+  bindingKeys: readonly string[],
+  settingIds: readonly string[]
+): BuilderOp {
+  const bindings = { ...(isPlainRecord(node.bindings) ? node.bindings : {}) };
+  for (const key of bindingKeys) delete bindings[key];
+  const values = { ...storedValues(node) };
+  for (const id of settingIds) delete values[id];
+  const { overrides: _stored, ...rest } = isPlainRecord(node.props)
+    ? node.props
+    : {};
+  const props =
+    Object.keys(values).length === 0 ? rest : { ...rest, overrides: values };
+  return Object.keys(bindings).length === 0
+    ? { kind: "update", id: node.id, patch: { props }, unset: ["bindings"] }
+    : { kind: "update", id: node.id, patch: { props, bindings } };
+}
+
+/**
  * The edit taking a refused hold off every placement using it: its binding,
  * and the value a placement stored for it, which nothing would read once the
- * setting isn't made. The placement's other settings are kept. The props go
- * whole, as an update merges them at the top level, and without `overrides`
- * once none is left, as a placement storing none holds.
+ * setting isn't made.
  */
 function unbindOps(
   using: readonly { readonly node: BlockNode }[],
   held: HeldComponentSetting
 ): BuilderOp[] {
-  const key = settingBindingKey(held.settingId);
-  return using.map(({ node }) => {
-    const { [key]: _gone, ...kept } = isPlainRecord(node.bindings)
-      ? node.bindings
-      : {};
-    const { [held.settingId]: _value, ...values } = storedValues(node);
-    const { overrides: _stored, ...rest } = isPlainRecord(node.props)
-      ? node.props
-      : {};
-    const props =
-      Object.keys(values).length === 0 ? rest : { ...rest, overrides: values };
-    return Object.keys(kept).length === 0
-      ? { kind: "update", id: node.id, patch: { props }, unset: ["bindings"] }
-      : { kind: "update", id: node.id, patch: { props, bindings: kept } };
-  });
+  return using.map(({ node }) =>
+    withoutUses(node, [settingBindingKey(held.settingId)], [held.settingId])
+  );
 }
 
 /** The route's answer inside its mutation envelope. */
@@ -504,15 +631,140 @@ async function writeHeld(
 const REFUSED_TOAST_MS = 15_000;
 
 /**
+ * One drain of the held settings at a time, shared by every leave and Save
+ * asked while it is out: a second would write a hold the first is writing,
+ * and its refusal, against the fingerprint the first moved, would take off
+ * the binding the first just wrote.
+ */
+function useOneDrain(
+  now: Parameters<typeof writeEachLive>[0],
+  drop: (hold: HeldComponentSetting) => void,
+  written: Set<string>
+): () => ReturnType<typeof writeEachLive> {
+  const draining = useRef<ReturnType<typeof writeEachLive> | undefined>(
+    undefined
+  );
+  return useCallback(() => {
+    const running = draining.current;
+    if (running !== undefined) return running;
+    const started = writeEachLive(now, drop, written).finally(() => {
+      if (draining.current === started) draining.current = undefined;
+    });
+    draining.current = started;
+    return started;
+  }, [now, drop, written]);
+}
+
+/**
+ * Waits, right after an edit made here, until the editor has drawn it.
+ *
+ * Everything that stores the document reads the one last drawn, and React
+ * draws an edit made outside an event a task after it, as in a Save that
+ * first puts back the last visit's changes. A store let on at once would take
+ * the document from before the edit. Answered when the editor goes away too,
+ * so a store is never left waiting.
+ */
+function useEditDrawn(document: BlockDocument): () => Promise<void> {
+  const waiting = useRef<(() => void)[]>([]);
+  const release = useCallback(() => {
+    for (const drawn of waiting.current.splice(0)) drawn();
+  }, []);
+  useEffect(release, [document, release]);
+  useEffect(() => release, [release]);
+  return useCallback(
+    () =>
+      new Promise<void>(resolve => {
+        waiting.current.push(resolve);
+      }),
+    []
+  );
+}
+
+/**
+ * What a store of the page does first with the settings held and those never
+ * made: before the page's own Save, before a store of a copy of the document,
+ * and before leaving for the form. What the last two answer is said where the
+ * hold hands them out.
+ */
+function useHeldWrites(
+  now: {
+    readonly current: Parameters<typeof takeOffUnmadeUses>[0];
+  },
+  written: ReadonlySet<string>,
+  drain: () => ReturnType<typeof writeEachLive>,
+  editDrawn: () => Promise<void>
+): {
+  readonly writeHeldSettings: () => true | Promise<boolean>;
+  readonly writeHeldBeforeLeaving: () => true | Promise<boolean>;
+  /**
+   * Each use of a setting never made taken off, and the page drawn without
+   * it, before the page's own Save commits what is drawn. Why that Save can't
+   * go on, where a lock kept one.
+   */
+  readonly withoutUnmadeUses: () => Promise<string | undefined>;
+} {
+  const writeLive = useCallback((): true | Promise<boolean> => {
+    const { editor: shown, held: holds } = now.current;
+    if (liveSettingHolds(shown.document, holds).length === 0) return true;
+    return drain().then(refused => {
+      if (refused === undefined) return true;
+      toast.error(refused.words, { duration: REFUSED_TOAST_MS });
+      return false;
+    });
+  }, [now, drain]);
+
+  const writeHeldSettings = useCallback((): true | Promise<boolean> => {
+    const { took, kept } = takeOffUnmadeUses(
+      now.current,
+      written,
+      "save again"
+    );
+    if (kept !== undefined) sayKept(kept);
+    return took || kept !== undefined ? Promise.resolve(false) : writeLive();
+  }, [now, written, writeLive]);
+
+  const withoutUnmadeUses = useCallback(async (): Promise<
+    string | undefined
+  > => {
+    const { took, kept } = takeOffUnmadeUses(now.current, written, "goes on");
+    if (took) await editDrawn();
+    return kept;
+  }, [now, written, editDrawn]);
+
+  const writeHeldBeforeLeaving = useCallback((): true | Promise<boolean> => {
+    // The form saves the page with nothing left to take these off. Answered
+    // once the page is drawn without them, which is what the leave commits.
+    const { took, kept } = takeOffUnmadeUses(now.current, written, "goes on");
+    if (kept !== undefined) {
+      sayKept(kept);
+      return Promise.resolve(false);
+    }
+    const writing = took ? editDrawn().then(writeLive) : writeLive();
+    if (writing === true) return true;
+    return writing.then(async closes => {
+      if (!closes) return false;
+      // Looked at again: an Undo while a setting was written puts one back.
+      const keptSince = await withoutUnmadeUses();
+      if (keptSince !== undefined) sayKept(keptSince);
+      return keptSince === undefined;
+    });
+  }, [now, written, writeLive, editDrawn, withoutUnmadeUses]);
+  return { writeHeldSettings, writeHeldBeforeLeaving, withoutUnmadeUses };
+}
+
+/**
  * The held settings of an editor: the library it draws with, each live hold
  * over the stored component, and the host service that plans one.
  *
  * @experimental Settles with the editor's binding controls.
  */
 export function useComponentSettingHold(
-  editor: Pick<EditorState, "document" | "applyAll">,
+  editor: HeldEditor,
   library: ComponentLibraryRead,
-  /** The page as last stored, whose bindings are never taken for unmade. */
+  /**
+   * The document edited as last stored, whose uses are never taken for
+   * unmade.
+   */
   stored?: BlockDocument
 ): {
   readonly library: ComponentLibraryRead;
@@ -520,12 +772,23 @@ export function useComponentSettingHold(
     ask: ComponentSettingAsk
   ) => Promise<ComponentSettingAnswer>;
   /**
-   * Write each held setting before the editor closes for the form, where
-   * nothing holds it: `false` when one was refused and its binding taken
-   * off, so the editor stays open showing that. `true` at once when none
-   * is held, so an ordinary leave stays synchronous.
+   * Write each held setting before a store of a COPY of the document, taken
+   * when the author asked: a header edited in place, a section saved, a new
+   * component. `false` when something was taken off the document instead, a
+   * refused setting's use or one never made, which the copy still holds: the
+   * store is refused, and one asked again takes the document as it is then.
+   * `true` at once when none is held.
    */
   readonly writeHeldSettings: () => true | Promise<boolean>;
+  /**
+   * The same before the editor closes for the form, where nothing holds a
+   * setting. The leave takes the document as it is when this answers, so a
+   * use never made comes off and the leave goes on; `false` only when a
+   * setting was refused, so the editor stays open showing that. `true` at
+   * once when there was nothing to do, so an ordinary leave stays
+   * synchronous.
+   */
+  readonly writeHeldBeforeLeaving: () => true | Promise<boolean>;
 } {
   const [held, setHeld] = useState<Holds>(() => new Map());
   // Read when an answer or the Save arrives, never from the render that
@@ -601,48 +864,33 @@ export function useComponentSettingHold(
     []
   );
 
-  // One drain of the held settings at a time, shared by every leave and
-  // Save asked while it is out: a second would write a hold the first is
-  // writing, and its refusal, against the fingerprint the first moved,
-  // would take off the binding the first just wrote.
-  const draining = useRef<ReturnType<typeof writeEachLive> | undefined>(
-    undefined
-  );
-  const drain = useCallback((): ReturnType<typeof writeEachLive> => {
-    const running = draining.current;
-    if (running !== undefined) return running;
-    const started = writeEachLive(now, drop, kept.current.written).finally(
-      () => {
-        if (draining.current === started) draining.current = undefined;
-      }
-    );
-    draining.current = started;
-    return started;
-  }, [drop]);
-
-  const writeHeldSettings = useCallback((): true | Promise<boolean> => {
-    const { editor: shown, held: holds } = now.current;
-    if (liveSettingHolds(shown.document, holds).length === 0) return true;
-    return drain().then(refused => {
-      if (refused === undefined) return true;
-      toast.error(refused.words, { duration: REFUSED_TOAST_MS });
-      return false;
-    });
-  }, [drain]);
+  const drain = useOneDrain(now, drop, kept.current.written);
+  const editDrawn = useEditDrawn(editor.document);
+  const { writeHeldSettings, writeHeldBeforeLeaving, withoutUnmadeUses } =
+    useHeldWrites(now, kept.current.written, drain, editDrawn);
 
   useBeforeDocumentAction(async (action, store) => {
-    // A binding of a setting its component doesn't have, which no hold here
-    // will make, as a page recovered after a reload holds, goes first.
-    takeOffUnmadeBindings(now.current, kept.current.written);
+    // A binding or a value of a setting its component doesn't have, which no
+    // hold here will make, as a page recovered after a reload holds, goes
+    // first.
+    const saveAgain = () => void at.current.run?.(action);
+    refuseKept(await withoutUnmadeUses(), saveAgain);
     const { editor: shown, held: holds } = now.current;
     if (liveSettingHolds(shown.document, holds).length === 0) return;
     // A tracked write that failed refuses the Save anyway; the component is
     // written only with a page that will be stored.
     if (!(await store.writesSettled())) return;
-    refuseSave(await drain(), () => void at.current.run?.(action));
+    refuseSave(await drain(), saveAgain);
+    // Looked at again: an Undo while a setting was written puts one back.
+    refuseKept(await withoutUnmadeUses(), saveAgain);
   });
 
-  return { library: drawn, makeComponentSetting, writeHeldSettings };
+  return {
+    library: drawn,
+    makeComponentSetting,
+    writeHeldSettings,
+    writeHeldBeforeLeaving,
+  };
 }
 
 /**
@@ -654,9 +902,10 @@ export function useComponentSettingHold(
  */
 export function useHeldComponentSettings<
   M extends {
-    readonly editor: Pick<EditorState, "document" | "applyAll">;
+    readonly editor: HeldEditor;
     readonly componentLibrary: ComponentLibraryRead;
     readonly stored?: BlockDocument;
+    readonly editing?: Pick<EditingTargetState, "target">;
   },
 >(
   mount: M
@@ -667,17 +916,25 @@ export function useHeldComponentSettings<
   readonly writeHeldSettings: ReturnType<
     typeof useComponentSettingHold
   >["writeHeldSettings"];
+  readonly writeHeldBeforeLeaving: ReturnType<
+    typeof useComponentSettingHold
+  >["writeHeldBeforeLeaving"];
 } {
+  // `editor` edits a header or footer while one is edited in place, and what
+  // that was stored with is the version its editing started from, not the
+  // page's. A setting written since is known as written.
+  const target = mount.editing?.target;
   const held = useComponentSettingHold(
     mount.editor,
     mount.componentLibrary,
-    mount.stored
+    target?.kind === "region" ? target.document : mount.stored
   );
   return {
     ...mount,
     componentLibrary: held.library,
     makeComponentSetting: held.makeComponentSetting,
     writeHeldSettings: held.writeHeldSettings,
+    writeHeldBeforeLeaving: held.writeHeldBeforeLeaving,
   };
 }
 

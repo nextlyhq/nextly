@@ -38,6 +38,7 @@ import {
 } from "../../style-guide/style-guide-state";
 import { InspectorPanel } from "../inspector-panel";
 import { describeProvenance } from "./style-inspector-panel";
+import { textStyleEntries } from "./text-style-picker";
 import type { SharedStylesHost } from "./style-target";
 
 afterEach(() => {
@@ -675,5 +676,50 @@ describe("the tag of the text style a block wears", () => {
     expect(
       screen.queryByRole("button", { name: /^Edit .* in Design/ })
     ).toBeNull();
+  });
+});
+
+describe("Text style as Find a setting finds it", () => {
+  const text = { key: "typography", label: "Text" };
+  const heading = {
+    id: "h",
+    type: "core/heading",
+    version: 1,
+    props: {},
+  } as unknown as BlockNode;
+
+  it("is listed in the Text section by its name and the site's text styles", () => {
+    const [entry, ...rest] = textStyleEntries(
+      heading,
+      [eyebrow, display, card],
+      text,
+      false
+    );
+    expect(rest).toEqual([]);
+    expect(entry).toMatchObject({
+      tab: "style",
+      section: "typography",
+      label: "Text style",
+      set: false,
+    });
+    // Text styles only: a shared style that is not one is not a choice.
+    expect([...(entry?.options ?? [])].sort()).toEqual(["Display", "Eyebrow"]);
+    expect(
+      textStyleEntries(
+        { ...heading, classes: ["t-eyebrow"] },
+        [eyebrow],
+        text,
+        false
+      )[0]?.set
+    ).toBe(true);
+  });
+
+  it("is not listed where the picker isn't drawn", () => {
+    // A shared style wears no text style.
+    expect(textStyleEntries(heading, [eyebrow], text, true)).toEqual([]);
+    // The library unread.
+    expect(textStyleEntries(heading, undefined, text, false)).toEqual([]);
+    // No Text section drawn.
+    expect(textStyleEntries(heading, [eyebrow], undefined, false)).toEqual([]);
   });
 });

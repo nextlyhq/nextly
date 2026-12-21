@@ -2786,8 +2786,6 @@ function withEntity(
         type: "upsert",
         kind: kind.manifest,
         entity,
-        // The Builder's own save, which judged the workflow it names before writing it.
-        ownsWorkflowKeys: true,
       });
 }
 

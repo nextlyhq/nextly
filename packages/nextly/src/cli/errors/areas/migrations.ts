@@ -1780,12 +1780,17 @@ export function builderDefinitionIgnored(file: string): CliError {
 /** Settings changes no migration records, each as a line of the drift list. */
 export function settingsChangeWithoutMigration(
   count: number,
-  lines: readonly string[]
+  lines: readonly string[],
+  /** What else may be the way on, for these changes (`lostFieldSettingsAdvice`). */
+  advice?: string
 ): CliError {
   return new CliError("SETTINGS_CHANGE_WITHOUT_MIGRATION", {
     what: `${count} entit${count === 1 ? "y's" : "ies'"} settings changed with no migration.`,
     why: lines.join("\n"),
-    next: CREATE_MIGRATION,
+    next:
+      advice === undefined
+        ? CREATE_MIGRATION
+        : `${CREATE_MIGRATION}\n${advice}`,
   });
 }
 

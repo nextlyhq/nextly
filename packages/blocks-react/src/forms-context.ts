@@ -74,8 +74,9 @@ export type FormSendAction = (
  * - `refused`: every field refused, in the order drawn, and what the visitor
  *   sent for each field the form can fill again.
  * - `go`: where the visitor goes now, the receiver's own answer: the form
- *   saying it was sent, closed or failing, or another page. Only where a
- *   script runs; with none, the page answers with a redirect there.
+ *   saying it was sent, closed or failing, or another page, and whether the
+ *   send was accepted (`sent`). Only where a script runs; with none, the
+ *   page answers with a redirect there.
  *
  * Plain data, since it is written into the page that answers the post.
  *
@@ -88,7 +89,16 @@ export type FormSendState =
       readonly refused: readonly FormRefusedAnswer[];
       readonly answers: Readonly<Record<string, readonly string[]>>;
     }
-  | { readonly kind: "go"; readonly location: string };
+  | {
+      readonly kind: "go";
+      readonly location: string;
+      /**
+       * Set where the send was accepted, so the form sends its event
+       * (`nextly:form-sent`) before going on; absent for a closed or failing
+       * one.
+       */
+      readonly sent?: true;
+    };
 
 /**
  * One field a send was refused for: its place among the fields the form

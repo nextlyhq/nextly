@@ -360,8 +360,8 @@ describe("declaration checks reach every authoring path", () => {
   it("refuses a manifest write whose declaration its plugin rejects", () => {
     registerDocument();
 
-    // `dev-schema-handler` writes whatever `mutateManifest` returns, so this is
-    // the last point before the declaration reaches ui-schema.json.
+    // A Builder save writes whatever `mutateManifest` returns, so this is the
+    // last point before the declaration reaches ui-schema.json.
     let issues: Array<{ path: string; message: string }> = [];
     try {
       mutateManifest(

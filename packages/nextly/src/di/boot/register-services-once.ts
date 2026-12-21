@@ -493,6 +493,7 @@ export async function registerServicesOnce(
             adapter,
             secret: env.NEXTLY_SECRET,
             maxEntries: transformedConfig.rateLimit?.maxEntries,
+            timeoutMs: transformedConfig.rateLimit?.storeTimeoutMs,
           }
         );
         globalForReg.__nextly_closeLimitStore = selected.close;
@@ -506,7 +507,8 @@ export async function registerServicesOnce(
         coreRateLimitStoreFor(
           transformedConfig.rateLimit?.store,
           () => container.get<LimitStore>("limitStore"),
-          env.NEXTLY_SECRET
+          env.NEXTLY_SECRET,
+          transformedConfig.rateLimit?.storeTimeoutMs
         )
       );
       // Beside the config rather than in it: what the boot granted, decided once

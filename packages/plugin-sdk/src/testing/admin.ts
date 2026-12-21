@@ -14,10 +14,17 @@
  * The card is described as the registry publishes the widget and drawn by the
  * admin's own renderer inside the real frame; for tests, never production.
  *
+ * `iconsTheAdminCannotDraw` lists the icon names a plugin declares that the
+ * admin would draw as its generic fallback:
+ *
+ * ```ts
+ * expect(iconsTheAdminCannotDraw(myPlugin())).toEqual([]);
+ * ```
+ *
  * @experimental Until the widget SDK's test helpers settle.
  */
-import { widgetCardElement } from "@nextlyhq/admin/testing";
-import type { AnyWidget, WidgetData } from "nextly";
+import { adminDrawsIcon, widgetCardElement } from "@nextlyhq/admin/testing";
+import type { AnyWidget, PluginDefinition, WidgetData } from "nextly";
 // The card helpers' own entry, not `nextly/testing`: that entry's harness
 // refuses to load where `window` is defined, so a card test under jsdom could
 // not import this module through it.
@@ -67,4 +74,43 @@ export function renderWidgetCard<W extends AnyWidget>(
       ? {}
       : { component: options.component }),
   });
+}
+
+/** A menu item as a plugin definition declares it. */
+type DeclaredMenuItem = NonNullable<
+  NonNullable<NonNullable<PluginDefinition["contributes"]>["admin"]>["menu"]
+>[number];
+
+/**
+ * Each menu item's icon, then its children's, depth first: the sidebar draws a
+ * child's icon too, so a child is checked like its parent.
+ */
+function menuIcons(items: readonly DeclaredMenuItem[]): (string | undefined)[] {
+  return items.flatMap(item => [item.icon, ...menuIcons(item.children ?? [])]);
+}
+
+/**
+ * The icon names `plugin` declares for the admin's sidebar and menus that the
+ * admin does not carry, in the order declared: its own icon
+ * (`admin.appearance.icon`), its menu items' and their children's, at any
+ * depth (`contributes.admin.menu`), and its person's-menu item's
+ * (`contributes.admin.header.item`). The admin draws
+ * each such name as a generic fallback, so an empty list is the passing
+ * answer.
+ *
+ * Read from the definition itself, so a test of it cannot drift from what the
+ * plugin declares, and checked by the admin's own lookup (`adminDrawsIcon`).
+ *
+ * @experimental Until the plugin SDK's test helpers settle.
+ */
+export function iconsTheAdminCannotDraw(plugin: PluginDefinition): string[] {
+  const admin = plugin.contributes?.admin;
+  const declared = [
+    plugin.admin?.appearance?.icon,
+    ...menuIcons(admin?.menu ?? []),
+    admin?.header?.item?.icon,
+  ];
+  return declared.filter(
+    (name): name is string => name !== undefined && !adminDrawsIcon(name)
+  );
 }

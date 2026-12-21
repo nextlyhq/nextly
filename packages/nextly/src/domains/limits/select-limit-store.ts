@@ -19,6 +19,8 @@ export interface LimitStoreDeps {
   secret: string | undefined;
   /** The most live entries, when the site set it. */
   maxEntries?: number;
+  /** How long a call may take, when the site set it (`rateLimit.storeTimeoutMs`). */
+  timeoutMs?: number;
 }
 
 /** A selected store, and what stops what it runs on its own. */
@@ -34,11 +36,11 @@ export function selectLimitStore(
   selection: LimitStoreSelection,
   deps: LimitStoreDeps
 ): SelectedLimitStore {
+  // Every selection is held to the same time, the site's or the default.
+  const held = (store: LimitStore) => withCallDeadline(store, deps.timeoutMs);
   if (selection === "memory") {
     return {
-      store: withCallDeadline(
-        createMemoryLimitStore({ maxEntries: deps.maxEntries })
-      ),
+      store: held(createMemoryLimitStore({ maxEntries: deps.maxEntries })),
       close: () => Promise.resolve(),
     };
   }
@@ -48,11 +50,11 @@ export function selectLimitStore(
       generation: limitStoreGeneration(deps.secret),
       maxEntries: deps.maxEntries,
     });
-    return { store: withCallDeadline(store), close: () => store.close() };
+    return { store: held(store), close: () => store.close() };
   }
   // An app's own store: its bound and its sweeping are its own.
   return {
-    store: withCallDeadline(selection),
+    store: held(selection),
     close: () => Promise.resolve(),
   };
 }
