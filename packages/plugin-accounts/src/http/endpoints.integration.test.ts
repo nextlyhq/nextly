@@ -13,6 +13,7 @@ import {
 } from "@nextlyhq/plugin-sdk/testing";
 import { afterEach, describe, expect, it } from "vitest";
 
+import type { FlowDeps } from "../flows/deps";
 import { makeAccount, TEST_PASSWORD } from "../test-support/accounts";
 import {
   json,
@@ -21,8 +22,10 @@ import {
   type TestBrowser,
 } from "../test-support/browser";
 import { bootEndpoints } from "../test-support/endpoints";
+import type { AccountsOptions } from "../settings";
 
 import { cookieName } from "./cookies";
+import { linkArrival, linkCookieName } from "./link-arrival";
 import {
   changeAddressEndpoint,
   changePasswordEndpoint,
@@ -47,6 +50,16 @@ const dana = {
   password: TEST_PASSWORD,
 };
 
+/** The browser's CSRF cookie, which every write needs, with one more cookie beside it. */
+function withCookie(
+  browser: TestBrowser,
+  settings: FlowDeps["settings"],
+  name: string,
+  value: string
+): string {
+  return `${cookieName(settings, "csrf")}=${browser.cookie("csrf") ?? ""}; ${name}=${encodeURIComponent(value)}`;
+}
+
 describe.each(getConfiguredTestDialects())(
   "the endpoints (%s)",
   (dialect: TestDialect) => {
@@ -57,8 +70,8 @@ describe.each(getConfiguredTestDialects())(
       current = undefined;
     });
 
-    async function boot() {
-      const booted = await bootEndpoints(dialect);
+    async function boot(settings: Omit<AccountsOptions, "origin"> = {}) {
+      const booted = await bootEndpoints(dialect, settings);
       current = booted.nextly;
       return booted;
     }
@@ -283,6 +296,73 @@ describe.each(getConfiguredTestDialects())(
         code: "ACCOUNTS_WRONG_CREDENTIALS",
       });
       await browser.post(signInEndpoint, { ...dana, password: NEW_PASSWORD });
+      expect(await json(await browser.get(meEndpoint))).toMatchObject({
+        account: { address: dana.address },
+      });
+    });
+
+    it("resets a password from a page that calls the endpoint after the Proxy took the token out of its address", async () => {
+      const {
+        deps,
+        mail,
+        browser: open,
+      } = await boot({
+        linkTokens: "cookie",
+      });
+      await makeAccount(deps, dana.address);
+      const browser = await open();
+      await browser.post(resetRequestEndpoint, { address: dana.address });
+      const link = mail.ofKind("reset-password")[0]?.link ?? "";
+
+      // The visitor arrives from the email: the Proxy keeps the token in the
+      // reset page's cookie, and the page's own script sends no token.
+      const arrival = linkArrival(deps.settings, new Request(link));
+      expect(arrival?.response?.status).toBe(303);
+      const [kept] = setCookiesOf(arrival?.response ?? new Response());
+      const held = linkCookieName(deps.settings, "reset");
+      expect(kept?.name).toBe(held);
+
+      const reset = await browser.post(
+        resetEndpoint,
+        { password: NEW_PASSWORD },
+        { cookie: withCookie(browser, deps.settings, held, kept?.value ?? "") }
+      );
+      // Spent, the token's cookie goes too.
+      expect(
+        setCookiesOf(reset)
+          .find(cookie => cookie.name === held)
+          ?.attributes.get("max-age")
+      ).toBe("0");
+
+      await browser.post(signInEndpoint, { ...dana, password: NEW_PASSWORD });
+      expect(await json(await browser.get(meEndpoint))).toMatchObject({
+        account: { address: dana.address },
+      });
+    });
+
+    it("leaves a link's token to the body on a site that keeps it in the address, as by default", async () => {
+      const { deps, mail, browser: open } = await boot();
+      await makeAccount(deps, dana.address);
+      const browser = await open();
+      await browser.post(resetRequestEndpoint, { address: dana.address });
+      const link = mail.ofKind("reset-password")[0]?.link ?? "";
+      const token = new URL(link).searchParams.get("token") ?? "";
+
+      // No arrival answer, and a cookie by the link's name stands in for
+      // nothing: the body's token decides, as before.
+      expect(linkArrival(deps.settings, new Request(link))).toBeUndefined();
+      const cookie = withCookie(
+        browser,
+        deps.settings,
+        linkCookieName(deps.settings, "reset"),
+        token
+      );
+      expect(
+        await refusal(
+          browser.post(resetEndpoint, { password: NEW_PASSWORD }, { cookie })
+        )
+      ).toMatchObject({ statusCode: 400 });
+      await browser.post(signInEndpoint, dana);
       expect(await json(await browser.get(meEndpoint))).toMatchObject({
         account: { address: dana.address },
       });

@@ -349,6 +349,79 @@ test.describe(
       }
     });
 
+    test("Page Builder screen: loading the current version shows it, and the next save keeps it", async ({
+      page,
+      baseURL,
+    }) => {
+      // The builder reads its page once, as it opens. Left open over the
+      // version loaded, it showed the author's own layout still, and the next
+      // save put that over the colleague's with nothing asked.
+      const layout = (texts: string[]) => ({
+        formatVersion: 1,
+        kind: "page",
+        nodes: texts.map((text, at) => ({
+          id: `load-${at}`,
+          type: "core/heading",
+          version: 1,
+          props: { text, level: "h2" },
+        })),
+      });
+      const seeded = await page.request.patch(HOMEPAGE, {
+        data: { layout: layout(["First", "Second"]), _overwrite: true },
+      });
+      expect(seeded.ok(), await seeded.text()).toBe(true);
+      await gotoAdmin(page, "/singles/homepage/builder?field=layout");
+      const block = (at: number) =>
+        canvasFrame(page)
+          .locator(`.nx-canvas [data-nx-node="load-${at}"]`)
+          .first();
+      await expect(block(1)).toBeVisible({ timeout: 30_000 });
+
+      const other = await colleague(page.request, baseURL);
+      try {
+        await block(1).click();
+        await page.keyboard.press("Delete");
+        await expect(block(1)).toHaveCount(0);
+        const theirs = await other.api.patch(HOMEPAGE, {
+          data: {
+            layout: layout(["Theirs", "Their second"]),
+            _overwrite: true,
+          },
+        });
+        expect(theirs.ok(), await theirs.text()).toBe(true);
+        await pressSave(page);
+        await expect(conflict(page)).toBeVisible({ timeout: 30_000 });
+        await conflict(page)
+          .getByRole("button", { name: "Load current version" })
+          .click();
+
+        await expect(block(0)).toHaveText("Theirs", { timeout: 30_000 });
+        await expect(block(1)).toHaveText("Their second");
+        await expect(conflict(page)).toHaveCount(0);
+
+        // An edit over it, saved: over their layout, not the one from before.
+        await block(1).click();
+        await page.keyboard.press("Delete");
+        await expect(block(1)).toHaveCount(0);
+        const saved = page.waitForResponse(
+          response =>
+            response.request().method() === "PATCH" &&
+            new URL(response.url()).pathname === HOMEPAGE
+        );
+        await pressSave(page);
+        expect((await saved).ok()).toBe(true);
+        const read = await page.request.get(`${HOMEPAGE}?draft=true`);
+        const stored = (await read.json()) as {
+          layout: { nodes: { props: { text: string } }[] };
+        };
+        expect(stored.layout.nodes.map(node => node.props.text)).toEqual([
+          "Theirs",
+        ]);
+      } finally {
+        await other.api.dispose();
+      }
+    });
+
     for (const kind of ["entry", "Single"] as const) {
       test(`${kind}: a second editor's first claim lands after the first saved and left, and their save is refused naming them`, async ({
         page,

@@ -1423,7 +1423,13 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
       .then(() => undefined, refusalOf);
     const refused = await restoreOf(t, { id }).then(() => undefined, refusalOf);
 
-    expect(refused).toMatchObject({ status: 409 });
+    expect(refused).toMatchObject({
+      status: 409,
+      // Which field to bring back, and until when that helps.
+      message: expect.stringMatching(
+        /Declare "metaBefore" with that field group again.*removed for good 30 days after the delete\.$/
+      ) as string,
+    });
     expect(described).toEqual(refused);
     expect((await trashed(t, id)).stored.tables.length).toBeGreaterThan(0);
   });
@@ -1471,10 +1477,18 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
 
     const refused = await restoreOf(t, { id }).then(
       () => undefined,
-      (error: unknown) => (NextlyError.is(error) ? error.statusCode : error)
+      (error: unknown) =>
+        NextlyError.is(error)
+          ? { status: error.statusCode, message: error.publicMessage }
+          : error
     );
 
-    expect(refused).toBe(409);
+    expect(refused).toMatchObject({
+      status: 409,
+      message: expect.stringContaining(
+        "Let the field hold a list again, then restore the entry."
+      ) as string,
+    });
     expect((await trashed(t, id)).stored.tables.length).toBeGreaterThan(0);
   });
 

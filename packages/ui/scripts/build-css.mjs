@@ -19,7 +19,7 @@
  *     which dropping preflight altogether would not give them.
  */
 
-import { execSync } from "child_process";
+import { execFileSync } from "child_process";
 
 import {
   confineVariantClasses,
@@ -29,6 +29,7 @@ import {
   prefixKeyframes,
 } from "@nextlyhq/admin-css";
 import fs from "fs";
+import { createRequire } from "module";
 import path from "path";
 import { fileURLToPath } from "url";
 
@@ -47,6 +48,27 @@ const UI_SCOPE = ".nextly-ui";
 /** Namespace for animation names, which CSS resolves globally. */
 const KEYFRAME_PREFIX = "nx-";
 
+/**
+ * The Tailwind CLI's own file, run with this Node. Through `npx` it needs a
+ * shell, which on Windows looked for the CLI beside the package instead of in
+ * its node_modules.
+ */
+const require = createRequire(import.meta.url);
+const tailwindManifest = require.resolve("@tailwindcss/cli/package.json");
+const tailwindCli = path.join(
+  path.dirname(tailwindManifest),
+  require(tailwindManifest).bin.tailwindcss
+);
+
+/** Compile `input` to `output` with the Tailwind CLI, from the package root. */
+function compileTailwind(input, output, ...flags) {
+  execFileSync(
+    process.execPath,
+    [tailwindCli, "-i", input, "-o", output, ...flags],
+    { cwd: rootDir, stdio: "inherit" }
+  );
+}
+
 if (!fs.existsSync(outputDir)) {
   fs.mkdirSync(outputDir, { recursive: true });
 }
@@ -58,10 +80,7 @@ try {
 
   // Compile + minify the pre-compiled bundle.
   console.log("📦 Compiling styles.css with Tailwind...");
-  execSync(
-    `npx @tailwindcss/cli -i "${stylesInput}" -o "${stylesOutput}" --minify`,
-    { cwd: rootDir, stdio: "inherit" },
-  );
+  compileTailwind(stylesInput, stylesOutput, "--minify");
 
   // Scope for embedded use. The scoper is line-based, so it has to run on
   // unminified CSS — minified output puts the whole sheet on one line — which
@@ -69,10 +88,7 @@ try {
   console.log("🔒 Scoping styles for embedded use...");
   const unminified = path.join(outputDir, "styles.unscoped.tmp.css");
   const scopedTemp = path.join(outputDir, "styles.scoped.tmp.css");
-  execSync(`npx @tailwindcss/cli -i "${stylesInput}" -o "${unminified}"`, {
-    cwd: rootDir,
-    stdio: "inherit",
-  });
+  compileTailwind(stylesInput, unminified);
 
   // dist/ is published, so an intermediate left behind by a failed build would
   // ship. Every exit path from here clears them, including the leak bail-out —
@@ -105,10 +121,7 @@ try {
       );
     }
     fs.writeFileSync(scopedTemp, scoped);
-    execSync(
-      `npx @tailwindcss/cli -i "${scopedTemp}" -o "${scopedOutput}" --minify`,
-      { cwd: rootDir, stdio: "inherit" }
-    );
+    compileTailwind(scopedTemp, scopedOutput, "--minify");
   } finally {
     fs.rmSync(unminified, { force: true });
     fs.rmSync(scopedTemp, { force: true });

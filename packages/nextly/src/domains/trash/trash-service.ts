@@ -29,6 +29,11 @@ import { getService } from "../../di/service-access";
 import { NextlyError } from "../../errors";
 import { getEventBus } from "../../events/event-bus";
 import {
+  entryForListeners,
+  type ListenerEntry,
+} from "../../events/listener-entry";
+import { getNextlyLogger } from "../../observability/logger";
+import {
   buildEntryRevalidationIntent,
   readRevalidateConfig,
 } from "../../revalidation/intent-builders";
@@ -41,6 +46,7 @@ import {
 } from "../../schemas/trash";
 import type { CollectionEntryService } from "../../services/collections/collection-entry-service";
 import { readableSlugAllowlist } from "../../services/lib/readable-slug-allowlist";
+import type { NamedField } from "../../shared/lib/password-fields";
 import type { UserContext } from "../collections/services/collection-types";
 import { collectionTableName } from "../collections/services/collection-utils";
 import { mayReadDeletedDocument } from "../content-events/deleted-document-access";
@@ -402,29 +408,66 @@ async function collectionOf(
 }
 
 /**
+ * The restored document as its event hands it on, by the rule every content
+ * event follows: the document holds its field groups' values whole, so those
+ * directly on the entry are followed too.
+ */
+async function restoredForListeners(
+  collection: string,
+  document: Record<string, unknown>
+): Promise<ListenerEntry> {
+  // Every stored field has a type, which the restore's own view leaves open.
+  const typed = (fields: RestoreCollection["fields"] | undefined) =>
+    fields as readonly NamedField[] | undefined;
+  const fields = typed((await collectionOf(collection))?.fields);
+  if (fields === undefined) {
+    throw NextlyError.internal({
+      logContext: { reason: "restored-collection-unknown", collection },
+    });
+  }
+  return entryForListeners(document, fields, async () => {
+    const groups = await fieldGroups();
+    return {
+      fieldsOf: slug =>
+        typed(groups.find(group => group.slug === slug)?.fields),
+      direct: true,
+    };
+  });
+}
+
+/**
  * The in-process `collection.<slug>.created` event of a committed restore,
  * as a create announces one, so what reacted to the delete (a search index,
  * say) learns the entry is back. Its data is the document the restore wrote,
  * detached from its transaction, as a create announces its own: never a
  * later read, which a save since or a read hook could make another document.
- * Best-effort, as every collection event is: a failure never reaches the
- * restore's caller.
+ * Best-effort, as every collection event is: a failure is logged and never
+ * reaches the restore's caller.
  */
-function announceRestored(
+async function announceRestored(
   collection: string,
   id: string,
   document: Record<string, unknown>,
   user: UserContext | undefined
-): void {
+): Promise<void> {
   try {
     getEventBus().emit(`collection.${collection}.created`, {
       collection,
       id,
-      data: document,
+      data: await restoredForListeners(collection, document),
       user: user === undefined ? null : structuredClone(user),
     });
-  } catch {
-    // Best-effort, as every collection event is.
+  } catch (error) {
+    // The restore has committed. Logged, so a plugin that heard nothing can
+    // be explained: which entry, and the kind of failure.
+    getNextlyLogger().warn({
+      kind: "restore-event-not-sent",
+      message:
+        "An entry was restored from the trash, but its created event could not be sent, so no plugin was told",
+      collection,
+      id,
+      error: error instanceof Error ? error.name : typeof error,
+    });
   }
 }
 
@@ -1065,7 +1108,12 @@ export async function restoreFor(
       );
     }
     if (document !== undefined) {
-      announceRestored(result.collection, result.id, document, caller.user);
+      await announceRestored(
+        result.collection,
+        result.id,
+        document,
+        caller.user
+      );
     }
     // And each entry the deletion took with it, back with it: its own pages,
     // and the entries whose references to it were put back.

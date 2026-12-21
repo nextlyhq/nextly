@@ -9,6 +9,8 @@ The trash is **experimental**. Its Direct API, REST routes and CLI commands may 
 
 Deleting an entry moves it to a **trash**. It stays there for 30 days, and can be restored from there as it was, or removed for good.
 
+Restoring an entry needs the [terminal](#cli), the [REST API](#rest) or the [Direct API](#direct-api). The admin has no screen for it, so an editor asks someone who works with one of those.
+
 This covers every collection, a plugin's included, and every way of deleting: the admin, REST, the Direct API, a plugin's collection service, and batch and bulk deletes.
 
 ## While an entry is in the trash
@@ -44,7 +46,7 @@ While the entry was in the trash, another entry may have taken one of its unique
 
 - **A published entry that has unpublished edits** cannot be restored yet. The restore is refused, and the entry stays in the trash.
 - **A collection deleted and made again** under the same slug is another collection: an entry trashed from the earlier one is not restored into it.
-- **Fields changed since the delete.** Suppose a stored column was removed, a required field was added, or a field group's field was renamed. Then the restore is refused, and nothing is written.
+- **Fields changed since the delete.** Suppose a stored column was removed, a required field was added, or a field group's field was renamed. Then the restore is refused, and nothing is written. Where a field group's field changed, the refusal names it: declare it as it was, and restore again.
 - **Links to entries deleted since** are not put back. The answer counts them in `notPutBack`. A relation field of its own whose target was deleted since comes back empty.
 - **A release that would publish it.** A restored entry is a draft for a person to publish, so the restore takes it out of each release not yet out that would have published it. Each release records that change as its own, and the answer names the releases in `notPutBack.releases`. A release of that one entry on its own is cancelled instead, and keeps it as its record.
 

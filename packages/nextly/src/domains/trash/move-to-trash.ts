@@ -44,7 +44,7 @@ import { idFolding, idHeld, relationColumnsOf } from "./restore-relations";
 import { trashActorColumns } from "./trash-actor";
 
 /** How long an item stays in the trash before it leaves for good. */
-const TRASH_KEEP_DAYS = 30;
+export const TRASH_KEEP_DAYS = 30;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 

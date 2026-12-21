@@ -28,7 +28,11 @@
  * @see nextly/api/media-handlers - Backend API handlers
  */
 
-import { parseApiError } from "../lib/api/parseApiError";
+import {
+  apiErrorMessage,
+  isApiError,
+  parseApiError,
+} from "../lib/api/parseApiError";
 import {
   authFetch,
   readAuthErrorCodeFromText,
@@ -96,17 +100,22 @@ async function mediaFetchVoid(
 // ============================================================
 
 /**
- * Upload a single media file with progress tracking
+ * A refused file's error, saying why in its `message`.
  *
- * Uses XMLHttpRequest instead of fetch to support upload progress events.
- * FormData is automatically handled by the browser with proper Content-Type header.
- *
- * @param file - File to upload
- * @param onProgress - Progress callback (0-100)
- * @returns Promise resolving to uploaded Media object
- *
- * @throws Error if upload fails or file is invalid
+ * The server refuses a file with its validation shape: the top-level message
+ * is "Validation failed." and the reason is the file's issue in `data.errors`
+ * ("This file type is not allowed.", "This SVG file could not be processed.").
+ * Every place that shows an upload's failure reads `message`: the upload tray,
+ * the media picker, the page builder's image controls, and any plugin using the
+ * shared upload hook. So the reason is put there once, where the error is made,
+ * rather than each of them learning where validation reasons live. The code,
+ * status and issues are kept as they came. Any other error is answered as is.
  */
+export function withFileReason(error: unknown): unknown {
+  if (isApiError(error)) error.message = apiErrorMessage(error, error.message);
+  return error;
+}
+
 interface XhrUploadResult {
   status: number;
   responseText: string;
@@ -145,6 +154,19 @@ function uploadMediaOnce(
   });
 }
 
+/**
+ * Upload a single media file with progress tracking
+ *
+ * Uses XMLHttpRequest instead of fetch to support upload progress events.
+ * FormData is automatically handled by the browser with proper Content-Type header.
+ *
+ * @param file - File to upload
+ * @param onProgress - Progress callback (0-100)
+ * @returns Promise resolving to uploaded Media object
+ *
+ * @throws Error if upload fails or file is invalid; a refused file's error
+ *   says the server's reason in its message (`withFileReason`)
+ */
 export async function uploadMedia(
   file: File,
   onProgress?: (progress: number) => void,
@@ -203,7 +225,7 @@ export async function uploadMedia(
   } catch {
     // ignore parse failure — fall through to the generic message
   }
-  throw parseApiError(parsed, result.status);
+  throw withFileReason(parseApiError(parsed, result.status));
 }
 
 // ============================================================

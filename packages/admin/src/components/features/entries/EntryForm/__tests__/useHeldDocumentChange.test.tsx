@@ -273,8 +273,11 @@ describe("someone else's change to a document this editor holds", () => {
       })
     );
 
+    // Stopped as it failed, since the edits are on screen again, and by the
+    // choice, whichever comes first.
+    expect(options.stopLoading).toHaveBeenCalled();
+
     act(() => result.current.choose("keep-editing"));
-    expect(options.stopLoading).toHaveBeenCalledTimes(1);
     expect(result.current.notice).toBeNull();
   });
 
@@ -388,6 +391,7 @@ describe("the lock's affordances with someone else's change", () => {
     },
     holding: false,
     choose: () => {},
+    loadCurrent: () => Promise.resolve(),
     awaitingAnswer: true,
   };
 

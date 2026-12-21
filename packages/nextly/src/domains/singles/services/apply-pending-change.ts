@@ -18,6 +18,7 @@ import type { RequestActor } from "../../../auth/request-actor";
 import type { FieldConfig } from "../../../collections/fields/types";
 import { keysToSnakeCase } from "../../../lib/case-conversion";
 import { stripImmutableSystemFields } from "../../../lib/immutable-system-fields";
+import { coerceDateFieldsToDate } from "../../../shared/lib/field-transform";
 import type { LocalizedFieldRef } from "../../i18n/companion-join";
 import type { CompanionSchema } from "../../i18n/runtime/companion-io";
 import {
@@ -103,6 +104,10 @@ export function splitPendingChange(
       )
     )
   );
+  // A draft holds a date as text, as every JSON value; its column takes a Date,
+  // as an ordinary write gives it. These values are this function's own, so the
+  // stored draft keeps its text.
+  coerceDateFieldsToDate(rowValues, fields as FieldConfig[]);
   // A draft holds JSON-backed fields parsed, as reads do; the row stores them
   // encoded, as an ordinary write encodes them. Encoding is idempotent, so a
   // draft written before drafts held the read shape passes through unchanged.

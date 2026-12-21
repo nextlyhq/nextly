@@ -84,6 +84,7 @@ import {
   pageRenderInputs,
   type PageRenderInputs,
 } from "../../page-render-inputs";
+import type { LibraryReadState } from "../../pattern-library-client";
 import { useDrawnSiteCss } from "../../site-css-read";
 import { useSiteStyle } from "../../site-style-client";
 import { useStoredSiteStyle } from "../../site-style-read";
@@ -195,6 +196,7 @@ export function useSiteStyleInputs(
     unreadableFonts: unreadableStoredFonts,
     pending: siteStylePending,
     error: siteStyleError,
+    state: siteStyleState,
     current: siteStyleCurrent,
   } = useSiteStyle(configSiteStyle);
 
@@ -274,6 +276,7 @@ export function useSiteStyleInputs(
     unreadableStoredFonts,
     siteStylePending,
     siteStyleError,
+    siteStyleState,
     siteStyleCurrent,
     classes,
     remotePatterns,
@@ -281,6 +284,14 @@ export function useSiteStyleInputs(
     saveBreakpoints,
     refreshSiteStyle,
   };
+}
+
+/**
+ * Whether the site's stored style has never been read, so what stands in for
+ * it is the config's defaults: the canvas and what describes it both wait.
+ */
+export function styleUnread(state: LibraryReadState): boolean {
+  return state === "pending" || state === "unavailable";
 }
 
 /** The site's style as the editor reads it. */
@@ -291,6 +302,8 @@ export type SiteStyleInputs = {
   unreadableStoredFonts: readonly string[];
   siteStylePending: boolean;
   siteStyleError: Error | null;
+  /** What the read has done: whether there is a stored style to draw with. */
+  siteStyleState: LibraryReadState;
   /** Whether the stored style in hand is the site as it is now. */
   siteStyleCurrent: boolean;
   classes: ClassSurface;
@@ -840,8 +853,7 @@ function useStyleReadings({
   editor,
   documentLimits,
   canvasSiteStyle,
-  siteStylePending,
-  siteStyleError,
+  siteStyleState,
   remotePatterns,
   stylePolicy,
   canvasRender,
@@ -850,11 +862,7 @@ function useStyleReadings({
 }: Pick<EditorMount, "editor" | "documentLimits"> &
   Pick<
     SiteStyleInputs,
-    | "canvasSiteStyle"
-    | "siteStylePending"
-    | "siteStyleError"
-    | "remotePatterns"
-    | "stylePolicy"
+    "canvasSiteStyle" | "siteStyleState" | "remotePatterns" | "stylePolicy"
   > &
   Pick<CanvasRender, "canvasRender"> & {
     editedBreakpoint: BreakpointId;
@@ -943,16 +951,14 @@ function useStyleReadings({
       canvasRender,
       canvasSiteStyle,
       remotePatterns,
-      siteStylePending,
-      siteStyleError,
+      siteStyleState,
     }),
     [
       editor.document,
       canvasRender,
       canvasSiteStyle,
       remotePatterns,
-      siteStylePending,
-      siteStyleError,
+      siteStyleState,
     ]
   );
   const traced = useDeferredValue(traceInputs);
@@ -966,19 +972,14 @@ function useStyleReadings({
        * site adds is missing, one it overrides is wrong, and the dots say so
        * confidently.
        *
-       * A FAILED read is the worse half and is not a passing state. `pending`
-       * goes false while the value falls back to defaults, so gating on pending
-       * alone would leave the inspector permanently certain about a tier nobody
-       * has read. No dots is the honest answer; a fabricated origin is not.
+       * A FAILED first read is the worse half and is not a passing state: the
+       * value falls back to defaults, so gating on pending alone would leave
+       * the inspector permanently certain about a tier nobody has read. No
+       * dots is the honest answer; a fabricated origin is not. A read that
+       * answered once and failed to refresh is neither: the canvas goes on
+       * drawing from that answer, so its dots describe the page on screen.
        */
-      /*
-       * `!== null`, NOT `!== undefined`. `useSiteStyle` types `error` as
-       * `Error | null` and normalises a successful read to `null`, so the
-       * `undefined` comparison is true on success as well as on failure — and
-       * withheld the trace unconditionally, which meant no provenance dot ever
-       * appeared. The same test the canvas below uses.
-       */
-      traced.siteStylePending || traced.siteStyleError !== null
+      styleUnread(traced.siteStyleState)
         ? undefined
         : pageStyleTrace(
             traced.document,

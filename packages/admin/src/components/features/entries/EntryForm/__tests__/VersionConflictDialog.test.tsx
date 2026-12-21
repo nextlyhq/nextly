@@ -9,7 +9,12 @@
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
-import { render, screen } from "@admin/__tests__/utils";
+import { cleanup, render, screen } from "@admin/__tests__/utils";
+
+const { me } = vi.hoisted(() => ({ me: { name: "Zeshan Amin" } }));
+vi.mock("@admin/hooks/useDashboardUser", () => ({
+  useDashboardUser: () => ({ user: { id: "u1", name: me.name }, error: null }),
+}));
 
 import { VersionConflictDialog } from "../VersionConflictDialog";
 
@@ -47,6 +52,32 @@ describe("the conflict of a save made from an older version", () => {
     expect(dialog).toHaveTextContent(/Ana Ruiz changed it/);
     expect(dialog).toHaveTextContent(/2026/);
     expect(dialog).toHaveTextContent(/your edits are still here/i);
+  });
+
+  it("says it may be the reader's own change where it carries their name, and only there", () => {
+    const own = /if that was you, it was from another tab or another action/i;
+    open();
+    expect(screen.getByRole("alertdialog")).not.toHaveTextContent(own);
+    cleanup();
+
+    me.name = "Ana Ruiz";
+    open();
+    const dialog = screen.getByRole("alertdialog");
+    expect(dialog).toHaveTextContent(/Ana Ruiz changed it/);
+    expect(dialog).toHaveTextContent(own);
+    cleanup();
+
+    // A key named like the person is not the person.
+    open({
+      conflict: {
+        stale: {
+          ...CHANGED,
+          changedBy: { kind: "apiKey", name: "Ana Ruiz" },
+        },
+      },
+    });
+    expect(screen.getByRole("alertdialog")).not.toHaveTextContent(own);
+    me.name = "Zeshan Amin";
   });
 
   it("names nobody when the refusal names nobody", () => {

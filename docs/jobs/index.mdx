@@ -56,6 +56,27 @@ A failed job is retried with exponential backoff, starting at **1 second** and c
 attempts gives up when the third fails — not after a fourth. That boundary is the usual
 bug in retry code, so it is worth stating rather than leaving to be discovered.
 
+A handler that finds its work can never be done, such as an export whose source was deleted,
+can end the job at once instead of spending its attempts. Throw `UnrecoverableJobError`
+(`@experimental`, also exported from `@nextlyhq/plugin-sdk`) with a short code that says why:
+
+```ts
+import { defineJob, UnrecoverableJobError } from "nextly";
+
+export const exportReport = defineJob({
+  slug: "export-report",
+  handler: async input => {
+    const report = await findReport(input?.reportId);
+    if (report === null) throw new UnrecoverableJobError("REPORT_DELETED");
+  },
+});
+
+declare function findReport(id: unknown): Promise<object | null>;
+```
+
+The job shows as **Failed** with that code, and the failed-job alert goes out once. Only the code
+is kept, so log anything else an operator needs. Every other error is still retried.
+
 ## Who a job runs as
 
 A job is not run with the authority of whoever enqueued it. It resolves a **run-as** user,

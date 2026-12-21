@@ -42,6 +42,10 @@ import {
   type TestDialect,
   type TestNextly,
 } from "../../../plugins/test-nextly";
+import {
+  getNextlyLogger,
+  setNextlyLogger,
+} from "../../../observability/logger";
 import { CONTENT_EVENTS_TABLE } from "../../../schemas/content-events";
 import { TRASH_TABLE } from "../../../schemas/trash";
 import { VERSIONS_TABLE } from "../../../schemas/versions/types";
@@ -410,6 +414,32 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
       slug: "announced",
       status: "draft",
     });
+  });
+
+  it("a restore whose created event can't be sent still restores, and the log names the entry and none of its values", async () => {
+    const t = await boot(dialect);
+    const id = await post(t, "kept-quiet");
+    await t.nextly.delete({ collection: POSTS, id });
+    const warned: unknown[] = [];
+    const before = getNextlyLogger();
+    setNextlyLogger({ ...before, warn: entry => void warned.push(entry) });
+    const emit = vi.spyOn(getEventBus(), "emit").mockImplementation(() => {
+      throw new TypeError("Hello");
+    });
+    try {
+      expect(await restoreOf(t, { id })).toMatchObject({ restored: true });
+    } finally {
+      emit.mockRestore();
+      setNextlyLogger(before);
+    }
+
+    const said = warned.filter(
+      entry => (entry as { kind?: unknown }).kind === "restore-event-not-sent"
+    );
+    expect(said).toEqual([
+      expect.objectContaining({ collection: POSTS, id, error: "TypeError" }),
+    ]);
+    expect(JSON.stringify(said)).not.toContain("Hello");
   });
 
   it("a published entry comes back as a draft, announced in process as created", async () => {
