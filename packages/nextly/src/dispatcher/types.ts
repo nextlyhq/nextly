@@ -61,6 +61,9 @@ export type ServiceType =
   // The signed-in person's own interface preferences, read and changed; its
   // handler owns its auth and reads its own body.
   | "mePreferences"
+  // The signed-in person's own recent items, read and recorded; its handler
+  // owns its auth and reads its own body.
+  | "meRecent"
   // Whether scheduled work is running, answered by who asks; its handler owns
   // its auth (@experimental).
   | "scheduledWork"
