@@ -16,11 +16,13 @@
  * @since 1.0.0
  */
 
+import { callerMayPerform } from "../auth/access/route-gate-adapters";
 import {
   readLanguagesFor,
   withRuleLanguage,
 } from "../auth/access/rule-language";
 import { canReadEntity, readAccessCaller } from "../auth/entity-read-access";
+import { capabilityLanguageOf } from "../auth/middleware";
 import { container, getService } from "../di";
 import { getAdapterFromDI } from "../dispatcher/helpers/di";
 import type { CollectionRegistryService } from "../domains/collections/services/collection-registry-service";
@@ -60,6 +62,7 @@ import { NextlyError } from "../errors/nextly-error";
 import { getCachedNextly } from "../init";
 import type { CollectionsHandler } from "../services/collections-handler";
 import type { ReadCaller } from "../services/dashboard/readable-resources";
+import { consoleLogger } from "../shared/types";
 
 import {
   authenticatedRead,
@@ -409,22 +412,122 @@ export async function readableLocalizedSources<
     probeFailed: string[];
   } | null;
 }> {
-  const titleLanguages = readLanguagesFor(
-    configuredLocalization(),
-    undefined
-  ).locales;
-  const readable = await withRuleLanguage(
-    { locale, locales: [...new Set([...titleLanguages, locale])] },
-    () =>
-      readableCollections(
-        caller,
-        localized.map(c => c.slug)
-      )
+  const readable = await readableInLanguage(
+    caller,
+    locale,
+    localized.map(c => c.slug)
   );
   const staleCapability = probeStaleness
     ? await resolveStalenessCapability(localized, readable)
     : null;
   return { readable, staleCapability };
+}
+
+/**
+ * The localized sources of `slugs` that `caller` may read when working in `locale`: the read
+ * decision the worklist makes, told the language worked on and those its titles are read in.
+ * One decision for every reader of it, so the worklist and the menu that offers it cannot judge
+ * a rule that answers by language differently.
+ */
+export function readableInLanguage(
+  caller: ReadCaller,
+  locale: string,
+  slugs: readonly string[]
+): Promise<Set<string>> {
+  const titleLanguages = readLanguagesFor(
+    configuredLocalization(),
+    undefined
+  ).locales;
+  return withRuleLanguage(
+    { locale, locales: [...new Set([...titleLanguages, locale])] },
+    () => readableCollections(caller, slugs)
+  );
+}
+
+/**
+ * The REST operation a translation's save is, by kind: the update of an entry, or of a Single's
+ * document, sent with the language it writes (`?locale=`). An update is asked as that request.
+ */
+const TRANSLATION_SAVE = {
+  collection: "updateEntry",
+  single: "updateSingleDocument",
+} as const;
+
+/**
+ * Of `kinds`, the collections and Singles `caller` may translate into `target`: those the
+ * worklist would let them read when working in `target` ({@link readableInLanguage}) and that
+ * they may update in `target`, asked as that language's save is (`?locale=<target>`, through the
+ * route gate, framed by `capabilityLanguageOf`). Both are asked of the same language, so an
+ * entity readable only in one language and editable only in another is not one they translate.
+ *
+ * A read or an update that cannot be decided (a rule that throws, a read that fails) counts as
+ * refused for that entity in `target`, and never fails the answer: the menu it feeds is part of
+ * the admin's shell. The worklist itself lists what may be read, the update not asked, so a
+ * reader may see the work they cannot do; this adds the update for the menu alone.
+ */
+export async function translatableIn(
+  caller: ReadCaller,
+  target: string,
+  kinds: ReadonlyMap<string, "collection" | "single">
+): Promise<Set<string>> {
+  const slugs = [...kinds.keys()];
+  let readable: Set<string>;
+  try {
+    readable = await readableInLanguage(caller, target, slugs);
+  } catch {
+    // One entity's rule failing fails the whole read; asked one at a time, it fails alone.
+    readable = new Set();
+    for (const slug of slugs) {
+      try {
+        if ((await readableInLanguage(caller, target, [slug])).has(slug)) {
+          readable.add(slug);
+        }
+      } catch (cause) {
+        consoleLogger.warn(
+          "[translations] Could not tell whether the reader may read an entity; counted as no",
+          { slug, target, cause }
+        );
+      }
+    }
+  }
+  const translatable = new Set<string>();
+  for (const slug of readable) {
+    const kind = kinds.get(slug);
+    if (kind !== undefined && (await mayUpdateIn(caller, kind, slug, target))) {
+      translatable.add(slug);
+    }
+  }
+  return translatable;
+}
+
+/** Whether `caller` may save `slug` in `target`, as that save is judged; a failure is a no. */
+async function mayUpdateIn(
+  caller: ReadCaller,
+  kind: "collection" | "single",
+  slug: string,
+  target: string
+): Promise<boolean> {
+  try {
+    return await withRuleLanguage(
+      capabilityLanguageOf(target)(TRANSLATION_SAVE[kind], "as-asked"),
+      () =>
+        callerMayPerform(
+          caller.authenticatedScope,
+          "update",
+          slug,
+          caller.user,
+          {
+            anyEntry: true,
+          }
+        )
+    );
+  } catch (cause) {
+    consoleLogger.warn(
+      "[translations] Could not tell whether the reader may update an entity; counted as no",
+      { slug, target, cause }
+    );
+    return false;
+  }
 }
 
 /**

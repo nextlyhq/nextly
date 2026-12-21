@@ -35,6 +35,32 @@ import { sanitizeConfig } from "../shared/types/config";
 
 import { grantTo } from "./fixtures/permission-holders";
 
+/** A localized collection with one translatable field and the access rules given. */
+function translatedWith(
+  slug: string,
+  access: {
+    read: (context: AccessRuleContext) => boolean;
+    update: (context: AccessRuleContext) => boolean;
+  }
+) {
+  return defineCollection({
+    slug,
+    localized: true,
+    access,
+    fields: [text({ name: "heading", localized: true })],
+  });
+}
+
+/** The parity matrix's collections, by the languages their read rule allows. */
+const PARITY: ReadonlyArray<
+  [slug: string, read: (context: AccessRuleContext) => boolean]
+> = [
+  ["read-everywhere", () => true],
+  ["read-in-french", ({ locale }) => locale === "fr"],
+  ["read-in-german", ({ locale }) => locale === "de"],
+  ["read-nowhere", () => false],
+];
+
 let t: TestNextly | undefined;
 
 afterEach(async () => {
@@ -54,6 +80,7 @@ async function boot(dialect: TestDialect): Promise<void> {
       locales: [
         { code: "en", label: "English" },
         { code: "fr", label: "French" },
+        { code: "de", label: "German" },
       ],
       defaultLocale: "en",
     },
@@ -77,6 +104,21 @@ async function boot(dialect: TestDialect): Promise<void> {
         },
         fields: [text({ name: "heading", localized: true })],
       }),
+      // Readable only in French, editable in any language: a translator into French.
+      translatedWith("reports", {
+        read: ({ locale }: AccessRuleContext) => locale === "fr",
+        update: () => true,
+      }),
+      // Readable only in French and editable only in German: no one language allows both.
+      translatedWith("crossed", {
+        read: ({ locale }: AccessRuleContext) => locale === "fr",
+        update: ({ locale }: AccessRuleContext) => locale === "de",
+      }),
+      // The parity matrix: read in every language, in French alone, in German alone, or in none;
+      // editable in every language.
+      ...PARITY.map(([slug, read]) =>
+        translatedWith(slug, { read, update: () => true })
+      ),
       // Translated, and its rule throws when asked about French: that language counts as refused.
       defineCollection({
         slug: "fragile",
@@ -175,7 +217,8 @@ async function send(
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   return handlers()[method](request, {
-    params: Promise.resolve({ params: path.split("/") }),
+    // The route's segments, without the query the URL carries.
+    params: Promise.resolve({ params: path.split("?")[0].split("/") }),
   });
 }
 
@@ -266,6 +309,74 @@ describe.each(getConfiguredTestDialects())(
       expect(
         (await workspaceOf(frenchTranslator)).translatableEntities
       ).toEqual(["articles"]);
+    });
+
+    it("names a collection the reader may read only in French, a language they translate into", async () => {
+      await boot(dialect);
+      const frenchReader = await reader("french-reader", [
+        ["read", ["reports"]],
+        ["update", ["reports"]],
+      ]);
+
+      expect((await workspaceOf(frenchReader)).translatableEntities).toEqual([
+        "reports",
+      ]);
+    });
+
+    it("names nothing the reader may read in one language and update only in another", async () => {
+      await boot(dialect);
+      const crossedReader = await reader("crossed-reader", [
+        ["read", ["crossed"]],
+        ["update", ["crossed"]],
+      ]);
+
+      expect((await workspaceOf(crossedReader)).translatableEntities).toEqual(
+        []
+      );
+    });
+
+    // The menu and the screen it opens answer one question: what the menu names is exactly what
+    // the worklist lists work for in at least one target language, the update being open.
+    it("names what the worklist lists work for in some target language, over a matrix of read rules", async () => {
+      await boot(dialect);
+      const slugs = PARITY.map(([slug]) => slug);
+      for (const slug of slugs) {
+        await app().nextly.create({
+          collection: slug,
+          locale: "en",
+          data: { heading: `About ${slug}` },
+          overrideAccess: true,
+        } as never);
+      }
+      const translator = await reader("matrix-translator", [
+        ["read", slugs],
+        ["update", slugs],
+      ]);
+
+      const listed = new Set<string>();
+      for (const target of ["fr", "de"]) {
+        const response = await send(
+          translator,
+          "GET",
+          `translations?locale=${target}`
+        );
+        expect(response.status).toBe(200);
+        const body = (await response.json()) as {
+          items?: Array<{ collection: string }>;
+        };
+        for (const row of body.items ?? []) listed.add(row.collection);
+      }
+      const named = (
+        (await workspaceOf(translator)).translatableEntities as string[]
+      ).filter(slug => slugs.includes(slug));
+
+      expect(named).toEqual([...listed].filter(s => slugs.includes(s)).sort());
+      // The matrix reaches the mechanism: some are named and some are not.
+      expect(named).toEqual([
+        "read-everywhere",
+        "read-in-french",
+        "read-in-german",
+      ]);
     });
 
     it("names nothing a reader may read but update in no language", async () => {
