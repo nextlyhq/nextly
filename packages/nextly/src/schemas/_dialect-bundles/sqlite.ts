@@ -127,6 +127,10 @@ export { nextlyNoticeSettingsSqlite as nextlyNoticeSettings } from "../notice-se
 // creates.
 export { nextlyDashboardPinsSqlite as nextlyDashboardPins } from "../dashboard-pins/sqlite";
 export { nextlyDashboardPreferencesSqlite as nextlyDashboardPreferences } from "../dashboard-preferences/sqlite";
+// The entries and Singles each person opened in their editor; in the bundle
+// for the reason the releases note above gives — this map is what the push
+// creates.
+export { nextlyRecentItemsSqlite as nextlyRecentItems } from "../recent-items/sqlite";
 // Which media items each document uses; in the bundle for the reason the
 // releases note above gives — this map is what the push creates.
 export { nextlyMediaUsageSqlite as nextlyMediaUsage } from "../media-usage/sqlite";

@@ -21,7 +21,6 @@
  * @since 1.0.0
  */
 
-import { zodResolver } from "@hookform/resolvers/zod";
 import type { FieldConfig } from "nextly/config";
 import type React from "react";
 import { useEffect, useMemo, useCallback, useRef, useState } from "react";
@@ -70,6 +69,7 @@ import {
   editedLanguageUntranslated,
   effectiveEntryStatus,
 } from "@admin/components/features/entries/EntryForm/entry-address";
+import { isVersionMade } from "@admin/components/features/entries/EntryForm/entry-reset";
 import { useSingleViewHistory } from "@admin/components/features/entries/EntryForm/entry-view-history";
 import { EntryFormContent } from "@admin/components/features/entries/EntryForm/EntryFormContent";
 import {
@@ -80,6 +80,7 @@ import { EntryFormPlace } from "@admin/components/features/entries/EntryForm/Ent
 import { EntryFormSidebar } from "@admin/components/features/entries/EntryForm/EntryFormSidebar";
 import { EntryMetaStrip } from "@admin/components/features/entries/EntryForm/EntryMetaStrip";
 import { FormErrorSummary } from "@admin/components/features/entries/EntryForm/FormErrorSummary";
+import { unsavedFields } from "@admin/components/features/entries/EntryForm/open-view-copy";
 import {
   PanelBesideDetails,
   PanelSectionsAboveForm,
@@ -137,6 +138,10 @@ import { StepRefusalNote } from "@admin/components/features/entries/review/StepR
 import { useEditorReview } from "@admin/components/features/entries/review/useEditorReview";
 import { TranslationPanes } from "@admin/components/features/entries/TranslationMode/TranslationPanes";
 import { useTranslationSource } from "@admin/components/features/entries/TranslationMode/useTranslationSource";
+import {
+  unansweredFieldsOf,
+  useUnansweredFields,
+} from "@admin/components/features/entries/unanswered-fields";
 import { useEntryLocaleContext } from "@admin/components/features/entries/useEntryLocaleContext";
 import {
   DocumentLanguagesButton,
@@ -189,13 +194,10 @@ import {
   type ShownCopy,
   type ShownCopyHandle,
 } from "@admin/lib/document-version";
-import {
-  generateClientSchema,
-  permissiveDocumentSchema,
-} from "@admin/lib/field-validation";
 import { getDefaultValues } from "@admin/lib/form/default-values";
 import {
   holdsPlaceholders,
+  withoutPasswords,
   withoutPlaceholders,
 } from "@admin/lib/form/stored-references";
 import type { SidebarSectionProps } from "@admin/lib/plugins/component-registry";
@@ -209,11 +211,8 @@ import type {
 } from "@admin/types/entities";
 import type { RemovedFromCodeMark } from "@admin/types/removed-from-code";
 
-import {
-  fixedIdentityNames,
-  ownTitleInHeading,
-  relaxIdentityRequired,
-} from "./identity-fields";
+import { fixedIdentityNames, ownTitleInHeading } from "./identity-fields";
+import { useSingleFormRules } from "./single-form-rules";
 import { useSinglePanel, type SinglePanelProps } from "./useSinglePanel";
 import { useSinglePreviewLink } from "./useSinglePreviewLink";
 import { useSinglePreviewPane } from "./useSinglePreviewPane";
@@ -828,24 +827,8 @@ export function SingleForm({
   smartPublish,
   onPublishOthers,
 }: SingleFormProps): React.JSX.Element {
-  // Generate Zod schema from field configurations. Singles render the
-  // title/slug their config fixes read-only, so relax those fields' required
-  // rule — submitting must not error when they aren't user-entered. An
-  // author's own title or slug keeps its rule, as any of their fields does.
   const fixedIdentity = useMemo(() => fixedIdentityNames(schema), [schema]);
-  const zodSchema = useMemo(() => {
-    try {
-      // Singles are always an update of the one existing document, so the
-      // schema runs in edit mode (blank password = keep current).
-      return generateClientSchema(
-        relaxIdentityRequired(schema.fields, fixedIdentity),
-        { mode: "edit" }
-      );
-    } catch (error) {
-      console.error("Failed to generate schema:", error);
-      return permissiveDocumentSchema();
-    }
-  }, [schema.fields, fixedIdentity]);
+  const { resolver, judges } = useSingleFormRules(schema);
 
   // Password fields submit "" to mean "keep the stored hash", so they are
   // exempt from the blank-to-null normalization applied on submit.
@@ -872,10 +855,20 @@ export function SingleForm({
   // RHF's default reValidateMode: "onChange" keeps errors in sync as
   // the user fixes them.
   const form = useForm<Record<string, unknown>>({
-    resolver: zodResolver(zodSchema),
+    resolver,
     defaultValues,
     mode: "onSubmit",
   });
+  const unanswered = useUnansweredFields(form, schema.fields, document);
+  judges(form);
+  // The form's values for what a save answered with, which it starts from next.
+  const startingFrom = useCallback(
+    (answer: SingleDocumentData, sent: Record<string, unknown>) => {
+      unanswered.startsFrom(answer, sent);
+      return singleFormDefaults(schema, answer);
+    },
+    [unanswered, schema]
+  );
   // The values a restore puts into this form, whose sources the save names.
   const formRestore = useFormRestore(form);
 
@@ -907,18 +900,25 @@ export function SingleForm({
   // Which document, in which language, the form was last reset to: a new
   // version of that is the case an own-save echo can be.
   const lastResetPlaceRef = useRef<string | null>(null);
-  const ownSave = useRef<{ inFlight: boolean; storedKey?: string }>({
-    inFlight: false,
-  });
+  // `made`: the version a restore from History made, until its copy is read.
+  const ownSave = useRef<{
+    inFlight: boolean;
+    storedKey?: string;
+    made?: string;
+  }>({ inFlight: false });
+  const expectOwnChange = useCallback((made: string): void => {
+    ownSave.current.made = made;
+  }, []);
   // The version the copy on screen started from, sent with every write, and
   // the conflict a write refused because the Single changed since opens; the
   // same rules as the entry editor's.
-  const version = useVersionConflict();
+  const version = useVersionConflict(() => form.getValues());
   const {
     pinned: versionPinned,
     refusedFrom,
     release: releaseConflict,
     adoptRead,
+    setAwaitingRead,
   } = version;
   // Set when the author chose to load the current version before the read
   // that brings it arrived.
@@ -961,16 +961,18 @@ export function SingleForm({
       // and holding this read would leave the form showing and saving that
       // language's values. It goes, and the read resets the form below.
       awaitingCurrent.current = false;
+      setAwaitingRead(false);
       releaseConflict();
     } else if (awaitingCurrent.current) {
       // The read the author asked for: newer than the version the refused
       // edits began from, which are kept as a recovery point.
       if (versionOf(document) === refusedFrom()) return;
       awaitingCurrent.current = false;
+      setAwaitingRead(false);
       releaseConflict();
       lastResetKeyRef.current = resetKey;
       lastResetPlaceRef.current = place;
-      adoptRead(document);
+      adoptRead(document, { values: defaultValuesRef.current });
       form.reset(defaultValuesRef.current);
       // The refused edits are kept as a recovery point; the form itself starts afresh, holding
       // nothing a copy put into it.
@@ -984,6 +986,27 @@ export function SingleForm({
       lastResetPlaceRef.current = place;
       return;
     }
+    const sameDocument = lastResetPlaceRef.current === place;
+    if (
+      sameDocument &&
+      isVersionMade(ownSave.current.made, versionOf(document))
+    ) {
+      // The author's own restore, read back. Told by its version: its key can
+      // be the one on screen, or the last save's, since a pending change keeps
+      // the published copy's time. Taken in over what is unsaved, as a save's.
+      ownSave.current.made = undefined;
+      lastResetKeyRef.current = resetKey;
+      lastResetPlaceRef.current = place;
+      adoptRead(document, {
+        values: defaultValuesRef.current,
+        keeps: unsavedFields(form),
+        ownChange: true,
+      });
+      unanswered.keepingChanges(() =>
+        form.reset(defaultValuesRef.current, { keepDirtyValues: true })
+      );
+      return;
+    }
     if (lastResetKeyRef.current === resetKey) {
       // The same key can carry newer content: a pending-change save, or the
       // live values a refused publish's recovery takes, keep it. A form
@@ -991,12 +1014,12 @@ export function SingleForm({
       // Not while a field holds work the form's values lack, such as an open
       // page builder: starting afresh would re-seed the field under it.
       if (!hasUnsavedWorkNow.current) {
-        adoptRead(document);
+        adoptRead(document, { values: defaultValuesRef.current });
         form.reset(defaultValuesRef.current);
       }
       return;
     }
-    const sameDocument = lastResetPlaceRef.current === place;
+    const another = !sameDocument && lastResetPlaceRef.current !== null;
     lastResetKeyRef.current = resetKey;
     lastResetPlaceRef.current = place;
     const echoOfOwnSave =
@@ -1004,8 +1027,16 @@ export function SingleForm({
       (ownSave.current.inFlight || resetKey === ownSave.current.storedKey);
     // A read replaces the copy: its version is what the copy starts from. An
     // echo of this author's own save keeps the version that save answered.
-    if (!echoOfOwnSave) adoptRead(document);
-    form.reset(defaultValuesRef.current, { keepDirtyValues: echoOfOwnSave });
+    if (!echoOfOwnSave) {
+      adoptRead(document, { values: defaultValuesRef.current, another });
+    }
+    unanswered.keepingChanges(
+      () =>
+        form.reset(defaultValuesRef.current, {
+          keepDirtyValues: echoOfOwnSave,
+        }),
+      echoOfOwnSave
+    );
     // Another document or language, or a version not this author's, starts afresh: nothing a
     // copy put into the form is in it any more. An echo of their own save keeps unsaved work.
     if (!echoOfOwnSave) copiedValuesFor(form.control).clear();
@@ -1018,6 +1049,8 @@ export function SingleForm({
     refusedFrom,
     releaseConflict,
     adoptRead,
+    setAwaitingRead,
+    unanswered,
   ]);
 
   // submitCount gates the top-level "Please fix" toast so the user
@@ -1185,6 +1218,7 @@ export function SingleForm({
     editingLocale: editingLocale ?? null,
     mayEdit,
     writesRefused: removedFromCode,
+    expectOwnChange,
     document,
   });
   // The version's values are read over every declared field, the withheld
@@ -1257,12 +1291,17 @@ export function SingleForm({
   // A save the server stored: counted, its version adopted as the copy's,
   // and no change told before held over it, since the copy is now current.
   const adoptSaved = useCallback(
-    (stored: Awaited<ReturnType<typeof onSubmit>>, write: VersionWrite) => {
+    (
+      stored: Awaited<ReturnType<typeof onSubmit>>,
+      write: VersionWrite,
+      /** The form's values the write carried, where it carried them. */
+      sent?: Record<string, unknown>
+    ) => {
       setSavedCount(n => n + 1);
       if (stored) {
         ownSave.current.storedKey = singleResetKey(stored, locale);
         // As the write that answered it asked, when it started.
-        write.answered(stored);
+        write.answered(stored, sent);
       }
       write.released();
     },
@@ -1364,11 +1403,11 @@ export function SingleForm({
           // ship unrelated changes to the public site.
           toPayload: values =>
             mapIntentToPayload(values, intent, blankPasswordFields),
-          write: async data => {
+          write: async (data, sends) => {
             // A link the editor cannot see is held in the form as a
             // placeholder and written as the reference it stands for.
             ownSave.current.inFlight = true;
-            const payload = withoutPlaceholders(schema.fields, data);
+            const payload = withoutPlaceholders(schema.fields, sends(data));
             const write = version.writeFor();
             const stored = await onSubmit(
               version.withVersion(payload),
@@ -1383,7 +1422,10 @@ export function SingleForm({
               .finally(() => {
                 ownSave.current.inFlight = false;
               });
-            if (stored) write.answered(stored);
+            // An unpublish sends its status alone, whatever the form holds.
+            if (stored) {
+              write.answered(stored, intent === "unpublish" ? undefined : data);
+            }
             // Saved, so the copy is the current version: nothing a change
             // told before still holds it.
             write.released();
@@ -1405,7 +1447,21 @@ export function SingleForm({
               // from the form, for the next save to remove.
               stored:
                 stored && !holdsPlaceholders(schema.fields, data)
-                  ? singleFormDefaults(schema, stored)
+                  ? startingFrom(
+                      // A save kept as a pending change answers with that
+                      // change. Any other answer is not what was saved, the
+                      // live row among them: the form keeps what it sent,
+                      // but for a typed password, which no answer gives back
+                      // and the next save would send again.
+                      intent === "save-working-draft" &&
+                        !hasPendingWorkingDraft(stored)
+                        ? {
+                            ...stored,
+                            ...withoutPasswords(schema.fields, payload),
+                          }
+                        : stored,
+                      payload
+                    )
                   : null,
             };
           },
@@ -1433,6 +1489,7 @@ export function SingleForm({
       scopeNow,
       recordingsFor,
       version,
+      startingFrom,
     ]
   );
 
@@ -1461,11 +1518,11 @@ export function SingleForm({
     const write = version.writeFor();
     try {
       const stored = await onSubmit(payload, refusedForm);
-      adoptSaved(stored, write);
+      adoptSaved(stored, write, sent);
       if (sent !== undefined) {
         form.reset(
           stored && !holdsPlaceholders(schema.fields, sent)
-            ? singleFormDefaults(schema, stored)
+            ? startingFrom(stored, payload)
             : sent
         );
       }
@@ -1487,6 +1544,7 @@ export function SingleForm({
     form,
     schema,
     adoptSaved,
+    startingFrom,
   ]);
 
   // Load the current version: the edits are first kept as a recovery point
@@ -1504,7 +1562,7 @@ export function SingleForm({
         try {
           await version.keepEdits(
             autosaveScope,
-            form.getValues(),
+            unansweredFieldsOf(form).without(form.getValues()),
             locale ?? null
           );
         } catch (error) {
@@ -1522,13 +1580,14 @@ export function SingleForm({
           locale ?? null,
         ]);
         version.release();
-        version.adoptRead(current);
+        version.adoptRead(current, { values: defaultValuesRef.current });
         form.reset(defaultValuesRef.current);
         copiedValuesFor(form.control).clear();
         return;
       }
       // The read that brings the current version is still on its way.
       awaitingCurrent.current = true;
+      version.setAwaitingRead(true);
     },
     [version, autosaveScope, form, locale]
   );
@@ -1789,6 +1848,8 @@ export function SingleForm({
       // The language the form shows: a point recorded in another is never
       // taken for the document.
       locale: locale ?? null,
+      // What the offer counts the fields it would empty by.
+      fields: schema.fields,
       savedCount,
       // A save of restored edits is judged by the version they began from.
       onRestored: version.adoptRecovered,
@@ -1807,6 +1868,7 @@ export function SingleForm({
   // version no longer replaces the edits when it arrives.
   lock.now.stopLoadingCurrent = () => {
     awaitingCurrent.current = false;
+    version.setAwaitingRead(false);
   };
 
   /*
@@ -1824,7 +1886,9 @@ export function SingleForm({
       // With the version the copy started from: a discard moves the Single's
       // version, so the copy then starts from the one it answered.
       const result = await discardMutation.mutateAsync(version.startedFrom());
-      version.adoptRead(result.item);
+      version.adoptRead(result.item, {
+        values: singleFormDefaults(schema, result.item as SingleDocumentData),
+      });
     } finally {
       submissionLatch.current = false;
     }
@@ -1884,6 +1948,7 @@ export function SingleForm({
     // Includes work a field holds, so Save is offered for it — and Mod+S,
     // which runs Save — while the page builder holds the change.
     isDirty: hasUnsavedWork,
+    conflictSettled: version.settled,
     entry: entryLike,
     collectionSlug: schema.slug,
     /* The active language, whose row's status the save actions act on — a
@@ -2138,6 +2203,8 @@ export function SingleForm({
           fields={allFields}
           // So a field recording its own state stays quiet where this does.
           keepsRecoveryPoints={keepsRecoveryPoints}
+          // And records the version its edits began from, as this does.
+          recordingVersion={version.startedFrom}
           // The share link's document, for a view's own share.
           share={sharedDocument}
         >
@@ -2231,6 +2298,7 @@ export function SingleForm({
                             target={{ singleSlug: schema.slug }}
                             form={form}
                             lock={lock}
+                            version={version}
                             recovery={recovery}
                             viewingVersion={viewingVersion}
                             recovering={recovering}
@@ -2400,7 +2468,10 @@ export function SingleForm({
                 )
               : null
           }
-          onLoadCurrent={() => lock.now.keepEditsAndLoad()}
+          // As the entry editor's: an open view goes first.
+          onLoadCurrent={
+            documentView ? lock.loadCurrent : () => lock.now.keepEditsAndLoad()
+          }
           onSaveAnyway={saveAnyway}
         />
         {review.dialog}

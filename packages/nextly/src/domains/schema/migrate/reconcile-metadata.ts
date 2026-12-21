@@ -66,6 +66,7 @@ import {
 } from "../../i18n/migration/label-legacy-archive-rows";
 import { removeUntranslatedFieldSources } from "../../i18n/provenance/removed-field-sources";
 import { SingleRegistryService } from "../../singles/services/single-registry-service";
+import { appliedFromOneRead } from "../events/migration-state";
 import { SchemaEventsRepository } from "../events/schema-events-repository";
 import type {
   EntitySettingsRecord,
@@ -444,22 +445,17 @@ export async function reconcileMigrationMetadata(
       const events = new SchemaEventsRepository(tx.getDrizzle(), dialect);
 
       /*
-       * Memoized because both halves of this pass ask the ledger about the
-       * same files: registration, to decide what it may insert, and the
-       * sweep's evidence, to decide what shape the database has reached. One
-       * query per migration file rather than two, and — more usefully — one
-       * ANSWER, so the two halves cannot disagree about whether a file ran.
+       * One read of the ledger for the whole pass (`appliedFromOneRead`),
+       * because both halves of it ask about the same files: registration, to
+       * decide what it may insert, and the sweep's evidence, to decide what
+       * shape the database has reached. One query rather than one per
+       * migration file, and — more usefully — one ANSWER, so the two halves
+       * cannot disagree about whether a file ran. The pass records nothing in
+       * the ledger, so the read stays true for all of it.
        */
-      const appliedCache = new Map<string, Promise<boolean>>();
-      const isApplied = (filename: string): Promise<boolean> => {
-        const cached = appliedCache.get(filename);
-        if (cached) return cached;
-        const pending = inRegistryStep(adapter, () =>
-          events.isFileApplied(filename)
-        );
-        appliedCache.set(filename, pending);
-        return pending;
-      };
+      const isApplied = appliedFromOneRead(() =>
+        inRegistryStep(adapter, () => events.listFileApplies())
+      );
 
       /*
        * The newest app migration the ledger records applied: what the stored
@@ -638,7 +634,7 @@ async function holdersInPlace(deps: ReconcileMetadataDeps): Promise<boolean> {
   const events = new SchemaEventsRepository(adapter.getDrizzle(), dialect);
   const source = await readRegistrySource({
     migrationsDir,
-    isApplied: filename => events.isFileApplied(filename),
+    isApplied: events.appliedFileReader(),
   });
   return (
     source.kind === "snapshot" &&
@@ -768,7 +764,7 @@ export async function finishOwedRetirements(
   const events = new SchemaEventsRepository(db, dialect);
   const source = await readRegistrySource({
     migrationsDir,
-    isApplied: filename => events.isFileApplied(filename),
+    isApplied: events.appliedFileReader(),
   });
   const chain =
     source.kind === "snapshot" ? (source.chain ?? [source.entities]) : [];
@@ -802,7 +798,7 @@ export async function leftoverPermissionsOf(
     );
     const source = await readRegistrySource({
       migrationsDir: deps.migrationsDir,
-      isApplied: filename => events.isFileApplied(filename),
+      isApplied: events.appliedFileReader(),
     });
     if (source.kind !== "snapshot") return undefined;
     const scope = leftoverOrphanScopeOf(
@@ -845,7 +841,7 @@ async function leftoversOfDroppedEntities(
     const events = new SchemaEventsRepository(adapter.getDrizzle(), dialect);
     const source = await readRegistrySource({
       migrationsDir,
-      isApplied: filename => events.isFileApplied(filename),
+      isApplied: events.appliedFileReader(),
     });
     if (source.kind !== "snapshot") return none;
     return await removeDroppedEntityLeftovers({

@@ -72,6 +72,7 @@ import { useEntryReadStart } from "@admin/hooks/queries/entry-read-start";
 import { useCollectionSchema } from "@admin/hooks/queries/useCollections";
 import { useEntry } from "@admin/hooks/queries/useEntry";
 import { usePlaceStartupReads } from "@admin/hooks/queries/usePluginRoute";
+import { useRecordOpen } from "@admin/hooks/queries/useRecentItems";
 import { useStartReleasesContaining } from "@admin/hooks/queries/useReleasesContaining";
 import {
   useStoredEntry,
@@ -375,6 +376,13 @@ export default function EditEntryPage({
   const pin = usePinAction(
     id && slug
       ? { targetType: "collection", targetSlug: slug, entryId: id }
+      : null
+  );
+  // Recorded as the person's most recent item once the entry is on screen,
+  // so Recent and ⌘K bring them back to it.
+  useRecordOpen(
+    entry && id && slug
+      ? { targetType: "entry", targetSlug: slug, entryId: id }
       : null
   );
   // Schedule…, on the Publish split: on its own at a time, with a release or

@@ -9,9 +9,11 @@ import { describe, expect, it } from "vitest";
 
 import {
   RESTRICTED_REFERENCE,
+  holdsPlaceholders,
   isRestrictedReference,
   populatedAmongStored,
   withStoredReferences,
+  withoutPasswords,
   withoutPlaceholders,
 } from "../stored-references";
 
@@ -668,5 +670,83 @@ describe("a stored link held as the object it names", () => {
       about: { image: media1 },
       slides: [{ gallery: ["m1", media2] }],
     });
+  });
+});
+
+describe("withoutPasswords", () => {
+  const code = { name: "code", type: "password" };
+  const place = { name: "place", type: "text" };
+  const inside = [place, code];
+  const filled = { place: "North", code: "typed" };
+  const fields = [
+    { name: "title", type: "text" },
+    { name: "door", type: "password" },
+    { name: "gate", type: "group", fields: inside },
+    { name: "rooms", type: "repeater", fields: inside },
+    { name: "shop", type: "fieldGroup", componentFields: inside },
+    // Laid out on the level they sit in.
+    { type: "group", fields: [{ name: "shed", type: "password" }] },
+    {
+      name: "yard",
+      type: "group",
+      fields: [place, { type: "group", fields: [code] }],
+    },
+  ] as unknown as Parameters<typeof withoutPasswords>[0];
+
+  it("leaves out every password, at every depth and in groups with no name", () => {
+    expect(
+      withoutPasswords(fields, {
+        title: "Title",
+        door: "typed",
+        gate: filled,
+        rooms: [{ id: "r1", ...filled }],
+        shop: { id: "s1", ...filled },
+        shed: "typed",
+        yard: filled,
+      })
+    ).toEqual({
+      title: "Title",
+      gate: { place: "North" },
+      rooms: [{ id: "r1", place: "North" }],
+      shop: { id: "s1", place: "North" },
+      yard: { place: "North" },
+    });
+  });
+});
+
+describe("a link in a group with no name", () => {
+  const by = { name: "by", type: "relationship", relationTo: "authors" };
+  const picture = { name: "picture", type: "upload", relationTo: "media" };
+  const fields = [
+    { type: "group", fields: [by] },
+    {
+      name: "box",
+      type: "group",
+      fields: [{ type: "group", fields: [picture] }],
+    },
+  ] as unknown as Parameters<typeof withoutPlaceholders>[0];
+
+  it("is written as the reference its placeholder stands for", () => {
+    const held = { by: placeholder("a1"), box: { picture: placeholder("m1") } };
+    expect(withoutPlaceholders(fields, held)).toEqual({
+      by: "a1",
+      box: { picture: "m1" },
+    });
+    expect(holdsPlaceholders(fields, held)).toBe(true);
+  });
+});
+
+describe("a value that is not there", () => {
+  const fields = [
+    { name: "note", type: "text" },
+    { name: "by", type: "relationship", relationTo: "authors" },
+    { name: "box", type: "group", fields: [{ name: "line", type: "text" }] },
+  ] as unknown as Parameters<typeof withoutPlaceholders>[0];
+
+  it("keeps its key, as the form holds it", () => {
+    const held = { note: undefined, by: undefined, box: { line: undefined } };
+    const written = withoutPlaceholders(fields, held);
+    expect(Object.keys(written)).toEqual(["note", "by", "box"]);
+    expect(Object.keys(written.box)).toEqual(["line"]);
   });
 });

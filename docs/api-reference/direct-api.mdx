@@ -250,6 +250,8 @@ created.item.id;
 
 **Returns:** `MutationResult<T>` (`{ message, item }`). Throws `NextlyError` (`VALIDATION_ERROR`) when the payload fails validation; the thrown error carries field-level details on `error.publicData.errors`.
 
+Publishing needs a title, also in a collection whose config declares no `title` field. A `create` or `update` that sets `status: "published"` on an entry with no title is refused with `VALIDATION_ERROR`, and `errors` holds `{ path: "title", code: "REQUIRED", message: "Title is required." }`. A create that sends no `title` takes the entry's `name`, if it has one. See [System fields](/docs/configuration/collections#conditionally-auto-injected-declared-definition-wins).
+
 ### update
 
 Update by ID, or update the one entry a `where` clause matches. Either `id` or `where` is required. A `where` that matches more than one entry is refused with `VALIDATION_ERROR`, and nothing is written; one that matches none throws `NOT_FOUND`.
@@ -575,6 +577,11 @@ single that has no stored document yet answers `null` (typed `T | null`), and
 nothing is created: no row, no version and no event. Use it where a read must
 not write, such as rendering a page from settings that may never have been
 saved.
+
+Where the database login may only read, the default `createIfMissing: true`
+cannot store the document. The read then answers the single's default values,
+built and not stored, as `whenAbsent: "default"` does below, and logs once per
+single that it could not store them.
 
 ```typescript
 const saved = await nextly.findSingle({

@@ -3053,6 +3053,9 @@ export class SinglePublishAllService extends BaseService {
       fields: plan.fieldConfigs,
       data: structuredClone(components),
       locale: locale ?? undefined,
+      // Kept by part, the change of no language is the shared part's own: it
+      // holds no text, and writes none.
+      sharedPartAlone: draftsKeptByPart() && locale === SHARED_DRAFT_SLOT,
       req: access.user ? { user: access.user } : {},
       access,
       // The Single's write, on its transaction, so a field inside an instance

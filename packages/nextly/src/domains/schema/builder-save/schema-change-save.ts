@@ -116,8 +116,11 @@ export function saveOfSchemaChange(args: {
     answers.filter(a => a.kind === "make_optional").map(a => a.field)
   );
   const fields = withOptional(args.fields, optional);
+  const renamedFields = renamedFieldsOf(args.answers.renameResolutions ?? []);
+  const admin = adminNamingFields(previous, fields, renamedFields);
   const entity: UiSchemaEntity = {
     ...previous,
+    ...(admin === undefined ? {} : { admin }),
     localized: args.localized,
     fields,
   };
@@ -137,7 +140,7 @@ export function saveOfSchemaChange(args: {
       previous,
       entity,
       change: "update",
-      renamedFields: renamedFieldsOf(args.answers.renameResolutions ?? []),
+      renamedFields,
       ...(resolutions.length === 0 ? {} : { resolutions }),
       ...(args.answers.rowFills === undefined ||
       args.answers.rowFills.length === 0
@@ -157,6 +160,49 @@ export function saveOfSchemaChange(args: {
       ...(args.junctions === undefined ? {} : { junctions: args.junctions }),
       ...(args.keys === undefined ? {} : { keys: args.keys }),
     },
+  };
+}
+
+/**
+ * `previous`' admin options over the fields the save leaves. The title field and the list columns
+ * name fields at the top level of the entity, and the definition file refuses a name it does not
+ * hold: a renamed field keeps its place in them under its new name, and a removed one, or one moved
+ * into a group, leaves them, with an option that then names nothing left out. A name no field had
+ * before the save stays, for the file's rule to refuse as it did.
+ */
+function adminNamingFields(
+  previous: UiSchemaEntity,
+  fields: readonly FieldDefinition[],
+  renames: ReadonlyArray<{ from: string; to: string }>
+): UiSchemaEntity["admin"] {
+  const { admin } = previous;
+  if (admin === undefined) return undefined;
+  const before = previous.fields.map(field => field.name);
+  const after = fields.map(field => field.name);
+  // A rename names columns, so each field is found by the column its name gives.
+  const byColumn = (names: readonly (string | undefined)[], column: string) =>
+    names.find(name => name !== undefined && toSnakeCase(name) === column);
+  const renamed = new Map(
+    renames.map(({ from, to }) => [byColumn(before, from), byColumn(after, to)])
+  );
+  const taken = new Set(renamed.values());
+  const nowNamed = (name: string): string[] => {
+    const now = renamed.has(name)
+      ? renamed.get(name)
+      : before.includes(name) && (!after.includes(name) || taken.has(name))
+        ? undefined
+        : name;
+    return now === undefined ? [] : [now];
+  };
+
+  const { useAsTitle, defaultColumns, ...others } = admin;
+  const [title] = useAsTitle ? nowNamed(useAsTitle) : [useAsTitle];
+  const columns = defaultColumns?.flatMap(nowNamed);
+  const noneLeft = columns?.length === 0 && defaultColumns?.length !== 0;
+  return {
+    ...others,
+    ...(title === undefined ? {} : { useAsTitle: title }),
+    ...(columns === undefined || noneLeft ? {} : { defaultColumns: columns }),
   };
 }
 

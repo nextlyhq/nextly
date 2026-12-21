@@ -37,6 +37,7 @@ import { listJobsRoute } from "./api/jobs-list-route";
 import { runJobsRoute } from "./api/jobs-run-route";
 import { withLanguageCodeDeprecation } from "./api/language-code-deprecation";
 import { getMyPreferences, patchMyPreferences } from "./api/me-preferences";
+import { getMyRecentItems, postMyRecentItem } from "./api/me-recent";
 import { getPluginPanelNumbers } from "./api/plugin-panel-numbers";
 import {
   listPreviewLinks,
@@ -111,7 +112,6 @@ import {
   ensureServicesInitialized,
   setHandlerConfig,
 } from "./route-handler";
-import { handleDevSchemaRequest } from "./route-handler/dev-schema-handler";
 import {
   answerConditional,
   markConditional,
@@ -248,6 +248,8 @@ export const DIRECT_DISPATCH_SERVICES: ReadonlySet<string> = new Set<string>([
   "rolesScreen",
   // The signed-in person's own preferences (`/api/me/preferences`).
   "mePreferences",
+  // The signed-in person's own recent items (`/api/me/recent`).
+  "meRecent",
   // Deleted entries; its handler authenticates, the service decides access.
   "trash",
   // The Email hub's Activity reads (`/api/email-deliveries`).
@@ -657,6 +659,14 @@ async function serveServiceRequest(
       ? patchMyPreferences(req)
       : getMyPreferences(req);
   }
+  // The person's recent items, answered the same way and for the same
+  // reasons: the handler signs the person in, refuses an API key, and reads
+  // its own bounded body.
+  if (service === "meRecent") {
+    return method === "postMyRecentItem"
+      ? postMyRecentItem(req)
+      : getMyRecentItems(req);
+  }
 
   // ==================== AUTHENTICATION & AUTHORIZATION ====================
   // Check if endpoint is public
@@ -979,11 +989,6 @@ function isWidgetPreviewsPath(params: string[]): boolean {
 }
 
 async function handlePost(req: Request, params: string[]) {
-  if (params[0] === "_dev" && isDevServerRuntime()) {
-    return withinBuiltInLimit(() =>
-      handleDevSchemaRequest(req, params, "POST")
-    );
-  }
   return handleServiceRequest(req, params, "POST");
 }
 
@@ -999,11 +1004,6 @@ async function handlePatch(req: Request, params: string[]) {
 }
 
 async function handleDelete(req: Request, params: string[]) {
-  if (params[0] === "_dev" && isDevServerRuntime()) {
-    return withinBuiltInLimit(() =>
-      handleDevSchemaRequest(req, params, "DELETE")
-    );
-  }
   return handleServiceRequest(req, params, "DELETE");
 }
 

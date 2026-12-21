@@ -624,6 +624,7 @@ exports[`plugin-sdk public export surface > \`./testing/admin\` surface is uncha
 [
   "RenderWidgetCardOptions (type)",
   "WidgetCardState (type)",
+  "iconsTheAdminCannotDraw (value)",
   "renderWidgetCard (value)",
 ]
 `;
@@ -1097,6 +1098,7 @@ exports[`plugin-sdk public export surface > \`.\` (index) surface is unchanged 1
   "TimeseriesInterval (type)",
   "TrustedHtml (value)",
   "TxOption (type)",
+  "UnrecoverableJobError (value)",
   "UnvalidatedAddressableField (type)",
   "UserCreatedPayload (type)",
   "UserDeletedPayload (type)",

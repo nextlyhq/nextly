@@ -487,18 +487,65 @@ export function siteTextElementBases(
   stated?: SiteTextMap,
   classes?: readonly NamedClass[]
 ): Readonly<Partial<Record<ElementBaseKey, NodeStyles>>> {
-  const rows = resolveSiteText(stated);
-  const out = elementDefaults();
+  // Derived from the split tiers rather than read again, so the two exports
+  // cannot drift: the rows laid over the baseline, element by element.
+  const { bases, rows } = siteTextElementTiers(stated, classes);
+  const out: Partial<Record<ElementBaseKey, NodeStyles>> = { ...bases };
+  for (const key of Object.keys(rows) as ElementBaseKey[]) {
+    const laid = laidOver(out[key], rows[key]);
+    if (laid !== undefined) out[key] = laid;
+  }
+  return out;
+}
+
+/**
+ * The elements whose row a text style replaces: the heading levels, whose
+ * rows are typography a text style also holds. A block wearing a text style
+ * takes that text style's look whole, never laid over its level's row, so
+ * two text styles are never mixed on one element.
+ *
+ * Body is written on the page root and inherited, so any rule on the element
+ * beats it already; Links write a colour and an underline, which no text
+ * style holds; and no caption element wears a text style (a block's style is
+ * on its figure or its root), so the Captions row stays with the baseline.
+ */
+const TEXT_STYLE_REPLACES: ReadonlySet<ElementBaseKey> = new Set(HEADINGS);
+
+/**
+ * The element tier in two parts: `bases`, for every element (its own
+ * defaults, Body on the page root, the Links and Captions rows), and `rows`,
+ * the heading rows, which the compiler writes only on an element that wears
+ * no text style (`StyleCompileContext.elementRows`).
+ *
+ * {@link siteTextElementBases} is the two laid together, for a caller that
+ * compiles without that split.
+ *
+ * @param stated - the rows the site states; the built-in rows stand for the rest
+ * @experimental
+ */
+export function siteTextElementTiers(
+  stated?: SiteTextMap,
+  classes?: readonly NamedClass[]
+): {
+  readonly bases: Readonly<Partial<Record<ElementBaseKey, NodeStyles>>>;
+  readonly rows: Readonly<Partial<Record<ElementBaseKey, NodeStyles>>>;
+} {
+  const resolved = resolveSiteText(stated);
+  const bases = elementDefaults();
+  const rows: Partial<Record<ElementBaseKey, NodeStyles>> = {};
   for (const role of SITE_TEXT_ROLES) {
     const key = ROW_ELEMENT[role];
     if (key === undefined) continue;
-    const styles = laidOver(
-      out[key],
-      siteTextStyles(role, rows[role], classes)
-    );
-    if (styles !== undefined) out[key] = styles;
+    const styles = siteTextStyles(role, resolved[role], classes);
+    if (styles === undefined) continue;
+    if (TEXT_STYLE_REPLACES.has(key)) {
+      rows[key] = styles;
+      continue;
+    }
+    const laid = laidOver(bases[key], styles);
+    if (laid !== undefined) bases[key] = laid;
   }
-  return out;
+  return { bases, rows };
 }
 
 /** The keys a link row may hold, and the keys every other row may. */

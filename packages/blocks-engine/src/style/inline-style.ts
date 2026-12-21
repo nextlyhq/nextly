@@ -340,7 +340,28 @@ function usableDeclaration(
   // reaches a `style` attribute, where a `;` ends the declaration and starts
   // another, and a `url()` fetches.
   if (hasCssInjection(declared)) return undefined;
+  if (!endsWhereItIsRead(declared)) return undefined;
   return declaration;
+}
+
+/**
+ * Whether a browser reads this value to the same end this module does.
+ *
+ * {@link splitDeclarations} keeps a quoted string whole, so a `;` inside one
+ * does not end the declaration and the value reaches the guards above as one
+ * piece. A browser does not agree about every string: CSS ends a string at a
+ * raw line break, and what follows it is parsed as declarations of its own,
+ * past the property allowlist. A raw line break can only be INSIDE a string
+ * here, because `readDeclaration` flattens every one outside a string.
+ *
+ * An unclosed quote or parenthesis is the other way to disagree: the browser
+ * reads to the end of the attribute, so the value would take in whatever was
+ * written after it. Asked of the splitter rather than counted again, so there is
+ * one answer to where a quoted string ends.
+ */
+function endsWhereItIsRead(value: string): boolean {
+  if (/[\n\r\f]/.test(value)) return false;
+  return splitDeclarations(`${value};`).length === 2;
 }
 
 /** The style keywords `text-decoration` can carry. */

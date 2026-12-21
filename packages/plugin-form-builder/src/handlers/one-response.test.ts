@@ -158,7 +158,13 @@ describe("one response per browser", () => {
       data: { email: "a@b.co" },
       responseKey: `browser:browser:${TOKEN}`,
     };
-    const after = (patch: Record<string, unknown>, from = stored) =>
+    const after = (
+      patch: Record<string, unknown>,
+      // A stored row's key may be cleared, as a restore from spam does.
+      from: Omit<typeof stored, "responseKey"> & {
+        responseKey: string | null;
+      } = stored
+    ) =>
       responseKeyAfterUpdate({
         digests,
         settings: browser,

@@ -39,6 +39,7 @@ import * as containerRootModule from "./blocks/container-root";
 import * as stretchedLinkModule from "./blocks/stretched-link";
 import * as componentSourceModule from "./component-source";
 import * as contextModule from "./context";
+import * as formSentModule from "./form-sent";
 import * as imageSlotModule from "./image-slot";
 import * as listCollectionsModule from "./list-collections";
 import * as outlineModule from "./outline";
@@ -54,6 +55,7 @@ import * as prepareModule from "./prepare-document";
 import * as readPageModule from "./read-page";
 import * as resolverModule from "./resolver";
 import * as sanitizeModule from "./sanitize";
+import * as scrollingBlocksModule from "./scrolling-blocks";
 import * as sharedStyleInputsModule from "./shared-style-inputs";
 import * as stylesModule from "./styles";
 import * as visibilityModule from "./visibility";
@@ -227,6 +229,20 @@ const SOURCE_MODULES: ReadonlyArray<{
       "STRETCHED_LINK_CSS",
       "STRETCHED_LINK_STYLE_KEY",
     ],
+  },
+  {
+    name: "scrolling-blocks",
+    module: scrollingBlocksModule,
+    // Whether a block scrolls is public, for the editor's note under a linked
+    // card; the mark and the pass that puts it on are the renderer's own.
+    internal: ["SCROLLS_CLASS", "withScrollingMarked"],
+  },
+  {
+    name: "form-sent",
+    module: formSentModule,
+    // The event's name and the call that listens for it are public, for a
+    // site's own script. Sending it is the Form block's alone.
+    internal: ["dispatchFormSent"],
   },
   {
     name: "image-slot",
@@ -739,6 +755,9 @@ describe("the root entry", () => {
       "ENTRY_CONTENT_NOTE_ATTRIBUTE",
       // The most fields a simple form draws, for the editor to add no more.
       "FORM_MAX_FIELDS",
+      // The name of the event a Form sends once a visitor's send is accepted,
+      // public so a site's own script listens by the name the block sends.
+      "FORM_SENT_EVENT",
       "INSTANCE_ATTRIBUTE",
       // The action a collection list's note offers on the editor's canvas,
       // public so the canvas acts on the name the renderer writes.
@@ -863,6 +882,9 @@ describe("the root entry", () => {
       "offeredSiteBlocks",
       // The one reading of the site's forms service an instance offers.
       "offeredSiteForms",
+      // Added deliberately: a site's script hears every accepted send with one
+      // call, such as an analytics conversion.
+      "onFormSent",
       "pageBindingRun",
       // Added deliberately: the page outline, the one reading of which
       // headings a page draws, for the editor's page checks to judge them by.
@@ -892,6 +914,7 @@ describe("the root entry", () => {
       // A stored document made sound to walk, as the renderer makes it: public
       // so the editor judges conditions on the tree the renderer draws.
       "sanitizeDocument",
+      "scrollingOn",
       "sharedStyleInputs",
       // The mark a site-bound value carries, read by the routes.
       "siteCopyOf",

@@ -649,6 +649,31 @@ curl -X POST "http://localhost:3000/admin/api/collections/posts/entries" \
 }
 ```
 
+Publishing needs a title, also in a collection whose config declares no `title` field: send one with a
+create or an update that sets `"status":"published"`, unless the entry has one already. A create that
+sends no `title` takes the entry's `name`, if it has one. Without either, nothing is written and the
+answer is a `400`:
+
+```json
+{
+  "error": {
+    "code": "VALIDATION_ERROR",
+    "message": "Validation failed.",
+    "requestId": "req_xxx",
+    "data": {
+      "errors": [
+        { "path": "title", "code": "REQUIRED", "message": "Title is required." }
+      ]
+    }
+  }
+}
+```
+
+A bulk update that publishes lists each untitled entry in its `errors` and publishes the others. Where a
+collection declares its own `title`, that field's rules apply instead, and a collection without
+Draft/Published makes a title itself
+([System fields](/docs/configuration/collections#conditionally-auto-injected-declared-definition-wins)).
+
 Update (PATCH a single field set; everything not in the body is left alone), with the `_rev`
 your last read returned (see [Versions and conflicts](#versions-and-conflicts)):
 

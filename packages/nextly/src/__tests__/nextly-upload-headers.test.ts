@@ -144,6 +144,35 @@ describe("withNextly", () => {
     );
   });
 
+  it("adds no second copy of the upload rules to a config that sends them already", async () => {
+    // A new project's config returns nextlyUploadHeaders() from its own
+    // headers(), and adding the SEO plugin wraps that config in withNextly.
+    const config = withNextly({
+      headers: async () => nextlyUploadHeaders(),
+    }) as { headers: () => Promise<HeaderRule[]> };
+    expect(await config.headers()).toEqual(nextlyUploadHeaders());
+  });
+
+  it("keeps the upload policy last when the config sends the upload rules before a site-wide one", async () => {
+    // A new project's config returns nextlyUploadHeaders() and a site adds
+    // its own policy after them: Next.js applies the last matching rule for
+    // a header, so the SVG policy must still come after the site's.
+    const site: HeaderRule = {
+      source: "/:path*",
+      headers: [
+        { key: "Content-Security-Policy", value: "default-src 'self'" },
+      ],
+    };
+    const config = withNextly({
+      headers: async () => [...nextlyUploadHeaders(), site],
+    }) as { headers: () => Promise<HeaderRule[]> };
+    const rules = await config.headers();
+    expect(rules).toEqual([site, ...nextlyUploadHeaders()]);
+    expect(sentFor(rules, "/uploads/a.svg")["Content-Security-Policy"]).toBe(
+      SVG_CSP_HEADER
+    );
+  });
+
   it("keeps the app's own header rules, with the upload policy after them", async () => {
     const theirs: HeaderRule = {
       source: "/:path*",

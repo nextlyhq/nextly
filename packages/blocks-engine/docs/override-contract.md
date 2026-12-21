@@ -50,12 +50,21 @@ worth, so it outranks your site's ordinary CSS:
 }
 ```
 
-A DEFAULT — a heading's baseline size, a block type's starting look, neither of
-which anyone asked for — carries exactly one class, with the rest of the
-selector inside `:where()` so it contributes nothing:
+A DEFAULT — a block type's starting look, which nobody asked for — carries
+exactly one class, with the rest of the selector inside `:where()` so it
+contributes nothing:
 
 ```css
-.nx-pb-page :where(h1) {
+.nx-pb-page :where(.nx-bt-core--section) {
+  background-color: #eee;
+}
+```
+
+A heading's or a quote's baseline weighs less again: the page root goes inside
+`:where()` too, and only the element counts, as a browser's own `h1` does:
+
+```css
+:where(.nx-pb-page) h1 {
   font-size: 2.25em;
 }
 ```
@@ -114,7 +123,7 @@ the middle column.
 
 | What it styles                         | Selector                                          | Specificity |
 | -------------------------------------- | ------------------------------------------------- | ----------- |
-| A heading or paragraph's baseline      | `.nx-pb-page :where(h1)`                          | 0-1-0       |
+| A heading or paragraph's baseline      | `:where(.nx-pb-page) h1`                          | 0-0-1       |
 | A block type's defaults                | `.nx-pb-page :where(.nx-bt-core--section)`        | 0-1-0       |
 | An element a block draws inside itself | `.nx-pb-page :where(.nx-bp-core--image--caption)` | 0-1-0       |
 | Page-wide settings                     | `.nx-pb-page.nx-pb-page`                          | 0-2-0       |
@@ -142,6 +151,16 @@ is enough to clear a bare element reset (`h1 { font-size: inherit }` at 0-0-1),
 and it stays below your own `.content h1` at 0-1-1. If your stylesheet has an
 opinion about headings, your opinion wins; if it does not, a heading still looks
 like a heading.
+
+**The baseline of the elements text is drawn as weighs one element, not one
+class.** Headings, paragraphs, quotes, lists, figures and links get a starting
+look (and Site text's rows) from `:where(.nx-pb-page) h1` at 0-0-1. Any class
+beats it wherever it is written: a block that ships its own stylesheet
+(`.my-quote { border: 0 }`), a text style, a class of your site's. A bare reset
+such as `blockquote { margin: 0 }` ties it, and loses because the page's sheet
+comes after the stylesheets in your document's head, so a quote keeps its line
+and a list its bullets under Tailwind's preflight. A reset written after the
+page's sheet, in the body, would win.
 
 That is the whole contract for those tiers: **a default is something your
 site can override with ordinary CSS, and an authored value is not.**

@@ -26,7 +26,7 @@ import { cn } from "@admin/lib/utils";
 
 import { useFieldElementId } from "../field-id-scope";
 
-import { toInputValue } from "./date-input-value";
+import { toInputValue, withReadableYear } from "./date-input-value";
 
 // ============================================================
 // Types
@@ -206,11 +206,11 @@ export function DateInput<TFieldValues extends FieldValues = FieldValues>({
 
   // Handle change - convert to ISO string
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const inputValue = e.target.value;
-    if (!inputValue) {
+    if (!e.target.value) {
       onChange(null);
       return;
     }
+    const inputValue = withReadableYear(e.target.value);
 
     // Convert input value to ISO string
     // IMPORTANT: For date-only inputs, we must treat the value as UTC to avoid
