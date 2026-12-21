@@ -38,3 +38,5 @@ Saving such a field unchanged records no new version, and its translations are r
 A save now refuses, with the field's name, a list of more than one for such a field and a value that names no field group the field offers. Before, it emptied the field.
 
 If you restored an earlier version and hadn't published it before the update, restore it again: publishing such a change is refused with a message that says so.
+
+A discard of the last language waiting clears that restored text, as far as the field rules let the person who discards. A field rule that reads a translated field of the document isn't given that field there, so it may let somebody it refuses clear the text. The text stays in the document's history.
