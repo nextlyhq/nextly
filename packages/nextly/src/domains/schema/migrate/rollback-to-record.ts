@@ -640,14 +640,10 @@ async function typeChangedRowsPerDown(args: {
     const at = inOrder.indexOf(name);
     if (at < 0) continue;
     const from = await readMigrationSnapshot(args.metaDir, name);
-    let to: SnapshotFile | null = null;
-    for (const earlier of inOrder.slice(0, at).reverse()) {
-      to = await readMigrationSnapshot(args.metaDir, earlier);
-      if (to !== null) break;
-    }
+    const to = await newestSnapshotOf(args.metaDir, inOrder.slice(0, at));
     const write = typeChangedRowsWriter({
       from,
-      to,
+      to: to?.snapshot ?? null,
       file: filename,
       deps: args.deps,
     });
@@ -657,7 +653,7 @@ async function typeChangedRowsPerDown(args: {
 }
 
 /**
- * The newest of `remaining`, in run order, that has a snapshot, with it, and
+ * The newest of `migrations`, in run order, that has a snapshot, with it, and
  * the migrations before it; undefined where none has one. A file with no
  * snapshot (a translations table's, or one written by hand) says nothing of
  * the registry, so what the database stands at after it is what the snapshot
@@ -665,15 +661,15 @@ async function typeChangedRowsPerDown(args: {
  */
 async function newestSnapshotOf(
   metaDir: string,
-  remaining: readonly string[]
+  migrations: readonly string[]
 ): Promise<
   { name: string; snapshot: SnapshotFile; before: string[] } | undefined
 > {
-  for (let i = remaining.length - 1; i >= 0; i -= 1) {
-    const name = remaining[i];
+  for (let i = migrations.length - 1; i >= 0; i -= 1) {
+    const name = migrations[i];
     const snapshot = await readMigrationSnapshot(metaDir, name);
     if (snapshot !== null) {
-      return { name, snapshot, before: remaining.slice(0, i) };
+      return { name, snapshot, before: migrations.slice(0, i) };
     }
   }
   return undefined;

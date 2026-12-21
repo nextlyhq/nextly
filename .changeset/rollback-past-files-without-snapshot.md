@@ -29,4 +29,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-`nextly migrate:down` puts a collection's, Single's or field group's saved definition back with its table when the migration it returns to has no snapshot of its own, such as the file that makes a translations table or one written by hand. Before, only the table went back: after rolling back a field's move, its value read as empty until the definition was put right.
+`nextly migrate:down` puts a collection's, Single's or field group's saved definition and permissions back with its table when the migration it returns to has no snapshot of its own, such as the file that makes a translations table or one written by hand. Before, only the tables went back: a field moved into a group read as empty after the move was rolled back, and a translated collection whose deletion was rolled back had its tables but no definition.
