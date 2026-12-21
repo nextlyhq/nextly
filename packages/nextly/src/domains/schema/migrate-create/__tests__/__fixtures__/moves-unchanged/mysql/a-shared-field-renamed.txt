@@ -1,0 +1,391 @@
+===== 20261201_110000_000_change.sql =====
+-- Migration: change
+-- Collections: posts
+-- Singles: home
+-- Field groups: card
+-- Entity scope: touched
+-- Settings: posts: fields.visits (added), fields.views (removed)
+-- Settings: home (single): fields.visits (added), fields.views (removed)
+-- Settings: card (field group): fields.visits (added), fields.views (removed)
+-- Generated at: 2026-12-01T11:00:00.000Z
+-- Dialect: MySQL
+
+-- UP
+SET @nextly_ddl = IF((SELECT COALESCE(SUM(2 * LENGTH(cc.CHECK_CLAUSE) + 4 * LENGTH(cc.CONSTRAINT_NAME) + 64), 0) FROM information_schema.CHECK_CONSTRAINTS cc JOIN information_schema.TABLE_CONSTRAINTS tc ON tc.CONSTRAINT_SCHEMA = cc.CONSTRAINT_SCHEMA AND tc.CONSTRAINT_NAME = cc.CONSTRAINT_NAME WHERE tc.TABLE_SCHEMA = DATABASE() AND tc.TABLE_NAME = 'comp_card' AND tc.CONSTRAINT_TYPE = 'CHECK' AND INSTR(cc.CHECK_CLAUSE, '`views`') > 0) >= @@group_concat_max_len, 'the checks on comp_card are too long to restate around a rename', IF((SELECT COUNT(*) FROM information_schema.CHECK_CONSTRAINTS cc JOIN information_schema.TABLE_CONSTRAINTS tc ON tc.CONSTRAINT_SCHEMA = cc.CONSTRAINT_SCHEMA AND tc.CONSTRAINT_NAME = cc.CONSTRAINT_NAME WHERE tc.TABLE_SCHEMA = DATABASE() AND tc.TABLE_NAME = 'comp_card' AND tc.CONSTRAINT_TYPE = 'CHECK' AND INSTR(cc.CHECK_CLAUSE, '`views`') > 0 AND ((LENGTH(REGEXP_REPLACE(CONVERT(cc.CHECK_CLAUSE USING utf8mb4) COLLATE utf8mb4_bin, CONCAT(CHAR(92 USING utf8mb4), CHAR(92 USING utf8mb4), '(.)'), '$1', 1, 0, 'n')) - LENGTH(REPLACE(REGEXP_REPLACE(CONVERT(cc.CHECK_CLAUSE USING utf8mb4) COLLATE utf8mb4_bin, CONCAT(CHAR(92 USING utf8mb4), CHAR(92 USING utf8mb4), '(.)'), '$1', 1, 0, 'n'), '`views`', ''))) <> (LENGTH(REGEXP_REPLACE(REGEXP_REPLACE(CONVERT(cc.CHECK_CLAUSE USING utf8mb4) COLLATE utf8mb4_bin, CONCAT(CHAR(92 USING utf8mb4), CHAR(92 USING utf8mb4), '(.)'), '$1', 1, 0, 'n'), '''[^'']*''', '')) - LENGTH(REPLACE(REGEXP_REPLACE(REGEXP_REPLACE(CONVERT(cc.CHECK_CLAUSE USING utf8mb4) COLLATE utf8mb4_bin, CONCAT(CHAR(92 USING utf8mb4), CHAR(92 USING utf8mb4), '(.)'), '$1', 1, 0, 'n'), '''[^'']*''', ''), '`views`', ''))) OR INSTR(REGEXP_REPLACE(REGEXP_REPLACE(CONVERT(cc.CHECK_CLAUSE USING utf8mb4) COLLATE utf8mb4_bin, CONCAT(CHAR(92 USING utf8mb4), CHAR(92 USING utf8mb4), '(.)'), '$1', 1, 0, 'n'), '''[^'']*''', ''), '''') > 0 OR INSTR(REGEXP_REPLACE(CONVERT(cc.CHECK_CLAUSE USING utf8mb4) COLLATE utf8mb4_bin, CONCAT(CHAR(92 USING utf8mb4), CHAR(92 USING utf8mb4), '(.)'), '$1', 1, 0, 'n'), CHAR(92 USING utf8mb4)) > 0)) > 0, 'cannot rename comp_card.views: a check names it inside a string', CONCAT('ALTER TABLE `comp_card` ', CONCAT_WS(', ', (SELECT GROUP_CONCAT(CONCAT('DROP CHECK ', CONCAT('`', REPLACE(cc.CONSTRAINT_NAME, '`', '``'), '`')) ORDER BY cc.CONSTRAINT_NAME SEPARATOR ', ') FROM information_schema.CHECK_CONSTRAINTS cc JOIN information_schema.TABLE_CONSTRAINTS tc ON tc.CONSTRAINT_SCHEMA = cc.CONSTRAINT_SCHEMA AND tc.CONSTRAINT_NAME = cc.CONSTRAINT_NAME WHERE tc.TABLE_SCHEMA = DATABASE() AND tc.TABLE_NAME = 'comp_card' AND tc.CONSTRAINT_TYPE = 'CHECK' AND INSTR(cc.CHECK_CLAUSE, '`views`') > 0), 'RENAME COLUMN `views` TO `visits`', (SELECT GROUP_CONCAT(CONCAT('ADD CONSTRAINT ', CONCAT('`', REPLACE(cc.CONSTRAINT_NAME, '`', '``'), '`'), ' CHECK ', REPLACE(REGEXP_REPLACE(CONVERT(cc.CHECK_CLAUSE USING utf8mb4) COLLATE utf8mb4_bin, CONCAT(CHAR(92 USING utf8mb4), CHAR(92 USING utf8mb4), '(.)'), '$1', 1, 0, 'n'), '`views`', '`visits`'), IF(tc.ENFORCED = 'NO', ' NOT ENFORCED', '')) ORDER BY cc.CONSTRAINT_NAME SEPARATOR ', ') FROM information_schema.CHECK_CONSTRAINTS cc JOIN information_schema.TABLE_CONSTRAINTS tc ON tc.CONSTRAINT_SCHEMA = cc.CONSTRAINT_SCHEMA AND tc.CONSTRAINT_NAME = cc.CONSTRAINT_NAME WHERE tc.TABLE_SCHEMA = DATABASE() AND tc.TABLE_NAME = 'comp_card' AND tc.CONSTRAINT_TYPE = 'CHECK' AND INSTR(cc.CHECK_CLAUSE, '`views`') > 0)))));
+
+PREPARE nextly_ddl FROM @nextly_ddl;
+
+EXECUTE nextly_ddl;
+
+DEALLOCATE PREPARE nextly_ddl;
+
+SET @nextly_ddl = IF((SELECT COALESCE(SUM(2 * LENGTH(cc.CHECK_CLAUSE) + 4 * LENGTH(cc.CONSTRAINT_NAME) + 64), 0) FROM information_schema.CHECK_CONSTRAINTS cc JOIN information_schema.TABLE_CONSTRAINTS tc ON tc.CONSTRAINT_SCHEMA = cc.CONSTRAINT_SCHEMA AND tc.CONSTRAINT_NAME = cc.CONSTRAINT_NAME WHERE tc.TABLE_SCHEMA = DATABASE() AND tc.TABLE_NAME = 'dc_posts' AND tc.CONSTRAINT_TYPE = 'CHECK' AND INSTR(cc.CHECK_CLAUSE, '`views`') > 0) >= @@group_concat_max_len, 'the checks on dc_posts are too long to restate around a rename', IF((SELECT COUNT(*) FROM information_schema.CHECK_CONSTRAINTS cc JOIN information_schema.TABLE_CONSTRAINTS tc ON tc.CONSTRAINT_SCHEMA = cc.CONSTRAINT_SCHEMA AND tc.CONSTRAINT_NAME = cc.CONSTRAINT_NAME WHERE tc.TABLE_SCHEMA = DATABASE() AND tc.TABLE_NAME = 'dc_posts' AND tc.CONSTRAINT_TYPE = 'CHECK' AND INSTR(cc.CHECK_CLAUSE, '`views`') > 0 AND ((LENGTH(REGEXP_REPLACE(CONVERT(cc.CHECK_CLAUSE USING utf8mb4) COLLATE utf8mb4_bin, CONCAT(CHAR(92 USING utf8mb4), CHAR(92 USING utf8mb4), '(.)'), '$1', 1, 0, 'n')) - LENGTH(REPLACE(REGEXP_REPLACE(CONVERT(cc.CHECK_CLAUSE USING utf8mb4) COLLATE utf8mb4_bin, CONCAT(CHAR(92 USING utf8mb4), CHAR(92 USING utf8mb4), '(.)'), '$1', 1, 0, 'n'), '`views`', ''))) <> (LENGTH(REGEXP_REPLACE(REGEXP_REPLACE(CONVERT(cc.CHECK_CLAUSE USING utf8mb4) COLLATE utf8mb4_bin, CONCAT(CHAR(92 USING utf8mb4), CHAR(92 USING utf8mb4), '(.)'), '$1', 1, 0, 'n'), '''[^'']*''', '')) - LENGTH(REPLACE(REGEXP_REPLACE(REGEXP_REPLACE(CONVERT(cc.CHECK_CLAUSE USING utf8mb4) COLLATE utf8mb4_bin, CONCAT(CHAR(92 USING utf8mb4), CHAR(92 USING utf8mb4), '(.)'), '$1', 1, 0, 'n'), '''[^'']*''', ''), '`views`', ''))) OR INSTR(REGEXP_REPLACE(REGEXP_REPLACE(CONVERT(cc.CHECK_CLAUSE USING utf8mb4) COLLATE utf8mb4_bin, CONCAT(CHAR(92 USING utf8mb4), CHAR(92 USING utf8mb4), '(.)'), '$1', 1, 0, 'n'), '''[^'']*''', ''), '''') > 0 OR INSTR(REGEXP_REPLACE(CONVERT(cc.CHECK_CLAUSE USING utf8mb4) COLLATE utf8mb4_bin, CONCAT(CHAR(92 USING utf8mb4), CHAR(92 USING utf8mb4), '(.)'), '$1', 1, 0, 'n'), CHAR(92 USING utf8mb4)) > 0)) > 0, 'cannot rename dc_posts.views: a check names it inside a string', CONCAT('ALTER TABLE `dc_posts` ', CONCAT_WS(', ', (SELECT GROUP_CONCAT(CONCAT('DROP CHECK ', CONCAT('`', REPLACE(cc.CONSTRAINT_NAME, '`', '``'), '`')) ORDER BY cc.CONSTRAINT_NAME SEPARATOR ', ') FROM information_schema.CHECK_CONSTRAINTS cc JOIN information_schema.TABLE_CONSTRAINTS tc ON tc.CONSTRAINT_SCHEMA = cc.CONSTRAINT_SCHEMA AND tc.CONSTRAINT_NAME = cc.CONSTRAINT_NAME WHERE tc.TABLE_SCHEMA = DATABASE() AND tc.TABLE_NAME = 'dc_posts' AND tc.CONSTRAINT_TYPE = 'CHECK' AND INSTR(cc.CHECK_CLAUSE, '`views`') > 0), 'RENAME COLUMN `views` TO `visits`', (SELECT GROUP_CONCAT(CONCAT('ADD CONSTRAINT ', CONCAT('`', REPLACE(cc.CONSTRAINT_NAME, '`', '``'), '`'), ' CHECK ', REPLACE(REGEXP_REPLACE(CONVERT(cc.CHECK_CLAUSE USING utf8mb4) COLLATE utf8mb4_bin, CONCAT(CHAR(92 USING utf8mb4), CHAR(92 USING utf8mb4), '(.)'), '$1', 1, 0, 'n'), '`views`', '`visits`'), IF(tc.ENFORCED = 'NO', ' NOT ENFORCED', '')) ORDER BY cc.CONSTRAINT_NAME SEPARATOR ', ') FROM information_schema.CHECK_CONSTRAINTS cc JOIN information_schema.TABLE_CONSTRAINTS tc ON tc.CONSTRAINT_SCHEMA = cc.CONSTRAINT_SCHEMA AND tc.CONSTRAINT_NAME = cc.CONSTRAINT_NAME WHERE tc.TABLE_SCHEMA = DATABASE() AND tc.TABLE_NAME = 'dc_posts' AND tc.CONSTRAINT_TYPE = 'CHECK' AND INSTR(cc.CHECK_CLAUSE, '`views`') > 0)))));
+
+PREPARE nextly_ddl FROM @nextly_ddl;
+
+EXECUTE nextly_ddl;
+
+DEALLOCATE PREPARE nextly_ddl;
+
+SET @nextly_ddl = IF((SELECT COALESCE(SUM(2 * LENGTH(cc.CHECK_CLAUSE) + 4 * LENGTH(cc.CONSTRAINT_NAME) + 64), 0) FROM information_schema.CHECK_CONSTRAINTS cc JOIN information_schema.TABLE_CONSTRAINTS tc ON tc.CONSTRAINT_SCHEMA = cc.CONSTRAINT_SCHEMA AND tc.CONSTRAINT_NAME = cc.CONSTRAINT_NAME WHERE tc.TABLE_SCHEMA = DATABASE() AND tc.TABLE_NAME = 'single_home' AND tc.CONSTRAINT_TYPE = 'CHECK' AND INSTR(cc.CHECK_CLAUSE, '`views`') > 0) >= @@group_concat_max_len, 'the checks on single_home are too long to restate around a rename', IF((SELECT COUNT(*) FROM information_schema.CHECK_CONSTRAINTS cc JOIN information_schema.TABLE_CONSTRAINTS tc ON tc.CONSTRAINT_SCHEMA = cc.CONSTRAINT_SCHEMA AND tc.CONSTRAINT_NAME = cc.CONSTRAINT_NAME WHERE tc.TABLE_SCHEMA = DATABASE() AND tc.TABLE_NAME = 'single_home' AND tc.CONSTRAINT_TYPE = 'CHECK' AND INSTR(cc.CHECK_CLAUSE, '`views`') > 0 AND ((LENGTH(REGEXP_REPLACE(CONVERT(cc.CHECK_CLAUSE USING utf8mb4) COLLATE utf8mb4_bin, CONCAT(CHAR(92 USING utf8mb4), CHAR(92 USING utf8mb4), '(.)'), '$1', 1, 0, 'n')) - LENGTH(REPLACE(REGEXP_REPLACE(CONVERT(cc.CHECK_CLAUSE USING utf8mb4) COLLATE utf8mb4_bin, CONCAT(CHAR(92 USING utf8mb4), CHAR(92 USING utf8mb4), '(.)'), '$1', 1, 0, 'n'), '`views`', ''))) <> (LENGTH(REGEXP_REPLACE(REGEXP_REPLACE(CONVERT(cc.CHECK_CLAUSE USING utf8mb4) COLLATE utf8mb4_bin, CONCAT(CHAR(92 USING utf8mb4), CHAR(92 USING utf8mb4), '(.)'), '$1', 1, 0, 'n'), '''[^'']*''', '')) - LENGTH(REPLACE(REGEXP_REPLACE(REGEXP_REPLACE(CONVERT(cc.CHECK_CLAUSE USING utf8mb4) COLLATE utf8mb4_bin, CONCAT(CHAR(92 USING utf8mb4), CHAR(92 USING utf8mb4), '(.)'), '$1', 1, 0, 'n'), '''[^'']*''', ''), '`views`', ''))) OR INSTR(REGEXP_REPLACE(REGEXP_REPLACE(CONVERT(cc.CHECK_CLAUSE USING utf8mb4) COLLATE utf8mb4_bin, CONCAT(CHAR(92 USING utf8mb4), CHAR(92 USING utf8mb4), '(.)'), '$1', 1, 0, 'n'), '''[^'']*''', ''), '''') > 0 OR INSTR(REGEXP_REPLACE(CONVERT(cc.CHECK_CLAUSE USING utf8mb4) COLLATE utf8mb4_bin, CONCAT(CHAR(92 USING utf8mb4), CHAR(92 USING utf8mb4), '(.)'), '$1', 1, 0, 'n'), CHAR(92 USING utf8mb4)) > 0)) > 0, 'cannot rename single_home.views: a check names it inside a string', CONCAT('ALTER TABLE `single_home` ', CONCAT_WS(', ', (SELECT GROUP_CONCAT(CONCAT('DROP CHECK ', CONCAT('`', REPLACE(cc.CONSTRAINT_NAME, '`', '``'), '`')) ORDER BY cc.CONSTRAINT_NAME SEPARATOR ', ') FROM information_schema.CHECK_CONSTRAINTS cc JOIN information_schema.TABLE_CONSTRAINTS tc ON tc.CONSTRAINT_SCHEMA = cc.CONSTRAINT_SCHEMA AND tc.CONSTRAINT_NAME = cc.CONSTRAINT_NAME WHERE tc.TABLE_SCHEMA = DATABASE() AND tc.TABLE_NAME = 'single_home' AND tc.CONSTRAINT_TYPE = 'CHECK' AND INSTR(cc.CHECK_CLAUSE, '`views`') > 0), 'RENAME COLUMN `views` TO `visits`', (SELECT GROUP_CONCAT(CONCAT('ADD CONSTRAINT ', CONCAT('`', REPLACE(cc.CONSTRAINT_NAME, '`', '``'), '`'), ' CHECK ', REPLACE(REGEXP_REPLACE(CONVERT(cc.CHECK_CLAUSE USING utf8mb4) COLLATE utf8mb4_bin, CONCAT(CHAR(92 USING utf8mb4), CHAR(92 USING utf8mb4), '(.)'), '$1', 1, 0, 'n'), '`views`', '`visits`'), IF(tc.ENFORCED = 'NO', ' NOT ENFORCED', '')) ORDER BY cc.CONSTRAINT_NAME SEPARATOR ', ') FROM information_schema.CHECK_CONSTRAINTS cc JOIN information_schema.TABLE_CONSTRAINTS tc ON tc.CONSTRAINT_SCHEMA = cc.CONSTRAINT_SCHEMA AND tc.CONSTRAINT_NAME = cc.CONSTRAINT_NAME WHERE tc.TABLE_SCHEMA = DATABASE() AND tc.TABLE_NAME = 'single_home' AND tc.CONSTRAINT_TYPE = 'CHECK' AND INSTR(cc.CHECK_CLAUSE, '`views`') > 0)))));
+
+PREPARE nextly_ddl FROM @nextly_ddl;
+
+EXECUTE nextly_ddl;
+
+DEALLOCATE PREPARE nextly_ddl;
+
+-- DOWN
+SET @nextly_ddl = IF((SELECT COALESCE(SUM(2 * LENGTH(cc.CHECK_CLAUSE) + 4 * LENGTH(cc.CONSTRAINT_NAME) + 64), 0) FROM information_schema.CHECK_CONSTRAINTS cc JOIN information_schema.TABLE_CONSTRAINTS tc ON tc.CONSTRAINT_SCHEMA = cc.CONSTRAINT_SCHEMA AND tc.CONSTRAINT_NAME = cc.CONSTRAINT_NAME WHERE tc.TABLE_SCHEMA = DATABASE() AND tc.TABLE_NAME = 'single_home' AND tc.CONSTRAINT_TYPE = 'CHECK' AND INSTR(cc.CHECK_CLAUSE, '`visits`') > 0) >= @@group_concat_max_len, 'the checks on single_home are too long to restate around a rename', IF((SELECT COUNT(*) FROM information_schema.CHECK_CONSTRAINTS cc JOIN information_schema.TABLE_CONSTRAINTS tc ON tc.CONSTRAINT_SCHEMA = cc.CONSTRAINT_SCHEMA AND tc.CONSTRAINT_NAME = cc.CONSTRAINT_NAME WHERE tc.TABLE_SCHEMA = DATABASE() AND tc.TABLE_NAME = 'single_home' AND tc.CONSTRAINT_TYPE = 'CHECK' AND INSTR(cc.CHECK_CLAUSE, '`visits`') > 0 AND ((LENGTH(REGEXP_REPLACE(CONVERT(cc.CHECK_CLAUSE USING utf8mb4) COLLATE utf8mb4_bin, CONCAT(CHAR(92 USING utf8mb4), CHAR(92 USING utf8mb4), '(.)'), '$1', 1, 0, 'n')) - LENGTH(REPLACE(REGEXP_REPLACE(CONVERT(cc.CHECK_CLAUSE USING utf8mb4) COLLATE utf8mb4_bin, CONCAT(CHAR(92 USING utf8mb4), CHAR(92 USING utf8mb4), '(.)'), '$1', 1, 0, 'n'), '`visits`', ''))) <> (LENGTH(REGEXP_REPLACE(REGEXP_REPLACE(CONVERT(cc.CHECK_CLAUSE USING utf8mb4) COLLATE utf8mb4_bin, CONCAT(CHAR(92 USING utf8mb4), CHAR(92 USING utf8mb4), '(.)'), '$1', 1, 0, 'n'), '''[^'']*''', '')) - LENGTH(REPLACE(REGEXP_REPLACE(REGEXP_REPLACE(CONVERT(cc.CHECK_CLAUSE USING utf8mb4) COLLATE utf8mb4_bin, CONCAT(CHAR(92 USING utf8mb4), CHAR(92 USING utf8mb4), '(.)'), '$1', 1, 0, 'n'), '''[^'']*''', ''), '`visits`', ''))) OR INSTR(REGEXP_REPLACE(REGEXP_REPLACE(CONVERT(cc.CHECK_CLAUSE USING utf8mb4) COLLATE utf8mb4_bin, CONCAT(CHAR(92 USING utf8mb4), CHAR(92 USING utf8mb4), '(.)'), '$1', 1, 0, 'n'), '''[^'']*''', ''), '''') > 0 OR INSTR(REGEXP_REPLACE(CONVERT(cc.CHECK_CLAUSE USING utf8mb4) COLLATE utf8mb4_bin, CONCAT(CHAR(92 USING utf8mb4), CHAR(92 USING utf8mb4), '(.)'), '$1', 1, 0, 'n'), CHAR(92 USING utf8mb4)) > 0)) > 0, 'cannot rename single_home.visits: a check names it inside a string', CONCAT('ALTER TABLE `single_home` ', CONCAT_WS(', ', (SELECT GROUP_CONCAT(CONCAT('DROP CHECK ', CONCAT('`', REPLACE(cc.CONSTRAINT_NAME, '`', '``'), '`')) ORDER BY cc.CONSTRAINT_NAME SEPARATOR ', ') FROM information_schema.CHECK_CONSTRAINTS cc JOIN information_schema.TABLE_CONSTRAINTS tc ON tc.CONSTRAINT_SCHEMA = cc.CONSTRAINT_SCHEMA AND tc.CONSTRAINT_NAME = cc.CONSTRAINT_NAME WHERE tc.TABLE_SCHEMA = DATABASE() AND tc.TABLE_NAME = 'single_home' AND tc.CONSTRAINT_TYPE = 'CHECK' AND INSTR(cc.CHECK_CLAUSE, '`visits`') > 0), 'RENAME COLUMN `visits` TO `views`', (SELECT GROUP_CONCAT(CONCAT('ADD CONSTRAINT ', CONCAT('`', REPLACE(cc.CONSTRAINT_NAME, '`', '``'), '`'), ' CHECK ', REPLACE(REGEXP_REPLACE(CONVERT(cc.CHECK_CLAUSE USING utf8mb4) COLLATE utf8mb4_bin, CONCAT(CHAR(92 USING utf8mb4), CHAR(92 USING utf8mb4), '(.)'), '$1', 1, 0, 'n'), '`visits`', '`views`'), IF(tc.ENFORCED = 'NO', ' NOT ENFORCED', '')) ORDER BY cc.CONSTRAINT_NAME SEPARATOR ', ') FROM information_schema.CHECK_CONSTRAINTS cc JOIN information_schema.TABLE_CONSTRAINTS tc ON tc.CONSTRAINT_SCHEMA = cc.CONSTRAINT_SCHEMA AND tc.CONSTRAINT_NAME = cc.CONSTRAINT_NAME WHERE tc.TABLE_SCHEMA = DATABASE() AND tc.TABLE_NAME = 'single_home' AND tc.CONSTRAINT_TYPE = 'CHECK' AND INSTR(cc.CHECK_CLAUSE, '`visits`') > 0)))));
+
+PREPARE nextly_ddl FROM @nextly_ddl;
+
+EXECUTE nextly_ddl;
+
+DEALLOCATE PREPARE nextly_ddl;
+
+SET @nextly_ddl = IF((SELECT COALESCE(SUM(2 * LENGTH(cc.CHECK_CLAUSE) + 4 * LENGTH(cc.CONSTRAINT_NAME) + 64), 0) FROM information_schema.CHECK_CONSTRAINTS cc JOIN information_schema.TABLE_CONSTRAINTS tc ON tc.CONSTRAINT_SCHEMA = cc.CONSTRAINT_SCHEMA AND tc.CONSTRAINT_NAME = cc.CONSTRAINT_NAME WHERE tc.TABLE_SCHEMA = DATABASE() AND tc.TABLE_NAME = 'dc_posts' AND tc.CONSTRAINT_TYPE = 'CHECK' AND INSTR(cc.CHECK_CLAUSE, '`visits`') > 0) >= @@group_concat_max_len, 'the checks on dc_posts are too long to restate around a rename', IF((SELECT COUNT(*) FROM information_schema.CHECK_CONSTRAINTS cc JOIN information_schema.TABLE_CONSTRAINTS tc ON tc.CONSTRAINT_SCHEMA = cc.CONSTRAINT_SCHEMA AND tc.CONSTRAINT_NAME = cc.CONSTRAINT_NAME WHERE tc.TABLE_SCHEMA = DATABASE() AND tc.TABLE_NAME = 'dc_posts' AND tc.CONSTRAINT_TYPE = 'CHECK' AND INSTR(cc.CHECK_CLAUSE, '`visits`') > 0 AND ((LENGTH(REGEXP_REPLACE(CONVERT(cc.CHECK_CLAUSE USING utf8mb4) COLLATE utf8mb4_bin, CONCAT(CHAR(92 USING utf8mb4), CHAR(92 USING utf8mb4), '(.)'), '$1', 1, 0, 'n')) - LENGTH(REPLACE(REGEXP_REPLACE(CONVERT(cc.CHECK_CLAUSE USING utf8mb4) COLLATE utf8mb4_bin, CONCAT(CHAR(92 USING utf8mb4), CHAR(92 USING utf8mb4), '(.)'), '$1', 1, 0, 'n'), '`visits`', ''))) <> (LENGTH(REGEXP_REPLACE(REGEXP_REPLACE(CONVERT(cc.CHECK_CLAUSE USING utf8mb4) COLLATE utf8mb4_bin, CONCAT(CHAR(92 USING utf8mb4), CHAR(92 USING utf8mb4), '(.)'), '$1', 1, 0, 'n'), '''[^'']*''', '')) - LENGTH(REPLACE(REGEXP_REPLACE(REGEXP_REPLACE(CONVERT(cc.CHECK_CLAUSE USING utf8mb4) COLLATE utf8mb4_bin, CONCAT(CHAR(92 USING utf8mb4), CHAR(92 USING utf8mb4), '(.)'), '$1', 1, 0, 'n'), '''[^'']*''', ''), '`visits`', ''))) OR INSTR(REGEXP_REPLACE(REGEXP_REPLACE(CONVERT(cc.CHECK_CLAUSE USING utf8mb4) COLLATE utf8mb4_bin, CONCAT(CHAR(92 USING utf8mb4), CHAR(92 USING utf8mb4), '(.)'), '$1', 1, 0, 'n'), '''[^'']*''', ''), '''') > 0 OR INSTR(REGEXP_REPLACE(CONVERT(cc.CHECK_CLAUSE USING utf8mb4) COLLATE utf8mb4_bin, CONCAT(CHAR(92 USING utf8mb4), CHAR(92 USING utf8mb4), '(.)'), '$1', 1, 0, 'n'), CHAR(92 USING utf8mb4)) > 0)) > 0, 'cannot rename dc_posts.visits: a check names it inside a string', CONCAT('ALTER TABLE `dc_posts` ', CONCAT_WS(', ', (SELECT GROUP_CONCAT(CONCAT('DROP CHECK ', CONCAT('`', REPLACE(cc.CONSTRAINT_NAME, '`', '``'), '`')) ORDER BY cc.CONSTRAINT_NAME SEPARATOR ', ') FROM information_schema.CHECK_CONSTRAINTS cc JOIN information_schema.TABLE_CONSTRAINTS tc ON tc.CONSTRAINT_SCHEMA = cc.CONSTRAINT_SCHEMA AND tc.CONSTRAINT_NAME = cc.CONSTRAINT_NAME WHERE tc.TABLE_SCHEMA = DATABASE() AND tc.TABLE_NAME = 'dc_posts' AND tc.CONSTRAINT_TYPE = 'CHECK' AND INSTR(cc.CHECK_CLAUSE, '`visits`') > 0), 'RENAME COLUMN `visits` TO `views`', (SELECT GROUP_CONCAT(CONCAT('ADD CONSTRAINT ', CONCAT('`', REPLACE(cc.CONSTRAINT_NAME, '`', '``'), '`'), ' CHECK ', REPLACE(REGEXP_REPLACE(CONVERT(cc.CHECK_CLAUSE USING utf8mb4) COLLATE utf8mb4_bin, CONCAT(CHAR(92 USING utf8mb4), CHAR(92 USING utf8mb4), '(.)'), '$1', 1, 0, 'n'), '`visits`', '`views`'), IF(tc.ENFORCED = 'NO', ' NOT ENFORCED', '')) ORDER BY cc.CONSTRAINT_NAME SEPARATOR ', ') FROM information_schema.CHECK_CONSTRAINTS cc JOIN information_schema.TABLE_CONSTRAINTS tc ON tc.CONSTRAINT_SCHEMA = cc.CONSTRAINT_SCHEMA AND tc.CONSTRAINT_NAME = cc.CONSTRAINT_NAME WHERE tc.TABLE_SCHEMA = DATABASE() AND tc.TABLE_NAME = 'dc_posts' AND tc.CONSTRAINT_TYPE = 'CHECK' AND INSTR(cc.CHECK_CLAUSE, '`visits`') > 0)))));
+
+PREPARE nextly_ddl FROM @nextly_ddl;
+
+EXECUTE nextly_ddl;
+
+DEALLOCATE PREPARE nextly_ddl;
+
+SET @nextly_ddl = IF((SELECT COALESCE(SUM(2 * LENGTH(cc.CHECK_CLAUSE) + 4 * LENGTH(cc.CONSTRAINT_NAME) + 64), 0) FROM information_schema.CHECK_CONSTRAINTS cc JOIN information_schema.TABLE_CONSTRAINTS tc ON tc.CONSTRAINT_SCHEMA = cc.CONSTRAINT_SCHEMA AND tc.CONSTRAINT_NAME = cc.CONSTRAINT_NAME WHERE tc.TABLE_SCHEMA = DATABASE() AND tc.TABLE_NAME = 'comp_card' AND tc.CONSTRAINT_TYPE = 'CHECK' AND INSTR(cc.CHECK_CLAUSE, '`visits`') > 0) >= @@group_concat_max_len, 'the checks on comp_card are too long to restate around a rename', IF((SELECT COUNT(*) FROM information_schema.CHECK_CONSTRAINTS cc JOIN information_schema.TABLE_CONSTRAINTS tc ON tc.CONSTRAINT_SCHEMA = cc.CONSTRAINT_SCHEMA AND tc.CONSTRAINT_NAME = cc.CONSTRAINT_NAME WHERE tc.TABLE_SCHEMA = DATABASE() AND tc.TABLE_NAME = 'comp_card' AND tc.CONSTRAINT_TYPE = 'CHECK' AND INSTR(cc.CHECK_CLAUSE, '`visits`') > 0 AND ((LENGTH(REGEXP_REPLACE(CONVERT(cc.CHECK_CLAUSE USING utf8mb4) COLLATE utf8mb4_bin, CONCAT(CHAR(92 USING utf8mb4), CHAR(92 USING utf8mb4), '(.)'), '$1', 1, 0, 'n')) - LENGTH(REPLACE(REGEXP_REPLACE(CONVERT(cc.CHECK_CLAUSE USING utf8mb4) COLLATE utf8mb4_bin, CONCAT(CHAR(92 USING utf8mb4), CHAR(92 USING utf8mb4), '(.)'), '$1', 1, 0, 'n'), '`visits`', ''))) <> (LENGTH(REGEXP_REPLACE(REGEXP_REPLACE(CONVERT(cc.CHECK_CLAUSE USING utf8mb4) COLLATE utf8mb4_bin, CONCAT(CHAR(92 USING utf8mb4), CHAR(92 USING utf8mb4), '(.)'), '$1', 1, 0, 'n'), '''[^'']*''', '')) - LENGTH(REPLACE(REGEXP_REPLACE(REGEXP_REPLACE(CONVERT(cc.CHECK_CLAUSE USING utf8mb4) COLLATE utf8mb4_bin, CONCAT(CHAR(92 USING utf8mb4), CHAR(92 USING utf8mb4), '(.)'), '$1', 1, 0, 'n'), '''[^'']*''', ''), '`visits`', ''))) OR INSTR(REGEXP_REPLACE(REGEXP_REPLACE(CONVERT(cc.CHECK_CLAUSE USING utf8mb4) COLLATE utf8mb4_bin, CONCAT(CHAR(92 USING utf8mb4), CHAR(92 USING utf8mb4), '(.)'), '$1', 1, 0, 'n'), '''[^'']*''', ''), '''') > 0 OR INSTR(REGEXP_REPLACE(CONVERT(cc.CHECK_CLAUSE USING utf8mb4) COLLATE utf8mb4_bin, CONCAT(CHAR(92 USING utf8mb4), CHAR(92 USING utf8mb4), '(.)'), '$1', 1, 0, 'n'), CHAR(92 USING utf8mb4)) > 0)) > 0, 'cannot rename comp_card.visits: a check names it inside a string', CONCAT('ALTER TABLE `comp_card` ', CONCAT_WS(', ', (SELECT GROUP_CONCAT(CONCAT('DROP CHECK ', CONCAT('`', REPLACE(cc.CONSTRAINT_NAME, '`', '``'), '`')) ORDER BY cc.CONSTRAINT_NAME SEPARATOR ', ') FROM information_schema.CHECK_CONSTRAINTS cc JOIN information_schema.TABLE_CONSTRAINTS tc ON tc.CONSTRAINT_SCHEMA = cc.CONSTRAINT_SCHEMA AND tc.CONSTRAINT_NAME = cc.CONSTRAINT_NAME WHERE tc.TABLE_SCHEMA = DATABASE() AND tc.TABLE_NAME = 'comp_card' AND tc.CONSTRAINT_TYPE = 'CHECK' AND INSTR(cc.CHECK_CLAUSE, '`visits`') > 0), 'RENAME COLUMN `visits` TO `views`', (SELECT GROUP_CONCAT(CONCAT('ADD CONSTRAINT ', CONCAT('`', REPLACE(cc.CONSTRAINT_NAME, '`', '``'), '`'), ' CHECK ', REPLACE(REGEXP_REPLACE(CONVERT(cc.CHECK_CLAUSE USING utf8mb4) COLLATE utf8mb4_bin, CONCAT(CHAR(92 USING utf8mb4), CHAR(92 USING utf8mb4), '(.)'), '$1', 1, 0, 'n'), '`visits`', '`views`'), IF(tc.ENFORCED = 'NO', ' NOT ENFORCED', '')) ORDER BY cc.CONSTRAINT_NAME SEPARATOR ', ') FROM information_schema.CHECK_CONSTRAINTS cc JOIN information_schema.TABLE_CONSTRAINTS tc ON tc.CONSTRAINT_SCHEMA = cc.CONSTRAINT_SCHEMA AND tc.CONSTRAINT_NAME = cc.CONSTRAINT_NAME WHERE tc.TABLE_SCHEMA = DATABASE() AND tc.TABLE_NAME = 'comp_card' AND tc.CONSTRAINT_TYPE = 'CHECK' AND INSTR(cc.CHECK_CLAUSE, '`visits`') > 0)))));
+
+PREPARE nextly_ddl FROM @nextly_ddl;
+
+EXECUTE nextly_ddl;
+
+DEALLOCATE PREPARE nextly_ddl;
+
+===== meta/20261201_110000_000_change.snapshot.json =====
+{
+  "entities": {
+    "collections": {
+      "posts": {
+        "settings": {
+          "fields": [
+            {
+              "name": "subtitle",
+              "type": "text"
+            },
+            {
+              "name": "visits",
+              "type": "number"
+            }
+          ],
+          "localized": true,
+          "slug": "posts"
+        },
+        "source": "code"
+      }
+    },
+    "fieldGroups": {
+      "card": {
+        "settings": {
+          "fields": [
+            {
+              "name": "subtitle",
+              "type": "text"
+            },
+            {
+              "name": "visits",
+              "type": "number"
+            }
+          ],
+          "localized": false,
+          "slug": "card"
+        },
+        "source": "code"
+      }
+    },
+    "singles": {
+      "home": {
+        "settings": {
+          "fields": [
+            {
+              "name": "subtitle",
+              "type": "text"
+            },
+            {
+              "name": "visits",
+              "type": "number"
+            }
+          ],
+          "localized": false,
+          "slug": "home"
+        },
+        "source": "code"
+      }
+    }
+  },
+  "migration": "20261201_110000_000_change",
+  "migrationHash": "3abddaaf39351ab757a13059c69de4b1c457d6d250748655967154470c484ec6",
+  "parent": "20261201_100000_000_init",
+  "snapshot": {
+    "tables": [
+      {
+        "columns": [
+          {
+            "name": "_component_type",
+            "nullable": true,
+            "type": "varchar(255)"
+          },
+          {
+            "default": "0",
+            "name": "_order",
+            "nullable": true,
+            "type": "int(11)"
+          },
+          {
+            "name": "_parent_field",
+            "nullable": false,
+            "type": "varchar(255)"
+          },
+          {
+            "name": "_parent_id",
+            "nullable": false,
+            "type": "varchar(36)"
+          },
+          {
+            "name": "_parent_table",
+            "nullable": false,
+            "type": "varchar(255)"
+          },
+          {
+            "default": "CURRENT_TIMESTAMP",
+            "name": "created_at",
+            "nullable": false,
+            "type": "datetime"
+          },
+          {
+            "name": "id",
+            "nullable": false,
+            "primaryKey": true,
+            "type": "varchar(36)"
+          },
+          {
+            "default": "CURRENT_TIMESTAMP",
+            "name": "updated_at",
+            "nullable": false,
+            "type": "datetime"
+          },
+          {
+            "name": "visits",
+            "nullable": true,
+            "type": "int"
+          }
+        ],
+        "indexes": [
+          {
+            "columns": [
+              "created_at"
+            ],
+            "name": "idx_comp_card_created_at",
+            "unique": false
+          },
+          {
+            "columns": [
+              "_parent_id",
+              "_parent_table",
+              "_parent_field"
+            ],
+            "name": "idx_comp_card_parent",
+            "unique": false
+          }
+        ],
+        "localized": true,
+        "localizedColumns": [
+          "subtitle"
+        ],
+        "name": "comp_card"
+      },
+      {
+        "columns": [
+          {
+            "name": "_changed_at",
+            "nullable": true,
+            "type": "timestamp"
+          },
+          {
+            "name": "_changed_by_id",
+            "nullable": true,
+            "type": "varchar(255)"
+          },
+          {
+            "name": "_changed_by_kind",
+            "nullable": true,
+            "type": "varchar(16)"
+          },
+          {
+            "name": "_changed_by_principal_kind",
+            "nullable": true,
+            "type": "varchar(64)"
+          },
+          {
+            "default": "1",
+            "name": "_revision",
+            "nullable": false,
+            "type": "int"
+          },
+          {
+            "default": "CURRENT_TIMESTAMP",
+            "name": "created_at",
+            "nullable": true,
+            "type": "timestamp"
+          },
+          {
+            "name": "created_by",
+            "nullable": true,
+            "type": "varchar(191)"
+          },
+          {
+            "name": "id",
+            "nullable": false,
+            "primaryKey": true,
+            "type": "varchar(36)"
+          },
+          {
+            "collation": "utf8mb4_0900_bin",
+            "name": "slug",
+            "nullable": false,
+            "type": "varchar(255)"
+          },
+          {
+            "name": "title",
+            "nullable": false,
+            "type": "varchar(255)"
+          },
+          {
+            "default": "CURRENT_TIMESTAMP",
+            "name": "updated_at",
+            "nullable": true,
+            "type": "timestamp"
+          },
+          {
+            "name": "visits",
+            "nullable": true,
+            "type": "int"
+          }
+        ],
+        "indexes": [
+          {
+            "columns": [
+              "created_at"
+            ],
+            "name": "idx_dc_posts_created_at",
+            "unique": false
+          },
+          {
+            "columns": [
+              "created_by"
+            ],
+            "name": "idx_dc_posts_created_by",
+            "unique": false
+          },
+          {
+            "columns": [
+              "slug"
+            ],
+            "name": "idx_dc_posts_slug",
+            "unique": true
+          }
+        ],
+        "localized": true,
+        "localizedColumns": [
+          "subtitle"
+        ],
+        "name": "dc_posts"
+      },
+      {
+        "columns": [
+          {
+            "name": "_changed_at",
+            "nullable": true,
+            "type": "timestamp"
+          },
+          {
+            "name": "_changed_by_id",
+            "nullable": true,
+            "type": "varchar(255)"
+          },
+          {
+            "name": "_changed_by_kind",
+            "nullable": true,
+            "type": "varchar(16)"
+          },
+          {
+            "name": "_changed_by_principal_kind",
+            "nullable": true,
+            "type": "varchar(64)"
+          },
+          {
+            "default": "1",
+            "name": "_revision",
+            "nullable": false,
+            "type": "int"
+          },
+          {
+            "default": "CURRENT_TIMESTAMP",
+            "name": "created_at",
+            "nullable": true,
+            "type": "timestamp"
+          },
+          {
+            "name": "id",
+            "nullable": false,
+            "primaryKey": true,
+            "type": "varchar(36)"
+          },
+          {
+            "collation": "utf8mb4_0900_bin",
+            "name": "slug",
+            "nullable": false,
+            "type": "varchar(255)"
+          },
+          {
+            "name": "title",
+            "nullable": false,
+            "type": "varchar(255)"
+          },
+          {
+            "default": "CURRENT_TIMESTAMP",
+            "name": "updated_at",
+            "nullable": true,
+            "type": "timestamp"
+          },
+          {
+            "name": "visits",
+            "nullable": true,
+            "type": "int"
+          }
+        ],
+        "indexes": [
+          {
+            "columns": [
+              "created_at"
+            ],
+            "name": "idx_single_home_created_at",
+            "unique": false
+          },
+          {
+            "columns": [
+              "slug"
+            ],
+            "name": "idx_single_home_slug",
+            "unique": true
+          }
+        ],
+        "localized": true,
+        "localizedColumns": [
+          "subtitle"
+        ],
+        "name": "single_home"
+      }
+    ]
+  },
+  "translatedFieldsRecorded": true,
+  "version": 1
+}

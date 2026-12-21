@@ -1,0 +1,353 @@
+===== 20261201_110000_000_change.sql =====
+-- Migration: change
+-- Collections: posts
+-- Singles: home
+-- Field groups: card
+-- Entity scope: touched
+-- Settings: posts: fields.visits (added), fields.views (removed)
+-- Settings: home (single): fields.visits (added), fields.views (removed)
+-- Settings: card (field group): fields.visits (added), fields.views (removed)
+-- Generated at: 2026-12-01T11:00:00.000Z
+-- Dialect: PostgreSQL
+
+-- UP
+ALTER TABLE "comp_card" RENAME COLUMN "views" TO "visits";
+
+ALTER TABLE "dc_posts" RENAME COLUMN "views" TO "visits";
+
+ALTER TABLE "single_home" RENAME COLUMN "views" TO "visits";
+
+-- DOWN
+ALTER TABLE "single_home" RENAME COLUMN "visits" TO "views";
+
+ALTER TABLE "dc_posts" RENAME COLUMN "visits" TO "views";
+
+ALTER TABLE "comp_card" RENAME COLUMN "visits" TO "views";
+
+===== meta/20261201_110000_000_change.snapshot.json =====
+{
+  "entities": {
+    "collections": {
+      "posts": {
+        "settings": {
+          "fields": [
+            {
+              "name": "subtitle",
+              "type": "text"
+            },
+            {
+              "name": "visits",
+              "type": "number"
+            }
+          ],
+          "localized": true,
+          "slug": "posts"
+        },
+        "source": "code"
+      }
+    },
+    "fieldGroups": {
+      "card": {
+        "settings": {
+          "fields": [
+            {
+              "name": "subtitle",
+              "type": "text"
+            },
+            {
+              "name": "visits",
+              "type": "number"
+            }
+          ],
+          "localized": false,
+          "slug": "card"
+        },
+        "source": "code"
+      }
+    },
+    "singles": {
+      "home": {
+        "settings": {
+          "fields": [
+            {
+              "name": "subtitle",
+              "type": "text"
+            },
+            {
+              "name": "visits",
+              "type": "number"
+            }
+          ],
+          "localized": false,
+          "slug": "home"
+        },
+        "source": "code"
+      }
+    }
+  },
+  "migration": "20261201_110000_000_change",
+  "migrationHash": "4c824b7081c98428bacad4a233e4210a6f4ce1794a47441eb6a5d308ac105279",
+  "parent": "20261201_100000_000_init",
+  "snapshot": {
+    "tables": [
+      {
+        "columns": [
+          {
+            "name": "_component_type",
+            "nullable": true,
+            "type": "varchar"
+          },
+          {
+            "default": "0",
+            "name": "_order",
+            "nullable": true,
+            "type": "int4"
+          },
+          {
+            "name": "_parent_field",
+            "nullable": false,
+            "type": "varchar"
+          },
+          {
+            "name": "_parent_id",
+            "nullable": false,
+            "type": "text"
+          },
+          {
+            "name": "_parent_table",
+            "nullable": false,
+            "type": "varchar"
+          },
+          {
+            "default": "NOW()",
+            "name": "created_at",
+            "nullable": false,
+            "type": "timestamp"
+          },
+          {
+            "name": "id",
+            "nullable": false,
+            "primaryKey": true,
+            "type": "text"
+          },
+          {
+            "default": "NOW()",
+            "name": "updated_at",
+            "nullable": false,
+            "type": "timestamp"
+          },
+          {
+            "name": "visits",
+            "nullable": true,
+            "type": "int4"
+          }
+        ],
+        "indexes": [
+          {
+            "columns": [
+              "created_at"
+            ],
+            "name": "idx_comp_card_created_at",
+            "unique": false
+          },
+          {
+            "columns": [
+              "_parent_id",
+              "_parent_table",
+              "_parent_field"
+            ],
+            "name": "idx_comp_card_parent",
+            "unique": false
+          }
+        ],
+        "localized": true,
+        "localizedColumns": [
+          "subtitle"
+        ],
+        "name": "comp_card"
+      },
+      {
+        "columns": [
+          {
+            "name": "_changed_at",
+            "nullable": true,
+            "type": "timestamp"
+          },
+          {
+            "name": "_changed_by_id",
+            "nullable": true,
+            "type": "text"
+          },
+          {
+            "name": "_changed_by_kind",
+            "nullable": true,
+            "type": "varchar"
+          },
+          {
+            "name": "_changed_by_principal_kind",
+            "nullable": true,
+            "type": "varchar"
+          },
+          {
+            "default": "1",
+            "name": "_revision",
+            "nullable": false,
+            "type": "int4"
+          },
+          {
+            "default": "now()",
+            "name": "created_at",
+            "nullable": true,
+            "type": "timestamp"
+          },
+          {
+            "name": "created_by",
+            "nullable": true,
+            "type": "text"
+          },
+          {
+            "name": "id",
+            "nullable": false,
+            "primaryKey": true,
+            "type": "text"
+          },
+          {
+            "name": "slug",
+            "nullable": false,
+            "type": "text"
+          },
+          {
+            "name": "title",
+            "nullable": false,
+            "type": "text"
+          },
+          {
+            "default": "now()",
+            "name": "updated_at",
+            "nullable": true,
+            "type": "timestamp"
+          },
+          {
+            "name": "visits",
+            "nullable": true,
+            "type": "int4"
+          }
+        ],
+        "indexes": [
+          {
+            "columns": [
+              "created_at"
+            ],
+            "name": "idx_dc_posts_created_at",
+            "unique": false
+          },
+          {
+            "columns": [
+              "created_by"
+            ],
+            "name": "idx_dc_posts_created_by",
+            "unique": false
+          },
+          {
+            "columns": [
+              "slug"
+            ],
+            "name": "idx_dc_posts_slug",
+            "unique": true
+          }
+        ],
+        "localized": true,
+        "localizedColumns": [
+          "subtitle"
+        ],
+        "name": "dc_posts"
+      },
+      {
+        "columns": [
+          {
+            "name": "_changed_at",
+            "nullable": true,
+            "type": "timestamp"
+          },
+          {
+            "name": "_changed_by_id",
+            "nullable": true,
+            "type": "text"
+          },
+          {
+            "name": "_changed_by_kind",
+            "nullable": true,
+            "type": "varchar"
+          },
+          {
+            "name": "_changed_by_principal_kind",
+            "nullable": true,
+            "type": "varchar"
+          },
+          {
+            "default": "1",
+            "name": "_revision",
+            "nullable": false,
+            "type": "int4"
+          },
+          {
+            "default": "now()",
+            "name": "created_at",
+            "nullable": true,
+            "type": "timestamp"
+          },
+          {
+            "name": "id",
+            "nullable": false,
+            "primaryKey": true,
+            "type": "text"
+          },
+          {
+            "name": "slug",
+            "nullable": false,
+            "type": "text"
+          },
+          {
+            "name": "title",
+            "nullable": false,
+            "type": "text"
+          },
+          {
+            "default": "now()",
+            "name": "updated_at",
+            "nullable": true,
+            "type": "timestamp"
+          },
+          {
+            "name": "visits",
+            "nullable": true,
+            "type": "int4"
+          }
+        ],
+        "indexes": [
+          {
+            "columns": [
+              "created_at"
+            ],
+            "name": "idx_single_home_created_at",
+            "unique": false
+          },
+          {
+            "columns": [
+              "slug"
+            ],
+            "name": "idx_single_home_slug",
+            "unique": true
+          }
+        ],
+        "localized": true,
+        "localizedColumns": [
+          "subtitle"
+        ],
+        "name": "single_home"
+      }
+    ]
+  },
+  "translatedFieldsRecorded": true,
+  "version": 1
+}

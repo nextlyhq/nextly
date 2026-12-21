@@ -1,0 +1,1293 @@
+===== 20261201_100100_000_tmv_card_update.sql =====
+-- Migration: tmv_card_update
+-- Destructive: this migration deletes data. nextly migrate needs consent: --accept-data-loss=fg_tmv_card.code,fg_tmv_card.featured,fg_tmv_card.published,fg_tmv_card.views (or NEXTLY_ACCEPT_DATA_LOSS=fg_tmv_card.code,fg_tmv_card.featured,fg_tmv_card.published,fg_tmv_card.views)
+-- Deletes: column fg_tmv_card.code: Moving code into meta keeps every value; not carried, since a JSON value has no place for them: type text.
+-- Deletes: column fg_tmv_card.featured: Moving featured into meta keeps every value; not carried, since a JSON value has no place for them: type bool.
+-- Deletes: column fg_tmv_card.published: Moving published into meta keeps every value; not carried, since a JSON value has no place for them: type timestamp.
+-- Deletes: column fg_tmv_card.views: Moving views into meta keeps every value; not carried, since a JSON value has no place for them: type int4.
+-- Field groups: tmv_card
+-- Entity scope: touched
+-- Settings: tmv_card (field group): fields.meta.fields.views (added), fields.meta.fields.featured (added), fields.meta.fields.published (added), fields.meta.fields.code (added), fields.views (removed), fields.featured (removed), fields.published (removed), fields.code (removed)
+-- Generated at: 2026-12-01T10:01:00.000Z
+-- Dialect: PostgreSQL
+
+-- UP
+CREATE TEMP TABLE "nextly_unkept_published" ("cannot_keep_published" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_unkept_published" ("cannot_keep_published") SELECT NULL FROM "fg_tmv_card" WHERE "published" IS NOT NULL AND (CASE WHEN extract(year from "published") BETWEEN 1 AND 9999 THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TABLE "nextly_unkept_published";;
+
+UPDATE "fg_tmv_card" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"views"}', 'null'::jsonb, true) WHERE "views" IS NULL;;
+
+UPDATE "fg_tmv_card" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"views"}', to_jsonb("views"), true) WHERE "views" IS NOT NULL;;
+
+UPDATE "fg_tmv_card" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"featured"}', 'null'::jsonb, true) WHERE "featured" IS NULL;;
+
+UPDATE "fg_tmv_card" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"featured"}', to_jsonb("featured"), true) WHERE "featured" IS NOT NULL;;
+
+UPDATE "fg_tmv_card" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"published"}', 'null'::jsonb, true) WHERE "published" IS NULL;;
+
+UPDATE "fg_tmv_card" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"published"}', to_jsonb(to_char("published", 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')), true) WHERE "published" IS NOT NULL;;
+
+UPDATE "fg_tmv_card" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"code"}', 'null'::jsonb, true) WHERE "code" IS NULL;;
+
+UPDATE "fg_tmv_card" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"code"}', to_jsonb("code"), true) WHERE "code" IS NOT NULL;;
+
+ALTER TABLE "fg_tmv_card" DROP COLUMN "code";
+
+ALTER TABLE "fg_tmv_card" DROP COLUMN "featured";
+
+ALTER TABLE "fg_tmv_card" DROP COLUMN "published";
+
+ALTER TABLE "fg_tmv_card" DROP COLUMN "views";
+
+INSERT INTO "dynamic_field_groups" ("id", "slug", "label", "table_name", "fields", "source", "localized", "schema_hash", "migration_status", "created_at", "updated_at") VALUES ('97931895-0fea-dda6-ea97-4cd838b6569a', 'tmv_card', 'tmv_card', 'fg_tmv_card', '[{"name":"meta","type":"group","fields":[{"name":"note","type":"text"},{"name":"rank","type":"number"},{"name":"views","type":"number"},{"name":"featured","type":"checkbox"},{"name":"published","type":"date"},{"name":"code","type":"text","localized":false}]},{"name":"stats","type":"group","fields":[{"name":"total","type":"number"}]}]'::jsonb, 'ui', true, '17cfae052c4866392681f35efbf249527184ad39dba41351d0b368c5634eaeba', 'applied', now(), now()) ON CONFLICT ("slug") DO UPDATE SET "label" = EXCLUDED."label", "fields" = EXCLUDED."fields", "localized" = EXCLUDED."localized", "schema_hash" = EXCLUDED."schema_hash", "updated_at" = EXCLUDED."updated_at";
+
+INSERT INTO "nextly_meta" ("key", "value", "updated_at") VALUES ('schema_version', to_jsonb('{"migration":null,"seq":1}'::text), now()) ON CONFLICT ("key") DO UPDATE SET "value" = to_jsonb(jsonb_build_object('migration', ("nextly_meta"."value" #>> '{}')::jsonb -> 'migration', 'seq', COALESCE((("nextly_meta"."value" #>> '{}')::jsonb ->> 'seq')::bigint, 0) + 1)::text), "updated_at" = now();;
+
+-- DOWN
+CREATE TEMP TABLE "nextly_unkept_views" ("cannot_keep_views" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_unkept_views" ("cannot_keep_views") SELECT NULL FROM "fg_tmv_card" WHERE jsonb_typeof("meta" #> '{"views"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"views"}') <> 'null' AND (CASE WHEN (CASE WHEN "meta" #>> '{"views"}' ~ '^-?[0-9]{1,10}$' THEN ("meta" #>> '{"views"}')::bigint BETWEEN -2147483648 AND 2147483647 ELSE FALSE END) THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TABLE "nextly_unkept_views";;
+
+CREATE TEMP TABLE "nextly_unkept_featured" ("cannot_keep_featured" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_unkept_featured" ("cannot_keep_featured") SELECT NULL FROM "fg_tmv_card" WHERE jsonb_typeof("meta" #> '{"featured"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"featured"}') <> 'null' AND (CASE WHEN (jsonb_typeof("meta" #> '{"featured"}') = 'boolean' OR (jsonb_typeof("meta" #> '{"featured"}') = 'number' AND "meta" #>> '{"featured"}' IN ('0', '1')) OR (jsonb_typeof("meta" #> '{"featured"}') = 'string' AND "meta" #>> '{"featured"}' IN ('true', 'false'))) THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TABLE "nextly_unkept_featured";;
+
+CREATE TEMP TABLE "nextly_unkept_published" ("cannot_keep_published" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_unkept_published" ("cannot_keep_published") SELECT NULL FROM "fg_tmv_card" WHERE jsonb_typeof("meta" #> '{"published"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"published"}') <> 'null' AND (CASE WHEN (jsonb_typeof("meta" #> '{"published"}') = 'string' AND (CASE WHEN "meta" #>> '{"published"}' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9]{2}:[0-9]{2}(:[0-9]{2}([.][0-9]{1,3})?)?(Z|[+-][0-9]{2}:[0-9]{2}))?$' AND substr("meta" #>> '{"published"}', 1, 4) <> '0000' AND substr("meta" #>> '{"published"}', 6, 2) BETWEEN '01' AND '12' THEN substr("meta" #>> '{"published"}', 9, 2) >= '01' AND substr("meta" #>> '{"published"}', 9, 2)::int <= extract(day from (date_trunc('month', (substr("meta" #>> '{"published"}', 1, 7) || '-01')::date) + interval '1 month' - interval '1 day')) AND (length("meta" #>> '{"published"}') = 10 OR (substr("meta" #>> '{"published"}', 12, 2) <= '23' AND substr("meta" #>> '{"published"}', 15, 2) <= '59' AND (substr("meta" #>> '{"published"}', 17, 1) <> ':' OR substr("meta" #>> '{"published"}', 18, 2) <= '59'))) AND (length("meta" #>> '{"published"}') = 10 OR right("meta" #>> '{"published"}', 1) = 'Z' OR (substr(right("meta" #>> '{"published"}', 6), 5, 2) <= '59' AND ((left(right("meta" #>> '{"published"}', 6), 1) = '+' AND substr(right("meta" #>> '{"published"}', 6), 2, 5) <= '14:00') OR (left(right("meta" #>> '{"published"}', 6), 1) = '-' AND substr(right("meta" #>> '{"published"}', 6), 2, 5) <= '13:59')))) ELSE FALSE END)) THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TABLE "nextly_unkept_published";;
+
+ALTER TABLE "fg_tmv_card" ADD COLUMN "views" int4;
+
+ALTER TABLE "fg_tmv_card" ADD COLUMN "published" timestamp;
+
+ALTER TABLE "fg_tmv_card" ADD COLUMN "featured" bool;
+
+ALTER TABLE "fg_tmv_card" ADD COLUMN "code" text;
+
+UPDATE "fg_tmv_card" SET "views" = ("meta" #>> '{"views"}')::int4 WHERE jsonb_typeof("meta" #> '{"views"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"views"}') <> 'null';;
+
+UPDATE "fg_tmv_card" SET "views" = NULL WHERE ("meta" #> '{"views"}') IS NOT NULL AND NOT (jsonb_typeof("meta" #> '{"views"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"views"}') <> 'null');;
+
+UPDATE "fg_tmv_card" SET "meta" = "meta" #- '{"views"}' WHERE ("meta" #> '{"views"}') IS NOT NULL AND ("views" IS NOT NULL OR NOT (jsonb_typeof("meta" #> '{"views"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"views"}') <> 'null'));;
+
+UPDATE "fg_tmv_card" SET "featured" = ("meta" #>> '{"featured"}')::bool WHERE jsonb_typeof("meta" #> '{"featured"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"featured"}') <> 'null';;
+
+UPDATE "fg_tmv_card" SET "featured" = NULL WHERE ("meta" #> '{"featured"}') IS NOT NULL AND NOT (jsonb_typeof("meta" #> '{"featured"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"featured"}') <> 'null');;
+
+UPDATE "fg_tmv_card" SET "meta" = "meta" #- '{"featured"}' WHERE ("meta" #> '{"featured"}') IS NOT NULL AND ("featured" IS NOT NULL OR NOT (jsonb_typeof("meta" #> '{"featured"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"featured"}') <> 'null'));;
+
+UPDATE "fg_tmv_card" SET "published" = (("meta" #>> '{"published"}' || CASE WHEN length("meta" #>> '{"published"}') = 10 THEN 'T00:00:00Z' ELSE '' END)::timestamptz AT TIME ZONE 'UTC') WHERE jsonb_typeof("meta" #> '{"published"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"published"}') <> 'null';;
+
+UPDATE "fg_tmv_card" SET "published" = NULL WHERE ("meta" #> '{"published"}') IS NOT NULL AND NOT (jsonb_typeof("meta" #> '{"published"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"published"}') <> 'null');;
+
+UPDATE "fg_tmv_card" SET "meta" = "meta" #- '{"published"}' WHERE ("meta" #> '{"published"}') IS NOT NULL AND ("published" IS NOT NULL OR NOT (jsonb_typeof("meta" #> '{"published"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"published"}') <> 'null'));;
+
+UPDATE "fg_tmv_card" SET "code" = "meta" #>> '{"code"}' WHERE jsonb_typeof("meta" #> '{"code"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"code"}') <> 'null';;
+
+UPDATE "fg_tmv_card" SET "code" = NULL WHERE ("meta" #> '{"code"}') IS NOT NULL AND NOT (jsonb_typeof("meta" #> '{"code"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"code"}') <> 'null');;
+
+UPDATE "fg_tmv_card" SET "meta" = "meta" #- '{"code"}' WHERE ("meta" #> '{"code"}') IS NOT NULL AND ("code" IS NOT NULL OR NOT (jsonb_typeof("meta" #> '{"code"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"code"}') <> 'null'));;
+
+===== 20261201_100200_000_tmv_card_update.sql =====
+-- Migration: tmv_card_update
+-- Field groups: tmv_card
+-- Entity scope: touched
+-- Settings: tmv_card (field group): fields.meta.fields.views (removed), fields.meta.fields.featured (removed), fields.meta.fields.published (removed), fields.meta.fields.code (removed), fields.stats.fields.views (added), fields.stats.fields.featured (added), fields.stats.fields.published (added), fields.stats.fields.code (added)
+-- Generated at: 2026-12-01T10:02:00.000Z
+-- Dialect: PostgreSQL
+
+-- UP
+UPDATE "fg_tmv_card" SET "stats" = "stats" #- '{"views"}' WHERE NOT (COALESCE(("meta" #> '{"views"}') IS NOT NULL, FALSE)) AND ("stats" #> '{"views"}') IS NOT NULL;;
+
+UPDATE "fg_tmv_card" SET "stats" = jsonb_set(COALESCE("stats", '{}'::jsonb), '{"views"}', "meta" #> '{"views"}', true) WHERE ("meta" #> '{"views"}') IS NOT NULL;;
+
+UPDATE "fg_tmv_card" SET "meta" = "meta" #- '{"views"}' WHERE ("meta" #> '{"views"}') IS NOT NULL AND ("stats" #> '{"views"}') IS NOT NULL;;
+
+UPDATE "fg_tmv_card" SET "stats" = "stats" #- '{"featured"}' WHERE NOT (COALESCE(("meta" #> '{"featured"}') IS NOT NULL, FALSE)) AND ("stats" #> '{"featured"}') IS NOT NULL;;
+
+UPDATE "fg_tmv_card" SET "stats" = jsonb_set(COALESCE("stats", '{}'::jsonb), '{"featured"}', "meta" #> '{"featured"}', true) WHERE ("meta" #> '{"featured"}') IS NOT NULL;;
+
+UPDATE "fg_tmv_card" SET "meta" = "meta" #- '{"featured"}' WHERE ("meta" #> '{"featured"}') IS NOT NULL AND ("stats" #> '{"featured"}') IS NOT NULL;;
+
+UPDATE "fg_tmv_card" SET "stats" = "stats" #- '{"published"}' WHERE NOT (COALESCE(("meta" #> '{"published"}') IS NOT NULL, FALSE)) AND ("stats" #> '{"published"}') IS NOT NULL;;
+
+UPDATE "fg_tmv_card" SET "stats" = jsonb_set(COALESCE("stats", '{}'::jsonb), '{"published"}', "meta" #> '{"published"}', true) WHERE ("meta" #> '{"published"}') IS NOT NULL;;
+
+UPDATE "fg_tmv_card" SET "meta" = "meta" #- '{"published"}' WHERE ("meta" #> '{"published"}') IS NOT NULL AND ("stats" #> '{"published"}') IS NOT NULL;;
+
+UPDATE "fg_tmv_card" SET "stats" = "stats" #- '{"code"}' WHERE NOT (COALESCE(("meta" #> '{"code"}') IS NOT NULL, FALSE)) AND ("stats" #> '{"code"}') IS NOT NULL;;
+
+UPDATE "fg_tmv_card" SET "stats" = jsonb_set(COALESCE("stats", '{}'::jsonb), '{"code"}', "meta" #> '{"code"}', true) WHERE ("meta" #> '{"code"}') IS NOT NULL;;
+
+UPDATE "fg_tmv_card" SET "meta" = "meta" #- '{"code"}' WHERE ("meta" #> '{"code"}') IS NOT NULL AND ("stats" #> '{"code"}') IS NOT NULL;;
+
+INSERT INTO "dynamic_field_groups" ("id", "slug", "label", "table_name", "fields", "source", "localized", "schema_hash", "migration_status", "created_at", "updated_at") VALUES ('97931895-0fea-dda6-ea97-4cd838b6569a', 'tmv_card', 'tmv_card', 'fg_tmv_card', '[{"name":"meta","type":"group","fields":[{"name":"note","type":"text"},{"name":"rank","type":"number"}]},{"name":"stats","type":"group","fields":[{"name":"total","type":"number"},{"name":"views","type":"number"},{"name":"featured","type":"checkbox"},{"name":"published","type":"date"},{"name":"code","type":"text","localized":false}]}]'::jsonb, 'ui', true, '7112c79ffa5395330abce830e295fd417bcdfcad97cfa070cfab420d01c8f3b9', 'applied', now(), now()) ON CONFLICT ("slug") DO UPDATE SET "label" = EXCLUDED."label", "fields" = EXCLUDED."fields", "localized" = EXCLUDED."localized", "schema_hash" = EXCLUDED."schema_hash", "updated_at" = EXCLUDED."updated_at";
+
+INSERT INTO "nextly_meta" ("key", "value", "updated_at") VALUES ('schema_version', to_jsonb('{"migration":null,"seq":1}'::text), now()) ON CONFLICT ("key") DO UPDATE SET "value" = to_jsonb(jsonb_build_object('migration', ("nextly_meta"."value" #>> '{}')::jsonb -> 'migration', 'seq', COALESCE((("nextly_meta"."value" #>> '{}')::jsonb ->> 'seq')::bigint, 0) + 1)::text), "updated_at" = now();;
+
+-- DOWN
+UPDATE "fg_tmv_card" SET "meta" = "meta" #- '{"views"}' WHERE NOT (COALESCE(("stats" #> '{"views"}') IS NOT NULL, FALSE)) AND ("meta" #> '{"views"}') IS NOT NULL;;
+
+UPDATE "fg_tmv_card" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"views"}', "stats" #> '{"views"}', true) WHERE ("stats" #> '{"views"}') IS NOT NULL;;
+
+UPDATE "fg_tmv_card" SET "stats" = "stats" #- '{"views"}' WHERE ("stats" #> '{"views"}') IS NOT NULL AND ("meta" #> '{"views"}') IS NOT NULL;;
+
+UPDATE "fg_tmv_card" SET "stats" = NULL WHERE ("stats" #> '{}') = '{}'::jsonb;;
+
+UPDATE "fg_tmv_card" SET "meta" = "meta" #- '{"featured"}' WHERE NOT (COALESCE(("stats" #> '{"featured"}') IS NOT NULL, FALSE)) AND ("meta" #> '{"featured"}') IS NOT NULL;;
+
+UPDATE "fg_tmv_card" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"featured"}', "stats" #> '{"featured"}', true) WHERE ("stats" #> '{"featured"}') IS NOT NULL;;
+
+UPDATE "fg_tmv_card" SET "stats" = "stats" #- '{"featured"}' WHERE ("stats" #> '{"featured"}') IS NOT NULL AND ("meta" #> '{"featured"}') IS NOT NULL;;
+
+UPDATE "fg_tmv_card" SET "stats" = NULL WHERE ("stats" #> '{}') = '{}'::jsonb;;
+
+UPDATE "fg_tmv_card" SET "meta" = "meta" #- '{"published"}' WHERE NOT (COALESCE(("stats" #> '{"published"}') IS NOT NULL, FALSE)) AND ("meta" #> '{"published"}') IS NOT NULL;;
+
+UPDATE "fg_tmv_card" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"published"}', "stats" #> '{"published"}', true) WHERE ("stats" #> '{"published"}') IS NOT NULL;;
+
+UPDATE "fg_tmv_card" SET "stats" = "stats" #- '{"published"}' WHERE ("stats" #> '{"published"}') IS NOT NULL AND ("meta" #> '{"published"}') IS NOT NULL;;
+
+UPDATE "fg_tmv_card" SET "stats" = NULL WHERE ("stats" #> '{}') = '{}'::jsonb;;
+
+UPDATE "fg_tmv_card" SET "meta" = "meta" #- '{"code"}' WHERE NOT (COALESCE(("stats" #> '{"code"}') IS NOT NULL, FALSE)) AND ("meta" #> '{"code"}') IS NOT NULL;;
+
+UPDATE "fg_tmv_card" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"code"}', "stats" #> '{"code"}', true) WHERE ("stats" #> '{"code"}') IS NOT NULL;;
+
+UPDATE "fg_tmv_card" SET "stats" = "stats" #- '{"code"}' WHERE ("stats" #> '{"code"}') IS NOT NULL AND ("meta" #> '{"code"}') IS NOT NULL;;
+
+UPDATE "fg_tmv_card" SET "stats" = NULL WHERE ("stats" #> '{}') = '{}'::jsonb;;
+
+===== 20261201_100300_000_tmv_card_update.sql =====
+-- Migration: tmv_card_update
+-- Field groups: tmv_card
+-- Entity scope: touched
+-- Settings: tmv_card (field group): fields.views (added), fields.featured (added), fields.published (added), fields.code (added), fields.stats.fields.views (removed), fields.stats.fields.featured (removed), fields.stats.fields.published (removed), fields.stats.fields.code (removed)
+-- Generated at: 2026-12-01T10:03:00.000Z
+-- Dialect: PostgreSQL
+
+-- UP
+CREATE TEMP TABLE "nextly_unkept_views" ("cannot_keep_views" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_unkept_views" ("cannot_keep_views") SELECT NULL FROM "fg_tmv_card" WHERE jsonb_typeof("stats" #> '{"views"}') IS NOT NULL AND jsonb_typeof("stats" #> '{"views"}') <> 'null' AND (CASE WHEN (CASE WHEN "stats" #>> '{"views"}' ~ '^-?[0-9]{1,10}$' THEN ("stats" #>> '{"views"}')::bigint BETWEEN -2147483648 AND 2147483647 ELSE FALSE END) THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TABLE "nextly_unkept_views";;
+
+CREATE TEMP TABLE "nextly_unkept_featured" ("cannot_keep_featured" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_unkept_featured" ("cannot_keep_featured") SELECT NULL FROM "fg_tmv_card" WHERE jsonb_typeof("stats" #> '{"featured"}') IS NOT NULL AND jsonb_typeof("stats" #> '{"featured"}') <> 'null' AND (CASE WHEN (jsonb_typeof("stats" #> '{"featured"}') = 'boolean' OR (jsonb_typeof("stats" #> '{"featured"}') = 'number' AND "stats" #>> '{"featured"}' IN ('0', '1')) OR (jsonb_typeof("stats" #> '{"featured"}') = 'string' AND "stats" #>> '{"featured"}' IN ('true', 'false'))) THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TABLE "nextly_unkept_featured";;
+
+CREATE TEMP TABLE "nextly_unkept_published" ("cannot_keep_published" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_unkept_published" ("cannot_keep_published") SELECT NULL FROM "fg_tmv_card" WHERE jsonb_typeof("stats" #> '{"published"}') IS NOT NULL AND jsonb_typeof("stats" #> '{"published"}') <> 'null' AND (CASE WHEN (jsonb_typeof("stats" #> '{"published"}') = 'string' AND (CASE WHEN "stats" #>> '{"published"}' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9]{2}:[0-9]{2}(:[0-9]{2}([.][0-9]{1,3})?)?(Z|[+-][0-9]{2}:[0-9]{2}))?$' AND substr("stats" #>> '{"published"}', 1, 4) <> '0000' AND substr("stats" #>> '{"published"}', 6, 2) BETWEEN '01' AND '12' THEN substr("stats" #>> '{"published"}', 9, 2) >= '01' AND substr("stats" #>> '{"published"}', 9, 2)::int <= extract(day from (date_trunc('month', (substr("stats" #>> '{"published"}', 1, 7) || '-01')::date) + interval '1 month' - interval '1 day')) AND (length("stats" #>> '{"published"}') = 10 OR (substr("stats" #>> '{"published"}', 12, 2) <= '23' AND substr("stats" #>> '{"published"}', 15, 2) <= '59' AND (substr("stats" #>> '{"published"}', 17, 1) <> ':' OR substr("stats" #>> '{"published"}', 18, 2) <= '59'))) AND (length("stats" #>> '{"published"}') = 10 OR right("stats" #>> '{"published"}', 1) = 'Z' OR (substr(right("stats" #>> '{"published"}', 6), 5, 2) <= '59' AND ((left(right("stats" #>> '{"published"}', 6), 1) = '+' AND substr(right("stats" #>> '{"published"}', 6), 2, 5) <= '14:00') OR (left(right("stats" #>> '{"published"}', 6), 1) = '-' AND substr(right("stats" #>> '{"published"}', 6), 2, 5) <= '13:59')))) ELSE FALSE END)) THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TABLE "nextly_unkept_published";;
+
+ALTER TABLE "fg_tmv_card" ADD COLUMN "code" text;
+
+ALTER TABLE "fg_tmv_card" ADD COLUMN "featured" bool;
+
+ALTER TABLE "fg_tmv_card" ADD COLUMN "published" timestamp;
+
+ALTER TABLE "fg_tmv_card" ADD COLUMN "views" int4;
+
+UPDATE "fg_tmv_card" SET "views" = ("stats" #>> '{"views"}')::int4 WHERE jsonb_typeof("stats" #> '{"views"}') IS NOT NULL AND jsonb_typeof("stats" #> '{"views"}') <> 'null';;
+
+UPDATE "fg_tmv_card" SET "views" = NULL WHERE ("stats" #> '{"views"}') IS NOT NULL AND NOT (jsonb_typeof("stats" #> '{"views"}') IS NOT NULL AND jsonb_typeof("stats" #> '{"views"}') <> 'null');;
+
+UPDATE "fg_tmv_card" SET "stats" = "stats" #- '{"views"}' WHERE ("stats" #> '{"views"}') IS NOT NULL AND ("views" IS NOT NULL OR NOT (jsonb_typeof("stats" #> '{"views"}') IS NOT NULL AND jsonb_typeof("stats" #> '{"views"}') <> 'null'));;
+
+UPDATE "fg_tmv_card" SET "featured" = ("stats" #>> '{"featured"}')::bool WHERE jsonb_typeof("stats" #> '{"featured"}') IS NOT NULL AND jsonb_typeof("stats" #> '{"featured"}') <> 'null';;
+
+UPDATE "fg_tmv_card" SET "featured" = NULL WHERE ("stats" #> '{"featured"}') IS NOT NULL AND NOT (jsonb_typeof("stats" #> '{"featured"}') IS NOT NULL AND jsonb_typeof("stats" #> '{"featured"}') <> 'null');;
+
+UPDATE "fg_tmv_card" SET "stats" = "stats" #- '{"featured"}' WHERE ("stats" #> '{"featured"}') IS NOT NULL AND ("featured" IS NOT NULL OR NOT (jsonb_typeof("stats" #> '{"featured"}') IS NOT NULL AND jsonb_typeof("stats" #> '{"featured"}') <> 'null'));;
+
+UPDATE "fg_tmv_card" SET "published" = (("stats" #>> '{"published"}' || CASE WHEN length("stats" #>> '{"published"}') = 10 THEN 'T00:00:00Z' ELSE '' END)::timestamptz AT TIME ZONE 'UTC') WHERE jsonb_typeof("stats" #> '{"published"}') IS NOT NULL AND jsonb_typeof("stats" #> '{"published"}') <> 'null';;
+
+UPDATE "fg_tmv_card" SET "published" = NULL WHERE ("stats" #> '{"published"}') IS NOT NULL AND NOT (jsonb_typeof("stats" #> '{"published"}') IS NOT NULL AND jsonb_typeof("stats" #> '{"published"}') <> 'null');;
+
+UPDATE "fg_tmv_card" SET "stats" = "stats" #- '{"published"}' WHERE ("stats" #> '{"published"}') IS NOT NULL AND ("published" IS NOT NULL OR NOT (jsonb_typeof("stats" #> '{"published"}') IS NOT NULL AND jsonb_typeof("stats" #> '{"published"}') <> 'null'));;
+
+UPDATE "fg_tmv_card" SET "code" = "stats" #>> '{"code"}' WHERE jsonb_typeof("stats" #> '{"code"}') IS NOT NULL AND jsonb_typeof("stats" #> '{"code"}') <> 'null';;
+
+UPDATE "fg_tmv_card" SET "code" = NULL WHERE ("stats" #> '{"code"}') IS NOT NULL AND NOT (jsonb_typeof("stats" #> '{"code"}') IS NOT NULL AND jsonb_typeof("stats" #> '{"code"}') <> 'null');;
+
+UPDATE "fg_tmv_card" SET "stats" = "stats" #- '{"code"}' WHERE ("stats" #> '{"code"}') IS NOT NULL AND ("code" IS NOT NULL OR NOT (jsonb_typeof("stats" #> '{"code"}') IS NOT NULL AND jsonb_typeof("stats" #> '{"code"}') <> 'null'));;
+
+INSERT INTO "dynamic_field_groups" ("id", "slug", "label", "table_name", "fields", "source", "localized", "schema_hash", "migration_status", "created_at", "updated_at") VALUES ('97931895-0fea-dda6-ea97-4cd838b6569a', 'tmv_card', 'tmv_card', 'fg_tmv_card', '[{"name":"views","type":"number"},{"name":"featured","type":"checkbox"},{"name":"published","type":"date"},{"name":"code","type":"text","localized":false},{"name":"meta","type":"group","fields":[{"name":"note","type":"text"},{"name":"rank","type":"number"}]},{"name":"stats","type":"group","fields":[{"name":"total","type":"number"}]}]'::jsonb, 'ui', true, '0a3b5eb226ae37cc48719dfec70cf5fba7d26478ce56ee5572a554666427d0c5', 'applied', now(), now()) ON CONFLICT ("slug") DO UPDATE SET "label" = EXCLUDED."label", "fields" = EXCLUDED."fields", "localized" = EXCLUDED."localized", "schema_hash" = EXCLUDED."schema_hash", "updated_at" = EXCLUDED."updated_at";
+
+INSERT INTO "nextly_meta" ("key", "value", "updated_at") VALUES ('schema_version', to_jsonb('{"migration":null,"seq":1}'::text), now()) ON CONFLICT ("key") DO UPDATE SET "value" = to_jsonb(jsonb_build_object('migration', ("nextly_meta"."value" #>> '{}')::jsonb -> 'migration', 'seq', COALESCE((("nextly_meta"."value" #>> '{}')::jsonb ->> 'seq')::bigint, 0) + 1)::text), "updated_at" = now();;
+
+-- DOWN
+CREATE TEMP TABLE "nextly_unkept_published" ("cannot_keep_published" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_unkept_published" ("cannot_keep_published") SELECT NULL FROM "fg_tmv_card" WHERE "published" IS NOT NULL AND (CASE WHEN extract(year from "published") BETWEEN 1 AND 9999 THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TABLE "nextly_unkept_published";;
+
+UPDATE "fg_tmv_card" SET "stats" = jsonb_set(COALESCE("stats", '{}'::jsonb), '{"views"}', 'null'::jsonb, true) WHERE "views" IS NULL;;
+
+UPDATE "fg_tmv_card" SET "stats" = jsonb_set(COALESCE("stats", '{}'::jsonb), '{"views"}', to_jsonb("views"), true) WHERE "views" IS NOT NULL;;
+
+UPDATE "fg_tmv_card" SET "stats" = jsonb_set(COALESCE("stats", '{}'::jsonb), '{"featured"}', 'null'::jsonb, true) WHERE "featured" IS NULL;;
+
+UPDATE "fg_tmv_card" SET "stats" = jsonb_set(COALESCE("stats", '{}'::jsonb), '{"featured"}', to_jsonb("featured"), true) WHERE "featured" IS NOT NULL;;
+
+UPDATE "fg_tmv_card" SET "stats" = jsonb_set(COALESCE("stats", '{}'::jsonb), '{"published"}', 'null'::jsonb, true) WHERE "published" IS NULL;;
+
+UPDATE "fg_tmv_card" SET "stats" = jsonb_set(COALESCE("stats", '{}'::jsonb), '{"published"}', to_jsonb(to_char("published", 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')), true) WHERE "published" IS NOT NULL;;
+
+UPDATE "fg_tmv_card" SET "stats" = jsonb_set(COALESCE("stats", '{}'::jsonb), '{"code"}', 'null'::jsonb, true) WHERE "code" IS NULL;;
+
+UPDATE "fg_tmv_card" SET "stats" = jsonb_set(COALESCE("stats", '{}'::jsonb), '{"code"}', to_jsonb("code"), true) WHERE "code" IS NOT NULL;;
+
+ALTER TABLE "fg_tmv_card" DROP COLUMN "views";
+
+ALTER TABLE "fg_tmv_card" DROP COLUMN "published";
+
+ALTER TABLE "fg_tmv_card" DROP COLUMN "featured";
+
+ALTER TABLE "fg_tmv_card" DROP COLUMN "code";
+
+===== meta/20261201_100100_000_tmv_card_update.snapshot.json =====
+{
+  "entities": {
+    "collections": {
+      "tmv_pages": {
+        "settings": {
+          "fields": [
+            {
+              "component": "tmv_card",
+              "name": "card",
+              "type": "component"
+            }
+          ],
+          "labels": {
+            "plural": "tmv_pagess",
+            "singular": "tmv_pages"
+          },
+          "localized": true,
+          "slug": "tmv_pages",
+          "status": false
+        },
+        "source": "builder"
+      }
+    },
+    "fieldGroups": {
+      "tmv_card": {
+        "settings": {
+          "fields": [
+            {
+              "fields": [
+                {
+                  "name": "note",
+                  "type": "text"
+                },
+                {
+                  "name": "rank",
+                  "type": "number"
+                },
+                {
+                  "name": "views",
+                  "type": "number"
+                },
+                {
+                  "name": "featured",
+                  "type": "checkbox"
+                },
+                {
+                  "name": "published",
+                  "type": "date"
+                },
+                {
+                  "localized": false,
+                  "name": "code",
+                  "type": "text"
+                }
+              ],
+              "name": "meta",
+              "type": "group"
+            },
+            {
+              "fields": [
+                {
+                  "name": "total",
+                  "type": "number"
+                }
+              ],
+              "name": "stats",
+              "type": "group"
+            }
+          ],
+          "labels": {
+            "plural": "tmv_card",
+            "singular": "tmv_card"
+          },
+          "localized": true,
+          "slug": "tmv_card"
+        },
+        "source": "builder"
+      }
+    },
+    "singles": {}
+  },
+  "fieldGroupStorage": "current",
+  "migration": "20261201_100100_000_tmv_card_update",
+  "migrationHash": "4d521ea3512a7f928fa4f0bb3a033790eef5efbbe72b647c7366fec8c9c6d853",
+  "parent": "20261201_100000_000_tmv_pages_create",
+  "permissions": {
+    "app": {},
+    "collections": {
+      "tmv_pages": {
+        "create-tmv_pages": {
+          "action": "create",
+          "danger": false,
+          "description": "Permission to create tmv_pages",
+          "group": null,
+          "name": "Create Tmv_pages",
+          "resource": "tmv_pages"
+        },
+        "delete-tmv_pages": {
+          "action": "delete",
+          "danger": false,
+          "description": "Permission to delete tmv_pages",
+          "group": null,
+          "name": "Delete Tmv_pages",
+          "resource": "tmv_pages"
+        },
+        "empty-tmv_pages": {
+          "action": "empty",
+          "danger": false,
+          "description": "Permission to remove deleted tmv_pages from the trash for good",
+          "group": "trash",
+          "name": "Empty trash for Tmv_pages",
+          "resource": "tmv_pages"
+        },
+        "publish-tmv_pages": {
+          "action": "publish",
+          "danger": false,
+          "description": "Permission to publish tmv_pages",
+          "group": null,
+          "name": "Publish Tmv_pages",
+          "resource": "tmv_pages"
+        },
+        "read-tmv_pages": {
+          "action": "read",
+          "danger": false,
+          "description": "Permission to read tmv_pages",
+          "group": null,
+          "name": "Read Tmv_pages",
+          "resource": "tmv_pages"
+        },
+        "restore-tmv_pages": {
+          "action": "restore",
+          "danger": false,
+          "description": "Permission to restore tmv_pages from the trash",
+          "group": "trash",
+          "name": "Restore Tmv_pages from trash",
+          "resource": "tmv_pages"
+        },
+        "unpublish-tmv_pages": {
+          "action": "unpublish",
+          "danger": false,
+          "description": "Permission to unpublish tmv_pages",
+          "group": null,
+          "name": "Unpublish Tmv_pages",
+          "resource": "tmv_pages"
+        },
+        "update-tmv_pages": {
+          "action": "update",
+          "danger": false,
+          "description": "Permission to update tmv_pages",
+          "group": null,
+          "name": "Update Tmv_pages",
+          "resource": "tmv_pages"
+        }
+      }
+    },
+    "plugins": {},
+    "singles": {}
+  },
+  "snapshot": {
+    "tables": [
+      {
+        "columns": [
+          {
+            "name": "_changed_at",
+            "nullable": true,
+            "type": "timestamp"
+          },
+          {
+            "name": "_changed_by_id",
+            "nullable": true,
+            "type": "text"
+          },
+          {
+            "name": "_changed_by_kind",
+            "nullable": true,
+            "type": "varchar"
+          },
+          {
+            "name": "_changed_by_principal_kind",
+            "nullable": true,
+            "type": "varchar"
+          },
+          {
+            "default": "1",
+            "name": "_revision",
+            "nullable": false,
+            "type": "int4"
+          },
+          {
+            "default": "now()",
+            "name": "created_at",
+            "nullable": true,
+            "type": "timestamp"
+          },
+          {
+            "name": "created_by",
+            "nullable": true,
+            "type": "text"
+          },
+          {
+            "name": "id",
+            "nullable": false,
+            "primaryKey": true,
+            "type": "text"
+          },
+          {
+            "name": "slug",
+            "nullable": false,
+            "type": "text"
+          },
+          {
+            "name": "title",
+            "nullable": false,
+            "type": "text"
+          },
+          {
+            "default": "now()",
+            "name": "updated_at",
+            "nullable": true,
+            "type": "timestamp"
+          }
+        ],
+        "indexes": [
+          {
+            "columns": [
+              "created_at"
+            ],
+            "name": "idx_dc_tmv_pages_created_at",
+            "unique": false
+          },
+          {
+            "columns": [
+              "created_by"
+            ],
+            "name": "idx_dc_tmv_pages_created_by",
+            "unique": false
+          },
+          {
+            "columns": [
+              "slug"
+            ],
+            "name": "idx_dc_tmv_pages_slug",
+            "unique": true
+          }
+        ],
+        "localized": true,
+        "name": "dc_tmv_pages"
+      },
+      {
+        "columns": [
+          {
+            "name": "_field_group_type",
+            "nullable": true,
+            "type": "varchar"
+          },
+          {
+            "default": "0",
+            "name": "_order",
+            "nullable": true,
+            "type": "int4"
+          },
+          {
+            "name": "_parent_field",
+            "nullable": false,
+            "type": "varchar"
+          },
+          {
+            "name": "_parent_id",
+            "nullable": false,
+            "type": "text"
+          },
+          {
+            "name": "_parent_table",
+            "nullable": false,
+            "type": "varchar"
+          },
+          {
+            "default": "NOW()",
+            "name": "created_at",
+            "nullable": false,
+            "type": "timestamp"
+          },
+          {
+            "name": "id",
+            "nullable": false,
+            "primaryKey": true,
+            "type": "text"
+          },
+          {
+            "name": "meta",
+            "nullable": true,
+            "type": "jsonb"
+          },
+          {
+            "name": "stats",
+            "nullable": true,
+            "type": "jsonb"
+          },
+          {
+            "default": "NOW()",
+            "name": "updated_at",
+            "nullable": false,
+            "type": "timestamp"
+          }
+        ],
+        "indexes": [
+          {
+            "columns": [
+              "created_at"
+            ],
+            "name": "idx_fg_tmv_card_created_at",
+            "unique": false
+          },
+          {
+            "columns": [
+              "_parent_id",
+              "_parent_table",
+              "_parent_field"
+            ],
+            "name": "idx_fg_tmv_card_parent",
+            "unique": false
+          }
+        ],
+        "localized": true,
+        "localizedColumns": [],
+        "name": "fg_tmv_card",
+        "overlayColumns": [
+          "meta"
+        ]
+      }
+    ]
+  },
+  "translatedFieldsRecorded": true,
+  "version": 2
+}
+
+===== meta/20261201_100200_000_tmv_card_update.snapshot.json =====
+{
+  "entities": {
+    "collections": {
+      "tmv_pages": {
+        "settings": {
+          "fields": [
+            {
+              "component": "tmv_card",
+              "name": "card",
+              "type": "component"
+            }
+          ],
+          "labels": {
+            "plural": "tmv_pagess",
+            "singular": "tmv_pages"
+          },
+          "localized": true,
+          "slug": "tmv_pages",
+          "status": false
+        },
+        "source": "builder"
+      }
+    },
+    "fieldGroups": {
+      "tmv_card": {
+        "settings": {
+          "fields": [
+            {
+              "fields": [
+                {
+                  "name": "note",
+                  "type": "text"
+                },
+                {
+                  "name": "rank",
+                  "type": "number"
+                }
+              ],
+              "name": "meta",
+              "type": "group"
+            },
+            {
+              "fields": [
+                {
+                  "name": "total",
+                  "type": "number"
+                },
+                {
+                  "name": "views",
+                  "type": "number"
+                },
+                {
+                  "name": "featured",
+                  "type": "checkbox"
+                },
+                {
+                  "name": "published",
+                  "type": "date"
+                },
+                {
+                  "localized": false,
+                  "name": "code",
+                  "type": "text"
+                }
+              ],
+              "name": "stats",
+              "type": "group"
+            }
+          ],
+          "labels": {
+            "plural": "tmv_card",
+            "singular": "tmv_card"
+          },
+          "localized": true,
+          "slug": "tmv_card"
+        },
+        "source": "builder"
+      }
+    },
+    "singles": {}
+  },
+  "fieldGroupStorage": "current",
+  "migration": "20261201_100200_000_tmv_card_update",
+  "migrationHash": "294b591b63a069ef90ad5596e96bbdad5586c301ad5e18da2269cb6561fb429a",
+  "parent": "20261201_100100_000_tmv_card_update",
+  "permissions": {
+    "app": {},
+    "collections": {
+      "tmv_pages": {
+        "create-tmv_pages": {
+          "action": "create",
+          "danger": false,
+          "description": "Permission to create tmv_pages",
+          "group": null,
+          "name": "Create Tmv_pages",
+          "resource": "tmv_pages"
+        },
+        "delete-tmv_pages": {
+          "action": "delete",
+          "danger": false,
+          "description": "Permission to delete tmv_pages",
+          "group": null,
+          "name": "Delete Tmv_pages",
+          "resource": "tmv_pages"
+        },
+        "empty-tmv_pages": {
+          "action": "empty",
+          "danger": false,
+          "description": "Permission to remove deleted tmv_pages from the trash for good",
+          "group": "trash",
+          "name": "Empty trash for Tmv_pages",
+          "resource": "tmv_pages"
+        },
+        "publish-tmv_pages": {
+          "action": "publish",
+          "danger": false,
+          "description": "Permission to publish tmv_pages",
+          "group": null,
+          "name": "Publish Tmv_pages",
+          "resource": "tmv_pages"
+        },
+        "read-tmv_pages": {
+          "action": "read",
+          "danger": false,
+          "description": "Permission to read tmv_pages",
+          "group": null,
+          "name": "Read Tmv_pages",
+          "resource": "tmv_pages"
+        },
+        "restore-tmv_pages": {
+          "action": "restore",
+          "danger": false,
+          "description": "Permission to restore tmv_pages from the trash",
+          "group": "trash",
+          "name": "Restore Tmv_pages from trash",
+          "resource": "tmv_pages"
+        },
+        "unpublish-tmv_pages": {
+          "action": "unpublish",
+          "danger": false,
+          "description": "Permission to unpublish tmv_pages",
+          "group": null,
+          "name": "Unpublish Tmv_pages",
+          "resource": "tmv_pages"
+        },
+        "update-tmv_pages": {
+          "action": "update",
+          "danger": false,
+          "description": "Permission to update tmv_pages",
+          "group": null,
+          "name": "Update Tmv_pages",
+          "resource": "tmv_pages"
+        }
+      }
+    },
+    "plugins": {},
+    "singles": {}
+  },
+  "snapshot": {
+    "tables": [
+      {
+        "columns": [
+          {
+            "name": "_changed_at",
+            "nullable": true,
+            "type": "timestamp"
+          },
+          {
+            "name": "_changed_by_id",
+            "nullable": true,
+            "type": "text"
+          },
+          {
+            "name": "_changed_by_kind",
+            "nullable": true,
+            "type": "varchar"
+          },
+          {
+            "name": "_changed_by_principal_kind",
+            "nullable": true,
+            "type": "varchar"
+          },
+          {
+            "default": "1",
+            "name": "_revision",
+            "nullable": false,
+            "type": "int4"
+          },
+          {
+            "default": "now()",
+            "name": "created_at",
+            "nullable": true,
+            "type": "timestamp"
+          },
+          {
+            "name": "created_by",
+            "nullable": true,
+            "type": "text"
+          },
+          {
+            "name": "id",
+            "nullable": false,
+            "primaryKey": true,
+            "type": "text"
+          },
+          {
+            "name": "slug",
+            "nullable": false,
+            "type": "text"
+          },
+          {
+            "name": "title",
+            "nullable": false,
+            "type": "text"
+          },
+          {
+            "default": "now()",
+            "name": "updated_at",
+            "nullable": true,
+            "type": "timestamp"
+          }
+        ],
+        "indexes": [
+          {
+            "columns": [
+              "created_at"
+            ],
+            "name": "idx_dc_tmv_pages_created_at",
+            "unique": false
+          },
+          {
+            "columns": [
+              "created_by"
+            ],
+            "name": "idx_dc_tmv_pages_created_by",
+            "unique": false
+          },
+          {
+            "columns": [
+              "slug"
+            ],
+            "name": "idx_dc_tmv_pages_slug",
+            "unique": true
+          }
+        ],
+        "localized": true,
+        "name": "dc_tmv_pages"
+      },
+      {
+        "columns": [
+          {
+            "name": "_field_group_type",
+            "nullable": true,
+            "type": "varchar"
+          },
+          {
+            "default": "0",
+            "name": "_order",
+            "nullable": true,
+            "type": "int4"
+          },
+          {
+            "name": "_parent_field",
+            "nullable": false,
+            "type": "varchar"
+          },
+          {
+            "name": "_parent_id",
+            "nullable": false,
+            "type": "text"
+          },
+          {
+            "name": "_parent_table",
+            "nullable": false,
+            "type": "varchar"
+          },
+          {
+            "default": "NOW()",
+            "name": "created_at",
+            "nullable": false,
+            "type": "timestamp"
+          },
+          {
+            "name": "id",
+            "nullable": false,
+            "primaryKey": true,
+            "type": "text"
+          },
+          {
+            "name": "meta",
+            "nullable": true,
+            "type": "jsonb"
+          },
+          {
+            "name": "stats",
+            "nullable": true,
+            "type": "jsonb"
+          },
+          {
+            "default": "NOW()",
+            "name": "updated_at",
+            "nullable": false,
+            "type": "timestamp"
+          }
+        ],
+        "indexes": [
+          {
+            "columns": [
+              "created_at"
+            ],
+            "name": "idx_fg_tmv_card_created_at",
+            "unique": false
+          },
+          {
+            "columns": [
+              "_parent_id",
+              "_parent_table",
+              "_parent_field"
+            ],
+            "name": "idx_fg_tmv_card_parent",
+            "unique": false
+          }
+        ],
+        "localized": true,
+        "localizedColumns": [],
+        "name": "fg_tmv_card",
+        "overlayColumns": [
+          "meta"
+        ]
+      }
+    ]
+  },
+  "translatedFieldsRecorded": true,
+  "version": 2
+}
+
+===== meta/20261201_100300_000_tmv_card_update.snapshot.json =====
+{
+  "entities": {
+    "collections": {
+      "tmv_pages": {
+        "settings": {
+          "fields": [
+            {
+              "component": "tmv_card",
+              "name": "card",
+              "type": "component"
+            }
+          ],
+          "labels": {
+            "plural": "tmv_pagess",
+            "singular": "tmv_pages"
+          },
+          "localized": true,
+          "slug": "tmv_pages",
+          "status": false
+        },
+        "source": "builder"
+      }
+    },
+    "fieldGroups": {
+      "tmv_card": {
+        "settings": {
+          "fields": [
+            {
+              "name": "views",
+              "type": "number"
+            },
+            {
+              "name": "featured",
+              "type": "checkbox"
+            },
+            {
+              "name": "published",
+              "type": "date"
+            },
+            {
+              "localized": false,
+              "name": "code",
+              "type": "text"
+            },
+            {
+              "fields": [
+                {
+                  "name": "note",
+                  "type": "text"
+                },
+                {
+                  "name": "rank",
+                  "type": "number"
+                }
+              ],
+              "name": "meta",
+              "type": "group"
+            },
+            {
+              "fields": [
+                {
+                  "name": "total",
+                  "type": "number"
+                }
+              ],
+              "name": "stats",
+              "type": "group"
+            }
+          ],
+          "labels": {
+            "plural": "tmv_card",
+            "singular": "tmv_card"
+          },
+          "localized": true,
+          "slug": "tmv_card"
+        },
+        "source": "builder"
+      }
+    },
+    "singles": {}
+  },
+  "fieldGroupStorage": "current",
+  "migration": "20261201_100300_000_tmv_card_update",
+  "migrationHash": "35cf68151b1b2c7e344c29f5fd218c226871ab051f850d999f9aa2db342bfd6d",
+  "parent": "20261201_100200_000_tmv_card_update",
+  "permissions": {
+    "app": {},
+    "collections": {
+      "tmv_pages": {
+        "create-tmv_pages": {
+          "action": "create",
+          "danger": false,
+          "description": "Permission to create tmv_pages",
+          "group": null,
+          "name": "Create Tmv_pages",
+          "resource": "tmv_pages"
+        },
+        "delete-tmv_pages": {
+          "action": "delete",
+          "danger": false,
+          "description": "Permission to delete tmv_pages",
+          "group": null,
+          "name": "Delete Tmv_pages",
+          "resource": "tmv_pages"
+        },
+        "empty-tmv_pages": {
+          "action": "empty",
+          "danger": false,
+          "description": "Permission to remove deleted tmv_pages from the trash for good",
+          "group": "trash",
+          "name": "Empty trash for Tmv_pages",
+          "resource": "tmv_pages"
+        },
+        "publish-tmv_pages": {
+          "action": "publish",
+          "danger": false,
+          "description": "Permission to publish tmv_pages",
+          "group": null,
+          "name": "Publish Tmv_pages",
+          "resource": "tmv_pages"
+        },
+        "read-tmv_pages": {
+          "action": "read",
+          "danger": false,
+          "description": "Permission to read tmv_pages",
+          "group": null,
+          "name": "Read Tmv_pages",
+          "resource": "tmv_pages"
+        },
+        "restore-tmv_pages": {
+          "action": "restore",
+          "danger": false,
+          "description": "Permission to restore tmv_pages from the trash",
+          "group": "trash",
+          "name": "Restore Tmv_pages from trash",
+          "resource": "tmv_pages"
+        },
+        "unpublish-tmv_pages": {
+          "action": "unpublish",
+          "danger": false,
+          "description": "Permission to unpublish tmv_pages",
+          "group": null,
+          "name": "Unpublish Tmv_pages",
+          "resource": "tmv_pages"
+        },
+        "update-tmv_pages": {
+          "action": "update",
+          "danger": false,
+          "description": "Permission to update tmv_pages",
+          "group": null,
+          "name": "Update Tmv_pages",
+          "resource": "tmv_pages"
+        }
+      }
+    },
+    "plugins": {},
+    "singles": {}
+  },
+  "snapshot": {
+    "tables": [
+      {
+        "columns": [
+          {
+            "name": "_changed_at",
+            "nullable": true,
+            "type": "timestamp"
+          },
+          {
+            "name": "_changed_by_id",
+            "nullable": true,
+            "type": "text"
+          },
+          {
+            "name": "_changed_by_kind",
+            "nullable": true,
+            "type": "varchar"
+          },
+          {
+            "name": "_changed_by_principal_kind",
+            "nullable": true,
+            "type": "varchar"
+          },
+          {
+            "default": "1",
+            "name": "_revision",
+            "nullable": false,
+            "type": "int4"
+          },
+          {
+            "default": "now()",
+            "name": "created_at",
+            "nullable": true,
+            "type": "timestamp"
+          },
+          {
+            "name": "created_by",
+            "nullable": true,
+            "type": "text"
+          },
+          {
+            "name": "id",
+            "nullable": false,
+            "primaryKey": true,
+            "type": "text"
+          },
+          {
+            "name": "slug",
+            "nullable": false,
+            "type": "text"
+          },
+          {
+            "name": "title",
+            "nullable": false,
+            "type": "text"
+          },
+          {
+            "default": "now()",
+            "name": "updated_at",
+            "nullable": true,
+            "type": "timestamp"
+          }
+        ],
+        "indexes": [
+          {
+            "columns": [
+              "created_at"
+            ],
+            "name": "idx_dc_tmv_pages_created_at",
+            "unique": false
+          },
+          {
+            "columns": [
+              "created_by"
+            ],
+            "name": "idx_dc_tmv_pages_created_by",
+            "unique": false
+          },
+          {
+            "columns": [
+              "slug"
+            ],
+            "name": "idx_dc_tmv_pages_slug",
+            "unique": true
+          }
+        ],
+        "localized": true,
+        "name": "dc_tmv_pages"
+      },
+      {
+        "columns": [
+          {
+            "name": "_field_group_type",
+            "nullable": true,
+            "type": "varchar"
+          },
+          {
+            "default": "0",
+            "name": "_order",
+            "nullable": true,
+            "type": "int4"
+          },
+          {
+            "name": "_parent_field",
+            "nullable": false,
+            "type": "varchar"
+          },
+          {
+            "name": "_parent_id",
+            "nullable": false,
+            "type": "text"
+          },
+          {
+            "name": "_parent_table",
+            "nullable": false,
+            "type": "varchar"
+          },
+          {
+            "name": "code",
+            "nullable": true,
+            "type": "text"
+          },
+          {
+            "default": "NOW()",
+            "name": "created_at",
+            "nullable": false,
+            "type": "timestamp"
+          },
+          {
+            "name": "featured",
+            "nullable": true,
+            "type": "bool"
+          },
+          {
+            "name": "id",
+            "nullable": false,
+            "primaryKey": true,
+            "type": "text"
+          },
+          {
+            "name": "meta",
+            "nullable": true,
+            "type": "jsonb"
+          },
+          {
+            "name": "published",
+            "nullable": true,
+            "type": "timestamp"
+          },
+          {
+            "name": "stats",
+            "nullable": true,
+            "type": "jsonb"
+          },
+          {
+            "default": "NOW()",
+            "name": "updated_at",
+            "nullable": false,
+            "type": "timestamp"
+          },
+          {
+            "name": "views",
+            "nullable": true,
+            "type": "int4"
+          }
+        ],
+        "indexes": [
+          {
+            "columns": [
+              "created_at"
+            ],
+            "name": "idx_fg_tmv_card_created_at",
+            "unique": false
+          },
+          {
+            "columns": [
+              "_parent_id",
+              "_parent_table",
+              "_parent_field"
+            ],
+            "name": "idx_fg_tmv_card_parent",
+            "unique": false
+          }
+        ],
+        "localized": true,
+        "localizedColumns": [],
+        "name": "fg_tmv_card",
+        "overlayColumns": [
+          "meta"
+        ]
+      }
+    ]
+  },
+  "translatedFieldsRecorded": true,
+  "version": 2
+}

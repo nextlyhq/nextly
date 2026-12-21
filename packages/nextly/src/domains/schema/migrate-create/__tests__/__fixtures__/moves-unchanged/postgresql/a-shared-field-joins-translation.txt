@@ -1,0 +1,435 @@
+===== 20261201_105959_997_joins_localization_posts.sql =====
+-- Migration: 20261201_105959_997_joins_localization_posts
+-- Collections: posts
+-- Entity scope: touched
+-- Generated: localization companion (joins) (i18n)
+-- Localization: {"version":3,"kind":"joins","entity":"collection","spec":{"dialect":"postgresql","collection":"posts","mainTable":"dc_posts","companionTable":"dc_posts_locales","defaultLocale":"en","parentIdType":"TEXT","columns":[{"name":"code","kind":"text","length":255}],"status":false}}
+
+-- UP
+ALTER TABLE "dc_posts_locales" ADD COLUMN "code" TEXT;
+
+INSERT INTO "dc_posts_locales" ("_parent", "_locale", "code") SELECT "dc_posts"."id", 'en', "dc_posts"."code" FROM "dc_posts" WHERE NOT EXISTS (SELECT 1 FROM "dc_posts_locales" WHERE "dc_posts_locales"."_parent" = "dc_posts"."id" AND "dc_posts_locales"."_locale" = 'en');
+
+UPDATE "dc_posts_locales" SET "code" = (SELECT "code" FROM "dc_posts" WHERE "dc_posts"."id" = "dc_posts_locales"."_parent") WHERE "dc_posts_locales"."_locale" = 'en';
+
+-- DOWN
+INSERT INTO "nextly_i18n_archive" ("collection", "entity_kind", "entry_id", "locale", "field", "value") SELECT 'posts', 'collection', "source"."_parent", "source"."_locale", 'code', CAST("source"."code" AS TEXT) FROM "dc_posts_locales" "source" WHERE 1 = 1 AND ((SELECT "archived"."value" FROM "nextly_i18n_archive" "archived" WHERE "archived"."collection" = 'posts' AND "archived"."entity_kind" = 'collection' AND "archived"."entry_id" = CAST("source"."_parent" AS TEXT) AND "archived"."locale" = "source"."_locale" AND "archived"."field" = 'code' ORDER BY "archived"."id" DESC LIMIT 1)) IS DISTINCT FROM (CAST("source"."code" AS TEXT));
+
+UPDATE "dc_posts" SET "code" = (SELECT "code" FROM "dc_posts_locales" WHERE "dc_posts_locales"."_parent" = "dc_posts"."id" ORDER BY ("dc_posts_locales"."_locale" = 'en') DESC, "dc_posts_locales"."_locale" ASC LIMIT 1) WHERE EXISTS (SELECT 1 FROM "dc_posts_locales" WHERE "dc_posts_locales"."_parent" = "dc_posts"."id");
+
+ALTER TABLE "dc_posts_locales" DROP COLUMN "code";
+
+===== 20261201_105959_998_joins_localization_home.sql =====
+-- Migration: 20261201_105959_998_joins_localization_home
+-- Singles: home
+-- Entity scope: touched
+-- Generated: localization companion (joins) (i18n)
+-- Localization: {"version":3,"kind":"joins","entity":"single","spec":{"dialect":"postgresql","collection":"home","mainTable":"single_home","companionTable":"single_home_locales","defaultLocale":"en","parentIdType":"TEXT","columns":[{"name":"code","kind":"text","length":255}],"status":false}}
+
+-- UP
+ALTER TABLE "single_home_locales" ADD COLUMN "code" TEXT;
+
+INSERT INTO "single_home_locales" ("_parent", "_locale", "code") SELECT "single_home"."id", 'en', "single_home"."code" FROM "single_home" WHERE NOT EXISTS (SELECT 1 FROM "single_home_locales" WHERE "single_home_locales"."_parent" = "single_home"."id" AND "single_home_locales"."_locale" = 'en');
+
+UPDATE "single_home_locales" SET "code" = (SELECT "code" FROM "single_home" WHERE "single_home"."id" = "single_home_locales"."_parent") WHERE "single_home_locales"."_locale" = 'en';
+
+-- DOWN
+INSERT INTO "nextly_i18n_archive" ("collection", "entity_kind", "entry_id", "locale", "field", "value") SELECT 'home', 'single', "source"."_parent", "source"."_locale", 'code', CAST("source"."code" AS TEXT) FROM "single_home_locales" "source" WHERE 1 = 1 AND ((SELECT "archived"."value" FROM "nextly_i18n_archive" "archived" WHERE "archived"."collection" = 'home' AND "archived"."entity_kind" = 'single' AND "archived"."entry_id" = CAST("source"."_parent" AS TEXT) AND "archived"."locale" = "source"."_locale" AND "archived"."field" = 'code' ORDER BY "archived"."id" DESC LIMIT 1)) IS DISTINCT FROM (CAST("source"."code" AS TEXT));
+
+UPDATE "single_home" SET "code" = (SELECT "code" FROM "single_home_locales" WHERE "single_home_locales"."_parent" = "single_home"."id" ORDER BY ("single_home_locales"."_locale" = 'en') DESC, "single_home_locales"."_locale" ASC LIMIT 1) WHERE EXISTS (SELECT 1 FROM "single_home_locales" WHERE "single_home_locales"."_parent" = "single_home"."id");
+
+ALTER TABLE "single_home_locales" DROP COLUMN "code";
+
+===== 20261201_105959_999_joins_localization_card.sql =====
+-- Migration: 20261201_105959_999_joins_localization_card
+-- Field groups: card
+-- Entity scope: touched
+-- Generated: localization companion (joins) (i18n)
+-- Localization: {"version":3,"kind":"joins","entity":"fieldGroup","spec":{"dialect":"postgresql","collection":"card","mainTable":"comp_card","companionTable":"comp_card_locales","defaultLocale":"en","parentIdType":"TEXT","columns":[{"name":"code","kind":"text","length":255}],"status":false}}
+
+-- UP
+ALTER TABLE "comp_card_locales" ADD COLUMN "code" TEXT;
+
+INSERT INTO "comp_card_locales" ("_parent", "_locale", "code") SELECT "comp_card"."id", 'en', "comp_card"."code" FROM "comp_card" WHERE NOT EXISTS (SELECT 1 FROM "comp_card_locales" WHERE "comp_card_locales"."_parent" = "comp_card"."id" AND "comp_card_locales"."_locale" = 'en');
+
+UPDATE "comp_card_locales" SET "code" = (SELECT "code" FROM "comp_card" WHERE "comp_card"."id" = "comp_card_locales"."_parent") WHERE "comp_card_locales"."_locale" = 'en';
+
+-- DOWN
+INSERT INTO "nextly_i18n_archive" ("collection", "entity_kind", "entry_id", "locale", "field", "value") SELECT 'card', 'fieldGroup', "source"."_parent", "source"."_locale", 'code', CAST("source"."code" AS TEXT) FROM "comp_card_locales" "source" WHERE 1 = 1 AND ((SELECT "archived"."value" FROM "nextly_i18n_archive" "archived" WHERE "archived"."collection" = 'card' AND "archived"."entity_kind" = 'fieldGroup' AND "archived"."entry_id" = CAST("source"."_parent" AS TEXT) AND "archived"."locale" = "source"."_locale" AND "archived"."field" = 'code' ORDER BY "archived"."id" DESC LIMIT 1)) IS DISTINCT FROM (CAST("source"."code" AS TEXT));
+
+UPDATE "comp_card" SET "code" = (SELECT "code" FROM "comp_card_locales" WHERE "comp_card_locales"."_parent" = "comp_card"."id" ORDER BY ("comp_card_locales"."_locale" = 'en') DESC, "comp_card_locales"."_locale" ASC LIMIT 1) WHERE EXISTS (SELECT 1 FROM "comp_card_locales" WHERE "comp_card_locales"."_parent" = "comp_card"."id");
+
+ALTER TABLE "comp_card_locales" DROP COLUMN "code";
+
+===== 20261201_110000_000_change.sql =====
+-- Migration: change
+-- Destructive: this migration deletes data. nextly migrate needs consent: --accept-data-loss=comp_card.code,dc_posts.code,single_home.code (or NEXTLY_ACCEPT_DATA_LOSS=comp_card.code,dc_posts.code,single_home.code)
+-- Deletes: column comp_card.code: code becomes translated in card; its values move to comp_card_locales first
+-- Deletes: column dc_posts.code: code becomes translated in posts; its values move to dc_posts_locales first
+-- Deletes: column single_home.code: code becomes translated in home; its values move to single_home_locales first
+-- Collections: posts
+-- Singles: home
+-- Field groups: card
+-- Entity scope: touched
+-- Settings: posts: fields.code.localized (cleared)
+-- Settings: home (single): fields.code.localized (cleared)
+-- Settings: card (field group): fields.code.localized (cleared)
+-- Generated at: 2026-12-01T11:00:00.000Z
+-- Dialect: PostgreSQL
+
+-- UP
+ALTER TABLE "comp_card" DROP COLUMN "code";
+
+ALTER TABLE "dc_posts" DROP COLUMN "code";
+
+ALTER TABLE "single_home" DROP COLUMN "code";
+
+-- DOWN
+ALTER TABLE "single_home" ADD COLUMN "code" text;
+
+ALTER TABLE "dc_posts" ADD COLUMN "code" text;
+
+ALTER TABLE "comp_card" ADD COLUMN "code" text;
+
+===== meta/20261201_110000_000_change.snapshot.json =====
+{
+  "entities": {
+    "collections": {
+      "posts": {
+        "settings": {
+          "fields": [
+            {
+              "name": "subtitle",
+              "type": "text"
+            },
+            {
+              "name": "code",
+              "type": "text"
+            },
+            {
+              "name": "views",
+              "type": "number"
+            }
+          ],
+          "localized": true,
+          "slug": "posts"
+        },
+        "source": "code"
+      }
+    },
+    "fieldGroups": {
+      "card": {
+        "settings": {
+          "fields": [
+            {
+              "name": "subtitle",
+              "type": "text"
+            },
+            {
+              "name": "code",
+              "type": "text"
+            },
+            {
+              "name": "views",
+              "type": "number"
+            }
+          ],
+          "localized": false,
+          "slug": "card"
+        },
+        "source": "code"
+      }
+    },
+    "singles": {
+      "home": {
+        "settings": {
+          "fields": [
+            {
+              "name": "subtitle",
+              "type": "text"
+            },
+            {
+              "name": "code",
+              "type": "text"
+            },
+            {
+              "name": "views",
+              "type": "number"
+            }
+          ],
+          "localized": false,
+          "slug": "home"
+        },
+        "source": "code"
+      }
+    }
+  },
+  "migration": "20261201_110000_000_change",
+  "migrationHash": "bc073d17638c2b9fb1fbbade8b93ad493ad6db5d8a64ecc07ca06d5a8b1f9078",
+  "parent": "20261201_100000_000_init",
+  "snapshot": {
+    "tables": [
+      {
+        "columns": [
+          {
+            "name": "_component_type",
+            "nullable": true,
+            "type": "varchar"
+          },
+          {
+            "default": "0",
+            "name": "_order",
+            "nullable": true,
+            "type": "int4"
+          },
+          {
+            "name": "_parent_field",
+            "nullable": false,
+            "type": "varchar"
+          },
+          {
+            "name": "_parent_id",
+            "nullable": false,
+            "type": "text"
+          },
+          {
+            "name": "_parent_table",
+            "nullable": false,
+            "type": "varchar"
+          },
+          {
+            "default": "NOW()",
+            "name": "created_at",
+            "nullable": false,
+            "type": "timestamp"
+          },
+          {
+            "name": "id",
+            "nullable": false,
+            "primaryKey": true,
+            "type": "text"
+          },
+          {
+            "default": "NOW()",
+            "name": "updated_at",
+            "nullable": false,
+            "type": "timestamp"
+          },
+          {
+            "name": "views",
+            "nullable": true,
+            "type": "int4"
+          }
+        ],
+        "indexes": [
+          {
+            "columns": [
+              "created_at"
+            ],
+            "name": "idx_comp_card_created_at",
+            "unique": false
+          },
+          {
+            "columns": [
+              "_parent_id",
+              "_parent_table",
+              "_parent_field"
+            ],
+            "name": "idx_comp_card_parent",
+            "unique": false
+          }
+        ],
+        "localized": true,
+        "localizedColumns": [
+          "code",
+          "subtitle"
+        ],
+        "name": "comp_card"
+      },
+      {
+        "columns": [
+          {
+            "name": "_changed_at",
+            "nullable": true,
+            "type": "timestamp"
+          },
+          {
+            "name": "_changed_by_id",
+            "nullable": true,
+            "type": "text"
+          },
+          {
+            "name": "_changed_by_kind",
+            "nullable": true,
+            "type": "varchar"
+          },
+          {
+            "name": "_changed_by_principal_kind",
+            "nullable": true,
+            "type": "varchar"
+          },
+          {
+            "default": "1",
+            "name": "_revision",
+            "nullable": false,
+            "type": "int4"
+          },
+          {
+            "default": "now()",
+            "name": "created_at",
+            "nullable": true,
+            "type": "timestamp"
+          },
+          {
+            "name": "created_by",
+            "nullable": true,
+            "type": "text"
+          },
+          {
+            "name": "id",
+            "nullable": false,
+            "primaryKey": true,
+            "type": "text"
+          },
+          {
+            "name": "slug",
+            "nullable": false,
+            "type": "text"
+          },
+          {
+            "name": "title",
+            "nullable": false,
+            "type": "text"
+          },
+          {
+            "default": "now()",
+            "name": "updated_at",
+            "nullable": true,
+            "type": "timestamp"
+          },
+          {
+            "name": "views",
+            "nullable": true,
+            "type": "int4"
+          }
+        ],
+        "indexes": [
+          {
+            "columns": [
+              "created_at"
+            ],
+            "name": "idx_dc_posts_created_at",
+            "unique": false
+          },
+          {
+            "columns": [
+              "created_by"
+            ],
+            "name": "idx_dc_posts_created_by",
+            "unique": false
+          },
+          {
+            "columns": [
+              "slug"
+            ],
+            "name": "idx_dc_posts_slug",
+            "unique": true
+          }
+        ],
+        "localized": true,
+        "localizedColumns": [
+          "code",
+          "subtitle"
+        ],
+        "name": "dc_posts"
+      },
+      {
+        "columns": [
+          {
+            "name": "_changed_at",
+            "nullable": true,
+            "type": "timestamp"
+          },
+          {
+            "name": "_changed_by_id",
+            "nullable": true,
+            "type": "text"
+          },
+          {
+            "name": "_changed_by_kind",
+            "nullable": true,
+            "type": "varchar"
+          },
+          {
+            "name": "_changed_by_principal_kind",
+            "nullable": true,
+            "type": "varchar"
+          },
+          {
+            "default": "1",
+            "name": "_revision",
+            "nullable": false,
+            "type": "int4"
+          },
+          {
+            "default": "now()",
+            "name": "created_at",
+            "nullable": true,
+            "type": "timestamp"
+          },
+          {
+            "name": "id",
+            "nullable": false,
+            "primaryKey": true,
+            "type": "text"
+          },
+          {
+            "name": "slug",
+            "nullable": false,
+            "type": "text"
+          },
+          {
+            "name": "title",
+            "nullable": false,
+            "type": "text"
+          },
+          {
+            "default": "now()",
+            "name": "updated_at",
+            "nullable": true,
+            "type": "timestamp"
+          },
+          {
+            "name": "views",
+            "nullable": true,
+            "type": "int4"
+          }
+        ],
+        "indexes": [
+          {
+            "columns": [
+              "created_at"
+            ],
+            "name": "idx_single_home_created_at",
+            "unique": false
+          },
+          {
+            "columns": [
+              "slug"
+            ],
+            "name": "idx_single_home_slug",
+            "unique": true
+          }
+        ],
+        "localized": true,
+        "localizedColumns": [
+          "code",
+          "subtitle"
+        ],
+        "name": "single_home"
+      }
+    ]
+  },
+  "translatedFieldsRecorded": true,
+  "version": 1
+}

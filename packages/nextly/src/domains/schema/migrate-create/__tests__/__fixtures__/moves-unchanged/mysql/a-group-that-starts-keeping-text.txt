@@ -1,0 +1,435 @@
+===== 20261201_110000_000_change.sql =====
+-- Migration: change
+-- Entity scope: touched
+-- Settings: posts: fields.meta.fields.note (added)
+-- Settings: home (single): fields.meta.fields.note (added)
+-- Settings: card (field group): fields.meta.fields.note (added)
+-- Generated at: 2026-12-01T11:00:00.000Z
+-- Dialect: MySQL
+
+-- UP
+
+
+-- DOWN
+-- No table statements to undo: this migration changes settings or permissions only.
+SELECT 1;
+
+===== 20261201_110000_001_adds_localization_posts.sql =====
+-- Migration: 20261201_110000_001_adds_localization_posts
+-- Collections: posts
+-- Entity scope: touched
+-- Generated: localization companion (adds) (i18n)
+-- Localization: {"version":5,"kind":"adds","entity":"collection","spec":{"dialect":"mysql","collection":"posts","mainTable":"dc_posts","companionTable":"dc_posts_locales","defaultLocale":"en","parentIdType":"VARCHAR(36)","columns":[{"name":"meta","kind":"json"}]}}
+
+-- UP
+ALTER TABLE `dc_posts_locales` ADD COLUMN `meta` JSON;
+
+UPDATE `dc_posts_locales` SET `meta` = COALESCE(`dc_posts_locales`.`meta`, (SELECT `meta` FROM `dc_posts` WHERE `dc_posts`.`id` = `dc_posts_locales`.`_parent`)) WHERE `dc_posts_locales`.`_locale` = 'en';
+
+INSERT INTO `dc_posts_locales` (`_parent`, `_locale`, `meta`) SELECT `dc_posts`.`id`, 'en', `dc_posts`.`meta` FROM `dc_posts` WHERE NOT EXISTS (SELECT 1 FROM `dc_posts_locales` WHERE `dc_posts_locales`.`_parent` = `dc_posts`.`id` AND `dc_posts_locales`.`_locale` = 'en');
+
+-- DOWN
+ALTER TABLE `dc_posts_locales` DROP COLUMN `meta`;
+
+===== 20261201_110000_002_adds_localization_home.sql =====
+-- Migration: 20261201_110000_002_adds_localization_home
+-- Singles: home
+-- Entity scope: touched
+-- Generated: localization companion (adds) (i18n)
+-- Localization: {"version":5,"kind":"adds","entity":"single","spec":{"dialect":"mysql","collection":"home","mainTable":"single_home","companionTable":"single_home_locales","defaultLocale":"en","parentIdType":"VARCHAR(36)","columns":[{"name":"meta","kind":"json"}]}}
+
+-- UP
+ALTER TABLE `single_home_locales` ADD COLUMN `meta` JSON;
+
+UPDATE `single_home_locales` SET `meta` = COALESCE(`single_home_locales`.`meta`, (SELECT `meta` FROM `single_home` WHERE `single_home`.`id` = `single_home_locales`.`_parent`)) WHERE `single_home_locales`.`_locale` = 'en';
+
+INSERT INTO `single_home_locales` (`_parent`, `_locale`, `meta`) SELECT `single_home`.`id`, 'en', `single_home`.`meta` FROM `single_home` WHERE NOT EXISTS (SELECT 1 FROM `single_home_locales` WHERE `single_home_locales`.`_parent` = `single_home`.`id` AND `single_home_locales`.`_locale` = 'en');
+
+-- DOWN
+ALTER TABLE `single_home_locales` DROP COLUMN `meta`;
+
+===== 20261201_110000_003_adds_localization_card.sql =====
+-- Migration: 20261201_110000_003_adds_localization_card
+-- Field groups: card
+-- Entity scope: touched
+-- Generated: localization companion (adds) (i18n)
+-- Localization: {"version":5,"kind":"adds","entity":"fieldGroup","spec":{"dialect":"mysql","collection":"card","mainTable":"comp_card","companionTable":"comp_card_locales","defaultLocale":"en","parentIdType":"VARCHAR(36)","columns":[{"name":"meta","kind":"json"}]}}
+
+-- UP
+ALTER TABLE `comp_card_locales` ADD COLUMN `meta` JSON;
+
+UPDATE `comp_card_locales` SET `meta` = COALESCE(`comp_card_locales`.`meta`, (SELECT `meta` FROM `comp_card` WHERE `comp_card`.`id` = `comp_card_locales`.`_parent`)) WHERE `comp_card_locales`.`_locale` = 'en';
+
+INSERT INTO `comp_card_locales` (`_parent`, `_locale`, `meta`) SELECT `comp_card`.`id`, 'en', `comp_card`.`meta` FROM `comp_card` WHERE NOT EXISTS (SELECT 1 FROM `comp_card_locales` WHERE `comp_card_locales`.`_parent` = `comp_card`.`id` AND `comp_card_locales`.`_locale` = 'en');
+
+-- DOWN
+ALTER TABLE `comp_card_locales` DROP COLUMN `meta`;
+
+===== meta/20261201_110000_000_change.snapshot.json =====
+{
+  "entities": {
+    "collections": {
+      "posts": {
+        "settings": {
+          "fields": [
+            {
+              "name": "subtitle",
+              "type": "text"
+            },
+            {
+              "fields": [
+                {
+                  "name": "rank",
+                  "type": "number"
+                },
+                {
+                  "name": "note",
+                  "type": "text"
+                }
+              ],
+              "name": "meta",
+              "type": "group"
+            }
+          ],
+          "localized": true,
+          "slug": "posts"
+        },
+        "source": "code"
+      }
+    },
+    "fieldGroups": {
+      "card": {
+        "settings": {
+          "fields": [
+            {
+              "name": "subtitle",
+              "type": "text"
+            },
+            {
+              "fields": [
+                {
+                  "name": "rank",
+                  "type": "number"
+                },
+                {
+                  "name": "note",
+                  "type": "text"
+                }
+              ],
+              "name": "meta",
+              "type": "group"
+            }
+          ],
+          "localized": false,
+          "slug": "card"
+        },
+        "source": "code"
+      }
+    },
+    "singles": {
+      "home": {
+        "settings": {
+          "fields": [
+            {
+              "name": "subtitle",
+              "type": "text"
+            },
+            {
+              "fields": [
+                {
+                  "name": "rank",
+                  "type": "number"
+                },
+                {
+                  "name": "note",
+                  "type": "text"
+                }
+              ],
+              "name": "meta",
+              "type": "group"
+            }
+          ],
+          "localized": false,
+          "slug": "home"
+        },
+        "source": "code"
+      }
+    }
+  },
+  "migration": "20261201_110000_000_change",
+  "migrationHash": "a17d7d0da4a282128a8adaf21c78f136f4166cd3d2c588a68f69a91eae40fb46",
+  "parent": "20261201_100000_000_init",
+  "snapshot": {
+    "tables": [
+      {
+        "columns": [
+          {
+            "name": "_component_type",
+            "nullable": true,
+            "type": "varchar(255)"
+          },
+          {
+            "default": "0",
+            "name": "_order",
+            "nullable": true,
+            "type": "int(11)"
+          },
+          {
+            "name": "_parent_field",
+            "nullable": false,
+            "type": "varchar(255)"
+          },
+          {
+            "name": "_parent_id",
+            "nullable": false,
+            "type": "varchar(36)"
+          },
+          {
+            "name": "_parent_table",
+            "nullable": false,
+            "type": "varchar(255)"
+          },
+          {
+            "default": "CURRENT_TIMESTAMP",
+            "name": "created_at",
+            "nullable": false,
+            "type": "datetime"
+          },
+          {
+            "name": "id",
+            "nullable": false,
+            "primaryKey": true,
+            "type": "varchar(36)"
+          },
+          {
+            "name": "meta",
+            "nullable": true,
+            "type": "json"
+          },
+          {
+            "default": "CURRENT_TIMESTAMP",
+            "name": "updated_at",
+            "nullable": false,
+            "type": "datetime"
+          }
+        ],
+        "indexes": [
+          {
+            "columns": [
+              "created_at"
+            ],
+            "name": "idx_comp_card_created_at",
+            "unique": false
+          },
+          {
+            "columns": [
+              "_parent_id",
+              "_parent_table",
+              "_parent_field"
+            ],
+            "name": "idx_comp_card_parent",
+            "unique": false
+          }
+        ],
+        "localized": true,
+        "localizedColumns": [
+          "subtitle"
+        ],
+        "name": "comp_card",
+        "overlayColumns": [
+          "meta"
+        ]
+      },
+      {
+        "columns": [
+          {
+            "name": "_changed_at",
+            "nullable": true,
+            "type": "timestamp"
+          },
+          {
+            "name": "_changed_by_id",
+            "nullable": true,
+            "type": "varchar(255)"
+          },
+          {
+            "name": "_changed_by_kind",
+            "nullable": true,
+            "type": "varchar(16)"
+          },
+          {
+            "name": "_changed_by_principal_kind",
+            "nullable": true,
+            "type": "varchar(64)"
+          },
+          {
+            "default": "1",
+            "name": "_revision",
+            "nullable": false,
+            "type": "int"
+          },
+          {
+            "default": "CURRENT_TIMESTAMP",
+            "name": "created_at",
+            "nullable": true,
+            "type": "timestamp"
+          },
+          {
+            "name": "created_by",
+            "nullable": true,
+            "type": "varchar(191)"
+          },
+          {
+            "name": "id",
+            "nullable": false,
+            "primaryKey": true,
+            "type": "varchar(36)"
+          },
+          {
+            "name": "meta",
+            "nullable": true,
+            "type": "json"
+          },
+          {
+            "collation": "utf8mb4_0900_bin",
+            "name": "slug",
+            "nullable": false,
+            "type": "varchar(255)"
+          },
+          {
+            "name": "title",
+            "nullable": false,
+            "type": "varchar(255)"
+          },
+          {
+            "default": "CURRENT_TIMESTAMP",
+            "name": "updated_at",
+            "nullable": true,
+            "type": "timestamp"
+          }
+        ],
+        "indexes": [
+          {
+            "columns": [
+              "created_at"
+            ],
+            "name": "idx_dc_posts_created_at",
+            "unique": false
+          },
+          {
+            "columns": [
+              "created_by"
+            ],
+            "name": "idx_dc_posts_created_by",
+            "unique": false
+          },
+          {
+            "columns": [
+              "slug"
+            ],
+            "name": "idx_dc_posts_slug",
+            "unique": true
+          }
+        ],
+        "localized": true,
+        "localizedColumns": [
+          "subtitle"
+        ],
+        "name": "dc_posts",
+        "overlayColumns": [
+          "meta"
+        ]
+      },
+      {
+        "columns": [
+          {
+            "name": "_changed_at",
+            "nullable": true,
+            "type": "timestamp"
+          },
+          {
+            "name": "_changed_by_id",
+            "nullable": true,
+            "type": "varchar(255)"
+          },
+          {
+            "name": "_changed_by_kind",
+            "nullable": true,
+            "type": "varchar(16)"
+          },
+          {
+            "name": "_changed_by_principal_kind",
+            "nullable": true,
+            "type": "varchar(64)"
+          },
+          {
+            "default": "1",
+            "name": "_revision",
+            "nullable": false,
+            "type": "int"
+          },
+          {
+            "default": "CURRENT_TIMESTAMP",
+            "name": "created_at",
+            "nullable": true,
+            "type": "timestamp"
+          },
+          {
+            "name": "id",
+            "nullable": false,
+            "primaryKey": true,
+            "type": "varchar(36)"
+          },
+          {
+            "name": "meta",
+            "nullable": true,
+            "type": "json"
+          },
+          {
+            "collation": "utf8mb4_0900_bin",
+            "name": "slug",
+            "nullable": false,
+            "type": "varchar(255)"
+          },
+          {
+            "name": "title",
+            "nullable": false,
+            "type": "varchar(255)"
+          },
+          {
+            "default": "CURRENT_TIMESTAMP",
+            "name": "updated_at",
+            "nullable": true,
+            "type": "timestamp"
+          }
+        ],
+        "indexes": [
+          {
+            "columns": [
+              "created_at"
+            ],
+            "name": "idx_single_home_created_at",
+            "unique": false
+          },
+          {
+            "columns": [
+              "slug"
+            ],
+            "name": "idx_single_home_slug",
+            "unique": true
+          }
+        ],
+        "localized": true,
+        "localizedColumns": [
+          "subtitle"
+        ],
+        "name": "single_home",
+        "overlayColumns": [
+          "meta"
+        ]
+      }
+    ]
+  },
+  "translatedFieldsRecorded": true,
+  "version": 1
+}

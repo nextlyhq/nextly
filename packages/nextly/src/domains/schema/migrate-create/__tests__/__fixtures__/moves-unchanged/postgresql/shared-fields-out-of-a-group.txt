@@ -1,0 +1,1374 @@
+===== 20261201_110000_000_change.sql =====
+-- Migration: change
+-- Collections: posts
+-- Singles: home
+-- Field groups: card
+-- Entity scope: touched
+-- Settings: posts: fields.views (added), fields.price (added), fields.featured (added), fields.published (added), fields.extra (added), fields.code (added), fields.stock (added), fields.sku (added), fields.meta.fields.views (removed), fields.meta.fields.price (removed), fields.meta.fields.featured (removed), fields.meta.fields.published (removed), fields.meta.fields.extra (removed), fields.meta.fields.code (removed), fields.meta.fields.stock (removed), fields.meta.fields.sku (removed)
+-- Settings: home (single): fields.views (added), fields.price (added), fields.featured (added), fields.published (added), fields.extra (added), fields.code (added), fields.stock (added), fields.sku (added), fields.meta.fields.views (removed), fields.meta.fields.price (removed), fields.meta.fields.featured (removed), fields.meta.fields.published (removed), fields.meta.fields.extra (removed), fields.meta.fields.code (removed), fields.meta.fields.stock (removed), fields.meta.fields.sku (removed)
+-- Settings: card (field group): fields.views (added), fields.price (added), fields.featured (added), fields.published (added), fields.extra (added), fields.code (added), fields.stock (added), fields.sku (added), fields.meta.fields.views (removed), fields.meta.fields.price (removed), fields.meta.fields.featured (removed), fields.meta.fields.published (removed), fields.meta.fields.extra (removed), fields.meta.fields.code (removed), fields.meta.fields.stock (removed), fields.meta.fields.sku (removed)
+-- Generated at: 2026-12-01T11:00:00.000Z
+-- Dialect: PostgreSQL
+
+-- UP
+CREATE TEMP TABLE "nextly_drafted_meta_views" ("publish_or_discard_drafts_of_meta_views" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_drafted_meta_views" ("publish_or_discard_drafts_of_meta_views") SELECT NULL FROM "nextly_versions" WHERE "scope_kind" = 'collection' AND "scope_slug" = 'posts' AND "is_autosave" = false AND "version_no" IS NULL AND "status" = 'draft' AND (CASE WHEN NOT (("snapshot" #> '{"meta","views"}') IS NOT NULL OR (("snapshot" #> '{"meta"}') IS NOT NULL AND NOT (jsonb_typeof("snapshot" #> '{"meta"}') IS NOT NULL AND jsonb_typeof("snapshot" #> '{"meta"}') <> 'null'))) THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TABLE "nextly_drafted_meta_views";;
+
+CREATE TEMP TABLE "nextly_drafted_meta_price" ("publish_or_discard_drafts_of_meta_price" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_drafted_meta_price" ("publish_or_discard_drafts_of_meta_price") SELECT NULL FROM "nextly_versions" WHERE "scope_kind" = 'collection' AND "scope_slug" = 'posts' AND "is_autosave" = false AND "version_no" IS NULL AND "status" = 'draft' AND (CASE WHEN NOT (("snapshot" #> '{"meta","price"}') IS NOT NULL OR (("snapshot" #> '{"meta"}') IS NOT NULL AND NOT (jsonb_typeof("snapshot" #> '{"meta"}') IS NOT NULL AND jsonb_typeof("snapshot" #> '{"meta"}') <> 'null'))) THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TABLE "nextly_drafted_meta_price";;
+
+CREATE TEMP TABLE "nextly_drafted_meta_featured" ("publish_or_discard_drafts_of_meta_featured" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_drafted_meta_featured" ("publish_or_discard_drafts_of_meta_featured") SELECT NULL FROM "nextly_versions" WHERE "scope_kind" = 'collection' AND "scope_slug" = 'posts' AND "is_autosave" = false AND "version_no" IS NULL AND "status" = 'draft' AND (CASE WHEN NOT (("snapshot" #> '{"meta","featured"}') IS NOT NULL OR (("snapshot" #> '{"meta"}') IS NOT NULL AND NOT (jsonb_typeof("snapshot" #> '{"meta"}') IS NOT NULL AND jsonb_typeof("snapshot" #> '{"meta"}') <> 'null'))) THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TABLE "nextly_drafted_meta_featured";;
+
+CREATE TEMP TABLE "nextly_drafted_meta_published" ("publish_or_discard_drafts_of_meta_published" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_drafted_meta_published" ("publish_or_discard_drafts_of_meta_published") SELECT NULL FROM "nextly_versions" WHERE "scope_kind" = 'collection' AND "scope_slug" = 'posts' AND "is_autosave" = false AND "version_no" IS NULL AND "status" = 'draft' AND (CASE WHEN NOT (("snapshot" #> '{"meta","published"}') IS NOT NULL OR (("snapshot" #> '{"meta"}') IS NOT NULL AND NOT (jsonb_typeof("snapshot" #> '{"meta"}') IS NOT NULL AND jsonb_typeof("snapshot" #> '{"meta"}') <> 'null'))) THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TABLE "nextly_drafted_meta_published";;
+
+CREATE TEMP TABLE "nextly_drafted_meta_extra" ("publish_or_discard_drafts_of_meta_extra" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_drafted_meta_extra" ("publish_or_discard_drafts_of_meta_extra") SELECT NULL FROM "nextly_versions" WHERE "scope_kind" = 'collection' AND "scope_slug" = 'posts' AND "is_autosave" = false AND "version_no" IS NULL AND "status" = 'draft' AND (CASE WHEN NOT (("snapshot" #> '{"meta","extra"}') IS NOT NULL OR (("snapshot" #> '{"meta"}') IS NOT NULL AND NOT (jsonb_typeof("snapshot" #> '{"meta"}') IS NOT NULL AND jsonb_typeof("snapshot" #> '{"meta"}') <> 'null'))) THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TABLE "nextly_drafted_meta_extra";;
+
+CREATE TEMP TABLE "nextly_drafted_meta_code" ("publish_or_discard_drafts_of_meta_code" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_drafted_meta_code" ("publish_or_discard_drafts_of_meta_code") SELECT NULL FROM "nextly_versions" WHERE "scope_kind" = 'collection' AND "scope_slug" = 'posts' AND "is_autosave" = false AND "version_no" IS NULL AND "status" = 'draft' AND (CASE WHEN NOT (("snapshot" #> '{"meta","code"}') IS NOT NULL OR (("snapshot" #> '{"meta"}') IS NOT NULL AND NOT (jsonb_typeof("snapshot" #> '{"meta"}') IS NOT NULL AND jsonb_typeof("snapshot" #> '{"meta"}') <> 'null'))) THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TABLE "nextly_drafted_meta_code";;
+
+CREATE TEMP TABLE "nextly_drafted_meta_stock" ("publish_or_discard_drafts_of_meta_stock" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_drafted_meta_stock" ("publish_or_discard_drafts_of_meta_stock") SELECT NULL FROM "nextly_versions" WHERE "scope_kind" = 'collection' AND "scope_slug" = 'posts' AND "is_autosave" = false AND "version_no" IS NULL AND "status" = 'draft' AND (CASE WHEN NOT (("snapshot" #> '{"meta","stock"}') IS NOT NULL OR (("snapshot" #> '{"meta"}') IS NOT NULL AND NOT (jsonb_typeof("snapshot" #> '{"meta"}') IS NOT NULL AND jsonb_typeof("snapshot" #> '{"meta"}') <> 'null'))) THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TABLE "nextly_drafted_meta_stock";;
+
+CREATE TEMP TABLE "nextly_drafted_meta_sku" ("publish_or_discard_drafts_of_meta_sku" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_drafted_meta_sku" ("publish_or_discard_drafts_of_meta_sku") SELECT NULL FROM "nextly_versions" WHERE "scope_kind" = 'collection' AND "scope_slug" = 'posts' AND "is_autosave" = false AND "version_no" IS NULL AND "status" = 'draft' AND (CASE WHEN NOT (("snapshot" #> '{"meta","sku"}') IS NOT NULL OR (("snapshot" #> '{"meta"}') IS NOT NULL AND NOT (jsonb_typeof("snapshot" #> '{"meta"}') IS NOT NULL AND jsonb_typeof("snapshot" #> '{"meta"}') <> 'null'))) THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TABLE "nextly_drafted_meta_sku";;
+
+CREATE TEMP TABLE "nextly_drafted_meta_views" ("publish_or_discard_drafts_of_meta_views" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_drafted_meta_views" ("publish_or_discard_drafts_of_meta_views") SELECT NULL FROM "nextly_versions" WHERE "scope_kind" = 'single' AND "scope_slug" = 'home' AND "is_autosave" = false AND "version_no" IS NULL AND "status" = 'draft' AND (CASE WHEN NOT (("snapshot" #> '{"meta","views"}') IS NOT NULL OR (("snapshot" #> '{"meta"}') IS NOT NULL AND NOT (jsonb_typeof("snapshot" #> '{"meta"}') IS NOT NULL AND jsonb_typeof("snapshot" #> '{"meta"}') <> 'null'))) THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TABLE "nextly_drafted_meta_views";;
+
+CREATE TEMP TABLE "nextly_drafted_meta_price" ("publish_or_discard_drafts_of_meta_price" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_drafted_meta_price" ("publish_or_discard_drafts_of_meta_price") SELECT NULL FROM "nextly_versions" WHERE "scope_kind" = 'single' AND "scope_slug" = 'home' AND "is_autosave" = false AND "version_no" IS NULL AND "status" = 'draft' AND (CASE WHEN NOT (("snapshot" #> '{"meta","price"}') IS NOT NULL OR (("snapshot" #> '{"meta"}') IS NOT NULL AND NOT (jsonb_typeof("snapshot" #> '{"meta"}') IS NOT NULL AND jsonb_typeof("snapshot" #> '{"meta"}') <> 'null'))) THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TABLE "nextly_drafted_meta_price";;
+
+CREATE TEMP TABLE "nextly_drafted_meta_featured" ("publish_or_discard_drafts_of_meta_featured" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_drafted_meta_featured" ("publish_or_discard_drafts_of_meta_featured") SELECT NULL FROM "nextly_versions" WHERE "scope_kind" = 'single' AND "scope_slug" = 'home' AND "is_autosave" = false AND "version_no" IS NULL AND "status" = 'draft' AND (CASE WHEN NOT (("snapshot" #> '{"meta","featured"}') IS NOT NULL OR (("snapshot" #> '{"meta"}') IS NOT NULL AND NOT (jsonb_typeof("snapshot" #> '{"meta"}') IS NOT NULL AND jsonb_typeof("snapshot" #> '{"meta"}') <> 'null'))) THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TABLE "nextly_drafted_meta_featured";;
+
+CREATE TEMP TABLE "nextly_drafted_meta_published" ("publish_or_discard_drafts_of_meta_published" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_drafted_meta_published" ("publish_or_discard_drafts_of_meta_published") SELECT NULL FROM "nextly_versions" WHERE "scope_kind" = 'single' AND "scope_slug" = 'home' AND "is_autosave" = false AND "version_no" IS NULL AND "status" = 'draft' AND (CASE WHEN NOT (("snapshot" #> '{"meta","published"}') IS NOT NULL OR (("snapshot" #> '{"meta"}') IS NOT NULL AND NOT (jsonb_typeof("snapshot" #> '{"meta"}') IS NOT NULL AND jsonb_typeof("snapshot" #> '{"meta"}') <> 'null'))) THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TABLE "nextly_drafted_meta_published";;
+
+CREATE TEMP TABLE "nextly_drafted_meta_extra" ("publish_or_discard_drafts_of_meta_extra" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_drafted_meta_extra" ("publish_or_discard_drafts_of_meta_extra") SELECT NULL FROM "nextly_versions" WHERE "scope_kind" = 'single' AND "scope_slug" = 'home' AND "is_autosave" = false AND "version_no" IS NULL AND "status" = 'draft' AND (CASE WHEN NOT (("snapshot" #> '{"meta","extra"}') IS NOT NULL OR (("snapshot" #> '{"meta"}') IS NOT NULL AND NOT (jsonb_typeof("snapshot" #> '{"meta"}') IS NOT NULL AND jsonb_typeof("snapshot" #> '{"meta"}') <> 'null'))) THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TABLE "nextly_drafted_meta_extra";;
+
+CREATE TEMP TABLE "nextly_drafted_meta_code" ("publish_or_discard_drafts_of_meta_code" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_drafted_meta_code" ("publish_or_discard_drafts_of_meta_code") SELECT NULL FROM "nextly_versions" WHERE "scope_kind" = 'single' AND "scope_slug" = 'home' AND "is_autosave" = false AND "version_no" IS NULL AND "status" = 'draft' AND (CASE WHEN NOT (("snapshot" #> '{"meta","code"}') IS NOT NULL OR (("snapshot" #> '{"meta"}') IS NOT NULL AND NOT (jsonb_typeof("snapshot" #> '{"meta"}') IS NOT NULL AND jsonb_typeof("snapshot" #> '{"meta"}') <> 'null'))) THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TABLE "nextly_drafted_meta_code";;
+
+CREATE TEMP TABLE "nextly_drafted_meta_stock" ("publish_or_discard_drafts_of_meta_stock" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_drafted_meta_stock" ("publish_or_discard_drafts_of_meta_stock") SELECT NULL FROM "nextly_versions" WHERE "scope_kind" = 'single' AND "scope_slug" = 'home' AND "is_autosave" = false AND "version_no" IS NULL AND "status" = 'draft' AND (CASE WHEN NOT (("snapshot" #> '{"meta","stock"}') IS NOT NULL OR (("snapshot" #> '{"meta"}') IS NOT NULL AND NOT (jsonb_typeof("snapshot" #> '{"meta"}') IS NOT NULL AND jsonb_typeof("snapshot" #> '{"meta"}') <> 'null'))) THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TABLE "nextly_drafted_meta_stock";;
+
+CREATE TEMP TABLE "nextly_drafted_meta_sku" ("publish_or_discard_drafts_of_meta_sku" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_drafted_meta_sku" ("publish_or_discard_drafts_of_meta_sku") SELECT NULL FROM "nextly_versions" WHERE "scope_kind" = 'single' AND "scope_slug" = 'home' AND "is_autosave" = false AND "version_no" IS NULL AND "status" = 'draft' AND (CASE WHEN NOT (("snapshot" #> '{"meta","sku"}') IS NOT NULL OR (("snapshot" #> '{"meta"}') IS NOT NULL AND NOT (jsonb_typeof("snapshot" #> '{"meta"}') IS NOT NULL AND jsonb_typeof("snapshot" #> '{"meta"}') <> 'null'))) THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TABLE "nextly_drafted_meta_sku";;
+
+CREATE TEMP TABLE "nextly_unkept_views" ("cannot_keep_views" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_unkept_views" ("cannot_keep_views") SELECT NULL FROM "dc_posts" WHERE jsonb_typeof("meta" #> '{"views"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"views"}') <> 'null' AND (CASE WHEN (CASE WHEN "meta" #>> '{"views"}' ~ '^-?[0-9]{1,10}$' THEN ("meta" #>> '{"views"}')::bigint BETWEEN -2147483648 AND 2147483647 ELSE FALSE END) THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TABLE "nextly_unkept_views";;
+
+CREATE TEMP TABLE "nextly_unkept_price" ("cannot_keep_price" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_unkept_price" ("cannot_keep_price") SELECT NULL FROM "dc_posts" WHERE jsonb_typeof("meta" #> '{"price"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"price"}') <> 'null' AND (CASE WHEN (CASE WHEN "meta" #>> '{"price"}' ~ '^-?[0-9]+([.][0-9]+)?([eE][+-]?[0-9]+)?$' THEN ("meta" #>> '{"price"}')::numeric = round(("meta" #>> '{"price"}')::numeric, 2) AND abs(("meta" #>> '{"price"}')::numeric) < power(10::numeric, 10) ELSE FALSE END) THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TABLE "nextly_unkept_price";;
+
+CREATE TEMP TABLE "nextly_unkept_featured" ("cannot_keep_featured" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_unkept_featured" ("cannot_keep_featured") SELECT NULL FROM "dc_posts" WHERE jsonb_typeof("meta" #> '{"featured"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"featured"}') <> 'null' AND (CASE WHEN (jsonb_typeof("meta" #> '{"featured"}') = 'boolean' OR (jsonb_typeof("meta" #> '{"featured"}') = 'number' AND "meta" #>> '{"featured"}' IN ('0', '1')) OR (jsonb_typeof("meta" #> '{"featured"}') = 'string' AND "meta" #>> '{"featured"}' IN ('true', 'false'))) THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TABLE "nextly_unkept_featured";;
+
+CREATE TEMP TABLE "nextly_unkept_published" ("cannot_keep_published" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_unkept_published" ("cannot_keep_published") SELECT NULL FROM "dc_posts" WHERE jsonb_typeof("meta" #> '{"published"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"published"}') <> 'null' AND (CASE WHEN (jsonb_typeof("meta" #> '{"published"}') = 'string' AND (CASE WHEN "meta" #>> '{"published"}' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9]{2}:[0-9]{2}(:[0-9]{2}([.][0-9]{1,3})?)?(Z|[+-][0-9]{2}:[0-9]{2}))?$' AND substr("meta" #>> '{"published"}', 1, 4) <> '0000' AND substr("meta" #>> '{"published"}', 6, 2) BETWEEN '01' AND '12' THEN substr("meta" #>> '{"published"}', 9, 2) >= '01' AND substr("meta" #>> '{"published"}', 9, 2)::int <= extract(day from (date_trunc('month', (substr("meta" #>> '{"published"}', 1, 7) || '-01')::date) + interval '1 month' - interval '1 day')) AND (length("meta" #>> '{"published"}') = 10 OR (substr("meta" #>> '{"published"}', 12, 2) <= '23' AND substr("meta" #>> '{"published"}', 15, 2) <= '59' AND (substr("meta" #>> '{"published"}', 17, 1) <> ':' OR substr("meta" #>> '{"published"}', 18, 2) <= '59'))) AND (length("meta" #>> '{"published"}') = 10 OR right("meta" #>> '{"published"}', 1) = 'Z' OR (substr(right("meta" #>> '{"published"}', 6), 5, 2) <= '59' AND ((left(right("meta" #>> '{"published"}', 6), 1) = '+' AND substr(right("meta" #>> '{"published"}', 6), 2, 5) <= '14:00') OR (left(right("meta" #>> '{"published"}', 6), 1) = '-' AND substr(right("meta" #>> '{"published"}', 6), 2, 5) <= '13:59')))) ELSE FALSE END)) THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TABLE "nextly_unkept_published";;
+
+CREATE TEMP TABLE "nextly_unkept_stock" ("cannot_keep_stock" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_unkept_stock" ("cannot_keep_stock") SELECT NULL FROM "dc_posts" WHERE jsonb_typeof("meta" #> '{"stock"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"stock"}') <> 'null' AND (CASE WHEN (CASE WHEN "meta" #>> '{"stock"}' ~ '^-?[0-9]{1,10}$' THEN ("meta" #>> '{"stock"}')::bigint BETWEEN -2147483648 AND 2147483647 ELSE FALSE END) THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TABLE "nextly_unkept_stock";;
+
+CREATE TEMP TABLE "nextly_unfilled_stock" ("needs_a_value_stock" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_unfilled_stock" ("needs_a_value_stock") SELECT NULL FROM "dc_posts" WHERE 1 = 1 AND (CASE WHEN jsonb_typeof("meta" #> '{"stock"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"stock"}') <> 'null' THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TABLE "nextly_unfilled_stock";;
+
+CREATE TEMP TABLE "nextly_repeated_sku" ("two_entries_hold_one_sku" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_repeated_sku" ("two_entries_hold_one_sku") SELECT NULL FROM (SELECT "meta" #>> '{"sku"}' AS "value" FROM "dc_posts" WHERE jsonb_typeof("meta" #> '{"sku"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"sku"}') <> 'null' AND "meta" #>> '{"sku"}' IS NOT NULL GROUP BY "meta" #>> '{"sku"}' HAVING COUNT(*) > 1) AS "found" LIMIT 1;;
+
+DROP TABLE "nextly_repeated_sku";;
+
+CREATE TEMP TABLE "nextly_unkept_views" ("cannot_keep_views" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_unkept_views" ("cannot_keep_views") SELECT NULL FROM "single_home" WHERE jsonb_typeof("meta" #> '{"views"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"views"}') <> 'null' AND (CASE WHEN (CASE WHEN "meta" #>> '{"views"}' ~ '^-?[0-9]{1,10}$' THEN ("meta" #>> '{"views"}')::bigint BETWEEN -2147483648 AND 2147483647 ELSE FALSE END) THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TABLE "nextly_unkept_views";;
+
+CREATE TEMP TABLE "nextly_unkept_price" ("cannot_keep_price" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_unkept_price" ("cannot_keep_price") SELECT NULL FROM "single_home" WHERE jsonb_typeof("meta" #> '{"price"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"price"}') <> 'null' AND (CASE WHEN (CASE WHEN "meta" #>> '{"price"}' ~ '^-?[0-9]+([.][0-9]+)?([eE][+-]?[0-9]+)?$' THEN ("meta" #>> '{"price"}')::numeric = round(("meta" #>> '{"price"}')::numeric, 2) AND abs(("meta" #>> '{"price"}')::numeric) < power(10::numeric, 10) ELSE FALSE END) THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TABLE "nextly_unkept_price";;
+
+CREATE TEMP TABLE "nextly_unkept_featured" ("cannot_keep_featured" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_unkept_featured" ("cannot_keep_featured") SELECT NULL FROM "single_home" WHERE jsonb_typeof("meta" #> '{"featured"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"featured"}') <> 'null' AND (CASE WHEN (jsonb_typeof("meta" #> '{"featured"}') = 'boolean' OR (jsonb_typeof("meta" #> '{"featured"}') = 'number' AND "meta" #>> '{"featured"}' IN ('0', '1')) OR (jsonb_typeof("meta" #> '{"featured"}') = 'string' AND "meta" #>> '{"featured"}' IN ('true', 'false'))) THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TABLE "nextly_unkept_featured";;
+
+CREATE TEMP TABLE "nextly_unkept_published" ("cannot_keep_published" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_unkept_published" ("cannot_keep_published") SELECT NULL FROM "single_home" WHERE jsonb_typeof("meta" #> '{"published"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"published"}') <> 'null' AND (CASE WHEN (jsonb_typeof("meta" #> '{"published"}') = 'string' AND (CASE WHEN "meta" #>> '{"published"}' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9]{2}:[0-9]{2}(:[0-9]{2}([.][0-9]{1,3})?)?(Z|[+-][0-9]{2}:[0-9]{2}))?$' AND substr("meta" #>> '{"published"}', 1, 4) <> '0000' AND substr("meta" #>> '{"published"}', 6, 2) BETWEEN '01' AND '12' THEN substr("meta" #>> '{"published"}', 9, 2) >= '01' AND substr("meta" #>> '{"published"}', 9, 2)::int <= extract(day from (date_trunc('month', (substr("meta" #>> '{"published"}', 1, 7) || '-01')::date) + interval '1 month' - interval '1 day')) AND (length("meta" #>> '{"published"}') = 10 OR (substr("meta" #>> '{"published"}', 12, 2) <= '23' AND substr("meta" #>> '{"published"}', 15, 2) <= '59' AND (substr("meta" #>> '{"published"}', 17, 1) <> ':' OR substr("meta" #>> '{"published"}', 18, 2) <= '59'))) AND (length("meta" #>> '{"published"}') = 10 OR right("meta" #>> '{"published"}', 1) = 'Z' OR (substr(right("meta" #>> '{"published"}', 6), 5, 2) <= '59' AND ((left(right("meta" #>> '{"published"}', 6), 1) = '+' AND substr(right("meta" #>> '{"published"}', 6), 2, 5) <= '14:00') OR (left(right("meta" #>> '{"published"}', 6), 1) = '-' AND substr(right("meta" #>> '{"published"}', 6), 2, 5) <= '13:59')))) ELSE FALSE END)) THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TABLE "nextly_unkept_published";;
+
+CREATE TEMP TABLE "nextly_unkept_stock" ("cannot_keep_stock" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_unkept_stock" ("cannot_keep_stock") SELECT NULL FROM "single_home" WHERE jsonb_typeof("meta" #> '{"stock"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"stock"}') <> 'null' AND (CASE WHEN (CASE WHEN "meta" #>> '{"stock"}' ~ '^-?[0-9]{1,10}$' THEN ("meta" #>> '{"stock"}')::bigint BETWEEN -2147483648 AND 2147483647 ELSE FALSE END) THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TABLE "nextly_unkept_stock";;
+
+CREATE TEMP TABLE "nextly_unfilled_stock" ("needs_a_value_stock" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_unfilled_stock" ("needs_a_value_stock") SELECT NULL FROM "single_home" WHERE 1 = 1 AND (CASE WHEN jsonb_typeof("meta" #> '{"stock"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"stock"}') <> 'null' THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TABLE "nextly_unfilled_stock";;
+
+CREATE TEMP TABLE "nextly_repeated_sku" ("two_entries_hold_one_sku" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_repeated_sku" ("two_entries_hold_one_sku") SELECT NULL FROM (SELECT "meta" #>> '{"sku"}' AS "value" FROM "single_home" WHERE jsonb_typeof("meta" #> '{"sku"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"sku"}') <> 'null' AND "meta" #>> '{"sku"}' IS NOT NULL GROUP BY "meta" #>> '{"sku"}' HAVING COUNT(*) > 1) AS "found" LIMIT 1;;
+
+DROP TABLE "nextly_repeated_sku";;
+
+CREATE TEMP TABLE "nextly_unkept_views" ("cannot_keep_views" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_unkept_views" ("cannot_keep_views") SELECT NULL FROM "comp_card" WHERE jsonb_typeof("meta" #> '{"views"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"views"}') <> 'null' AND (CASE WHEN (CASE WHEN "meta" #>> '{"views"}' ~ '^-?[0-9]{1,10}$' THEN ("meta" #>> '{"views"}')::bigint BETWEEN -2147483648 AND 2147483647 ELSE FALSE END) THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TABLE "nextly_unkept_views";;
+
+CREATE TEMP TABLE "nextly_unkept_price" ("cannot_keep_price" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_unkept_price" ("cannot_keep_price") SELECT NULL FROM "comp_card" WHERE jsonb_typeof("meta" #> '{"price"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"price"}') <> 'null' AND (CASE WHEN (CASE WHEN "meta" #>> '{"price"}' ~ '^-?[0-9]+([.][0-9]+)?([eE][+-]?[0-9]+)?$' THEN ("meta" #>> '{"price"}')::numeric = round(("meta" #>> '{"price"}')::numeric, 2) AND abs(("meta" #>> '{"price"}')::numeric) < power(10::numeric, 10) ELSE FALSE END) THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TABLE "nextly_unkept_price";;
+
+CREATE TEMP TABLE "nextly_unkept_featured" ("cannot_keep_featured" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_unkept_featured" ("cannot_keep_featured") SELECT NULL FROM "comp_card" WHERE jsonb_typeof("meta" #> '{"featured"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"featured"}') <> 'null' AND (CASE WHEN (jsonb_typeof("meta" #> '{"featured"}') = 'boolean' OR (jsonb_typeof("meta" #> '{"featured"}') = 'number' AND "meta" #>> '{"featured"}' IN ('0', '1')) OR (jsonb_typeof("meta" #> '{"featured"}') = 'string' AND "meta" #>> '{"featured"}' IN ('true', 'false'))) THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TABLE "nextly_unkept_featured";;
+
+CREATE TEMP TABLE "nextly_unkept_published" ("cannot_keep_published" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_unkept_published" ("cannot_keep_published") SELECT NULL FROM "comp_card" WHERE jsonb_typeof("meta" #> '{"published"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"published"}') <> 'null' AND (CASE WHEN (jsonb_typeof("meta" #> '{"published"}') = 'string' AND (CASE WHEN "meta" #>> '{"published"}' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9]{2}:[0-9]{2}(:[0-9]{2}([.][0-9]{1,3})?)?(Z|[+-][0-9]{2}:[0-9]{2}))?$' AND substr("meta" #>> '{"published"}', 1, 4) <> '0000' AND substr("meta" #>> '{"published"}', 6, 2) BETWEEN '01' AND '12' THEN substr("meta" #>> '{"published"}', 9, 2) >= '01' AND substr("meta" #>> '{"published"}', 9, 2)::int <= extract(day from (date_trunc('month', (substr("meta" #>> '{"published"}', 1, 7) || '-01')::date) + interval '1 month' - interval '1 day')) AND (length("meta" #>> '{"published"}') = 10 OR (substr("meta" #>> '{"published"}', 12, 2) <= '23' AND substr("meta" #>> '{"published"}', 15, 2) <= '59' AND (substr("meta" #>> '{"published"}', 17, 1) <> ':' OR substr("meta" #>> '{"published"}', 18, 2) <= '59'))) AND (length("meta" #>> '{"published"}') = 10 OR right("meta" #>> '{"published"}', 1) = 'Z' OR (substr(right("meta" #>> '{"published"}', 6), 5, 2) <= '59' AND ((left(right("meta" #>> '{"published"}', 6), 1) = '+' AND substr(right("meta" #>> '{"published"}', 6), 2, 5) <= '14:00') OR (left(right("meta" #>> '{"published"}', 6), 1) = '-' AND substr(right("meta" #>> '{"published"}', 6), 2, 5) <= '13:59')))) ELSE FALSE END)) THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TABLE "nextly_unkept_published";;
+
+CREATE TEMP TABLE "nextly_unkept_stock" ("cannot_keep_stock" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_unkept_stock" ("cannot_keep_stock") SELECT NULL FROM "comp_card" WHERE jsonb_typeof("meta" #> '{"stock"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"stock"}') <> 'null' AND (CASE WHEN (CASE WHEN "meta" #>> '{"stock"}' ~ '^-?[0-9]{1,10}$' THEN ("meta" #>> '{"stock"}')::bigint BETWEEN -2147483648 AND 2147483647 ELSE FALSE END) THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TABLE "nextly_unkept_stock";;
+
+CREATE TEMP TABLE "nextly_unfilled_stock" ("needs_a_value_stock" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_unfilled_stock" ("needs_a_value_stock") SELECT NULL FROM "comp_card" WHERE 1 = 1 AND (CASE WHEN jsonb_typeof("meta" #> '{"stock"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"stock"}') <> 'null' THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TABLE "nextly_unfilled_stock";;
+
+CREATE TEMP TABLE "nextly_repeated_sku" ("two_entries_hold_one_sku" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_repeated_sku" ("two_entries_hold_one_sku") SELECT NULL FROM (SELECT "meta" #>> '{"sku"}' AS "value" FROM "comp_card" WHERE jsonb_typeof("meta" #> '{"sku"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"sku"}') <> 'null' AND "meta" #>> '{"sku"}' IS NOT NULL GROUP BY "meta" #>> '{"sku"}' HAVING COUNT(*) > 1) AS "found" LIMIT 1;;
+
+DROP TABLE "nextly_repeated_sku";;
+
+ALTER TABLE "comp_card" ADD COLUMN "code" text;
+
+ALTER TABLE "comp_card" ADD COLUMN "extra" jsonb;
+
+ALTER TABLE "comp_card" ADD COLUMN "featured" bool;
+
+ALTER TABLE "comp_card" ADD COLUMN "price" numeric(12, 2);
+
+ALTER TABLE "comp_card" ADD COLUMN "published" timestamp;
+
+ALTER TABLE "comp_card" ADD COLUMN "sku" text;
+
+ALTER TABLE "comp_card" ADD COLUMN "stock" int4;
+
+ALTER TABLE "comp_card" ADD COLUMN "views" int4;
+
+ALTER TABLE "dc_posts" ADD COLUMN "code" text;
+
+ALTER TABLE "dc_posts" ADD COLUMN "extra" jsonb;
+
+ALTER TABLE "dc_posts" ADD COLUMN "featured" bool;
+
+ALTER TABLE "dc_posts" ADD COLUMN "price" numeric(12, 2);
+
+ALTER TABLE "dc_posts" ADD COLUMN "published" timestamp;
+
+ALTER TABLE "dc_posts" ADD COLUMN "sku" text;
+
+ALTER TABLE "dc_posts" ADD COLUMN "stock" int4;
+
+ALTER TABLE "dc_posts" ADD COLUMN "views" int4;
+
+ALTER TABLE "single_home" ADD COLUMN "code" text;
+
+ALTER TABLE "single_home" ADD COLUMN "extra" jsonb;
+
+ALTER TABLE "single_home" ADD COLUMN "featured" bool;
+
+ALTER TABLE "single_home" ADD COLUMN "price" numeric(12, 2);
+
+ALTER TABLE "single_home" ADD COLUMN "published" timestamp;
+
+ALTER TABLE "single_home" ADD COLUMN "sku" text;
+
+ALTER TABLE "single_home" ADD COLUMN "stock" int4;
+
+ALTER TABLE "single_home" ADD COLUMN "views" int4;
+
+CREATE UNIQUE INDEX IF NOT EXISTS "uq_comp_card_sku" ON "comp_card" ("sku");
+
+CREATE UNIQUE INDEX IF NOT EXISTS "uq_dc_posts_sku" ON "dc_posts" ("sku");
+
+CREATE UNIQUE INDEX IF NOT EXISTS "uq_single_home_sku" ON "single_home" ("sku");
+
+UPDATE "dc_posts" SET "views" = ("meta" #>> '{"views"}')::int4 WHERE jsonb_typeof("meta" #> '{"views"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"views"}') <> 'null';;
+
+UPDATE "dc_posts" SET "views" = NULL WHERE ("meta" #> '{"views"}') IS NOT NULL AND NOT (jsonb_typeof("meta" #> '{"views"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"views"}') <> 'null');;
+
+UPDATE "dc_posts" SET "meta" = "meta" #- '{"views"}' WHERE ("meta" #> '{"views"}') IS NOT NULL AND ("views" IS NOT NULL OR NOT (jsonb_typeof("meta" #> '{"views"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"views"}') <> 'null'));;
+
+UPDATE "nextly_media_usage" SET "field_path" = ('views' || SUBSTR("field_path", 11)) WHERE "subject_kind" = 'collection' AND "subject_slug" = 'posts' AND ("field_path" = 'meta.views' OR SUBSTR("field_path", 1, 11) = 'meta.views.') AND NOT EXISTS (SELECT 1 FROM (SELECT "subject_kind", "subject_slug", "document_id", "locale", "media_id", "field_path" FROM "nextly_media_usage" WHERE "subject_kind" = 'collection' AND "subject_slug" = 'posts') AS "taken" WHERE "taken"."subject_kind" = "nextly_media_usage"."subject_kind" AND "taken"."subject_slug" = "nextly_media_usage"."subject_slug" AND "taken"."document_id" = "nextly_media_usage"."document_id" AND "taken"."locale" = "nextly_media_usage"."locale" AND "taken"."media_id" = "nextly_media_usage"."media_id" AND "taken"."field_path" = ('views' || SUBSTR("nextly_media_usage"."field_path", 11)));;
+
+UPDATE "dc_posts" SET "price" = ("meta" #>> '{"price"}')::numeric(12, 2) WHERE jsonb_typeof("meta" #> '{"price"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"price"}') <> 'null';;
+
+UPDATE "dc_posts" SET "price" = NULL WHERE ("meta" #> '{"price"}') IS NOT NULL AND NOT (jsonb_typeof("meta" #> '{"price"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"price"}') <> 'null');;
+
+UPDATE "dc_posts" SET "meta" = "meta" #- '{"price"}' WHERE ("meta" #> '{"price"}') IS NOT NULL AND ("price" IS NOT NULL OR NOT (jsonb_typeof("meta" #> '{"price"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"price"}') <> 'null'));;
+
+UPDATE "nextly_media_usage" SET "field_path" = ('price' || SUBSTR("field_path", 11)) WHERE "subject_kind" = 'collection' AND "subject_slug" = 'posts' AND ("field_path" = 'meta.price' OR SUBSTR("field_path", 1, 11) = 'meta.price.') AND NOT EXISTS (SELECT 1 FROM (SELECT "subject_kind", "subject_slug", "document_id", "locale", "media_id", "field_path" FROM "nextly_media_usage" WHERE "subject_kind" = 'collection' AND "subject_slug" = 'posts') AS "taken" WHERE "taken"."subject_kind" = "nextly_media_usage"."subject_kind" AND "taken"."subject_slug" = "nextly_media_usage"."subject_slug" AND "taken"."document_id" = "nextly_media_usage"."document_id" AND "taken"."locale" = "nextly_media_usage"."locale" AND "taken"."media_id" = "nextly_media_usage"."media_id" AND "taken"."field_path" = ('price' || SUBSTR("nextly_media_usage"."field_path", 11)));;
+
+UPDATE "dc_posts" SET "featured" = ("meta" #>> '{"featured"}')::bool WHERE jsonb_typeof("meta" #> '{"featured"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"featured"}') <> 'null';;
+
+UPDATE "dc_posts" SET "featured" = NULL WHERE ("meta" #> '{"featured"}') IS NOT NULL AND NOT (jsonb_typeof("meta" #> '{"featured"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"featured"}') <> 'null');;
+
+UPDATE "dc_posts" SET "meta" = "meta" #- '{"featured"}' WHERE ("meta" #> '{"featured"}') IS NOT NULL AND ("featured" IS NOT NULL OR NOT (jsonb_typeof("meta" #> '{"featured"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"featured"}') <> 'null'));;
+
+UPDATE "nextly_media_usage" SET "field_path" = ('featured' || SUBSTR("field_path", 14)) WHERE "subject_kind" = 'collection' AND "subject_slug" = 'posts' AND ("field_path" = 'meta.featured' OR SUBSTR("field_path", 1, 14) = 'meta.featured.') AND NOT EXISTS (SELECT 1 FROM (SELECT "subject_kind", "subject_slug", "document_id", "locale", "media_id", "field_path" FROM "nextly_media_usage" WHERE "subject_kind" = 'collection' AND "subject_slug" = 'posts') AS "taken" WHERE "taken"."subject_kind" = "nextly_media_usage"."subject_kind" AND "taken"."subject_slug" = "nextly_media_usage"."subject_slug" AND "taken"."document_id" = "nextly_media_usage"."document_id" AND "taken"."locale" = "nextly_media_usage"."locale" AND "taken"."media_id" = "nextly_media_usage"."media_id" AND "taken"."field_path" = ('featured' || SUBSTR("nextly_media_usage"."field_path", 14)));;
+
+UPDATE "dc_posts" SET "published" = (("meta" #>> '{"published"}' || CASE WHEN length("meta" #>> '{"published"}') = 10 THEN 'T00:00:00Z' ELSE '' END)::timestamptz AT TIME ZONE 'UTC') WHERE jsonb_typeof("meta" #> '{"published"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"published"}') <> 'null';;
+
+UPDATE "dc_posts" SET "published" = NULL WHERE ("meta" #> '{"published"}') IS NOT NULL AND NOT (jsonb_typeof("meta" #> '{"published"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"published"}') <> 'null');;
+
+UPDATE "dc_posts" SET "meta" = "meta" #- '{"published"}' WHERE ("meta" #> '{"published"}') IS NOT NULL AND ("published" IS NOT NULL OR NOT (jsonb_typeof("meta" #> '{"published"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"published"}') <> 'null'));;
+
+UPDATE "nextly_media_usage" SET "field_path" = ('published' || SUBSTR("field_path", 15)) WHERE "subject_kind" = 'collection' AND "subject_slug" = 'posts' AND ("field_path" = 'meta.published' OR SUBSTR("field_path", 1, 15) = 'meta.published.') AND NOT EXISTS (SELECT 1 FROM (SELECT "subject_kind", "subject_slug", "document_id", "locale", "media_id", "field_path" FROM "nextly_media_usage" WHERE "subject_kind" = 'collection' AND "subject_slug" = 'posts') AS "taken" WHERE "taken"."subject_kind" = "nextly_media_usage"."subject_kind" AND "taken"."subject_slug" = "nextly_media_usage"."subject_slug" AND "taken"."document_id" = "nextly_media_usage"."document_id" AND "taken"."locale" = "nextly_media_usage"."locale" AND "taken"."media_id" = "nextly_media_usage"."media_id" AND "taken"."field_path" = ('published' || SUBSTR("nextly_media_usage"."field_path", 15)));;
+
+UPDATE "dc_posts" SET "extra" = "meta" #> '{"extra"}' WHERE jsonb_typeof("meta" #> '{"extra"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"extra"}') <> 'null';;
+
+UPDATE "dc_posts" SET "extra" = NULL WHERE ("meta" #> '{"extra"}') IS NOT NULL AND NOT (jsonb_typeof("meta" #> '{"extra"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"extra"}') <> 'null');;
+
+UPDATE "dc_posts" SET "meta" = "meta" #- '{"extra"}' WHERE ("meta" #> '{"extra"}') IS NOT NULL AND ("extra" IS NOT NULL OR NOT (jsonb_typeof("meta" #> '{"extra"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"extra"}') <> 'null'));;
+
+UPDATE "nextly_media_usage" SET "field_path" = ('extra' || SUBSTR("field_path", 11)) WHERE "subject_kind" = 'collection' AND "subject_slug" = 'posts' AND ("field_path" = 'meta.extra' OR SUBSTR("field_path", 1, 11) = 'meta.extra.') AND NOT EXISTS (SELECT 1 FROM (SELECT "subject_kind", "subject_slug", "document_id", "locale", "media_id", "field_path" FROM "nextly_media_usage" WHERE "subject_kind" = 'collection' AND "subject_slug" = 'posts') AS "taken" WHERE "taken"."subject_kind" = "nextly_media_usage"."subject_kind" AND "taken"."subject_slug" = "nextly_media_usage"."subject_slug" AND "taken"."document_id" = "nextly_media_usage"."document_id" AND "taken"."locale" = "nextly_media_usage"."locale" AND "taken"."media_id" = "nextly_media_usage"."media_id" AND "taken"."field_path" = ('extra' || SUBSTR("nextly_media_usage"."field_path", 11)));;
+
+UPDATE "dc_posts" SET "code" = "meta" #>> '{"code"}' WHERE jsonb_typeof("meta" #> '{"code"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"code"}') <> 'null';;
+
+UPDATE "dc_posts" SET "code" = NULL WHERE ("meta" #> '{"code"}') IS NOT NULL AND NOT (jsonb_typeof("meta" #> '{"code"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"code"}') <> 'null');;
+
+UPDATE "dc_posts" SET "meta" = "meta" #- '{"code"}' WHERE ("meta" #> '{"code"}') IS NOT NULL AND ("code" IS NOT NULL OR NOT (jsonb_typeof("meta" #> '{"code"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"code"}') <> 'null'));;
+
+UPDATE "nextly_media_usage" SET "field_path" = ('code' || SUBSTR("field_path", 10)) WHERE "subject_kind" = 'collection' AND "subject_slug" = 'posts' AND ("field_path" = 'meta.code' OR SUBSTR("field_path", 1, 10) = 'meta.code.') AND NOT EXISTS (SELECT 1 FROM (SELECT "subject_kind", "subject_slug", "document_id", "locale", "media_id", "field_path" FROM "nextly_media_usage" WHERE "subject_kind" = 'collection' AND "subject_slug" = 'posts') AS "taken" WHERE "taken"."subject_kind" = "nextly_media_usage"."subject_kind" AND "taken"."subject_slug" = "nextly_media_usage"."subject_slug" AND "taken"."document_id" = "nextly_media_usage"."document_id" AND "taken"."locale" = "nextly_media_usage"."locale" AND "taken"."media_id" = "nextly_media_usage"."media_id" AND "taken"."field_path" = ('code' || SUBSTR("nextly_media_usage"."field_path", 10)));;
+
+UPDATE "dc_posts" SET "stock" = ("meta" #>> '{"stock"}')::int4 WHERE jsonb_typeof("meta" #> '{"stock"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"stock"}') <> 'null';;
+
+UPDATE "dc_posts" SET "stock" = NULL WHERE ("meta" #> '{"stock"}') IS NOT NULL AND NOT (jsonb_typeof("meta" #> '{"stock"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"stock"}') <> 'null');;
+
+UPDATE "dc_posts" SET "meta" = "meta" #- '{"stock"}' WHERE ("meta" #> '{"stock"}') IS NOT NULL AND ("stock" IS NOT NULL OR NOT (jsonb_typeof("meta" #> '{"stock"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"stock"}') <> 'null'));;
+
+UPDATE "nextly_media_usage" SET "field_path" = ('stock' || SUBSTR("field_path", 11)) WHERE "subject_kind" = 'collection' AND "subject_slug" = 'posts' AND ("field_path" = 'meta.stock' OR SUBSTR("field_path", 1, 11) = 'meta.stock.') AND NOT EXISTS (SELECT 1 FROM (SELECT "subject_kind", "subject_slug", "document_id", "locale", "media_id", "field_path" FROM "nextly_media_usage" WHERE "subject_kind" = 'collection' AND "subject_slug" = 'posts') AS "taken" WHERE "taken"."subject_kind" = "nextly_media_usage"."subject_kind" AND "taken"."subject_slug" = "nextly_media_usage"."subject_slug" AND "taken"."document_id" = "nextly_media_usage"."document_id" AND "taken"."locale" = "nextly_media_usage"."locale" AND "taken"."media_id" = "nextly_media_usage"."media_id" AND "taken"."field_path" = ('stock' || SUBSTR("nextly_media_usage"."field_path", 11)));;
+
+UPDATE "dc_posts" SET "sku" = "meta" #>> '{"sku"}' WHERE jsonb_typeof("meta" #> '{"sku"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"sku"}') <> 'null';;
+
+UPDATE "dc_posts" SET "sku" = NULL WHERE ("meta" #> '{"sku"}') IS NOT NULL AND NOT (jsonb_typeof("meta" #> '{"sku"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"sku"}') <> 'null');;
+
+UPDATE "dc_posts" SET "meta" = "meta" #- '{"sku"}' WHERE ("meta" #> '{"sku"}') IS NOT NULL AND ("sku" IS NOT NULL OR NOT (jsonb_typeof("meta" #> '{"sku"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"sku"}') <> 'null'));;
+
+UPDATE "nextly_media_usage" SET "field_path" = ('sku' || SUBSTR("field_path", 9)) WHERE "subject_kind" = 'collection' AND "subject_slug" = 'posts' AND ("field_path" = 'meta.sku' OR SUBSTR("field_path", 1, 9) = 'meta.sku.') AND NOT EXISTS (SELECT 1 FROM (SELECT "subject_kind", "subject_slug", "document_id", "locale", "media_id", "field_path" FROM "nextly_media_usage" WHERE "subject_kind" = 'collection' AND "subject_slug" = 'posts') AS "taken" WHERE "taken"."subject_kind" = "nextly_media_usage"."subject_kind" AND "taken"."subject_slug" = "nextly_media_usage"."subject_slug" AND "taken"."document_id" = "nextly_media_usage"."document_id" AND "taken"."locale" = "nextly_media_usage"."locale" AND "taken"."media_id" = "nextly_media_usage"."media_id" AND "taken"."field_path" = ('sku' || SUBSTR("nextly_media_usage"."field_path", 9)));;
+
+UPDATE "single_home" SET "views" = ("meta" #>> '{"views"}')::int4 WHERE jsonb_typeof("meta" #> '{"views"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"views"}') <> 'null';;
+
+UPDATE "single_home" SET "views" = NULL WHERE ("meta" #> '{"views"}') IS NOT NULL AND NOT (jsonb_typeof("meta" #> '{"views"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"views"}') <> 'null');;
+
+UPDATE "single_home" SET "meta" = "meta" #- '{"views"}' WHERE ("meta" #> '{"views"}') IS NOT NULL AND ("views" IS NOT NULL OR NOT (jsonb_typeof("meta" #> '{"views"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"views"}') <> 'null'));;
+
+UPDATE "nextly_media_usage" SET "field_path" = ('views' || SUBSTR("field_path", 11)) WHERE "subject_kind" = 'single' AND "subject_slug" = 'home' AND ("field_path" = 'meta.views' OR SUBSTR("field_path", 1, 11) = 'meta.views.') AND NOT EXISTS (SELECT 1 FROM (SELECT "subject_kind", "subject_slug", "document_id", "locale", "media_id", "field_path" FROM "nextly_media_usage" WHERE "subject_kind" = 'single' AND "subject_slug" = 'home') AS "taken" WHERE "taken"."subject_kind" = "nextly_media_usage"."subject_kind" AND "taken"."subject_slug" = "nextly_media_usage"."subject_slug" AND "taken"."document_id" = "nextly_media_usage"."document_id" AND "taken"."locale" = "nextly_media_usage"."locale" AND "taken"."media_id" = "nextly_media_usage"."media_id" AND "taken"."field_path" = ('views' || SUBSTR("nextly_media_usage"."field_path", 11)));;
+
+UPDATE "single_home" SET "price" = ("meta" #>> '{"price"}')::numeric(12, 2) WHERE jsonb_typeof("meta" #> '{"price"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"price"}') <> 'null';;
+
+UPDATE "single_home" SET "price" = NULL WHERE ("meta" #> '{"price"}') IS NOT NULL AND NOT (jsonb_typeof("meta" #> '{"price"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"price"}') <> 'null');;
+
+UPDATE "single_home" SET "meta" = "meta" #- '{"price"}' WHERE ("meta" #> '{"price"}') IS NOT NULL AND ("price" IS NOT NULL OR NOT (jsonb_typeof("meta" #> '{"price"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"price"}') <> 'null'));;
+
+UPDATE "nextly_media_usage" SET "field_path" = ('price' || SUBSTR("field_path", 11)) WHERE "subject_kind" = 'single' AND "subject_slug" = 'home' AND ("field_path" = 'meta.price' OR SUBSTR("field_path", 1, 11) = 'meta.price.') AND NOT EXISTS (SELECT 1 FROM (SELECT "subject_kind", "subject_slug", "document_id", "locale", "media_id", "field_path" FROM "nextly_media_usage" WHERE "subject_kind" = 'single' AND "subject_slug" = 'home') AS "taken" WHERE "taken"."subject_kind" = "nextly_media_usage"."subject_kind" AND "taken"."subject_slug" = "nextly_media_usage"."subject_slug" AND "taken"."document_id" = "nextly_media_usage"."document_id" AND "taken"."locale" = "nextly_media_usage"."locale" AND "taken"."media_id" = "nextly_media_usage"."media_id" AND "taken"."field_path" = ('price' || SUBSTR("nextly_media_usage"."field_path", 11)));;
+
+UPDATE "single_home" SET "featured" = ("meta" #>> '{"featured"}')::bool WHERE jsonb_typeof("meta" #> '{"featured"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"featured"}') <> 'null';;
+
+UPDATE "single_home" SET "featured" = NULL WHERE ("meta" #> '{"featured"}') IS NOT NULL AND NOT (jsonb_typeof("meta" #> '{"featured"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"featured"}') <> 'null');;
+
+UPDATE "single_home" SET "meta" = "meta" #- '{"featured"}' WHERE ("meta" #> '{"featured"}') IS NOT NULL AND ("featured" IS NOT NULL OR NOT (jsonb_typeof("meta" #> '{"featured"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"featured"}') <> 'null'));;
+
+UPDATE "nextly_media_usage" SET "field_path" = ('featured' || SUBSTR("field_path", 14)) WHERE "subject_kind" = 'single' AND "subject_slug" = 'home' AND ("field_path" = 'meta.featured' OR SUBSTR("field_path", 1, 14) = 'meta.featured.') AND NOT EXISTS (SELECT 1 FROM (SELECT "subject_kind", "subject_slug", "document_id", "locale", "media_id", "field_path" FROM "nextly_media_usage" WHERE "subject_kind" = 'single' AND "subject_slug" = 'home') AS "taken" WHERE "taken"."subject_kind" = "nextly_media_usage"."subject_kind" AND "taken"."subject_slug" = "nextly_media_usage"."subject_slug" AND "taken"."document_id" = "nextly_media_usage"."document_id" AND "taken"."locale" = "nextly_media_usage"."locale" AND "taken"."media_id" = "nextly_media_usage"."media_id" AND "taken"."field_path" = ('featured' || SUBSTR("nextly_media_usage"."field_path", 14)));;
+
+UPDATE "single_home" SET "published" = (("meta" #>> '{"published"}' || CASE WHEN length("meta" #>> '{"published"}') = 10 THEN 'T00:00:00Z' ELSE '' END)::timestamptz AT TIME ZONE 'UTC') WHERE jsonb_typeof("meta" #> '{"published"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"published"}') <> 'null';;
+
+UPDATE "single_home" SET "published" = NULL WHERE ("meta" #> '{"published"}') IS NOT NULL AND NOT (jsonb_typeof("meta" #> '{"published"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"published"}') <> 'null');;
+
+UPDATE "single_home" SET "meta" = "meta" #- '{"published"}' WHERE ("meta" #> '{"published"}') IS NOT NULL AND ("published" IS NOT NULL OR NOT (jsonb_typeof("meta" #> '{"published"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"published"}') <> 'null'));;
+
+UPDATE "nextly_media_usage" SET "field_path" = ('published' || SUBSTR("field_path", 15)) WHERE "subject_kind" = 'single' AND "subject_slug" = 'home' AND ("field_path" = 'meta.published' OR SUBSTR("field_path", 1, 15) = 'meta.published.') AND NOT EXISTS (SELECT 1 FROM (SELECT "subject_kind", "subject_slug", "document_id", "locale", "media_id", "field_path" FROM "nextly_media_usage" WHERE "subject_kind" = 'single' AND "subject_slug" = 'home') AS "taken" WHERE "taken"."subject_kind" = "nextly_media_usage"."subject_kind" AND "taken"."subject_slug" = "nextly_media_usage"."subject_slug" AND "taken"."document_id" = "nextly_media_usage"."document_id" AND "taken"."locale" = "nextly_media_usage"."locale" AND "taken"."media_id" = "nextly_media_usage"."media_id" AND "taken"."field_path" = ('published' || SUBSTR("nextly_media_usage"."field_path", 15)));;
+
+UPDATE "single_home" SET "extra" = "meta" #> '{"extra"}' WHERE jsonb_typeof("meta" #> '{"extra"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"extra"}') <> 'null';;
+
+UPDATE "single_home" SET "extra" = NULL WHERE ("meta" #> '{"extra"}') IS NOT NULL AND NOT (jsonb_typeof("meta" #> '{"extra"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"extra"}') <> 'null');;
+
+UPDATE "single_home" SET "meta" = "meta" #- '{"extra"}' WHERE ("meta" #> '{"extra"}') IS NOT NULL AND ("extra" IS NOT NULL OR NOT (jsonb_typeof("meta" #> '{"extra"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"extra"}') <> 'null'));;
+
+UPDATE "nextly_media_usage" SET "field_path" = ('extra' || SUBSTR("field_path", 11)) WHERE "subject_kind" = 'single' AND "subject_slug" = 'home' AND ("field_path" = 'meta.extra' OR SUBSTR("field_path", 1, 11) = 'meta.extra.') AND NOT EXISTS (SELECT 1 FROM (SELECT "subject_kind", "subject_slug", "document_id", "locale", "media_id", "field_path" FROM "nextly_media_usage" WHERE "subject_kind" = 'single' AND "subject_slug" = 'home') AS "taken" WHERE "taken"."subject_kind" = "nextly_media_usage"."subject_kind" AND "taken"."subject_slug" = "nextly_media_usage"."subject_slug" AND "taken"."document_id" = "nextly_media_usage"."document_id" AND "taken"."locale" = "nextly_media_usage"."locale" AND "taken"."media_id" = "nextly_media_usage"."media_id" AND "taken"."field_path" = ('extra' || SUBSTR("nextly_media_usage"."field_path", 11)));;
+
+UPDATE "single_home" SET "code" = "meta" #>> '{"code"}' WHERE jsonb_typeof("meta" #> '{"code"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"code"}') <> 'null';;
+
+UPDATE "single_home" SET "code" = NULL WHERE ("meta" #> '{"code"}') IS NOT NULL AND NOT (jsonb_typeof("meta" #> '{"code"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"code"}') <> 'null');;
+
+UPDATE "single_home" SET "meta" = "meta" #- '{"code"}' WHERE ("meta" #> '{"code"}') IS NOT NULL AND ("code" IS NOT NULL OR NOT (jsonb_typeof("meta" #> '{"code"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"code"}') <> 'null'));;
+
+UPDATE "nextly_media_usage" SET "field_path" = ('code' || SUBSTR("field_path", 10)) WHERE "subject_kind" = 'single' AND "subject_slug" = 'home' AND ("field_path" = 'meta.code' OR SUBSTR("field_path", 1, 10) = 'meta.code.') AND NOT EXISTS (SELECT 1 FROM (SELECT "subject_kind", "subject_slug", "document_id", "locale", "media_id", "field_path" FROM "nextly_media_usage" WHERE "subject_kind" = 'single' AND "subject_slug" = 'home') AS "taken" WHERE "taken"."subject_kind" = "nextly_media_usage"."subject_kind" AND "taken"."subject_slug" = "nextly_media_usage"."subject_slug" AND "taken"."document_id" = "nextly_media_usage"."document_id" AND "taken"."locale" = "nextly_media_usage"."locale" AND "taken"."media_id" = "nextly_media_usage"."media_id" AND "taken"."field_path" = ('code' || SUBSTR("nextly_media_usage"."field_path", 10)));;
+
+UPDATE "single_home" SET "stock" = ("meta" #>> '{"stock"}')::int4 WHERE jsonb_typeof("meta" #> '{"stock"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"stock"}') <> 'null';;
+
+UPDATE "single_home" SET "stock" = NULL WHERE ("meta" #> '{"stock"}') IS NOT NULL AND NOT (jsonb_typeof("meta" #> '{"stock"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"stock"}') <> 'null');;
+
+UPDATE "single_home" SET "meta" = "meta" #- '{"stock"}' WHERE ("meta" #> '{"stock"}') IS NOT NULL AND ("stock" IS NOT NULL OR NOT (jsonb_typeof("meta" #> '{"stock"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"stock"}') <> 'null'));;
+
+UPDATE "nextly_media_usage" SET "field_path" = ('stock' || SUBSTR("field_path", 11)) WHERE "subject_kind" = 'single' AND "subject_slug" = 'home' AND ("field_path" = 'meta.stock' OR SUBSTR("field_path", 1, 11) = 'meta.stock.') AND NOT EXISTS (SELECT 1 FROM (SELECT "subject_kind", "subject_slug", "document_id", "locale", "media_id", "field_path" FROM "nextly_media_usage" WHERE "subject_kind" = 'single' AND "subject_slug" = 'home') AS "taken" WHERE "taken"."subject_kind" = "nextly_media_usage"."subject_kind" AND "taken"."subject_slug" = "nextly_media_usage"."subject_slug" AND "taken"."document_id" = "nextly_media_usage"."document_id" AND "taken"."locale" = "nextly_media_usage"."locale" AND "taken"."media_id" = "nextly_media_usage"."media_id" AND "taken"."field_path" = ('stock' || SUBSTR("nextly_media_usage"."field_path", 11)));;
+
+UPDATE "single_home" SET "sku" = "meta" #>> '{"sku"}' WHERE jsonb_typeof("meta" #> '{"sku"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"sku"}') <> 'null';;
+
+UPDATE "single_home" SET "sku" = NULL WHERE ("meta" #> '{"sku"}') IS NOT NULL AND NOT (jsonb_typeof("meta" #> '{"sku"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"sku"}') <> 'null');;
+
+UPDATE "single_home" SET "meta" = "meta" #- '{"sku"}' WHERE ("meta" #> '{"sku"}') IS NOT NULL AND ("sku" IS NOT NULL OR NOT (jsonb_typeof("meta" #> '{"sku"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"sku"}') <> 'null'));;
+
+UPDATE "nextly_media_usage" SET "field_path" = ('sku' || SUBSTR("field_path", 9)) WHERE "subject_kind" = 'single' AND "subject_slug" = 'home' AND ("field_path" = 'meta.sku' OR SUBSTR("field_path", 1, 9) = 'meta.sku.') AND NOT EXISTS (SELECT 1 FROM (SELECT "subject_kind", "subject_slug", "document_id", "locale", "media_id", "field_path" FROM "nextly_media_usage" WHERE "subject_kind" = 'single' AND "subject_slug" = 'home') AS "taken" WHERE "taken"."subject_kind" = "nextly_media_usage"."subject_kind" AND "taken"."subject_slug" = "nextly_media_usage"."subject_slug" AND "taken"."document_id" = "nextly_media_usage"."document_id" AND "taken"."locale" = "nextly_media_usage"."locale" AND "taken"."media_id" = "nextly_media_usage"."media_id" AND "taken"."field_path" = ('sku' || SUBSTR("nextly_media_usage"."field_path", 9)));;
+
+UPDATE "comp_card" SET "views" = ("meta" #>> '{"views"}')::int4 WHERE jsonb_typeof("meta" #> '{"views"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"views"}') <> 'null';;
+
+UPDATE "comp_card" SET "views" = NULL WHERE ("meta" #> '{"views"}') IS NOT NULL AND NOT (jsonb_typeof("meta" #> '{"views"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"views"}') <> 'null');;
+
+UPDATE "comp_card" SET "meta" = "meta" #- '{"views"}' WHERE ("meta" #> '{"views"}') IS NOT NULL AND ("views" IS NOT NULL OR NOT (jsonb_typeof("meta" #> '{"views"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"views"}') <> 'null'));;
+
+UPDATE "comp_card" SET "price" = ("meta" #>> '{"price"}')::numeric(12, 2) WHERE jsonb_typeof("meta" #> '{"price"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"price"}') <> 'null';;
+
+UPDATE "comp_card" SET "price" = NULL WHERE ("meta" #> '{"price"}') IS NOT NULL AND NOT (jsonb_typeof("meta" #> '{"price"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"price"}') <> 'null');;
+
+UPDATE "comp_card" SET "meta" = "meta" #- '{"price"}' WHERE ("meta" #> '{"price"}') IS NOT NULL AND ("price" IS NOT NULL OR NOT (jsonb_typeof("meta" #> '{"price"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"price"}') <> 'null'));;
+
+UPDATE "comp_card" SET "featured" = ("meta" #>> '{"featured"}')::bool WHERE jsonb_typeof("meta" #> '{"featured"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"featured"}') <> 'null';;
+
+UPDATE "comp_card" SET "featured" = NULL WHERE ("meta" #> '{"featured"}') IS NOT NULL AND NOT (jsonb_typeof("meta" #> '{"featured"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"featured"}') <> 'null');;
+
+UPDATE "comp_card" SET "meta" = "meta" #- '{"featured"}' WHERE ("meta" #> '{"featured"}') IS NOT NULL AND ("featured" IS NOT NULL OR NOT (jsonb_typeof("meta" #> '{"featured"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"featured"}') <> 'null'));;
+
+UPDATE "comp_card" SET "published" = (("meta" #>> '{"published"}' || CASE WHEN length("meta" #>> '{"published"}') = 10 THEN 'T00:00:00Z' ELSE '' END)::timestamptz AT TIME ZONE 'UTC') WHERE jsonb_typeof("meta" #> '{"published"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"published"}') <> 'null';;
+
+UPDATE "comp_card" SET "published" = NULL WHERE ("meta" #> '{"published"}') IS NOT NULL AND NOT (jsonb_typeof("meta" #> '{"published"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"published"}') <> 'null');;
+
+UPDATE "comp_card" SET "meta" = "meta" #- '{"published"}' WHERE ("meta" #> '{"published"}') IS NOT NULL AND ("published" IS NOT NULL OR NOT (jsonb_typeof("meta" #> '{"published"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"published"}') <> 'null'));;
+
+UPDATE "comp_card" SET "extra" = "meta" #> '{"extra"}' WHERE jsonb_typeof("meta" #> '{"extra"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"extra"}') <> 'null';;
+
+UPDATE "comp_card" SET "extra" = NULL WHERE ("meta" #> '{"extra"}') IS NOT NULL AND NOT (jsonb_typeof("meta" #> '{"extra"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"extra"}') <> 'null');;
+
+UPDATE "comp_card" SET "meta" = "meta" #- '{"extra"}' WHERE ("meta" #> '{"extra"}') IS NOT NULL AND ("extra" IS NOT NULL OR NOT (jsonb_typeof("meta" #> '{"extra"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"extra"}') <> 'null'));;
+
+UPDATE "comp_card" SET "code" = "meta" #>> '{"code"}' WHERE jsonb_typeof("meta" #> '{"code"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"code"}') <> 'null';;
+
+UPDATE "comp_card" SET "code" = NULL WHERE ("meta" #> '{"code"}') IS NOT NULL AND NOT (jsonb_typeof("meta" #> '{"code"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"code"}') <> 'null');;
+
+UPDATE "comp_card" SET "meta" = "meta" #- '{"code"}' WHERE ("meta" #> '{"code"}') IS NOT NULL AND ("code" IS NOT NULL OR NOT (jsonb_typeof("meta" #> '{"code"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"code"}') <> 'null'));;
+
+UPDATE "comp_card" SET "stock" = ("meta" #>> '{"stock"}')::int4 WHERE jsonb_typeof("meta" #> '{"stock"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"stock"}') <> 'null';;
+
+UPDATE "comp_card" SET "stock" = NULL WHERE ("meta" #> '{"stock"}') IS NOT NULL AND NOT (jsonb_typeof("meta" #> '{"stock"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"stock"}') <> 'null');;
+
+UPDATE "comp_card" SET "meta" = "meta" #- '{"stock"}' WHERE ("meta" #> '{"stock"}') IS NOT NULL AND ("stock" IS NOT NULL OR NOT (jsonb_typeof("meta" #> '{"stock"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"stock"}') <> 'null'));;
+
+UPDATE "comp_card" SET "sku" = "meta" #>> '{"sku"}' WHERE jsonb_typeof("meta" #> '{"sku"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"sku"}') <> 'null';;
+
+UPDATE "comp_card" SET "sku" = NULL WHERE ("meta" #> '{"sku"}') IS NOT NULL AND NOT (jsonb_typeof("meta" #> '{"sku"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"sku"}') <> 'null');;
+
+UPDATE "comp_card" SET "meta" = "meta" #- '{"sku"}' WHERE ("meta" #> '{"sku"}') IS NOT NULL AND ("sku" IS NOT NULL OR NOT (jsonb_typeof("meta" #> '{"sku"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"sku"}') <> 'null'));;
+
+ALTER TABLE "dc_posts" ALTER COLUMN "stock" SET NOT NULL;
+
+ALTER TABLE "single_home" ALTER COLUMN "stock" SET NOT NULL;
+
+ALTER TABLE "comp_card" ALTER COLUMN "stock" SET NOT NULL;
+
+-- DOWN
+CREATE TEMP TABLE "nextly_drafted_views" ("publish_or_discard_drafts_of_views" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_drafted_views" ("publish_or_discard_drafts_of_views") SELECT NULL FROM "nextly_versions" WHERE "scope_kind" = 'collection' AND "scope_slug" = 'posts' AND "is_autosave" = false AND "version_no" IS NULL AND "status" = 'draft' AND (CASE WHEN NOT (("snapshot" #> '{"views"}') IS NOT NULL) THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TABLE "nextly_drafted_views";;
+
+CREATE TEMP TABLE "nextly_drafted_price" ("publish_or_discard_drafts_of_price" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_drafted_price" ("publish_or_discard_drafts_of_price") SELECT NULL FROM "nextly_versions" WHERE "scope_kind" = 'collection' AND "scope_slug" = 'posts' AND "is_autosave" = false AND "version_no" IS NULL AND "status" = 'draft' AND (CASE WHEN NOT (("snapshot" #> '{"price"}') IS NOT NULL) THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TABLE "nextly_drafted_price";;
+
+CREATE TEMP TABLE "nextly_drafted_featured" ("publish_or_discard_drafts_of_featured" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_drafted_featured" ("publish_or_discard_drafts_of_featured") SELECT NULL FROM "nextly_versions" WHERE "scope_kind" = 'collection' AND "scope_slug" = 'posts' AND "is_autosave" = false AND "version_no" IS NULL AND "status" = 'draft' AND (CASE WHEN NOT (("snapshot" #> '{"featured"}') IS NOT NULL) THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TABLE "nextly_drafted_featured";;
+
+CREATE TEMP TABLE "nextly_drafted_published" ("publish_or_discard_drafts_of_published" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_drafted_published" ("publish_or_discard_drafts_of_published") SELECT NULL FROM "nextly_versions" WHERE "scope_kind" = 'collection' AND "scope_slug" = 'posts' AND "is_autosave" = false AND "version_no" IS NULL AND "status" = 'draft' AND (CASE WHEN NOT (("snapshot" #> '{"published"}') IS NOT NULL) THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TABLE "nextly_drafted_published";;
+
+CREATE TEMP TABLE "nextly_drafted_extra" ("publish_or_discard_drafts_of_extra" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_drafted_extra" ("publish_or_discard_drafts_of_extra") SELECT NULL FROM "nextly_versions" WHERE "scope_kind" = 'collection' AND "scope_slug" = 'posts' AND "is_autosave" = false AND "version_no" IS NULL AND "status" = 'draft' AND (CASE WHEN NOT (("snapshot" #> '{"extra"}') IS NOT NULL) THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TABLE "nextly_drafted_extra";;
+
+CREATE TEMP TABLE "nextly_drafted_code" ("publish_or_discard_drafts_of_code" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_drafted_code" ("publish_or_discard_drafts_of_code") SELECT NULL FROM "nextly_versions" WHERE "scope_kind" = 'collection' AND "scope_slug" = 'posts' AND "is_autosave" = false AND "version_no" IS NULL AND "status" = 'draft' AND (CASE WHEN NOT (("snapshot" #> '{"code"}') IS NOT NULL) THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TABLE "nextly_drafted_code";;
+
+CREATE TEMP TABLE "nextly_drafted_stock" ("publish_or_discard_drafts_of_stock" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_drafted_stock" ("publish_or_discard_drafts_of_stock") SELECT NULL FROM "nextly_versions" WHERE "scope_kind" = 'collection' AND "scope_slug" = 'posts' AND "is_autosave" = false AND "version_no" IS NULL AND "status" = 'draft' AND (CASE WHEN NOT (("snapshot" #> '{"stock"}') IS NOT NULL) THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TABLE "nextly_drafted_stock";;
+
+CREATE TEMP TABLE "nextly_drafted_sku" ("publish_or_discard_drafts_of_sku" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_drafted_sku" ("publish_or_discard_drafts_of_sku") SELECT NULL FROM "nextly_versions" WHERE "scope_kind" = 'collection' AND "scope_slug" = 'posts' AND "is_autosave" = false AND "version_no" IS NULL AND "status" = 'draft' AND (CASE WHEN NOT (("snapshot" #> '{"sku"}') IS NOT NULL) THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TABLE "nextly_drafted_sku";;
+
+CREATE TEMP TABLE "nextly_drafted_views" ("publish_or_discard_drafts_of_views" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_drafted_views" ("publish_or_discard_drafts_of_views") SELECT NULL FROM "nextly_versions" WHERE "scope_kind" = 'single' AND "scope_slug" = 'home' AND "is_autosave" = false AND "version_no" IS NULL AND "status" = 'draft' AND (CASE WHEN NOT (("snapshot" #> '{"views"}') IS NOT NULL) THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TABLE "nextly_drafted_views";;
+
+CREATE TEMP TABLE "nextly_drafted_price" ("publish_or_discard_drafts_of_price" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_drafted_price" ("publish_or_discard_drafts_of_price") SELECT NULL FROM "nextly_versions" WHERE "scope_kind" = 'single' AND "scope_slug" = 'home' AND "is_autosave" = false AND "version_no" IS NULL AND "status" = 'draft' AND (CASE WHEN NOT (("snapshot" #> '{"price"}') IS NOT NULL) THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TABLE "nextly_drafted_price";;
+
+CREATE TEMP TABLE "nextly_drafted_featured" ("publish_or_discard_drafts_of_featured" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_drafted_featured" ("publish_or_discard_drafts_of_featured") SELECT NULL FROM "nextly_versions" WHERE "scope_kind" = 'single' AND "scope_slug" = 'home' AND "is_autosave" = false AND "version_no" IS NULL AND "status" = 'draft' AND (CASE WHEN NOT (("snapshot" #> '{"featured"}') IS NOT NULL) THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TABLE "nextly_drafted_featured";;
+
+CREATE TEMP TABLE "nextly_drafted_published" ("publish_or_discard_drafts_of_published" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_drafted_published" ("publish_or_discard_drafts_of_published") SELECT NULL FROM "nextly_versions" WHERE "scope_kind" = 'single' AND "scope_slug" = 'home' AND "is_autosave" = false AND "version_no" IS NULL AND "status" = 'draft' AND (CASE WHEN NOT (("snapshot" #> '{"published"}') IS NOT NULL) THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TABLE "nextly_drafted_published";;
+
+CREATE TEMP TABLE "nextly_drafted_extra" ("publish_or_discard_drafts_of_extra" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_drafted_extra" ("publish_or_discard_drafts_of_extra") SELECT NULL FROM "nextly_versions" WHERE "scope_kind" = 'single' AND "scope_slug" = 'home' AND "is_autosave" = false AND "version_no" IS NULL AND "status" = 'draft' AND (CASE WHEN NOT (("snapshot" #> '{"extra"}') IS NOT NULL) THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TABLE "nextly_drafted_extra";;
+
+CREATE TEMP TABLE "nextly_drafted_code" ("publish_or_discard_drafts_of_code" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_drafted_code" ("publish_or_discard_drafts_of_code") SELECT NULL FROM "nextly_versions" WHERE "scope_kind" = 'single' AND "scope_slug" = 'home' AND "is_autosave" = false AND "version_no" IS NULL AND "status" = 'draft' AND (CASE WHEN NOT (("snapshot" #> '{"code"}') IS NOT NULL) THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TABLE "nextly_drafted_code";;
+
+CREATE TEMP TABLE "nextly_drafted_stock" ("publish_or_discard_drafts_of_stock" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_drafted_stock" ("publish_or_discard_drafts_of_stock") SELECT NULL FROM "nextly_versions" WHERE "scope_kind" = 'single' AND "scope_slug" = 'home' AND "is_autosave" = false AND "version_no" IS NULL AND "status" = 'draft' AND (CASE WHEN NOT (("snapshot" #> '{"stock"}') IS NOT NULL) THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TABLE "nextly_drafted_stock";;
+
+CREATE TEMP TABLE "nextly_drafted_sku" ("publish_or_discard_drafts_of_sku" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_drafted_sku" ("publish_or_discard_drafts_of_sku") SELECT NULL FROM "nextly_versions" WHERE "scope_kind" = 'single' AND "scope_slug" = 'home' AND "is_autosave" = false AND "version_no" IS NULL AND "status" = 'draft' AND (CASE WHEN NOT (("snapshot" #> '{"sku"}') IS NOT NULL) THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TABLE "nextly_drafted_sku";;
+
+CREATE TEMP TABLE "nextly_unkept_published" ("cannot_keep_published" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_unkept_published" ("cannot_keep_published") SELECT NULL FROM "dc_posts" WHERE "published" IS NOT NULL AND (CASE WHEN extract(year from "published") BETWEEN 1 AND 9999 THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TABLE "nextly_unkept_published";;
+
+CREATE TEMP TABLE "nextly_unkept_published" ("cannot_keep_published" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_unkept_published" ("cannot_keep_published") SELECT NULL FROM "single_home" WHERE "published" IS NOT NULL AND (CASE WHEN extract(year from "published") BETWEEN 1 AND 9999 THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TABLE "nextly_unkept_published";;
+
+CREATE TEMP TABLE "nextly_unkept_published" ("cannot_keep_published" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_unkept_published" ("cannot_keep_published") SELECT NULL FROM "comp_card" WHERE "published" IS NOT NULL AND (CASE WHEN extract(year from "published") BETWEEN 1 AND 9999 THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TABLE "nextly_unkept_published";;
+
+UPDATE "dc_posts" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"views"}', 'null'::jsonb, true) WHERE "views" IS NULL;;
+
+UPDATE "dc_posts" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"views"}', to_jsonb("views"), true) WHERE "views" IS NOT NULL;;
+
+UPDATE "nextly_media_usage" SET "field_path" = ('meta.views' || SUBSTR("field_path", 6)) WHERE "subject_kind" = 'collection' AND "subject_slug" = 'posts' AND ("field_path" = 'views' OR SUBSTR("field_path", 1, 6) = 'views.') AND NOT EXISTS (SELECT 1 FROM (SELECT "subject_kind", "subject_slug", "document_id", "locale", "media_id", "field_path" FROM "nextly_media_usage" WHERE "subject_kind" = 'collection' AND "subject_slug" = 'posts') AS "taken" WHERE "taken"."subject_kind" = "nextly_media_usage"."subject_kind" AND "taken"."subject_slug" = "nextly_media_usage"."subject_slug" AND "taken"."document_id" = "nextly_media_usage"."document_id" AND "taken"."locale" = "nextly_media_usage"."locale" AND "taken"."media_id" = "nextly_media_usage"."media_id" AND "taken"."field_path" = ('meta.views' || SUBSTR("nextly_media_usage"."field_path", 6)));;
+
+UPDATE "dc_posts" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"price"}', 'null'::jsonb, true) WHERE "price" IS NULL;;
+
+UPDATE "dc_posts" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"price"}', to_jsonb("price"), true) WHERE "price" IS NOT NULL;;
+
+UPDATE "nextly_media_usage" SET "field_path" = ('meta.price' || SUBSTR("field_path", 6)) WHERE "subject_kind" = 'collection' AND "subject_slug" = 'posts' AND ("field_path" = 'price' OR SUBSTR("field_path", 1, 6) = 'price.') AND NOT EXISTS (SELECT 1 FROM (SELECT "subject_kind", "subject_slug", "document_id", "locale", "media_id", "field_path" FROM "nextly_media_usage" WHERE "subject_kind" = 'collection' AND "subject_slug" = 'posts') AS "taken" WHERE "taken"."subject_kind" = "nextly_media_usage"."subject_kind" AND "taken"."subject_slug" = "nextly_media_usage"."subject_slug" AND "taken"."document_id" = "nextly_media_usage"."document_id" AND "taken"."locale" = "nextly_media_usage"."locale" AND "taken"."media_id" = "nextly_media_usage"."media_id" AND "taken"."field_path" = ('meta.price' || SUBSTR("nextly_media_usage"."field_path", 6)));;
+
+UPDATE "dc_posts" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"featured"}', 'null'::jsonb, true) WHERE "featured" IS NULL;;
+
+UPDATE "dc_posts" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"featured"}', to_jsonb("featured"), true) WHERE "featured" IS NOT NULL;;
+
+UPDATE "nextly_media_usage" SET "field_path" = ('meta.featured' || SUBSTR("field_path", 9)) WHERE "subject_kind" = 'collection' AND "subject_slug" = 'posts' AND ("field_path" = 'featured' OR SUBSTR("field_path", 1, 9) = 'featured.') AND NOT EXISTS (SELECT 1 FROM (SELECT "subject_kind", "subject_slug", "document_id", "locale", "media_id", "field_path" FROM "nextly_media_usage" WHERE "subject_kind" = 'collection' AND "subject_slug" = 'posts') AS "taken" WHERE "taken"."subject_kind" = "nextly_media_usage"."subject_kind" AND "taken"."subject_slug" = "nextly_media_usage"."subject_slug" AND "taken"."document_id" = "nextly_media_usage"."document_id" AND "taken"."locale" = "nextly_media_usage"."locale" AND "taken"."media_id" = "nextly_media_usage"."media_id" AND "taken"."field_path" = ('meta.featured' || SUBSTR("nextly_media_usage"."field_path", 9)));;
+
+UPDATE "dc_posts" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"published"}', 'null'::jsonb, true) WHERE "published" IS NULL;;
+
+UPDATE "dc_posts" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"published"}', to_jsonb(to_char("published", 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')), true) WHERE "published" IS NOT NULL;;
+
+UPDATE "nextly_media_usage" SET "field_path" = ('meta.published' || SUBSTR("field_path", 10)) WHERE "subject_kind" = 'collection' AND "subject_slug" = 'posts' AND ("field_path" = 'published' OR SUBSTR("field_path", 1, 10) = 'published.') AND NOT EXISTS (SELECT 1 FROM (SELECT "subject_kind", "subject_slug", "document_id", "locale", "media_id", "field_path" FROM "nextly_media_usage" WHERE "subject_kind" = 'collection' AND "subject_slug" = 'posts') AS "taken" WHERE "taken"."subject_kind" = "nextly_media_usage"."subject_kind" AND "taken"."subject_slug" = "nextly_media_usage"."subject_slug" AND "taken"."document_id" = "nextly_media_usage"."document_id" AND "taken"."locale" = "nextly_media_usage"."locale" AND "taken"."media_id" = "nextly_media_usage"."media_id" AND "taken"."field_path" = ('meta.published' || SUBSTR("nextly_media_usage"."field_path", 10)));;
+
+UPDATE "dc_posts" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"extra"}', 'null'::jsonb, true) WHERE "extra" IS NULL;;
+
+UPDATE "dc_posts" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"extra"}', "extra", true) WHERE "extra" IS NOT NULL;;
+
+UPDATE "nextly_media_usage" SET "field_path" = ('meta.extra' || SUBSTR("field_path", 6)) WHERE "subject_kind" = 'collection' AND "subject_slug" = 'posts' AND ("field_path" = 'extra' OR SUBSTR("field_path", 1, 6) = 'extra.') AND NOT EXISTS (SELECT 1 FROM (SELECT "subject_kind", "subject_slug", "document_id", "locale", "media_id", "field_path" FROM "nextly_media_usage" WHERE "subject_kind" = 'collection' AND "subject_slug" = 'posts') AS "taken" WHERE "taken"."subject_kind" = "nextly_media_usage"."subject_kind" AND "taken"."subject_slug" = "nextly_media_usage"."subject_slug" AND "taken"."document_id" = "nextly_media_usage"."document_id" AND "taken"."locale" = "nextly_media_usage"."locale" AND "taken"."media_id" = "nextly_media_usage"."media_id" AND "taken"."field_path" = ('meta.extra' || SUBSTR("nextly_media_usage"."field_path", 6)));;
+
+UPDATE "dc_posts" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"code"}', 'null'::jsonb, true) WHERE "code" IS NULL;;
+
+UPDATE "dc_posts" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"code"}', to_jsonb("code"), true) WHERE "code" IS NOT NULL;;
+
+UPDATE "nextly_media_usage" SET "field_path" = ('meta.code' || SUBSTR("field_path", 5)) WHERE "subject_kind" = 'collection' AND "subject_slug" = 'posts' AND ("field_path" = 'code' OR SUBSTR("field_path", 1, 5) = 'code.') AND NOT EXISTS (SELECT 1 FROM (SELECT "subject_kind", "subject_slug", "document_id", "locale", "media_id", "field_path" FROM "nextly_media_usage" WHERE "subject_kind" = 'collection' AND "subject_slug" = 'posts') AS "taken" WHERE "taken"."subject_kind" = "nextly_media_usage"."subject_kind" AND "taken"."subject_slug" = "nextly_media_usage"."subject_slug" AND "taken"."document_id" = "nextly_media_usage"."document_id" AND "taken"."locale" = "nextly_media_usage"."locale" AND "taken"."media_id" = "nextly_media_usage"."media_id" AND "taken"."field_path" = ('meta.code' || SUBSTR("nextly_media_usage"."field_path", 5)));;
+
+UPDATE "dc_posts" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"stock"}', 'null'::jsonb, true) WHERE "stock" IS NULL;;
+
+UPDATE "dc_posts" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"stock"}', to_jsonb("stock"), true) WHERE "stock" IS NOT NULL;;
+
+UPDATE "nextly_media_usage" SET "field_path" = ('meta.stock' || SUBSTR("field_path", 6)) WHERE "subject_kind" = 'collection' AND "subject_slug" = 'posts' AND ("field_path" = 'stock' OR SUBSTR("field_path", 1, 6) = 'stock.') AND NOT EXISTS (SELECT 1 FROM (SELECT "subject_kind", "subject_slug", "document_id", "locale", "media_id", "field_path" FROM "nextly_media_usage" WHERE "subject_kind" = 'collection' AND "subject_slug" = 'posts') AS "taken" WHERE "taken"."subject_kind" = "nextly_media_usage"."subject_kind" AND "taken"."subject_slug" = "nextly_media_usage"."subject_slug" AND "taken"."document_id" = "nextly_media_usage"."document_id" AND "taken"."locale" = "nextly_media_usage"."locale" AND "taken"."media_id" = "nextly_media_usage"."media_id" AND "taken"."field_path" = ('meta.stock' || SUBSTR("nextly_media_usage"."field_path", 6)));;
+
+UPDATE "dc_posts" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"sku"}', 'null'::jsonb, true) WHERE "sku" IS NULL;;
+
+UPDATE "dc_posts" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"sku"}', to_jsonb("sku"), true) WHERE "sku" IS NOT NULL;;
+
+UPDATE "nextly_media_usage" SET "field_path" = ('meta.sku' || SUBSTR("field_path", 4)) WHERE "subject_kind" = 'collection' AND "subject_slug" = 'posts' AND ("field_path" = 'sku' OR SUBSTR("field_path", 1, 4) = 'sku.') AND NOT EXISTS (SELECT 1 FROM (SELECT "subject_kind", "subject_slug", "document_id", "locale", "media_id", "field_path" FROM "nextly_media_usage" WHERE "subject_kind" = 'collection' AND "subject_slug" = 'posts') AS "taken" WHERE "taken"."subject_kind" = "nextly_media_usage"."subject_kind" AND "taken"."subject_slug" = "nextly_media_usage"."subject_slug" AND "taken"."document_id" = "nextly_media_usage"."document_id" AND "taken"."locale" = "nextly_media_usage"."locale" AND "taken"."media_id" = "nextly_media_usage"."media_id" AND "taken"."field_path" = ('meta.sku' || SUBSTR("nextly_media_usage"."field_path", 4)));;
+
+UPDATE "single_home" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"views"}', 'null'::jsonb, true) WHERE "views" IS NULL;;
+
+UPDATE "single_home" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"views"}', to_jsonb("views"), true) WHERE "views" IS NOT NULL;;
+
+UPDATE "nextly_media_usage" SET "field_path" = ('meta.views' || SUBSTR("field_path", 6)) WHERE "subject_kind" = 'single' AND "subject_slug" = 'home' AND ("field_path" = 'views' OR SUBSTR("field_path", 1, 6) = 'views.') AND NOT EXISTS (SELECT 1 FROM (SELECT "subject_kind", "subject_slug", "document_id", "locale", "media_id", "field_path" FROM "nextly_media_usage" WHERE "subject_kind" = 'single' AND "subject_slug" = 'home') AS "taken" WHERE "taken"."subject_kind" = "nextly_media_usage"."subject_kind" AND "taken"."subject_slug" = "nextly_media_usage"."subject_slug" AND "taken"."document_id" = "nextly_media_usage"."document_id" AND "taken"."locale" = "nextly_media_usage"."locale" AND "taken"."media_id" = "nextly_media_usage"."media_id" AND "taken"."field_path" = ('meta.views' || SUBSTR("nextly_media_usage"."field_path", 6)));;
+
+UPDATE "single_home" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"price"}', 'null'::jsonb, true) WHERE "price" IS NULL;;
+
+UPDATE "single_home" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"price"}', to_jsonb("price"), true) WHERE "price" IS NOT NULL;;
+
+UPDATE "nextly_media_usage" SET "field_path" = ('meta.price' || SUBSTR("field_path", 6)) WHERE "subject_kind" = 'single' AND "subject_slug" = 'home' AND ("field_path" = 'price' OR SUBSTR("field_path", 1, 6) = 'price.') AND NOT EXISTS (SELECT 1 FROM (SELECT "subject_kind", "subject_slug", "document_id", "locale", "media_id", "field_path" FROM "nextly_media_usage" WHERE "subject_kind" = 'single' AND "subject_slug" = 'home') AS "taken" WHERE "taken"."subject_kind" = "nextly_media_usage"."subject_kind" AND "taken"."subject_slug" = "nextly_media_usage"."subject_slug" AND "taken"."document_id" = "nextly_media_usage"."document_id" AND "taken"."locale" = "nextly_media_usage"."locale" AND "taken"."media_id" = "nextly_media_usage"."media_id" AND "taken"."field_path" = ('meta.price' || SUBSTR("nextly_media_usage"."field_path", 6)));;
+
+UPDATE "single_home" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"featured"}', 'null'::jsonb, true) WHERE "featured" IS NULL;;
+
+UPDATE "single_home" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"featured"}', to_jsonb("featured"), true) WHERE "featured" IS NOT NULL;;
+
+UPDATE "nextly_media_usage" SET "field_path" = ('meta.featured' || SUBSTR("field_path", 9)) WHERE "subject_kind" = 'single' AND "subject_slug" = 'home' AND ("field_path" = 'featured' OR SUBSTR("field_path", 1, 9) = 'featured.') AND NOT EXISTS (SELECT 1 FROM (SELECT "subject_kind", "subject_slug", "document_id", "locale", "media_id", "field_path" FROM "nextly_media_usage" WHERE "subject_kind" = 'single' AND "subject_slug" = 'home') AS "taken" WHERE "taken"."subject_kind" = "nextly_media_usage"."subject_kind" AND "taken"."subject_slug" = "nextly_media_usage"."subject_slug" AND "taken"."document_id" = "nextly_media_usage"."document_id" AND "taken"."locale" = "nextly_media_usage"."locale" AND "taken"."media_id" = "nextly_media_usage"."media_id" AND "taken"."field_path" = ('meta.featured' || SUBSTR("nextly_media_usage"."field_path", 9)));;
+
+UPDATE "single_home" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"published"}', 'null'::jsonb, true) WHERE "published" IS NULL;;
+
+UPDATE "single_home" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"published"}', to_jsonb(to_char("published", 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')), true) WHERE "published" IS NOT NULL;;
+
+UPDATE "nextly_media_usage" SET "field_path" = ('meta.published' || SUBSTR("field_path", 10)) WHERE "subject_kind" = 'single' AND "subject_slug" = 'home' AND ("field_path" = 'published' OR SUBSTR("field_path", 1, 10) = 'published.') AND NOT EXISTS (SELECT 1 FROM (SELECT "subject_kind", "subject_slug", "document_id", "locale", "media_id", "field_path" FROM "nextly_media_usage" WHERE "subject_kind" = 'single' AND "subject_slug" = 'home') AS "taken" WHERE "taken"."subject_kind" = "nextly_media_usage"."subject_kind" AND "taken"."subject_slug" = "nextly_media_usage"."subject_slug" AND "taken"."document_id" = "nextly_media_usage"."document_id" AND "taken"."locale" = "nextly_media_usage"."locale" AND "taken"."media_id" = "nextly_media_usage"."media_id" AND "taken"."field_path" = ('meta.published' || SUBSTR("nextly_media_usage"."field_path", 10)));;
+
+UPDATE "single_home" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"extra"}', 'null'::jsonb, true) WHERE "extra" IS NULL;;
+
+UPDATE "single_home" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"extra"}', "extra", true) WHERE "extra" IS NOT NULL;;
+
+UPDATE "nextly_media_usage" SET "field_path" = ('meta.extra' || SUBSTR("field_path", 6)) WHERE "subject_kind" = 'single' AND "subject_slug" = 'home' AND ("field_path" = 'extra' OR SUBSTR("field_path", 1, 6) = 'extra.') AND NOT EXISTS (SELECT 1 FROM (SELECT "subject_kind", "subject_slug", "document_id", "locale", "media_id", "field_path" FROM "nextly_media_usage" WHERE "subject_kind" = 'single' AND "subject_slug" = 'home') AS "taken" WHERE "taken"."subject_kind" = "nextly_media_usage"."subject_kind" AND "taken"."subject_slug" = "nextly_media_usage"."subject_slug" AND "taken"."document_id" = "nextly_media_usage"."document_id" AND "taken"."locale" = "nextly_media_usage"."locale" AND "taken"."media_id" = "nextly_media_usage"."media_id" AND "taken"."field_path" = ('meta.extra' || SUBSTR("nextly_media_usage"."field_path", 6)));;
+
+UPDATE "single_home" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"code"}', 'null'::jsonb, true) WHERE "code" IS NULL;;
+
+UPDATE "single_home" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"code"}', to_jsonb("code"), true) WHERE "code" IS NOT NULL;;
+
+UPDATE "nextly_media_usage" SET "field_path" = ('meta.code' || SUBSTR("field_path", 5)) WHERE "subject_kind" = 'single' AND "subject_slug" = 'home' AND ("field_path" = 'code' OR SUBSTR("field_path", 1, 5) = 'code.') AND NOT EXISTS (SELECT 1 FROM (SELECT "subject_kind", "subject_slug", "document_id", "locale", "media_id", "field_path" FROM "nextly_media_usage" WHERE "subject_kind" = 'single' AND "subject_slug" = 'home') AS "taken" WHERE "taken"."subject_kind" = "nextly_media_usage"."subject_kind" AND "taken"."subject_slug" = "nextly_media_usage"."subject_slug" AND "taken"."document_id" = "nextly_media_usage"."document_id" AND "taken"."locale" = "nextly_media_usage"."locale" AND "taken"."media_id" = "nextly_media_usage"."media_id" AND "taken"."field_path" = ('meta.code' || SUBSTR("nextly_media_usage"."field_path", 5)));;
+
+UPDATE "single_home" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"stock"}', 'null'::jsonb, true) WHERE "stock" IS NULL;;
+
+UPDATE "single_home" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"stock"}', to_jsonb("stock"), true) WHERE "stock" IS NOT NULL;;
+
+UPDATE "nextly_media_usage" SET "field_path" = ('meta.stock' || SUBSTR("field_path", 6)) WHERE "subject_kind" = 'single' AND "subject_slug" = 'home' AND ("field_path" = 'stock' OR SUBSTR("field_path", 1, 6) = 'stock.') AND NOT EXISTS (SELECT 1 FROM (SELECT "subject_kind", "subject_slug", "document_id", "locale", "media_id", "field_path" FROM "nextly_media_usage" WHERE "subject_kind" = 'single' AND "subject_slug" = 'home') AS "taken" WHERE "taken"."subject_kind" = "nextly_media_usage"."subject_kind" AND "taken"."subject_slug" = "nextly_media_usage"."subject_slug" AND "taken"."document_id" = "nextly_media_usage"."document_id" AND "taken"."locale" = "nextly_media_usage"."locale" AND "taken"."media_id" = "nextly_media_usage"."media_id" AND "taken"."field_path" = ('meta.stock' || SUBSTR("nextly_media_usage"."field_path", 6)));;
+
+UPDATE "single_home" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"sku"}', 'null'::jsonb, true) WHERE "sku" IS NULL;;
+
+UPDATE "single_home" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"sku"}', to_jsonb("sku"), true) WHERE "sku" IS NOT NULL;;
+
+UPDATE "nextly_media_usage" SET "field_path" = ('meta.sku' || SUBSTR("field_path", 4)) WHERE "subject_kind" = 'single' AND "subject_slug" = 'home' AND ("field_path" = 'sku' OR SUBSTR("field_path", 1, 4) = 'sku.') AND NOT EXISTS (SELECT 1 FROM (SELECT "subject_kind", "subject_slug", "document_id", "locale", "media_id", "field_path" FROM "nextly_media_usage" WHERE "subject_kind" = 'single' AND "subject_slug" = 'home') AS "taken" WHERE "taken"."subject_kind" = "nextly_media_usage"."subject_kind" AND "taken"."subject_slug" = "nextly_media_usage"."subject_slug" AND "taken"."document_id" = "nextly_media_usage"."document_id" AND "taken"."locale" = "nextly_media_usage"."locale" AND "taken"."media_id" = "nextly_media_usage"."media_id" AND "taken"."field_path" = ('meta.sku' || SUBSTR("nextly_media_usage"."field_path", 4)));;
+
+UPDATE "comp_card" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"views"}', 'null'::jsonb, true) WHERE "views" IS NULL;;
+
+UPDATE "comp_card" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"views"}', to_jsonb("views"), true) WHERE "views" IS NOT NULL;;
+
+UPDATE "comp_card" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"price"}', 'null'::jsonb, true) WHERE "price" IS NULL;;
+
+UPDATE "comp_card" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"price"}', to_jsonb("price"), true) WHERE "price" IS NOT NULL;;
+
+UPDATE "comp_card" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"featured"}', 'null'::jsonb, true) WHERE "featured" IS NULL;;
+
+UPDATE "comp_card" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"featured"}', to_jsonb("featured"), true) WHERE "featured" IS NOT NULL;;
+
+UPDATE "comp_card" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"published"}', 'null'::jsonb, true) WHERE "published" IS NULL;;
+
+UPDATE "comp_card" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"published"}', to_jsonb(to_char("published", 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')), true) WHERE "published" IS NOT NULL;;
+
+UPDATE "comp_card" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"extra"}', 'null'::jsonb, true) WHERE "extra" IS NULL;;
+
+UPDATE "comp_card" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"extra"}', "extra", true) WHERE "extra" IS NOT NULL;;
+
+UPDATE "comp_card" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"code"}', 'null'::jsonb, true) WHERE "code" IS NULL;;
+
+UPDATE "comp_card" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"code"}', to_jsonb("code"), true) WHERE "code" IS NOT NULL;;
+
+UPDATE "comp_card" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"stock"}', 'null'::jsonb, true) WHERE "stock" IS NULL;;
+
+UPDATE "comp_card" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"stock"}', to_jsonb("stock"), true) WHERE "stock" IS NOT NULL;;
+
+UPDATE "comp_card" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"sku"}', 'null'::jsonb, true) WHERE "sku" IS NULL;;
+
+UPDATE "comp_card" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"sku"}', to_jsonb("sku"), true) WHERE "sku" IS NOT NULL;;
+
+ALTER TABLE "single_home" DROP CONSTRAINT IF EXISTS "uq_single_home_sku"; DROP INDEX IF EXISTS "uq_single_home_sku";
+
+ALTER TABLE "dc_posts" DROP CONSTRAINT IF EXISTS "uq_dc_posts_sku"; DROP INDEX IF EXISTS "uq_dc_posts_sku";
+
+ALTER TABLE "comp_card" DROP CONSTRAINT IF EXISTS "uq_comp_card_sku"; DROP INDEX IF EXISTS "uq_comp_card_sku";
+
+ALTER TABLE "single_home" DROP COLUMN "views";
+
+ALTER TABLE "single_home" DROP COLUMN "stock";
+
+ALTER TABLE "single_home" DROP COLUMN "sku";
+
+ALTER TABLE "single_home" DROP COLUMN "published";
+
+ALTER TABLE "single_home" DROP COLUMN "price";
+
+ALTER TABLE "single_home" DROP COLUMN "featured";
+
+ALTER TABLE "single_home" DROP COLUMN "extra";
+
+ALTER TABLE "single_home" DROP COLUMN "code";
+
+ALTER TABLE "dc_posts" DROP COLUMN "views";
+
+ALTER TABLE "dc_posts" DROP COLUMN "stock";
+
+ALTER TABLE "dc_posts" DROP COLUMN "sku";
+
+ALTER TABLE "dc_posts" DROP COLUMN "published";
+
+ALTER TABLE "dc_posts" DROP COLUMN "price";
+
+ALTER TABLE "dc_posts" DROP COLUMN "featured";
+
+ALTER TABLE "dc_posts" DROP COLUMN "extra";
+
+ALTER TABLE "dc_posts" DROP COLUMN "code";
+
+ALTER TABLE "comp_card" DROP COLUMN "views";
+
+ALTER TABLE "comp_card" DROP COLUMN "stock";
+
+ALTER TABLE "comp_card" DROP COLUMN "sku";
+
+ALTER TABLE "comp_card" DROP COLUMN "published";
+
+ALTER TABLE "comp_card" DROP COLUMN "price";
+
+ALTER TABLE "comp_card" DROP COLUMN "featured";
+
+ALTER TABLE "comp_card" DROP COLUMN "extra";
+
+ALTER TABLE "comp_card" DROP COLUMN "code";
+
+===== meta/20261201_110000_000_change.snapshot.json =====
+{
+  "entities": {
+    "collections": {
+      "posts": {
+        "settings": {
+          "fields": [
+            {
+              "name": "views",
+              "type": "number"
+            },
+            {
+              "dbType": "decimal",
+              "name": "price",
+              "precision": 12,
+              "scale": 2,
+              "type": "number"
+            },
+            {
+              "name": "featured",
+              "type": "checkbox"
+            },
+            {
+              "name": "published",
+              "type": "date"
+            },
+            {
+              "name": "extra",
+              "type": "json"
+            },
+            {
+              "localized": false,
+              "name": "code",
+              "type": "text"
+            },
+            {
+              "name": "stock",
+              "required": true,
+              "type": "number"
+            },
+            {
+              "localized": false,
+              "name": "sku",
+              "type": "text",
+              "unique": true
+            },
+            {
+              "fields": [
+                {
+                  "name": "note",
+                  "type": "text"
+                },
+                {
+                  "name": "rank",
+                  "type": "number"
+                }
+              ],
+              "name": "meta",
+              "type": "group"
+            }
+          ],
+          "localized": true,
+          "slug": "posts"
+        },
+        "source": "code"
+      }
+    },
+    "fieldGroups": {
+      "card": {
+        "settings": {
+          "fields": [
+            {
+              "name": "views",
+              "type": "number"
+            },
+            {
+              "dbType": "decimal",
+              "name": "price",
+              "precision": 12,
+              "scale": 2,
+              "type": "number"
+            },
+            {
+              "name": "featured",
+              "type": "checkbox"
+            },
+            {
+              "name": "published",
+              "type": "date"
+            },
+            {
+              "name": "extra",
+              "type": "json"
+            },
+            {
+              "localized": false,
+              "name": "code",
+              "type": "text"
+            },
+            {
+              "name": "stock",
+              "required": true,
+              "type": "number"
+            },
+            {
+              "localized": false,
+              "name": "sku",
+              "type": "text",
+              "unique": true
+            },
+            {
+              "fields": [
+                {
+                  "name": "note",
+                  "type": "text"
+                },
+                {
+                  "name": "rank",
+                  "type": "number"
+                }
+              ],
+              "name": "meta",
+              "type": "group"
+            }
+          ],
+          "localized": false,
+          "slug": "card"
+        },
+        "source": "code"
+      }
+    },
+    "singles": {
+      "home": {
+        "settings": {
+          "fields": [
+            {
+              "name": "views",
+              "type": "number"
+            },
+            {
+              "dbType": "decimal",
+              "name": "price",
+              "precision": 12,
+              "scale": 2,
+              "type": "number"
+            },
+            {
+              "name": "featured",
+              "type": "checkbox"
+            },
+            {
+              "name": "published",
+              "type": "date"
+            },
+            {
+              "name": "extra",
+              "type": "json"
+            },
+            {
+              "localized": false,
+              "name": "code",
+              "type": "text"
+            },
+            {
+              "name": "stock",
+              "required": true,
+              "type": "number"
+            },
+            {
+              "localized": false,
+              "name": "sku",
+              "type": "text",
+              "unique": true
+            },
+            {
+              "fields": [
+                {
+                  "name": "note",
+                  "type": "text"
+                },
+                {
+                  "name": "rank",
+                  "type": "number"
+                }
+              ],
+              "name": "meta",
+              "type": "group"
+            }
+          ],
+          "localized": false,
+          "slug": "home"
+        },
+        "source": "code"
+      }
+    }
+  },
+  "migration": "20261201_110000_000_change",
+  "migrationHash": "c0f898f0679890b3e681a2baf9d3acd0b0337a4163730d0cb5b7cd6154404511",
+  "parent": "20261201_100000_000_init",
+  "snapshot": {
+    "tables": [
+      {
+        "columns": [
+          {
+            "name": "_component_type",
+            "nullable": true,
+            "type": "varchar"
+          },
+          {
+            "default": "0",
+            "name": "_order",
+            "nullable": true,
+            "type": "int4"
+          },
+          {
+            "name": "_parent_field",
+            "nullable": false,
+            "type": "varchar"
+          },
+          {
+            "name": "_parent_id",
+            "nullable": false,
+            "type": "text"
+          },
+          {
+            "name": "_parent_table",
+            "nullable": false,
+            "type": "varchar"
+          },
+          {
+            "name": "code",
+            "nullable": true,
+            "type": "text"
+          },
+          {
+            "default": "NOW()",
+            "name": "created_at",
+            "nullable": false,
+            "type": "timestamp"
+          },
+          {
+            "name": "extra",
+            "nullable": true,
+            "type": "jsonb"
+          },
+          {
+            "name": "featured",
+            "nullable": true,
+            "type": "bool"
+          },
+          {
+            "name": "id",
+            "nullable": false,
+            "primaryKey": true,
+            "type": "text"
+          },
+          {
+            "name": "meta",
+            "nullable": true,
+            "type": "jsonb"
+          },
+          {
+            "name": "price",
+            "nullable": true,
+            "type": "numeric(12, 2)"
+          },
+          {
+            "name": "published",
+            "nullable": true,
+            "type": "timestamp"
+          },
+          {
+            "name": "sku",
+            "nullable": true,
+            "type": "text"
+          },
+          {
+            "name": "stock",
+            "nullable": false,
+            "type": "int4"
+          },
+          {
+            "default": "NOW()",
+            "name": "updated_at",
+            "nullable": false,
+            "type": "timestamp"
+          },
+          {
+            "name": "views",
+            "nullable": true,
+            "type": "int4"
+          }
+        ],
+        "indexes": [
+          {
+            "columns": [
+              "created_at"
+            ],
+            "name": "idx_comp_card_created_at",
+            "unique": false
+          },
+          {
+            "columns": [
+              "_parent_id",
+              "_parent_table",
+              "_parent_field"
+            ],
+            "name": "idx_comp_card_parent",
+            "unique": false
+          },
+          {
+            "columns": [
+              "sku"
+            ],
+            "name": "uq_comp_card_sku",
+            "unique": true
+          }
+        ],
+        "localized": true,
+        "localizedColumns": [],
+        "name": "comp_card",
+        "overlayColumns": [
+          "meta"
+        ]
+      },
+      {
+        "columns": [
+          {
+            "name": "_changed_at",
+            "nullable": true,
+            "type": "timestamp"
+          },
+          {
+            "name": "_changed_by_id",
+            "nullable": true,
+            "type": "text"
+          },
+          {
+            "name": "_changed_by_kind",
+            "nullable": true,
+            "type": "varchar"
+          },
+          {
+            "name": "_changed_by_principal_kind",
+            "nullable": true,
+            "type": "varchar"
+          },
+          {
+            "default": "1",
+            "name": "_revision",
+            "nullable": false,
+            "type": "int4"
+          },
+          {
+            "name": "code",
+            "nullable": true,
+            "type": "text"
+          },
+          {
+            "default": "now()",
+            "name": "created_at",
+            "nullable": true,
+            "type": "timestamp"
+          },
+          {
+            "name": "created_by",
+            "nullable": true,
+            "type": "text"
+          },
+          {
+            "name": "extra",
+            "nullable": true,
+            "type": "jsonb"
+          },
+          {
+            "name": "featured",
+            "nullable": true,
+            "type": "bool"
+          },
+          {
+            "name": "id",
+            "nullable": false,
+            "primaryKey": true,
+            "type": "text"
+          },
+          {
+            "name": "meta",
+            "nullable": true,
+            "type": "jsonb"
+          },
+          {
+            "name": "price",
+            "nullable": true,
+            "type": "numeric(12, 2)"
+          },
+          {
+            "name": "published",
+            "nullable": true,
+            "type": "timestamp"
+          },
+          {
+            "name": "sku",
+            "nullable": true,
+            "type": "text"
+          },
+          {
+            "name": "slug",
+            "nullable": false,
+            "type": "text"
+          },
+          {
+            "name": "stock",
+            "nullable": false,
+            "type": "int4"
+          },
+          {
+            "name": "title",
+            "nullable": false,
+            "type": "text"
+          },
+          {
+            "default": "now()",
+            "name": "updated_at",
+            "nullable": true,
+            "type": "timestamp"
+          },
+          {
+            "name": "views",
+            "nullable": true,
+            "type": "int4"
+          }
+        ],
+        "indexes": [
+          {
+            "columns": [
+              "created_at"
+            ],
+            "name": "idx_dc_posts_created_at",
+            "unique": false
+          },
+          {
+            "columns": [
+              "created_by"
+            ],
+            "name": "idx_dc_posts_created_by",
+            "unique": false
+          },
+          {
+            "columns": [
+              "slug"
+            ],
+            "name": "idx_dc_posts_slug",
+            "unique": true
+          },
+          {
+            "columns": [
+              "sku"
+            ],
+            "name": "uq_dc_posts_sku",
+            "unique": true
+          }
+        ],
+        "localized": true,
+        "localizedColumns": [],
+        "name": "dc_posts",
+        "overlayColumns": [
+          "meta"
+        ]
+      },
+      {
+        "columns": [
+          {
+            "name": "_changed_at",
+            "nullable": true,
+            "type": "timestamp"
+          },
+          {
+            "name": "_changed_by_id",
+            "nullable": true,
+            "type": "text"
+          },
+          {
+            "name": "_changed_by_kind",
+            "nullable": true,
+            "type": "varchar"
+          },
+          {
+            "name": "_changed_by_principal_kind",
+            "nullable": true,
+            "type": "varchar"
+          },
+          {
+            "default": "1",
+            "name": "_revision",
+            "nullable": false,
+            "type": "int4"
+          },
+          {
+            "name": "code",
+            "nullable": true,
+            "type": "text"
+          },
+          {
+            "default": "now()",
+            "name": "created_at",
+            "nullable": true,
+            "type": "timestamp"
+          },
+          {
+            "name": "extra",
+            "nullable": true,
+            "type": "jsonb"
+          },
+          {
+            "name": "featured",
+            "nullable": true,
+            "type": "bool"
+          },
+          {
+            "name": "id",
+            "nullable": false,
+            "primaryKey": true,
+            "type": "text"
+          },
+          {
+            "name": "meta",
+            "nullable": true,
+            "type": "jsonb"
+          },
+          {
+            "name": "price",
+            "nullable": true,
+            "type": "numeric(12, 2)"
+          },
+          {
+            "name": "published",
+            "nullable": true,
+            "type": "timestamp"
+          },
+          {
+            "name": "sku",
+            "nullable": true,
+            "type": "text"
+          },
+          {
+            "name": "slug",
+            "nullable": false,
+            "type": "text"
+          },
+          {
+            "name": "stock",
+            "nullable": false,
+            "type": "int4"
+          },
+          {
+            "name": "title",
+            "nullable": false,
+            "type": "text"
+          },
+          {
+            "default": "now()",
+            "name": "updated_at",
+            "nullable": true,
+            "type": "timestamp"
+          },
+          {
+            "name": "views",
+            "nullable": true,
+            "type": "int4"
+          }
+        ],
+        "indexes": [
+          {
+            "columns": [
+              "created_at"
+            ],
+            "name": "idx_single_home_created_at",
+            "unique": false
+          },
+          {
+            "columns": [
+              "slug"
+            ],
+            "name": "idx_single_home_slug",
+            "unique": true
+          },
+          {
+            "columns": [
+              "sku"
+            ],
+            "name": "uq_single_home_sku",
+            "unique": true
+          }
+        ],
+        "localized": true,
+        "localizedColumns": [],
+        "name": "single_home",
+        "overlayColumns": [
+          "meta"
+        ]
+      }
+    ]
+  },
+  "translatedFieldsRecorded": true,
+  "version": 1
+}

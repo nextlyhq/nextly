@@ -1,0 +1,1083 @@
+===== 20261201_100100_000_tmv_notes_update.sql =====
+-- Migration: tmv_notes_update
+-- Destructive: this migration deletes data. nextly migrate needs consent: --accept-data-loss=dc_tmv_notes.code,dc_tmv_notes.featured,dc_tmv_notes.published,dc_tmv_notes.views (or NEXTLY_ACCEPT_DATA_LOSS=dc_tmv_notes.code,dc_tmv_notes.featured,dc_tmv_notes.published,dc_tmv_notes.views)
+-- Deletes: column dc_tmv_notes.code: Moving code into meta keeps every value; not carried, since a JSON value has no place for them: type text.
+-- Deletes: column dc_tmv_notes.featured: Moving featured into meta keeps every value; not carried, since a JSON value has no place for them: type bool.
+-- Deletes: column dc_tmv_notes.published: Moving published into meta keeps every value; not carried, since a JSON value has no place for them: type timestamp.
+-- Deletes: column dc_tmv_notes.views: Moving views into meta keeps every value; not carried, since a JSON value has no place for them: type int4.
+-- Collections: tmv_notes
+-- Entity scope: touched
+-- Settings: tmv_notes: fields.meta.fields.views (added), fields.meta.fields.featured (added), fields.meta.fields.published (added), fields.meta.fields.code (added), fields.views (removed), fields.featured (removed), fields.published (removed), fields.code (removed)
+-- Generated at: 2026-12-01T10:01:00.000Z
+-- Dialect: PostgreSQL
+
+-- UP
+CREATE TEMP TABLE "nextly_unkept_published" ("cannot_keep_published" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_unkept_published" ("cannot_keep_published") SELECT NULL FROM "dc_tmv_notes" WHERE "published" IS NOT NULL AND (CASE WHEN extract(year from "published") BETWEEN 1 AND 9999 THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TABLE "nextly_unkept_published";;
+
+UPDATE "dc_tmv_notes" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"views"}', 'null'::jsonb, true) WHERE "views" IS NULL;;
+
+UPDATE "dc_tmv_notes" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"views"}', to_jsonb("views"), true) WHERE "views" IS NOT NULL;;
+
+UPDATE "nextly_media_usage" SET "field_path" = ('meta.views' || SUBSTR("field_path", 6)) WHERE "subject_kind" = 'collection' AND "subject_slug" = 'tmv_notes' AND ("field_path" = 'views' OR SUBSTR("field_path", 1, 6) = 'views.') AND NOT EXISTS (SELECT 1 FROM (SELECT "subject_kind", "subject_slug", "document_id", "locale", "media_id", "field_path" FROM "nextly_media_usage" WHERE "subject_kind" = 'collection' AND "subject_slug" = 'tmv_notes') AS "taken" WHERE "taken"."subject_kind" = "nextly_media_usage"."subject_kind" AND "taken"."subject_slug" = "nextly_media_usage"."subject_slug" AND "taken"."document_id" = "nextly_media_usage"."document_id" AND "taken"."locale" = "nextly_media_usage"."locale" AND "taken"."media_id" = "nextly_media_usage"."media_id" AND "taken"."field_path" = ('meta.views' || SUBSTR("nextly_media_usage"."field_path", 6)));;
+
+UPDATE "dc_tmv_notes" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"featured"}', 'null'::jsonb, true) WHERE "featured" IS NULL;;
+
+UPDATE "dc_tmv_notes" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"featured"}', to_jsonb("featured"), true) WHERE "featured" IS NOT NULL;;
+
+UPDATE "nextly_media_usage" SET "field_path" = ('meta.featured' || SUBSTR("field_path", 9)) WHERE "subject_kind" = 'collection' AND "subject_slug" = 'tmv_notes' AND ("field_path" = 'featured' OR SUBSTR("field_path", 1, 9) = 'featured.') AND NOT EXISTS (SELECT 1 FROM (SELECT "subject_kind", "subject_slug", "document_id", "locale", "media_id", "field_path" FROM "nextly_media_usage" WHERE "subject_kind" = 'collection' AND "subject_slug" = 'tmv_notes') AS "taken" WHERE "taken"."subject_kind" = "nextly_media_usage"."subject_kind" AND "taken"."subject_slug" = "nextly_media_usage"."subject_slug" AND "taken"."document_id" = "nextly_media_usage"."document_id" AND "taken"."locale" = "nextly_media_usage"."locale" AND "taken"."media_id" = "nextly_media_usage"."media_id" AND "taken"."field_path" = ('meta.featured' || SUBSTR("nextly_media_usage"."field_path", 9)));;
+
+UPDATE "dc_tmv_notes" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"published"}', 'null'::jsonb, true) WHERE "published" IS NULL;;
+
+UPDATE "dc_tmv_notes" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"published"}', to_jsonb(to_char("published", 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')), true) WHERE "published" IS NOT NULL;;
+
+UPDATE "nextly_media_usage" SET "field_path" = ('meta.published' || SUBSTR("field_path", 10)) WHERE "subject_kind" = 'collection' AND "subject_slug" = 'tmv_notes' AND ("field_path" = 'published' OR SUBSTR("field_path", 1, 10) = 'published.') AND NOT EXISTS (SELECT 1 FROM (SELECT "subject_kind", "subject_slug", "document_id", "locale", "media_id", "field_path" FROM "nextly_media_usage" WHERE "subject_kind" = 'collection' AND "subject_slug" = 'tmv_notes') AS "taken" WHERE "taken"."subject_kind" = "nextly_media_usage"."subject_kind" AND "taken"."subject_slug" = "nextly_media_usage"."subject_slug" AND "taken"."document_id" = "nextly_media_usage"."document_id" AND "taken"."locale" = "nextly_media_usage"."locale" AND "taken"."media_id" = "nextly_media_usage"."media_id" AND "taken"."field_path" = ('meta.published' || SUBSTR("nextly_media_usage"."field_path", 10)));;
+
+UPDATE "dc_tmv_notes" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"code"}', 'null'::jsonb, true) WHERE "code" IS NULL;;
+
+UPDATE "dc_tmv_notes" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"code"}', to_jsonb("code"), true) WHERE "code" IS NOT NULL;;
+
+UPDATE "nextly_media_usage" SET "field_path" = ('meta.code' || SUBSTR("field_path", 5)) WHERE "subject_kind" = 'collection' AND "subject_slug" = 'tmv_notes' AND ("field_path" = 'code' OR SUBSTR("field_path", 1, 5) = 'code.') AND NOT EXISTS (SELECT 1 FROM (SELECT "subject_kind", "subject_slug", "document_id", "locale", "media_id", "field_path" FROM "nextly_media_usage" WHERE "subject_kind" = 'collection' AND "subject_slug" = 'tmv_notes') AS "taken" WHERE "taken"."subject_kind" = "nextly_media_usage"."subject_kind" AND "taken"."subject_slug" = "nextly_media_usage"."subject_slug" AND "taken"."document_id" = "nextly_media_usage"."document_id" AND "taken"."locale" = "nextly_media_usage"."locale" AND "taken"."media_id" = "nextly_media_usage"."media_id" AND "taken"."field_path" = ('meta.code' || SUBSTR("nextly_media_usage"."field_path", 5)));;
+
+ALTER TABLE "dc_tmv_notes" DROP COLUMN "code";
+
+ALTER TABLE "dc_tmv_notes" DROP COLUMN "featured";
+
+ALTER TABLE "dc_tmv_notes" DROP COLUMN "published";
+
+ALTER TABLE "dc_tmv_notes" DROP COLUMN "views";
+
+INSERT INTO "dynamic_collections" ("id", "slug", "labels", "table_name", "fields", "source", "schema_hash", "status", "localized", "versions", "revalidate", "webhooks", "workflow", "migration_status", "admin", "created_at", "updated_at") VALUES ('6e8daf8f-774d-fe5a-fdf1-01de8991a39d', 'tmv_notes', '{"singular":"tmv_notes","plural":"tmv_notess"}'::jsonb, 'dc_tmv_notes', '[{"name":"meta","type":"group","fields":[{"name":"note","type":"text"},{"name":"rank","type":"number"},{"name":"views","type":"number"},{"name":"featured","type":"checkbox"},{"name":"published","type":"date"},{"name":"code","type":"text","localized":false}]},{"name":"stats","type":"group","fields":[{"name":"total","type":"number"}]}]'::jsonb, 'ui', '17cfae052c4866392681f35efbf249527184ad39dba41351d0b368c5634eaeba', false, false, NULL, NULL, NULL, NULL, 'applied', '{}'::jsonb, now(), now()) ON CONFLICT ("slug") DO UPDATE SET "labels" = EXCLUDED."labels", "fields" = EXCLUDED."fields", "schema_hash" = EXCLUDED."schema_hash", "status" = EXCLUDED."status", "localized" = EXCLUDED."localized", "versions" = EXCLUDED."versions", "revalidate" = EXCLUDED."revalidate", "webhooks" = EXCLUDED."webhooks", "workflow" = EXCLUDED."workflow", "admin" = EXCLUDED."admin", "updated_at" = EXCLUDED."updated_at";
+
+INSERT INTO "nextly_meta" ("key", "value", "updated_at") VALUES ('schema_version', to_jsonb('{"migration":null,"seq":1}'::text), now()) ON CONFLICT ("key") DO UPDATE SET "value" = to_jsonb(jsonb_build_object('migration', ("nextly_meta"."value" #>> '{}')::jsonb -> 'migration', 'seq', COALESCE((("nextly_meta"."value" #>> '{}')::jsonb ->> 'seq')::bigint, 0) + 1)::text), "updated_at" = now();;
+
+-- DOWN
+CREATE TEMP TABLE "nextly_unkept_views" ("cannot_keep_views" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_unkept_views" ("cannot_keep_views") SELECT NULL FROM "dc_tmv_notes" WHERE jsonb_typeof("meta" #> '{"views"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"views"}') <> 'null' AND (CASE WHEN (CASE WHEN "meta" #>> '{"views"}' ~ '^-?[0-9]{1,10}$' THEN ("meta" #>> '{"views"}')::bigint BETWEEN -2147483648 AND 2147483647 ELSE FALSE END) THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TABLE "nextly_unkept_views";;
+
+CREATE TEMP TABLE "nextly_unkept_featured" ("cannot_keep_featured" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_unkept_featured" ("cannot_keep_featured") SELECT NULL FROM "dc_tmv_notes" WHERE jsonb_typeof("meta" #> '{"featured"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"featured"}') <> 'null' AND (CASE WHEN (jsonb_typeof("meta" #> '{"featured"}') = 'boolean' OR (jsonb_typeof("meta" #> '{"featured"}') = 'number' AND "meta" #>> '{"featured"}' IN ('0', '1')) OR (jsonb_typeof("meta" #> '{"featured"}') = 'string' AND "meta" #>> '{"featured"}' IN ('true', 'false'))) THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TABLE "nextly_unkept_featured";;
+
+CREATE TEMP TABLE "nextly_unkept_published" ("cannot_keep_published" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_unkept_published" ("cannot_keep_published") SELECT NULL FROM "dc_tmv_notes" WHERE jsonb_typeof("meta" #> '{"published"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"published"}') <> 'null' AND (CASE WHEN (jsonb_typeof("meta" #> '{"published"}') = 'string' AND (CASE WHEN "meta" #>> '{"published"}' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9]{2}:[0-9]{2}(:[0-9]{2}([.][0-9]{1,3})?)?(Z|[+-][0-9]{2}:[0-9]{2}))?$' AND substr("meta" #>> '{"published"}', 1, 4) <> '0000' AND substr("meta" #>> '{"published"}', 6, 2) BETWEEN '01' AND '12' THEN substr("meta" #>> '{"published"}', 9, 2) >= '01' AND substr("meta" #>> '{"published"}', 9, 2)::int <= extract(day from (date_trunc('month', (substr("meta" #>> '{"published"}', 1, 7) || '-01')::date) + interval '1 month' - interval '1 day')) AND (length("meta" #>> '{"published"}') = 10 OR (substr("meta" #>> '{"published"}', 12, 2) <= '23' AND substr("meta" #>> '{"published"}', 15, 2) <= '59' AND (substr("meta" #>> '{"published"}', 17, 1) <> ':' OR substr("meta" #>> '{"published"}', 18, 2) <= '59'))) AND (length("meta" #>> '{"published"}') = 10 OR right("meta" #>> '{"published"}', 1) = 'Z' OR (substr(right("meta" #>> '{"published"}', 6), 5, 2) <= '59' AND ((left(right("meta" #>> '{"published"}', 6), 1) = '+' AND substr(right("meta" #>> '{"published"}', 6), 2, 5) <= '14:00') OR (left(right("meta" #>> '{"published"}', 6), 1) = '-' AND substr(right("meta" #>> '{"published"}', 6), 2, 5) <= '13:59')))) ELSE FALSE END)) THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TABLE "nextly_unkept_published";;
+
+ALTER TABLE "dc_tmv_notes" ADD COLUMN "views" int4;
+
+ALTER TABLE "dc_tmv_notes" ADD COLUMN "published" timestamp;
+
+ALTER TABLE "dc_tmv_notes" ADD COLUMN "featured" bool;
+
+ALTER TABLE "dc_tmv_notes" ADD COLUMN "code" text;
+
+UPDATE "dc_tmv_notes" SET "views" = ("meta" #>> '{"views"}')::int4 WHERE jsonb_typeof("meta" #> '{"views"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"views"}') <> 'null';;
+
+UPDATE "dc_tmv_notes" SET "views" = NULL WHERE ("meta" #> '{"views"}') IS NOT NULL AND NOT (jsonb_typeof("meta" #> '{"views"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"views"}') <> 'null');;
+
+UPDATE "dc_tmv_notes" SET "meta" = "meta" #- '{"views"}' WHERE ("meta" #> '{"views"}') IS NOT NULL AND ("views" IS NOT NULL OR NOT (jsonb_typeof("meta" #> '{"views"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"views"}') <> 'null'));;
+
+UPDATE "nextly_media_usage" SET "field_path" = ('views' || SUBSTR("field_path", 11)) WHERE "subject_kind" = 'collection' AND "subject_slug" = 'tmv_notes' AND ("field_path" = 'meta.views' OR SUBSTR("field_path", 1, 11) = 'meta.views.') AND NOT EXISTS (SELECT 1 FROM (SELECT "subject_kind", "subject_slug", "document_id", "locale", "media_id", "field_path" FROM "nextly_media_usage" WHERE "subject_kind" = 'collection' AND "subject_slug" = 'tmv_notes') AS "taken" WHERE "taken"."subject_kind" = "nextly_media_usage"."subject_kind" AND "taken"."subject_slug" = "nextly_media_usage"."subject_slug" AND "taken"."document_id" = "nextly_media_usage"."document_id" AND "taken"."locale" = "nextly_media_usage"."locale" AND "taken"."media_id" = "nextly_media_usage"."media_id" AND "taken"."field_path" = ('views' || SUBSTR("nextly_media_usage"."field_path", 11)));;
+
+UPDATE "dc_tmv_notes" SET "featured" = ("meta" #>> '{"featured"}')::bool WHERE jsonb_typeof("meta" #> '{"featured"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"featured"}') <> 'null';;
+
+UPDATE "dc_tmv_notes" SET "featured" = NULL WHERE ("meta" #> '{"featured"}') IS NOT NULL AND NOT (jsonb_typeof("meta" #> '{"featured"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"featured"}') <> 'null');;
+
+UPDATE "dc_tmv_notes" SET "meta" = "meta" #- '{"featured"}' WHERE ("meta" #> '{"featured"}') IS NOT NULL AND ("featured" IS NOT NULL OR NOT (jsonb_typeof("meta" #> '{"featured"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"featured"}') <> 'null'));;
+
+UPDATE "nextly_media_usage" SET "field_path" = ('featured' || SUBSTR("field_path", 14)) WHERE "subject_kind" = 'collection' AND "subject_slug" = 'tmv_notes' AND ("field_path" = 'meta.featured' OR SUBSTR("field_path", 1, 14) = 'meta.featured.') AND NOT EXISTS (SELECT 1 FROM (SELECT "subject_kind", "subject_slug", "document_id", "locale", "media_id", "field_path" FROM "nextly_media_usage" WHERE "subject_kind" = 'collection' AND "subject_slug" = 'tmv_notes') AS "taken" WHERE "taken"."subject_kind" = "nextly_media_usage"."subject_kind" AND "taken"."subject_slug" = "nextly_media_usage"."subject_slug" AND "taken"."document_id" = "nextly_media_usage"."document_id" AND "taken"."locale" = "nextly_media_usage"."locale" AND "taken"."media_id" = "nextly_media_usage"."media_id" AND "taken"."field_path" = ('featured' || SUBSTR("nextly_media_usage"."field_path", 14)));;
+
+UPDATE "dc_tmv_notes" SET "published" = (("meta" #>> '{"published"}' || CASE WHEN length("meta" #>> '{"published"}') = 10 THEN 'T00:00:00Z' ELSE '' END)::timestamptz AT TIME ZONE 'UTC') WHERE jsonb_typeof("meta" #> '{"published"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"published"}') <> 'null';;
+
+UPDATE "dc_tmv_notes" SET "published" = NULL WHERE ("meta" #> '{"published"}') IS NOT NULL AND NOT (jsonb_typeof("meta" #> '{"published"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"published"}') <> 'null');;
+
+UPDATE "dc_tmv_notes" SET "meta" = "meta" #- '{"published"}' WHERE ("meta" #> '{"published"}') IS NOT NULL AND ("published" IS NOT NULL OR NOT (jsonb_typeof("meta" #> '{"published"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"published"}') <> 'null'));;
+
+UPDATE "nextly_media_usage" SET "field_path" = ('published' || SUBSTR("field_path", 15)) WHERE "subject_kind" = 'collection' AND "subject_slug" = 'tmv_notes' AND ("field_path" = 'meta.published' OR SUBSTR("field_path", 1, 15) = 'meta.published.') AND NOT EXISTS (SELECT 1 FROM (SELECT "subject_kind", "subject_slug", "document_id", "locale", "media_id", "field_path" FROM "nextly_media_usage" WHERE "subject_kind" = 'collection' AND "subject_slug" = 'tmv_notes') AS "taken" WHERE "taken"."subject_kind" = "nextly_media_usage"."subject_kind" AND "taken"."subject_slug" = "nextly_media_usage"."subject_slug" AND "taken"."document_id" = "nextly_media_usage"."document_id" AND "taken"."locale" = "nextly_media_usage"."locale" AND "taken"."media_id" = "nextly_media_usage"."media_id" AND "taken"."field_path" = ('published' || SUBSTR("nextly_media_usage"."field_path", 15)));;
+
+UPDATE "dc_tmv_notes" SET "code" = "meta" #>> '{"code"}' WHERE jsonb_typeof("meta" #> '{"code"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"code"}') <> 'null';;
+
+UPDATE "dc_tmv_notes" SET "code" = NULL WHERE ("meta" #> '{"code"}') IS NOT NULL AND NOT (jsonb_typeof("meta" #> '{"code"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"code"}') <> 'null');;
+
+UPDATE "dc_tmv_notes" SET "meta" = "meta" #- '{"code"}' WHERE ("meta" #> '{"code"}') IS NOT NULL AND ("code" IS NOT NULL OR NOT (jsonb_typeof("meta" #> '{"code"}') IS NOT NULL AND jsonb_typeof("meta" #> '{"code"}') <> 'null'));;
+
+UPDATE "nextly_media_usage" SET "field_path" = ('code' || SUBSTR("field_path", 10)) WHERE "subject_kind" = 'collection' AND "subject_slug" = 'tmv_notes' AND ("field_path" = 'meta.code' OR SUBSTR("field_path", 1, 10) = 'meta.code.') AND NOT EXISTS (SELECT 1 FROM (SELECT "subject_kind", "subject_slug", "document_id", "locale", "media_id", "field_path" FROM "nextly_media_usage" WHERE "subject_kind" = 'collection' AND "subject_slug" = 'tmv_notes') AS "taken" WHERE "taken"."subject_kind" = "nextly_media_usage"."subject_kind" AND "taken"."subject_slug" = "nextly_media_usage"."subject_slug" AND "taken"."document_id" = "nextly_media_usage"."document_id" AND "taken"."locale" = "nextly_media_usage"."locale" AND "taken"."media_id" = "nextly_media_usage"."media_id" AND "taken"."field_path" = ('code' || SUBSTR("nextly_media_usage"."field_path", 10)));;
+
+===== 20261201_100200_000_tmv_notes_update.sql =====
+-- Migration: tmv_notes_update
+-- Collections: tmv_notes
+-- Entity scope: touched
+-- Settings: tmv_notes: fields.meta.fields.views (removed), fields.meta.fields.featured (removed), fields.meta.fields.published (removed), fields.meta.fields.code (removed), fields.stats.fields.views (added), fields.stats.fields.featured (added), fields.stats.fields.published (added), fields.stats.fields.code (added)
+-- Generated at: 2026-12-01T10:02:00.000Z
+-- Dialect: PostgreSQL
+
+-- UP
+UPDATE "dc_tmv_notes" SET "stats" = "stats" #- '{"views"}' WHERE NOT (COALESCE(("meta" #> '{"views"}') IS NOT NULL, FALSE)) AND ("stats" #> '{"views"}') IS NOT NULL;;
+
+UPDATE "dc_tmv_notes" SET "stats" = jsonb_set(COALESCE("stats", '{}'::jsonb), '{"views"}', "meta" #> '{"views"}', true) WHERE ("meta" #> '{"views"}') IS NOT NULL;;
+
+UPDATE "dc_tmv_notes" SET "meta" = "meta" #- '{"views"}' WHERE ("meta" #> '{"views"}') IS NOT NULL AND ("stats" #> '{"views"}') IS NOT NULL;;
+
+UPDATE "nextly_media_usage" SET "field_path" = ('stats.views' || SUBSTR("field_path", 11)) WHERE "subject_kind" = 'collection' AND "subject_slug" = 'tmv_notes' AND ("field_path" = 'meta.views' OR SUBSTR("field_path", 1, 11) = 'meta.views.') AND NOT EXISTS (SELECT 1 FROM (SELECT "subject_kind", "subject_slug", "document_id", "locale", "media_id", "field_path" FROM "nextly_media_usage" WHERE "subject_kind" = 'collection' AND "subject_slug" = 'tmv_notes') AS "taken" WHERE "taken"."subject_kind" = "nextly_media_usage"."subject_kind" AND "taken"."subject_slug" = "nextly_media_usage"."subject_slug" AND "taken"."document_id" = "nextly_media_usage"."document_id" AND "taken"."locale" = "nextly_media_usage"."locale" AND "taken"."media_id" = "nextly_media_usage"."media_id" AND "taken"."field_path" = ('stats.views' || SUBSTR("nextly_media_usage"."field_path", 11)));;
+
+UPDATE "dc_tmv_notes" SET "stats" = "stats" #- '{"featured"}' WHERE NOT (COALESCE(("meta" #> '{"featured"}') IS NOT NULL, FALSE)) AND ("stats" #> '{"featured"}') IS NOT NULL;;
+
+UPDATE "dc_tmv_notes" SET "stats" = jsonb_set(COALESCE("stats", '{}'::jsonb), '{"featured"}', "meta" #> '{"featured"}', true) WHERE ("meta" #> '{"featured"}') IS NOT NULL;;
+
+UPDATE "dc_tmv_notes" SET "meta" = "meta" #- '{"featured"}' WHERE ("meta" #> '{"featured"}') IS NOT NULL AND ("stats" #> '{"featured"}') IS NOT NULL;;
+
+UPDATE "nextly_media_usage" SET "field_path" = ('stats.featured' || SUBSTR("field_path", 14)) WHERE "subject_kind" = 'collection' AND "subject_slug" = 'tmv_notes' AND ("field_path" = 'meta.featured' OR SUBSTR("field_path", 1, 14) = 'meta.featured.') AND NOT EXISTS (SELECT 1 FROM (SELECT "subject_kind", "subject_slug", "document_id", "locale", "media_id", "field_path" FROM "nextly_media_usage" WHERE "subject_kind" = 'collection' AND "subject_slug" = 'tmv_notes') AS "taken" WHERE "taken"."subject_kind" = "nextly_media_usage"."subject_kind" AND "taken"."subject_slug" = "nextly_media_usage"."subject_slug" AND "taken"."document_id" = "nextly_media_usage"."document_id" AND "taken"."locale" = "nextly_media_usage"."locale" AND "taken"."media_id" = "nextly_media_usage"."media_id" AND "taken"."field_path" = ('stats.featured' || SUBSTR("nextly_media_usage"."field_path", 14)));;
+
+UPDATE "dc_tmv_notes" SET "stats" = "stats" #- '{"published"}' WHERE NOT (COALESCE(("meta" #> '{"published"}') IS NOT NULL, FALSE)) AND ("stats" #> '{"published"}') IS NOT NULL;;
+
+UPDATE "dc_tmv_notes" SET "stats" = jsonb_set(COALESCE("stats", '{}'::jsonb), '{"published"}', "meta" #> '{"published"}', true) WHERE ("meta" #> '{"published"}') IS NOT NULL;;
+
+UPDATE "dc_tmv_notes" SET "meta" = "meta" #- '{"published"}' WHERE ("meta" #> '{"published"}') IS NOT NULL AND ("stats" #> '{"published"}') IS NOT NULL;;
+
+UPDATE "nextly_media_usage" SET "field_path" = ('stats.published' || SUBSTR("field_path", 15)) WHERE "subject_kind" = 'collection' AND "subject_slug" = 'tmv_notes' AND ("field_path" = 'meta.published' OR SUBSTR("field_path", 1, 15) = 'meta.published.') AND NOT EXISTS (SELECT 1 FROM (SELECT "subject_kind", "subject_slug", "document_id", "locale", "media_id", "field_path" FROM "nextly_media_usage" WHERE "subject_kind" = 'collection' AND "subject_slug" = 'tmv_notes') AS "taken" WHERE "taken"."subject_kind" = "nextly_media_usage"."subject_kind" AND "taken"."subject_slug" = "nextly_media_usage"."subject_slug" AND "taken"."document_id" = "nextly_media_usage"."document_id" AND "taken"."locale" = "nextly_media_usage"."locale" AND "taken"."media_id" = "nextly_media_usage"."media_id" AND "taken"."field_path" = ('stats.published' || SUBSTR("nextly_media_usage"."field_path", 15)));;
+
+UPDATE "dc_tmv_notes" SET "stats" = "stats" #- '{"code"}' WHERE NOT (COALESCE(("meta" #> '{"code"}') IS NOT NULL, FALSE)) AND ("stats" #> '{"code"}') IS NOT NULL;;
+
+UPDATE "dc_tmv_notes" SET "stats" = jsonb_set(COALESCE("stats", '{}'::jsonb), '{"code"}', "meta" #> '{"code"}', true) WHERE ("meta" #> '{"code"}') IS NOT NULL;;
+
+UPDATE "dc_tmv_notes" SET "meta" = "meta" #- '{"code"}' WHERE ("meta" #> '{"code"}') IS NOT NULL AND ("stats" #> '{"code"}') IS NOT NULL;;
+
+UPDATE "nextly_media_usage" SET "field_path" = ('stats.code' || SUBSTR("field_path", 10)) WHERE "subject_kind" = 'collection' AND "subject_slug" = 'tmv_notes' AND ("field_path" = 'meta.code' OR SUBSTR("field_path", 1, 10) = 'meta.code.') AND NOT EXISTS (SELECT 1 FROM (SELECT "subject_kind", "subject_slug", "document_id", "locale", "media_id", "field_path" FROM "nextly_media_usage" WHERE "subject_kind" = 'collection' AND "subject_slug" = 'tmv_notes') AS "taken" WHERE "taken"."subject_kind" = "nextly_media_usage"."subject_kind" AND "taken"."subject_slug" = "nextly_media_usage"."subject_slug" AND "taken"."document_id" = "nextly_media_usage"."document_id" AND "taken"."locale" = "nextly_media_usage"."locale" AND "taken"."media_id" = "nextly_media_usage"."media_id" AND "taken"."field_path" = ('stats.code' || SUBSTR("nextly_media_usage"."field_path", 10)));;
+
+INSERT INTO "dynamic_collections" ("id", "slug", "labels", "table_name", "fields", "source", "schema_hash", "status", "localized", "versions", "revalidate", "webhooks", "workflow", "migration_status", "admin", "created_at", "updated_at") VALUES ('6e8daf8f-774d-fe5a-fdf1-01de8991a39d', 'tmv_notes', '{"singular":"tmv_notes","plural":"tmv_notess"}'::jsonb, 'dc_tmv_notes', '[{"name":"meta","type":"group","fields":[{"name":"note","type":"text"},{"name":"rank","type":"number"}]},{"name":"stats","type":"group","fields":[{"name":"total","type":"number"},{"name":"views","type":"number"},{"name":"featured","type":"checkbox"},{"name":"published","type":"date"},{"name":"code","type":"text","localized":false}]}]'::jsonb, 'ui', '7112c79ffa5395330abce830e295fd417bcdfcad97cfa070cfab420d01c8f3b9', false, false, NULL, NULL, NULL, NULL, 'applied', '{}'::jsonb, now(), now()) ON CONFLICT ("slug") DO UPDATE SET "labels" = EXCLUDED."labels", "fields" = EXCLUDED."fields", "schema_hash" = EXCLUDED."schema_hash", "status" = EXCLUDED."status", "localized" = EXCLUDED."localized", "versions" = EXCLUDED."versions", "revalidate" = EXCLUDED."revalidate", "webhooks" = EXCLUDED."webhooks", "workflow" = EXCLUDED."workflow", "admin" = EXCLUDED."admin", "updated_at" = EXCLUDED."updated_at";
+
+INSERT INTO "nextly_meta" ("key", "value", "updated_at") VALUES ('schema_version', to_jsonb('{"migration":null,"seq":1}'::text), now()) ON CONFLICT ("key") DO UPDATE SET "value" = to_jsonb(jsonb_build_object('migration', ("nextly_meta"."value" #>> '{}')::jsonb -> 'migration', 'seq', COALESCE((("nextly_meta"."value" #>> '{}')::jsonb ->> 'seq')::bigint, 0) + 1)::text), "updated_at" = now();;
+
+-- DOWN
+UPDATE "dc_tmv_notes" SET "meta" = "meta" #- '{"views"}' WHERE NOT (COALESCE(("stats" #> '{"views"}') IS NOT NULL, FALSE)) AND ("meta" #> '{"views"}') IS NOT NULL;;
+
+UPDATE "dc_tmv_notes" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"views"}', "stats" #> '{"views"}', true) WHERE ("stats" #> '{"views"}') IS NOT NULL;;
+
+UPDATE "dc_tmv_notes" SET "stats" = "stats" #- '{"views"}' WHERE ("stats" #> '{"views"}') IS NOT NULL AND ("meta" #> '{"views"}') IS NOT NULL;;
+
+UPDATE "dc_tmv_notes" SET "stats" = NULL WHERE ("stats" #> '{}') = '{}'::jsonb;;
+
+UPDATE "nextly_media_usage" SET "field_path" = ('meta.views' || SUBSTR("field_path", 12)) WHERE "subject_kind" = 'collection' AND "subject_slug" = 'tmv_notes' AND ("field_path" = 'stats.views' OR SUBSTR("field_path", 1, 12) = 'stats.views.') AND NOT EXISTS (SELECT 1 FROM (SELECT "subject_kind", "subject_slug", "document_id", "locale", "media_id", "field_path" FROM "nextly_media_usage" WHERE "subject_kind" = 'collection' AND "subject_slug" = 'tmv_notes') AS "taken" WHERE "taken"."subject_kind" = "nextly_media_usage"."subject_kind" AND "taken"."subject_slug" = "nextly_media_usage"."subject_slug" AND "taken"."document_id" = "nextly_media_usage"."document_id" AND "taken"."locale" = "nextly_media_usage"."locale" AND "taken"."media_id" = "nextly_media_usage"."media_id" AND "taken"."field_path" = ('meta.views' || SUBSTR("nextly_media_usage"."field_path", 12)));;
+
+UPDATE "dc_tmv_notes" SET "meta" = "meta" #- '{"featured"}' WHERE NOT (COALESCE(("stats" #> '{"featured"}') IS NOT NULL, FALSE)) AND ("meta" #> '{"featured"}') IS NOT NULL;;
+
+UPDATE "dc_tmv_notes" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"featured"}', "stats" #> '{"featured"}', true) WHERE ("stats" #> '{"featured"}') IS NOT NULL;;
+
+UPDATE "dc_tmv_notes" SET "stats" = "stats" #- '{"featured"}' WHERE ("stats" #> '{"featured"}') IS NOT NULL AND ("meta" #> '{"featured"}') IS NOT NULL;;
+
+UPDATE "dc_tmv_notes" SET "stats" = NULL WHERE ("stats" #> '{}') = '{}'::jsonb;;
+
+UPDATE "nextly_media_usage" SET "field_path" = ('meta.featured' || SUBSTR("field_path", 15)) WHERE "subject_kind" = 'collection' AND "subject_slug" = 'tmv_notes' AND ("field_path" = 'stats.featured' OR SUBSTR("field_path", 1, 15) = 'stats.featured.') AND NOT EXISTS (SELECT 1 FROM (SELECT "subject_kind", "subject_slug", "document_id", "locale", "media_id", "field_path" FROM "nextly_media_usage" WHERE "subject_kind" = 'collection' AND "subject_slug" = 'tmv_notes') AS "taken" WHERE "taken"."subject_kind" = "nextly_media_usage"."subject_kind" AND "taken"."subject_slug" = "nextly_media_usage"."subject_slug" AND "taken"."document_id" = "nextly_media_usage"."document_id" AND "taken"."locale" = "nextly_media_usage"."locale" AND "taken"."media_id" = "nextly_media_usage"."media_id" AND "taken"."field_path" = ('meta.featured' || SUBSTR("nextly_media_usage"."field_path", 15)));;
+
+UPDATE "dc_tmv_notes" SET "meta" = "meta" #- '{"published"}' WHERE NOT (COALESCE(("stats" #> '{"published"}') IS NOT NULL, FALSE)) AND ("meta" #> '{"published"}') IS NOT NULL;;
+
+UPDATE "dc_tmv_notes" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"published"}', "stats" #> '{"published"}', true) WHERE ("stats" #> '{"published"}') IS NOT NULL;;
+
+UPDATE "dc_tmv_notes" SET "stats" = "stats" #- '{"published"}' WHERE ("stats" #> '{"published"}') IS NOT NULL AND ("meta" #> '{"published"}') IS NOT NULL;;
+
+UPDATE "dc_tmv_notes" SET "stats" = NULL WHERE ("stats" #> '{}') = '{}'::jsonb;;
+
+UPDATE "nextly_media_usage" SET "field_path" = ('meta.published' || SUBSTR("field_path", 16)) WHERE "subject_kind" = 'collection' AND "subject_slug" = 'tmv_notes' AND ("field_path" = 'stats.published' OR SUBSTR("field_path", 1, 16) = 'stats.published.') AND NOT EXISTS (SELECT 1 FROM (SELECT "subject_kind", "subject_slug", "document_id", "locale", "media_id", "field_path" FROM "nextly_media_usage" WHERE "subject_kind" = 'collection' AND "subject_slug" = 'tmv_notes') AS "taken" WHERE "taken"."subject_kind" = "nextly_media_usage"."subject_kind" AND "taken"."subject_slug" = "nextly_media_usage"."subject_slug" AND "taken"."document_id" = "nextly_media_usage"."document_id" AND "taken"."locale" = "nextly_media_usage"."locale" AND "taken"."media_id" = "nextly_media_usage"."media_id" AND "taken"."field_path" = ('meta.published' || SUBSTR("nextly_media_usage"."field_path", 16)));;
+
+UPDATE "dc_tmv_notes" SET "meta" = "meta" #- '{"code"}' WHERE NOT (COALESCE(("stats" #> '{"code"}') IS NOT NULL, FALSE)) AND ("meta" #> '{"code"}') IS NOT NULL;;
+
+UPDATE "dc_tmv_notes" SET "meta" = jsonb_set(COALESCE("meta", '{}'::jsonb), '{"code"}', "stats" #> '{"code"}', true) WHERE ("stats" #> '{"code"}') IS NOT NULL;;
+
+UPDATE "dc_tmv_notes" SET "stats" = "stats" #- '{"code"}' WHERE ("stats" #> '{"code"}') IS NOT NULL AND ("meta" #> '{"code"}') IS NOT NULL;;
+
+UPDATE "dc_tmv_notes" SET "stats" = NULL WHERE ("stats" #> '{}') = '{}'::jsonb;;
+
+UPDATE "nextly_media_usage" SET "field_path" = ('meta.code' || SUBSTR("field_path", 11)) WHERE "subject_kind" = 'collection' AND "subject_slug" = 'tmv_notes' AND ("field_path" = 'stats.code' OR SUBSTR("field_path", 1, 11) = 'stats.code.') AND NOT EXISTS (SELECT 1 FROM (SELECT "subject_kind", "subject_slug", "document_id", "locale", "media_id", "field_path" FROM "nextly_media_usage" WHERE "subject_kind" = 'collection' AND "subject_slug" = 'tmv_notes') AS "taken" WHERE "taken"."subject_kind" = "nextly_media_usage"."subject_kind" AND "taken"."subject_slug" = "nextly_media_usage"."subject_slug" AND "taken"."document_id" = "nextly_media_usage"."document_id" AND "taken"."locale" = "nextly_media_usage"."locale" AND "taken"."media_id" = "nextly_media_usage"."media_id" AND "taken"."field_path" = ('meta.code' || SUBSTR("nextly_media_usage"."field_path", 11)));;
+
+===== 20261201_100300_000_tmv_notes_update.sql =====
+-- Migration: tmv_notes_update
+-- Collections: tmv_notes
+-- Entity scope: touched
+-- Settings: tmv_notes: fields.views (added), fields.featured (added), fields.published (added), fields.code (added), fields.stats.fields.views (removed), fields.stats.fields.featured (removed), fields.stats.fields.published (removed), fields.stats.fields.code (removed)
+-- Generated at: 2026-12-01T10:03:00.000Z
+-- Dialect: PostgreSQL
+
+-- UP
+CREATE TEMP TABLE "nextly_unkept_views" ("cannot_keep_views" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_unkept_views" ("cannot_keep_views") SELECT NULL FROM "dc_tmv_notes" WHERE jsonb_typeof("stats" #> '{"views"}') IS NOT NULL AND jsonb_typeof("stats" #> '{"views"}') <> 'null' AND (CASE WHEN (CASE WHEN "stats" #>> '{"views"}' ~ '^-?[0-9]{1,10}$' THEN ("stats" #>> '{"views"}')::bigint BETWEEN -2147483648 AND 2147483647 ELSE FALSE END) THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TABLE "nextly_unkept_views";;
+
+CREATE TEMP TABLE "nextly_unkept_featured" ("cannot_keep_featured" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_unkept_featured" ("cannot_keep_featured") SELECT NULL FROM "dc_tmv_notes" WHERE jsonb_typeof("stats" #> '{"featured"}') IS NOT NULL AND jsonb_typeof("stats" #> '{"featured"}') <> 'null' AND (CASE WHEN (jsonb_typeof("stats" #> '{"featured"}') = 'boolean' OR (jsonb_typeof("stats" #> '{"featured"}') = 'number' AND "stats" #>> '{"featured"}' IN ('0', '1')) OR (jsonb_typeof("stats" #> '{"featured"}') = 'string' AND "stats" #>> '{"featured"}' IN ('true', 'false'))) THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TABLE "nextly_unkept_featured";;
+
+CREATE TEMP TABLE "nextly_unkept_published" ("cannot_keep_published" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_unkept_published" ("cannot_keep_published") SELECT NULL FROM "dc_tmv_notes" WHERE jsonb_typeof("stats" #> '{"published"}') IS NOT NULL AND jsonb_typeof("stats" #> '{"published"}') <> 'null' AND (CASE WHEN (jsonb_typeof("stats" #> '{"published"}') = 'string' AND (CASE WHEN "stats" #>> '{"published"}' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9]{2}:[0-9]{2}(:[0-9]{2}([.][0-9]{1,3})?)?(Z|[+-][0-9]{2}:[0-9]{2}))?$' AND substr("stats" #>> '{"published"}', 1, 4) <> '0000' AND substr("stats" #>> '{"published"}', 6, 2) BETWEEN '01' AND '12' THEN substr("stats" #>> '{"published"}', 9, 2) >= '01' AND substr("stats" #>> '{"published"}', 9, 2)::int <= extract(day from (date_trunc('month', (substr("stats" #>> '{"published"}', 1, 7) || '-01')::date) + interval '1 month' - interval '1 day')) AND (length("stats" #>> '{"published"}') = 10 OR (substr("stats" #>> '{"published"}', 12, 2) <= '23' AND substr("stats" #>> '{"published"}', 15, 2) <= '59' AND (substr("stats" #>> '{"published"}', 17, 1) <> ':' OR substr("stats" #>> '{"published"}', 18, 2) <= '59'))) AND (length("stats" #>> '{"published"}') = 10 OR right("stats" #>> '{"published"}', 1) = 'Z' OR (substr(right("stats" #>> '{"published"}', 6), 5, 2) <= '59' AND ((left(right("stats" #>> '{"published"}', 6), 1) = '+' AND substr(right("stats" #>> '{"published"}', 6), 2, 5) <= '14:00') OR (left(right("stats" #>> '{"published"}', 6), 1) = '-' AND substr(right("stats" #>> '{"published"}', 6), 2, 5) <= '13:59')))) ELSE FALSE END)) THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TABLE "nextly_unkept_published";;
+
+ALTER TABLE "dc_tmv_notes" ADD COLUMN "code" text;
+
+ALTER TABLE "dc_tmv_notes" ADD COLUMN "featured" bool;
+
+ALTER TABLE "dc_tmv_notes" ADD COLUMN "published" timestamp;
+
+ALTER TABLE "dc_tmv_notes" ADD COLUMN "views" int4;
+
+UPDATE "dc_tmv_notes" SET "views" = ("stats" #>> '{"views"}')::int4 WHERE jsonb_typeof("stats" #> '{"views"}') IS NOT NULL AND jsonb_typeof("stats" #> '{"views"}') <> 'null';;
+
+UPDATE "dc_tmv_notes" SET "views" = NULL WHERE ("stats" #> '{"views"}') IS NOT NULL AND NOT (jsonb_typeof("stats" #> '{"views"}') IS NOT NULL AND jsonb_typeof("stats" #> '{"views"}') <> 'null');;
+
+UPDATE "dc_tmv_notes" SET "stats" = "stats" #- '{"views"}' WHERE ("stats" #> '{"views"}') IS NOT NULL AND ("views" IS NOT NULL OR NOT (jsonb_typeof("stats" #> '{"views"}') IS NOT NULL AND jsonb_typeof("stats" #> '{"views"}') <> 'null'));;
+
+UPDATE "nextly_media_usage" SET "field_path" = ('views' || SUBSTR("field_path", 12)) WHERE "subject_kind" = 'collection' AND "subject_slug" = 'tmv_notes' AND ("field_path" = 'stats.views' OR SUBSTR("field_path", 1, 12) = 'stats.views.') AND NOT EXISTS (SELECT 1 FROM (SELECT "subject_kind", "subject_slug", "document_id", "locale", "media_id", "field_path" FROM "nextly_media_usage" WHERE "subject_kind" = 'collection' AND "subject_slug" = 'tmv_notes') AS "taken" WHERE "taken"."subject_kind" = "nextly_media_usage"."subject_kind" AND "taken"."subject_slug" = "nextly_media_usage"."subject_slug" AND "taken"."document_id" = "nextly_media_usage"."document_id" AND "taken"."locale" = "nextly_media_usage"."locale" AND "taken"."media_id" = "nextly_media_usage"."media_id" AND "taken"."field_path" = ('views' || SUBSTR("nextly_media_usage"."field_path", 12)));;
+
+UPDATE "dc_tmv_notes" SET "featured" = ("stats" #>> '{"featured"}')::bool WHERE jsonb_typeof("stats" #> '{"featured"}') IS NOT NULL AND jsonb_typeof("stats" #> '{"featured"}') <> 'null';;
+
+UPDATE "dc_tmv_notes" SET "featured" = NULL WHERE ("stats" #> '{"featured"}') IS NOT NULL AND NOT (jsonb_typeof("stats" #> '{"featured"}') IS NOT NULL AND jsonb_typeof("stats" #> '{"featured"}') <> 'null');;
+
+UPDATE "dc_tmv_notes" SET "stats" = "stats" #- '{"featured"}' WHERE ("stats" #> '{"featured"}') IS NOT NULL AND ("featured" IS NOT NULL OR NOT (jsonb_typeof("stats" #> '{"featured"}') IS NOT NULL AND jsonb_typeof("stats" #> '{"featured"}') <> 'null'));;
+
+UPDATE "nextly_media_usage" SET "field_path" = ('featured' || SUBSTR("field_path", 15)) WHERE "subject_kind" = 'collection' AND "subject_slug" = 'tmv_notes' AND ("field_path" = 'stats.featured' OR SUBSTR("field_path", 1, 15) = 'stats.featured.') AND NOT EXISTS (SELECT 1 FROM (SELECT "subject_kind", "subject_slug", "document_id", "locale", "media_id", "field_path" FROM "nextly_media_usage" WHERE "subject_kind" = 'collection' AND "subject_slug" = 'tmv_notes') AS "taken" WHERE "taken"."subject_kind" = "nextly_media_usage"."subject_kind" AND "taken"."subject_slug" = "nextly_media_usage"."subject_slug" AND "taken"."document_id" = "nextly_media_usage"."document_id" AND "taken"."locale" = "nextly_media_usage"."locale" AND "taken"."media_id" = "nextly_media_usage"."media_id" AND "taken"."field_path" = ('featured' || SUBSTR("nextly_media_usage"."field_path", 15)));;
+
+UPDATE "dc_tmv_notes" SET "published" = (("stats" #>> '{"published"}' || CASE WHEN length("stats" #>> '{"published"}') = 10 THEN 'T00:00:00Z' ELSE '' END)::timestamptz AT TIME ZONE 'UTC') WHERE jsonb_typeof("stats" #> '{"published"}') IS NOT NULL AND jsonb_typeof("stats" #> '{"published"}') <> 'null';;
+
+UPDATE "dc_tmv_notes" SET "published" = NULL WHERE ("stats" #> '{"published"}') IS NOT NULL AND NOT (jsonb_typeof("stats" #> '{"published"}') IS NOT NULL AND jsonb_typeof("stats" #> '{"published"}') <> 'null');;
+
+UPDATE "dc_tmv_notes" SET "stats" = "stats" #- '{"published"}' WHERE ("stats" #> '{"published"}') IS NOT NULL AND ("published" IS NOT NULL OR NOT (jsonb_typeof("stats" #> '{"published"}') IS NOT NULL AND jsonb_typeof("stats" #> '{"published"}') <> 'null'));;
+
+UPDATE "nextly_media_usage" SET "field_path" = ('published' || SUBSTR("field_path", 16)) WHERE "subject_kind" = 'collection' AND "subject_slug" = 'tmv_notes' AND ("field_path" = 'stats.published' OR SUBSTR("field_path", 1, 16) = 'stats.published.') AND NOT EXISTS (SELECT 1 FROM (SELECT "subject_kind", "subject_slug", "document_id", "locale", "media_id", "field_path" FROM "nextly_media_usage" WHERE "subject_kind" = 'collection' AND "subject_slug" = 'tmv_notes') AS "taken" WHERE "taken"."subject_kind" = "nextly_media_usage"."subject_kind" AND "taken"."subject_slug" = "nextly_media_usage"."subject_slug" AND "taken"."document_id" = "nextly_media_usage"."document_id" AND "taken"."locale" = "nextly_media_usage"."locale" AND "taken"."media_id" = "nextly_media_usage"."media_id" AND "taken"."field_path" = ('published' || SUBSTR("nextly_media_usage"."field_path", 16)));;
+
+UPDATE "dc_tmv_notes" SET "code" = "stats" #>> '{"code"}' WHERE jsonb_typeof("stats" #> '{"code"}') IS NOT NULL AND jsonb_typeof("stats" #> '{"code"}') <> 'null';;
+
+UPDATE "dc_tmv_notes" SET "code" = NULL WHERE ("stats" #> '{"code"}') IS NOT NULL AND NOT (jsonb_typeof("stats" #> '{"code"}') IS NOT NULL AND jsonb_typeof("stats" #> '{"code"}') <> 'null');;
+
+UPDATE "dc_tmv_notes" SET "stats" = "stats" #- '{"code"}' WHERE ("stats" #> '{"code"}') IS NOT NULL AND ("code" IS NOT NULL OR NOT (jsonb_typeof("stats" #> '{"code"}') IS NOT NULL AND jsonb_typeof("stats" #> '{"code"}') <> 'null'));;
+
+UPDATE "nextly_media_usage" SET "field_path" = ('code' || SUBSTR("field_path", 11)) WHERE "subject_kind" = 'collection' AND "subject_slug" = 'tmv_notes' AND ("field_path" = 'stats.code' OR SUBSTR("field_path", 1, 11) = 'stats.code.') AND NOT EXISTS (SELECT 1 FROM (SELECT "subject_kind", "subject_slug", "document_id", "locale", "media_id", "field_path" FROM "nextly_media_usage" WHERE "subject_kind" = 'collection' AND "subject_slug" = 'tmv_notes') AS "taken" WHERE "taken"."subject_kind" = "nextly_media_usage"."subject_kind" AND "taken"."subject_slug" = "nextly_media_usage"."subject_slug" AND "taken"."document_id" = "nextly_media_usage"."document_id" AND "taken"."locale" = "nextly_media_usage"."locale" AND "taken"."media_id" = "nextly_media_usage"."media_id" AND "taken"."field_path" = ('code' || SUBSTR("nextly_media_usage"."field_path", 11)));;
+
+INSERT INTO "dynamic_collections" ("id", "slug", "labels", "table_name", "fields", "source", "schema_hash", "status", "localized", "versions", "revalidate", "webhooks", "workflow", "migration_status", "admin", "created_at", "updated_at") VALUES ('6e8daf8f-774d-fe5a-fdf1-01de8991a39d', 'tmv_notes', '{"singular":"tmv_notes","plural":"tmv_notess"}'::jsonb, 'dc_tmv_notes', '[{"name":"views","type":"number"},{"name":"featured","type":"checkbox"},{"name":"published","type":"date"},{"name":"code","type":"text","localized":false},{"name":"meta","type":"group","fields":[{"name":"note","type":"text"},{"name":"rank","type":"number"}]},{"name":"stats","type":"group","fields":[{"name":"total","type":"number"}]}]'::jsonb, 'ui', '0a3b5eb226ae37cc48719dfec70cf5fba7d26478ce56ee5572a554666427d0c5', false, false, NULL, NULL, NULL, NULL, 'applied', '{}'::jsonb, now(), now()) ON CONFLICT ("slug") DO UPDATE SET "labels" = EXCLUDED."labels", "fields" = EXCLUDED."fields", "schema_hash" = EXCLUDED."schema_hash", "status" = EXCLUDED."status", "localized" = EXCLUDED."localized", "versions" = EXCLUDED."versions", "revalidate" = EXCLUDED."revalidate", "webhooks" = EXCLUDED."webhooks", "workflow" = EXCLUDED."workflow", "admin" = EXCLUDED."admin", "updated_at" = EXCLUDED."updated_at";
+
+INSERT INTO "nextly_meta" ("key", "value", "updated_at") VALUES ('schema_version', to_jsonb('{"migration":null,"seq":1}'::text), now()) ON CONFLICT ("key") DO UPDATE SET "value" = to_jsonb(jsonb_build_object('migration', ("nextly_meta"."value" #>> '{}')::jsonb -> 'migration', 'seq', COALESCE((("nextly_meta"."value" #>> '{}')::jsonb ->> 'seq')::bigint, 0) + 1)::text), "updated_at" = now();;
+
+-- DOWN
+CREATE TEMP TABLE "nextly_unkept_published" ("cannot_keep_published" INTEGER NOT NULL);;
+
+INSERT INTO "nextly_unkept_published" ("cannot_keep_published") SELECT NULL FROM "dc_tmv_notes" WHERE "published" IS NOT NULL AND (CASE WHEN extract(year from "published") BETWEEN 1 AND 9999 THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TABLE "nextly_unkept_published";;
+
+UPDATE "dc_tmv_notes" SET "stats" = jsonb_set(COALESCE("stats", '{}'::jsonb), '{"views"}', 'null'::jsonb, true) WHERE "views" IS NULL;;
+
+UPDATE "dc_tmv_notes" SET "stats" = jsonb_set(COALESCE("stats", '{}'::jsonb), '{"views"}', to_jsonb("views"), true) WHERE "views" IS NOT NULL;;
+
+UPDATE "nextly_media_usage" SET "field_path" = ('stats.views' || SUBSTR("field_path", 6)) WHERE "subject_kind" = 'collection' AND "subject_slug" = 'tmv_notes' AND ("field_path" = 'views' OR SUBSTR("field_path", 1, 6) = 'views.') AND NOT EXISTS (SELECT 1 FROM (SELECT "subject_kind", "subject_slug", "document_id", "locale", "media_id", "field_path" FROM "nextly_media_usage" WHERE "subject_kind" = 'collection' AND "subject_slug" = 'tmv_notes') AS "taken" WHERE "taken"."subject_kind" = "nextly_media_usage"."subject_kind" AND "taken"."subject_slug" = "nextly_media_usage"."subject_slug" AND "taken"."document_id" = "nextly_media_usage"."document_id" AND "taken"."locale" = "nextly_media_usage"."locale" AND "taken"."media_id" = "nextly_media_usage"."media_id" AND "taken"."field_path" = ('stats.views' || SUBSTR("nextly_media_usage"."field_path", 6)));;
+
+UPDATE "dc_tmv_notes" SET "stats" = jsonb_set(COALESCE("stats", '{}'::jsonb), '{"featured"}', 'null'::jsonb, true) WHERE "featured" IS NULL;;
+
+UPDATE "dc_tmv_notes" SET "stats" = jsonb_set(COALESCE("stats", '{}'::jsonb), '{"featured"}', to_jsonb("featured"), true) WHERE "featured" IS NOT NULL;;
+
+UPDATE "nextly_media_usage" SET "field_path" = ('stats.featured' || SUBSTR("field_path", 9)) WHERE "subject_kind" = 'collection' AND "subject_slug" = 'tmv_notes' AND ("field_path" = 'featured' OR SUBSTR("field_path", 1, 9) = 'featured.') AND NOT EXISTS (SELECT 1 FROM (SELECT "subject_kind", "subject_slug", "document_id", "locale", "media_id", "field_path" FROM "nextly_media_usage" WHERE "subject_kind" = 'collection' AND "subject_slug" = 'tmv_notes') AS "taken" WHERE "taken"."subject_kind" = "nextly_media_usage"."subject_kind" AND "taken"."subject_slug" = "nextly_media_usage"."subject_slug" AND "taken"."document_id" = "nextly_media_usage"."document_id" AND "taken"."locale" = "nextly_media_usage"."locale" AND "taken"."media_id" = "nextly_media_usage"."media_id" AND "taken"."field_path" = ('stats.featured' || SUBSTR("nextly_media_usage"."field_path", 9)));;
+
+UPDATE "dc_tmv_notes" SET "stats" = jsonb_set(COALESCE("stats", '{}'::jsonb), '{"published"}', 'null'::jsonb, true) WHERE "published" IS NULL;;
+
+UPDATE "dc_tmv_notes" SET "stats" = jsonb_set(COALESCE("stats", '{}'::jsonb), '{"published"}', to_jsonb(to_char("published", 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')), true) WHERE "published" IS NOT NULL;;
+
+UPDATE "nextly_media_usage" SET "field_path" = ('stats.published' || SUBSTR("field_path", 10)) WHERE "subject_kind" = 'collection' AND "subject_slug" = 'tmv_notes' AND ("field_path" = 'published' OR SUBSTR("field_path", 1, 10) = 'published.') AND NOT EXISTS (SELECT 1 FROM (SELECT "subject_kind", "subject_slug", "document_id", "locale", "media_id", "field_path" FROM "nextly_media_usage" WHERE "subject_kind" = 'collection' AND "subject_slug" = 'tmv_notes') AS "taken" WHERE "taken"."subject_kind" = "nextly_media_usage"."subject_kind" AND "taken"."subject_slug" = "nextly_media_usage"."subject_slug" AND "taken"."document_id" = "nextly_media_usage"."document_id" AND "taken"."locale" = "nextly_media_usage"."locale" AND "taken"."media_id" = "nextly_media_usage"."media_id" AND "taken"."field_path" = ('stats.published' || SUBSTR("nextly_media_usage"."field_path", 10)));;
+
+UPDATE "dc_tmv_notes" SET "stats" = jsonb_set(COALESCE("stats", '{}'::jsonb), '{"code"}', 'null'::jsonb, true) WHERE "code" IS NULL;;
+
+UPDATE "dc_tmv_notes" SET "stats" = jsonb_set(COALESCE("stats", '{}'::jsonb), '{"code"}', to_jsonb("code"), true) WHERE "code" IS NOT NULL;;
+
+UPDATE "nextly_media_usage" SET "field_path" = ('stats.code' || SUBSTR("field_path", 5)) WHERE "subject_kind" = 'collection' AND "subject_slug" = 'tmv_notes' AND ("field_path" = 'code' OR SUBSTR("field_path", 1, 5) = 'code.') AND NOT EXISTS (SELECT 1 FROM (SELECT "subject_kind", "subject_slug", "document_id", "locale", "media_id", "field_path" FROM "nextly_media_usage" WHERE "subject_kind" = 'collection' AND "subject_slug" = 'tmv_notes') AS "taken" WHERE "taken"."subject_kind" = "nextly_media_usage"."subject_kind" AND "taken"."subject_slug" = "nextly_media_usage"."subject_slug" AND "taken"."document_id" = "nextly_media_usage"."document_id" AND "taken"."locale" = "nextly_media_usage"."locale" AND "taken"."media_id" = "nextly_media_usage"."media_id" AND "taken"."field_path" = ('stats.code' || SUBSTR("nextly_media_usage"."field_path", 5)));;
+
+ALTER TABLE "dc_tmv_notes" DROP COLUMN "views";
+
+ALTER TABLE "dc_tmv_notes" DROP COLUMN "published";
+
+ALTER TABLE "dc_tmv_notes" DROP COLUMN "featured";
+
+ALTER TABLE "dc_tmv_notes" DROP COLUMN "code";
+
+===== meta/20261201_100100_000_tmv_notes_update.snapshot.json =====
+{
+  "entities": {
+    "collections": {
+      "tmv_notes": {
+        "settings": {
+          "admin": {},
+          "fields": [
+            {
+              "fields": [
+                {
+                  "name": "note",
+                  "type": "text"
+                },
+                {
+                  "name": "rank",
+                  "type": "number"
+                },
+                {
+                  "name": "views",
+                  "type": "number"
+                },
+                {
+                  "name": "featured",
+                  "type": "checkbox"
+                },
+                {
+                  "name": "published",
+                  "type": "date"
+                },
+                {
+                  "localized": false,
+                  "name": "code",
+                  "type": "text"
+                }
+              ],
+              "name": "meta",
+              "type": "group"
+            },
+            {
+              "fields": [
+                {
+                  "name": "total",
+                  "type": "number"
+                }
+              ],
+              "name": "stats",
+              "type": "group"
+            }
+          ],
+          "labels": {
+            "plural": "tmv_notess",
+            "singular": "tmv_notes"
+          },
+          "localized": false,
+          "slug": "tmv_notes",
+          "status": false
+        },
+        "source": "builder"
+      }
+    },
+    "fieldGroups": {},
+    "singles": {}
+  },
+  "fieldGroupStorage": "current",
+  "migration": "20261201_100100_000_tmv_notes_update",
+  "migrationHash": "c5160d237da31528893e6d0080f7465dd2426859f65a465884e1bef5591afdf6",
+  "parent": "20261201_100000_000_tmv_notes_create",
+  "permissions": {
+    "app": {},
+    "collections": {
+      "tmv_notes": {
+        "create-tmv_notes": {
+          "action": "create",
+          "danger": false,
+          "description": "Permission to create tmv_notes",
+          "group": null,
+          "name": "Create Tmv_notes",
+          "resource": "tmv_notes"
+        },
+        "delete-tmv_notes": {
+          "action": "delete",
+          "danger": false,
+          "description": "Permission to delete tmv_notes",
+          "group": null,
+          "name": "Delete Tmv_notes",
+          "resource": "tmv_notes"
+        },
+        "empty-tmv_notes": {
+          "action": "empty",
+          "danger": false,
+          "description": "Permission to remove deleted tmv_notes from the trash for good",
+          "group": "trash",
+          "name": "Empty trash for Tmv_notes",
+          "resource": "tmv_notes"
+        },
+        "publish-tmv_notes": {
+          "action": "publish",
+          "danger": false,
+          "description": "Permission to publish tmv_notes",
+          "group": null,
+          "name": "Publish Tmv_notes",
+          "resource": "tmv_notes"
+        },
+        "read-tmv_notes": {
+          "action": "read",
+          "danger": false,
+          "description": "Permission to read tmv_notes",
+          "group": null,
+          "name": "Read Tmv_notes",
+          "resource": "tmv_notes"
+        },
+        "restore-tmv_notes": {
+          "action": "restore",
+          "danger": false,
+          "description": "Permission to restore tmv_notes from the trash",
+          "group": "trash",
+          "name": "Restore Tmv_notes from trash",
+          "resource": "tmv_notes"
+        },
+        "unpublish-tmv_notes": {
+          "action": "unpublish",
+          "danger": false,
+          "description": "Permission to unpublish tmv_notes",
+          "group": null,
+          "name": "Unpublish Tmv_notes",
+          "resource": "tmv_notes"
+        },
+        "update-tmv_notes": {
+          "action": "update",
+          "danger": false,
+          "description": "Permission to update tmv_notes",
+          "group": null,
+          "name": "Update Tmv_notes",
+          "resource": "tmv_notes"
+        }
+      }
+    },
+    "plugins": {},
+    "singles": {}
+  },
+  "snapshot": {
+    "tables": [
+      {
+        "columns": [
+          {
+            "name": "_changed_at",
+            "nullable": true,
+            "type": "timestamp"
+          },
+          {
+            "name": "_changed_by_id",
+            "nullable": true,
+            "type": "text"
+          },
+          {
+            "name": "_changed_by_kind",
+            "nullable": true,
+            "type": "varchar"
+          },
+          {
+            "name": "_changed_by_principal_kind",
+            "nullable": true,
+            "type": "varchar"
+          },
+          {
+            "default": "1",
+            "name": "_revision",
+            "nullable": false,
+            "type": "int4"
+          },
+          {
+            "default": "now()",
+            "name": "created_at",
+            "nullable": true,
+            "type": "timestamp"
+          },
+          {
+            "name": "created_by",
+            "nullable": true,
+            "type": "text"
+          },
+          {
+            "name": "id",
+            "nullable": false,
+            "primaryKey": true,
+            "type": "text"
+          },
+          {
+            "name": "meta",
+            "nullable": true,
+            "type": "jsonb"
+          },
+          {
+            "name": "slug",
+            "nullable": false,
+            "type": "text"
+          },
+          {
+            "name": "stats",
+            "nullable": true,
+            "type": "jsonb"
+          },
+          {
+            "name": "title",
+            "nullable": false,
+            "type": "text"
+          },
+          {
+            "default": "now()",
+            "name": "updated_at",
+            "nullable": true,
+            "type": "timestamp"
+          }
+        ],
+        "indexes": [
+          {
+            "columns": [
+              "created_at"
+            ],
+            "name": "idx_dc_tmv_notes_created_at",
+            "unique": false
+          },
+          {
+            "columns": [
+              "created_by"
+            ],
+            "name": "idx_dc_tmv_notes_created_by",
+            "unique": false
+          },
+          {
+            "columns": [
+              "slug"
+            ],
+            "name": "idx_dc_tmv_notes_slug",
+            "unique": true
+          }
+        ],
+        "localized": true,
+        "localizedColumns": [],
+        "name": "dc_tmv_notes",
+        "overlayColumns": [
+          "meta"
+        ]
+      }
+    ]
+  },
+  "translatedFieldsRecorded": true,
+  "version": 2
+}
+
+===== meta/20261201_100200_000_tmv_notes_update.snapshot.json =====
+{
+  "entities": {
+    "collections": {
+      "tmv_notes": {
+        "settings": {
+          "admin": {},
+          "fields": [
+            {
+              "fields": [
+                {
+                  "name": "note",
+                  "type": "text"
+                },
+                {
+                  "name": "rank",
+                  "type": "number"
+                }
+              ],
+              "name": "meta",
+              "type": "group"
+            },
+            {
+              "fields": [
+                {
+                  "name": "total",
+                  "type": "number"
+                },
+                {
+                  "name": "views",
+                  "type": "number"
+                },
+                {
+                  "name": "featured",
+                  "type": "checkbox"
+                },
+                {
+                  "name": "published",
+                  "type": "date"
+                },
+                {
+                  "localized": false,
+                  "name": "code",
+                  "type": "text"
+                }
+              ],
+              "name": "stats",
+              "type": "group"
+            }
+          ],
+          "labels": {
+            "plural": "tmv_notess",
+            "singular": "tmv_notes"
+          },
+          "localized": false,
+          "slug": "tmv_notes",
+          "status": false
+        },
+        "source": "builder"
+      }
+    },
+    "fieldGroups": {},
+    "singles": {}
+  },
+  "fieldGroupStorage": "current",
+  "migration": "20261201_100200_000_tmv_notes_update",
+  "migrationHash": "0b202a43651a764661df89f466a2af1f1a4b3146de5f2f3c5fba6b47957a4862",
+  "parent": "20261201_100100_000_tmv_notes_update",
+  "permissions": {
+    "app": {},
+    "collections": {
+      "tmv_notes": {
+        "create-tmv_notes": {
+          "action": "create",
+          "danger": false,
+          "description": "Permission to create tmv_notes",
+          "group": null,
+          "name": "Create Tmv_notes",
+          "resource": "tmv_notes"
+        },
+        "delete-tmv_notes": {
+          "action": "delete",
+          "danger": false,
+          "description": "Permission to delete tmv_notes",
+          "group": null,
+          "name": "Delete Tmv_notes",
+          "resource": "tmv_notes"
+        },
+        "empty-tmv_notes": {
+          "action": "empty",
+          "danger": false,
+          "description": "Permission to remove deleted tmv_notes from the trash for good",
+          "group": "trash",
+          "name": "Empty trash for Tmv_notes",
+          "resource": "tmv_notes"
+        },
+        "publish-tmv_notes": {
+          "action": "publish",
+          "danger": false,
+          "description": "Permission to publish tmv_notes",
+          "group": null,
+          "name": "Publish Tmv_notes",
+          "resource": "tmv_notes"
+        },
+        "read-tmv_notes": {
+          "action": "read",
+          "danger": false,
+          "description": "Permission to read tmv_notes",
+          "group": null,
+          "name": "Read Tmv_notes",
+          "resource": "tmv_notes"
+        },
+        "restore-tmv_notes": {
+          "action": "restore",
+          "danger": false,
+          "description": "Permission to restore tmv_notes from the trash",
+          "group": "trash",
+          "name": "Restore Tmv_notes from trash",
+          "resource": "tmv_notes"
+        },
+        "unpublish-tmv_notes": {
+          "action": "unpublish",
+          "danger": false,
+          "description": "Permission to unpublish tmv_notes",
+          "group": null,
+          "name": "Unpublish Tmv_notes",
+          "resource": "tmv_notes"
+        },
+        "update-tmv_notes": {
+          "action": "update",
+          "danger": false,
+          "description": "Permission to update tmv_notes",
+          "group": null,
+          "name": "Update Tmv_notes",
+          "resource": "tmv_notes"
+        }
+      }
+    },
+    "plugins": {},
+    "singles": {}
+  },
+  "snapshot": {
+    "tables": [
+      {
+        "columns": [
+          {
+            "name": "_changed_at",
+            "nullable": true,
+            "type": "timestamp"
+          },
+          {
+            "name": "_changed_by_id",
+            "nullable": true,
+            "type": "text"
+          },
+          {
+            "name": "_changed_by_kind",
+            "nullable": true,
+            "type": "varchar"
+          },
+          {
+            "name": "_changed_by_principal_kind",
+            "nullable": true,
+            "type": "varchar"
+          },
+          {
+            "default": "1",
+            "name": "_revision",
+            "nullable": false,
+            "type": "int4"
+          },
+          {
+            "default": "now()",
+            "name": "created_at",
+            "nullable": true,
+            "type": "timestamp"
+          },
+          {
+            "name": "created_by",
+            "nullable": true,
+            "type": "text"
+          },
+          {
+            "name": "id",
+            "nullable": false,
+            "primaryKey": true,
+            "type": "text"
+          },
+          {
+            "name": "meta",
+            "nullable": true,
+            "type": "jsonb"
+          },
+          {
+            "name": "slug",
+            "nullable": false,
+            "type": "text"
+          },
+          {
+            "name": "stats",
+            "nullable": true,
+            "type": "jsonb"
+          },
+          {
+            "name": "title",
+            "nullable": false,
+            "type": "text"
+          },
+          {
+            "default": "now()",
+            "name": "updated_at",
+            "nullable": true,
+            "type": "timestamp"
+          }
+        ],
+        "indexes": [
+          {
+            "columns": [
+              "created_at"
+            ],
+            "name": "idx_dc_tmv_notes_created_at",
+            "unique": false
+          },
+          {
+            "columns": [
+              "created_by"
+            ],
+            "name": "idx_dc_tmv_notes_created_by",
+            "unique": false
+          },
+          {
+            "columns": [
+              "slug"
+            ],
+            "name": "idx_dc_tmv_notes_slug",
+            "unique": true
+          }
+        ],
+        "localized": true,
+        "localizedColumns": [],
+        "name": "dc_tmv_notes",
+        "overlayColumns": [
+          "meta"
+        ]
+      }
+    ]
+  },
+  "translatedFieldsRecorded": true,
+  "version": 2
+}
+
+===== meta/20261201_100300_000_tmv_notes_update.snapshot.json =====
+{
+  "entities": {
+    "collections": {
+      "tmv_notes": {
+        "settings": {
+          "admin": {},
+          "fields": [
+            {
+              "name": "views",
+              "type": "number"
+            },
+            {
+              "name": "featured",
+              "type": "checkbox"
+            },
+            {
+              "name": "published",
+              "type": "date"
+            },
+            {
+              "localized": false,
+              "name": "code",
+              "type": "text"
+            },
+            {
+              "fields": [
+                {
+                  "name": "note",
+                  "type": "text"
+                },
+                {
+                  "name": "rank",
+                  "type": "number"
+                }
+              ],
+              "name": "meta",
+              "type": "group"
+            },
+            {
+              "fields": [
+                {
+                  "name": "total",
+                  "type": "number"
+                }
+              ],
+              "name": "stats",
+              "type": "group"
+            }
+          ],
+          "labels": {
+            "plural": "tmv_notess",
+            "singular": "tmv_notes"
+          },
+          "localized": false,
+          "slug": "tmv_notes",
+          "status": false
+        },
+        "source": "builder"
+      }
+    },
+    "fieldGroups": {},
+    "singles": {}
+  },
+  "fieldGroupStorage": "current",
+  "migration": "20261201_100300_000_tmv_notes_update",
+  "migrationHash": "51b11d65de5181dd36aff166a9374dab4e4c481271d1ae39a6b639bf33ff9c37",
+  "parent": "20261201_100200_000_tmv_notes_update",
+  "permissions": {
+    "app": {},
+    "collections": {
+      "tmv_notes": {
+        "create-tmv_notes": {
+          "action": "create",
+          "danger": false,
+          "description": "Permission to create tmv_notes",
+          "group": null,
+          "name": "Create Tmv_notes",
+          "resource": "tmv_notes"
+        },
+        "delete-tmv_notes": {
+          "action": "delete",
+          "danger": false,
+          "description": "Permission to delete tmv_notes",
+          "group": null,
+          "name": "Delete Tmv_notes",
+          "resource": "tmv_notes"
+        },
+        "empty-tmv_notes": {
+          "action": "empty",
+          "danger": false,
+          "description": "Permission to remove deleted tmv_notes from the trash for good",
+          "group": "trash",
+          "name": "Empty trash for Tmv_notes",
+          "resource": "tmv_notes"
+        },
+        "publish-tmv_notes": {
+          "action": "publish",
+          "danger": false,
+          "description": "Permission to publish tmv_notes",
+          "group": null,
+          "name": "Publish Tmv_notes",
+          "resource": "tmv_notes"
+        },
+        "read-tmv_notes": {
+          "action": "read",
+          "danger": false,
+          "description": "Permission to read tmv_notes",
+          "group": null,
+          "name": "Read Tmv_notes",
+          "resource": "tmv_notes"
+        },
+        "restore-tmv_notes": {
+          "action": "restore",
+          "danger": false,
+          "description": "Permission to restore tmv_notes from the trash",
+          "group": "trash",
+          "name": "Restore Tmv_notes from trash",
+          "resource": "tmv_notes"
+        },
+        "unpublish-tmv_notes": {
+          "action": "unpublish",
+          "danger": false,
+          "description": "Permission to unpublish tmv_notes",
+          "group": null,
+          "name": "Unpublish Tmv_notes",
+          "resource": "tmv_notes"
+        },
+        "update-tmv_notes": {
+          "action": "update",
+          "danger": false,
+          "description": "Permission to update tmv_notes",
+          "group": null,
+          "name": "Update Tmv_notes",
+          "resource": "tmv_notes"
+        }
+      }
+    },
+    "plugins": {},
+    "singles": {}
+  },
+  "snapshot": {
+    "tables": [
+      {
+        "columns": [
+          {
+            "name": "_changed_at",
+            "nullable": true,
+            "type": "timestamp"
+          },
+          {
+            "name": "_changed_by_id",
+            "nullable": true,
+            "type": "text"
+          },
+          {
+            "name": "_changed_by_kind",
+            "nullable": true,
+            "type": "varchar"
+          },
+          {
+            "name": "_changed_by_principal_kind",
+            "nullable": true,
+            "type": "varchar"
+          },
+          {
+            "default": "1",
+            "name": "_revision",
+            "nullable": false,
+            "type": "int4"
+          },
+          {
+            "name": "code",
+            "nullable": true,
+            "type": "text"
+          },
+          {
+            "default": "now()",
+            "name": "created_at",
+            "nullable": true,
+            "type": "timestamp"
+          },
+          {
+            "name": "created_by",
+            "nullable": true,
+            "type": "text"
+          },
+          {
+            "name": "featured",
+            "nullable": true,
+            "type": "bool"
+          },
+          {
+            "name": "id",
+            "nullable": false,
+            "primaryKey": true,
+            "type": "text"
+          },
+          {
+            "name": "meta",
+            "nullable": true,
+            "type": "jsonb"
+          },
+          {
+            "name": "published",
+            "nullable": true,
+            "type": "timestamp"
+          },
+          {
+            "name": "slug",
+            "nullable": false,
+            "type": "text"
+          },
+          {
+            "name": "stats",
+            "nullable": true,
+            "type": "jsonb"
+          },
+          {
+            "name": "title",
+            "nullable": false,
+            "type": "text"
+          },
+          {
+            "default": "now()",
+            "name": "updated_at",
+            "nullable": true,
+            "type": "timestamp"
+          },
+          {
+            "name": "views",
+            "nullable": true,
+            "type": "int4"
+          }
+        ],
+        "indexes": [
+          {
+            "columns": [
+              "created_at"
+            ],
+            "name": "idx_dc_tmv_notes_created_at",
+            "unique": false
+          },
+          {
+            "columns": [
+              "created_by"
+            ],
+            "name": "idx_dc_tmv_notes_created_by",
+            "unique": false
+          },
+          {
+            "columns": [
+              "slug"
+            ],
+            "name": "idx_dc_tmv_notes_slug",
+            "unique": true
+          }
+        ],
+        "localized": true,
+        "localizedColumns": [],
+        "name": "dc_tmv_notes",
+        "overlayColumns": [
+          "meta"
+        ]
+      }
+    ]
+  },
+  "translatedFieldsRecorded": true,
+  "version": 2
+}

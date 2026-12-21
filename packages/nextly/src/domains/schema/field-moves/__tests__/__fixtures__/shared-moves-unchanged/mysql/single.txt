@@ -1,0 +1,951 @@
+===== 20261201_100100_000_tmv_home_update.sql =====
+-- Migration: tmv_home_update
+-- Destructive: this migration deletes data. nextly migrate needs consent: --accept-data-loss=single_tmv_home.code,single_tmv_home.featured,single_tmv_home.published,single_tmv_home.views (or NEXTLY_ACCEPT_DATA_LOSS=single_tmv_home.code,single_tmv_home.featured,single_tmv_home.published,single_tmv_home.views)
+-- Deletes: column single_tmv_home.code: Moving code into meta keeps every value; not carried, since a JSON value has no place for them: type text.
+-- Deletes: column single_tmv_home.featured: Moving featured into meta keeps every value; not carried, since a JSON value has no place for them: type tinyint(1).
+-- Deletes: column single_tmv_home.published: Moving published into meta keeps every value; not carried, since a JSON value has no place for them: type timestamp.
+-- Deletes: column single_tmv_home.views: Moving views into meta keeps every value; not carried, since a JSON value has no place for them: type int.
+-- Singles: tmv_home
+-- Entity scope: touched
+-- Settings: tmv_home (single): fields.meta.fields.views (added), fields.meta.fields.featured (added), fields.meta.fields.published (added), fields.meta.fields.code (added), fields.views (removed), fields.featured (removed), fields.published (removed), fields.code (removed)
+-- Generated at: 2026-12-01T10:01:00.000Z
+-- Dialect: MySQL
+
+-- UP
+UPDATE `single_tmv_home` SET `meta` = JSON_SET(COALESCE(`meta`, JSON_OBJECT()), '$."views"', CAST('null' AS JSON)) WHERE `views` IS NULL;;
+
+UPDATE `single_tmv_home` SET `meta` = JSON_SET(COALESCE(`meta`, JSON_OBJECT()), '$."views"', `views`) WHERE `views` IS NOT NULL;;
+
+UPDATE `nextly_media_usage` SET `field_path` = CONCAT('meta.views', SUBSTR(`field_path`, 6)) WHERE `subject_kind` = 'single' AND `subject_slug` = 'tmv_home' AND (`field_path` = 'views' OR SUBSTR(`field_path`, 1, 6) = 'views.') AND NOT EXISTS (SELECT 1 FROM (SELECT `subject_kind`, `subject_slug`, `document_id`, `locale`, `media_id`, `field_path` FROM `nextly_media_usage` WHERE `subject_kind` = 'single' AND `subject_slug` = 'tmv_home') AS `taken` WHERE `taken`.`subject_kind` = `nextly_media_usage`.`subject_kind` AND `taken`.`subject_slug` = `nextly_media_usage`.`subject_slug` AND `taken`.`document_id` = `nextly_media_usage`.`document_id` AND `taken`.`locale` = `nextly_media_usage`.`locale` AND `taken`.`media_id` = `nextly_media_usage`.`media_id` AND `taken`.`field_path` = CONCAT('meta.views', SUBSTR(`nextly_media_usage`.`field_path`, 6)));;
+
+UPDATE `single_tmv_home` SET `meta` = JSON_SET(COALESCE(`meta`, JSON_OBJECT()), '$."featured"', CAST('null' AS JSON)) WHERE `featured` IS NULL;;
+
+UPDATE `single_tmv_home` SET `meta` = JSON_SET(COALESCE(`meta`, JSON_OBJECT()), '$."featured"', IF(`featured`, CAST('true' AS JSON), CAST('false' AS JSON))) WHERE `featured` IS NOT NULL;;
+
+UPDATE `nextly_media_usage` SET `field_path` = CONCAT('meta.featured', SUBSTR(`field_path`, 9)) WHERE `subject_kind` = 'single' AND `subject_slug` = 'tmv_home' AND (`field_path` = 'featured' OR SUBSTR(`field_path`, 1, 9) = 'featured.') AND NOT EXISTS (SELECT 1 FROM (SELECT `subject_kind`, `subject_slug`, `document_id`, `locale`, `media_id`, `field_path` FROM `nextly_media_usage` WHERE `subject_kind` = 'single' AND `subject_slug` = 'tmv_home') AS `taken` WHERE `taken`.`subject_kind` = `nextly_media_usage`.`subject_kind` AND `taken`.`subject_slug` = `nextly_media_usage`.`subject_slug` AND `taken`.`document_id` = `nextly_media_usage`.`document_id` AND `taken`.`locale` = `nextly_media_usage`.`locale` AND `taken`.`media_id` = `nextly_media_usage`.`media_id` AND `taken`.`field_path` = CONCAT('meta.featured', SUBSTR(`nextly_media_usage`.`field_path`, 9)));;
+
+UPDATE `single_tmv_home` SET `meta` = JSON_SET(COALESCE(`meta`, JSON_OBJECT()), '$."published"', CAST('null' AS JSON)) WHERE `published` IS NULL;;
+
+UPDATE `single_tmv_home` SET `meta` = JSON_SET(COALESCE(`meta`, JSON_OBJECT()), '$."published"', CONCAT(DATE_FORMAT(`published`, '%Y-%m-%dT%H:%i:%s.'), LPAD(FLOOR(MICROSECOND(`published`) / 1000), 3, '0'), 'Z')) WHERE `published` IS NOT NULL;;
+
+UPDATE `nextly_media_usage` SET `field_path` = CONCAT('meta.published', SUBSTR(`field_path`, 10)) WHERE `subject_kind` = 'single' AND `subject_slug` = 'tmv_home' AND (`field_path` = 'published' OR SUBSTR(`field_path`, 1, 10) = 'published.') AND NOT EXISTS (SELECT 1 FROM (SELECT `subject_kind`, `subject_slug`, `document_id`, `locale`, `media_id`, `field_path` FROM `nextly_media_usage` WHERE `subject_kind` = 'single' AND `subject_slug` = 'tmv_home') AS `taken` WHERE `taken`.`subject_kind` = `nextly_media_usage`.`subject_kind` AND `taken`.`subject_slug` = `nextly_media_usage`.`subject_slug` AND `taken`.`document_id` = `nextly_media_usage`.`document_id` AND `taken`.`locale` = `nextly_media_usage`.`locale` AND `taken`.`media_id` = `nextly_media_usage`.`media_id` AND `taken`.`field_path` = CONCAT('meta.published', SUBSTR(`nextly_media_usage`.`field_path`, 10)));;
+
+UPDATE `single_tmv_home` SET `meta` = JSON_SET(COALESCE(`meta`, JSON_OBJECT()), '$."code"', CAST('null' AS JSON)) WHERE `code` IS NULL;;
+
+UPDATE `single_tmv_home` SET `meta` = JSON_SET(COALESCE(`meta`, JSON_OBJECT()), '$."code"', `code`) WHERE `code` IS NOT NULL;;
+
+UPDATE `nextly_media_usage` SET `field_path` = CONCAT('meta.code', SUBSTR(`field_path`, 5)) WHERE `subject_kind` = 'single' AND `subject_slug` = 'tmv_home' AND (`field_path` = 'code' OR SUBSTR(`field_path`, 1, 5) = 'code.') AND NOT EXISTS (SELECT 1 FROM (SELECT `subject_kind`, `subject_slug`, `document_id`, `locale`, `media_id`, `field_path` FROM `nextly_media_usage` WHERE `subject_kind` = 'single' AND `subject_slug` = 'tmv_home') AS `taken` WHERE `taken`.`subject_kind` = `nextly_media_usage`.`subject_kind` AND `taken`.`subject_slug` = `nextly_media_usage`.`subject_slug` AND `taken`.`document_id` = `nextly_media_usage`.`document_id` AND `taken`.`locale` = `nextly_media_usage`.`locale` AND `taken`.`media_id` = `nextly_media_usage`.`media_id` AND `taken`.`field_path` = CONCAT('meta.code', SUBSTR(`nextly_media_usage`.`field_path`, 5)));;
+
+ALTER TABLE `single_tmv_home` DROP COLUMN `code`;
+
+ALTER TABLE `single_tmv_home` DROP COLUMN `featured`;
+
+ALTER TABLE `single_tmv_home` DROP COLUMN `published`;
+
+ALTER TABLE `single_tmv_home` DROP COLUMN `views`;
+
+INSERT INTO `dynamic_singles` (`id`, `slug`, `label`, `table_name`, `fields`, `source`, `schema_hash`, `status`, `localized`, `versions`, `revalidate`, `webhooks`, `workflow`, `migration_status`, `created_at`, `updated_at`) VALUES ('1225f78c-22a2-cfbe-02e1-481bbc06a7e3', 'tmv_home', 'tmv_home', 'single_tmv_home', '[{"name":"meta","type":"group","fields":[{"name":"note","type":"text"},{"name":"rank","type":"number"},{"name":"views","type":"number"},{"name":"featured","type":"checkbox"},{"name":"published","type":"date"},{"name":"code","type":"text","localized":false}]},{"name":"stats","type":"group","fields":[{"name":"total","type":"number"}]}]', 'ui', '17cfae052c4866392681f35efbf249527184ad39dba41351d0b368c5634eaeba', false, true, NULL, NULL, NULL, NULL, 'applied', NOW(3), NOW(3)) ON DUPLICATE KEY UPDATE `label` = VALUES(`label`), `fields` = VALUES(`fields`), `schema_hash` = VALUES(`schema_hash`), `status` = VALUES(`status`), `localized` = VALUES(`localized`), `versions` = VALUES(`versions`), `revalidate` = VALUES(`revalidate`), `webhooks` = VALUES(`webhooks`), `workflow` = VALUES(`workflow`), `updated_at` = VALUES(`updated_at`);
+
+INSERT INTO `nextly_meta` (`key`, `value`, `updated_at`) VALUES ('schema_version', JSON_QUOTE('{"migration":null,"seq":1}'), CURRENT_TIMESTAMP) ON DUPLICATE KEY UPDATE `value` = JSON_QUOTE(CAST(JSON_OBJECT('migration', JSON_EXTRACT(CAST(JSON_UNQUOTE(`value`) AS JSON), '$.migration'), 'seq', COALESCE(JSON_EXTRACT(CAST(JSON_UNQUOTE(`value`) AS JSON), '$.seq'), 0) + 1) AS CHAR)), `updated_at` = CURRENT_TIMESTAMP;;
+
+-- DOWN
+CREATE TEMPORARY TABLE `nextly_unkept_views` (`cannot_keep_views` INTEGER NOT NULL);;
+
+INSERT INTO `nextly_unkept_views` (`cannot_keep_views`) SELECT NULL FROM `single_tmv_home` WHERE JSON_TYPE(JSON_EXTRACT(`meta`, '$."views"')) IS NOT NULL AND JSON_TYPE(JSON_EXTRACT(`meta`, '$."views"')) <> 'NULL' AND (CASE WHEN (CASE WHEN JSON_UNQUOTE(JSON_EXTRACT(`meta`, '$."views"')) REGEXP '^-?[0-9]{1,10}$' THEN CAST(JSON_UNQUOTE(JSON_EXTRACT(`meta`, '$."views"')) AS SIGNED) BETWEEN -2147483648 AND 2147483647 ELSE FALSE END) THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TEMPORARY TABLE `nextly_unkept_views`;;
+
+CREATE TEMPORARY TABLE `nextly_unkept_featured` (`cannot_keep_featured` INTEGER NOT NULL);;
+
+INSERT INTO `nextly_unkept_featured` (`cannot_keep_featured`) SELECT NULL FROM `single_tmv_home` WHERE JSON_TYPE(JSON_EXTRACT(`meta`, '$."featured"')) IS NOT NULL AND JSON_TYPE(JSON_EXTRACT(`meta`, '$."featured"')) <> 'NULL' AND (CASE WHEN (JSON_TYPE(JSON_EXTRACT(`meta`, '$."featured"')) = 'BOOLEAN' OR (JSON_TYPE(JSON_EXTRACT(`meta`, '$."featured"')) = 'INTEGER' AND JSON_UNQUOTE(JSON_EXTRACT(`meta`, '$."featured"')) IN ('0', '1')) OR (JSON_TYPE(JSON_EXTRACT(`meta`, '$."featured"')) = 'STRING' AND JSON_UNQUOTE(JSON_EXTRACT(`meta`, '$."featured"')) COLLATE utf8mb4_bin IN ('true', 'false'))) THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TEMPORARY TABLE `nextly_unkept_featured`;;
+
+CREATE TEMPORARY TABLE `nextly_unkept_published` (`cannot_keep_published` INTEGER NOT NULL);;
+
+INSERT INTO `nextly_unkept_published` (`cannot_keep_published`) SELECT NULL FROM `single_tmv_home` WHERE JSON_TYPE(JSON_EXTRACT(`meta`, '$."published"')) IS NOT NULL AND JSON_TYPE(JSON_EXTRACT(`meta`, '$."published"')) <> 'NULL' AND (CASE WHEN (CASE WHEN NOT (JSON_UNQUOTE(JSON_EXTRACT(`meta`, '$."published"')) REGEXP '^[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9]{2}:[0-9]{2}(:[0-9]{2}([.][0-9]{1,3})?)?(Z|[+-][0-9]{2}:[0-9]{2}))?$') OR JSON_UNQUOTE(JSON_EXTRACT(`meta`, '$."published"')) REGEXP '[.][0-9]*[1-9]' THEN FALSE WHEN NOT (SUBSTRING(JSON_UNQUOTE(JSON_EXTRACT(`meta`, '$."published"')), 6, 2) BETWEEN '01' AND '12' AND SUBSTRING(JSON_UNQUOTE(JSON_EXTRACT(`meta`, '$."published"')), 1, 4) BETWEEN '1969' AND '2038') THEN FALSE WHEN NOT ((SUBSTRING(JSON_UNQUOTE(JSON_EXTRACT(`meta`, '$."published"')), 9, 2) >= '01' AND CAST(SUBSTRING(JSON_UNQUOTE(JSON_EXTRACT(`meta`, '$."published"')), 9, 2) AS UNSIGNED) <= DAY(LAST_DAY(CONCAT(SUBSTRING(JSON_UNQUOTE(JSON_EXTRACT(`meta`, '$."published"')), 1, 7), '-01')))) AND (CHAR_LENGTH(JSON_UNQUOTE(JSON_EXTRACT(`meta`, '$."published"'))) = 10 OR (SUBSTRING(JSON_UNQUOTE(JSON_EXTRACT(`meta`, '$."published"')), 12, 2) <= '23' AND SUBSTRING(JSON_UNQUOTE(JSON_EXTRACT(`meta`, '$."published"')), 15, 2) <= '59' AND (SUBSTRING(JSON_UNQUOTE(JSON_EXTRACT(`meta`, '$."published"')), 17, 1) <> ':' OR SUBSTRING(JSON_UNQUOTE(JSON_EXTRACT(`meta`, '$."published"')), 18, 2) <= '59')))) THEN FALSE ELSE TIMESTAMPADD(MINUTE, -(IF(REGEXP_SUBSTR(JSON_UNQUOTE(JSON_EXTRACT(`meta`, '$."published"')), '(Z|[+-][0-9]{2}:[0-9]{2})$') IS NULL OR REGEXP_SUBSTR(JSON_UNQUOTE(JSON_EXTRACT(`meta`, '$."published"')), '(Z|[+-][0-9]{2}:[0-9]{2})$') = 'Z', 0, IF(LEFT(REGEXP_SUBSTR(JSON_UNQUOTE(JSON_EXTRACT(`meta`, '$."published"')), '(Z|[+-][0-9]{2}:[0-9]{2})$'), 1) = '-', -1, 1) * (CAST(SUBSTRING(REGEXP_SUBSTR(JSON_UNQUOTE(JSON_EXTRACT(`meta`, '$."published"')), '(Z|[+-][0-9]{2}:[0-9]{2})$'), 2, 2) AS SIGNED) * 60 + CAST(SUBSTRING(REGEXP_SUBSTR(JSON_UNQUOTE(JSON_EXTRACT(`meta`, '$."published"')), '(Z|[+-][0-9]{2}:[0-9]{2})$'), 5, 2) AS SIGNED)))), CAST(REPLACE(REGEXP_REPLACE(JSON_UNQUOTE(JSON_EXTRACT(`meta`, '$."published"')), '(Z|[+-][0-9]{2}:[0-9]{2})$', ''), 'T', ' ') AS DATETIME(3))) BETWEEN '1970-01-01 00:00:01' AND '2038-01-19 03:14:07' END) THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TEMPORARY TABLE `nextly_unkept_published`;;
+
+CREATE TEMPORARY TABLE `nextly_unkept_code` (`cannot_keep_code` INTEGER NOT NULL);;
+
+INSERT INTO `nextly_unkept_code` (`cannot_keep_code`) SELECT NULL FROM `single_tmv_home` WHERE JSON_TYPE(JSON_EXTRACT(`meta`, '$."code"')) IS NOT NULL AND JSON_TYPE(JSON_EXTRACT(`meta`, '$."code"')) <> 'NULL' AND (CASE WHEN (LENGTH(JSON_UNQUOTE(JSON_EXTRACT(`meta`, '$."code"'))) <= 65535) THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TEMPORARY TABLE `nextly_unkept_code`;;
+
+ALTER TABLE `single_tmv_home` ADD COLUMN `views` int;
+
+ALTER TABLE `single_tmv_home` ADD COLUMN `published` timestamp;
+
+ALTER TABLE `single_tmv_home` ADD COLUMN `featured` tinyint(1);
+
+ALTER TABLE `single_tmv_home` ADD COLUMN `code` text;
+
+UPDATE `single_tmv_home` SET `views` = CAST(JSON_UNQUOTE(JSON_EXTRACT(`meta`, '$."views"')) AS SIGNED) WHERE JSON_TYPE(JSON_EXTRACT(`meta`, '$."views"')) IS NOT NULL AND JSON_TYPE(JSON_EXTRACT(`meta`, '$."views"')) <> 'NULL';;
+
+UPDATE `single_tmv_home` SET `views` = NULL WHERE JSON_CONTAINS_PATH(`meta`, 'one', '$."views"') AND NOT (JSON_TYPE(JSON_EXTRACT(`meta`, '$."views"')) IS NOT NULL AND JSON_TYPE(JSON_EXTRACT(`meta`, '$."views"')) <> 'NULL');;
+
+UPDATE `single_tmv_home` SET `meta` = JSON_REMOVE(`meta`, '$."views"') WHERE JSON_CONTAINS_PATH(`meta`, 'one', '$."views"') AND (`views` IS NOT NULL OR NOT (JSON_TYPE(JSON_EXTRACT(`meta`, '$."views"')) IS NOT NULL AND JSON_TYPE(JSON_EXTRACT(`meta`, '$."views"')) <> 'NULL'));;
+
+UPDATE `nextly_media_usage` SET `field_path` = CONCAT('views', SUBSTR(`field_path`, 11)) WHERE `subject_kind` = 'single' AND `subject_slug` = 'tmv_home' AND (`field_path` = 'meta.views' OR SUBSTR(`field_path`, 1, 11) = 'meta.views.') AND NOT EXISTS (SELECT 1 FROM (SELECT `subject_kind`, `subject_slug`, `document_id`, `locale`, `media_id`, `field_path` FROM `nextly_media_usage` WHERE `subject_kind` = 'single' AND `subject_slug` = 'tmv_home') AS `taken` WHERE `taken`.`subject_kind` = `nextly_media_usage`.`subject_kind` AND `taken`.`subject_slug` = `nextly_media_usage`.`subject_slug` AND `taken`.`document_id` = `nextly_media_usage`.`document_id` AND `taken`.`locale` = `nextly_media_usage`.`locale` AND `taken`.`media_id` = `nextly_media_usage`.`media_id` AND `taken`.`field_path` = CONCAT('views', SUBSTR(`nextly_media_usage`.`field_path`, 11)));;
+
+UPDATE `single_tmv_home` SET `featured` = IF(JSON_UNQUOTE(JSON_EXTRACT(`meta`, '$."featured"')) IN ('true', '1'), 1, 0) WHERE JSON_TYPE(JSON_EXTRACT(`meta`, '$."featured"')) IS NOT NULL AND JSON_TYPE(JSON_EXTRACT(`meta`, '$."featured"')) <> 'NULL';;
+
+UPDATE `single_tmv_home` SET `featured` = NULL WHERE JSON_CONTAINS_PATH(`meta`, 'one', '$."featured"') AND NOT (JSON_TYPE(JSON_EXTRACT(`meta`, '$."featured"')) IS NOT NULL AND JSON_TYPE(JSON_EXTRACT(`meta`, '$."featured"')) <> 'NULL');;
+
+UPDATE `single_tmv_home` SET `meta` = JSON_REMOVE(`meta`, '$."featured"') WHERE JSON_CONTAINS_PATH(`meta`, 'one', '$."featured"') AND (`featured` IS NOT NULL OR NOT (JSON_TYPE(JSON_EXTRACT(`meta`, '$."featured"')) IS NOT NULL AND JSON_TYPE(JSON_EXTRACT(`meta`, '$."featured"')) <> 'NULL'));;
+
+UPDATE `nextly_media_usage` SET `field_path` = CONCAT('featured', SUBSTR(`field_path`, 14)) WHERE `subject_kind` = 'single' AND `subject_slug` = 'tmv_home' AND (`field_path` = 'meta.featured' OR SUBSTR(`field_path`, 1, 14) = 'meta.featured.') AND NOT EXISTS (SELECT 1 FROM (SELECT `subject_kind`, `subject_slug`, `document_id`, `locale`, `media_id`, `field_path` FROM `nextly_media_usage` WHERE `subject_kind` = 'single' AND `subject_slug` = 'tmv_home') AS `taken` WHERE `taken`.`subject_kind` = `nextly_media_usage`.`subject_kind` AND `taken`.`subject_slug` = `nextly_media_usage`.`subject_slug` AND `taken`.`document_id` = `nextly_media_usage`.`document_id` AND `taken`.`locale` = `nextly_media_usage`.`locale` AND `taken`.`media_id` = `nextly_media_usage`.`media_id` AND `taken`.`field_path` = CONCAT('featured', SUBSTR(`nextly_media_usage`.`field_path`, 14)));;
+
+UPDATE `single_tmv_home` SET `published` = TIMESTAMPADD(MINUTE, -(IF(REGEXP_SUBSTR(JSON_UNQUOTE(JSON_EXTRACT(`meta`, '$."published"')), '(Z|[+-][0-9]{2}:[0-9]{2})$') IS NULL OR REGEXP_SUBSTR(JSON_UNQUOTE(JSON_EXTRACT(`meta`, '$."published"')), '(Z|[+-][0-9]{2}:[0-9]{2})$') = 'Z', 0, IF(LEFT(REGEXP_SUBSTR(JSON_UNQUOTE(JSON_EXTRACT(`meta`, '$."published"')), '(Z|[+-][0-9]{2}:[0-9]{2})$'), 1) = '-', -1, 1) * (CAST(SUBSTRING(REGEXP_SUBSTR(JSON_UNQUOTE(JSON_EXTRACT(`meta`, '$."published"')), '(Z|[+-][0-9]{2}:[0-9]{2})$'), 2, 2) AS SIGNED) * 60 + CAST(SUBSTRING(REGEXP_SUBSTR(JSON_UNQUOTE(JSON_EXTRACT(`meta`, '$."published"')), '(Z|[+-][0-9]{2}:[0-9]{2})$'), 5, 2) AS SIGNED)))), CAST(REPLACE(REGEXP_REPLACE(JSON_UNQUOTE(JSON_EXTRACT(`meta`, '$."published"')), '(Z|[+-][0-9]{2}:[0-9]{2})$', ''), 'T', ' ') AS DATETIME(3))) WHERE JSON_TYPE(JSON_EXTRACT(`meta`, '$."published"')) IS NOT NULL AND JSON_TYPE(JSON_EXTRACT(`meta`, '$."published"')) <> 'NULL';;
+
+UPDATE `single_tmv_home` SET `published` = NULL WHERE JSON_CONTAINS_PATH(`meta`, 'one', '$."published"') AND NOT (JSON_TYPE(JSON_EXTRACT(`meta`, '$."published"')) IS NOT NULL AND JSON_TYPE(JSON_EXTRACT(`meta`, '$."published"')) <> 'NULL');;
+
+UPDATE `single_tmv_home` SET `meta` = JSON_REMOVE(`meta`, '$."published"') WHERE JSON_CONTAINS_PATH(`meta`, 'one', '$."published"') AND (`published` IS NOT NULL OR NOT (JSON_TYPE(JSON_EXTRACT(`meta`, '$."published"')) IS NOT NULL AND JSON_TYPE(JSON_EXTRACT(`meta`, '$."published"')) <> 'NULL'));;
+
+UPDATE `nextly_media_usage` SET `field_path` = CONCAT('published', SUBSTR(`field_path`, 15)) WHERE `subject_kind` = 'single' AND `subject_slug` = 'tmv_home' AND (`field_path` = 'meta.published' OR SUBSTR(`field_path`, 1, 15) = 'meta.published.') AND NOT EXISTS (SELECT 1 FROM (SELECT `subject_kind`, `subject_slug`, `document_id`, `locale`, `media_id`, `field_path` FROM `nextly_media_usage` WHERE `subject_kind` = 'single' AND `subject_slug` = 'tmv_home') AS `taken` WHERE `taken`.`subject_kind` = `nextly_media_usage`.`subject_kind` AND `taken`.`subject_slug` = `nextly_media_usage`.`subject_slug` AND `taken`.`document_id` = `nextly_media_usage`.`document_id` AND `taken`.`locale` = `nextly_media_usage`.`locale` AND `taken`.`media_id` = `nextly_media_usage`.`media_id` AND `taken`.`field_path` = CONCAT('published', SUBSTR(`nextly_media_usage`.`field_path`, 15)));;
+
+UPDATE `single_tmv_home` SET `code` = JSON_UNQUOTE(JSON_EXTRACT(`meta`, '$."code"')) WHERE JSON_TYPE(JSON_EXTRACT(`meta`, '$."code"')) IS NOT NULL AND JSON_TYPE(JSON_EXTRACT(`meta`, '$."code"')) <> 'NULL';;
+
+UPDATE `single_tmv_home` SET `code` = NULL WHERE JSON_CONTAINS_PATH(`meta`, 'one', '$."code"') AND NOT (JSON_TYPE(JSON_EXTRACT(`meta`, '$."code"')) IS NOT NULL AND JSON_TYPE(JSON_EXTRACT(`meta`, '$."code"')) <> 'NULL');;
+
+UPDATE `single_tmv_home` SET `meta` = JSON_REMOVE(`meta`, '$."code"') WHERE JSON_CONTAINS_PATH(`meta`, 'one', '$."code"') AND (`code` IS NOT NULL OR NOT (JSON_TYPE(JSON_EXTRACT(`meta`, '$."code"')) IS NOT NULL AND JSON_TYPE(JSON_EXTRACT(`meta`, '$."code"')) <> 'NULL'));;
+
+UPDATE `nextly_media_usage` SET `field_path` = CONCAT('code', SUBSTR(`field_path`, 10)) WHERE `subject_kind` = 'single' AND `subject_slug` = 'tmv_home' AND (`field_path` = 'meta.code' OR SUBSTR(`field_path`, 1, 10) = 'meta.code.') AND NOT EXISTS (SELECT 1 FROM (SELECT `subject_kind`, `subject_slug`, `document_id`, `locale`, `media_id`, `field_path` FROM `nextly_media_usage` WHERE `subject_kind` = 'single' AND `subject_slug` = 'tmv_home') AS `taken` WHERE `taken`.`subject_kind` = `nextly_media_usage`.`subject_kind` AND `taken`.`subject_slug` = `nextly_media_usage`.`subject_slug` AND `taken`.`document_id` = `nextly_media_usage`.`document_id` AND `taken`.`locale` = `nextly_media_usage`.`locale` AND `taken`.`media_id` = `nextly_media_usage`.`media_id` AND `taken`.`field_path` = CONCAT('code', SUBSTR(`nextly_media_usage`.`field_path`, 10)));;
+
+===== 20261201_100200_000_tmv_home_update.sql =====
+-- Migration: tmv_home_update
+-- Singles: tmv_home
+-- Entity scope: touched
+-- Settings: tmv_home (single): fields.meta.fields.views (removed), fields.meta.fields.featured (removed), fields.meta.fields.published (removed), fields.meta.fields.code (removed), fields.stats.fields.views (added), fields.stats.fields.featured (added), fields.stats.fields.published (added), fields.stats.fields.code (added)
+-- Generated at: 2026-12-01T10:02:00.000Z
+-- Dialect: MySQL
+
+-- UP
+UPDATE `single_tmv_home` SET `stats` = JSON_REMOVE(`stats`, '$."views"') WHERE NOT (COALESCE(JSON_CONTAINS_PATH(`meta`, 'one', '$."views"'), FALSE)) AND JSON_CONTAINS_PATH(`stats`, 'one', '$."views"');;
+
+UPDATE `single_tmv_home` SET `stats` = JSON_SET(COALESCE(`stats`, JSON_OBJECT()), '$."views"', JSON_EXTRACT(`meta`, '$."views"')) WHERE JSON_CONTAINS_PATH(`meta`, 'one', '$."views"');;
+
+UPDATE `single_tmv_home` SET `meta` = JSON_REMOVE(`meta`, '$."views"') WHERE JSON_CONTAINS_PATH(`meta`, 'one', '$."views"') AND JSON_CONTAINS_PATH(`stats`, 'one', '$."views"');;
+
+UPDATE `nextly_media_usage` SET `field_path` = CONCAT('stats.views', SUBSTR(`field_path`, 11)) WHERE `subject_kind` = 'single' AND `subject_slug` = 'tmv_home' AND (`field_path` = 'meta.views' OR SUBSTR(`field_path`, 1, 11) = 'meta.views.') AND NOT EXISTS (SELECT 1 FROM (SELECT `subject_kind`, `subject_slug`, `document_id`, `locale`, `media_id`, `field_path` FROM `nextly_media_usage` WHERE `subject_kind` = 'single' AND `subject_slug` = 'tmv_home') AS `taken` WHERE `taken`.`subject_kind` = `nextly_media_usage`.`subject_kind` AND `taken`.`subject_slug` = `nextly_media_usage`.`subject_slug` AND `taken`.`document_id` = `nextly_media_usage`.`document_id` AND `taken`.`locale` = `nextly_media_usage`.`locale` AND `taken`.`media_id` = `nextly_media_usage`.`media_id` AND `taken`.`field_path` = CONCAT('stats.views', SUBSTR(`nextly_media_usage`.`field_path`, 11)));;
+
+UPDATE `single_tmv_home` SET `stats` = JSON_REMOVE(`stats`, '$."featured"') WHERE NOT (COALESCE(JSON_CONTAINS_PATH(`meta`, 'one', '$."featured"'), FALSE)) AND JSON_CONTAINS_PATH(`stats`, 'one', '$."featured"');;
+
+UPDATE `single_tmv_home` SET `stats` = JSON_SET(COALESCE(`stats`, JSON_OBJECT()), '$."featured"', JSON_EXTRACT(`meta`, '$."featured"')) WHERE JSON_CONTAINS_PATH(`meta`, 'one', '$."featured"');;
+
+UPDATE `single_tmv_home` SET `meta` = JSON_REMOVE(`meta`, '$."featured"') WHERE JSON_CONTAINS_PATH(`meta`, 'one', '$."featured"') AND JSON_CONTAINS_PATH(`stats`, 'one', '$."featured"');;
+
+UPDATE `nextly_media_usage` SET `field_path` = CONCAT('stats.featured', SUBSTR(`field_path`, 14)) WHERE `subject_kind` = 'single' AND `subject_slug` = 'tmv_home' AND (`field_path` = 'meta.featured' OR SUBSTR(`field_path`, 1, 14) = 'meta.featured.') AND NOT EXISTS (SELECT 1 FROM (SELECT `subject_kind`, `subject_slug`, `document_id`, `locale`, `media_id`, `field_path` FROM `nextly_media_usage` WHERE `subject_kind` = 'single' AND `subject_slug` = 'tmv_home') AS `taken` WHERE `taken`.`subject_kind` = `nextly_media_usage`.`subject_kind` AND `taken`.`subject_slug` = `nextly_media_usage`.`subject_slug` AND `taken`.`document_id` = `nextly_media_usage`.`document_id` AND `taken`.`locale` = `nextly_media_usage`.`locale` AND `taken`.`media_id` = `nextly_media_usage`.`media_id` AND `taken`.`field_path` = CONCAT('stats.featured', SUBSTR(`nextly_media_usage`.`field_path`, 14)));;
+
+UPDATE `single_tmv_home` SET `stats` = JSON_REMOVE(`stats`, '$."published"') WHERE NOT (COALESCE(JSON_CONTAINS_PATH(`meta`, 'one', '$."published"'), FALSE)) AND JSON_CONTAINS_PATH(`stats`, 'one', '$."published"');;
+
+UPDATE `single_tmv_home` SET `stats` = JSON_SET(COALESCE(`stats`, JSON_OBJECT()), '$."published"', JSON_EXTRACT(`meta`, '$."published"')) WHERE JSON_CONTAINS_PATH(`meta`, 'one', '$."published"');;
+
+UPDATE `single_tmv_home` SET `meta` = JSON_REMOVE(`meta`, '$."published"') WHERE JSON_CONTAINS_PATH(`meta`, 'one', '$."published"') AND JSON_CONTAINS_PATH(`stats`, 'one', '$."published"');;
+
+UPDATE `nextly_media_usage` SET `field_path` = CONCAT('stats.published', SUBSTR(`field_path`, 15)) WHERE `subject_kind` = 'single' AND `subject_slug` = 'tmv_home' AND (`field_path` = 'meta.published' OR SUBSTR(`field_path`, 1, 15) = 'meta.published.') AND NOT EXISTS (SELECT 1 FROM (SELECT `subject_kind`, `subject_slug`, `document_id`, `locale`, `media_id`, `field_path` FROM `nextly_media_usage` WHERE `subject_kind` = 'single' AND `subject_slug` = 'tmv_home') AS `taken` WHERE `taken`.`subject_kind` = `nextly_media_usage`.`subject_kind` AND `taken`.`subject_slug` = `nextly_media_usage`.`subject_slug` AND `taken`.`document_id` = `nextly_media_usage`.`document_id` AND `taken`.`locale` = `nextly_media_usage`.`locale` AND `taken`.`media_id` = `nextly_media_usage`.`media_id` AND `taken`.`field_path` = CONCAT('stats.published', SUBSTR(`nextly_media_usage`.`field_path`, 15)));;
+
+UPDATE `single_tmv_home` SET `stats` = JSON_REMOVE(`stats`, '$."code"') WHERE NOT (COALESCE(JSON_CONTAINS_PATH(`meta`, 'one', '$."code"'), FALSE)) AND JSON_CONTAINS_PATH(`stats`, 'one', '$."code"');;
+
+UPDATE `single_tmv_home` SET `stats` = JSON_SET(COALESCE(`stats`, JSON_OBJECT()), '$."code"', JSON_EXTRACT(`meta`, '$."code"')) WHERE JSON_CONTAINS_PATH(`meta`, 'one', '$."code"');;
+
+UPDATE `single_tmv_home` SET `meta` = JSON_REMOVE(`meta`, '$."code"') WHERE JSON_CONTAINS_PATH(`meta`, 'one', '$."code"') AND JSON_CONTAINS_PATH(`stats`, 'one', '$."code"');;
+
+UPDATE `nextly_media_usage` SET `field_path` = CONCAT('stats.code', SUBSTR(`field_path`, 10)) WHERE `subject_kind` = 'single' AND `subject_slug` = 'tmv_home' AND (`field_path` = 'meta.code' OR SUBSTR(`field_path`, 1, 10) = 'meta.code.') AND NOT EXISTS (SELECT 1 FROM (SELECT `subject_kind`, `subject_slug`, `document_id`, `locale`, `media_id`, `field_path` FROM `nextly_media_usage` WHERE `subject_kind` = 'single' AND `subject_slug` = 'tmv_home') AS `taken` WHERE `taken`.`subject_kind` = `nextly_media_usage`.`subject_kind` AND `taken`.`subject_slug` = `nextly_media_usage`.`subject_slug` AND `taken`.`document_id` = `nextly_media_usage`.`document_id` AND `taken`.`locale` = `nextly_media_usage`.`locale` AND `taken`.`media_id` = `nextly_media_usage`.`media_id` AND `taken`.`field_path` = CONCAT('stats.code', SUBSTR(`nextly_media_usage`.`field_path`, 10)));;
+
+INSERT INTO `dynamic_singles` (`id`, `slug`, `label`, `table_name`, `fields`, `source`, `schema_hash`, `status`, `localized`, `versions`, `revalidate`, `webhooks`, `workflow`, `migration_status`, `created_at`, `updated_at`) VALUES ('1225f78c-22a2-cfbe-02e1-481bbc06a7e3', 'tmv_home', 'tmv_home', 'single_tmv_home', '[{"name":"meta","type":"group","fields":[{"name":"note","type":"text"},{"name":"rank","type":"number"}]},{"name":"stats","type":"group","fields":[{"name":"total","type":"number"},{"name":"views","type":"number"},{"name":"featured","type":"checkbox"},{"name":"published","type":"date"},{"name":"code","type":"text","localized":false}]}]', 'ui', '7112c79ffa5395330abce830e295fd417bcdfcad97cfa070cfab420d01c8f3b9', false, true, NULL, NULL, NULL, NULL, 'applied', NOW(3), NOW(3)) ON DUPLICATE KEY UPDATE `label` = VALUES(`label`), `fields` = VALUES(`fields`), `schema_hash` = VALUES(`schema_hash`), `status` = VALUES(`status`), `localized` = VALUES(`localized`), `versions` = VALUES(`versions`), `revalidate` = VALUES(`revalidate`), `webhooks` = VALUES(`webhooks`), `workflow` = VALUES(`workflow`), `updated_at` = VALUES(`updated_at`);
+
+INSERT INTO `nextly_meta` (`key`, `value`, `updated_at`) VALUES ('schema_version', JSON_QUOTE('{"migration":null,"seq":1}'), CURRENT_TIMESTAMP) ON DUPLICATE KEY UPDATE `value` = JSON_QUOTE(CAST(JSON_OBJECT('migration', JSON_EXTRACT(CAST(JSON_UNQUOTE(`value`) AS JSON), '$.migration'), 'seq', COALESCE(JSON_EXTRACT(CAST(JSON_UNQUOTE(`value`) AS JSON), '$.seq'), 0) + 1) AS CHAR)), `updated_at` = CURRENT_TIMESTAMP;;
+
+-- DOWN
+UPDATE `single_tmv_home` SET `meta` = JSON_REMOVE(`meta`, '$."views"') WHERE NOT (COALESCE(JSON_CONTAINS_PATH(`stats`, 'one', '$."views"'), FALSE)) AND JSON_CONTAINS_PATH(`meta`, 'one', '$."views"');;
+
+UPDATE `single_tmv_home` SET `meta` = JSON_SET(COALESCE(`meta`, JSON_OBJECT()), '$."views"', JSON_EXTRACT(`stats`, '$."views"')) WHERE JSON_CONTAINS_PATH(`stats`, 'one', '$."views"');;
+
+UPDATE `single_tmv_home` SET `stats` = JSON_REMOVE(`stats`, '$."views"') WHERE JSON_CONTAINS_PATH(`stats`, 'one', '$."views"') AND JSON_CONTAINS_PATH(`meta`, 'one', '$."views"');;
+
+UPDATE `single_tmv_home` SET `stats` = NULL WHERE (JSON_TYPE(JSON_EXTRACT(`stats`, '$')) = 'OBJECT' AND JSON_LENGTH(JSON_EXTRACT(`stats`, '$')) = 0);;
+
+UPDATE `nextly_media_usage` SET `field_path` = CONCAT('meta.views', SUBSTR(`field_path`, 12)) WHERE `subject_kind` = 'single' AND `subject_slug` = 'tmv_home' AND (`field_path` = 'stats.views' OR SUBSTR(`field_path`, 1, 12) = 'stats.views.') AND NOT EXISTS (SELECT 1 FROM (SELECT `subject_kind`, `subject_slug`, `document_id`, `locale`, `media_id`, `field_path` FROM `nextly_media_usage` WHERE `subject_kind` = 'single' AND `subject_slug` = 'tmv_home') AS `taken` WHERE `taken`.`subject_kind` = `nextly_media_usage`.`subject_kind` AND `taken`.`subject_slug` = `nextly_media_usage`.`subject_slug` AND `taken`.`document_id` = `nextly_media_usage`.`document_id` AND `taken`.`locale` = `nextly_media_usage`.`locale` AND `taken`.`media_id` = `nextly_media_usage`.`media_id` AND `taken`.`field_path` = CONCAT('meta.views', SUBSTR(`nextly_media_usage`.`field_path`, 12)));;
+
+UPDATE `single_tmv_home` SET `meta` = JSON_REMOVE(`meta`, '$."featured"') WHERE NOT (COALESCE(JSON_CONTAINS_PATH(`stats`, 'one', '$."featured"'), FALSE)) AND JSON_CONTAINS_PATH(`meta`, 'one', '$."featured"');;
+
+UPDATE `single_tmv_home` SET `meta` = JSON_SET(COALESCE(`meta`, JSON_OBJECT()), '$."featured"', JSON_EXTRACT(`stats`, '$."featured"')) WHERE JSON_CONTAINS_PATH(`stats`, 'one', '$."featured"');;
+
+UPDATE `single_tmv_home` SET `stats` = JSON_REMOVE(`stats`, '$."featured"') WHERE JSON_CONTAINS_PATH(`stats`, 'one', '$."featured"') AND JSON_CONTAINS_PATH(`meta`, 'one', '$."featured"');;
+
+UPDATE `single_tmv_home` SET `stats` = NULL WHERE (JSON_TYPE(JSON_EXTRACT(`stats`, '$')) = 'OBJECT' AND JSON_LENGTH(JSON_EXTRACT(`stats`, '$')) = 0);;
+
+UPDATE `nextly_media_usage` SET `field_path` = CONCAT('meta.featured', SUBSTR(`field_path`, 15)) WHERE `subject_kind` = 'single' AND `subject_slug` = 'tmv_home' AND (`field_path` = 'stats.featured' OR SUBSTR(`field_path`, 1, 15) = 'stats.featured.') AND NOT EXISTS (SELECT 1 FROM (SELECT `subject_kind`, `subject_slug`, `document_id`, `locale`, `media_id`, `field_path` FROM `nextly_media_usage` WHERE `subject_kind` = 'single' AND `subject_slug` = 'tmv_home') AS `taken` WHERE `taken`.`subject_kind` = `nextly_media_usage`.`subject_kind` AND `taken`.`subject_slug` = `nextly_media_usage`.`subject_slug` AND `taken`.`document_id` = `nextly_media_usage`.`document_id` AND `taken`.`locale` = `nextly_media_usage`.`locale` AND `taken`.`media_id` = `nextly_media_usage`.`media_id` AND `taken`.`field_path` = CONCAT('meta.featured', SUBSTR(`nextly_media_usage`.`field_path`, 15)));;
+
+UPDATE `single_tmv_home` SET `meta` = JSON_REMOVE(`meta`, '$."published"') WHERE NOT (COALESCE(JSON_CONTAINS_PATH(`stats`, 'one', '$."published"'), FALSE)) AND JSON_CONTAINS_PATH(`meta`, 'one', '$."published"');;
+
+UPDATE `single_tmv_home` SET `meta` = JSON_SET(COALESCE(`meta`, JSON_OBJECT()), '$."published"', JSON_EXTRACT(`stats`, '$."published"')) WHERE JSON_CONTAINS_PATH(`stats`, 'one', '$."published"');;
+
+UPDATE `single_tmv_home` SET `stats` = JSON_REMOVE(`stats`, '$."published"') WHERE JSON_CONTAINS_PATH(`stats`, 'one', '$."published"') AND JSON_CONTAINS_PATH(`meta`, 'one', '$."published"');;
+
+UPDATE `single_tmv_home` SET `stats` = NULL WHERE (JSON_TYPE(JSON_EXTRACT(`stats`, '$')) = 'OBJECT' AND JSON_LENGTH(JSON_EXTRACT(`stats`, '$')) = 0);;
+
+UPDATE `nextly_media_usage` SET `field_path` = CONCAT('meta.published', SUBSTR(`field_path`, 16)) WHERE `subject_kind` = 'single' AND `subject_slug` = 'tmv_home' AND (`field_path` = 'stats.published' OR SUBSTR(`field_path`, 1, 16) = 'stats.published.') AND NOT EXISTS (SELECT 1 FROM (SELECT `subject_kind`, `subject_slug`, `document_id`, `locale`, `media_id`, `field_path` FROM `nextly_media_usage` WHERE `subject_kind` = 'single' AND `subject_slug` = 'tmv_home') AS `taken` WHERE `taken`.`subject_kind` = `nextly_media_usage`.`subject_kind` AND `taken`.`subject_slug` = `nextly_media_usage`.`subject_slug` AND `taken`.`document_id` = `nextly_media_usage`.`document_id` AND `taken`.`locale` = `nextly_media_usage`.`locale` AND `taken`.`media_id` = `nextly_media_usage`.`media_id` AND `taken`.`field_path` = CONCAT('meta.published', SUBSTR(`nextly_media_usage`.`field_path`, 16)));;
+
+UPDATE `single_tmv_home` SET `meta` = JSON_REMOVE(`meta`, '$."code"') WHERE NOT (COALESCE(JSON_CONTAINS_PATH(`stats`, 'one', '$."code"'), FALSE)) AND JSON_CONTAINS_PATH(`meta`, 'one', '$."code"');;
+
+UPDATE `single_tmv_home` SET `meta` = JSON_SET(COALESCE(`meta`, JSON_OBJECT()), '$."code"', JSON_EXTRACT(`stats`, '$."code"')) WHERE JSON_CONTAINS_PATH(`stats`, 'one', '$."code"');;
+
+UPDATE `single_tmv_home` SET `stats` = JSON_REMOVE(`stats`, '$."code"') WHERE JSON_CONTAINS_PATH(`stats`, 'one', '$."code"') AND JSON_CONTAINS_PATH(`meta`, 'one', '$."code"');;
+
+UPDATE `single_tmv_home` SET `stats` = NULL WHERE (JSON_TYPE(JSON_EXTRACT(`stats`, '$')) = 'OBJECT' AND JSON_LENGTH(JSON_EXTRACT(`stats`, '$')) = 0);;
+
+UPDATE `nextly_media_usage` SET `field_path` = CONCAT('meta.code', SUBSTR(`field_path`, 11)) WHERE `subject_kind` = 'single' AND `subject_slug` = 'tmv_home' AND (`field_path` = 'stats.code' OR SUBSTR(`field_path`, 1, 11) = 'stats.code.') AND NOT EXISTS (SELECT 1 FROM (SELECT `subject_kind`, `subject_slug`, `document_id`, `locale`, `media_id`, `field_path` FROM `nextly_media_usage` WHERE `subject_kind` = 'single' AND `subject_slug` = 'tmv_home') AS `taken` WHERE `taken`.`subject_kind` = `nextly_media_usage`.`subject_kind` AND `taken`.`subject_slug` = `nextly_media_usage`.`subject_slug` AND `taken`.`document_id` = `nextly_media_usage`.`document_id` AND `taken`.`locale` = `nextly_media_usage`.`locale` AND `taken`.`media_id` = `nextly_media_usage`.`media_id` AND `taken`.`field_path` = CONCAT('meta.code', SUBSTR(`nextly_media_usage`.`field_path`, 11)));;
+
+===== 20261201_100300_000_tmv_home_update.sql =====
+-- Migration: tmv_home_update
+-- Singles: tmv_home
+-- Entity scope: touched
+-- Settings: tmv_home (single): fields.views (added), fields.featured (added), fields.published (added), fields.code (added), fields.stats.fields.views (removed), fields.stats.fields.featured (removed), fields.stats.fields.published (removed), fields.stats.fields.code (removed)
+-- Generated at: 2026-12-01T10:03:00.000Z
+-- Dialect: MySQL
+
+-- UP
+CREATE TEMPORARY TABLE `nextly_unkept_views` (`cannot_keep_views` INTEGER NOT NULL);;
+
+INSERT INTO `nextly_unkept_views` (`cannot_keep_views`) SELECT NULL FROM `single_tmv_home` WHERE JSON_TYPE(JSON_EXTRACT(`stats`, '$."views"')) IS NOT NULL AND JSON_TYPE(JSON_EXTRACT(`stats`, '$."views"')) <> 'NULL' AND (CASE WHEN (CASE WHEN JSON_UNQUOTE(JSON_EXTRACT(`stats`, '$."views"')) REGEXP '^-?[0-9]{1,10}$' THEN CAST(JSON_UNQUOTE(JSON_EXTRACT(`stats`, '$."views"')) AS SIGNED) BETWEEN -2147483648 AND 2147483647 ELSE FALSE END) THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TEMPORARY TABLE `nextly_unkept_views`;;
+
+CREATE TEMPORARY TABLE `nextly_unkept_featured` (`cannot_keep_featured` INTEGER NOT NULL);;
+
+INSERT INTO `nextly_unkept_featured` (`cannot_keep_featured`) SELECT NULL FROM `single_tmv_home` WHERE JSON_TYPE(JSON_EXTRACT(`stats`, '$."featured"')) IS NOT NULL AND JSON_TYPE(JSON_EXTRACT(`stats`, '$."featured"')) <> 'NULL' AND (CASE WHEN (JSON_TYPE(JSON_EXTRACT(`stats`, '$."featured"')) = 'BOOLEAN' OR (JSON_TYPE(JSON_EXTRACT(`stats`, '$."featured"')) = 'INTEGER' AND JSON_UNQUOTE(JSON_EXTRACT(`stats`, '$."featured"')) IN ('0', '1')) OR (JSON_TYPE(JSON_EXTRACT(`stats`, '$."featured"')) = 'STRING' AND JSON_UNQUOTE(JSON_EXTRACT(`stats`, '$."featured"')) COLLATE utf8mb4_bin IN ('true', 'false'))) THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TEMPORARY TABLE `nextly_unkept_featured`;;
+
+CREATE TEMPORARY TABLE `nextly_unkept_published` (`cannot_keep_published` INTEGER NOT NULL);;
+
+INSERT INTO `nextly_unkept_published` (`cannot_keep_published`) SELECT NULL FROM `single_tmv_home` WHERE JSON_TYPE(JSON_EXTRACT(`stats`, '$."published"')) IS NOT NULL AND JSON_TYPE(JSON_EXTRACT(`stats`, '$."published"')) <> 'NULL' AND (CASE WHEN (CASE WHEN NOT (JSON_UNQUOTE(JSON_EXTRACT(`stats`, '$."published"')) REGEXP '^[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9]{2}:[0-9]{2}(:[0-9]{2}([.][0-9]{1,3})?)?(Z|[+-][0-9]{2}:[0-9]{2}))?$') OR JSON_UNQUOTE(JSON_EXTRACT(`stats`, '$."published"')) REGEXP '[.][0-9]*[1-9]' THEN FALSE WHEN NOT (SUBSTRING(JSON_UNQUOTE(JSON_EXTRACT(`stats`, '$."published"')), 6, 2) BETWEEN '01' AND '12' AND SUBSTRING(JSON_UNQUOTE(JSON_EXTRACT(`stats`, '$."published"')), 1, 4) BETWEEN '1969' AND '2038') THEN FALSE WHEN NOT ((SUBSTRING(JSON_UNQUOTE(JSON_EXTRACT(`stats`, '$."published"')), 9, 2) >= '01' AND CAST(SUBSTRING(JSON_UNQUOTE(JSON_EXTRACT(`stats`, '$."published"')), 9, 2) AS UNSIGNED) <= DAY(LAST_DAY(CONCAT(SUBSTRING(JSON_UNQUOTE(JSON_EXTRACT(`stats`, '$."published"')), 1, 7), '-01')))) AND (CHAR_LENGTH(JSON_UNQUOTE(JSON_EXTRACT(`stats`, '$."published"'))) = 10 OR (SUBSTRING(JSON_UNQUOTE(JSON_EXTRACT(`stats`, '$."published"')), 12, 2) <= '23' AND SUBSTRING(JSON_UNQUOTE(JSON_EXTRACT(`stats`, '$."published"')), 15, 2) <= '59' AND (SUBSTRING(JSON_UNQUOTE(JSON_EXTRACT(`stats`, '$."published"')), 17, 1) <> ':' OR SUBSTRING(JSON_UNQUOTE(JSON_EXTRACT(`stats`, '$."published"')), 18, 2) <= '59')))) THEN FALSE ELSE TIMESTAMPADD(MINUTE, -(IF(REGEXP_SUBSTR(JSON_UNQUOTE(JSON_EXTRACT(`stats`, '$."published"')), '(Z|[+-][0-9]{2}:[0-9]{2})$') IS NULL OR REGEXP_SUBSTR(JSON_UNQUOTE(JSON_EXTRACT(`stats`, '$."published"')), '(Z|[+-][0-9]{2}:[0-9]{2})$') = 'Z', 0, IF(LEFT(REGEXP_SUBSTR(JSON_UNQUOTE(JSON_EXTRACT(`stats`, '$."published"')), '(Z|[+-][0-9]{2}:[0-9]{2})$'), 1) = '-', -1, 1) * (CAST(SUBSTRING(REGEXP_SUBSTR(JSON_UNQUOTE(JSON_EXTRACT(`stats`, '$."published"')), '(Z|[+-][0-9]{2}:[0-9]{2})$'), 2, 2) AS SIGNED) * 60 + CAST(SUBSTRING(REGEXP_SUBSTR(JSON_UNQUOTE(JSON_EXTRACT(`stats`, '$."published"')), '(Z|[+-][0-9]{2}:[0-9]{2})$'), 5, 2) AS SIGNED)))), CAST(REPLACE(REGEXP_REPLACE(JSON_UNQUOTE(JSON_EXTRACT(`stats`, '$."published"')), '(Z|[+-][0-9]{2}:[0-9]{2})$', ''), 'T', ' ') AS DATETIME(3))) BETWEEN '1970-01-01 00:00:01' AND '2038-01-19 03:14:07' END) THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TEMPORARY TABLE `nextly_unkept_published`;;
+
+CREATE TEMPORARY TABLE `nextly_unkept_code` (`cannot_keep_code` INTEGER NOT NULL);;
+
+INSERT INTO `nextly_unkept_code` (`cannot_keep_code`) SELECT NULL FROM `single_tmv_home` WHERE JSON_TYPE(JSON_EXTRACT(`stats`, '$."code"')) IS NOT NULL AND JSON_TYPE(JSON_EXTRACT(`stats`, '$."code"')) <> 'NULL' AND (CASE WHEN (LENGTH(JSON_UNQUOTE(JSON_EXTRACT(`stats`, '$."code"'))) <= 65535) THEN 0 ELSE 1 END) = 1 LIMIT 1;;
+
+DROP TEMPORARY TABLE `nextly_unkept_code`;;
+
+ALTER TABLE `single_tmv_home` ADD COLUMN `code` text;
+
+ALTER TABLE `single_tmv_home` ADD COLUMN `featured` tinyint(1);
+
+ALTER TABLE `single_tmv_home` ADD COLUMN `published` timestamp;
+
+ALTER TABLE `single_tmv_home` ADD COLUMN `views` int;
+
+UPDATE `single_tmv_home` SET `views` = CAST(JSON_UNQUOTE(JSON_EXTRACT(`stats`, '$."views"')) AS SIGNED) WHERE JSON_TYPE(JSON_EXTRACT(`stats`, '$."views"')) IS NOT NULL AND JSON_TYPE(JSON_EXTRACT(`stats`, '$."views"')) <> 'NULL';;
+
+UPDATE `single_tmv_home` SET `views` = NULL WHERE JSON_CONTAINS_PATH(`stats`, 'one', '$."views"') AND NOT (JSON_TYPE(JSON_EXTRACT(`stats`, '$."views"')) IS NOT NULL AND JSON_TYPE(JSON_EXTRACT(`stats`, '$."views"')) <> 'NULL');;
+
+UPDATE `single_tmv_home` SET `stats` = JSON_REMOVE(`stats`, '$."views"') WHERE JSON_CONTAINS_PATH(`stats`, 'one', '$."views"') AND (`views` IS NOT NULL OR NOT (JSON_TYPE(JSON_EXTRACT(`stats`, '$."views"')) IS NOT NULL AND JSON_TYPE(JSON_EXTRACT(`stats`, '$."views"')) <> 'NULL'));;
+
+UPDATE `nextly_media_usage` SET `field_path` = CONCAT('views', SUBSTR(`field_path`, 12)) WHERE `subject_kind` = 'single' AND `subject_slug` = 'tmv_home' AND (`field_path` = 'stats.views' OR SUBSTR(`field_path`, 1, 12) = 'stats.views.') AND NOT EXISTS (SELECT 1 FROM (SELECT `subject_kind`, `subject_slug`, `document_id`, `locale`, `media_id`, `field_path` FROM `nextly_media_usage` WHERE `subject_kind` = 'single' AND `subject_slug` = 'tmv_home') AS `taken` WHERE `taken`.`subject_kind` = `nextly_media_usage`.`subject_kind` AND `taken`.`subject_slug` = `nextly_media_usage`.`subject_slug` AND `taken`.`document_id` = `nextly_media_usage`.`document_id` AND `taken`.`locale` = `nextly_media_usage`.`locale` AND `taken`.`media_id` = `nextly_media_usage`.`media_id` AND `taken`.`field_path` = CONCAT('views', SUBSTR(`nextly_media_usage`.`field_path`, 12)));;
+
+UPDATE `single_tmv_home` SET `featured` = IF(JSON_UNQUOTE(JSON_EXTRACT(`stats`, '$."featured"')) IN ('true', '1'), 1, 0) WHERE JSON_TYPE(JSON_EXTRACT(`stats`, '$."featured"')) IS NOT NULL AND JSON_TYPE(JSON_EXTRACT(`stats`, '$."featured"')) <> 'NULL';;
+
+UPDATE `single_tmv_home` SET `featured` = NULL WHERE JSON_CONTAINS_PATH(`stats`, 'one', '$."featured"') AND NOT (JSON_TYPE(JSON_EXTRACT(`stats`, '$."featured"')) IS NOT NULL AND JSON_TYPE(JSON_EXTRACT(`stats`, '$."featured"')) <> 'NULL');;
+
+UPDATE `single_tmv_home` SET `stats` = JSON_REMOVE(`stats`, '$."featured"') WHERE JSON_CONTAINS_PATH(`stats`, 'one', '$."featured"') AND (`featured` IS NOT NULL OR NOT (JSON_TYPE(JSON_EXTRACT(`stats`, '$."featured"')) IS NOT NULL AND JSON_TYPE(JSON_EXTRACT(`stats`, '$."featured"')) <> 'NULL'));;
+
+UPDATE `nextly_media_usage` SET `field_path` = CONCAT('featured', SUBSTR(`field_path`, 15)) WHERE `subject_kind` = 'single' AND `subject_slug` = 'tmv_home' AND (`field_path` = 'stats.featured' OR SUBSTR(`field_path`, 1, 15) = 'stats.featured.') AND NOT EXISTS (SELECT 1 FROM (SELECT `subject_kind`, `subject_slug`, `document_id`, `locale`, `media_id`, `field_path` FROM `nextly_media_usage` WHERE `subject_kind` = 'single' AND `subject_slug` = 'tmv_home') AS `taken` WHERE `taken`.`subject_kind` = `nextly_media_usage`.`subject_kind` AND `taken`.`subject_slug` = `nextly_media_usage`.`subject_slug` AND `taken`.`document_id` = `nextly_media_usage`.`document_id` AND `taken`.`locale` = `nextly_media_usage`.`locale` AND `taken`.`media_id` = `nextly_media_usage`.`media_id` AND `taken`.`field_path` = CONCAT('featured', SUBSTR(`nextly_media_usage`.`field_path`, 15)));;
+
+UPDATE `single_tmv_home` SET `published` = TIMESTAMPADD(MINUTE, -(IF(REGEXP_SUBSTR(JSON_UNQUOTE(JSON_EXTRACT(`stats`, '$."published"')), '(Z|[+-][0-9]{2}:[0-9]{2})$') IS NULL OR REGEXP_SUBSTR(JSON_UNQUOTE(JSON_EXTRACT(`stats`, '$."published"')), '(Z|[+-][0-9]{2}:[0-9]{2})$') = 'Z', 0, IF(LEFT(REGEXP_SUBSTR(JSON_UNQUOTE(JSON_EXTRACT(`stats`, '$."published"')), '(Z|[+-][0-9]{2}:[0-9]{2})$'), 1) = '-', -1, 1) * (CAST(SUBSTRING(REGEXP_SUBSTR(JSON_UNQUOTE(JSON_EXTRACT(`stats`, '$."published"')), '(Z|[+-][0-9]{2}:[0-9]{2})$'), 2, 2) AS SIGNED) * 60 + CAST(SUBSTRING(REGEXP_SUBSTR(JSON_UNQUOTE(JSON_EXTRACT(`stats`, '$."published"')), '(Z|[+-][0-9]{2}:[0-9]{2})$'), 5, 2) AS SIGNED)))), CAST(REPLACE(REGEXP_REPLACE(JSON_UNQUOTE(JSON_EXTRACT(`stats`, '$."published"')), '(Z|[+-][0-9]{2}:[0-9]{2})$', ''), 'T', ' ') AS DATETIME(3))) WHERE JSON_TYPE(JSON_EXTRACT(`stats`, '$."published"')) IS NOT NULL AND JSON_TYPE(JSON_EXTRACT(`stats`, '$."published"')) <> 'NULL';;
+
+UPDATE `single_tmv_home` SET `published` = NULL WHERE JSON_CONTAINS_PATH(`stats`, 'one', '$."published"') AND NOT (JSON_TYPE(JSON_EXTRACT(`stats`, '$."published"')) IS NOT NULL AND JSON_TYPE(JSON_EXTRACT(`stats`, '$."published"')) <> 'NULL');;
+
+UPDATE `single_tmv_home` SET `stats` = JSON_REMOVE(`stats`, '$."published"') WHERE JSON_CONTAINS_PATH(`stats`, 'one', '$."published"') AND (`published` IS NOT NULL OR NOT (JSON_TYPE(JSON_EXTRACT(`stats`, '$."published"')) IS NOT NULL AND JSON_TYPE(JSON_EXTRACT(`stats`, '$."published"')) <> 'NULL'));;
+
+UPDATE `nextly_media_usage` SET `field_path` = CONCAT('published', SUBSTR(`field_path`, 16)) WHERE `subject_kind` = 'single' AND `subject_slug` = 'tmv_home' AND (`field_path` = 'stats.published' OR SUBSTR(`field_path`, 1, 16) = 'stats.published.') AND NOT EXISTS (SELECT 1 FROM (SELECT `subject_kind`, `subject_slug`, `document_id`, `locale`, `media_id`, `field_path` FROM `nextly_media_usage` WHERE `subject_kind` = 'single' AND `subject_slug` = 'tmv_home') AS `taken` WHERE `taken`.`subject_kind` = `nextly_media_usage`.`subject_kind` AND `taken`.`subject_slug` = `nextly_media_usage`.`subject_slug` AND `taken`.`document_id` = `nextly_media_usage`.`document_id` AND `taken`.`locale` = `nextly_media_usage`.`locale` AND `taken`.`media_id` = `nextly_media_usage`.`media_id` AND `taken`.`field_path` = CONCAT('published', SUBSTR(`nextly_media_usage`.`field_path`, 16)));;
+
+UPDATE `single_tmv_home` SET `code` = JSON_UNQUOTE(JSON_EXTRACT(`stats`, '$."code"')) WHERE JSON_TYPE(JSON_EXTRACT(`stats`, '$."code"')) IS NOT NULL AND JSON_TYPE(JSON_EXTRACT(`stats`, '$."code"')) <> 'NULL';;
+
+UPDATE `single_tmv_home` SET `code` = NULL WHERE JSON_CONTAINS_PATH(`stats`, 'one', '$."code"') AND NOT (JSON_TYPE(JSON_EXTRACT(`stats`, '$."code"')) IS NOT NULL AND JSON_TYPE(JSON_EXTRACT(`stats`, '$."code"')) <> 'NULL');;
+
+UPDATE `single_tmv_home` SET `stats` = JSON_REMOVE(`stats`, '$."code"') WHERE JSON_CONTAINS_PATH(`stats`, 'one', '$."code"') AND (`code` IS NOT NULL OR NOT (JSON_TYPE(JSON_EXTRACT(`stats`, '$."code"')) IS NOT NULL AND JSON_TYPE(JSON_EXTRACT(`stats`, '$."code"')) <> 'NULL'));;
+
+UPDATE `nextly_media_usage` SET `field_path` = CONCAT('code', SUBSTR(`field_path`, 11)) WHERE `subject_kind` = 'single' AND `subject_slug` = 'tmv_home' AND (`field_path` = 'stats.code' OR SUBSTR(`field_path`, 1, 11) = 'stats.code.') AND NOT EXISTS (SELECT 1 FROM (SELECT `subject_kind`, `subject_slug`, `document_id`, `locale`, `media_id`, `field_path` FROM `nextly_media_usage` WHERE `subject_kind` = 'single' AND `subject_slug` = 'tmv_home') AS `taken` WHERE `taken`.`subject_kind` = `nextly_media_usage`.`subject_kind` AND `taken`.`subject_slug` = `nextly_media_usage`.`subject_slug` AND `taken`.`document_id` = `nextly_media_usage`.`document_id` AND `taken`.`locale` = `nextly_media_usage`.`locale` AND `taken`.`media_id` = `nextly_media_usage`.`media_id` AND `taken`.`field_path` = CONCAT('code', SUBSTR(`nextly_media_usage`.`field_path`, 11)));;
+
+INSERT INTO `dynamic_singles` (`id`, `slug`, `label`, `table_name`, `fields`, `source`, `schema_hash`, `status`, `localized`, `versions`, `revalidate`, `webhooks`, `workflow`, `migration_status`, `created_at`, `updated_at`) VALUES ('1225f78c-22a2-cfbe-02e1-481bbc06a7e3', 'tmv_home', 'tmv_home', 'single_tmv_home', '[{"name":"views","type":"number"},{"name":"featured","type":"checkbox"},{"name":"published","type":"date"},{"name":"code","type":"text","localized":false},{"name":"meta","type":"group","fields":[{"name":"note","type":"text"},{"name":"rank","type":"number"}]},{"name":"stats","type":"group","fields":[{"name":"total","type":"number"}]}]', 'ui', '0a3b5eb226ae37cc48719dfec70cf5fba7d26478ce56ee5572a554666427d0c5', false, true, NULL, NULL, NULL, NULL, 'applied', NOW(3), NOW(3)) ON DUPLICATE KEY UPDATE `label` = VALUES(`label`), `fields` = VALUES(`fields`), `schema_hash` = VALUES(`schema_hash`), `status` = VALUES(`status`), `localized` = VALUES(`localized`), `versions` = VALUES(`versions`), `revalidate` = VALUES(`revalidate`), `webhooks` = VALUES(`webhooks`), `workflow` = VALUES(`workflow`), `updated_at` = VALUES(`updated_at`);
+
+INSERT INTO `nextly_meta` (`key`, `value`, `updated_at`) VALUES ('schema_version', JSON_QUOTE('{"migration":null,"seq":1}'), CURRENT_TIMESTAMP) ON DUPLICATE KEY UPDATE `value` = JSON_QUOTE(CAST(JSON_OBJECT('migration', JSON_EXTRACT(CAST(JSON_UNQUOTE(`value`) AS JSON), '$.migration'), 'seq', COALESCE(JSON_EXTRACT(CAST(JSON_UNQUOTE(`value`) AS JSON), '$.seq'), 0) + 1) AS CHAR)), `updated_at` = CURRENT_TIMESTAMP;;
+
+-- DOWN
+UPDATE `single_tmv_home` SET `stats` = JSON_SET(COALESCE(`stats`, JSON_OBJECT()), '$."views"', CAST('null' AS JSON)) WHERE `views` IS NULL;;
+
+UPDATE `single_tmv_home` SET `stats` = JSON_SET(COALESCE(`stats`, JSON_OBJECT()), '$."views"', `views`) WHERE `views` IS NOT NULL;;
+
+UPDATE `nextly_media_usage` SET `field_path` = CONCAT('stats.views', SUBSTR(`field_path`, 6)) WHERE `subject_kind` = 'single' AND `subject_slug` = 'tmv_home' AND (`field_path` = 'views' OR SUBSTR(`field_path`, 1, 6) = 'views.') AND NOT EXISTS (SELECT 1 FROM (SELECT `subject_kind`, `subject_slug`, `document_id`, `locale`, `media_id`, `field_path` FROM `nextly_media_usage` WHERE `subject_kind` = 'single' AND `subject_slug` = 'tmv_home') AS `taken` WHERE `taken`.`subject_kind` = `nextly_media_usage`.`subject_kind` AND `taken`.`subject_slug` = `nextly_media_usage`.`subject_slug` AND `taken`.`document_id` = `nextly_media_usage`.`document_id` AND `taken`.`locale` = `nextly_media_usage`.`locale` AND `taken`.`media_id` = `nextly_media_usage`.`media_id` AND `taken`.`field_path` = CONCAT('stats.views', SUBSTR(`nextly_media_usage`.`field_path`, 6)));;
+
+UPDATE `single_tmv_home` SET `stats` = JSON_SET(COALESCE(`stats`, JSON_OBJECT()), '$."featured"', CAST('null' AS JSON)) WHERE `featured` IS NULL;;
+
+UPDATE `single_tmv_home` SET `stats` = JSON_SET(COALESCE(`stats`, JSON_OBJECT()), '$."featured"', IF(`featured`, CAST('true' AS JSON), CAST('false' AS JSON))) WHERE `featured` IS NOT NULL;;
+
+UPDATE `nextly_media_usage` SET `field_path` = CONCAT('stats.featured', SUBSTR(`field_path`, 9)) WHERE `subject_kind` = 'single' AND `subject_slug` = 'tmv_home' AND (`field_path` = 'featured' OR SUBSTR(`field_path`, 1, 9) = 'featured.') AND NOT EXISTS (SELECT 1 FROM (SELECT `subject_kind`, `subject_slug`, `document_id`, `locale`, `media_id`, `field_path` FROM `nextly_media_usage` WHERE `subject_kind` = 'single' AND `subject_slug` = 'tmv_home') AS `taken` WHERE `taken`.`subject_kind` = `nextly_media_usage`.`subject_kind` AND `taken`.`subject_slug` = `nextly_media_usage`.`subject_slug` AND `taken`.`document_id` = `nextly_media_usage`.`document_id` AND `taken`.`locale` = `nextly_media_usage`.`locale` AND `taken`.`media_id` = `nextly_media_usage`.`media_id` AND `taken`.`field_path` = CONCAT('stats.featured', SUBSTR(`nextly_media_usage`.`field_path`, 9)));;
+
+UPDATE `single_tmv_home` SET `stats` = JSON_SET(COALESCE(`stats`, JSON_OBJECT()), '$."published"', CAST('null' AS JSON)) WHERE `published` IS NULL;;
+
+UPDATE `single_tmv_home` SET `stats` = JSON_SET(COALESCE(`stats`, JSON_OBJECT()), '$."published"', CONCAT(DATE_FORMAT(`published`, '%Y-%m-%dT%H:%i:%s.'), LPAD(FLOOR(MICROSECOND(`published`) / 1000), 3, '0'), 'Z')) WHERE `published` IS NOT NULL;;
+
+UPDATE `nextly_media_usage` SET `field_path` = CONCAT('stats.published', SUBSTR(`field_path`, 10)) WHERE `subject_kind` = 'single' AND `subject_slug` = 'tmv_home' AND (`field_path` = 'published' OR SUBSTR(`field_path`, 1, 10) = 'published.') AND NOT EXISTS (SELECT 1 FROM (SELECT `subject_kind`, `subject_slug`, `document_id`, `locale`, `media_id`, `field_path` FROM `nextly_media_usage` WHERE `subject_kind` = 'single' AND `subject_slug` = 'tmv_home') AS `taken` WHERE `taken`.`subject_kind` = `nextly_media_usage`.`subject_kind` AND `taken`.`subject_slug` = `nextly_media_usage`.`subject_slug` AND `taken`.`document_id` = `nextly_media_usage`.`document_id` AND `taken`.`locale` = `nextly_media_usage`.`locale` AND `taken`.`media_id` = `nextly_media_usage`.`media_id` AND `taken`.`field_path` = CONCAT('stats.published', SUBSTR(`nextly_media_usage`.`field_path`, 10)));;
+
+UPDATE `single_tmv_home` SET `stats` = JSON_SET(COALESCE(`stats`, JSON_OBJECT()), '$."code"', CAST('null' AS JSON)) WHERE `code` IS NULL;;
+
+UPDATE `single_tmv_home` SET `stats` = JSON_SET(COALESCE(`stats`, JSON_OBJECT()), '$."code"', `code`) WHERE `code` IS NOT NULL;;
+
+UPDATE `nextly_media_usage` SET `field_path` = CONCAT('stats.code', SUBSTR(`field_path`, 5)) WHERE `subject_kind` = 'single' AND `subject_slug` = 'tmv_home' AND (`field_path` = 'code' OR SUBSTR(`field_path`, 1, 5) = 'code.') AND NOT EXISTS (SELECT 1 FROM (SELECT `subject_kind`, `subject_slug`, `document_id`, `locale`, `media_id`, `field_path` FROM `nextly_media_usage` WHERE `subject_kind` = 'single' AND `subject_slug` = 'tmv_home') AS `taken` WHERE `taken`.`subject_kind` = `nextly_media_usage`.`subject_kind` AND `taken`.`subject_slug` = `nextly_media_usage`.`subject_slug` AND `taken`.`document_id` = `nextly_media_usage`.`document_id` AND `taken`.`locale` = `nextly_media_usage`.`locale` AND `taken`.`media_id` = `nextly_media_usage`.`media_id` AND `taken`.`field_path` = CONCAT('stats.code', SUBSTR(`nextly_media_usage`.`field_path`, 5)));;
+
+ALTER TABLE `single_tmv_home` DROP COLUMN `views`;
+
+ALTER TABLE `single_tmv_home` DROP COLUMN `published`;
+
+ALTER TABLE `single_tmv_home` DROP COLUMN `featured`;
+
+ALTER TABLE `single_tmv_home` DROP COLUMN `code`;
+
+===== meta/20261201_100100_000_tmv_home_update.snapshot.json =====
+{
+  "entities": {
+    "collections": {},
+    "fieldGroups": {},
+    "singles": {
+      "tmv_home": {
+        "settings": {
+          "fields": [
+            {
+              "fields": [
+                {
+                  "name": "note",
+                  "type": "text"
+                },
+                {
+                  "name": "rank",
+                  "type": "number"
+                },
+                {
+                  "name": "views",
+                  "type": "number"
+                },
+                {
+                  "name": "featured",
+                  "type": "checkbox"
+                },
+                {
+                  "name": "published",
+                  "type": "date"
+                },
+                {
+                  "localized": false,
+                  "name": "code",
+                  "type": "text"
+                }
+              ],
+              "name": "meta",
+              "type": "group"
+            },
+            {
+              "fields": [
+                {
+                  "name": "total",
+                  "type": "number"
+                }
+              ],
+              "name": "stats",
+              "type": "group"
+            }
+          ],
+          "labels": {
+            "plural": "tmv_home",
+            "singular": "tmv_home"
+          },
+          "localized": true,
+          "slug": "tmv_home",
+          "status": false
+        },
+        "source": "builder"
+      }
+    }
+  },
+  "fieldGroupStorage": "current",
+  "migration": "20261201_100100_000_tmv_home_update",
+  "migrationHash": "0d3ebe29fa2aace621419edb0599b1ad0db86e4faa31ff8bc04d298aa6f2a202",
+  "parent": "20261201_100000_000_tmv_home_create",
+  "permissions": {
+    "app": {},
+    "collections": {},
+    "plugins": {},
+    "singles": {
+      "tmv_home": {
+        "publish-tmv_home": {
+          "action": "publish",
+          "danger": false,
+          "description": "Permission to publish tmv_home",
+          "group": null,
+          "name": "Publish Tmv_home",
+          "resource": "tmv_home"
+        },
+        "read-tmv_home": {
+          "action": "read",
+          "danger": false,
+          "description": "Permission to read tmv_home",
+          "group": null,
+          "name": "Read Tmv_home",
+          "resource": "tmv_home"
+        },
+        "unpublish-tmv_home": {
+          "action": "unpublish",
+          "danger": false,
+          "description": "Permission to unpublish tmv_home",
+          "group": null,
+          "name": "Unpublish Tmv_home",
+          "resource": "tmv_home"
+        },
+        "update-tmv_home": {
+          "action": "update",
+          "danger": false,
+          "description": "Permission to update tmv_home",
+          "group": null,
+          "name": "Update Tmv_home",
+          "resource": "tmv_home"
+        }
+      }
+    }
+  },
+  "snapshot": {
+    "tables": [
+      {
+        "columns": [
+          {
+            "name": "_changed_at",
+            "nullable": true,
+            "type": "timestamp"
+          },
+          {
+            "name": "_changed_by_id",
+            "nullable": true,
+            "type": "varchar(255)"
+          },
+          {
+            "name": "_changed_by_kind",
+            "nullable": true,
+            "type": "varchar(16)"
+          },
+          {
+            "name": "_changed_by_principal_kind",
+            "nullable": true,
+            "type": "varchar(64)"
+          },
+          {
+            "default": "1",
+            "name": "_revision",
+            "nullable": false,
+            "type": "int"
+          },
+          {
+            "default": "CURRENT_TIMESTAMP",
+            "name": "created_at",
+            "nullable": true,
+            "type": "timestamp"
+          },
+          {
+            "name": "id",
+            "nullable": false,
+            "primaryKey": true,
+            "type": "varchar(36)"
+          },
+          {
+            "name": "meta",
+            "nullable": true,
+            "type": "json"
+          },
+          {
+            "collation": "utf8mb4_0900_bin",
+            "name": "slug",
+            "nullable": false,
+            "type": "varchar(255)"
+          },
+          {
+            "name": "stats",
+            "nullable": true,
+            "type": "json"
+          },
+          {
+            "name": "title",
+            "nullable": false,
+            "type": "varchar(255)"
+          },
+          {
+            "default": "CURRENT_TIMESTAMP",
+            "name": "updated_at",
+            "nullable": true,
+            "type": "timestamp"
+          }
+        ],
+        "indexes": [
+          {
+            "columns": [
+              "created_at"
+            ],
+            "name": "idx_single_tmv_home_created_at",
+            "unique": false
+          },
+          {
+            "columns": [
+              "slug"
+            ],
+            "name": "idx_single_tmv_home_slug",
+            "unique": true
+          }
+        ],
+        "localized": true,
+        "localizedColumns": [],
+        "name": "single_tmv_home",
+        "overlayColumns": [
+          "meta"
+        ]
+      }
+    ]
+  },
+  "translatedFieldsRecorded": true,
+  "version": 2
+}
+
+===== meta/20261201_100200_000_tmv_home_update.snapshot.json =====
+{
+  "entities": {
+    "collections": {},
+    "fieldGroups": {},
+    "singles": {
+      "tmv_home": {
+        "settings": {
+          "fields": [
+            {
+              "fields": [
+                {
+                  "name": "note",
+                  "type": "text"
+                },
+                {
+                  "name": "rank",
+                  "type": "number"
+                }
+              ],
+              "name": "meta",
+              "type": "group"
+            },
+            {
+              "fields": [
+                {
+                  "name": "total",
+                  "type": "number"
+                },
+                {
+                  "name": "views",
+                  "type": "number"
+                },
+                {
+                  "name": "featured",
+                  "type": "checkbox"
+                },
+                {
+                  "name": "published",
+                  "type": "date"
+                },
+                {
+                  "localized": false,
+                  "name": "code",
+                  "type": "text"
+                }
+              ],
+              "name": "stats",
+              "type": "group"
+            }
+          ],
+          "labels": {
+            "plural": "tmv_home",
+            "singular": "tmv_home"
+          },
+          "localized": true,
+          "slug": "tmv_home",
+          "status": false
+        },
+        "source": "builder"
+      }
+    }
+  },
+  "fieldGroupStorage": "current",
+  "migration": "20261201_100200_000_tmv_home_update",
+  "migrationHash": "2e13b1c17f287bd1e6bb68f25cdb4e94c1e2a6e7499f44a09f2ecb23d0919523",
+  "parent": "20261201_100100_000_tmv_home_update",
+  "permissions": {
+    "app": {},
+    "collections": {},
+    "plugins": {},
+    "singles": {
+      "tmv_home": {
+        "publish-tmv_home": {
+          "action": "publish",
+          "danger": false,
+          "description": "Permission to publish tmv_home",
+          "group": null,
+          "name": "Publish Tmv_home",
+          "resource": "tmv_home"
+        },
+        "read-tmv_home": {
+          "action": "read",
+          "danger": false,
+          "description": "Permission to read tmv_home",
+          "group": null,
+          "name": "Read Tmv_home",
+          "resource": "tmv_home"
+        },
+        "unpublish-tmv_home": {
+          "action": "unpublish",
+          "danger": false,
+          "description": "Permission to unpublish tmv_home",
+          "group": null,
+          "name": "Unpublish Tmv_home",
+          "resource": "tmv_home"
+        },
+        "update-tmv_home": {
+          "action": "update",
+          "danger": false,
+          "description": "Permission to update tmv_home",
+          "group": null,
+          "name": "Update Tmv_home",
+          "resource": "tmv_home"
+        }
+      }
+    }
+  },
+  "snapshot": {
+    "tables": [
+      {
+        "columns": [
+          {
+            "name": "_changed_at",
+            "nullable": true,
+            "type": "timestamp"
+          },
+          {
+            "name": "_changed_by_id",
+            "nullable": true,
+            "type": "varchar(255)"
+          },
+          {
+            "name": "_changed_by_kind",
+            "nullable": true,
+            "type": "varchar(16)"
+          },
+          {
+            "name": "_changed_by_principal_kind",
+            "nullable": true,
+            "type": "varchar(64)"
+          },
+          {
+            "default": "1",
+            "name": "_revision",
+            "nullable": false,
+            "type": "int"
+          },
+          {
+            "default": "CURRENT_TIMESTAMP",
+            "name": "created_at",
+            "nullable": true,
+            "type": "timestamp"
+          },
+          {
+            "name": "id",
+            "nullable": false,
+            "primaryKey": true,
+            "type": "varchar(36)"
+          },
+          {
+            "name": "meta",
+            "nullable": true,
+            "type": "json"
+          },
+          {
+            "collation": "utf8mb4_0900_bin",
+            "name": "slug",
+            "nullable": false,
+            "type": "varchar(255)"
+          },
+          {
+            "name": "stats",
+            "nullable": true,
+            "type": "json"
+          },
+          {
+            "name": "title",
+            "nullable": false,
+            "type": "varchar(255)"
+          },
+          {
+            "default": "CURRENT_TIMESTAMP",
+            "name": "updated_at",
+            "nullable": true,
+            "type": "timestamp"
+          }
+        ],
+        "indexes": [
+          {
+            "columns": [
+              "created_at"
+            ],
+            "name": "idx_single_tmv_home_created_at",
+            "unique": false
+          },
+          {
+            "columns": [
+              "slug"
+            ],
+            "name": "idx_single_tmv_home_slug",
+            "unique": true
+          }
+        ],
+        "localized": true,
+        "localizedColumns": [],
+        "name": "single_tmv_home",
+        "overlayColumns": [
+          "meta"
+        ]
+      }
+    ]
+  },
+  "translatedFieldsRecorded": true,
+  "version": 2
+}
+
+===== meta/20261201_100300_000_tmv_home_update.snapshot.json =====
+{
+  "entities": {
+    "collections": {},
+    "fieldGroups": {},
+    "singles": {
+      "tmv_home": {
+        "settings": {
+          "fields": [
+            {
+              "name": "views",
+              "type": "number"
+            },
+            {
+              "name": "featured",
+              "type": "checkbox"
+            },
+            {
+              "name": "published",
+              "type": "date"
+            },
+            {
+              "localized": false,
+              "name": "code",
+              "type": "text"
+            },
+            {
+              "fields": [
+                {
+                  "name": "note",
+                  "type": "text"
+                },
+                {
+                  "name": "rank",
+                  "type": "number"
+                }
+              ],
+              "name": "meta",
+              "type": "group"
+            },
+            {
+              "fields": [
+                {
+                  "name": "total",
+                  "type": "number"
+                }
+              ],
+              "name": "stats",
+              "type": "group"
+            }
+          ],
+          "labels": {
+            "plural": "tmv_home",
+            "singular": "tmv_home"
+          },
+          "localized": true,
+          "slug": "tmv_home",
+          "status": false
+        },
+        "source": "builder"
+      }
+    }
+  },
+  "fieldGroupStorage": "current",
+  "migration": "20261201_100300_000_tmv_home_update",
+  "migrationHash": "69ec5d991df29b0d89e5b7c20be9c1759221ecb09aafa8b154c253536aa64c98",
+  "parent": "20261201_100200_000_tmv_home_update",
+  "permissions": {
+    "app": {},
+    "collections": {},
+    "plugins": {},
+    "singles": {
+      "tmv_home": {
+        "publish-tmv_home": {
+          "action": "publish",
+          "danger": false,
+          "description": "Permission to publish tmv_home",
+          "group": null,
+          "name": "Publish Tmv_home",
+          "resource": "tmv_home"
+        },
+        "read-tmv_home": {
+          "action": "read",
+          "danger": false,
+          "description": "Permission to read tmv_home",
+          "group": null,
+          "name": "Read Tmv_home",
+          "resource": "tmv_home"
+        },
+        "unpublish-tmv_home": {
+          "action": "unpublish",
+          "danger": false,
+          "description": "Permission to unpublish tmv_home",
+          "group": null,
+          "name": "Unpublish Tmv_home",
+          "resource": "tmv_home"
+        },
+        "update-tmv_home": {
+          "action": "update",
+          "danger": false,
+          "description": "Permission to update tmv_home",
+          "group": null,
+          "name": "Update Tmv_home",
+          "resource": "tmv_home"
+        }
+      }
+    }
+  },
+  "snapshot": {
+    "tables": [
+      {
+        "columns": [
+          {
+            "name": "_changed_at",
+            "nullable": true,
+            "type": "timestamp"
+          },
+          {
+            "name": "_changed_by_id",
+            "nullable": true,
+            "type": "varchar(255)"
+          },
+          {
+            "name": "_changed_by_kind",
+            "nullable": true,
+            "type": "varchar(16)"
+          },
+          {
+            "name": "_changed_by_principal_kind",
+            "nullable": true,
+            "type": "varchar(64)"
+          },
+          {
+            "default": "1",
+            "name": "_revision",
+            "nullable": false,
+            "type": "int"
+          },
+          {
+            "name": "code",
+            "nullable": true,
+            "type": "text"
+          },
+          {
+            "default": "CURRENT_TIMESTAMP",
+            "name": "created_at",
+            "nullable": true,
+            "type": "timestamp"
+          },
+          {
+            "name": "featured",
+            "nullable": true,
+            "type": "tinyint(1)"
+          },
+          {
+            "name": "id",
+            "nullable": false,
+            "primaryKey": true,
+            "type": "varchar(36)"
+          },
+          {
+            "name": "meta",
+            "nullable": true,
+            "type": "json"
+          },
+          {
+            "name": "published",
+            "nullable": true,
+            "type": "timestamp"
+          },
+          {
+            "collation": "utf8mb4_0900_bin",
+            "name": "slug",
+            "nullable": false,
+            "type": "varchar(255)"
+          },
+          {
+            "name": "stats",
+            "nullable": true,
+            "type": "json"
+          },
+          {
+            "name": "title",
+            "nullable": false,
+            "type": "varchar(255)"
+          },
+          {
+            "default": "CURRENT_TIMESTAMP",
+            "name": "updated_at",
+            "nullable": true,
+            "type": "timestamp"
+          },
+          {
+            "name": "views",
+            "nullable": true,
+            "type": "int"
+          }
+        ],
+        "indexes": [
+          {
+            "columns": [
+              "created_at"
+            ],
+            "name": "idx_single_tmv_home_created_at",
+            "unique": false
+          },
+          {
+            "columns": [
+              "slug"
+            ],
+            "name": "idx_single_tmv_home_slug",
+            "unique": true
+          }
+        ],
+        "localized": true,
+        "localizedColumns": [],
+        "name": "single_tmv_home",
+        "overlayColumns": [
+          "meta"
+        ]
+      }
+    ]
+  },
+  "translatedFieldsRecorded": true,
+  "version": 2
+}
