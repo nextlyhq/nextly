@@ -69,6 +69,15 @@ function takesFallback(role: AIModelRole): boolean {
   return role !== "image";
 }
 
+/** The fallback a save sends: the one chosen where the role takes one, else the one already saved. */
+function fallbackToSave(
+  role: AIModelRole,
+  chosen: string,
+  current: SettingsRole
+): Target | null {
+  return takesFallback(role) ? targetOf(chosen) : (current?.fallback ?? null);
+}
+
 /** The native select's look, as the admin's inputs have it. */
 const SELECT =
   "h-[var(--nx-control-height)] rounded-md border border-input bg-background px-3 text-sm text-foreground";
@@ -284,9 +293,7 @@ export function RoleDialog({
   const first = choice.first;
   const nameOf = (id: string) =>
     providers.find(each => each.id === id)?.name ?? id;
-  const second = takesFallback(role)
-    ? targetOf(fallback)
-    : (current?.fallback ?? null);
+  const second = fallbackToSave(role, fallback, current);
   const refused = saver.refused;
 
   const choose = (value: string) => {
