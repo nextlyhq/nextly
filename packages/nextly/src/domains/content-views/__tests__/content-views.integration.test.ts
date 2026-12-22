@@ -1,0 +1,718 @@
+/**
+ * The Content panel's Views through the real catch-all handler, the real read
+ * decision and a real session:
+ *
+ * - Drafts lists exactly the union of each list's Draft filter, as each
+ *   reader's lists answer it, newest edit first, for a super admin and for a
+ *   role whose read rule hides some drafts; its number agrees, and is smaller
+ *   for that role.
+ * - Scheduled lists what a scheduled release will still publish or
+ *   unpublish, soonest first, naming the release where one carries it; a
+ *   reader who may not read releases is answered no Scheduled at all.
+ * - Recently edited lists each document's latest save, by anyone, newest
+ *   first, with who saved it; its pages never repeat a document.
+ * - The numbers of one panel load read a bounded number of collections
+ *   however many the site has.
+ *
+ * Each case runs on every dialect configured, on a database of its own; the
+ * first user stored is the super admin.
+ */
+
+// Set before the harness boots (env validation reads it once).
+process.env.NEXTLY_SECRET =
+  process.env.NEXTLY_SECRET ??
+  "test-secret-must-be-at-least-32-characters-long!!";
+
+import { afterEach, describe, expect, it } from "vitest";
+
+import {
+  grantTo,
+  userWhoMay,
+} from "../../../__tests__/fixtures/permission-holders";
+import { buildClaims } from "../../../auth/jwt/claims";
+import { signAccessToken } from "../../../auth/jwt/sign";
+import {
+  defineCollection,
+  defineSingle,
+  text,
+  type CollectionConfig,
+  type SingleConfig,
+} from "../../../config";
+import { statementsOf } from "../../../database/__tests__/integration/helpers/count-statements";
+import {
+  createTestNextly,
+  getConfiguredTestDialects,
+  type TestDialect,
+  type TestNextly,
+} from "../../../plugins/test-nextly";
+import { createDynamicHandlers } from "../../../routeHandler";
+import { ATTENTION_MAX_COLLECTIONS } from "../../../services/dashboard/attention-source";
+import { sanitizeConfig } from "../../../shared/types/config";
+import { releaseMemberKey } from "../../releases/release-member-key";
+import {
+  RELEASE_MEMBERS_TABLE,
+  RELEASES_TABLE,
+} from "../../releases/release-tables";
+
+const ORIGIN = "http://localhost";
+
+// Prefixed for this file: on PostgreSQL and MySQL the tables outlive a run
+// on a reused database.
+/** Keeps drafts; its read rule shows the "three" reader the public rows only. */
+const POSTS = "cv_posts";
+/** Keeps drafts, no rule. */
+const PAGES = "cv_pages";
+/** Keeps no drafts: never in Drafts. */
+const NOTES = "cv_notes";
+/** A Single that keeps drafts. */
+const ABOUT = "cv-about";
+
+/** The reader with a role, whose rule on POSTS hides its team's rows. */
+const THREE = "three";
+const ANA = { id: "cv-ana", name: "Ana", email: "ana@cv.test" };
+const BEN = { id: "cv-ben", name: "Ben", email: "ben@cv.test" };
+
+const DAY = 24 * 60 * 60 * 1000;
+const T0 = Date.parse("2026-11-20T12:00:00Z");
+/** `minutes` before T0. */
+const at = (minutes: number) => new Date(T0 - minutes * 60_000);
+
+/** A row of a View, as the route answers it. */
+interface ViewRow {
+  kind: "collection" | "single";
+  slug: string;
+  entryId: string;
+  locale: string | null;
+  title: string;
+  status?: string;
+  at: string;
+  by?: { actorType: string; name: string | null; erased?: true } | null;
+  action?: "publish" | "unpublish";
+  release?: { id: string; title: string } | null;
+}
+
+interface ViewCount {
+  count: number;
+  atLeast: boolean;
+}
+
+const posts = defineCollection({
+  slug: POSTS,
+  labels: { singular: "Post", plural: "Posts" },
+  status: true,
+  access: {
+    read: ({ user }: { user?: { id?: string } | null }) =>
+      user?.id === THREE
+        ? ({ team: { equals: "public" } } as unknown as boolean)
+        : true,
+  },
+  fields: [text({ name: "title" }), text({ name: "team" })],
+});
+
+const pages = defineCollection({
+  slug: PAGES,
+  labels: { singular: "Page", plural: "Pages" },
+  status: true,
+  fields: [text({ name: "title" })],
+});
+
+const notes = defineCollection({
+  slug: NOTES,
+  labels: { singular: "Note", plural: "Notes" },
+  fields: [text({ name: "title" })],
+});
+
+const about: SingleConfig = defineSingle({
+  slug: ABOUT,
+  label: { singular: "About us" },
+  status: true,
+  access: { read: () => true, update: () => true },
+  fields: [text({ name: "headline" })],
+});
+
+const COLLECTIONS: CollectionConfig[] = [posts, pages, notes];
+
+/** More collections that keep drafts than one panel load counts. */
+const MANY = Array.from({ length: 60 }, (_, i) =>
+  defineCollection({
+    slug: `cv_m${String(i).padStart(2, "0")}`,
+    status: true,
+    fields: [text({ name: "title" })],
+  })
+);
+
+let current: TestNextly | undefined;
+
+afterEach(async () => {
+  await current?.destroy();
+  current = undefined;
+});
+
+describe.each(getConfiguredTestDialects())("on %s", (dialect: TestDialect) => {
+  let collections: CollectionConfig[] = COLLECTIONS;
+
+  function handlers() {
+    return createDynamicHandlers({
+      config: sanitizeConfig({ collections, singles: [about] }),
+    });
+  }
+
+  async function boot(
+    types: CollectionConfig[] = COLLECTIONS
+  ): Promise<TestNextly> {
+    collections = types;
+    current = await createTestNextly({
+      dialect,
+      collections: types,
+      singles: [about],
+    });
+    return current;
+  }
+
+  /** The instance's first user, its super admin. */
+  async function owner(t: TestNextly): Promise<string> {
+    const nextly = t.nextly as unknown as {
+      users: {
+        create: (a: { data: Record<string, unknown> }) => Promise<{
+          item: { id: string };
+        }>;
+      };
+    };
+    const created = await nextly.users.create({
+      data: {
+        email: "owner@cv.test",
+        password: "Password123!",
+        name: "Owner",
+        isActive: true,
+      },
+    });
+    return created.item.id;
+  }
+
+  async function sessionOf(userId: string): Promise<string> {
+    const token = await signAccessToken(
+      buildClaims({
+        userId,
+        email: `${userId}@cv.test`,
+        name: userId,
+        image: null,
+        roleIds: [],
+        sessionEpoch: 0,
+      }),
+      process.env.NEXTLY_SECRET!
+    );
+    return `nextly_session=${token}`;
+  }
+
+  /** The people who save, each able to read every type. */
+  async function people(t: TestNextly): Promise<void> {
+    for (const person of [ANA, BEN]) {
+      await t.adapter.insert("users", { ...person, is_active: true });
+      await grantTo(t, person.id, "read", [
+        ...collections.map(c => c.slug),
+        ABOUT,
+      ]);
+    }
+  }
+
+  function get(path: string, cookie: string): Promise<Response> {
+    return handlers().GET(
+      new Request(`${ORIGIN}/api/${path}`, {
+        headers: { origin: ORIGIN, cookie },
+      }),
+      {
+        params: Promise.resolve({
+          params: path.split("?")[0]!.split("/"),
+        }),
+      }
+    );
+  }
+
+  /** Every row of a View for the person behind `cookie`, walking its pages. */
+  async function walk(
+    view: string,
+    cookie: string,
+    limit = 50
+  ): Promise<ViewRow[]> {
+    const rows: ViewRow[] = [];
+    let before: string | undefined;
+    for (let page = 0; page < 20; page++) {
+      const query = `limit=${limit}${before ? `&before=${encodeURIComponent(before)}` : ""}`;
+      const response = await get(`content-views/${view}?${query}`, cookie);
+      expect(response.status, await response.clone().text()).toBe(200);
+      const body = (await response.json()) as {
+        items: ViewRow[];
+        meta: { nextBefore?: string; hasNext: boolean };
+      };
+      rows.push(...body.items);
+      before = body.meta.nextBefore;
+      if (!before) return rows;
+    }
+    throw new Error("the View never ended");
+  }
+
+  async function counts(cookie: string): Promise<{
+    drafts: ViewCount;
+    scheduled: ViewCount | null;
+  }> {
+    const response = await get("content-views/counts", cookie);
+    expect(response.status, await response.clone().text()).toBe(200);
+    return (await response.json()) as {
+      drafts: ViewCount;
+      scheduled: ViewCount | null;
+    };
+  }
+
+  /** The trail rows a write adds, dated `when`, so the order is fixed. */
+  async function dated(
+    t: TestNextly,
+    when: Date,
+    write: () => Promise<unknown>
+  ): Promise<void> {
+    const trail = () =>
+      t.adapter.select<{ id: string }>("activity_log", { columns: ["id"] });
+    const before = new Set((await trail()).map(row => row.id));
+    await write();
+    for (const row of await trail()) {
+      if (before.has(row.id)) continue;
+      await t.adapter.update(
+        "activity_log",
+        { created_at: when },
+        { and: [{ column: "id", op: "=", value: row.id }] }
+      );
+    }
+  }
+
+  function handlerOf(t: TestNextly) {
+    return t.getService("collectionsHandler") as unknown as {
+      createEntry: (
+        p: Record<string, unknown>,
+        data: Record<string, unknown>
+      ) => Promise<{ data: unknown }>;
+      updateEntry: (
+        p: Record<string, unknown>,
+        data: Record<string, unknown>
+      ) => Promise<unknown>;
+      listEntries: (p: Record<string, unknown>) => Promise<{
+        success: boolean;
+        data: { docs: Record<string, unknown>[] } | null;
+      }>;
+    };
+  }
+
+  /** `person` saving in `collection`, as the admin's own writes carry it. */
+  const asPerson = (person: typeof ANA, collection: string) => ({
+    collectionName: collection,
+    overrideAccess: true,
+    user: { id: person.id, email: person.email },
+    actor: { type: "user", id: person.id },
+  });
+
+  async function create(
+    t: TestNextly,
+    person: typeof ANA,
+    collection: string,
+    data: Record<string, unknown>,
+    when: Date
+  ): Promise<string> {
+    let id = "";
+    await dated(t, when, async () => {
+      const created = await handlerOf(t).createEntry(
+        asPerson(person, collection),
+        data
+      );
+      id = (created.data as { id: string }).id;
+    });
+    // The edit instant the list orders by, fixed too.
+    await t.adapter.update(
+      `dc_${collection}`,
+      { updated_at: when },
+      { and: [{ column: "id", op: "=", value: id }] }
+    );
+    return id;
+  }
+
+  function save(
+    t: TestNextly,
+    person: typeof ANA,
+    collection: string,
+    entryId: string,
+    data: Record<string, unknown>,
+    when: Date
+  ): Promise<void> {
+    return dated(t, when, () =>
+      handlerOf(t).updateEntry(
+        { ...asPerson(person, collection), entryId },
+        { ...data, _overwrite: true }
+      )
+    );
+  }
+
+  /**
+   * The union of each list's Draft filter for `user`, as the list itself
+   * answers it: the same read, filter and status the admin's list sends.
+   */
+  async function draftsByTheLists(
+    t: TestNextly,
+    user: { id: string }
+  ): Promise<string[]> {
+    const ids: string[] = [];
+    for (const slug of [POSTS, PAGES]) {
+      const listed = await handlerOf(t).listEntries({
+        collectionName: slug,
+        user,
+        where: { status: { equals: "draft" } },
+        status: "all",
+        limit: 100,
+        depth: 0,
+      });
+      expect(listed.success).toBe(true);
+      for (const doc of listed.data!.docs)
+        ids.push(`${slug}/${String(doc.id)}`);
+    }
+    return ids.sort();
+  }
+
+  /** Drafts and published entries in both collections that keep drafts. */
+  async function seedDrafts(t: TestNextly) {
+    const ids = {
+      publicDraft: await create(
+        t,
+        ANA,
+        POSTS,
+        { title: "Public draft", team: "public", status: "draft" },
+        at(50)
+      ),
+      teamDraft: await create(
+        t,
+        BEN,
+        POSTS,
+        { title: "Team draft", team: "editors", status: "draft" },
+        at(40)
+      ),
+      published: await create(
+        t,
+        ANA,
+        POSTS,
+        { title: "Live", team: "public", status: "published" },
+        at(30)
+      ),
+      pageDraft: await create(
+        t,
+        BEN,
+        PAGES,
+        { title: "Page draft", status: "draft" },
+        at(20)
+      ),
+      note: await create(t, ANA, NOTES, { title: "A note" }, at(10)),
+    };
+    return ids;
+  }
+
+  it("lists the union of each list's Draft filter, newest edit first, with who edited each, for an admin and for a role whose rule hides some", async () => {
+    const t = await boot();
+    const ownerId = await owner(t);
+    const admin = await sessionOf(ownerId);
+    await people(t);
+    await userWhoMay(t, THREE, "read", [POSTS, PAGES, NOTES, ABOUT]);
+    const three = await sessionOf(THREE);
+    const ids = await seedDrafts(t);
+
+    const adminRows = await walk("drafts", admin);
+    const threeRows = await walk("drafts", three);
+
+    // Exactly what the lists' own Draft filter answers each reader.
+    const asListed = (rows: ViewRow[]) =>
+      rows.map(row => `${row.slug}/${row.entryId}`).sort();
+    expect(asListed(adminRows)).toEqual(
+      await draftsByTheLists(t, { id: ownerId })
+    );
+    expect(asListed(threeRows)).toEqual(
+      await draftsByTheLists(t, { id: THREE })
+    );
+    // Newest edit first, and the rule's hidden draft is the difference.
+    expect(adminRows.map(row => row.entryId)).toEqual([
+      ids.pageDraft,
+      ids.teamDraft,
+      ids.publicDraft,
+    ]);
+    expect(threeRows.map(row => row.entryId)).toEqual([
+      ids.pageDraft,
+      ids.publicDraft,
+    ]);
+    // Each with its title, its type, and who edited it last.
+    expect(adminRows[0]).toMatchObject({
+      kind: "collection",
+      slug: PAGES,
+      title: "Page draft",
+      status: "draft",
+      by: { actorType: "user", name: BEN.name },
+    });
+    expect(adminRows[0]!.at).toBe(at(20).toISOString());
+  });
+
+  it("counts the drafts each reader can open: fewer for the role whose rule hides one", async () => {
+    const t = await boot();
+    const admin = await sessionOf(await owner(t));
+    await people(t);
+    await userWhoMay(t, THREE, "read", [POSTS, PAGES, NOTES, ABOUT]);
+    const three = await sessionOf(THREE);
+    await seedDrafts(t);
+
+    expect((await counts(admin)).drafts).toEqual({ count: 3, atLeast: false });
+    expect((await counts(three)).drafts).toEqual({ count: 2, atLeast: false });
+  });
+
+  it("lists a Single saved as a draft beside the entries, by its last edit, and never one nobody has saved", async () => {
+    const t = await boot();
+    const admin = await sessionOf(await owner(t));
+    await people(t);
+    const draft = await create(
+      t,
+      ANA,
+      PAGES,
+      { title: "Older draft", status: "draft" },
+      at(90)
+    );
+    const singles = t.getService("singleEntryService") as unknown as {
+      update: (
+        slug: string,
+        data: Record<string, unknown>,
+        options: Record<string, unknown>
+      ) => Promise<{ success: boolean }>;
+    };
+    // Nobody has saved the Single: it stores `draft`, but is no one's draft.
+    expect((await walk("drafts", admin)).map(row => row.entryId)).toEqual([
+      draft,
+    ]);
+    // Saved now, not dated back: a save from before the Single was
+    // registered is not one of its own.
+    await singles.update(
+      ABOUT,
+      { headline: "Draft words", status: "draft", _overwrite: true },
+      { overrideAccess: true, actor: { type: "user", id: BEN.id } }
+    );
+
+    const rows = await walk("drafts", admin);
+
+    expect(rows.map(row => [row.kind, row.slug, row.entryId])).toEqual([
+      ["single", ABOUT, ""],
+      ["collection", PAGES, draft],
+    ]);
+    expect(rows[0]).toMatchObject({ title: "About us", status: "draft" });
+    expect((await counts(admin)).drafts.count).toBe(2);
+  });
+
+  it("walks Drafts a page at a time without repeating or skipping one", async () => {
+    const t = await boot();
+    const admin = await sessionOf(await owner(t));
+    await people(t);
+    const made: string[] = [];
+    // Five at one instant across two collections, so the order's ties decide.
+    for (let i = 0; i < 5; i++) {
+      made.push(
+        await create(
+          t,
+          ANA,
+          i % 2 === 0 ? PAGES : POSTS,
+          i % 2 === 0
+            ? { title: `Draft ${i}`, status: "draft" }
+            : { title: `Draft ${i}`, team: "public", status: "draft" },
+          at(i < 3 ? 15 : 25)
+        )
+      );
+    }
+
+    const whole = await walk("drafts", admin, 50);
+    const paged = await walk("drafts", admin, 2);
+
+    expect(whole).toHaveLength(5);
+    expect(paged.map(row => row.entryId)).toEqual(
+      whole.map(row => row.entryId)
+    );
+    expect(new Set(paged.map(row => row.entryId)).size).toBe(5);
+  });
+
+  /** A release straight into its tables: scheduled, at `when`, holding `members`. */
+  async function release(
+    t: TestNextly,
+    options: {
+      title: string;
+      kind: "release" | "single";
+      when: Date;
+      members: {
+        slug: string;
+        entryId: string;
+        action: "publish" | "unpublish";
+      }[];
+    }
+  ): Promise<string> {
+    const id = crypto.randomUUID();
+    const now = new Date();
+    await t.adapter.insert(RELEASES_TABLE, {
+      id,
+      title: options.title,
+      description: null,
+      scheduledAt: options.when,
+      timezone: "UTC",
+      state: "scheduled",
+      kind: options.kind,
+      publishedAt: null,
+      createdBy: null,
+      createdAt: now,
+      updatedAt: now,
+      revision: 0,
+    });
+    for (const [index, member] of options.members.entries()) {
+      const ref = {
+        scopeKind: "collection" as const,
+        scopeSlug: member.slug,
+        entryId: member.entryId,
+        locale: null,
+      };
+      await t.adapter.insert(RELEASE_MEMBERS_TABLE, {
+        id: crypto.randomUUID(),
+        releaseId: id,
+        ...ref,
+        action: member.action,
+        memberKey: releaseMemberKey(id, ref),
+        singleSlot: options.kind === "single" ? 1 : null,
+        createdBy: ANA.id,
+        // Added one after another, as a person adds them.
+        createdAt: new Date(now.getTime() + index * 1000),
+      });
+    }
+    return id;
+  }
+
+  it("lists what scheduled releases will still do, soonest first, naming the release where one carries it, and only to readers of releases", async () => {
+    const t = await boot();
+    const admin = await sessionOf(await owner(t));
+    await people(t);
+    await userWhoMay(t, THREE, "read", [
+      POSTS,
+      PAGES,
+      NOTES,
+      ABOUT,
+      "content-releases",
+    ]);
+    const three = await sessionOf(THREE);
+    const barred = await sessionOf(BEN.id);
+    const ids = await seedDrafts(t);
+    const now = Date.now();
+    // Scheduled alone, later; a named release, sooner, holding an entry the
+    // "three" reader's rule hides and one it shows.
+    await release(t, {
+      title: "",
+      kind: "single",
+      when: new Date(now + 2 * DAY),
+      members: [{ slug: PAGES, entryId: ids.pageDraft, action: "publish" }],
+    });
+    const spring = await release(t, {
+      title: "Spring launch",
+      kind: "release",
+      when: new Date(now + DAY),
+      members: [
+        { slug: POSTS, entryId: ids.teamDraft, action: "publish" },
+        { slug: POSTS, entryId: ids.published, action: "unpublish" },
+      ],
+    });
+
+    const rows = await walk("scheduled", admin);
+    expect(
+      rows.map(row => [row.entryId, row.action, row.release?.title ?? null])
+    ).toEqual([
+      [ids.teamDraft, "publish", "Spring launch"],
+      [ids.published, "unpublish", "Spring launch"],
+      [ids.pageDraft, "publish", null],
+    ]);
+    expect(rows[0]).toMatchObject({
+      title: "Team draft",
+      release: { id: spring, title: "Spring launch" },
+    });
+    expect((await counts(admin)).scheduled).toEqual({
+      count: 3,
+      atLeast: false,
+    });
+
+    // The rule hides the team's draft from "three": left out, and not counted.
+    expect((await walk("scheduled", three)).map(row => row.entryId)).toEqual([
+      ids.published,
+      ids.pageDraft,
+    ]);
+    expect((await counts(three)).scheduled).toEqual({
+      count: 2,
+      atLeast: false,
+    });
+
+    // A reader who may not read releases is answered no Scheduled at all.
+    expect((await counts(barred)).scheduled).toBeNull();
+    expect((await get("content-views/scheduled", barred)).status).toBe(404);
+  });
+
+  it("lists each document's latest save by anyone, newest first, with who saved it, a page at a time", async () => {
+    const t = await boot();
+    const admin = await sessionOf(await owner(t));
+    await people(t);
+    const page = await create(t, ANA, PAGES, { title: "One" }, at(60));
+    const note = await create(t, BEN, NOTES, { title: "Note" }, at(50));
+    const post = await create(
+      t,
+      ANA,
+      POSTS,
+      { title: "Post", team: "public" },
+      at(40)
+    );
+    // Saved again by someone else, later: one row, at its latest save.
+    await save(t, BEN, PAGES, page, { title: "Two" }, at(30));
+
+    const rows = await walk("recent", admin);
+    expect(
+      rows.map(row => [row.entryId, row.by?.name ?? null, row.at])
+    ).toEqual([
+      [page, BEN.name, at(30).toISOString()],
+      [post, ANA.name, at(40).toISOString()],
+      [note, BEN.name, at(50).toISOString()],
+    ]);
+    expect(rows[0]).toMatchObject({ title: "Two", slug: PAGES });
+
+    // A page at a time, the document saved twice is never shown again below.
+    const paged = await walk("recent", admin, 1);
+    expect(paged.map(row => row.entryId)).toEqual([page, post, note]);
+  });
+
+  it("reads a bounded number of collections for one panel load's numbers, however many the site has", async () => {
+    const t = await boot(MANY);
+    const admin = await sessionOf(await owner(t));
+    await people(t);
+    for (const type of MANY) {
+      await create(
+        t,
+        ANA,
+        type.slug,
+        { title: "Draft", status: "draft" },
+        at(1)
+      );
+    }
+    // Once first, so what one load reads is not the boot's own first reads.
+    await counts(admin);
+
+    let answered: { drafts: ViewCount } | undefined;
+    const statements = await statementsOf(dialect, async () => {
+      answered = await counts(admin);
+    });
+
+    // Each collection read is a statement naming its table: the twenty
+    // counted, never the sixty.
+    const tablesRead = new Set(
+      statements.flatMap(statement =>
+        [...statement.matchAll(/dc_cv_m\d\d/g)].map(match => match[0])
+      )
+    );
+    expect(tablesRead.size).toBe(ATTENTION_MAX_COLLECTIONS);
+    expect(answered?.drafts).toEqual({
+      count: ATTENTION_MAX_COLLECTIONS,
+      atLeast: true,
+    });
+  });
+});

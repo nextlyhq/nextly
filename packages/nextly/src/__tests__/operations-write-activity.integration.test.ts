@@ -931,6 +931,10 @@ const LEDGER: Record<string, Entry> = {
     "read-only",
     "Answers whether scheduled work runs."
   ),
+  "contentViews.*": exempt(
+    "read-only",
+    "Answers the Content panel's Views and their numbers, read as the person."
+  ),
   "rolesScreen.*": exempt(
     "read-only",
     "Answers what the roles screen shows for each collection and Single."

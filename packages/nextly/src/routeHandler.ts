@@ -33,6 +33,7 @@ import { handleCliSignInRequest } from "./api/cli-sign-in-wiring";
 import { serveCommandDoor } from "./api/command-door/route";
 import { handleContentEventsRequest } from "./api/content-events";
 import { getContentMenu } from "./api/content-menu";
+import { getContentViews } from "./api/content-views";
 import { handleFileRoute } from "./api/file-routes";
 import { listJobsRoute } from "./api/jobs-list-route";
 import { runJobsRoute } from "./api/jobs-run-route";
@@ -251,6 +252,8 @@ export const DIRECT_DISPATCH_SERVICES: ReadonlySet<string> = new Set<string>([
   "mePreferences",
   // The signed-in person's own recent items (`/api/me/recent`).
   "meRecent",
+  // The Content panel's Views (`/api/content-views/...`).
+  "contentViews",
   // Deleted entries; its handler authenticates, the service decides access.
   "trash",
   // The Email hub's Activity reads (`/api/email-deliveries`).
@@ -667,6 +670,11 @@ async function serveServiceRequest(
     return method === "postMyRecentItem"
       ? postMyRecentItem(req)
       : getMyRecentItems(req);
+  }
+  // The Content panel's Views: the handler signs the person in and reads as
+  // them; nothing here decides what they may see.
+  if (service === "contentViews") {
+    return getContentViews(req);
   }
 
   // ==================== AUTHENTICATION & AUTHORIZATION ====================
