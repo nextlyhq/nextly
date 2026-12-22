@@ -47,6 +47,7 @@ const TYPED: ReadonlySet<NewVariable> = new Set<NewVariable>([
   "type size",
   "spacing",
   "radius",
+  "width",
   "dimension",
   "number",
   "duration",
