@@ -7,7 +7,9 @@
  *   access level caps it apart from this, in the door's approval rules).
  * - An API key acts for its maker, held to the key's own grants and never
  *   its maker's: its scope is the one API key authentication made, and the
- *   Direct API is handed it as `actor`, as REST does.
+ *   Direct API is handed it as `actor`, as REST does. A key an admin marked
+ *   as an agent's is an agent's key: the policy's `agent-key` caller, and
+ *   its runs are recorded as an agent's.
  *
  * Whether a caller holds a permission is asked of the site's one access
  * decision, through `readAccessCaller` and `holdsPermissionAnswer`, the
@@ -33,6 +35,10 @@ import {
 } from "../../auth/entity-read-access";
 import { getService } from "../../di/service-access";
 import { Nextly } from "../../direct-api/nextly";
+import {
+  AGENT_KEY_AGENT,
+  apiKeyCallerKind,
+} from "../../domains/agent-access/caller/agent-key";
 import type { CommandDoorCredentialKind } from "../../domains/command-door/door-level";
 import { NextlyError } from "../../errors/nextly-error";
 import { CORE_OPERATIONS } from "../../operations/core";
@@ -67,14 +73,21 @@ interface Acting {
 function actingOf(caller: CommandDoorCaller): Acting {
   if (caller.kind === "api-key") {
     const { key } = caller;
+    const kind = apiKeyCallerKind(key.forAgent);
     return {
-      kind: "api-key",
+      kind,
       userId: key.userId,
       // The scope API key authentication made the key's own, as REST
       // builds it, super-admin authority included only where it was found.
       scope: apiKeyScopeFrom(key),
       roles: key.roles,
-      credential: { kind: "api-key", id: key.apiKeyId },
+      credential: {
+        kind,
+        id: key.apiKeyId,
+        // An agent's key names no agent and has no session: its runs are
+        // an agent's, acting for the key.
+        ...(kind === "agent-key" ? { agent: AGENT_KEY_AGENT } : {}),
+      },
     };
   }
   const { credential } = caller;
@@ -225,7 +238,7 @@ export function siteActorFor(
     // A key's refusal names the key, which holds its own grants, not its
     // maker, who may hold more.
     const person =
-      acting.kind === "api-key"
+      acting.scope !== undefined
         ? { id: maker.id, name: `${maker.name}'s API key` }
         : maker;
     return {

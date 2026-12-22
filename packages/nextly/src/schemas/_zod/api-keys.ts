@@ -43,6 +43,11 @@ export const CreateApiKeySchema = z
     roleId: z.string().min(1, "Role ID is required").optional(),
     /** How long the key is valid for. "unlimited" = no expiry. */
     expiresIn: ExpiresInSchema,
+    /**
+     * Whether the key is made for an agent: its calls count as an agent's,
+     * under the rules agents follow. Omitted, an ordinary key.
+     */
+    forAgent: z.boolean().optional(),
   })
   .superRefine((data, ctx) => {
     if (data.tokenType === "role-based" && !data.roleId) {
@@ -64,8 +69,9 @@ export const CreateApiKeySchema = z
 /**
  * Validates the request body for PATCH /api/api-keys/:id.
  *
- * Only name and description may be updated. Token type, role, and duration
- * are immutable — revoke and recreate to change them.
+ * Only the name, the description and the agent mark may be updated. Token
+ * type, role, and duration are immutable — revoke and recreate to change
+ * them.
  */
 export const UpdateApiKeySchema = z.object({
   /** Updated human-readable label. Omit to leave unchanged. */
@@ -80,6 +86,11 @@ export const UpdateApiKeySchema = z.object({
    * - Pass null to explicitly clear the description.
    */
   description: z.string().nullable().optional(),
+  /**
+   * Mark the key as an agent's (`true`) or take the mark off (`false`).
+   * Omit to leave it as it is.
+   */
+  forAgent: z.boolean().optional(),
 });
 
 export type ApiKeyTokenTypeEnum = z.infer<typeof ApiKeyTokenTypeSchema>;

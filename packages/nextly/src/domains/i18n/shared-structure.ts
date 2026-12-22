@@ -670,6 +670,117 @@ function levelOver(
   return out;
 }
 
+/**
+ * The texts container value `after` holds that differ from `before`, the same container's value
+ * as it stood earlier, a blank text included: where a hook reshaped the answer of a container the
+ * save left out. Each row (or the group) is read by its own shape, its kind's in a container
+ * offering several, and matched to its earlier self by its key; nested containers in turn, a text
+ * that is itself an object (a rich text document) compared whole. Given as an overlay, keyed as
+ * {@link splitSharedStructure} keys one; `undefined` where nothing differs.
+ */
+export function changedTexts(
+  after: unknown,
+  before: unknown,
+  shape: SharedStructureShape
+): OverlayLevel | undefined {
+  const now = valueOf(after);
+  const was = valueOf(before);
+  if (shape.kind === "group") {
+    return isPlainRecord(now)
+      ? changedLevel(now, asLevel(was), shapeOfRow(now, shape))
+      : undefined;
+  }
+  if (!Array.isArray(now)) return undefined;
+  const earlier = new Map<string, Record<string, unknown>>();
+  if (Array.isArray(was)) {
+    const wasKeys = rowKeys(was);
+    was.forEach((row, index) => {
+      const key = wasKeys[index];
+      if (key !== undefined && isPlainRecord(row)) earlier.set(key, row);
+    });
+  }
+  const keys = rowKeys(now);
+  const out: OverlayLevel = {};
+  now.forEach((row, index) => {
+    const key = keys[index];
+    if (key === undefined || !isPlainRecord(row)) return;
+    const changed = changedLevel(
+      row,
+      earlier.get(key) ?? {},
+      shapeOfRow(row, shape)
+    );
+    if (changed !== undefined) out[key] = changed;
+  });
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+/** {@link changedTexts} for one row (or one group), read by its own shape. */
+function changedLevel(
+  now: Record<string, unknown>,
+  was: Record<string, unknown>,
+  shape: SharedStructureShape
+): OverlayLevel | undefined {
+  const out: OverlayLevel = {};
+  for (const name of shape.texts) {
+    if (Object.hasOwn(now, name) && !isDeepStrictEqual(now[name], was[name])) {
+      out[name] = now[name];
+    }
+  }
+  for (const [name, nested] of Object.entries(shape.inner)) {
+    if (!Object.hasOwn(now, name)) continue;
+    const changed = changedTexts(now[name], was[name], nested);
+    if (changed !== undefined) out[name] = changed;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+/**
+ * `value`, a container's value read by `shape`, with each text of `texts` (an overlay, as
+ * {@link changedTexts} gives one) put in its place as it is, a blank one included, unlike an
+ * overlay a read assembles, where a blank text falls back. Rows by their key, a row `value` no
+ * longer holds passed over.
+ */
+export function withTextsAt(
+  value: unknown,
+  texts: OverlayLevel,
+  shape: SharedStructureShape
+): unknown {
+  const parsed = valueOf(value);
+  const put = (
+    level: Record<string, unknown>,
+    entry: OverlayLevel,
+    levelShape: SharedStructureShape
+  ): Record<string, unknown> => {
+    const out: Record<string, unknown> = { ...level };
+    for (const name of levelShape.texts) {
+      if (Object.hasOwn(entry, name)) out[name] = entry[name];
+    }
+    for (const [name, nested] of Object.entries(levelShape.inner)) {
+      if (Object.hasOwn(entry, name) && isPlainRecord(entry[name])) {
+        out[name] = withTextsAt(out[name], entry[name], nested);
+      }
+    }
+    return out;
+  };
+  if (shape.kind === "group") {
+    return isPlainRecord(parsed)
+      ? asStoredLike(value, put(parsed, texts, shapeOfRow(parsed, shape)))
+      : value;
+  }
+  if (!Array.isArray(parsed)) return value;
+  const keys = rowKeys(parsed);
+  return asStoredLike(
+    value,
+    parsed.map((row, index) => {
+      const key = keys[index];
+      const entry = key === undefined ? undefined : texts[key];
+      return isPlainRecord(row) && isPlainRecord(entry)
+        ? put(row, entry, shapeOfRow(row, shape))
+        : row;
+    })
+  );
+}
+
 /** A value as an overlay level: a plain record, or an empty one. */
 function asLevel(value: unknown): OverlayLevel {
   return isPlainRecord(value) ? value : {};

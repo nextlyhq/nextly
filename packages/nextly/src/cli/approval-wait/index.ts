@@ -39,7 +39,7 @@ export interface FollowFacts {
   /** False under `--no-wait`. */
   readonly wait: boolean;
   readonly ci: boolean;
-  /** The agent the site names the run's credential for (an agent pass), or null. */
+  /** The agent the site names the run's credential for (an agent pass or a marked key), or null. */
   readonly siteAgent: string | null;
   /** The coding agent detected running the command line, or null. */
   readonly localAgent: string | null;
