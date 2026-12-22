@@ -25,6 +25,7 @@ import {
   recordRegisteredLocalization,
   registeredLocalization,
 } from "../di/registered-localization";
+import { startSchemaChangeCatchUp } from "../domains/schema/journal/catch-up-in-flight";
 import { NextlyError } from "../errors/nextly-error";
 import { runWithRequestScope } from "../hooks/request-scope";
 import { awaitBootMigrations } from "../init/boot-migrations-gate";
@@ -405,6 +406,15 @@ async function registerFromThisRequest(
     "../init/post-init-tasks"
   );
   await recordSiteFirstStartAtStart();
+
+  // The super admins' catch-up on schema changes applied while no site ran
+  // to journal them (a deploy's `nextly migrate`), which `getNextly`'s start
+  // runs in the post-init tasks this boot never runs. Registration records
+  // the version it loaded, so no read finds it moved: started here, in the
+  // background and kept alive past the response, once per process and
+  // database however the site started. Not in `next build`: the recorder
+  // writes nothing there.
+  startSchemaChangeCatchUp("start");
 
   // The same seeding the instrumentation boot performs, so an app that cold
   // boots only through `createDynamicHandlers` ends up with the same rows.

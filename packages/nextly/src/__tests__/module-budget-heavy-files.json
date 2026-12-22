@@ -177,6 +177,7 @@
     "src/services/dashboard/__tests__/admin-counts.test.ts",
     "src/services/dashboard/__tests__/attention-source-parts.test.ts",
     "src/services/dashboard/__tests__/list-read-gates-readers.test.ts",
-    "src/services/dashboard/__tests__/summary-widget-sources.test.ts"
+    "src/services/dashboard/__tests__/summary-widget-sources.test.ts",
+    "src/users/config/__tests__/check-user-field-name.test.ts"
   ]
 }

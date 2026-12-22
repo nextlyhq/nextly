@@ -116,13 +116,16 @@ import {
   refusingMovedStorage,
 } from "../migration/moved-storage";
 import {
+  instanceHeld,
+  nameStoredInstance,
+  refuseNonObjects,
+  typeWritten,
+} from "../one-instance";
+import {
   isFieldGroupFieldType,
   withResolvedFieldGroupReferences,
 } from "../storage/field-group-field-type";
-import {
-  currentFieldGroupTypeKey,
-  readFieldGroupType,
-} from "../storage/field-group-type-key";
+import { readFieldGroupType } from "../storage/field-group-type-key";
 
 import { registeredComponentColumns } from "./field-group-table-provisioning";
 import {
@@ -599,11 +602,22 @@ function isFieldGroupField(field: FieldConfig): field is FieldGroupFieldConfig {
   return isFieldGroupFieldType(field.type);
 }
 
+/** A field's stored instances by id, each with the table it is stored in. */
+function storedById(
+  byTable: ReadonlyMap<string, readonly ComponentRow[]>
+): Map<string, { row: ComponentRow; tableName: string }> {
+  return new Map(
+    [...byTable].flatMap(([tableName, rows]) =>
+      rows.map(row => [row.id, { row, tableName }] as const)
+    )
+  );
+}
+
 /**
  * The component instances a dynamic-zone payload actually contains.
  *
  * A repeatable zone sends an array; a non-repeatable one — the supported default — sends a
- * single object. The pre-transaction check and the write itself both need this answer, and
+ * single object, or the list of one a read gives it in (`instanceHeld`). The pre-transaction check and the write itself both need this answer, and
  * mirroring the normalisation by hand in each is what let them drift: the check read a
  * non-repeatable object as "no instances", so that slug's readiness was never resolved, and the
  * write then went looking for a companion table from inside the transaction. That is precisely
@@ -615,7 +629,7 @@ function resolveZoneInstances(
   field: FieldGroupFieldConfig,
   value: unknown
 ): ComponentInstanceData[] {
-  const raw = field.repeatable ? value : [value];
+  const raw = field.repeatable ? value : [instanceHeld(value)];
   return Array.isArray(raw) ? (raw as ComponentInstanceData[]) : [];
 }
 
@@ -1092,6 +1106,7 @@ export class FieldGroupMutationService extends BaseService {
         await handlers.clear(f);
         continue;
       }
+      refuseNonObjects(f, fieldData);
       await handlers.save(f, fieldData);
     }
   }
@@ -2361,48 +2376,29 @@ export class FieldGroupMutationService extends BaseService {
         }
       }
 
-      const globalExistingMap = new Map<
-        string,
-        { row: ComponentRow; tableName: string }
-      >();
-      for (const [tbl, rows] of existingByTable) {
-        for (const row of rows) {
-          globalExistingMap.set(row.id, { row, tableName: tbl });
-        }
-      }
-
+      const globalExistingMap = storedById(existingByTable);
       const incomingIds = new Set<string>();
 
       for (let i = 0; i < instances.length; i++) {
         const instance = instances[i];
-        // Asked rather than indexed: an instance written under the other spelling of this key
-        // would otherwise read as missing, and a missing type is DROPPED below.
-        const componentType = readFieldGroupType(instance);
-
-        if (!componentType) {
-          this.logger.warn(
-            `Multi-component instance missing ${currentFieldGroupTypeKey}`,
-            {
-              fieldName,
-              index: i,
-            }
-          );
-          continue;
-        }
-
-        if (!allowedSlugs.includes(componentType)) {
-          this.logger.warn(
-            `Multi-component instance has invalid ${currentFieldGroupTypeKey}`,
-            {
-              fieldName,
-              componentType,
-              allowed: allowedSlugs,
-            }
-          );
-          continue;
-        }
+        const componentType = await typeWritten(
+          { field, fieldName, instance, index: i, logger: this.logger },
+          async slug => {
+            const meta = await this.registryService.getComponentBySlug(slug);
+            return meta
+              ? this.getExistingInstances(
+                  meta.tableName,
+                  parentId,
+                  parentTable,
+                  fieldName
+                )
+              : [];
+          }
+        );
+        if (componentType === undefined) continue;
 
         const prepared = await this.prepareZoneBlock({
+          field,
           // The host write, as the write in a transaction hands it.
           write: params.write,
           instance,
@@ -2541,26 +2537,34 @@ export class FieldGroupMutationService extends BaseService {
         }
       }
 
-      const globalExistingMap = new Map<
-        string,
-        { row: ComponentRow; tableName: string }
-      >();
-      for (const [tbl, rows] of existingByTable) {
-        for (const row of rows) {
-          globalExistingMap.set(row.id, { row, tableName: tbl });
-        }
-      }
-
+      const globalExistingMap = storedById(existingByTable);
       const incomingIds = new Set<string>();
 
       for (let i = 0; i < instances.length; i++) {
         const instance = instances[i];
-        // Asked rather than indexed, for the same reason: an unresolved type skips the row.
-        const componentType = readFieldGroupType(instance);
-
-        if (!componentType || !allowedSlugs.includes(componentType)) continue;
+        const componentType = await typeWritten(
+          { field, fieldName, instance, index: i, logger: this.logger },
+          async slug => {
+            // On the transaction's own connection, as every read in here.
+            const meta = await this.registryService.getComponentBySlug(
+              slug,
+              tx.getDrizzle()
+            );
+            return meta
+              ? this.getExistingInstancesInTx(
+                  tx,
+                  meta.tableName,
+                  parentId,
+                  parentTable,
+                  fieldName
+                )
+              : [];
+          }
+        );
+        if (componentType === undefined) continue;
 
         const prepared = await this.prepareZoneBlock({
+          field,
           instance,
           componentType,
           metaCache,
@@ -3020,22 +3024,6 @@ export class FieldGroupMutationService extends BaseService {
     /** See {@link SaveComponentDataParams.assembledFromStorage}. */
     assembledFromStorage?: boolean
   ): Promise<void> {
-    // A component instance must be a plain object. A primitive (e.g. a bare
-    // string sent for a non-repeatable component field) would make the field
-    // validator's `field.name in data` throw a TypeError, surfacing as a 500
-    // instead of a validation error, so reject the shape up front.
-    const value: unknown = instance;
-    if (value === null || typeof value !== "object" || Array.isArray(value)) {
-      throw NextlyError.validation({
-        errors: [
-          {
-            path: "",
-            code: "INVALID_TYPE",
-            message: "Component data must be an object.",
-          },
-        ],
-      });
-    }
     // As a restore's write judges it, where it is one (`judgingOf`), and with
     // what the field rules would change in silence refused there.
     const {
@@ -3631,6 +3619,10 @@ export class FieldGroupMutationService extends BaseService {
    * describe, so a block carrying one is new, of the type it claims, and is
    * judged by a create.
    *
+   * Where the field holds one instance, a block of the stored one's type that names no id is that
+   * one. Taken for a new one, it would replace it, and every other language's text would go with
+   * the row it replaced.
+   *
    * Prepared BEFORE the caller splits: `splitLocalizedComponent` copies
    * `main` and `companion` out of the instance by value when the field group
    * is localized, so a default filled in, a relationship normalized or a
@@ -3644,6 +3636,7 @@ export class FieldGroupMutationService extends BaseService {
    * Null when this write resolved no record for the type the block claims.
    */
   private async prepareZoneBlock(args: {
+    field: FieldGroupFieldConfig;
     /** The host write's context; see `SaveComponentDataParams.write`. */
     write: EntryWriteContext | NotAnEntryWrite;
     instance: ComponentInstanceData;
@@ -3661,6 +3654,12 @@ export class FieldGroupMutationService extends BaseService {
     const meta = args.metaCache.get(args.componentType);
     if (!meta) return null;
     const componentFields = meta.fields;
+    nameStoredInstance(
+      args.field,
+      args.instance,
+      meta.tableName,
+      args.globalExistingMap
+    );
     const instanceId = args.instance.id;
     const storedAs =
       instanceId !== undefined

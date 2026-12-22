@@ -248,6 +248,32 @@ export interface DatabaseConfig {
    * ```
    */
   rawSqlPlugins?: readonly string[];
+
+  /**
+   * @experimental The bounds every transaction opened through REST, the
+   * admin, plugin routes and the Direct API is held to, in milliseconds; 0
+   * turns one off. PostgreSQL enforces both, per
+   * transaction. MySQL bounds the lock wait (`innodb_lock_wait_timeout`, in
+   * whole seconds) and has no idle bound; SQLite runs as without them.
+   *
+   * - `idleMs`: the database ends a transaction no statement has run on for
+   *   this long, and rolls it back, so a save whose process stopped part way
+   *   never keeps holding its collection's locks. The save answers "cancelled,
+   *   nothing was saved". Only time between statements counts.
+   * - `lockWaitMs`: a statement waiting for another save's lock fails after
+   *   this long, answered busy with a retry hint. Keep it longer than
+   *   `idleMs`, so a save queued behind a stopped one goes through once the
+   *   database ends that one.
+   *
+   * The CLI's `nextly migrate` and `nextly db:sync` keep their own paths and
+   * are not held to them.
+   *
+   * @default { idleMs: 30000, lockWaitMs: 40000 }
+   */
+  transactionBounds?: {
+    idleMs?: number;
+    lockWaitMs?: number;
+  };
 }
 
 // ============================================================
@@ -551,6 +577,13 @@ export interface SecurityConfig {
     json?: string | number;
     multipart?: string | number;
     fileSize?: string | number;
+    /**
+     * The largest request body the host lets through, which the admin states
+     * and checks before an upload, lowering `fileSize` where it is smaller.
+     * On Vercel (where `VERCEL=1` is set) it is 4.5 MB without this; set it
+     * for a plan or a proxy with another limit.
+     */
+    requestBody?: string | number;
     fileCount?: number;
     fieldCount?: number;
     fieldSize?: string | number;
@@ -1328,7 +1361,11 @@ export interface SanitizedNextlyConfig {
   typescript: Required<TypeScriptConfig>;
 
   /** Database configuration with defaults applied. */
-  db: Required<DatabaseConfig>;
+  // Every setting filled, except the transaction bounds: a type a consumer
+  // may build by hand stays as it was before they were added, and
+  // `sanitizeConfig` still fills them.
+  db: Required<Omit<DatabaseConfig, "transactionBounds">> &
+    Pick<DatabaseConfig, "transactionBounds">;
 
   /**
    * Rate limiting configuration.
@@ -1463,6 +1500,9 @@ export const DEFAULT_DB_CONFIG: Required<DatabaseConfig> = {
   // migration; it bounds only how long a run that died keeps the lock.
   migrateLockTtlSeconds: 120,
   rawSqlPlugins: [],
+  // An empty object: each bound absent takes its default in
+  // `database/transaction-bounds`, which is the one place the defaults live.
+  transactionBounds: {},
 };
 
 /**
@@ -1907,6 +1947,8 @@ export function sanitizeConfig(config: NextlyConfig): SanitizedNextlyConfig {
       // grants from here, and plugin code that could add a name to this list
       // would grant itself on the next read.
       rawSqlPlugins: Object.freeze([...(config.db?.rawSqlPlugins ?? [])]),
+      // As the app set it; the defaults are filled where the bounds are read.
+      transactionBounds: { ...config.db?.transactionBounds },
     },
     rateLimit,
     apiKeys,

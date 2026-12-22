@@ -17,6 +17,7 @@ import { expect, type Page } from "@playwright/test";
 
 import { block, layerRow, openLayers } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
+import { entryWrite, publishFromBar } from "./support/entry-writes";
 import { test } from "./support/test";
 
 test.describe.configure({ timeout: 180_000 });
@@ -140,15 +141,6 @@ async function select(page: Page, id: string): Promise<void> {
   await layerRow(page, id).locator(`[data-nx-layer="${id}"]`).first().click();
 }
 
-function entryWrite(page: Page, id: string) {
-  return page.waitForResponse(
-    response =>
-      new URL(response.url()).pathname.endsWith(`/entries/${id}`) &&
-      ["PATCH", "PUT"].includes(response.request().method()) &&
-      response.ok()
-  );
-}
-
 test("every heading has a page-unique id, and a left-out heading keeps its id", async ({
   page,
 }) => {
@@ -197,11 +189,7 @@ test("every heading has a page-unique id, and a left-out heading keeps its id", 
   const saved = entryWrite(page, id);
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await saved;
-  const publishedAgain = entryWrite(page, id);
-  await page
-    .getByRole("button", { name: "Publish changes", exact: true })
-    .click();
-  await publishedAgain;
+  await publishFromBar(page, id);
 
   // Stored on the heading, and the heading still has its id.
   const stored = await page.request.get(`${ENTRIES}/${id}`);

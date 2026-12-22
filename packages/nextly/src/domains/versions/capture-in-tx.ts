@@ -126,8 +126,7 @@ async function changesNothing(
   const newest = await new VersionsRepository(tx).findNewest(args.ref);
   if (!newest || newest.status !== status) return false;
   if ((newest.locale ?? null) !== (args.locale ?? null)) return false;
-  const entity = args.ref.scopeKind === "single" ? "single" : "collection";
-  return holdsTheSame(tx, newest.snapshot, snapshot, entity);
+  return holdsTheSame(tx, args.ref, newest.snapshot, snapshot);
 }
 
 /** A save that records whatever it holds: a create, a restore, a named version. */
@@ -142,9 +141,9 @@ function alwaysRecords(args: CaptureInTxArgs): boolean {
 /** Whether a stored version's snapshot holds what this save would record. */
 async function holdsTheSame(
   tx: VersionsDbApi,
+  ref: CaptureInTxArgs["ref"],
   previous: unknown,
-  snapshot: Record<string, unknown>,
-  entity: "single" | "collection"
+  snapshot: Record<string, unknown>
 ): Promise<boolean> {
   if (previous === null || typeof previous !== "object") return false;
   const before = previous as Record<string, unknown>;
@@ -158,7 +157,7 @@ async function holdsTheSame(
   ) {
     return false;
   }
-  return holdsSameContent(tx, snapshot, before, entity);
+  return holdsSameContent(tx, ref, snapshot, before);
 }
 
 /**

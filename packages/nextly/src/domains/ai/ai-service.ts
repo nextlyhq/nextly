@@ -64,6 +64,7 @@ import {
 } from "./ai-contract";
 // How a run started, kept in a file of its own: attribution only, never
 // authority, decided in that one place.
+import { askedOfRun, type AIRunFreshness } from "./run-asked";
 import { runAttribution, type RunAttribution } from "./run-attribution";
 
 /**
@@ -292,7 +293,7 @@ export interface AITaskName {
 }
 
 /** What a run or a stream is asked to do. */
-export interface AIRunArgs {
+export interface AIRunArgs extends AIRunFreshness {
   task: AITaskName;
   input: unknown;
   target?: AIRunTarget | null;
@@ -844,9 +845,7 @@ function providerRequest(
     target: args.target ?? null,
     personId: asked === null ? null : String(asked.person.id),
     agent: args.agent ?? null,
-    // Derived by core at admission, never the caller's claim as given.
-    startedBy: admitted.attribution.startedBy,
-    jobId: admitted.attribution.jobId,
+    ...askedOfRun(args, admitted.attribution),
     ...(shapes === undefined
       ? {}
       : { declaration: shapes.providerDeclaration }),

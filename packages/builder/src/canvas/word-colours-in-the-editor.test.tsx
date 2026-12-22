@@ -229,7 +229,8 @@ async function select(
   let placed = false;
   for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
     const size = node.textContent?.length ?? 0;
-    if (!placed && start < seen + size) {
+    // `<=`: a caret after the last letter sits at the end of its text.
+    if (!placed && start <= seen + size) {
       range.setStart(node, start - seen);
       placed = true;
     }
@@ -246,6 +247,26 @@ async function select(
     document.dispatchEvent(new Event("selectionchange"));
   });
   await settle();
+  // What the editor is left with, not what was asked for: a range the loop
+  // never placed would start at the document's edge, and a paste would then
+  // pass or fail on whatever the editor had selected before.
+  const live = document.getSelection();
+  expect(live?.rangeCount).toBe(1);
+  const held = live!.getRangeAt(0);
+  expect(element.contains(held.startContainer)).toBe(true);
+  expect(element.contains(held.endContainer)).toBe(true);
+  expect(held.collapsed).toBe(start === end);
+  expect(characterAt(element, held.startContainer, held.startOffset)).toBe(
+    start
+  );
+}
+
+/** How many characters of `element`'s text come before a boundary point. */
+function characterAt(element: HTMLElement, node: Node, offset: number): number {
+  const before = document.createRange();
+  before.setStart(element, 0);
+  before.setEnd(node, offset);
+  return before.toString().length;
 }
 
 /** Paste `runs`, copied in this editor, where the caret is. */

@@ -64,6 +64,11 @@ export interface RouteResult {
   entityAccess?: EntityAccess;
   /** Route is part of the schema builder, which is disabled in production. */
   requiresBuilder?: boolean;
+  /**
+   * `solo` for a private screen drawn outside the admin's frame, as the
+   * route table declares it (`RouteConfig`); absent for every other.
+   */
+  frame?: "solo";
   /** Set when the route resolves to a plugin-contributed page (D21). */
   pluginComponentPath?: string;
   /**
@@ -99,6 +104,7 @@ function matchDynamicRoute(pathname: string): {
   routeType?: "public" | "private";
   requiredPermission?: string | string[];
   requiresBuilder?: boolean;
+  frame?: "solo";
   section?: CarriedRouteSection;
   screenName?: ScreenName;
   pattern: string;
@@ -127,6 +133,7 @@ function matchDynamicRoute(pathname: string): {
         routeType: config?.type,
         requiredPermission: config?.requiredPermission,
         requiresBuilder: config?.requiresBuilder,
+        frame: config?.type === "private" ? config.frame : undefined,
         section: config?.type === "private" ? config.section : undefined,
         screenName: config?.screenName,
         pattern,
@@ -258,6 +265,7 @@ export function resolveRoute(pathname: string, rawSearch: string): RouteResult {
       routeType: config?.type,
       requiredPermission: config?.requiredPermission,
       requiresBuilder: config?.requiresBuilder,
+      frame: config?.type === "private" ? config.frame : undefined,
       section: config?.type === "private" ? config.section : undefined,
       screenName: config?.screenName,
     };
@@ -319,6 +327,7 @@ export function resolveRoute(pathname: string, rawSearch: string): RouteResult {
       accessSubject: slugAccess?.accessSubject,
       entityAccess: slugAccess?.entityAccess,
       requiresBuilder: dynamic.requiresBuilder,
+      frame: dynamic.frame,
       section: dynamic.section,
       screenName: dynamic.screenName,
     };

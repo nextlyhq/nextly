@@ -65,8 +65,6 @@ function readsAnswering(): TransactionReads & {
   return {
     listEntriesInTransaction: vi.fn(async () => listed([])),
     listHostEntriesInTransaction: vi.fn(async () => listed([])),
-    findEntryByIdInTransaction: vi.fn(async () => ({})),
-    findHostEntryByIdInTransaction: vi.fn(async () => ({})),
     getSingleInTransaction: vi.fn(async () => ({})),
     getHostSingleInTransaction: vi.fn(async () => ({})),
   } as never;
@@ -141,12 +139,11 @@ describe("the stored documents, read on the write's transaction", () => {
     expect(reads.listEntriesInTransaction).not.toHaveBeenCalled();
   });
 
-  it("reads a row's other languages by id with the fallback off, and each working draft by the stored read", async () => {
+  it("reads the rows' other languages in one list read each with the fallback off, and each working draft by the stored read", async () => {
     const reads = readsAnswering();
-    reads.findHostEntryByIdInTransaction.mockResolvedValue({
-      id: "p1",
-      hero: { body: null },
-    });
+    reads.listHostEntriesInTransaction.mockResolvedValue(
+      listed([{ id: "p1", hero: { body: null } }])
+    );
     const readStored = vi.fn(async (target: PluginStoredValueTarget) =>
       target.locale === "fr"
         ? { kind: "value" as const, value: { nodes: ["the french draft"] } }
@@ -156,20 +153,27 @@ describe("the stored documents, read on the write's transaction", () => {
       sourceOf(reads, { readStored, locales: () => ["en", "fr"] })
     );
 
-    const forms = await documents.rowForms(POSTS, "p1");
+    const forms = (await documents.rowsForms(POSTS, ["p1"])).get("p1") ?? [];
 
-    // Every language as stored, the listed one (no language) excepted.
-    expect(reads.findHostEntryByIdInTransaction.mock.calls).toEqual([
+    // Every language as stored, the listed one (no language) excepted: the rows asked, at once.
+    const byIds = {
+      where: { id: { in: ["p1"] } },
+      select: { id: true, hero: true },
+      sort: { field: "id", direction: "asc" },
+      pagination: { limit: 1, page: 1 },
+      depth: 0,
+    };
+    expect(reads.listHostEntriesInTransaction.mock.calls).toEqual([
       [
         TRANSACTION,
         "posts",
-        "p1",
+        byIds,
         { locale: "en", fallbackLocale: false, ...PLAIN },
       ],
       [
         TRANSACTION,
         "posts",
-        "p1",
+        byIds,
         { locale: "fr", fallbackLocale: false, ...PLAIN },
       ],
     ]);
@@ -211,10 +215,11 @@ describe("the stored documents, read on the write's transaction", () => {
       fixedPaths: ["content"],
     };
     const reads = readsAnswering();
-    reads.findHostEntryByIdInTransaction.mockResolvedValue({
-      id: "l1",
-      sections: [{ id: "r1", body: { nodes: ["in a row"] } }],
-    });
+    reads.listHostEntriesInTransaction.mockResolvedValue(
+      listed([
+        { id: "l1", sections: [{ id: "r1", body: { nodes: ["in a row"] } }] },
+      ])
+    );
     const readStored = vi.fn(async (target: PluginStoredValueTarget) => {
       if (target.field !== "content") throw new Error("refused: in a row");
       return { kind: "absent" as const };
@@ -223,7 +228,7 @@ describe("the stored documents, read on the write's transaction", () => {
       sourceOf(reads, { readStored, locales: () => ["en"] })
     );
 
-    const forms = await documents.rowForms(LANDING, "l1");
+    const forms = (await documents.rowsForms(LANDING, ["l1"])).get("l1") ?? [];
 
     expect(readStored.mock.calls.map(([target]) => target.field)).toEqual([
       "content",

@@ -24,5 +24,8 @@ export default defineConfig({
     // collected in parallel — so the build has to finish before collection
     // starts rather than inside any one suite's hook. See the setup file.
     globalSetup: ["./vitest.global-setup.ts"],
+    // In each test file's own context, before it loads: the globals a
+    // Next.js server sets at boot, for suites that drive the `/next` entry.
+    setupFiles: ["./vitest.setup.ts"],
   },
 });

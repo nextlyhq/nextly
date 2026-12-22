@@ -27,6 +27,7 @@ import { useEverySingle } from "@admin/hooks/queries/useSingles";
 import { useCurrentUserPermissions } from "@admin/hooks/useCurrentUserPermissions";
 import { useOutlineFieldGroups } from "@admin/hooks/useOutlineFieldGroups";
 import type { LoadedFieldGroup } from "@admin/lib/builder/outline/outline-model";
+import { userFieldsOpenTo } from "@admin/lib/permissions/authorization";
 import { READ_SETTINGS } from "@admin/lib/permissions/system-policy";
 import { cn } from "@admin/lib/utils";
 import { routeConfig } from "@admin/pages/registry";
@@ -207,12 +208,6 @@ function EntityGroup({
   );
 }
 
-/**
- * The grant the user fields pages ask besides their route's own: their guard
- * (`UserFieldsGuard`) opens them only to a reader who may also read users.
- */
-const USER_FIELDS_ALSO_REQUIRE = "read-users";
-
 /** One list as the panel reads it: what arrived, and how the read stands. */
 interface ListRead<Item> {
   items: readonly Item[] | undefined;
@@ -304,7 +299,12 @@ function BuildersPanelView({
   fieldGroups: ListRead<LoadedFieldGroup>;
 }): JSX.Element {
   const [search, setSearch] = useState("");
-  const plugins = useBranding()?.plugins;
+  const branding = useBranding();
+  const plugins = branding?.plugins;
+  // The collections, Singles and field groups are listed only to a reader the
+  // server lets change the schema: their screens are closed to anyone else
+  // (`asksSchemaChange`), who may still be here for the user fields.
+  const mayChangeSchema = branding?.mayChangeSchema === true;
   const brandingStatus = useBrandingStatus();
   const { isSuperAdmin } = useCurrentUserPermissions();
   const collectionsRead = useEveryNavCollection();
@@ -325,12 +325,15 @@ function BuildersPanelView({
         plugins: plugins ?? [],
         search,
       }).filter(
-        // A kind the reader may not read is not listed at all.
+        // A kind the reader may not read is not listed at all, and none is
+        // for a reader who may not change the schema.
         group =>
+          mayChangeSchema &&
           (group.kind !== "singles" || singlesRead.read) &&
           (group.kind !== "fieldGroups" || fieldGroupsRead.read)
       ),
     [
+      mayChangeSchema,
       collections,
       singles,
       fieldGroups,
@@ -345,16 +348,10 @@ function BuildersPanelView({
   const finding = needle !== "";
   // The page open in the editor: that entity's own address, not its list's.
   const isOpen = (href: string) => isActive(href, true);
-  // User fields are offered as their route admits a reader: where the Builder
-  // is, if the route asks for it, and to whoever holds its grant. Named by
-  // the find box like any entity.
-  const userFieldsRoute = routeConfig[ROUTES.USERS_FIELDS];
-  const grants = userFieldsRoute?.requiredPermission ?? [];
+  // User fields are offered as their route admits a reader
+  // (`userFieldsOpenTo`). Named by the find box like any entity.
   const userFieldsShown =
-    userFieldsRoute !== undefined &&
-    (userFieldsRoute.requiresBuilder !== true || showBuilder) &&
-    (Array.isArray(grants) ? grants : [grants]).every(hasPermission) &&
-    hasPermission(USER_FIELDS_ALSO_REQUIRE) &&
+    userFieldsOpenTo(hasPermission, showBuilder) &&
     (!finding || "user fields".includes(needle));
   // Drawn only once a page answers at the address, so no release links to
   // nothing; named by the find box too.

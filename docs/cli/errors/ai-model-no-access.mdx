@@ -1,0 +1,25 @@
+---
+title: AI_MODEL_NO_ACCESS
+description: "A key test found that an AI provider's key may not use the model a role names, though the provider accepts the key."
+---
+
+## Cause
+
+A key test found that an AI provider's key may not use the model a role names, though the provider accepts the key.
+
+The provider accepted the key and answered that the key may not use this model. Some models need an account tier, a region, or a request for access first.
+
+## Fix
+
+- Give the key access to the model in the provider's account.
+- Or choose another model for the role in **Settings › AI**.
+- Run `nextly ai test` again.
+
+## Example
+
+```text
+✗ The key for "openai" may not use the model "gpt-6.2-sol". Give it access in the provider's account, or choose another model for the "writer" role.
+  Why:  The provider took the key and answered that it has no access to that model (a 403, or its own code for a permission refused). Some models need an account tier, a region or a request for access first.
+  Next: Give the key access to the model in the provider's account, or choose another model for the role in Settings › AI, then test again with `nextly ai test`.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-model-no-access  (AI_MODEL_NO_ACCESS)
+```

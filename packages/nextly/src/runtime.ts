@@ -117,12 +117,16 @@ export {
 } from "./runtime/seo";
 
 // Whether a failure means Nextly is unavailable, and what a page render does
-// about it: in production it fails rather than serving the page without what
-// Nextly gives it (the page's SEO head, say). The route helpers' head follows
-// it; a route asking Nextly for its page itself can too. `@experimental`.
+// about it: in production a render kept for later visitors fails rather than
+// keeping the page without what Nextly gives it (the page's SEO head, say),
+// while one drawn for a single visit is drawn without it. The route helpers'
+// head follows it; a route asking Nextly for its page itself can too.
+// `@experimental`.
 export {
+  failKeptRender,
   failRenderWhenUnavailable,
   isNextlyUnavailable,
+  renderedForOneVisit,
 } from "./errors/unavailable";
 
 // Draft previews — the route that turns a scoped preview link into a draft
