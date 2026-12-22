@@ -446,8 +446,11 @@ describe("where the toolbar beside the selection sits", () => {
     const { surface, editor } = port ? await mountInPort() : await mount();
     act(() => surface.focus());
     await select(editor, 0, 5);
+    // Found hidden too: where it sits is read even where it is hidden.
     const toolbar = await waitFor(() => {
-      const found = selectionToolbar();
+      const found = document.querySelector<HTMLElement>(
+        '[role="toolbar"][aria-label="Format the selected text"]'
+      );
       if (!found) throw new Error("no toolbar beside the selection");
       return found;
     });
@@ -514,13 +517,36 @@ describe("where the toolbar beside the selection sits", () => {
     expect(style.top).toBe("152px");
   });
 
-  it("is never placed over the toolbar stuck above the text, even below the selection", async () => {
+  it("is never placed over the toolbar stuck above the text: a selection under it hides it", async () => {
     // The selection is under the stuck toolbar, which ends 200 px down: below it would start at
-    // 148 px, still under that toolbar, so it sits just below the toolbar instead.
+    // 148 px, still under that toolbar, and nothing of the selection is seen, so it hides.
     const style = await placed({ top: 120, bottom: 140, left: 40 }, 200);
 
-    // 200 + 8 = 208 px on screen, 108 px into the field.
-    expect(style.top).toBe("108px");
+    expect(style.visibility).toBe("hidden");
+  });
+
+  it("hides while the field is scrolled away past the toolbar stuck above it", async () => {
+    // The stuck toolbar ends 600 px down, below the field's 500: nothing of the field is seen.
+    const style = await placed({ top: 150, bottom: 170, left: 40 }, 600);
+
+    expect(style.visibility).toBe("hidden");
+  });
+
+  it("hides while the selection is below what its scrolling area shows", async () => {
+    const style = await placed(
+      { top: 350, bottom: 370, left: 40 },
+      60,
+      undefined,
+      { top: 100, bottom: 300 }
+    );
+
+    expect(style.visibility).toBe("hidden");
+  });
+
+  it("is shown again where the selection is seen", async () => {
+    const style = await placed({ top: 150, bottom: 170, left: 40 });
+
+    expect(style.visibility).toBe("");
   });
 
   // A selection running past both edges of what is seen (all of a long text, scrolled to its

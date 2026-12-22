@@ -89,19 +89,23 @@ function selectedRange(): string | null {
  * else below the selection where it has room above the lowest (the field's bottom and the screen's);
  * and where it fits neither, as for a selection running past both, at the edge of what is seen
  * nearest the end the person is moving (`focusTop`). Moved left as far as it needs to stay within
- * the field, whose cards clip it. None where the browser gives no measure.
+ * the field, whose cards clip it. Hidden while no part of the selection is seen, as when the field
+ * has been scrolled away: its buttons would act on words out of sight. None where the browser
+ * gives no measure.
  */
 function selectionPlace(
   anchor: HTMLElement,
   toolbar: { width: number; height: number },
   ceiling: number
-): { top: number; left: number } | null {
+): SelectionPlace | null {
   const range = window.getSelection()?.rangeCount
     ? window.getSelection()!.getRangeAt(0)
     : null;
   if (!range || typeof range.getBoundingClientRect !== "function") return null;
   const box = range.getBoundingClientRect();
   const frame = anchor.getBoundingClientRect();
+  // A field with no size has not been laid out (or the browser measures nothing): no place yet.
+  if (frame.width === 0 && frame.height === 0) return null;
   // What is seen of the field: within its scrolling area (a dialog's own, or the page), below the
   // toolbar stuck above the text, and on screen. A toolbar above the selection must start below
   // the top of it, and one below the selection must start below that top too (a selection under
@@ -120,21 +124,35 @@ function selectionPlace(
   const above = box.top - toolbar.height - GAP;
   const below = box.bottom + GAP;
   const room = Math.max(0, frame.width - toolbar.width);
-  const top =
-    above >= visibleTop
-      ? above
-      : below >= visibleTop && below + toolbar.height <= visibleBottom
-        ? below
-        : nearestVisibleEdge(
-            focusTop(box.bottom),
-            visibleTop,
-            visibleBottom,
-            toolbar.height
-          );
-  return {
-    top: top - frame.top,
-    left: Math.min(Math.max(0, box.left - frame.left), room),
-  };
+  const left = Math.min(Math.max(0, box.left - frame.left), room);
+  // Nothing of the field or of the selection seen, as when it is scrolled away among others.
+  if (
+    visibleBottom <= visibleTop ||
+    box.bottom <= visibleTop ||
+    box.top >= visibleBottom
+  ) {
+    return { top: 0, left, hidden: true };
+  }
+  const fits = (at: number) =>
+    at >= visibleTop && at + toolbar.height <= visibleBottom;
+  const top = fits(above)
+    ? above
+    : fits(below)
+      ? below
+      : nearestVisibleEdge(
+          focusTop(box.bottom),
+          visibleTop,
+          visibleBottom,
+          toolbar.height
+        );
+  return { top: top - frame.top, left, hidden: false };
+}
+
+/** Where the toolbar sits against the field, and whether it is shown at all. */
+interface SelectionPlace {
+  top: number;
+  left: number;
+  hidden: boolean;
 }
 
 /**
@@ -337,7 +355,11 @@ function useSelectionPlace(
   toolbarRef: RefObject<HTMLDivElement | null>,
   ceilingRef: RefObject<HTMLElement | null> | undefined
 ) {
-  const [place, setPlace] = useState({ top: 0, left: 0 });
+  const [place, setPlace] = useState<SelectionPlace>({
+    top: 0,
+    left: 0,
+    hidden: false,
+  });
   useLayoutEffect(() => {
     if (!shown || !anchor) return;
     const measure = () => {
@@ -443,7 +465,12 @@ export function SelectionToolbar(
         aria-label="Format the selected text"
         aria-orientation="horizontal"
         className="absolute z-30 flex items-center gap-0.5 rounded-md border border-border bg-background p-1 shadow-md"
-        style={{ top: place.top, left: place.left }}
+        style={{
+          top: place.top,
+          left: place.left,
+          // Hidden, it is out of the tab order and the accessibility tree too.
+          visibility: place.hidden ? "hidden" : undefined,
+        }}
         onKeyDown={onKeyDown}
         onBlur={onBlur}
       >
