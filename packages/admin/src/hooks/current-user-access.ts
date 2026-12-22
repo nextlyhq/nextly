@@ -25,6 +25,7 @@ import type {
 import type { CapabilitiesResponse } from "../types/permissions";
 
 import { currentUserKey } from "./useDashboardUser";
+import { ADMIN_WORKSPACE_KEY } from "./useSchemaUpdateInvalidation";
 
 /** The query key of the user's permission slugs. */
 export const CURRENT_USER_PERMISSIONS_KEY = ["currentUserPermissions"] as const;
@@ -141,12 +142,17 @@ export function useIsKnownSingle(slug: string): boolean {
 /**
  * Ask again what the current user may do: after a change to roles, their
  * permissions or someone's role assignments, any of which can change it.
- * Their own profile too, which names the roles they hold.
+ * Their own profile too, which names the roles they hold, and the workspace
+ * answer, which says whether they may change the schema and what they may
+ * translate. That answer is asked again in place: the one on screen counts
+ * until the new one arrives, so a builder screen its guard opened stays open
+ * while it is asked, and only a changed answer can close it.
  */
 export function invalidateCurrentUserAccess(queryClient: QueryClient): void {
   askAccessAgain(queryClient, CURRENT_USER_PERMISSIONS_KEY);
   askAccessAgain(queryClient, CURRENT_USER_CAPABILITIES_KEY);
   askAccessAgain(queryClient, currentUserKey);
+  askAccessAgainInPlace(queryClient, ADMIN_WORKSPACE_KEY);
 }
 
 /**

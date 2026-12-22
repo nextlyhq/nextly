@@ -1523,7 +1523,7 @@ describe("the in-use check, bound to the stored documents", () => {
     ],
     singles: async () => [],
     rowsAfter: async () => ({ items: rows, hasNext: false }),
-    rowForms: async () => [],
+    rowsForms: async () => new Map(),
     singleForms: async () => [],
   });
 
@@ -1740,7 +1740,7 @@ describe("a variable named through var(), as a shadow names its colour", () => {
     ],
     singles: async () => [],
     rowsAfter: async () => ({ items: rows, hasNext: false }),
-    rowForms: async () => [],
+    rowsForms: async () => new Map(),
     singleForms: async () => [],
   });
 

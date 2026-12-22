@@ -32,6 +32,18 @@ describe("isSubSidebarOpen", () => {
     ).toBe(true);
   });
 
+  it("opens in the phone's drawer though a page folded the panel away", () => {
+    // The fold gives a wide editor room beside the panel; the drawer lies over
+    // the page, so there the panel opens as it would unfolded.
+    expect(
+      isSubSidebarOpen("settings", ALL, false, new Set(["subSidebar"]), true)
+    ).toBe(true);
+    // Still closed in the drawer where the rail does not show the section.
+    expect(
+      isSubSidebarOpen("settings", [], false, new Set(["subSidebar"]), true)
+    ).toBe(false);
+  });
+
   it("opens when nothing is suppressed, which is every existing caller", () => {
     expect(isSubSidebarOpen("settings", ALL, false, new Set())).toBe(true);
     expect(isSubSidebarOpen("settings", ALL, false)).toBe(true);

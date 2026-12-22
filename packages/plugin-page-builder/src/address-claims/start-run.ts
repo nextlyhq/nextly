@@ -51,15 +51,17 @@ export const PASS_TRANSACTION_BOUNDS = {
  * seconds would fail a build that only had to wait. A holder that stops
  * working is still ended by its own idle bound, and two passes waiting on
  * each other are ended by PostgreSQL's deadlock check, so a build never
- * waits for good. A start that serves keeps both bounds: its passes hold no
- * boot, and a request finding claims unsettled is answered by the next start.
+ * waits for good. The lock wait is named 0, off, rather than left out: one
+ * left out would take the site's `db.transactionBounds` value. A start that
+ * serves keeps both bounds: its passes hold no boot, and a request finding
+ * claims unsettled is answered by the next start.
  */
 export function passTransactionBounds(purpose: StartPurpose | undefined): {
-  readonly lockWaitMs?: number;
+  readonly lockWaitMs: number;
   readonly idleMs: number;
 } {
   return purpose === "build"
-    ? { idleMs: PASS_TRANSACTION_BOUNDS.idleMs }
+    ? { lockWaitMs: 0, idleMs: PASS_TRANSACTION_BOUNDS.idleMs }
     : PASS_TRANSACTION_BOUNDS;
 }
 

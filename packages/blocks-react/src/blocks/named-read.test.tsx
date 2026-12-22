@@ -1323,3 +1323,127 @@ describe("a list an editor draws as a visitor reads it", () => {
     expect(shown).not.toHaveBeenCalled();
   });
 });
+
+// A host whose render is kept for later visitors fails it for a failure the next render may not
+// meet, rather than keep the list empty: no block boundary may draw it as the list's placeholder.
+describe("a failed run whose host fails the render", () => {
+  /** The page drawn as a server renders it: its HTML, and what each boundary was told. */
+  async function attempted(
+    definition: NamedQueryDefinition,
+    failRender: NamedQueryHost["failRender"],
+    props: Record<string, unknown> = named()
+  ) {
+    const made = host(definition, base({ events: EVENTS }), { failRender });
+    const errors: unknown[] = [];
+    let html = "";
+    try {
+      const stream = await renderToReadableStream(
+        <PageRenderer
+          document={page(list(props))}
+          blocks={resolver}
+          prepared={routePrepared(page(list(props)))}
+          context={context({ namedQueries: made })}
+          bindings={{}}
+        />,
+        { onError: (error: unknown) => void errors.push(error) }
+      );
+      await stream.allReady;
+      html = await new Response(stream).text();
+    } catch (error) {
+      errors.push(error);
+    }
+    return { html, errors, host: made };
+  }
+
+  const failing = new Error("not now");
+
+  it.each([
+    [
+      "out of time",
+      eventsQuery(() => new Promise(() => undefined), { timeoutMs: 20 }),
+      "timeout",
+    ],
+    [
+      "that threw",
+      eventsQuery(() => Promise.reject(new Error("connection lost"))),
+      "threw",
+    ],
+  ])(
+    "fails the page for a run %s, after reporting it",
+    async (_how, definition, code) => {
+      const {
+        html,
+        errors,
+        host: made,
+      } = await attempted(definition, failure => {
+        if (failure.code === code) throw failing;
+      });
+      expect(errors).toContain(failing);
+      expect(html).not.toContain("Nothing here yet");
+      expect(made.failures.map(failure => failure.code)).toEqual([code]);
+    }
+  );
+
+  // Stored inputs no read takes: the run is never made, and the host is asked as for its inputs.
+  it("fails the page for a list whose stored query cannot run at all", async () => {
+    const asked = vi.fn<NonNullable<NamedQueryHost["failRender"]>>(() => {
+      throw failing;
+    });
+    const run = vi.fn<NamedQueryDefinition["run"]>(() =>
+      Promise.resolve({ rows: [] })
+    );
+    const { html, errors } = await attempted(eventsQuery(run), asked, {
+      namedQuery: { name: "events.upcoming", params: { city: {} } },
+    });
+    expect(errors).toContain(failing);
+    expect(html).not.toContain("Nothing here yet");
+    expect(asked).toHaveBeenCalledWith(
+      expect.objectContaining({
+        code: "params",
+        query: "events.upcoming",
+        nodeId: "list",
+      })
+    );
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it("draws the empty state where the host lets it", async () => {
+    const asked = vi.fn();
+    const { html, errors } = await attempted(
+      eventsQuery(() => Promise.reject(new Error("connection lost"))),
+      asked
+    );
+    expect(errors).toEqual([]);
+    expect(html).toContain("Nothing here yet");
+    expect(asked).toHaveBeenCalledWith(
+      expect.objectContaining({ code: "threw", query: "events.upcoming" })
+    );
+  });
+
+  // A prerender under Cache Components refuses the clock and `Math.random`, and fails the page
+  // naming them in place of the failure.
+  it("names the failure without reading the clock or a random number", async () => {
+    const now = vi.spyOn(Date, "now");
+    const random = vi.spyOn(Math, "random");
+    try {
+      const outcome = await readNamedList(
+        { name: "events.upcoming", params: { city: "lahore" } },
+        { limit: 10, offset: 0 },
+        {
+          ...context({}),
+          namedQueries: host(
+            eventsQuery(() => Promise.reject(new Error("connection lost"))),
+            base({ events: EVENTS })
+          ),
+        },
+        "list"
+      );
+      expect(outcome.failure?.ref).toMatch(/^NQ-[0-9A-F]{6}$/);
+      expect(now).not.toHaveBeenCalled();
+      expect(random).not.toHaveBeenCalled();
+    } finally {
+      now.mockRestore();
+      random.mockRestore();
+    }
+  });
+});

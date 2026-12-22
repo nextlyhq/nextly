@@ -1,6 +1,8 @@
 import {
   isDatabaseBusy,
   isDbError,
+  isTransactionEndedByDatabase,
+  toDbError,
   type DbErrorKind,
 } from "../database/errors";
 
@@ -10,6 +12,7 @@ import {
   type NextlyErrorCode,
 } from "./error-codes";
 import type {
+  ApprovalBlockedPublicData,
   JobActionRefusalPublicData,
   NotMigratedPublicData,
   ProtocolVersionPublicData,
@@ -72,6 +75,14 @@ const DB_ERROR_MAPPING = {
     statusCode: NEXTLY_ERROR_STATUS.DATABASE_BUSY,
     publicMessage: genericPublicMessage("DATABASE_BUSY"),
     publicData: { retryAfterSeconds: DATABASE_BUSY_RETRY_AFTER_SECONDS },
+  },
+  // Ended by the database's idle bound, so the work rolled back whole; the
+  // detail (which bound, how long) stays in the log.
+  "transaction-ended": {
+    code: "SERVICE_UNAVAILABLE",
+    statusCode: NEXTLY_ERROR_STATUS.SERVICE_UNAVAILABLE,
+    publicMessage:
+      "This save took too long and was cancelled. Nothing was saved. Try again.",
   },
   timeout: {
     code: "DATABASE_ERROR",
@@ -185,7 +196,10 @@ export class NextlyError extends Error {
     // useDefineForClassFields (ES2022 default) resets values set by super(),
     // so we cast to bypass the readonly modifier and assign after super().
     (this as { cause?: Error }).cause = opts.cause;
-    this.timestamp = new Date();
+    // The time from the monotonic clock: Next.js reads `new Date()` during a prerender as the
+    // page using the current time, and fails the render naming that rather than this error.
+    // `performance` is the clock it leaves for such bookkeeping.
+    this.timestamp = new Date(performance.timeOrigin + performance.now());
     this.statusCode = NextlyError.resolveStatusCode(opts);
 
     // Maintain proper stack trace in V8 environments.
@@ -638,11 +652,39 @@ export class NextlyError extends Error {
       | "UNKNOWN_CALLER"
       | "SAFETY_COPY_NOT_AVAILABLE";
     message: string;
+    /**
+     * Why the approval page can't take an approval now, for a refusal the
+     * page answers: the page says what changed from it, not from the words.
+     */
+    publicData?: ApprovalBlockedPublicData;
   }): NextlyError {
     return new NextlyError({
       code: opts.code,
       publicMessage: opts.message,
+      publicData: opts.publicData,
       logContext: { reason: "approval-policy-refusal" },
+    });
+  }
+
+  /**
+   * An approval refused on the approval page because the person no longer
+   * holds a permission the request needs. Forbidden, with its own sentence:
+   * the person is told why they can't approve and that a refusal still goes
+   * through, since the request still waits. The sentence names no permission
+   * (the person reads the request's own words beside it); which one is held
+   * no longer goes to the log through `logContext`.
+   *
+   * @experimental
+   */
+  static approvalPermissionNotHeld(opts?: {
+    logContext?: Record<string, unknown>;
+  }): NextlyError {
+    return new NextlyError({
+      code: "FORBIDDEN",
+      publicMessage:
+        "You no longer have permission for what this request asks, so it can't be approved. You can still refuse it.",
+      publicData: { approvalBlocked: "permission" },
+      logContext: opts?.logContext,
     });
   }
 
@@ -999,8 +1041,9 @@ export class NextlyError extends Error {
   /**
    * What a request boundary answers with for a thrown value that is not a
    * NextlyError: "database busy" when the request waited out its bound for a
-   * connection, which is retryable and no fault of the server's code, and an
-   * internal error for anything else.
+   * connection or a lock, which is retryable and no fault of the server's
+   * code, a cancelled save when the database ended its transaction left idle
+   * (`databaseAnswerFor`), and an internal error for anything else.
    *
    * The busy case has to be read here because it usually arrives raw:
    * `withDbErrors` converts only DbErrors, so a driver's error passes through
@@ -1025,10 +1068,31 @@ export class NextlyError extends Error {
    * internal error as its fallback.
    */
   static busyOr(error: unknown, otherwise: () => NextlyError): NextlyError {
-    if (!isDatabaseBusy(error)) return otherwise();
-    return NextlyError.databaseBusy({
-      cause: error instanceof Error ? error : undefined,
-    });
+    return NextlyError.databaseAnswerFor(error) ?? otherwise();
+  }
+
+  /**
+   * The answer a raw database failure is known to deserve, wherever a
+   * boundary meets it, or undefined for one that is simply unexpected:
+   * - "database busy" (DATABASE_BUSY, retryable) when a connection or a lock
+   *   waited out its bound;
+   * - a cancelled save (SERVICE_UNAVAILABLE, "nothing was saved") when the
+   *   database ended a transaction left idle past its bound. Only PostgreSQL
+   *   has that bound, so its classification reads the error.
+   *
+   * The one rule `busyOr`, `fromUnexpected` and the service envelope share,
+   * so a request answers a bound the same way on every path.
+   */
+  static databaseAnswerFor(error: unknown): NextlyError | undefined {
+    if (isTransactionEndedByDatabase(error)) {
+      return NextlyError.fromDatabaseError(toDbError("postgresql", error));
+    }
+    if (isDatabaseBusy(error)) {
+      return NextlyError.databaseBusy({
+        cause: error instanceof Error ? error : undefined,
+      });
+    }
+    return undefined;
   }
 
   static internal(opts?: {

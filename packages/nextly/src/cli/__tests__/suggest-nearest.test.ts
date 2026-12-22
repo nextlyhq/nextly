@@ -73,16 +73,26 @@ function suggestedFor(printed: string, typed: string): string[] {
 }
 
 /**
- * The names the command at `path` answers to, as a refusal may suggest them: its own and its
- * aliases (a plural group also answers to its singular), sorted. The misspelt name is one edit
- * from its own, so it may be as near to an alias; anything else suggested is another command.
+ * The names a refusal of the command at `path`, misspelt, may suggest: its own and its aliases (a
+ * plural group also answers to its singular), sorted. The misspelt name is one edit from its own,
+ * so it may be as near to an alias, or to a sibling's name (`ad` is one edit from `add` and from
+ * `ai`), which is then suggested beside it; anything further is another command.
  */
 function namesOf(path: string[]): string[] {
   const command = commandAt(program, path);
   const typed = misspelt(path.at(-1) ?? "");
-  return [command.name(), ...command.aliases()]
-    .filter(name => name === command.name() || within(typed, name, 1))
-    .sort();
+  const parent =
+    path.length > 1 ? commandAt(program, path.slice(0, -1)) : program;
+  const siblings = parent.commands
+    .filter(other => other !== command)
+    .flatMap(other => [other.name(), ...other.aliases()])
+    .filter(name => within(typed, name, 1));
+  return [
+    ...[command.name(), ...command.aliases()].filter(
+      name => name === command.name() || within(typed, name, 1)
+    ),
+    ...siblings,
+  ].sort();
 }
 
 /** Whether `a` and `b` are at most `edits` single-character edits apart. */
