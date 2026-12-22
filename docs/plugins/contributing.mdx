@@ -39,6 +39,69 @@ with `ctx.notices.record`. A kind says what it is for, who may receive it and ho
 by default; it is never an advert and never critical. See
 [A plugin's own kinds](/docs/notices#a-plugins-own-kinds) for the rules and a worked example.
 
+### Email the site's owners
+
+For something the site's owners (its super admins) must hear about by email, such as a change
+that sends content somewhere new, declare the email with `defineSuperAdminEmail` from
+`@nextlyhq/plugin-sdk`, list it in `contributes.superAdminEmails`, and send it with
+`ctx.notify.superAdmins`. `ctx.notify` exists only for a plugin that declares one. This API is
+experimental.
+
+```ts
+import { defineSuperAdminEmail, definePlugin } from "@nextlyhq/plugin-sdk";
+
+const PROVIDERS_CHANGED = defineSuperAdminEmail({
+  event: "providers-changed",
+  label: "AI providers changed in the config",
+  why: "Content may now be sent to a new AI provider.",
+  perDay: 1,
+});
+
+export const myPlugin = definePlugin({
+  name: "@acme/ai",
+  version: "1.0.0",
+  nextly: "*",
+  contributes: { superAdminEmails: [PROVIDERS_CHANGED] },
+  async init(ctx) {
+    const result = await ctx.notify?.superAdmins({
+      event: PROVIDERS_CHANGED,
+      subject: "AI providers changed",
+      body: "Added: Mistral (mistral)",
+      dedupeKey: "provider-set:7",
+      adminPath: "/admin/settings/activity-log",
+    });
+    if (result?.status === "invalid") ctx.logger.warn(result.problem);
+  },
+});
+```
+
+Core sends it, and enforces each of these rules itself:
+
+- **Declared events only.** `event` is the declaration, so a name you never declared doesn't
+  compile. The site's start refuses more than 5 events, an event declared twice, a missing or
+  multi-line `label` or `why`, and a `perDay` outside 1 to 3.
+- **Production only.** Nothing is sent, counted or written while the site isn't production, or
+  is held (for example, running on a copied database).
+- **Owners only.** Every active super admin with an address gets one copy. Your plugin never sees
+  an address; the result says only how many.
+- **Limited.** At most `perDay` (1 to 3) of an event, and 5 across all your events, in any 24
+  hours. A `dedupeKey` already sent for the event is skipped and costs nothing.
+- **Recorded.** Each email writes one row to the Activity log that only owners can read. It names
+  your plugin, the event and how many owners, never the subject or the body.
+- **Plain text, prefixed.** The subject reads `[Your plugin's label] Your subject`, one line of at
+  most 100 characters, and a footer names your package. A label containing "Nextly" outside the
+  `@nextlyhq/` scope is replaced by the package name. A body with HTML in it is refused.
+- **No links but core's own.** A URL, `www.`, an email address or a host name other than the
+  site's own is refused (file names such as `nextly.config.ts` are fine). Pass `adminPath`, a
+  path under `/admin/`, and core adds the one link, on the site's own address.
+
+It never throws: the result is `queued`, `skipped` (with why), `refused` (rate-limited, with when
+to try again), `invalid` (your mistake, by code) or `unavailable`. Call it outside any
+transaction. Owners can turn each of your emails off; `GET /api/plugin-super-admin-emails` lists
+them and `PATCH` turns one off or on. List the same emails in your package's declaration under
+`access.superAdminEmails` (`event`, `label`, `why`), so `nextly plugins add` shows them before
+your plugin is installed.
+
 ## Get your plugin listed
 
 The [plugins index](/docs/plugins) carries a curated list of community plugins. To add
