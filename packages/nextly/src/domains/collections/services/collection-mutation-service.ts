@@ -445,6 +445,7 @@ import {
   withTranslation,
   type StoredTranslation,
 } from "../../i18n/stored-translation";
+import { releaseTakenAddresses } from "../../public-addresses/trash-address-calls";
 import { stopReleasesHolding } from "../../releases/early-stop";
 import { poolCanSpareOne } from "../../schema/busy-table/watch-connection";
 import { liveColumnNames } from "../../schema/pipeline/diff/introspect-live";
@@ -25473,6 +25474,11 @@ export class CollectionMutationService extends BaseService {
           await sweepTaken(tx, takenAlongEntries, tables, (collection, id) =>
             this.forgetTranslationRecords(tx, collection, id)
           );
+          // And every public address they held: the database deleted them
+          // without a save of theirs, so no participant let their claims go.
+          // Before the entry's own in-transaction phase, so its handlers see
+          // a record without them.
+          await releaseTakenAddresses(tx, takenAlongEntries);
           // And the record of where its translated values came from, in every
           // language and part.
           await this.forgetTranslationRecords(
@@ -30655,6 +30661,9 @@ export class CollectionMutationService extends BaseService {
         documentTables,
         (collection, id) => this.forgetTranslationRecords(tx, collection, id)
       );
+      // And their public addresses; see the single-delete path. A failure
+      // stops the batch: its shared transaction cannot undo one entry alone.
+      await releaseTakenAddresses(tx, takenAlongEntries);
       // Where its translated values came from; see the single-delete path.
       await this.forgetTranslationRecords(tx, params.collectionName, entryId);
 
