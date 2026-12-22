@@ -110,9 +110,27 @@ export function normalizeStoredValue(
   return reshapeTypedValue(field, value);
 }
 
-/** Every encoding the three supported dialects produce for a boolean. */
+/**
+ * A stored boolean read as one: every encoding the three supported dialects
+ * produce for true and for false, and `undefined` for anything else, which is
+ * no stored boolean at all and is left for whoever reads it to judge.
+ */
+export function readStoredBoolean(value: unknown): boolean | undefined {
+  if (value === true || value === "true" || value === 1 || value === "1") {
+    return true;
+  }
+  if (value === false || value === "false" || value === 0 || value === "0") {
+    return false;
+  }
+  return undefined;
+}
+
+/**
+ * A stored boolean read for comparing and showing: true where it is one of
+ * the encodings of true, false for anything else.
+ */
 function coerceBooleanEncoding(value: unknown): boolean {
-  return value === true || value === "true" || value === 1 || value === "1";
+  return readStoredBoolean(value) === true;
 }
 
 /** A chips value is always a list; a lone string is a legacy single entry. */

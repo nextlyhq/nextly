@@ -8,7 +8,10 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { normalizeStoredValue } from "./normalize-stored-value";
+import {
+  normalizeStoredValue,
+  readStoredBoolean,
+} from "./normalize-stored-value";
 
 const CHECKBOX = { type: "checkbox" };
 
@@ -39,4 +42,27 @@ describe("a stored checkbox, read for comparing", () => {
     expect(normalizeStoredValue({ type: "boolean" }, 1)).toBe(true);
     expect(normalizeStoredValue({ type: "boolean" }, "no")).toBe(false);
   });
+});
+
+describe("a stored boolean, read as one", () => {
+  it.each([
+    [true, true],
+    ["true", true],
+    [1, true],
+    ["1", true],
+    [false, false],
+    ["false", false],
+    [0, false],
+    ["0", false],
+  ])("%j reads as %j", (stored, read) => {
+    expect(readStoredBoolean(stored)).toBe(read);
+  });
+
+  // Not an encoding any dialect stores: no boolean, left for validation.
+  it.each([["yes"], [2], ["TRUE"], [{}], [null], [undefined], [""]])(
+    "%j reads as no boolean",
+    stored => {
+      expect(readStoredBoolean(stored)).toBeUndefined();
+    }
+  );
 });
