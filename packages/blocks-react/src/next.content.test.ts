@@ -1496,3 +1496,116 @@ describe("the homepage at the root", () => {
     ).toBeDefined();
   });
 });
+
+describe("a preview grant naming one document", () => {
+  /** Whether the pages route was asked to read the granted page. */
+  const pageReadFor = (entryId: string) =>
+    runtime.contentReads.some(
+      ([collection, options]) =>
+        collection === "pages" && options.entryId === entryId
+    );
+
+  /** A route whose gate grants the page `p-draft`, served at `at`. */
+  function grantingPage(at: string | undefined) {
+    const options = config();
+    return createContentPage({
+      ...options,
+      pages: {
+        ...options.pages,
+        draft: async ({ collection }) =>
+          collection === "pages"
+            ? { entryId: "p-draft", ...(at === undefined ? {} : { at }) }
+            : false,
+      },
+    });
+  }
+
+  it("leaves a path an entry holds to that entry, so a page's preview never takes it over", async () => {
+    const route = grantingPage("/draft-page");
+    const html = await served(route, ["blog", "hello"]);
+    expect(html).toContain("Hello world");
+    expect(pageReadFor("p-draft")).toBe(false);
+  });
+
+  it.each([
+    ["as it is", "/draft-page"],
+    ["with a trailing slash", "/draft-page/"],
+    ["with a query and a fragment", "/draft-page?ref=mail#top"],
+    ["percent-encoded", "/dr%61ft-page"],
+  ])("serves the granted page at the path it names, %s", async (_how, at) => {
+    await served(grantingPage(at), ["draft-page"]).catch(() => undefined);
+    expect(pageReadFor("p-draft")).toBe(true);
+  });
+
+  it("serves the granted page at its path under the route's language prefix", async () => {
+    const route = grantingPage("/en/draft-page");
+    await throughBoundary<PageRendererProps>(
+      route.ContentPage({ params: { locale: "en", slug: ["draft-page"] } })
+    ).catch(() => undefined);
+    expect(pageReadFor("p-draft")).toBe(true);
+  });
+
+  it("serves nothing as the granted page at a path it does not name", async () => {
+    await expect(
+      served(grantingPage("/draft-page"), ["other-page"])
+    ).rejects.toMatchObject(NOT_FOUND);
+    expect(pageReadFor("p-draft")).toBe(false);
+  });
+
+  it("takes a site's own grant naming no path only where no document holds the path", async () => {
+    const route = grantingPage(undefined);
+    expect(await served(route, ["blog", "hello"])).toContain("Hello world");
+    expect(pageReadFor("p-draft")).toBe(false);
+    await served(route, ["draft-page"]).catch(() => undefined);
+    expect(pageReadFor("p-draft")).toBe(true);
+  });
+
+  describe("an entry drawn by its collection's template", () => {
+    const DRAFT = {
+      id: "post-9",
+      slug: "new-post",
+      title: "A post not yet out",
+    };
+
+    /** A route whose gate grants the post `post-9`, served at `at`. */
+    function grantingPost(at: string) {
+      const options = config({ addressCollections: async () => ["posts"] });
+      const nextly = options.pages.nextly as unknown as ReturnType<
+        typeof instance
+      >;
+      nextly.findByID.mockImplementation((async (args: {
+        collection: string;
+        id: string;
+      }) =>
+        args.collection === "posts" && args.id === DRAFT.id
+          ? DRAFT
+          : null) as never);
+      return createContentPage({
+        ...options,
+        pages: {
+          ...options.pages,
+          draft: async ({ collection }) =>
+            collection === "posts" ? { entryId: DRAFT.id, at } : false,
+        },
+      });
+    }
+
+    it("shows the entry's draft at the path its preview names", async () => {
+      const html = await served(grantingPost("/blog/new-post"), [
+        "blog",
+        "new-post",
+      ]);
+      expect(html).toContain("A post not yet out");
+    });
+
+    it("leaves every other entry's path as published", async () => {
+      const route = grantingPost("/blog/new-post");
+      const html = await served(route, ["blog", "hello"]);
+      expect(html).toContain("Hello world");
+      expect(html).not.toContain("A post not yet out");
+      await expect(served(route, ["blog", "elsewhere"])).rejects.toMatchObject(
+        NOT_FOUND
+      );
+    });
+  });
+});
