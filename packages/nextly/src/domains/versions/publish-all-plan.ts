@@ -66,10 +66,10 @@ export interface PendingStructure {
 }
 
 /**
- * Every language's pending change, in the order their languages last saved.
- * They are applied to one main row in this order, so where two changed one
- * shared field the later save's value is the one left, whatever order the
- * database returns the rows in.
+ * Every language's pending change, in the order their languages last saved,
+ * the shared draft first where there is one. They are applied to one main row
+ * in this order, so where two changed one shared field the later save's value
+ * is the one left, whatever order the database returns the rows in.
  *
  * Each language's change holds a structured field whole, its held text laid
  * on the shared draft's structure or the live one (`structure`). A caller
@@ -92,7 +92,13 @@ export async function pendingChangesInSaveOrder(
     drafts.map(draft => draft.locale)
   );
   const savedAt = (draft: PendingChange) => newest.get(draft.locale) ?? 0;
-  return [...drafts].sort((a, b) => savedAt(a) - savedAt(b));
+  // The shared draft goes first however late it saved: it lays down a new field group instance's
+  // structure for each language's write to put its text onto.
+  const sharedFirst = (draft: PendingChange) =>
+    draft.locale === SHARED_DRAFT_SLOT ? 0 : 1;
+  return [...drafts].sort(
+    (a, b) => sharedFirst(a) - sharedFirst(b) || savedAt(a) - savedAt(b)
+  );
 }
 
 /**

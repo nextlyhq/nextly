@@ -30,3 +30,5 @@
 ---
 
 A held change that adds a translated field-group instance to an entry or a Single can now be published by its parts, as the editor's Publish and its publish dialog do. Before, the publish was refused as if the instance's translated fields were empty, and an entry unpublished and then published again stayed offline.
+
+The admin now makes every new id a standard UUID, also on a site served over plain HTTP, where it used to make ids of another shape.
