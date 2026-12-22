@@ -203,6 +203,21 @@ describe("nextly ai setup --site", () => {
     expect(runs.slice(1).every(run => run.dryRun)).toBe(true);
   });
 
+  it("sends no key on a dry run, even with one in NEXTLY_AI_KEY", async () => {
+    const { site, runs } = liveSite(summary());
+    const outcome = await setUpOnLiveSite(
+      { yes: true, dryRun: true },
+      {
+        asker: nobody,
+        env: { NEXTLY_AI_KEY: FAKE_KEY },
+        readStdin: () => "",
+        site,
+      }
+    );
+    expect(runs.map(run => run.operation)).not.toContain("ai.keys.save");
+    expect(JSON.stringify(outcome)).not.toContain(FAKE_KEY.slice(-8));
+  });
+
   it("refuses a site with no AI settings, naming what to do, and runs nothing", async () => {
     const { site, runs } = liveSite(summary(), { offered: [] });
     const error = await setUpOnLiveSite(
