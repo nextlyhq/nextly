@@ -200,12 +200,18 @@ function harness(
     manage?: boolean;
     /** A project with no database yet: starting the site fails. */
     noDatabase?: boolean;
+    /** The run after the add is setup itself, as the real one is. */
+    childRuns?: boolean;
+    /** What the add's plan answers. */
+    plan?: Record<string, unknown>;
   } = {}
 ) {
   const runs: { operation: string; input: unknown; dryRun: boolean }[] = [];
   const adds: string[] = [];
   let tests = 0;
   let sites = 0;
+  let depth = 0;
+  const childOptions: AISetupOptions = { yes: true };
   const env = over.env ?? {};
   /** One run of the add, recorded with its option, refused as the add refuses an option it doesn't take. */
   const addRun = (
@@ -239,11 +245,39 @@ function harness(
     },
     root,
     aiPluginInstalled: async () => over.hasPackage !== false,
-    planAdd: async provider => addRun("plan", provider, { planned: true }),
+    planAdd: async provider =>
+      addRun("plan", provider, over.plan ?? { planned: true }),
     applyAdd: async provider => addRun("apply", provider, {}),
     continueAfterAdd: async provider => {
       adds.push(provider === undefined ? "continue" : `continue ${provider}`);
-      return { exitCode: 0, report: null, problem: undefined };
+      if (over.childRuns !== true) {
+        return { exitCode: 0, report: null, problem: undefined };
+      }
+      // The run after the add, as the real one runs: setup again, marked,
+      // over the same project. A run that adds again recurses.
+      depth += 1;
+      if (depth > 3) throw new Error("setup started copies of itself");
+      const child = await runSetup(
+        { ...childOptions, ...(provider === undefined ? {} : { provider }) },
+        { ...deps, env: { ...env, NEXTLY_AI_SETUP_AFTER_ADD: "1" } }
+      ).then(
+        outcome => ({
+          exitCode: outcome.exitCode,
+          report: outcome.result,
+          problem: undefined,
+        }),
+        (error: CliError) => ({
+          exitCode: 2,
+          report: null,
+          problem: {
+            code: error.code,
+            message: error.what,
+            cause: error.why,
+            next: error.next,
+          },
+        })
+      );
+      return child;
     },
     onSite: async (_dryRun, work) => {
       sites += 1;
@@ -357,6 +391,44 @@ describe("nextly ai setup at a terminal", () => {
     expect(outcome.result?.nextSteps.join("\n")).toContain(
       "names the provider"
     );
+  });
+
+  it("never adds again from the run after the add: a plugin it still can't find stops it, plainly", async () => {
+    const { asker } = scripted({}, false);
+    // An AI plugin whose manifest declares no `provides`: never found.
+    const h = harness(asker, { hasPackage: false, childRuns: true });
+    const outcome = await runSetup({ provider: "openai", yes: true }, h.deps);
+    expect(h.adds).toEqual([
+      "plan openai --option provider",
+      "apply openai --option provider",
+      "continue openai",
+    ]);
+    expect(outcome.exitCode).toBe(2);
+    expect(outcome.errors?.[0]).toMatchObject({
+      code: "AI_SETUP_SITE_HAS_NO_AI",
+    });
+  });
+
+  it("stops before applying where the plugin is already in the config, since the add would change nothing", async () => {
+    const { asker } = scripted({}, false);
+    const h = harness(asker, {
+      hasPackage: false,
+      plan: { alreadyAdded: { version: "1.0.0" } },
+    });
+    const error = await refusalOf(
+      runSetup({ provider: "openai", yes: true }, h.deps)
+    );
+    expect(error.code).toBe("AI_SETUP_SITE_HAS_NO_AI");
+    expect(error.what).toContain("stopped rather than add it again");
+    expect(h.adds).toEqual(["plan openai --option provider"]);
+  });
+
+  it("stops before anything changes without --provider where nothing can be asked after the add", async () => {
+    const h = harness(scripted({}, false).asker, { hasPackage: false });
+    const error = await refusalOf(runSetup({ yes: true }, h.deps));
+    expect(error.code).toBe("AI_SETUP_ANSWER_NEEDED");
+    expect(error.next).toContain("--provider");
+    expect(h.adds).toEqual([]);
   });
 
   it("gives --provider to the add as its install option where the plugin takes it", async () => {

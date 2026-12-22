@@ -4,12 +4,13 @@
  * In order, each step skipped where it is already done, so running it again
  * asks only what is still open and changes nothing that is set:
  *
- * 1. `@nextlyhq/plugin-ai`, where the project doesn't have it: the provider
- *    is asked (`--provider`), `nextly plugins add`'s own plan is shown, and
- *    once approved (`--yes`) the add applies it, putting every file back if
- *    any step fails. Setup writes no second installer: it runs the add in a
- *    process of its own, then runs the rest of setup in another, which loads
- *    the package the add installed.
+ * 1. An AI plugin, where no installed package's manifest says it provides
+ *    AI: `nextly plugins add ai`'s own plan is shown (the catalogue's AI
+ *    plugin), and once approved (`--yes`) the add applies it, putting every
+ *    file back if any step fails. Setup writes no second installer: it runs
+ *    the add in a process of its own, then runs the rest of setup in
+ *    another, which loads the plugin the add installed, and never adds
+ *    again from there.
  * 2. The provider's key: from the environment where its variable is set;
  *    otherwise from standard input (`--key-stdin`) or a hidden prompt, and
  *    written as one line into the project's local environment file, the one
@@ -75,6 +76,7 @@ import {
   aiSetupAnswerNeeded,
   aiSetupKeyAsArgument,
   aiSetupKeyShape,
+  aiSetupPluginNotFound,
   aiSetupSiteHasNoAI,
   aiSetupTurnedOff,
 } from "../errors/areas/ai";
@@ -133,6 +135,13 @@ const OPERATION = { id: "ai.setup", version: 1 } as const;
  * provides it. Core names no AI package of its own.
  */
 const AI_PLUGIN_TO_ADD = AI_CAPABILITY;
+
+/**
+ * Set for the run of setup that goes on in a process of its own once the
+ * add applied: that run never adds again, so setup can't start copies of
+ * itself without end.
+ */
+const AFTER_ADD_VARIABLE = "NEXTLY_AI_SETUP_AFTER_ADD";
 
 /** The AI plugin, in what a person reads, where the add's plan names no package. */
 const THE_AI_PLUGIN = "the AI plugin";
@@ -294,6 +303,15 @@ async function plannedPackage(plan: unknown): Promise<string> {
   const { PLUGIN_ADD_PLAN_SCHEMA } = await import("./plugins-add/plan");
   const parsed = PLUGIN_ADD_PLAN_SCHEMA.safeParse(plan);
   return parsed.success ? parsed.data.plugin.package : THE_AI_PLUGIN;
+}
+
+/** Whether the add's plan found the plugin in the config already. */
+function alreadyAdded(plan: unknown): boolean {
+  const found =
+    typeof plan === "object" && plan !== null
+      ? (plan as { alreadyAdded?: unknown }).alreadyAdded
+      : undefined;
+  return found !== undefined && found !== null;
 }
 
 /** The plan's lines a person reads, from the add's own plan text where its shape is known. */
@@ -542,6 +560,18 @@ async function addThenSetUp(
       "--yes to apply the plan (see it first with --dry-run)"
     );
   }
+  // With no one to ask after the add either, the provider is needed now,
+  // before anything changes: the run after the add can't ask for it.
+  if (
+    !deps.asker.canAsk &&
+    options.dryRun !== true &&
+    (options.provider?.trim() ?? "") === ""
+  ) {
+    throw aiSetupAnswerNeeded(
+      "which AI provider to use",
+      "--provider <kind> (such as openai)"
+    );
+  }
   // The provider, where one is given, as the plugin's install option; a
   // plugin that takes no such option refuses it, and is added without it,
   // the provider then named in the config by hand.
@@ -556,6 +586,9 @@ async function addThenSetUp(
     throw addProblem(planned.problem, planned.exitCode);
   }
   const pkg = await plannedPackage(planned.result);
+  // Already in the config, the add would change nothing and the run after it
+  // would find what this one found: stopped here, plainly.
+  if (alreadyAdded(planned.result)) throw aiSetupPluginNotFound(pkg);
   for (const line of await planLines(planned.result)) deps.asker.say(line);
   if (options.dryRun === true) {
     return {
@@ -672,11 +705,18 @@ export async function runSetup(
   if (deps.env[AI_LOCK_VARIABLE]?.trim().toLowerCase() === AI_LOCK_OFF) {
     throw aiSetupTurnedOff();
   }
+  // The run after an add never adds again: a plugin it still can't find
+  // (one from before `provides`, or one turned off) stops it, plainly.
+  const afterAdd = deps.env[AFTER_ADD_VARIABLE] === "1";
+  const add = () => {
+    if (afterAdd) throw aiSetupPluginNotFound(THE_AI_PLUGIN);
+    return addThenSetUp(options, deps);
+  };
   // No installed package provides AI: it is added, with no site started.
-  if (!(await deps.aiPluginInstalled())) return addThenSetUp(options, deps);
+  if (!(await deps.aiPluginInstalled())) return add();
   const report = await setUpOnSite(options, deps);
   // The site started, and no plugin provides AI: it is added first.
-  if (report === "no-ai-plugin") return addThenSetUp(options, deps);
+  if (report === "no-ai-plugin") return add();
   // 2: a failed check, or lines to add to the config before setup goes on.
   const refused = anyFailed(report.test) || report.addToConfig !== null;
   return { exitCode: refused ? 2 : 0, result: report };
@@ -1138,9 +1178,13 @@ function realDeps(
         ...(key === undefined ? [] : ["--key-stdin"]),
       ];
       const { inItsOwnProcess } = await import("./plugins-update/own-process");
+      // Marked as the run after an add, which never adds again.
+      const afterAdd = { [AFTER_ADD_VARIABLE]: "1" };
       if (mode === "text" && key === undefined) {
         // It shares the terminal, to ask there, and writes its own report.
-        const run = await inItsOwnProcess<AISetupReport>(args, false);
+        const run = await inItsOwnProcess<AISetupReport>(args, false, {
+          env: afterAdd,
+        });
         return { exitCode: run.exitCode, report: null, problem: undefined };
       }
       // Its document is read back, and written here as this run's own: as
@@ -1150,6 +1194,7 @@ function realDeps(
         [...args, "--json"],
         true,
         {
+          env: afterAdd,
           ...(key === undefined ? {} : { input: `${key}\n` }),
         }
       );

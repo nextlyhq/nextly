@@ -262,7 +262,7 @@ export function statusLines(report: AIStatusReport): string[] {
     );
   } else if (report.settingsLeftOut === "package-too-old") {
     lines.push(
-      "This version of @nextlyhq/plugin-ai gives no settings summary: upgrade it and Nextly together."
+      "This version of the AI plugin gives no settings summary: upgrade it and Nextly together."
     );
   }
   if (report.tasks !== null) lines.push(...taskLines(report.tasks));
@@ -535,7 +535,7 @@ export function siteSummary(answer: SiteRunAnswer): AISettingsSummary {
   if (!parsed.success) {
     throw NextlyError.externalService({
       publicMessage:
-        "The site's AI settings answer couldn't be read. Upgrade Nextly and @nextlyhq/plugin-ai on the site together.",
+        "The site's AI settings answer couldn't be read. Upgrade Nextly and the site's AI plugin together.",
       logContext: {
         reason: "ai-site-summary-unreadable",
         paths: parsed.error.issues.map(issue => issue.path.join(".")),

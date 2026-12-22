@@ -414,11 +414,23 @@ export function aiSetupTurnedOff(): CliError {
   });
 }
 
+/**
+ * An AI plugin added, or already added, that this project still doesn't
+ * find providing AI: setup stops rather than add it again.
+ */
+export function aiSetupPluginNotFound(pkg: string): CliError {
+  return new CliError("AI_SETUP_SITE_HAS_NO_AI", {
+    what: `${pkg.charAt(0).toUpperCase()}${pkg.slice(1)} is added, but this project finds no plugin providing AI, so \`nextly ai setup\` stopped rather than add it again. Nothing more was changed.`,
+    why: 'Setup finds the AI plugin by the capability its manifest declares (provides: ["ai"]) and by the site\'s own list of what its plugins provide. A plugin older than that declaration, or one turned off in the config (enabled: false), provides nothing setup can find.',
+    next: "Upgrade the AI plugin and Nextly together, or turn the plugin on in nextly.config.ts, then run `nextly ai setup` again.",
+  });
+}
+
 /** A live site that offers no AI settings. */
 export function aiSetupSiteHasNoAI(site: string, command: string): CliError {
   return new CliError("AI_SETUP_SITE_HAS_NO_AI", {
     what: `${site} offers no AI settings to \`${command}\`: it has no AI package, or one older than its settings' operations. Nothing was changed.`,
     why: "On a live site, AI's settings are changed through its command door, which offers only the operations its own packages bring.",
-    next: "Adding @nextlyhq/plugin-ai is done in code: run `nextly ai setup` on your machine, deploy, and set the provider's key in your host's environment settings. Then run this again.",
+    next: "Adding an AI plugin is done in code: run `nextly ai setup` on your machine, deploy, and set the provider's key in your host's environment settings. Then run this again.",
   });
 }
