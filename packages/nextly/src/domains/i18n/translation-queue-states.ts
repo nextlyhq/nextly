@@ -45,7 +45,6 @@ export interface QueueField {
   sourceLocale?: string;
 }
 
-/** One document's work in one language, as the queue's answer carries it. */
 /**
  * The state a queue unit can be in: its text is absent in the worked-on language while the
  * default language holds one, or its record says the text it was made from moved since.
@@ -71,6 +70,7 @@ export interface QueueUnit {
   origin?: string;
 }
 
+/** One document's work in one language, as the queue's answer carries it. */
 export interface QueueDocument {
   kind: "collection" | "single";
   collection: string;
@@ -89,14 +89,13 @@ export interface QueueDocument {
 }
 
 /**
- * The queue's page. `nextCursor` travels the state back, so the request after
- * this one continues where it ended; its absence says this page was the last.
- */
-/**
  * How many texts each filter holds for the caller: the units a walk through every page of that
  * filter would show them, counted from those units and nothing else. `exact` is false where the
  * walk stopped short (a cap on the documents read, or a source that could not be read), and the
  * numbers are then a floor.
+ *
+ * A floor is not a total: it can be `{ all: 0 }` while work exists further back. A screen shows a
+ * count whose `exact` is false as not fully counted, never as nothing to do.
  *
  * @experimental
  */
@@ -107,6 +106,10 @@ export interface QueueCounts {
   exact: boolean;
 }
 
+/**
+ * The queue's page. `nextCursor` travels the state back, so the request after
+ * this one continues where it ended; its absence says this page was the last.
+ */
 export interface TranslationQueueResponse {
   items: QueueDocument[];
   meta: {

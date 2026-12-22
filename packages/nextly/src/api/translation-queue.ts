@@ -262,13 +262,6 @@ function draftedByPendingChange(
 }
 
 /**
- * One document's fields that are the work asked for, judged from what its read
- * carried: every language's values and the overview beside them, and this
- * language's held-draft records where they were read. The one place a
- * collection's row and a Single's document are classified, so neither drifts
- * from the other.
- */
-/**
  * The fields of `locale` a draft stands in for, in the document: its held drafts where they were
  * read, else the fields its language's pending change leaves blank. One answer for the fields and
  * the units alike, so a text a draft holds is missing work for neither.
@@ -284,6 +277,13 @@ function draftedFieldsOf(
   );
 }
 
+/**
+ * One document's fields that are the work asked for, judged from what its read
+ * carried: every language's values and the overview beside them, and this
+ * language's held-draft records where they were read. The one place a
+ * collection's row and a Single's document are classified, so neither drifts
+ * from the other.
+ */
 function fieldsOfDocument(args: {
   work: TranslationQueueWork;
   locale: string;
@@ -399,15 +399,6 @@ function companionFor(
  */
 
 /**
- * GET /api/translations/fields
- *
- * Query params:
- *   - locale: required. The language being worked on.
- *   - state:  one of missing | outOfDate | all (default: missing)
- *   - limit:  1..200 (default: 50) — at most this many documents per source per page
- *   - cursor: the previous answer's `meta.nextCursor`, as it was given
- */
-/**
  * One document's queue units: its translation units, read as the caller by the units read, that
  * are the work asked for. The same reading the translation page lists a document's texts by, so a
  * text inside a group, a row or a component is a unit of its own and one the caller may not read
@@ -452,6 +443,27 @@ async function unitsOfDocument(args: {
   }
 }
 
+/**
+ * GET /api/translations/fields
+ *
+ * Query params:
+ *   - locale: required. The language being worked on.
+ *   - state:  one of missing | outOfDate | all (default: missing)
+ *   - limit:  1..200 (default: 50) — at most this many documents per source per page
+ *   - cursor: the previous answer's `meta.nextCursor`, as it was given
+ *
+ * Each document carries `units`: its translation units, at any depth, that are the work asked
+ * for, read as the caller. A page reads a source on until it holds `limit` documents with work,
+ * reaches the source's end, or has read QUEUE_PAGE_READ_BUDGET rows; a page can so come back
+ * short, or empty, with a cursor that goes on. The first page of a run (no cursor) carries
+ * `meta.counts`, counted from those units and read over at most QUEUE_COUNT_CAP documents.
+ *
+ * Where `meta.counts.exact` is false a count is a floor, not a total: it can be `{ all: 0 }`
+ * while work exists further back. A screen shows such a count as not fully counted, never as
+ * nothing to do.
+ *
+ * @experimental `units` and `meta.counts` may change until the queue screen reads them.
+ */
 export const getTranslationQueue = withErrorHandler(async (req: Request) => {
   const { auth, searchParams, requested } = await authenticatedLocaleRead(
     req,
