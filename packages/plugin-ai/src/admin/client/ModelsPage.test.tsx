@@ -1,0 +1,231 @@
+// @vitest-environment jsdom
+
+/**
+ * The Models page puts its parts together from the routes that own them: the
+ * status, each provider and role, and the writes each dialog makes, to the
+ * route that owns it, after which the settings are read again. In both
+ * colour modes' tokens alone.
+ */
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("@nextlyhq/plugin-sdk/admin", async importOriginal => ({
+  ...(await importOriginal<typeof import("@nextlyhq/plugin-sdk/admin")>()),
+  usePluginRoute: vi.fn(),
+  writePluginRoute: vi.fn(),
+  toastMutationResult: vi.fn(),
+}));
+
+import { usePluginRoute, writePluginRoute } from "@nextlyhq/plugin-sdk/admin";
+
+import type { ModelsView, SettingsStatus } from "../contract";
+
+import { expectThemeColours, MODES, renderIn } from "./__tests__/theme";
+import { AIModelsPage } from "./ModelsPage";
+
+const read = vi.mocked(usePluginRoute);
+const write = vi.mocked(writePluginRoute);
+const refetch = vi.fn();
+
+const STATUS: SettingsStatus = {
+  storedKeys: true,
+  providers: [
+    {
+      id: "openai",
+      kind: "openai",
+      key: {
+        provider: "openai",
+        source: "environment",
+        variable: "OPENAI_API_KEY",
+        lastFour: "wren",
+        saved: null,
+        serverKeyWins: false,
+        askAgain: false,
+        savingAllowed: true,
+      },
+      proposed: {},
+      listChecked: "2026-12-14",
+      note: null,
+    },
+    {
+      id: "anthropic",
+      kind: "anthropic",
+      key: {
+        provider: "anthropic",
+        source: "stored",
+        variable: "ANTHROPIC_API_KEY",
+        lastFour: "3f9a",
+        saved: {
+          lastFour: "3f9a",
+          setBy: "u1",
+          setAt: "2026-11-12T10:00:00.000Z",
+          readable: true,
+        },
+        serverKeyWins: false,
+        askAgain: false,
+        savingAllowed: true,
+      },
+      proposed: {},
+      listChecked: "2026-12-14",
+      note: null,
+    },
+  ],
+  roles: {
+    fast: {
+      role: "fast",
+      provider: "openai",
+      model: "gpt-5-mini",
+      tested: "known",
+      setIn: "config",
+      secondProvider: false,
+    },
+    writer: {
+      role: "writer",
+      provider: "anthropic",
+      model: "claude-sonnet-4-5",
+      tested: "known",
+      setIn: "settings",
+      secondProvider: false,
+    },
+    vision: null,
+    embedding: null,
+    image: null,
+  },
+  unusedKeys: [],
+};
+
+const VIEW: ModelsView = {
+  providers: [
+    {
+      id: "openai",
+      address: null,
+      warnings: [],
+      candidates: { writer: ["gpt-5"] },
+    },
+    {
+      id: "anthropic",
+      address: null,
+      warnings: [],
+      candidates: { writer: ["claude-sonnet-4-5", "claude-haiku-4-5"] },
+    },
+  ],
+  secretPresent: true,
+  kinds: [{ kind: "openai", keyVariables: ["OPENAI_API_KEY"], warnings: [] }],
+};
+
+beforeEach(() => {
+  read.mockReset();
+  write.mockReset();
+  refetch.mockReset();
+  read.mockImplementation(({ path }) => {
+    const data =
+      path === "/settings"
+        ? STATUS
+        : path === "/admin-view/models"
+          ? VIEW
+          : path.startsWith("/admin-view/people")
+            ? { people: { u1: "Ada Lovelace" } }
+            : undefined;
+    return {
+      data,
+      pending: false,
+      error: null,
+      refetch,
+      fetching: false,
+    } as ReturnType<typeof usePluginRoute>;
+  });
+});
+
+describe("the Models page", () => {
+  it("draws the status, each provider and each role from the routes that own them", () => {
+    renderIn("light", <AIModelsPage />);
+    expect(
+      screen.getByRole("heading", { level: 1, name: "AI models" })
+    ).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "AI is set up" })).toBeTruthy();
+    const providers = screen.getByRole("region", {
+      name: "Providers and keys",
+    });
+    expect(within(providers).getByText(/added by Ada Lovelace/)).toBeTruthy();
+    expect(within(providers).getByText("Used by Fast")).toBeTruthy();
+    const roles = screen.getByRole("region", { name: "Models for each role" });
+    expect(within(roles).getAllByRole("listitem")).toHaveLength(5);
+  });
+
+  it("saves a replaced key to the key's route, then reads the settings again", async () => {
+    write.mockResolvedValue({
+      message: "The key is saved, encrypted.",
+      item: {},
+    });
+    renderIn("light", <AIModelsPage />);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Replace Anthropic’s saved key" })
+    );
+    fireEvent.change(screen.getByLabelText("API key"), {
+      target: { value: "sk-ant-next-1a2b" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save key" }));
+    await waitFor(() => expect(refetch).toHaveBeenCalled());
+    expect(write).toHaveBeenCalledWith({
+      plugin: "@nextlyhq/plugin-ai",
+      path: "/keys/anthropic",
+      method: "PUT",
+      body: { key: "sk-ant-next-1a2b" },
+    });
+  });
+
+  it("removes a saved key through the key's route, leaving the provider in the config", async () => {
+    write.mockResolvedValue({ message: "The saved key is removed.", item: {} });
+    renderIn("light", <AIModelsPage />);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Remove Anthropic’s saved key" })
+    );
+    const dialog = screen.getByRole("dialog", {
+      name: "Remove Anthropic’s saved key?",
+    });
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Remove saved key" })
+    );
+    await waitFor(() =>
+      expect(write).toHaveBeenCalledWith({
+        plugin: "@nextlyhq/plugin-ai",
+        path: "/keys/anthropic",
+        method: "DELETE",
+      })
+    );
+  });
+
+  it("saves a role's model to the role's route, and shows the route's refusal beside the field", async () => {
+    write.mockRejectedValueOnce(new Error("That model can’t write text."));
+    renderIn("light", <AIModelsPage />);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Change the model for Writer" })
+    );
+    fireEvent.change(screen.getByLabelText("Model"), {
+      target: { value: JSON.stringify(["anthropic", "claude-haiku-4-5"]) },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "can’t write text"
+    );
+    expect(write).toHaveBeenCalledWith({
+      plugin: "@nextlyhq/plugin-ai",
+      path: "/roles/writer",
+      method: "PUT",
+      body: { provider: "anthropic", model: "claude-haiku-4-5" },
+    });
+  });
+
+  it("opens the Add provider guide, which adds nothing itself", () => {
+    renderIn("light", <AIModelsPage />);
+    fireEvent.click(screen.getByRole("button", { name: "Add provider" }));
+    expect(screen.getByRole("dialog", { name: "Add a provider" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it.each(MODES)("takes its colours from the theme's tokens in %s", mode => {
+    const { container } = renderIn(mode, <AIModelsPage />);
+    expectThemeColours(container);
+  });
+});

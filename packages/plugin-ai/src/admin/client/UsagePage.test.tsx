@@ -1,0 +1,318 @@
+// @vitest-environment jsdom
+
+/**
+ * The Usage page: this month's site budget notice at 80% and 100%, or none;
+ * the summary and its meter; the site budget shown and the rest behind a
+ * disclosure; where the cost went, by task, person, model or provider, as a
+ * table with its caption and total; the CSV link for the month chosen; and a
+ * budget saved as the whole set with one change. In both modes' tokens.
+ */
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("@nextlyhq/plugin-sdk/admin", async importOriginal => ({
+  ...(await importOriginal<typeof import("@nextlyhq/plugin-sdk/admin")>()),
+  usePluginRoute: vi.fn(),
+  writePluginRoute: vi.fn(),
+  toastMutationResult: vi.fn(),
+}));
+
+import { usePluginRoute, writePluginRoute } from "@nextlyhq/plugin-sdk/admin";
+
+import type {
+  BudgetUse,
+  BudgetsAnswer,
+  SettingsStatus,
+  UsageAnswer,
+  UsageLine,
+} from "../contract";
+
+import { expectThemeColours, MODES, renderIn } from "./__tests__/theme";
+import { AIUsagePage, budgetNotice } from "./UsagePage";
+import { currentMonth } from "./words";
+
+const read = vi.mocked(usePluginRoute);
+const write = vi.mocked(writePluginRoute);
+
+const MONTH = currentMonth();
+const COUNTS = { runs: 0, tokensIn: 0, tokensOut: 0, estimatedCostMicroUsd: 0 };
+const LINES: UsageLine[] = [
+  {
+    by: "task",
+    taskOwner: "@nextlyhq/plugin-ai",
+    taskName: "test",
+    ...COUNTS,
+    runs: 3,
+    estimatedCostMicroUsd: 1_200,
+  },
+  {
+    by: "task",
+    taskOwner: "@acme/x",
+    taskName: "alt-text",
+    ...COUNTS,
+    runs: 1_239,
+    estimatedCostMicroUsd: 12_398_800,
+  },
+  {
+    by: "person",
+    personId: "u1",
+    ...COUNTS,
+    runs: 1_242,
+    estimatedCostMicroUsd: 12_400_000,
+  },
+  {
+    by: "model",
+    provider: "openai",
+    model: "gpt-5-mini",
+    ...COUNTS,
+    runs: 1_242,
+    estimatedCostMicroUsd: 12_400_000,
+  },
+  {
+    by: "provider",
+    provider: "openai",
+    ...COUNTS,
+    runs: 1_242,
+    estimatedCostMicroUsd: 12_400_000,
+  },
+];
+const SITE_USE: BudgetUse = {
+  budget: "site",
+  limitMicroUsd: 20_000_000,
+  estimatedUsedMicroUsd: 12_400_000,
+  percent: 62,
+  marksReached: [],
+};
+
+function answers(options: {
+  budgets?: BudgetsAnswer;
+  siteUse?: BudgetUse | null;
+}): void {
+  const budgets: BudgetsAnswer = options.budgets ?? {
+    site: { limitMicroUsd: 20_000_000, limitUsd: "20" },
+    perPerson: null,
+    tasks: [],
+  };
+  const usage: UsageAnswer = {
+    items: LINES,
+    meta: {
+      month: MONTH,
+      monthTotal: { ...COUNTS, runs: 1_242, estimatedCostMicroUsd: 12_400_000 },
+      budgets: options.siteUse === null ? [] : [options.siteUse ?? SITE_USE],
+      note: "Every cost is estimated.",
+    },
+  };
+  const settings = {
+    storedKeys: true,
+    providers: [{ id: "openai", kind: "openai" }],
+    roles: {},
+    unusedKeys: [],
+  } as unknown as SettingsStatus;
+  read.mockImplementation(({ path }) => {
+    const data = path.startsWith("/usage")
+      ? usage
+      : path === "/budgets"
+        ? budgets
+        : path === "/settings"
+          ? settings
+          : path.startsWith("/admin-view/people")
+            ? { people: { u1: "Ada Lovelace" } }
+            : undefined;
+    return {
+      data,
+      pending: false,
+      error: null,
+      refetch: () => {},
+      fetching: false,
+    } as ReturnType<typeof usePluginRoute>;
+  });
+}
+
+beforeEach(() => {
+  read.mockReset();
+  write.mockReset();
+});
+
+describe("the budget notice", () => {
+  const use = (marks: number[], used: number): BudgetUse => ({
+    ...SITE_USE,
+    estimatedUsedMicroUsd: used,
+    marksReached: marks,
+  });
+
+  it("says nothing below 80%", () => {
+    expect(budgetNotice(use([], 12_400_000), "2026-11")).toBeNull();
+  });
+
+  it("says 80% is used, how much, and when runs stop", () => {
+    expect(budgetNotice(use([80], 16_040_000), "2026-11")).toEqual({
+      mark: 80,
+      text: "80% of November’s site budget is used: $16.04 of $20.00. At $20.00, AI runs stop until 1 December.",
+    });
+  });
+
+  it("says the budget is used up, that runs are refused, and that Test my key still runs", () => {
+    expect(budgetNotice(use([80, 100], 20_000_000), "2026-11")?.text).toBe(
+      "November’s site budget is used up: $20.00 of $20.00. AI runs are refused until 1 December, or until the budget is raised. Test my key still runs."
+    );
+  });
+});
+
+describe("the Usage page", () => {
+  it("sums the month, meters the site budget and shows no notice under 80%", () => {
+    answers({});
+    renderIn("light", <AIUsagePage />);
+    expect(
+      screen.getByRole("heading", { level: 1, name: "AI usage" })
+    ).toBeTruthy();
+    expect(
+      screen.getByText("estimated so far this month").closest("p")?.textContent
+    ).toBe("$12.40estimated so far this month");
+    expect(screen.getByText("1,242 runs")).toBeTruthy();
+    expect(
+      screen.getByText(/Site budget: \$12.40 of \$20.00 · 62%/)
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("progressbar", { name: "62% of the site budget used" })
+    ).toBeTruthy();
+    expect(screen.queryByText(/budget is used/)).toBeNull();
+  });
+
+  it("shows the 100% notice with Raise budget, which opens the site budget", () => {
+    answers({
+      siteUse: {
+        ...SITE_USE,
+        percent: 100,
+        estimatedUsedMicroUsd: 20_000_000,
+        marksReached: [80, 100],
+      },
+    });
+    renderIn("light", <AIUsagePage />);
+    const notice = screen
+      .getByText(/site budget is used up/)
+      .closest("[role=status]") as HTMLElement;
+    fireEvent.click(
+      within(notice).getByRole("button", { name: "Raise budget" })
+    );
+    expect(
+      screen.getByRole("dialog", { name: "Monthly site budget" })
+    ).toBeTruthy();
+  });
+
+  it("offers a site budget where there is none", () => {
+    answers({
+      budgets: { site: null, perPerson: null, tasks: [] },
+      siteUse: null,
+    });
+    renderIn("light", <AIUsagePage />);
+    expect(screen.getByText(/No monthly budget\./)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Set a site budget" }));
+    expect(
+      screen.getByRole("dialog", { name: "Monthly site budget" })
+    ).toBeTruthy();
+  });
+
+  it("shows the site budget and keeps each person's and each task's behind a disclosure", () => {
+    answers({});
+    renderIn("light", <AIUsagePage />);
+    expect(screen.getByText("$20 a month")).toBeTruthy();
+    const more = screen.getByRole("button", {
+      name: "Budgets for each person and task (none)",
+    });
+    expect(more.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByText("Each person")).toBeNull();
+    fireEvent.click(more);
+    expect(more.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText("Each person")).toBeTruthy();
+    expect(screen.getByText("Each task")).toBeTruthy();
+  });
+
+  it("breaks the cost down by task, then by person, in a table with its caption and total", () => {
+    answers({});
+    renderIn("light", <AIUsagePage />);
+    const table = screen.getByRole("table", { name: /Estimated cost by task/ });
+    expect(within(table).getByText("Test my key")).toBeTruthy();
+    expect(within(table).getByText("Alt text")).toBeTruthy();
+    expect(
+      within(table).getByRole("rowheader", { name: "Total" })
+    ).toBeTruthy();
+    const byPerson = screen.getByRole("button", { name: "Person" });
+    fireEvent.click(byPerson);
+    expect(byPerson.getAttribute("aria-pressed")).toBe("true");
+    const people = screen.getByRole("table", {
+      name: /Estimated cost by person/,
+    });
+    expect(within(people).getByText("Ada Lovelace")).toBeTruthy();
+  });
+
+  it("links the CSV of the month chosen, and leaves budgets and the meter out of an earlier month", () => {
+    answers({});
+    renderIn("light", <AIUsagePage />);
+    const csv = () => screen.getByRole("link", { name: "Download CSV" });
+    expect(csv().getAttribute("href")).toBe(
+      `/admin/api/plugins/@nextlyhq/plugin-ai/usage/csv?month=${MONTH}`
+    );
+    const month = screen.getByRole("combobox", {
+      name: "Month",
+    }) as HTMLSelectElement;
+    const earlier = month.options[1]?.value ?? "";
+    fireEvent.change(month, { target: { value: earlier } });
+    expect(csv().getAttribute("href")).toContain(`month=${earlier}`);
+    expect(
+      screen.queryByRole("heading", { name: "Monthly budgets" })
+    ).toBeNull();
+    expect(screen.queryByRole("progressbar")).toBeNull();
+  });
+
+  it("saves a changed budget as the whole set, the others as they were", async () => {
+    answers({
+      budgets: {
+        site: { limitMicroUsd: 20_000_000, limitUsd: "20" },
+        perPerson: { limitMicroUsd: 2_000_000, limitUsd: "2" },
+        tasks: [
+          {
+            owner: "@acme/x",
+            name: "alt-text",
+            limitMicroUsd: 5_000_000,
+            limitUsd: "5",
+          },
+        ],
+      },
+    });
+    write.mockResolvedValue({ message: "The AI budgets are saved.", item: {} });
+    renderIn("light", <AIUsagePage />);
+    fireEvent.click(screen.getByRole("button", { name: "Change site budget" }));
+    fireEvent.change(screen.getByLabelText("Amount in US dollars"), {
+      target: { value: "35.50" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(write).toHaveBeenCalled());
+    expect(write).toHaveBeenCalledWith({
+      plugin: "@nextlyhq/plugin-ai",
+      path: "/budgets",
+      method: "PUT",
+      body: {
+        site: "35.50",
+        perPerson: "2",
+        tasks: [{ owner: "@acme/x", name: "alt-text", limitUsd: "5" }],
+      },
+    });
+  });
+
+  it("refuses an amount that isn't one before anything is sent", () => {
+    answers({});
+    renderIn("light", <AIUsagePage />);
+    fireEvent.click(screen.getByRole("button", { name: "Change site budget" }));
+    const amount = screen.getByLabelText("Amount in US dollars");
+    fireEvent.change(amount, { target: { value: "twenty" } });
+    expect(amount.getAttribute("aria-invalid")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it.each(MODES)("takes its colours from the theme's tokens in %s", mode => {
+    answers({ siteUse: { ...SITE_USE, percent: 85, marksReached: [80] } });
+    const { container } = renderIn(mode, <AIUsagePage />);
+    expectThemeColours(container);
+  });
+});

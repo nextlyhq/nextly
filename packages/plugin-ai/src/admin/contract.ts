@@ -36,7 +36,7 @@ export const MODELS_PAGE = {
   label: "Models",
   icon: "Cpu",
   order: 10,
-  component: `${AI_PACKAGE}/admin#AIModelsPage`,
+  component: "@nextlyhq/plugin-ai/admin#AIModelsPage",
 } as const;
 
 /** The Usage page: what AI costs, budgets and prices. */
@@ -45,7 +45,7 @@ export const USAGE_PAGE = {
   label: "Usage",
   icon: "ChartColumn",
   order: 20,
-  component: `${AI_PACKAGE}/admin#AIUsagePage`,
+  component: "@nextlyhq/plugin-ai/admin#AIUsagePage",
 } as const;
 
 /** The routes the pages read and write, within the package's namespace. */

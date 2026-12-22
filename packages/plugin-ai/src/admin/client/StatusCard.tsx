@@ -1,0 +1,375 @@
+"use client";
+
+/**
+ * The top of the Models page: whether AI is set up and working, Test my key,
+ * and what the last test found, line by line.
+ *
+ * The button stays focusable while a test runs (`aria-disabled`, never
+ * `disabled`), so focus isn't lost; when the test ends, focus moves to the
+ * status heading and the result is said once, politely.
+ *
+ * @module admin/client/StatusCard
+ */
+import { Button } from "@nextlyhq/plugin-sdk/admin";
+import type { AIKeyTestCheck, AIModelRole } from "nextly/ai-contract";
+import { useEffect, useRef, useState, type JSX } from "react";
+
+import { ROLE_ORDER } from "../contract";
+
+import { Announcer, Disclosure, Panel } from "./parts";
+import { count, ROLE_WORDS, usd } from "./words";
+
+/** A finished test: its lines, and when it ended. */
+export interface FinishedTest {
+  readonly checks: readonly AIKeyTestCheck[];
+  readonly at: Date;
+}
+
+/** What the status says, decided from the providers and the last test. */
+export interface StatusFacts {
+  readonly providers: number;
+  readonly rolesWithModel: number;
+  /** A provider whose server variable isn't set and which has no saved key: its variable. */
+  readonly waitingFor: string | null;
+  /** A provider whose saved key can't be read, by name. */
+  readonly unreadable: string | null;
+}
+
+/** How many lines passed, failed and weren't tested, and what the test cost. */
+export function tally(checks: readonly AIKeyTestCheck[]): {
+  passed: number;
+  failed: number;
+  notTested: number;
+  costMicroUsd: number;
+} {
+  return {
+    passed: checks.filter(check => check.result === "passed").length,
+    failed: checks.filter(check => check.result === "failed").length,
+    notTested: checks.filter(check => check.result === "not-tested").length,
+    costMicroUsd: checks.reduce(
+      (sum, check) => sum + (check.costMicroUsd ?? 0),
+      0
+    ),
+  };
+}
+
+/** `10:02`, in the reader's own time. */
+function clock(at: Date): string {
+  return at.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+}
+
+/** "1 check", "2 checks". */
+function checks(n: number): string {
+  return `${count(n)} check${n === 1 ? "" : "s"}`;
+}
+
+/** The status heading and the line under it. */
+export function statusWords(
+  facts: StatusFacts,
+  test: FinishedTest | null,
+  nameOf: (provider: string) => string
+): { title: string; meta: string; tone: "ok" | "problem" | "quiet" } {
+  const summary = `${count(facts.providers)} provider${facts.providers === 1 ? "" : "s"} · ${facts.rolesWithModel} of 5 roles have a model`;
+  const failedLine = test?.checks.find(check => check.result === "failed");
+  if (failedLine) {
+    const failures = tally(test?.checks ?? []).failed;
+    return {
+      tone: "problem",
+      title: `AI isn’t working: ${checks(failures)} failed`,
+      meta: `Tasks that use ${nameOf(failedLine.provider)} are refused until its key works.`,
+    };
+  }
+  if (facts.unreadable !== null) {
+    return {
+      tone: "problem",
+      title: "AI isn’t working",
+      meta: `Tasks that use ${facts.unreadable} are refused until its key works.`,
+    };
+  }
+  if (facts.waitingFor !== null) {
+    return {
+      tone: "quiet",
+      title: "AI isn’t working yet",
+      meta: `Set ${facts.waitingFor} where the site is deployed, then restart the site and press Test my key.`,
+    };
+  }
+  if (test !== null) {
+    return {
+      tone: "ok",
+      title: "AI is set up and working",
+      meta: `${summary} · tested today at ${clock(test.at)}`,
+    };
+  }
+  return {
+    tone: "quiet",
+    title: "AI is set up",
+    meta: `${summary} · not tested yet`,
+  };
+}
+
+/** The lines in the order the page lists them: providers, then roles in order, each fallback after its role. */
+export function orderedChecks(
+  list: readonly AIKeyTestCheck[]
+): AIKeyTestCheck[] {
+  const rank = (check: AIKeyTestCheck): number =>
+    check.kind === "provider"
+      ? -1
+      : ROLE_ORDER.indexOf(check.role as AIModelRole) * 2 +
+        (check.fallback ? 1 : 0);
+  return [...list].sort((a, b) => rank(a) - rank(b));
+}
+
+/** What a line is of: a provider's key, or a role's model. */
+function lineWhat(
+  check: AIKeyTestCheck,
+  nameOf: (provider: string) => string
+): JSX.Element {
+  if (check.kind === "provider" || check.role === null) {
+    return <span>{nameOf(check.provider)} key</span>;
+  }
+  const role = ROLE_WORDS[check.role].name;
+  return (
+    <span>
+      {check.fallback ? `${role} fallback` : role}{" "}
+      <span className="break-all font-mono">{check.model}</span> ·{" "}
+      {nameOf(check.provider)}
+    </span>
+  );
+}
+
+const RESULT_WORDS = {
+  passed: "Passed",
+  failed: "Failed",
+  "not-tested": "Not tested",
+} as const;
+
+/** A mark for each result, beside its hidden word. */
+function ResultMark({
+  result,
+}: {
+  result: AIKeyTestCheck["result"];
+}): JSX.Element {
+  const tone =
+    result === "passed"
+      ? "text-success-text"
+      : result === "failed"
+        ? "text-danger-text"
+        : "text-muted-foreground";
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      className={`mt-0.5 h-4 w-4 shrink-0 ${tone}`}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+    >
+      <circle cx="12" cy="12" r="10" />
+      {result === "passed" ? <path d="m8 12 3 3 5-6" /> : null}
+      {result === "failed" ? <path d="m15 9-6 6M9 9l6 6" /> : null}
+      {result === "not-tested" ? <path d="M8 12h8" /> : null}
+    </svg>
+  );
+}
+
+export interface TestResultsProps {
+  test: FinishedTest;
+  nameOf: (provider: string) => string;
+  /** Enter a provider's key again, for a line whose saved key can't be read. */
+  onEnterKeyAgain: (provider: string) => void;
+}
+
+/** Each line of a finished test: what, how it went, time and cost, and what to do. */
+export function TestResults({
+  test,
+  nameOf,
+  onEnterKeyAgain,
+}: TestResultsProps): JSX.Element {
+  return (
+    <ul className="grid gap-3">
+      {orderedChecks(test.checks).map((check, index) => (
+        <li key={index} className="flex gap-2 text-sm">
+          <ResultMark result={check.result} />
+          <div className="grid min-w-0 gap-1">
+            <p className="text-foreground">
+              <span className="sr-only">{RESULT_WORDS[check.result]}: </span>
+              {lineWhat(check, nameOf)}
+              {check.result === "passed" && check.ms !== null ? (
+                <span className="text-muted-foreground">
+                  {" "}
+                  · {(check.ms / 1000).toFixed(1)} s
+                  {check.costMicroUsd === null
+                    ? ""
+                    : ` · ${usd(check.costMicroUsd)}`}
+                </span>
+              ) : null}
+            </p>
+            {check.result === "passed" ? null : (
+              <p className="text-muted-foreground">
+                {check.message}
+                {check.code === null ? null : (
+                  <span className="ml-1 font-mono text-xs">{check.code}</span>
+                )}
+              </p>
+            )}
+            {check.code === null ? null : (
+              <div className="flex flex-wrap items-center gap-3">
+                {check.code === "AI_KEY_UNREADABLE" ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => onEnterKeyAgain(check.provider)}
+                  >
+                    Enter the key again
+                  </Button>
+                ) : null}
+                {check.docs === null ? null : (
+                  <a
+                    href={check.docs}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-sm text-foreground underline underline-offset-2"
+                  >
+                    What to do ({check.code})
+                  </a>
+                )}
+              </div>
+            )}
+          </div>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** The summary of a finished test, as its strip says it. */
+export function testSummary(test: FinishedTest): string {
+  const t = tally(test.checks);
+  const parts =
+    t.failed > 0
+      ? [
+          `${count(t.failed)} failed`,
+          `${count(t.passed)} passed`,
+          `${count(t.notTested)} not tested`,
+        ]
+      : [
+          `${count(t.passed)} passed`,
+          `${count(t.notTested)} not tested`,
+          t.costMicroUsd > 0 && t.costMicroUsd < 10_000
+            ? "under $0.01 estimated"
+            : `${usd(t.costMicroUsd)} estimated`,
+        ];
+  return `Test my key, today at ${clock(test.at)}: ${parts.join(" · ")}`;
+}
+
+/** What is said aloud when a test ends. */
+export function testAnnouncement(test: FinishedTest): string {
+  const t = tally(test.checks);
+  return t.failed > 0
+    ? `${checks(t.failed)} failed. ${count(t.passed)} passed.`
+    : `${checks(t.passed)} passed. ${count(t.notTested)} not tested.`;
+}
+
+export interface StatusCardProps {
+  facts: StatusFacts;
+  nameOf: (provider: string) => string;
+  /** Run Test my key: the answer's lines, or null when the request failed. */
+  runTest: () => Promise<readonly AIKeyTestCheck[] | null>;
+  onEnterKeyAgain: (provider: string) => void;
+  /** The last finished test, kept by the page across re-renders. */
+  test: FinishedTest | null;
+  onTested: (test: FinishedTest) => void;
+}
+
+export function StatusCard({
+  facts,
+  nameOf,
+  runTest,
+  onEnterKeyAgain,
+  test,
+  onTested,
+}: StatusCardProps): JSX.Element {
+  const [running, setRunning] = useState(false);
+  const [open, setOpen] = useState(false);
+  const [said, setSaid] = useState("");
+  const heading = useRef<HTMLHeadingElement>(null);
+  const finished = useRef(false);
+  const words = statusWords(facts, test, nameOf);
+
+  useEffect(() => {
+    if (!finished.current) return;
+    finished.current = false;
+    heading.current?.focus();
+  }, [test]);
+
+  const press = async () => {
+    if (running) return;
+    setRunning(true);
+    const lines = await runTest();
+    setRunning(false);
+    if (lines === null) return;
+    const done: FinishedTest = { checks: lines, at: new Date() };
+    finished.current = true;
+    // A failure opens the results by itself: they say what to do.
+    setOpen(tally(lines).failed > 0);
+    setSaid(testAnnouncement(done));
+    onTested(done);
+  };
+
+  return (
+    <section aria-labelledby="ai-status-title">
+      <Panel>
+        <div className="flex flex-col gap-3 p-4 sm:flex-row sm:items-start sm:justify-between">
+          <div className="grid gap-1">
+            <h2
+              id="ai-status-title"
+              ref={heading}
+              tabIndex={-1}
+              className={
+                words.tone === "problem"
+                  ? "text-base font-semibold text-danger-text outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  : "text-base font-semibold text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              }
+            >
+              {words.title}
+            </h2>
+            <p className="text-sm text-muted-foreground">{words.meta}</p>
+          </div>
+          <Button
+            type="button"
+            aria-disabled={running || undefined}
+            aria-busy={running || undefined}
+            onClick={() => void press()}
+          >
+            {running ? "Testing…" : "Test my key"}
+          </Button>
+        </div>
+        {test === null ? null : (
+          <div className="grid gap-3 border-t border-border p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-sm text-foreground">{testSummary(test)}</p>
+              <Disclosure
+                open={open}
+                controls="ai-test-results"
+                onToggle={() => setOpen(value => !value)}
+              >
+                {open ? "Hide results" : "Show results"}
+              </Disclosure>
+            </div>
+            {open ? (
+              <div id="ai-test-results">
+                <TestResults
+                  test={test}
+                  nameOf={nameOf}
+                  onEnterKeyAgain={onEnterKeyAgain}
+                />
+              </div>
+            ) : null}
+          </div>
+        )}
+      </Panel>
+      <Announcer message={said} />
+    </section>
+  );
+}
