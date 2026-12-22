@@ -94,8 +94,32 @@ async function answerOf(
     }
     if (isApiError(error) && error.status === 404) return { kind: "not-found" };
     const blocked = choice === "approve" ? blockedBy(error) : null;
-    if (blocked === null) return { ...before, sendFailed: true };
+    if (blocked === null) return unsentAsItStands(about, before);
     return refusedAsItStands(about, blocked, before);
+  }
+}
+
+/**
+ * An answer whose reply never came. It may have reached the site, which may
+ * have decided and run the request before the reply was lost, so the request
+ * is read again: decided, it is shown as it stands; still open, the page says
+ * the answer may not have been sent and offers the answers again (an answer
+ * repeated for a request decided since is answered as decided already).
+ */
+async function unsentAsItStands(
+  about: string,
+  before: OwnState
+): Promise<ApprovalPageState> {
+  try {
+    const read = await readApproval(about);
+    if (read.view !== "own") {
+      return { kind: "not-you", signedInAs: read.signedInAs };
+    }
+    const open =
+      read.state === "waiting" || (read.state === "approved" && !read.running);
+    return open ? { ...own(read), sendFailed: true } : own(read);
+  } catch {
+    return { ...before, sendFailed: true };
   }
 }
 

@@ -430,16 +430,29 @@ describe("an approval the server can't take now", () => {
     expect(screen.getByRole("button", { name: "Don’t allow" })).toBeEnabled();
   });
 
-  it("says an answer that couldn't be sent wasn't, and keeps both answers", async () => {
+  it("says an answer may not have been sent when the request still waits, and keeps both answers", async () => {
     decision = () => Promise.reject(new TypeError("Failed to fetch"));
     open();
     await userEvent.click(
       await screen.findByRole("button", { name: "Approve" })
     );
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Your answer wasn’t sent."
+      "Your answer may not have been sent. Check your connection, then try again."
     );
     expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled();
+    // The request is read again before the answers are offered again.
+    expect(calls).toEqual(["read req-1", "approve req-1", "read req-1"]);
+  });
+
+  it("shows the request as it stands when the answer reached the site but its reply was lost", async () => {
+    open();
+    const approve = await screen.findByRole("button", { name: "Approve" });
+    decision = () => Promise.reject(new TypeError("Failed to fetch"));
+    read = () => Promise.resolve(request({ state: "ran", ...DECIDED }));
+    await userEvent.click(approve);
+    expect(await screen.findByText("Done")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Don’t allow" })).toBeNull();
   });
 });
 

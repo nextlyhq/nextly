@@ -591,7 +591,7 @@ function OwnRequest({
         <>
           {state.sendFailed ? (
             <p role="alert" className="text-sm leading-5 text-danger-text">
-              It wasn’t started. Check your connection, then try again.
+              It may not have started. Check your connection, then try again.
             </p>
           ) : null}
           <Button
@@ -614,7 +614,8 @@ function OwnRequest({
         <>
           {state.sendFailed ? (
             <p role="alert" className="text-sm leading-5 text-danger-text">
-              Your answer wasn’t sent. Check your connection, then try again.
+              Your answer may not have been sent. Check your connection, then
+              try again.
             </p>
           ) : null}
           <p className={META}>{askedFromLine(view, times)}</p>
