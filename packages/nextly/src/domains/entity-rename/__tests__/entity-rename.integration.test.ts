@@ -451,6 +451,18 @@ async function seedHistory(
     entryId: kind === "collection" ? entryId : "",
     pinnedAt: now,
   });
+  // A collection's own pin in the Content panel, beside its entry's: it
+  // follows the rename too (counted by the declaration's kinds).
+  if (kind === "collection") {
+    await adapter.insert("nextly_dashboard_pins", {
+      id: randomUUID(),
+      userId: ANA.id,
+      targetType: "collection-list",
+      targetSlug: slug,
+      entryId: "",
+      pinnedAt: now,
+    });
+  }
   // A person's record of having opened the document: an entry's is kind
   // "entry", a Single's names its slug alone.
   await adapter.insert("nextly_recent_items", {

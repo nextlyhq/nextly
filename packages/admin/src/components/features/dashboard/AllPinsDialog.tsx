@@ -31,6 +31,7 @@ import {
 } from "@admin/components/ui";
 import { Link } from "@admin/components/ui/link";
 import {
+  isDocumentPin,
   targetOfPin,
   useDashboardPins,
   useRemoveUnreadablePins,
@@ -157,7 +158,10 @@ function PinsBody(): JSX.Element {
       </div>
     );
   }
-  const { shown, unreadableCount } = pins.data;
+  // The dashboard's pins are documents; a whole collection's pin belongs to
+  // the Content panel and is not listed here.
+  const shown = pins.data.shown.filter(isDocumentPin);
+  const { unreadableCount } = pins.data;
   return (
     <div className="flex min-h-0 flex-col gap-3">
       {unreadableCount > 0 && (

@@ -175,16 +175,25 @@ export function DynamicCollectionNav({
                   togglePin(collection.name);
                   e.currentTarget.blur();
                 }}
+                // Named for the collection it pins ("Pin Posts").
                 aria-label={
-                  collectionPinned ? "Unpin collection" : "Pin collection"
+                  collectionPinned
+                    ? `Unpin ${displayName}`
+                    : `Pin ${displayName}`
                 }
                 aria-pressed={collectionPinned}
-                title={collectionPinned ? "Unpin collection" : "Pin collection"}
-                className={
+                title={
                   collectionPinned
-                    ? "opacity-100 text-sidebar-accent-foreground"
-                    : ""
+                    ? `Unpin ${displayName}`
+                    : `Pin ${displayName}`
                 }
+                // Always shown where nothing can hover (a touch screen), as
+                // well as on hover and keyboard focus.
+                className={cn(
+                  "[@media(hover:none)]:opacity-100",
+                  collectionPinned &&
+                    "opacity-100 text-sidebar-accent-foreground"
+                )}
               >
                 <Bookmark
                   className={

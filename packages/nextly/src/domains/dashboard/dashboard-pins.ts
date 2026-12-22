@@ -1,5 +1,8 @@
 /**
- * The entries and Singles each reader pinned to their dashboard.
+ * What each person pinned: entries and Singles, which the dashboard shows,
+ * and whole collections, which the Content panel shows beside the Singles.
+ * One store, so a Single pinned in either place shows in both, and one limit
+ * over every kind.
  *
  * A thin repository over `nextly_dashboard_pins`: it stores and reads pins,
  * and decides nothing about who may pin what or which pins a reader is shown;
@@ -65,18 +68,25 @@ export function dashboardPinsPresent(
   return present(via);
 }
 
-/** What a pin names: an entry of a collection, or a Single. */
+/**
+ * What a pin names: an entry of a collection, a Single, or a whole collection
+ * (`collection-list`, the Content panel's pin of the collection itself).
+ */
 export type PinTarget =
   | { targetType: "collection"; targetSlug: string; entryId: string }
-  | { targetType: "single"; targetSlug: string };
+  | { targetType: "single"; targetSlug: string }
+  | { targetType: "collection-list"; targetSlug: string };
+
+/** The kinds a pin is stored as. */
+export type PinTargetType = PinTarget["targetType"];
 
 /** One reader's pin, as stored. */
 export interface DashboardPin {
   id: string;
   userId: string;
-  targetType: "collection" | "single";
+  targetType: PinTargetType;
   targetSlug: string;
-  /** The pinned entry's id; "" for a Single. */
+  /** The pinned entry's id; "" for a Single or a whole collection. */
   entryId: string;
   pinnedAt: Date;
 }
@@ -96,9 +106,9 @@ export interface DashboardPinsDb extends TableProbe {
 }
 
 /**
- * A target's columns. A Single has no entry, so its `entryId` is "" rather
- * than NULL: the unique index over (reader, target) then holds on every
- * dialect without a partial index.
+ * A target's columns. A Single or a whole collection has no entry, so its
+ * `entryId` is "" rather than NULL: the unique index over (reader, target)
+ * then holds on every dialect without a partial index.
  */
 interface PinColumns {
   targetType: string;
@@ -232,10 +242,11 @@ export class DashboardPins {
 
 /**
  * Remove every reader's pins of a deleted target, on the delete's own
- * transaction: one entry (`entryId`), or every entry of a deleted collection,
- * or a deleted Single (`entryId` absent). Skipped when `present` says the
- * table does not exist yet: the caller asked before opening its transaction,
- * where a statement against a missing table would abort it on PostgreSQL.
+ * transaction: one entry (`entryId`), or a deleted collection's pins, every
+ * entry of it and the collection itself, or a deleted Single (`entryId`
+ * absent). Skipped when `present` says the table does not exist yet: the
+ * caller asked before opening its transaction, where a statement against a
+ * missing table would abort it on PostgreSQL.
  */
 export async function deletePinsOfTarget(
   tx: Pick<DashboardPinsDb, "delete">,
@@ -247,9 +258,14 @@ export async function deletePinsOfTarget(
   }
 ): Promise<number> {
   if (!present) return 0;
+  // A whole collection deleted takes its own pin with its entries' pins.
+  const kinds =
+    target.targetType === "collection" && target.entryId === undefined
+      ? ["collection", "collection-list"]
+      : [target.targetType];
   return tx.delete(DASHBOARD_PINS_TABLE, {
     and: [
-      { column: "targetType", op: "=", value: target.targetType },
+      { column: "targetType", op: "IN", value: kinds },
       { column: "targetSlug", op: "=", value: target.targetSlug },
       ...(target.entryId === undefined
         ? []

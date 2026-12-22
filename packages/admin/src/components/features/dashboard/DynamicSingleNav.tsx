@@ -188,7 +188,11 @@ function SingleNavRow(props: SingleNavRowProps): React.JSX.Element {
       </Tooltip>
       {removed ? <RemovedFromCodeDescription {...removed} /> : null}
       {!collapsed && (
-        <SinglePinAction pinned={props.pinned} onToggle={props.onTogglePin} />
+        <SinglePinAction
+          name={displayName}
+          pinned={props.pinned}
+          onToggle={props.onTogglePin}
+        />
       )}
     </SidebarMenuItem>
   );
@@ -286,13 +290,17 @@ const SingleNavLink = React.forwardRef<
 
 /** A Single's pin, drawn while the list is open. */
 function SinglePinAction({
+  name,
   pinned,
   onToggle,
 }: {
+  /** The Single's name as the row shows it, which names the control. */
+  name: string;
   pinned: boolean;
   onToggle: () => void;
 }): React.JSX.Element {
-  const label = pinned ? "Unpin single" : "Pin single";
+  // Named for the item it pins, so a screen reader says which ("Pin Homepage").
+  const label = pinned ? `Unpin ${name}` : `Pin ${name}`;
   return (
     <SidebarMenuAction
       showOnHover={!pinned}
@@ -305,7 +313,12 @@ function SinglePinAction({
       aria-label={label}
       aria-pressed={pinned}
       title={label}
-      className={pinned ? "opacity-100 text-sidebar-accent-foreground" : ""}
+      // Always shown where nothing can hover (a touch screen), as well as on
+      // hover and keyboard focus.
+      className={cn(
+        "[@media(hover:none)]:opacity-100",
+        pinned && "opacity-100 text-sidebar-accent-foreground"
+      )}
     >
       <Bookmark
         className={

@@ -1,7 +1,8 @@
 /**
- * The signed-in reader's dashboard pins: the entries and Singles they keep to
- * come back to, read from and written to the server so they follow the reader
- * across devices.
+ * The signed-in reader's pins: the entries and Singles they keep to come back
+ * to on the dashboard, and the whole collections and Singles they keep at the
+ * top of the Content panel, read from and written to the server so they
+ * follow the reader across devices. One store and one limit for every kind.
  *
  * The server decides what a reader is shown (a pin they may no longer read is
  * left out of the titled list and only counted, never named) and refuses a
@@ -25,16 +26,20 @@ const DASHBOARD_PINS_KEY = ["dashboard", "pins"] as const;
 
 const PINS_PATH = "/dashboard/pins";
 
-/** What a pin names: an entry of a collection, or a Single. */
+/**
+ * What a pin names: an entry of a collection, a Single, or a whole collection
+ * (`collection-list`, the Content panel's pin of the collection itself).
+ */
 export type PinTarget =
   | { targetType: "collection"; targetSlug: string; entryId: string }
-  | { targetType: "single"; targetSlug: string };
+  | { targetType: "single"; targetSlug: string }
+  | { targetType: "collection-list"; targetSlug: string };
 
 /** One pin as the reader is shown it. */
 export interface ShownPin {
-  targetType: "collection" | "single";
+  targetType: PinTarget["targetType"];
   targetSlug: string;
-  /** The pinned entry's id; "" for a Single. */
+  /** The pinned entry's id; "" for a Single or a whole collection. */
   entryId: string;
   title: string;
   /** Its collection's or Single's icon, where it names one. */
@@ -56,13 +61,25 @@ interface ReaderPins {
 
 /** What a shown pin names, as a pin or an unpin sends it. */
 export function targetOfPin(pin: ShownPin): PinTarget {
-  return pin.targetType === "single"
-    ? { targetType: "single", targetSlug: pin.targetSlug }
-    : {
-        targetType: "collection",
-        targetSlug: pin.targetSlug,
-        entryId: pin.entryId,
-      };
+  if (pin.targetType === "single") {
+    return { targetType: "single", targetSlug: pin.targetSlug };
+  }
+  if (pin.targetType === "collection-list") {
+    return { targetType: "collection-list", targetSlug: pin.targetSlug };
+  }
+  return {
+    targetType: "collection",
+    targetSlug: pin.targetSlug,
+    entryId: pin.entryId,
+  };
+}
+
+/**
+ * Whether a shown pin names a document, an entry or a Single, which the
+ * dashboard lists; a whole collection's pin is the Content panel's alone.
+ */
+export function isDocumentPin(pin: Pick<ShownPin, "targetType">): boolean {
+  return pin.targetType !== "collection-list";
 }
 
 /** Whether a shown pin names `target`. */

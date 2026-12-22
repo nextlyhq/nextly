@@ -17,11 +17,20 @@
  * pin whose target no longer exists is removed when the pins are read, so it
  * never costs the reader one of their pins.
  *
+ * A whole collection's pin (`collection-list`, the Content panel's) is judged
+ * the same way at the collection's level: shown while the reader may read the
+ * collection, headed by its label, kept while they may not, and removed once
+ * the collection is gone.
+ *
  * @module services/dashboard/dashboard-pins-service
  */
 
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
+import {
+  readAccessCaller,
+  readableEntities,
+} from "../../auth/entity-read-access";
 import { container } from "../../di/container";
 import {
   type DashboardPin,
@@ -54,10 +63,22 @@ export interface ShownPin extends DocumentHeading {
   pinnedAt: string;
 }
 
+/**
+ * A whole collection's pin as the reader is shown it: the collection, headed
+ * by its label and icon. The Content panel's alone; the dashboard lists
+ * documents.
+ */
+export interface ShownCollectionPin extends DocumentHeading {
+  targetType: "collection-list";
+  targetSlug: string;
+  entryId: "";
+  pinnedAt: string;
+}
+
 /** The reader's pins: those they may read, and how many they no longer may. */
 interface ReaderPins {
   /** The pins they may read, newest first, each with its heading. */
-  shown: ShownPin[];
+  shown: (ShownPin | ShownCollectionPin)[];
   /**
    * How many of their pins name documents that exist but they may not read
    * now: a count alone, so no target of one leaves the server; they are
@@ -74,10 +95,20 @@ interface SortedPins {
   unreadable: DashboardPin[];
 }
 
+/** A pin of a document: an entry or a Single, which a heading names. */
+type DocumentPinFields = Pick<DashboardPin, "targetSlug" | "entryId"> & {
+  targetType: "collection" | "single";
+};
+
+/** Whether a stored pin names a document rather than a whole collection. */
+function isDocumentPin<T extends Pick<DashboardPin, "targetType">>(
+  pin: T
+): pin is T & { targetType: "collection" | "single" } {
+  return pin.targetType !== "collection-list";
+}
+
 /** The document a stored pin names, as the headings are keyed. */
-function refOf(
-  pin: Pick<DashboardPin, "targetType" | "targetSlug" | "entryId">
-): DocumentRef {
+function refOf(pin: DocumentPinFields): DocumentRef {
   return {
     kind: pin.targetType,
     slug: pin.targetSlug,
@@ -85,15 +116,44 @@ function refOf(
   };
 }
 
+/**
+ * The key a pin's target is filed under: a document's heading key, or the
+ * collection itself for a whole collection's pin.
+ */
+function pinKey(
+  pin: Pick<DashboardPin, "targetType" | "targetSlug" | "entryId">
+): string {
+  return isDocumentPin(pin)
+    ? headingKey(refOf(pin))
+    : JSON.stringify(["collection-list", pin.targetSlug]);
+}
+
 /** A stored pin as the target the repository takes. */
 function targetOf(pin: DashboardPin): PinTarget {
-  return pin.targetType === "single"
-    ? { targetType: "single", targetSlug: pin.targetSlug }
-    : {
-        targetType: "collection",
-        targetSlug: pin.targetSlug,
-        entryId: pin.entryId,
-      };
+  if (pin.targetType === "single") {
+    return { targetType: "single", targetSlug: pin.targetSlug };
+  }
+  if (pin.targetType === "collection-list") {
+    return { targetType: "collection-list", targetSlug: pin.targetSlug };
+  }
+  return {
+    targetType: "collection",
+    targetSlug: pin.targetSlug,
+    entryId: pin.entryId,
+  };
+}
+
+/** A collection's plural label from its registry record, else its slug. */
+function collectionLabel(record: unknown, slug: string): string {
+  const labels =
+    typeof record === "object" && record !== null
+      ? (record as { labels?: unknown }).labels
+      : undefined;
+  const plural =
+    typeof labels === "object" && labels !== null
+      ? (labels as { plural?: unknown }).plural
+      : undefined;
+  return typeof plural === "string" && plural !== "" ? plural : slug;
 }
 
 class DashboardPinsService {
@@ -103,14 +163,18 @@ class DashboardPinsService {
   ) {}
 
   /**
-   * The reader's pins they may read, newest first, each with its heading. One
-   * read per collection, for every pinned entry of it at once, as the reader.
+   * The reader's pins of documents they may read, entries and Singles, newest
+   * first, each with its heading: what the dashboard lists, which never shows
+   * a whole collection's pin. One read per collection, for every pinned entry
+   * of it at once, as the reader.
    *
    * Reading the pins first removes the reader's orphans, pins whose target no
    * longer exists, so they are neither shown nor counted against the limit.
    */
   async list(caller: ReadCaller): Promise<ShownPin[]> {
-    return (await this.read(caller)).shown;
+    return (await this.read(caller)).shown.filter(
+      (pin): pin is ShownPin => pin.targetType !== "collection-list"
+    );
   }
 
   /**
@@ -125,13 +189,24 @@ class DashboardPinsService {
   async read(caller: ReadCaller): Promise<ReaderPins> {
     const { readable, unreadable } = await this.sorted(caller);
     return {
-      shown: readable.map(({ pin, heading }) => ({
-        targetType: pin.targetType,
-        targetSlug: pin.targetSlug,
-        entryId: pin.entryId,
-        ...heading,
-        pinnedAt: new Date(pin.pinnedAt).toISOString(),
-      })),
+      shown: readable.map(({ pin, heading }) => {
+        const pinnedAt = new Date(pin.pinnedAt).toISOString();
+        return isDocumentPin(pin)
+          ? {
+              targetType: pin.targetType,
+              targetSlug: pin.targetSlug,
+              entryId: pin.entryId,
+              ...heading,
+              pinnedAt,
+            }
+          : {
+              targetType: "collection-list" as const,
+              targetSlug: pin.targetSlug,
+              entryId: "" as const,
+              ...heading,
+              pinnedAt,
+            };
+      }),
       unreadableCount: unreadable.length,
     };
   }
@@ -167,18 +242,57 @@ class DashboardPinsService {
   private async sorted(caller: ReadCaller): Promise<SortedPins> {
     const pins = await this.livePins(caller.user.id);
     if (pins.length === 0) return { readable: [], unreadable: [] };
-    const headings = await readableHeadings(
-      pins.map(refOf),
-      caller,
-      this.registries
-    );
+    const [documents, collections] = await Promise.all([
+      readableHeadings(
+        pins.filter(isDocumentPin).map(refOf),
+        caller,
+        this.registries
+      ),
+      this.collectionHeadings(
+        pins.filter(pin => !isDocumentPin(pin)).map(pin => pin.targetSlug),
+        caller
+      ),
+    ]);
     const sorted: SortedPins = { readable: [], unreadable: [] };
     for (const pin of pins) {
-      const heading = headings.get(headingKey(refOf(pin)));
+      const heading = isDocumentPin(pin)
+        ? documents.get(headingKey(refOf(pin)))
+        : collections.get(pin.targetSlug);
       if (heading === undefined) sorted.unreadable.push(pin);
       else sorted.readable.push({ pin, heading });
     }
     return sorted;
+  }
+
+  /**
+   * The headings of the collections among `slugs` the reader may read now,
+   * by slug: the collection's plural label and icon. One access read for all
+   * of them, as the reader; a collection they may not read has none.
+   */
+  private async collectionHeadings(
+    slugs: readonly string[],
+    caller: ReadCaller
+  ): Promise<Map<string, DocumentHeading>> {
+    const headings = new Map<string, DocumentHeading>();
+    if (slugs.length === 0) return headings;
+    const readable = await readableEntities(
+      [...new Set(slugs)],
+      readAccessCaller(caller)
+    );
+    await Promise.all(
+      [...new Set(slugs)]
+        .filter(slug => readable.has(slug))
+        .map(async slug => {
+          const record = await this.registries.getCollectionBySlug(slug);
+          if (record === null) return;
+          const icon = record.admin?.icon;
+          headings.set(slug, {
+            title: collectionLabel(record, slug),
+            ...(typeof icon === "string" && icon !== "" ? { icon } : {}),
+          });
+        })
+    );
+    return headings;
   }
 
   /**
@@ -210,6 +324,13 @@ class DashboardPinsService {
     caller: ReadCaller,
     target: PinTarget
   ): Promise<boolean> {
+    if (target.targetType === "collection-list") {
+      const headings = await this.collectionHeadings(
+        [target.targetSlug],
+        caller
+      );
+      return headings.has(target.targetSlug);
+    }
     const ref = refOf({
       targetType: target.targetType,
       targetSlug: target.targetSlug,
@@ -238,14 +359,14 @@ class DashboardPinsService {
     const pins = await this.pins.list(userId);
     if (pins.length === 0) return pins;
     const live = await this.existingTargets(pins);
-    const orphans = pins.filter(pin => !live.has(headingKey(refOf(pin))));
+    const orphans = pins.filter(pin => !live.has(pinKey(pin)));
     await Promise.all(
       orphans.map(pin => this.pins.unpin(userId, targetOf(pin)))
     );
-    return pins.filter(pin => live.has(headingKey(refOf(pin))));
+    return pins.filter(pin => live.has(pinKey(pin)));
   }
 
-  /** The targets among `pins` that still exist, by {@link headingKey}. */
+  /** The targets among `pins` that still exist, by {@link pinKey}. */
   private async existingTargets(
     pins: readonly DashboardPin[]
   ): Promise<Set<string>> {
@@ -264,7 +385,26 @@ class DashboardPinsService {
         pins.filter(pin => pin.targetType === "single").map(p => p.targetSlug)
       ),
     ];
+    const lists = [
+      ...new Set(
+        pins
+          .filter(pin => pin.targetType === "collection-list")
+          .map(pin => pin.targetSlug)
+      ),
+    ];
     await Promise.all([
+      // A whole collection's pin lives while the collection does.
+      ...lists.map(async slug => {
+        if ((await this.registries.getCollectionBySlug(slug)) !== null) {
+          live.add(
+            pinKey({
+              targetType: "collection-list",
+              targetSlug: slug,
+              entryId: "",
+            })
+          );
+        }
+      }),
       ...[...entries].map(async ([slug, ids]) => {
         // A collection that is gone takes every entry of it with it.
         if ((await this.registries.getCollectionBySlug(slug)) === null) return;

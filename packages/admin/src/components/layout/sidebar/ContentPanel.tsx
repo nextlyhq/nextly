@@ -4,8 +4,10 @@
  * person's Recent items (`RecentItems`), hidden when they have none; the
  * Views' place, which today holds "Waiting for my review" where reviews can
  * wait for the reader; then the Content menu's headings as the server arranges
- * them for the reader (`ContentCollections`). Pinned takes its place between
- * the Views and the headings as it arrives. Each
+ * them for the reader (`ContentCollections`). Pinned (`PinnedItems`), the
+ * collections and Singles the person pinned, in pin order, sits after Recent
+ * and before the headings, and a pinned item is not drawn again in its group.
+ * Each
  * of the site's groups holds its collections and Singles together; the types
  * that name none sit under Collections and then Singles; a plugin placed in
  * the menu has a folded group of its own.
@@ -36,6 +38,7 @@ import {
 
 import { ContentCollections } from "./ContentCollections";
 import { useContentFolds } from "./lib/content-folds";
+import { PinnedItems, pinnedKey, usePinnedItems } from "./PinnedItems";
 import { PanelGhostRows } from "./RailColumn";
 import { RECENT_IN_PANEL, RecentItems } from "./RecentItems";
 import { PaletteSearchBox } from "./SidebarSearch";
@@ -130,6 +133,13 @@ export function ContentPanel({
 
   // How many plugin menu items each heading lists, beside its types.
   const pluginTotals = usePluginMatchCounts("");
+  // The person's pins the panel lists, oldest pin first, and their keys,
+  // which their groups leave out.
+  const pinnedItems = usePinnedItems({
+    collections: collections.items,
+    singles: singles.items,
+  });
+  const pinnedKeys = new Set(pinnedItems.map(pinnedKey));
 
   return (
     <div className="space-y-4 px-4 py-6">
@@ -157,6 +167,7 @@ export function ContentPanel({
           <PanelGhostRows />
         ) : (
           <>
+            <PinnedItems items={pinnedItems} isActive={isActive} />
             {leadsWithReviews ? (
               <WaitingForReviewLink isActive={isActive} />
             ) : null}
@@ -176,6 +187,7 @@ export function ContentPanel({
               }}
               isActive={isActive}
               folds={folds}
+              pinned={pinnedKeys}
             />
           </>
         )}
