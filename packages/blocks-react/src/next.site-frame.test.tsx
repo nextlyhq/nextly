@@ -44,6 +44,17 @@ vi.mock("nextly/runtime", async importActual => {
       }
     ),
     releaseBoundedRevalidate: vi.fn(async () => 42),
+    // A site whose languages other than its default are served under a
+    // prefix, as its i18n settings would make the address.
+    servedAddress: vi.fn(
+      async (
+        path: string,
+        language: { locale?: string; fromSegment: boolean }
+      ) =>
+        language.fromSegment && language.locale !== undefined
+          ? `/${language.locale}${path}`
+          : path
+    ),
     // The start a frame waits for where its route reads through no reader of
     // its own; a case stands in a failing one.
     requireNextlyOnceStarted: vi.fn(async () => ({})),
