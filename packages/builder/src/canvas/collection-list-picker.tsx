@@ -30,7 +30,7 @@ import type {
 } from "../inspector/content/content-services";
 import { radioGroupStep } from "../shared/roving-radios";
 
-import { isTextEntry } from "./canvas-escape";
+import { isTextEntry, startedOnNothing } from "./canvas-escape";
 import {
   planStartingList,
   type ItemSource,
@@ -173,12 +173,6 @@ export interface CollectionListPickerProps {
   readonly onDone?: () => void;
 }
 
-/** Whether an element is a document's body or root: focus on nothing. */
-function isPageRoot(element: Element): boolean {
-  const doc = element.ownerDocument;
-  return element === doc.body || element === doc.documentElement;
-}
-
 /**
  * Whether something takes typed text: a field, a select, a block's text
  * being edited in place, or a widget that says it is a text box.
@@ -214,7 +208,10 @@ function heldBy(element: Element | null): string | null {
  */
 function focusIsFree(picker: HTMLElement, openedOn: OpenedOn): boolean {
   const active = picker.ownerDocument.activeElement;
-  if (active === null || isPageRoot(active) || picker.contains(active)) {
+  if (
+    startedOnNothing(active) ||
+    (active !== null && picker.contains(active))
+  ) {
     return true;
   }
   if (active === openedOn.element && heldBy(active) === openedOn.held) {
