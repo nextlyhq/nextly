@@ -14,7 +14,12 @@ import {
   requestKeyStore,
 } from "../keys/routes";
 import type { KeyStore, ProviderKeyView } from "../keys/store";
-import type { AIProviderKind, ResolvedOptions } from "../options";
+import {
+  isSetUp,
+  NOT_SET_UP_NOTE,
+  type AIProviderKind,
+  type ResolvedOptions,
+} from "../options";
 
 import { MODEL_LIST } from "./model-list";
 import { proposedModels } from "./models";
@@ -44,6 +49,11 @@ type RoleView =
 
 /** Everything the AI settings show about providers, keys and roles. */
 interface AISettingsStatus {
+  /**
+   * Why AI can't run yet, while the config names no provider: what to add
+   * and where. Null once a provider is named.
+   */
+  readonly providerNeeded: string | null;
   /** Whether keys may be saved here; false when the config turned it off. */
   readonly storedKeys: boolean;
   readonly providers: readonly ProviderView[];
@@ -104,6 +114,7 @@ async function statusOf(
     image: view("image"),
   };
   return {
+    providerNeeded: isSetUp(options) ? null : NOT_SET_UP_NOTE,
     storedKeys: options.storedKeys,
     providers: options.providers.map((provider, index) => {
       const list = MODEL_LIST[provider.kind];
