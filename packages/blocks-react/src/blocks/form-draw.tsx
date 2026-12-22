@@ -1074,12 +1074,15 @@ function control(field: FormFieldDrawing, args: FieldDrawArgs): ReactElement {
 function drawField(field: FormFieldDrawing, args: FieldDrawArgs): ReactElement {
   const { id, partClass } = args;
   if (field.kind === "hidden") {
+    // No `value` of React's: a provider's script fills it in the browser (a
+    // browser token, a value read from the page), and a value React owned
+    // would be set back to empty whenever React drew the form again (a
+    // router refresh), so the send would go without it. It starts empty.
     const input = (
       <input
         key={id}
         type="hidden"
         name={field.name}
-        value=""
         {...providerData(field)}
       />
     );
