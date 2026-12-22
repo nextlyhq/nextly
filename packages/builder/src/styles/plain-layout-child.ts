@@ -600,7 +600,7 @@ function fitKept(
  * in Spacing; either one already moved the block at this device, so both
  * count. Any other margin is spacing.
  */
-function ownPlace(tiers: LayoutTiers, device: string): boolean {
+export function ownPlace(tiers: LayoutTiers, device: string): boolean {
   const own = tiers.own(device);
   return (
     INLINE_MARGINS.some(

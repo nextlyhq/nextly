@@ -153,7 +153,8 @@ export interface SiteToken {
   group?: string;
   /**
    * What a spacing value is for, which the editor's padding, margin and gap
-   * lists offer it by. Display-only, as `group` is. Absent, its name says.
+   * lists offer it by, or that the value is a width, which its width lists
+   * offer. Display-only, as `group` is. Absent, its name says.
    */
   purpose?: TokenPurpose;
   /**

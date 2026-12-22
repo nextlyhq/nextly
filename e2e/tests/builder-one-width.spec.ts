@@ -151,11 +151,12 @@ test.describe("one Width, under Inside its parent", () => {
     await openEditor(page, id);
     await selectBlock(page, IMAGE);
 
-    await expect(width(page).getByRole("radio")).toHaveText([
-      "Fill",
-      "Fit",
-      "Fixed",
-    ]);
+    // The choices are icons, each named for what it does.
+    const choices = width(page).getByRole("radio");
+    await expect(choices).toHaveCount(3);
+    for (const [index, name] of ["Fill", "Fit", "Fixed"].entries()) {
+      await expect(choices.nth(index)).toHaveAccessibleName(name);
+    }
     await expect.poll(() => rows(page, "size")).not.toContain("width");
     expect(await rows(page, "size")).toEqual(
       expect.arrayContaining(["minWidth", "maxWidth"])
