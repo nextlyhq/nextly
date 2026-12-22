@@ -467,17 +467,26 @@ describe.each(getConfiguredTestDialects())(
         ).toEqual([true, false]);
       });
 
-      it("refuses a delete in a transaction while the companion's readiness is not yet known", async () => {
+      it("judges a delete in a transaction in each language while the companion's readiness is not yet known", async () => {
         const t = await boot(dialect);
-        const { withGerman } = await seed(t, NOT_GERMAN);
+        const { withGerman, englishOnly } = await seed(t, NOT_GERMAN);
         // As after a restart, or once a companion is replaced: nothing is
-        // remembered about the translation table, and inside a transaction
-        // it cannot be looked for, so the entry's languages are not known
-        // and the delete is refused (409) rather than judged by a guess.
+        // remembered about the translation table. Inside a transaction it is
+        // looked for on that transaction's own connection, so the entry's
+        // languages are still read and each is asked: the rule refusing
+        // German refuses the entry holding German (403) and lets the
+        // English-only one go. A lookup sent to the pool instead is reported
+        // by the suite's transaction-escape check.
         forgetCompanionReadiness(t.adapter);
 
-        expect(await deletedInTransaction(t, NOT_GERMAN, withGerman)).toBe(409);
-        expect(await stillThere(t, NOT_GERMAN, withGerman)).toBe(true);
+        expect(await deletedInTransaction(t, NOT_GERMAN, withGerman)).toBe(403);
+        forgetCompanionReadiness(t.adapter);
+        expect(await deletedInTransaction(t, NOT_GERMAN, englishOnly)).toBe(
+          "deleted"
+        );
+        expect(
+          await remaining(t, NOT_GERMAN, [withGerman, englishOnly])
+        ).toEqual([true, false]);
       });
 
       it("refuses deleting an entry that gains German content by the time its row is locked", async () => {
