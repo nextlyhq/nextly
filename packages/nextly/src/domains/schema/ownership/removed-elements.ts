@@ -45,6 +45,8 @@ import {
 } from "../extension/active-schema";
 import type { SchemaOwner } from "../extension/types";
 import type { Deletion } from "../migrate/data-loss-consent";
+import { readStatement } from "../migrate/file-deletions/read-statement";
+import { statementTokens } from "../migrate/split-sql";
 import type {
   NextlySchemaSnapshot,
   Operation,
@@ -801,7 +803,7 @@ export function indexesLeftStanding(args: {
   if (args.dialect !== "sqlite") return [];
   return args.going.filter(index => {
     const at = args.statements.findIndex(statement =>
-      dropsColumn(statement, index.table, index.columns[0] ?? "")
+      dropsColumn(statement, index.table, index.columns[0] ?? "", args.dialect)
     );
     const before = [
       ...args.earlier,
@@ -827,22 +829,63 @@ function standsAfter(
     const rebuilt = rebuiltTables(statements.slice(at, at + 4), dialect);
     if (rebuilt.some(table => fold(table) === fold(index.table))) {
       stands = false;
-    } else if (dropsIndex([statement], index.name)) {
-      stands = false;
-    } else if (createsIndex(statement, index.name)) {
-      stands = true;
+    } else {
+      const act = indexStatement(statement, index.name, dialect);
+      if (act === "drop") stands = false;
+      if (act === "create") stands = true;
     }
   }
   return stands;
 }
 
-/** Whether `statement` creates an index named `name`. */
-function createsIndex(statement: string, name: string): boolean {
-  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(
-    `^\\s*CREATE\\s+(?:UNIQUE\\s+)?INDEX\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?["\`\\[]?${escaped}["\`\\]]?(?![\\w$])`,
-    "i"
-  ).test(statement);
+/**
+ * Whether `statement` drops or creates an index named `name` (`DROP INDEX [IF EXISTS] n`,
+ * `CREATE [UNIQUE] INDEX [IF NOT EXISTS] n`), read with the one statement tokenizer
+ * (`statementTokens`), which skips comments and reads quoted names as the server does; undefined
+ * for any other statement.
+ */
+function indexStatement(
+  statement: string,
+  name: string,
+  dialect: SupportedDialect
+): "drop" | "create" | undefined {
+  const tokens = statementTokens(statement, dialect).filter(
+    token => token !== ";"
+  );
+  const word = (at: number) => {
+    const token = tokens[at];
+    return typeof token === "string" ? token.toUpperCase() : undefined;
+  };
+  let at: number;
+  let act: "drop" | "create";
+  if (word(0) === "DROP" && word(1) === "INDEX") {
+    act = "drop";
+    at = word(2) === "IF" && word(3) === "EXISTS" ? 4 : 2;
+  } else if (word(0) === "CREATE") {
+    act = "create";
+    at = word(1) === "UNIQUE" ? 2 : 1;
+    if (word(at) !== "INDEX") return undefined;
+    at += 1;
+    if (
+      word(at) === "IF" &&
+      word(at + 1) === "NOT" &&
+      word(at + 2) === "EXISTS"
+    ) {
+      at += 3;
+    }
+  } else {
+    return undefined;
+  }
+  // A schema-qualified name: the part after the dot.
+  if (tokens[at + 1] === ".") at += 2;
+  const token = tokens[at];
+  const written =
+    typeof token === "string"
+      ? token
+      : token?.kind === "name"
+        ? token.name
+        : undefined;
+  return written?.toUpperCase() === name.toUpperCase() ? act : undefined;
 }
 
 /**
@@ -882,28 +925,22 @@ function refuseGoingIndexesLeftStanding(args: {
   });
 }
 
-/** Whether `statement` drops `column` from `table` by name: `ALTER TABLE t DROP [COLUMN] c`. */
+/**
+ * Whether `statement` drops `column` from `table`, as the data-loss consent's reader reads it
+ * (`readStatement`): comments, quoting and a multi-clause `ALTER TABLE` as the server reads them.
+ */
 function dropsColumn(
   statement: string,
   table: string,
-  column: string
+  column: string,
+  dialect: SupportedDialect
 ): boolean {
-  const name = (each: string) =>
-    `["\`\\[]?${each.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}["\`\\]]?`;
-  return new RegExp(
-    `^\\s*ALTER\\s+TABLE\\s+${name(table)}\\s+DROP\\s+(?:COLUMN\\s+)?${name(column)}(?![\\w$])`,
-    "i"
-  ).test(statement);
-}
-
-/** Whether a statement of `statements` drops the index `name`. */
-function dropsIndex(statements: readonly string[], name: string): boolean {
-  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const drop = new RegExp(
-    `DROP\\s+INDEX\\b[^;]*(?<![\\w$])${escaped}(?![\\w$])`,
-    "i"
+  return readStatement(statement, dialect).some(
+    step =>
+      step.kind === "drop-column" &&
+      fold(step.table) === fold(table) &&
+      fold(step.column) === fold(column)
   );
-  return statements.some(statement => drop.test(statement));
 }
 
 /** Who a removed table or column belongs to, as the check compares it with an element's owner. */
