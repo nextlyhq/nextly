@@ -7,10 +7,18 @@
  * would complete. A stored row is judged as it is kept: a default never stands in for what it holds.
  * New and stored are told apart by the save's own rule, against the live document.
  */
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import type { FieldConfig } from "../../../collections/fields/types";
+import {
+  clearFieldFunctions,
+  registerFieldFunctions,
+} from "../../../shared/lib/field-level-registry";
 import { withNewRowDefaults } from "../field-group-write-access";
+
+afterEach(() => {
+  clearFieldFunctions();
+});
 
 function fields(...defs: Record<string, unknown>[]): FieldConfig[] {
   return defs as unknown as FieldConfig[];
@@ -106,6 +114,40 @@ describe("withNewRowDefaults", () => {
     });
     expect(answer).toBe(document);
     expect(reads).toBe(0);
+  });
+
+  it("fills a function default declared on a child of a group, which only the config holds", async () => {
+    // A function cannot be stored: the stored definition declares the child without its default.
+    registerFieldFunctions("fieldGroup", "deep", [
+      {
+        name: "meta",
+        type: "group",
+        fields: [{ name: "kind", type: "text", defaultValue: () => "plain" }],
+      },
+    ] as never);
+    let reads = 0;
+    const answer = await withNewRowDefaults({
+      document: { lead: { _componentType: "deep", meta: {} } },
+      stored: () => {
+        reads += 1;
+        return Promise.resolve({});
+      },
+      fields: fields({ name: "lead", type: "component", components: ["deep"] }),
+      fieldGroupFields: new Map([
+        [
+          "deep",
+          fields({
+            name: "meta",
+            type: "group",
+            fields: [{ name: "kind", type: "text", required: true }],
+          }),
+        ],
+      ]),
+    });
+    expect(reads).toBe(1);
+    expect(answer).toEqual({
+      lead: { _componentType: "deep", meta: { kind: "plain" } },
+    });
   });
 
   it("leaves the document it is given as it was", async () => {
