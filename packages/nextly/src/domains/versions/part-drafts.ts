@@ -561,67 +561,47 @@ function structuredShares(
 }
 
 /**
- * `document` with an id on every row of its structured lists, at every depth, that names none of
- * its own (no id, or one an earlier row of its list already carries).
+ * `document` with an id on each instance of a field-group list placed on the document that names
+ * none of its own (no id, or one an earlier instance of its list already carries).
  *
- * A held change is split by row id: each row's structure to the shared part, its text to the
- * language's, keyed by that id (`splitSharedStructure`). A row with no id has no key to keep its
- * text by, so it stayed whole in the shared part, whose text no reader or publish takes, and went
- * live empty. Such a row matches no stored one, so the save writes it as a new row
- * (`rowStanding`): giving it a fresh id here, once, before the parts are split, keeps its text the
- * language's, paired with its structure in both drafts, as a row the editor sent with its own id.
+ * A held change is split by row id: each instance's structure to the shared part, its text to the
+ * language's, keyed by that id (`splitSharedStructure`). An instance with no id has no key to keep
+ * its text by, so it stayed whole in the shared part, whose text no reader or publish takes, and
+ * went live empty. Such an instance matches no stored row, so the save writes it as a new one
+ * (`rowStanding`): giving it a fresh id here keeps its text the language's, paired with its
+ * structure in both parts, as an instance the editor sent with an id of its own.
+ *
+ * Only these instances. A repeater's rows are given ids by the write's own rule before this
+ * (`assignRepeaterRowIds`), which pairs an unchanged row with the stored one rather than calling
+ * it new, and so are rows and instances held inside a field group, by its own table's write. One
+ * instance of a field group (a group, not a list) keeps its text by field name and needs none.
+ *
+ * Called once on the held document, before it is recorded, answered or split, so every copy of the
+ * save carries the same ids.
  */
-function withRowIds(
+export function withRowIds(
   document: Record<string, unknown>,
-  keys: PartKeys,
+  fields: readonly PartField[],
   newId: () => string = randomUUID
 ): Record<string, unknown> {
   let out = document;
-  for (const [name, shape] of keys.structured) {
-    if (!Object.hasOwn(document, name)) continue;
-    const given = rowsGivenIds(document[name], shape, newId);
-    if (given === document[name]) continue;
+  const named = addressableFields(fields).filter(isNamedPartField);
+  for (const field of named) {
+    // A field-group list: a field naming one field group or several, repeatable.
+    const { single, many } = extractFieldGroupReferences(field);
+    if (single === undefined && many === undefined) continue;
+    if ((field as { repeatable?: unknown }).repeatable !== true) continue;
+    const name = field.name;
+    const rows = document[name];
+    if (!Array.isArray(rows)) continue;
+    const ids = rowKeys(rows);
+    if (ids.every(key => key !== undefined)) continue;
     if (out === document) out = { ...document };
-    out[name] = given;
-  }
-  return out;
-}
-
-/** One structured value with its rows given ids, or the value itself where none lacked one. */
-function rowsGivenIds(
-  value: unknown,
-  shape: SharedStructureShape,
-  newId: () => string
-): unknown {
-  if (shape.kind === "group") {
-    return isPlainObject(value) ? innerGivenIds(value, shape, newId) : value;
-  }
-  if (!Array.isArray(value)) return value;
-  const keys = rowKeys(value);
-  let changed = false;
-  const rows = value.map((row, index) => {
-    if (!isPlainObject(row)) return row;
-    const named = keys[index] === undefined ? { ...row, id: newId() } : row;
-    const given = innerGivenIds(named, shape, newId);
-    if (given !== row) changed = true;
-    return given;
-  });
-  return changed ? rows : value;
-}
-
-/** A row's or a group's nested lists with their rows given ids. */
-function innerGivenIds(
-  level: Record<string, unknown>,
-  shape: SharedStructureShape,
-  newId: () => string
-): Record<string, unknown> {
-  let out = level;
-  for (const [name, nested] of Object.entries(shape.inner)) {
-    if (!Object.hasOwn(level, name)) continue;
-    const given = rowsGivenIds(level[name], nested, newId);
-    if (given === level[name]) continue;
-    if (out === level) out = { ...level };
-    out[name] = given;
+    out[name] = rows.map((row, index) =>
+      isPlainObject(row) && ids[index] === undefined
+        ? { ...row, id: newId() }
+        : row
+    );
   }
   return out;
 }
@@ -654,8 +634,7 @@ export async function storePartDrafts(
 ): Promise<void> {
   const touches = (part: ReadonlySet<string>) =>
     touchesPart(input.touched, part);
-  // Every row named by an id of its own before the document is split, so both parts pair by it.
-  const document = withRowIds(input.document, input.keys);
+  const { document } = input;
   const structured = structuredSharesChanged(input.touched, input.keys, {
     before: input.before,
     after: document,

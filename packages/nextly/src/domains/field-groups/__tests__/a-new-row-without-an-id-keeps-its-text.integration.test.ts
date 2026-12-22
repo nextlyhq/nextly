@@ -24,6 +24,7 @@ import {
   defineFieldGroup,
   defineSingle,
   fieldGroup,
+  repeater,
   text,
 } from "../../../config";
 import { describeEachDialectAndStorage } from "../../../plugins/__tests__/helpers/dialect-matrix";
@@ -56,6 +57,14 @@ describeEachDialectAndStorage(
         fields: [
           text({ name: "title" }),
           fieldGroup({ name: "cards", component: "card", repeatable: true }),
+          // A list offering two field groups that share a field's name.
+          fieldGroup({
+            name: "mixed",
+            components: ["card", "note"],
+            repeatable: true,
+          }),
+          // One instance holding a repeater of its own.
+          fieldGroup({ name: "hero", component: "panel" }),
         ],
       };
       t = await createTestNextly({
@@ -67,10 +76,22 @@ describeEachDialectAndStorage(
             localized: true,
             fields: [text({ name: "words" })],
           }),
+          defineFieldGroup({
+            slug: "note",
+            localized: true,
+            fields: [text({ name: "words" })],
+          }),
+          defineFieldGroup({
+            slug: "panel",
+            localized: true,
+            fields: [
+              repeater({ name: "bullets", fields: [text({ name: "line" })] }),
+            ],
+          }),
         ],
         collections: [defineCollection({ slug: "rowless_pages", ...shape })],
         // A Single of its own for each case, so no case starts from another's held change.
-        singles: [1, 2, 3, 4].map(n =>
+        singles: [1, 2, 3, 4, 5, 6].map(n =>
           defineSingle({ slug: `rowless_home_${n}`, ...shape })
         ),
         localization: { locales: ["en", "de"], defaultLocale: "en" },
@@ -147,5 +168,69 @@ describeEachDialectAndStorage(
         });
       }
     }
+
+    it("entry: a list row added twice without an id, by two held saves, goes live once with its text", async () => {
+      const path = await published("entry", 0);
+      const stored = (await by.read(path, "en", "&draft=1")).cards as Doc[];
+      await by.ok(
+        by.save(path, "en", { cards: [...stored, { words: "new" }] })
+      );
+      // The same list sent again as the script holds it, the new row still without an id.
+      await by.ok(
+        by.save(path, "en", { cards: [...stored, { words: "new" }] })
+      );
+      await by.ok(by.publish(path, { locales: ["en"], shared: true }));
+      expect(wordsOf((await by.read(path, "en")).cards)).toEqual([
+        "first",
+        "new",
+      ]);
+    });
+
+    it("entry: a row of a list offering two field groups, sent without an id, keeps its text", async () => {
+      const path = await published("entry", 0);
+      await by.ok(
+        by.save(path, "en", {
+          mixed: [{ _componentType: "note", words: "a note" }],
+        })
+      );
+      await by.ok(by.publish(path, { locales: ["en"], shared: true }));
+      expect(wordsOf((await by.read(path, "en")).mixed)).toEqual(["a note"]);
+    });
+
+    it("entry: unchanged rows of a repeater inside a field group, sent without ids, keep another language's text", async () => {
+      const path = await published("entry", 0);
+      await by.ok(
+        by.save(path, "en", {
+          hero: { bullets: [{ line: "one" }, { line: "two" }] },
+          status: "published",
+        })
+      );
+      const hero = (await by.read(path, "en")).hero as Doc;
+      const held = Array.isArray(hero) ? (hero[0] as Doc) : hero;
+      await by.ok(
+        by.save(path, "de", {
+          hero: {
+            ...held,
+            bullets: (held.bullets as Doc[]).map((row, index) => ({
+              ...row,
+              line: ["eins", "zwei"][index],
+            })),
+          },
+          status: "published",
+        })
+      );
+      // A script's held English save sends the bullets unchanged, without their ids.
+      await by.ok(
+        by.save(path, "en", {
+          hero: { ...held, bullets: [{ line: "one" }, { line: "two" }] },
+        })
+      );
+      await by.ok(by.publish(path, { locales: ["en"], shared: true }));
+      const german = (await by.read(path, "de")).hero as Doc;
+      const lines = (
+        (Array.isArray(german) ? (german[0] as Doc) : german).bullets as Doc[]
+      ).map(row => row.line);
+      expect(lines).toEqual(["eins", "zwei"]);
+    });
   }
 );

@@ -387,6 +387,7 @@ import {
   sharedFieldsJudged,
   storePartDrafts,
   withPendingChange,
+  withRowIds,
 } from "../../versions/part-drafts";
 import {
   leftOverRefused,
@@ -6557,6 +6558,10 @@ export class SingleMutationService extends BaseService {
               ...suppliedFieldNames,
               ...Object.keys(attemptComponentFields),
             ]);
+            // Kept by part, each field-group list instance the save holds is
+            // named by an id before the save is recorded, answered or split, so
+            // its text is kept by that id in every copy.
+            if (singleParts) pending = withRowIds(pending, fieldConfigs);
             // The document before and after the save, which a structured
             // field's shares are judged by: one key holds structure and text.
             const heldValues = { before: replaces, after: pending };
