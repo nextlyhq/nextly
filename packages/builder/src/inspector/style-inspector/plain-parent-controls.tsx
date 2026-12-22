@@ -64,6 +64,7 @@ import { SegmentChoices } from "../segment-choices";
 import { SettingSlot } from "../settings-filter";
 
 import { FixedAcross, FixedDown } from "./icon-choice-field";
+import { NamedWidthLine } from "./named-width-line";
 import { DraftInput, useApply, useLayoutTiers } from "./plain-layout-controls";
 import { RenderedLengths } from "./rendered-lengths";
 import {
@@ -351,6 +352,7 @@ export function InsideParentFields({
             apply
           )}
         />
+        <NamedWidthLine />
         {place === undefined ? null : (
           <PlaceRow
             place={place}

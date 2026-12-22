@@ -183,6 +183,24 @@ describe("what a field's list offers: its own family", () => {
     expect(names(shapeOf("height") as unknown as StyleLeaf)).toEqual([]);
   });
 
+  it("offers what says it is a width to widths alone, whatever its name", () => {
+    const tokens: SiteTokenSet = {
+      tokens: [
+        {
+          name: "space.article",
+          kind: "dimension",
+          values: { light: "720px" },
+          purpose: "width",
+        },
+      ],
+    };
+    const offered = (leaf: StyleLeaf): string[] =>
+      variablesFor(leaf, tokens).map(variable => variable.name);
+    expect(offered(WIDTH)).toContain("space.article");
+    expect(offered(PADDING_START)).not.toContain("space.article");
+    expect(offered(GAP)).not.toContain("space.article");
+  });
+
   it("offers a field nothing where the site has none of its kinds", () => {
     // No number variable anywhere, the engine's defaults included.
     expect(names(OPACITY)).toEqual([]);
