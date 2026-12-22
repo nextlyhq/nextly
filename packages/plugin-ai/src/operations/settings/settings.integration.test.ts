@@ -228,5 +228,34 @@ describe.each(getConfiguredTestDialects())(
       });
       expect((await summary())?.roles.embedding ?? null).toEqual(before);
     });
+
+    it("puts the saved key's revision in a key removal's plan, so a waiting removal goes out of date when the key is replaced", async () => {
+      const op = operationsOf(plugin).get("ai.keys.remove");
+      if (op?.plan === undefined) throw new Error("no plan");
+      const planOf = async () =>
+        op.plan?.(
+          {
+            door: "local",
+            access: { kind: "person", person: { id: ownerId, name: "Owner" } },
+            site: null,
+          },
+          { provider: "anthropic" }
+        );
+      await runAsOwner("ai.keys.save", {
+        provider: "anthropic",
+        key: SAVED_KEY,
+      });
+      const before = await planOf();
+      // Replaced while the removal waits for approval.
+      await new Promise(done => setTimeout(done, 5));
+      await runAsOwner("ai.keys.save", {
+        provider: "anthropic",
+        key: `${SAVED_KEY}x`,
+      });
+      const after = await planOf();
+      expect(before?.target).not.toEqual(after?.target);
+      // A revision, never the key nor any part of it.
+      expect(JSON.stringify(after?.target)).not.toContain(SAVED_KEY.slice(-4));
+    });
   }
 );

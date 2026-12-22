@@ -170,7 +170,14 @@ async function roleNow(
 /** A provider's key source now, never the key. */
 async function keyNow(runtime: AIRuntime, provider: string) {
   const views = await settingsSiteOf(runtime).keys.views();
-  return views.find(view => view.provider === provider)?.source ?? "none";
+  const view = views.find(each => each.provider === provider);
+  // Where it comes from, and when the saved key was set: a revision a plan's
+  // target holds, so a key saved or replaced while a change waits for
+  // approval puts that change out of date. Never the key, nor any part of it.
+  return {
+    source: view?.source ?? "none",
+    savedAt: view?.saved?.setAt ?? null,
+  };
 }
 
 /** A budget in micro-dollars as a person reads it: dollars, or null for none. */
