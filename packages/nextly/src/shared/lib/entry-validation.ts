@@ -889,22 +889,35 @@ function leftAsSeeded(
   value: unknown
 ): boolean {
   if (value === undefined || value === null) return true;
+  const declared = declaredDefault(field);
+  if (declared !== undefined) return isDeepStrictEqual(value, declared);
+  return blankForItsType(field, value);
+}
+
+/**
+ * The default a field declares as a value, or `undefined` for none: a default written as a
+ * function is not known until it runs, so it counts as none, as does a declared `null`.
+ */
+function declaredDefault(
+  field: ValidatableField & { defaultValue?: unknown }
+): unknown {
   const declared = field.defaultValue;
-  // A default written as a function is not known until it runs, so it counts as none.
-  if (
-    declared !== undefined &&
-    declared !== null &&
-    typeof declared !== "function"
-  ) {
-    return isDeepStrictEqual(value, declared);
-  }
+  return declared === null || typeof declared === "function"
+    ? undefined
+    : declared;
+}
+
+/** Whether a value is what a field declaring no default starts as: blank, unticked, or a group of those. */
+function blankForItsType(field: ValidatableField, value: unknown): boolean {
   if (isEmpty(value)) return true;
   if (field.type === "checkbox" || field.type === "boolean") {
     return value === false;
   }
-  return field.type === "group" && Array.isArray(field.fields)
-    ? holdsNothingPut(value, field.fields)
-    : false;
+  return (
+    field.type === "group" &&
+    Array.isArray(field.fields) &&
+    holdsNothingPut(value, field.fields)
+  );
 }
 
 function isEmpty(value: unknown): boolean {
@@ -1669,7 +1682,9 @@ async function validateContainedComponents(
     const own = slug ? resolve(slug) : undefined;
     if (!slug || !own) continue;
     // Asked of the instance as it is held, before its defaults are filled in below.
-    const untouched = untouchedOptionalInstance(field, instance, own);
+    const nothingRequired = requiredWaitsFor(
+      untouchedOptionalInstance(field, instance, own)
+    );
     // Judged with its declared defaults filled, as the component write fills a
     // new instance's before judging it, so a required child the caller left to
     // its default is not refused. Filled on a copy: validation reports, and
@@ -1702,11 +1717,18 @@ async function validateContainedComponents(
         mode: "create",
         insideContainer: !storedRow,
         fieldGroupRow: storedRow,
-        ...(untouched ? { untouchedInstance: true } : {}),
+        ...nothingRequired,
       },
       issues
     );
   }
+}
+
+/** The options that spare an untouched instance its required rules, where it is one. */
+export function requiredWaitsFor(
+  untouched: boolean
+): Pick<ValidateEntryOptions, "untouchedInstance"> {
+  return untouched ? { untouchedInstance: true } : {};
 }
 
 /**
