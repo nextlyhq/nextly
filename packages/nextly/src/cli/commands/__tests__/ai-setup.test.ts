@@ -299,6 +299,17 @@ function harness(
           runs.push({ operation, input, dryRun });
           // As the AI plugin's budget operation reads an amount: under a
           // hundred million dollars, to the micro-dollar.
+          // As its role operation's plan refuses a model the role can't use.
+          if ((input as { model?: string }).model === "not-for-this-role") {
+            return {
+              status: "invalid",
+              exitCode: 1,
+              result: null,
+              error: NextlyError.invalidInput({
+                message: "This model can't serve the role.",
+              }),
+            } as OperationRunOutcome;
+          }
           const usd = (input as { siteUsd?: string }).siteUsd;
           if (usd !== undefined && !/^\d{1,8}(\.\d{1,6})?$/.test(usd)) {
             return {
@@ -604,6 +615,19 @@ describe("nextly ai setup with no one to ask", () => {
       expect(h.runs.filter(run => !run.dryRun)).toEqual([]);
     }
   );
+
+  it("refuses a --role model the role can't use, as the AI plugin's plan does, before any key is written or role saved", async () => {
+    writeFileSync(join(root, ".env"), "A=1\n");
+    const h = harness(nobody(), { stdin: FAKE_KEY });
+    await expect(
+      runSetup(
+        { keyStdin: true, yes: true, role: ["embedding=not-for-this-role"] },
+        h.deps
+      )
+    ).rejects.toMatchObject({ code: "INVALID_INPUT" });
+    expect(files()).toEqual({ ".env": "A=1\n" });
+    expect(h.runs.filter(run => !run.dryRun)).toEqual([]);
+  });
 
   it("never supplies a key or a budget with --yes", async () => {
     const h = harness(nobody());

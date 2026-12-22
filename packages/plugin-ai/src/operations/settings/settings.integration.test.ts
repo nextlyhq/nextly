@@ -209,5 +209,24 @@ describe.each(getConfiguredTestDialects())(
         },
       });
     });
+
+    it("refuses, at a role change's plan, a model its role can't use, saving nothing", async () => {
+      const op = operationsOf(plugin).get("ai.roles.set");
+      if (op?.plan === undefined) throw new Error("no plan");
+      const before = (await summary())?.roles.embedding ?? null;
+      await expect(
+        op.plan(
+          {
+            door: "local",
+            access: { kind: "person", person: { id: ownerId, name: "Owner" } },
+            site: null,
+          },
+          { role: "embedding", provider: "openai", model: "gpt-6-luna" }
+        )
+      ).rejects.toMatchObject({
+        logContext: { reason: "ai-role-model-unsuitable" },
+      });
+      expect((await summary())?.roles.embedding ?? null).toEqual(before);
+    });
   }
 );

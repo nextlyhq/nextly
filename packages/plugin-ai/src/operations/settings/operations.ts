@@ -249,17 +249,29 @@ export function settingsOperations(runtime: AIRuntime): OperationDefinition[] {
     ],
     exitCodes: [],
     stability: "experimental",
-    plan: async (_context, input) => ({
-      steps: [
-        `Set the ${input.role} role's model to ${input.provider} · ${input.model}` +
-          (input.fallback === undefined
-            ? ""
-            : `, falling back to ${input.fallback.provider} · ${input.fallback.model}`),
-      ],
-      triggers: [],
-      target: { role: input.role, now: await roleNow(runtime, input.role) },
-      removesForGood: false,
-    }),
+    plan: async (_context, input) => {
+      // The save's own checks, writing nothing: a model that can't serve the
+      // role is refused at the plan, before anything else is written.
+      settingsSiteOf(runtime).roles.check({
+        role: input.role,
+        mapping: {
+          provider: input.provider,
+          model: input.model,
+          ...(input.fallback === undefined ? {} : { fallback: input.fallback }),
+        },
+      });
+      return {
+        steps: [
+          `Set the ${input.role} role's model to ${input.provider} · ${input.model}` +
+            (input.fallback === undefined
+              ? ""
+              : `, falling back to ${input.fallback.provider} · ${input.fallback.model}`),
+        ],
+        triggers: [],
+        target: { role: input.role, now: await roleNow(runtime, input.role) },
+        removesForGood: false,
+      };
+    },
     run: async (context, input) => {
       await settingsSiteOf(runtime).roles.set({
         role: input.role,
