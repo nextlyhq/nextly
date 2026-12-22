@@ -634,6 +634,8 @@ describe.each(getConfiguredTestDialects())("provider keys on %s", dialect => {
         },
         // Clears the kept answers, of which this site has none.
         "POST /cache/clear": {},
+        // Test my key reads no body; it checks every provider and role.
+        "POST /test": {},
       };
       // What each POST route needs done before it is asked, so it runs
       // nothing costly: Test my key, over a budget too small for any check,
@@ -645,6 +647,9 @@ describe.each(getConfiguredTestDialects())("provider keys on %s", dialect => {
             perPerson: null,
             tasks: [],
           }),
+        // Clearing the kept answers sends nothing to a provider, and this
+        // site keeps none, so nothing needs doing first.
+        "POST /cache/clear": () => Promise.resolve(),
       };
       const answers: string[] = [];
       const routes = definition.contributes?.routes ?? [];
