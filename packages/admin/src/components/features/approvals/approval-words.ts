@@ -516,6 +516,19 @@ export function resultOf(
         ],
       };
     case "ran":
+      // A long operation's run ends once its background job is queued
+      // (`started`), not when the job has made its changes: say it carries on
+      // there, rather than that it is done.
+      if ((view.result ?? []).some(item => item.status === "started")) {
+        return {
+          tone: "running",
+          title: "Handed to a background job",
+          lines: [
+            `${runningSentence(view)} It carries on in the background, and ${asker} has been told.`,
+            `${approvedBy(view, times)} You can follow it in Jobs; how it ends is in the Activity log.`,
+          ],
+        };
+      }
       return {
         tone: "done",
         title: "Done",

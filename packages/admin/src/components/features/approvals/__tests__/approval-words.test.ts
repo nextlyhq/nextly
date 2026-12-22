@@ -114,6 +114,26 @@ describe("the result box", () => {
     });
   });
 
+  it("doesn't say done when the work was handed to a background job", () => {
+    const result = resultOf(
+      request({
+        state: "ran",
+        decidedAt: "2026-12-21T10:51:00.000Z",
+        decidedVia: "phone",
+        result: [{ operation: "forms.purge", status: "started", exitCode: 0 }],
+      }),
+      TIMES
+    );
+    expect(result).toEqual({
+      tone: "running",
+      title: "Handed to a background job",
+      lines: [
+        "The 40 form submissions are being permanently deleted now. It carries on in the background, and Build agent has been told.",
+        "Approved by you on phone at 10:51. You can follow it in Jobs; how it ends is in the Activity log.",
+      ],
+    });
+  });
+
   it("writes one change in the singular", () => {
     const one = { one: "post", other: "posts" };
     const result = resultOf(
