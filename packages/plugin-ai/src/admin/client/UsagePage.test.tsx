@@ -481,6 +481,29 @@ describe("the Usage page", () => {
     );
   });
 
+  it("refuses a second whole-set save while the first is still being sent, even from another dialog", async () => {
+    answers({});
+    // The first save never answers within the test.
+    write.mockReturnValueOnce(new Promise(() => {}));
+    renderIn("light", <AIUsagePage />);
+    fireEvent.click(screen.getByRole("button", { name: "Change site budget" }));
+    fireEvent.change(screen.getByLabelText("Amount in US dollars"), {
+      target: { value: "35.50" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(screen.getByRole("button", { name: "Change site budget" }));
+    fireEvent.change(screen.getByLabelText("Amount in US dollars"), {
+      target: { value: "40" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "Another save is still being sent"
+    );
+    expect(write).toHaveBeenCalledTimes(1);
+  });
+
   it("saves a new price with every other price kept", async () => {
     const kept = {
       provider: "openai",

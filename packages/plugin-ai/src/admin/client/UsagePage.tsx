@@ -16,7 +16,7 @@ import {
   PageHeader,
   usePluginRoute,
 } from "@nextlyhq/plugin-sdk/admin";
-import { useState, type JSX } from "react";
+import { useRef, useState, type JSX } from "react";
 
 import {
   AI_PACKAGE,
@@ -161,6 +161,28 @@ function UsageReadFailure({
       </Button>
     </div>
   );
+}
+
+/**
+ * One whole-set save at a time across the page. The budgets and prices
+ * routes replace their whole set, and a dialog's own lock goes with the
+ * dialog: closed while saving, another could send the same old set and undo
+ * the first. Held from sending until the answer; the read after it is
+ * waited for by the saves themselves.
+ */
+function useOneSaveAtATime() {
+  const sending = useRef(false);
+  return async (send: () => Promise<string | null>) => {
+    if (sending.current) {
+      return "Another save is still being sent. Try again once it’s done.";
+    }
+    sending.current = true;
+    try {
+      return await send();
+    } finally {
+      sending.current = false;
+    }
+  };
 }
 
 /**
@@ -437,6 +459,7 @@ export function AIUsagePage(): JSX.Element {
   const [by, setBy] = useState<GroupBy>("task");
   const isNow = month === thisMonth;
   const reads = useUsageReads(month, by, showPrices || priceFor !== null);
+  const oneSave = useOneSaveAtATime();
   const { usage, budgets, prices, people, lines, nameOf } = reads;
 
   const total = usage.data?.meta.monthTotal;
@@ -446,13 +469,15 @@ export function AIUsagePage(): JSX.Element {
     setBudgetFor({ kind, task });
 
   const saveBudget = (change: BudgetChange): Promise<string | null> =>
-    saveBudgetTo(budgets, change, () => {
-      usage.refetch();
-      reads.breakdown.refetch();
-    });
+    oneSave(() =>
+      saveBudgetTo(budgets, change, () => {
+        usage.refetch();
+        reads.breakdown.refetch();
+      })
+    );
 
   const savePrice = (row: PriceRow, price: TypedPrice | null) =>
-    savePriceTo(prices, row, price);
+    oneSave(() => savePriceTo(prices, row, price));
 
   return (
     <PageFrame type="form">
