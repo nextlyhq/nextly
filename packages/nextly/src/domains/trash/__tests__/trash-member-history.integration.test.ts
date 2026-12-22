@@ -210,7 +210,7 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     expect(ended).toHaveLength(held.length + 1);
     expect(endingOf(ended)).toMatchObject({
       subjectSlug: BOOKS,
-      actorKind: "user",
+      actorKind: "person",
       actorId: ADMIN,
     });
     // Within the window of its end it is kept; past it, it goes.
