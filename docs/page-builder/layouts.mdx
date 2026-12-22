@@ -399,8 +399,10 @@ header, or changing the site's default, reaches the coded page too.
 | `skipLinkLabel`   | a string, or one per language                  | "Skip to content"        | The skip link's words.                                                                                                                                                                                                             |
 | `whenUnavailable` | `"draw-content"` / `"keep-last-good"`          | `"draw-content"`         | What happens when the header and footer can't be drawn. See below.                                                                                                                                                                 |
 
-Blocks in the header that show the page's own fields (its title, say) show nothing on a coded
-page, since a coded page isn't an entry.
+A coded page isn't an entry, so a block in the header that shows the page's own fields (its
+title, say) draws as it does when that field is empty: the binding's fallback, or, with none,
+the words stored in the block. Give such a binding a fallback, or keep it out of a header that
+coded pages wear.
 
 ### When the header and footer can't be drawn
 

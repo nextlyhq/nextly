@@ -18,8 +18,9 @@
  * drawing (`blocksRouteParts`), with no entry and its children in place of
  * the page's blocks. The header and footer are chosen by the same rule
  * (`regionsFor`), read under the same posture, budget and tags, and drawn
- * with the same landmarks, site sheet, custom CSS and forms. A header block
- * bound to the page draws nothing: a page written in code is no entry.
+ * with the same landmarks, site sheet, custom CSS and forms. A page written
+ * in code is no entry, so a header block bound to the page's fields draws as
+ * it does where the field is empty: its fallback, else its own stored value.
  *
  * Settings > Code is not drawn by the frame: code added there can read the
  * address of every page it runs on, and a page written in code may carry a

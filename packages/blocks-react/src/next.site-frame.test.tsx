@@ -120,9 +120,17 @@ const COMPONENTS: Record<string, unknown> = {
       },
     },
   ]),
+  // The same heading with no binding: its stored words are drawn.
+  "unbound-header": definition([heading("tu", "Literal title")]),
   // A heading bound to the page's title: a page written in code has none.
   "bound-header": definition([
     heading("tb", "Literal title", {
+      bindings: { text: { $bind: "title", fallback: "Untitled page" } },
+    }),
+  ]),
+  // The same binding with no fallback.
+  "bound-no-fallback-header": definition([
+    heading("tn", "Literal title", {
       bindings: { text: { $bind: "title" } },
     }),
   ]),
@@ -371,10 +379,21 @@ describe("the site frame around a page written in code", () => {
     expect(html).toContain("Main footer");
   });
 
-  it("draws nothing for a header block bound to the page, which a coded page is not", async () => {
+  it("draws a header block bound to the page as for an empty field, since a coded page is no entry", async () => {
+    // Bound with a fallback: the fallback, and the stored words withheld.
     const html = await framed({ header: { component: "bound-header" } });
-    expect(html).not.toContain("Entry title");
+    expect(html).toContain("Untitled page");
+    expect(html).not.toContain("Literal title");
     expect(html).toContain("Coded page");
+    // Bound with none: the block's own stored words, as on any page.
+    const bare = await framed({
+      header: { component: "bound-no-fallback-header" },
+    });
+    expect(bare).toContain("Literal title");
+    // The control: unbound, the stored words, and no fallback.
+    const unbound = await framed({ header: { component: "unbound-header" } });
+    expect(unbound).toContain("Literal title");
+    expect(unbound).not.toContain("Untitled page");
   });
 
   it("marks the menu's link to the page's own path as the current page, by the menu's one rule", async () => {
@@ -394,8 +413,26 @@ describe("the site frame around a page written in code", () => {
   });
 
   it("places the site sheet once, with a header, a footer and the page", async () => {
-    const html = await framed();
+    // A site style of its own, so the sheet has CSS to place: missing, or
+    // drawn twice, its value is not there exactly once.
+    const html = await framed(
+      {},
+      PAGES(siteReader(), {
+        siteStyles: {
+          tokens: {
+            tokens: [
+              {
+                name: "color.primary",
+                kind: "color",
+                values: { light: "#a1b2c3" },
+              },
+            ],
+          },
+        },
+      })
+    );
     expect(count(html, "data-nx-site-sheet")).toBe(1);
+    expect(count(html, "#a1b2c3")).toBe(1);
   });
 });
 
