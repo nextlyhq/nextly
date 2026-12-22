@@ -20,6 +20,7 @@ import { NextlyError } from "../../errors/nextly-error";
 import {
   AI_KEY_SOURCES,
   AI_KEY_VARIABLE_PATTERN,
+  AI_TASK_OWNER_MAX_LENGTH,
   AI_MODEL_ROLES,
   type AIProvider,
   type AISettingsSummary,
@@ -51,19 +52,18 @@ const ROLE = z.strictObject({
  * @experimental
  */
 export const AI_SETTINGS_SUMMARY_SCHEMA = z.strictObject({
-  providers: z
-    .array(
-      z.strictObject({
-        id: NAME,
-        kind: NAME,
-        key: z.enum(AI_KEY_SOURCES),
-        // The AI package's own rule for the name, so every name its config
-        // takes is read here too.
-        variable: z.string().regex(AI_KEY_VARIABLE_PATTERN).nullable(),
-        proposed: z.partialRecord(z.enum(AI_MODEL_ROLES), NAME),
-      })
-    )
-    .max(50),
+  // As many providers as the config names: it sets no limit of its own.
+  providers: z.array(
+    z.strictObject({
+      id: NAME,
+      kind: NAME,
+      key: z.enum(AI_KEY_SOURCES),
+      // The AI package's own rule for the name, so every name its config
+      // takes is read here too.
+      variable: z.string().regex(AI_KEY_VARIABLE_PATTERN).nullable(),
+      proposed: z.partialRecord(z.enum(AI_MODEL_ROLES), NAME),
+    })
+  ),
   kinds: z
     .array(
       z.strictObject({
@@ -83,7 +83,13 @@ export const AI_SETTINGS_SUMMARY_SCHEMA = z.strictObject({
     .array(
       z.strictObject({
         scope: z.enum(["site", "per-person", "task"]),
-        task: z.strictObject({ owner: NAME, name: NAME }).nullable(),
+        // A task's owner as the budgets name it: a package's name.
+        task: z
+          .strictObject({
+            owner: z.string().min(1).max(AI_TASK_OWNER_MAX_LENGTH),
+            name: NAME,
+          })
+          .nullable(),
         limitMicroUsd: MICRO_USD,
         usedMicroUsd: MICRO_USD.nullable(),
       })

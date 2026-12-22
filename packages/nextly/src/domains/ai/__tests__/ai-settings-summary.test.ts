@@ -168,6 +168,40 @@ describe("the AI settings summary on a status", () => {
     expect(answered.settings?.providers[0]?.variable).toBe(variable);
   });
 
+  it("reads a task budget whose owner has the longest name the budgets take, 214 characters", async () => {
+    const owner = `@acme/${"p".repeat(208)}`;
+    const named = {
+      ...SUMMARY,
+      budgets: [
+        {
+          scope: "task" as const,
+          task: { owner, name: "alt-text" },
+          limitMicroUsd: 1_000_000,
+          usedMicroUsd: 0,
+        },
+      ],
+    };
+    const provider = stubProvider(named);
+    const status = await statusOf(provider, ["manage-ai-settings"]);
+    const answered = await withAISettings(status, {
+      provider: () => provider,
+    });
+    expect(answered.settings?.budgets[0]?.task?.owner).toBe(owner);
+  });
+
+  it("reads as many providers as the config names, past fifty", async () => {
+    const providers = Array.from({ length: 51 }, (_, index) => ({
+      ...SUMMARY.providers[0],
+      id: `p${index}`,
+    }));
+    const provider = stubProvider({ ...SUMMARY, providers });
+    const status = await statusOf(provider, ["manage-ai-settings"]);
+    const answered = await withAISettings(status, {
+      provider: () => provider,
+    });
+    expect(answered.settings?.providers).toHaveLength(51);
+  });
+
   it("refuses a summary that carries part of a key, naming where, never what", async () => {
     const leaky = {
       ...SUMMARY,

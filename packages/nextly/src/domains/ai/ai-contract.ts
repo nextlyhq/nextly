@@ -585,6 +585,14 @@ export interface AISettingsRole {
   } | null;
 }
 
+/**
+ * @experimental The longest name a task's owner may have: a package's name,
+ * which npm holds to 214 characters. The one rule for it: the AI plugin's
+ * budgets name a task's owner with it, and core reads the settings summary
+ * with it.
+ */
+export const AI_TASK_OWNER_MAX_LENGTH = 214;
+
 /** @experimental One monthly budget in the settings summary, with this month's use. */
 export interface AISettingsBudget {
   /** The site's, the one each person has, or one task's. */
