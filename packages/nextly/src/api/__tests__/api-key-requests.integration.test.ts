@@ -4,8 +4,9 @@
  * sessions, the site's key service, its security log and its approval requests.
  *
  * - On staging, where the policy alone would let an agent's critical run go ahead, the request is
- *   held for the page (202), and no key is made until it is approved. With AI access Off it is
- *   refused, not held. A run of it that is no page decision's is refused, and makes no key row.
+ *   held for the page (202), and no key is made until it is approved. With AI access Off (the door
+ *   shut) or above the level agents may run, it is refused, not held. A run of it that is no page
+ *   decision's is refused, and makes no key row.
  * - Approved, the key is made once: the person's own, marked as an agent's, ending 30 days after
  *   it is made. The decision's answer holds the key exactly once, inside its item, and is never
  *   cached; the stored request row, the door's answer, `approvals get` and the log of the run
@@ -403,8 +404,21 @@ for (const dialect of getConfiguredTestDialects()) {
 
       const refused = await ask("Asked while Off");
 
+      // Off shuts the command door itself, before any run is asked about.
+      expect(refused.status).toBe(404);
+      expect(refused.text).not.toContain('"approval"');
+      expect((await storedRows()).length).toBe(before);
+    });
+
+    it("on staging above what the AI access level lets agents run, keeps the policy's refusal rather than holding it", async () => {
+      // The door is open at Drafts, and the policy refuses a critical run of an agent.
+      await storeLevel("drafts");
+      const before = (await storedRows()).length;
+
+      const refused = await ask("Asked at Drafts");
+
       expect(refused.status).toBe(403);
-      expect(codeOf(refused)).toBe("RUN_REFUSED_AI_ACCESS_OFF");
+      expect(codeOf(refused)).toBe("AI_ACCESS_LEVEL_EXCEEDED");
       expect((await storedRows()).length).toBe(before);
     });
 
