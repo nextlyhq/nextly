@@ -175,6 +175,7 @@ type AICallerRefusal =
   | "key-expired"
   | "key-changed"
   | "account-inactive"
+  | "ai-access-off"
   | "standing-unreadable";
 
 /** A key's refusal by authentication, as a run records it. */
@@ -187,6 +188,8 @@ const KEY_REFUSAL: Readonly<
   unknown: "key-revoked",
   expired: "key-expired",
   "creator-inactive": "account-inactive",
+  // A key marked as an agent's, while AI access is Off.
+  "ai-access-off": "ai-access-off",
 };
 
 /** The same values, each counted once, in any order. */

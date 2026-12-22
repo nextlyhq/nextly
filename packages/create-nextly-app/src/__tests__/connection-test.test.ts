@@ -367,6 +367,30 @@ describe("why a connection failed", () => {
     );
   });
 
+  it("says the login was refused over an unencrypted connection, giving both readings and naming no user or password", async () => {
+    expect(classify(failure("PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED"))).toBe(
+      "login-refused"
+    );
+    const result = await testConnection(
+      "mysql",
+      "mysql://alice:s3cret-pw@localhost:3307/site",
+      fakeConnect({ refuse: failure("PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED") })
+    );
+    expect(result).toMatchObject({ ok: false, cause: "login-refused" });
+    if (result.ok) return;
+    expect(result.message).toBe(
+      "The MySQL server at localhost:3307 refused the login over an unencrypted connection. Either the user name or password in the connection string is wrong, or this is the first login since the server started, which needs TLS (or allowPublicKeyRetrieval=true in the connection string, on a network you trust) until the server has cached it."
+    );
+    // Both readings, since the driver cannot tell them apart.
+    expect(result.message).toContain(
+      "the user name or password in the connection string is wrong"
+    );
+    expect(result.message).toContain(
+      "the first login since the server started, which needs TLS"
+    );
+    expect(result.message).not.toMatch(/alice|s3cret-pw/);
+  });
+
   it("does not blame the password when MySQL refuses the database to this login", async () => {
     const result = await testConnection(
       "mysql",

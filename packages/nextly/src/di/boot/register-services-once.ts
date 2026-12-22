@@ -4,6 +4,7 @@
  */
 
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
+import { isNextBuildPhase } from "@nextlyhq/adapter-drizzle/build-phase";
 
 import {
   edgeProxyWarning,
@@ -59,6 +60,7 @@ import {
   followsWorkflowsAtStart,
   migrateAtStart,
   publishRegistrationMode,
+  publishStartPurpose,
   stepsUnlessPlanOnly,
   unlessPlanOnly,
 } from "../registration-mode";
@@ -229,8 +231,16 @@ export async function registerServicesOnce(
   }
 
   const structure = startStructureOf(config, options);
-  // Published before any plugin context is made, so each reads the mode it started in.
+  // Published before any plugin context is made, so each reads the mode it started in, and
+  // what it started for.
   publishRegistrationMode(structure.planOnly ? "plan-only" : "full");
+  publishStartPurpose(
+    options.forPluginHooks === true
+      ? "plugin-hooks"
+      : isNextBuildPhase()
+        ? "build"
+        : "serve"
+  );
 
   // ----------------------------------------
   // Layer 1: Create and Connect Adapter
