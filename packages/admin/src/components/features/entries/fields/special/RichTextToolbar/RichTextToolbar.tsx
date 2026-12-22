@@ -24,7 +24,7 @@ import {
   TooltipTrigger,
 } from "@nextlyhq/ui";
 import { UNDO_COMMAND, REDO_COMMAND } from "lexical";
-import type { JSX } from "react";
+import { useRef, type JSX } from "react";
 
 import {
   ALargeSmall,
@@ -47,6 +47,7 @@ import { FormattingDropdown } from "./FormattingDropdown";
 import { InsertDropdown } from "./InsertDropdown";
 import { SelectionToolbar } from "./SelectionToolbar";
 import { ToolbarButton } from "./ToolbarButton";
+import { useCaretClearOfToolbar } from "./useCaretClearOfToolbar";
 import { useToolbarState } from "./useToolbarState";
 
 // ============================================================
@@ -162,6 +163,9 @@ export function RichTextToolbar({
     hasAlignment,
     hasMedia,
   } = useToolbarState(editor, features);
+  // The toolbar stays at the top of the scrolling area, so the caret is kept below it.
+  const toolbarRef = useRef<HTMLDivElement>(null);
+  useCaretClearOfToolbar(editor, toolbarRef);
 
   return (
     <div
@@ -173,6 +177,7 @@ export function RichTextToolbar({
         "flex items-center gap-0.5 p-1  border-b border-border flex-wrap",
         disabled && "opacity-50 pointer-events-none"
       )}
+      ref={toolbarRef}
       role="toolbar"
       aria-label="Text formatting"
     >
