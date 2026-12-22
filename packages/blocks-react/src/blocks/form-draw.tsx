@@ -104,6 +104,12 @@ export function formWords(given: FormWordsDrawing | undefined): FormWordsDrawn {
   return out;
 }
 
+/** A sent message, while the address names it. */
+const SENT_MESSAGE = '[data-nx-form-result="sent"]:target';
+
+/** A form whose sent message the address names. */
+const SENT_FORM = `form:has(>${SENT_MESSAGE})`;
+
 /**
  * The rules that hide every message but the one a send came back to, and
  * hide the fields once it was sent. Hoisted and deduped to one copy per page
@@ -113,14 +119,20 @@ export function formWords(given: FormWordsDrawing | undefined): FormWordsDrawn {
  * Hidden by this rule rather than by the `hidden` attribute: a host reset
  * such as Tailwind's Preflight makes `[hidden]` `display: none !important`
  * inside a cascade layer, which no rule of the page's can then override, so
- * a message drawn `hidden` would never show. A sent message hides every
- * other part of its form, so it stands in the form's place. A field's
- * refusal shows only when the address names it.
+ * a message drawn `hidden` would never show. A sent message stands in the
+ * form's place at its top, over the form's other parts, which are hidden
+ * but keep their room: the form stays as tall as it was, so nothing below
+ * it moves when the message replaces the fields (no layout shift on a long
+ * form). Hidden by `visibility`, they are also out of reach of a keyboard
+ * and a screen reader. A field's refusal shows only when the address names
+ * it.
  */
 export const FORM_RESULT_CSS: string = [
   "[data-nx-form-result]:not(:target){display:none}",
   "[data-nx-form-refusal]:not(:target){display:none}",
-  'form:has(>[data-nx-form-result="sent"]:target)>:not([data-nx-form-result="sent"]){display:none}',
+  `${SENT_FORM}{position:relative}`,
+  `${SENT_FORM}>:not(${SENT_MESSAGE}){visibility:hidden}`,
+  `${SENT_FORM}>${SENT_MESSAGE}{position:absolute;inset-block-start:0;inset-inline:0}`,
 ].join("");
 
 /** The key the result rules are hoisted under, once per page. */

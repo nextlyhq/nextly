@@ -456,7 +456,7 @@ describe("the answers a send comes back to", () => {
     );
   });
 
-  it("shows the message the address names, and hides the fields once sent", () => {
+  it("shows the message the address names, and hides the fields once sent, keeping the form's height", () => {
     // Hidden by this rule, not by the `hidden` attribute: a host reset such
     // as Tailwind's Preflight makes `[hidden]` `display: none !important`
     // in a layer no rule of the page's can then beat, and the message the
@@ -465,8 +465,18 @@ describe("the answers a send comes back to", () => {
       "[data-nx-form-result]:not(:target){display:none}"
     );
     expect(FORM_RESULT_CSS).not.toContain("display:block");
+    // The fields are hidden but keep their room, so nothing below the form
+    // moves when the message stands in for them: never taken out of the
+    // layout.
+    const sentForm = 'form:has(>[data-nx-form-result="sent"]:target)';
     expect(FORM_RESULT_CSS).toContain(
-      'form:has(>[data-nx-form-result="sent"]:target)>:not([data-nx-form-result="sent"]){display:none}'
+      `${sentForm}>:not([data-nx-form-result="sent"]:target){visibility:hidden}`
+    );
+    expect(FORM_RESULT_CSS).not.toMatch(/form:has\([^{]*\{display:none\}/);
+    // The message over them, at the form's top.
+    expect(FORM_RESULT_CSS).toContain(`${sentForm}{position:relative}`);
+    expect(FORM_RESULT_CSS).toContain(
+      `${sentForm}>[data-nx-form-result="sent"]:target{position:absolute;inset-block-start:0;inset-inline:0}`
     );
   });
 
