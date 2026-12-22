@@ -34,6 +34,7 @@ import {
   copiedFromOf,
   type SourceReadCopy,
 } from "../../domains/collections/services/copied-from";
+import { instanceHeld } from "../../domains/field-groups/one-instance";
 import {
   extractFieldGroupReferences,
   isFieldGroupFieldType,
@@ -51,7 +52,7 @@ import type {
   PluginStoredValuesTarget,
   PluginStoredValueTarget,
 } from "../../plugins/contributions";
-import { addressableFields } from "../addressable-fields";
+import { addressableFields, addressableFieldsOf } from "../addressable-fields";
 
 import { isDecimalText } from "./decimal-text";
 import { detachedField } from "./detached-field";
@@ -62,6 +63,7 @@ import {
   storedAtThisLevel,
 } from "./field-level-registry";
 import { notAnInstance } from "./not-an-instance";
+import { isPlainObject } from "./plain-copy";
 
 export type ValidationIssue = ValidationPublicData["errors"][number];
 
@@ -236,6 +238,12 @@ export interface ValidateEntryOptions {
    * ordinary write leaves it on, since nothing else judges such a component.
    */
   judgeContainedComponents?: boolean;
+  /**
+   * Set on the walk through an optional field group's one instance that nobody filled in
+   * ({@link untouchedOptionalInstance}). It counts as absent, so nothing in it is required; every
+   * other rule still judges what it holds.
+   */
+  untouchedInstance?: boolean;
 }
 
 /**
@@ -802,6 +810,8 @@ function requiredIsEnforced(
   path: string,
   options: ValidateEntryOptions
 ): boolean {
+  // An optional field group nobody filled in is absent, a password in it included.
+  if (options.untouchedInstance === true) return false;
   // A draft waits for publishing to be complete; see `draft`. A password is
   // the exception: no read returns a stored one, so publishing cannot see
   // whether it was ever given, and it is required of the draft that sets it.
@@ -828,6 +838,73 @@ function requiredIsEnforced(
  */
 export function isEmptyRequiredValue(value: unknown): boolean {
   return isEmpty(value);
+}
+
+/**
+ * Whether `value`, the instance a field group field holds, counts as absent: the field holds one
+ * instance, does not itself require it, and the instance holds nothing a person put there.
+ *
+ * A field group added to a collection reaches every existing entry empty, and the editor sends it
+ * as its form seeds it, each field blank or at its declared default. Judged as a value, a required
+ * field inside it refused every later save of those entries, though nobody had asked for the group.
+ * An optional group with nothing in it is absent instead, so its fields are required once it holds
+ * a value; a field that requires the group requires its fields always. A list's row is never
+ * absent: someone added it. Exported because the instance write and the entry's own walk both
+ * judge field-group instances, and both ask this one question.
+ */
+export function untouchedOptionalInstance(
+  field: ValidatableField & { repeatable?: unknown },
+  value: unknown,
+  fields: readonly ValidatableField[]
+): boolean {
+  if (field.repeatable === true || isRequired(field)) return false;
+  return holdsNothingPut(instanceHeld(value), fields);
+}
+
+/** Whether an instance or a group's value holds only blanks and the defaults it was seeded with. */
+function holdsNothingPut(
+  value: unknown,
+  fields: readonly ValidatableField[]
+): boolean {
+  if (value === null || value === undefined) return true;
+  if (!isPlainObject(value)) return false;
+  // The fields stored on the instance, a group with no name contributing its own where it sits.
+  return addressableFieldsOf(fields).every(
+    field =>
+      typeof field.name !== "string" ||
+      isVirtualField(field) ||
+      leftAsSeeded(field, value[field.name])
+  );
+}
+
+/**
+ * Whether one field's value is what the form seeds it with: nothing at all, its declared default,
+ * or, for a field declaring none, blank, an unticked box, or a group holding only those. Each field
+ * is held to its OWN default, so a box declared ticked that someone unticked holds a value, as does
+ * a default someone cleared. A field group placed inside is a value unless empty, as its own fields
+ * are not known here: the conservative answer, which keeps its required rules.
+ */
+function leftAsSeeded(
+  field: ValidatableField & { defaultValue?: unknown },
+  value: unknown
+): boolean {
+  if (value === undefined || value === null) return true;
+  const declared = field.defaultValue;
+  // A default written as a function is not known until it runs, so it counts as none.
+  if (
+    declared !== undefined &&
+    declared !== null &&
+    typeof declared !== "function"
+  ) {
+    return isDeepStrictEqual(value, declared);
+  }
+  if (isEmpty(value)) return true;
+  if (field.type === "checkbox" || field.type === "boolean") {
+    return value === false;
+  }
+  return field.type === "group" && Array.isArray(field.fields)
+    ? holdsNothingPut(value, field.fields)
+    : false;
 }
 
 function isEmpty(value: unknown): boolean {
@@ -1591,6 +1668,8 @@ async function validateContainedComponents(
         : undefined);
     const own = slug ? resolve(slug) : undefined;
     if (!slug || !own) continue;
+    // Asked of the instance as it is held, before its defaults are filled in below.
+    const untouched = untouchedOptionalInstance(field, instance, own);
     // Judged with its declared defaults filled, as the component write fills a
     // new instance's before judging it, so a required child the caller left to
     // its default is not refused. Filled on a copy: validation reports, and
@@ -1623,6 +1702,7 @@ async function validateContainedComponents(
         mode: "create",
         insideContainer: !storedRow,
         fieldGroupRow: storedRow,
+        ...(untouched ? { untouchedInstance: true } : {}),
       },
       issues
     );

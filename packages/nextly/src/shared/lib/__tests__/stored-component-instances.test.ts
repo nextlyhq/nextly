@@ -155,8 +155,10 @@ describe("a stored component instance going live", () => {
     ] as ValidatableField[];
     const strict = [
       { name: "heading", type: "text", required: true },
+      { name: "note", type: "text" },
     ] as ValidatableField[];
-    const data = { box: { hero: { heading: "" } } };
+    // Holding a value, so its required field applies wherever it is judged.
+    const data = { box: { hero: { heading: "", note: "n" } } };
 
     expect(
       await judge(data, boxed, strict, { judgeContainedComponents: false })
