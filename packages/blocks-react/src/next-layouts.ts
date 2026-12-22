@@ -33,6 +33,7 @@ import {
   type StoredPageParts,
   type StoredSiteParts,
 } from "@nextlyhq/blocks-engine";
+import { unstable_rethrow } from "next/navigation";
 import {
   cachedFind,
   failRenderWhenUnavailable,
@@ -491,6 +492,11 @@ async function readDefaults(
       ]);
       return { layout: layoutRelationId(layout), parts: siteParts(parts) };
     } catch (error) {
+      // Next.js's own control flow (a dynamic bail-out, an aborted
+      // prerender, a redirect, a not-found) is no failure to read the
+      // default: caught as one, a bail-out would be kept as a page with no
+      // header or footer.
+      unstable_rethrow(error);
       if (!bounded) throw error;
       // Thrown, so the cached function stores no answer for it.
       failRenderWhenUnavailable(error);
@@ -519,6 +525,8 @@ async function readDefaults(
       revalidate,
     });
   } catch (error) {
+    // Next.js's own control flow goes on to Next.js, as above.
+    unstable_rethrow(error);
     failRenderWhenUnavailable(error);
     // What reaches here is never stored. The ordinary read's provider failure
     // is reported by the bounded read that follows it; anything else (the
