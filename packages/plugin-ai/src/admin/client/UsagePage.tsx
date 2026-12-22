@@ -164,16 +164,51 @@ function UsageReadFailure({
 }
 
 /**
+ * Saves the budgets with one changed, as the whole set the budgets route
+ * takes. Before the stored budgets are read, or while they are read again
+ * after the last save, the set in hand may lack the newest budget, which the
+ * save would undo, so it waits for the read.
+ */
+function saveBudgetTo(
+  budgets: { data?: BudgetsAnswer; fetching: boolean; refetch: () => unknown },
+  change: BudgetChange,
+  alsoStale: () => void
+): Promise<string | null> {
+  if (budgets.data === undefined) {
+    return Promise.resolve("The budgets haven’t been read yet.");
+  }
+  if (budgets.fetching) {
+    return Promise.resolve(
+      "The budgets are being read again after the last save. Try again in a moment."
+    );
+  }
+  return sendWrite(
+    {
+      plugin: AI_PACKAGE,
+      path: AI_ROUTES.budgets,
+      method: "PUT",
+      body: budgetsWith(budgets.data, change),
+    },
+    budgetSaved(change.amount),
+    () => {
+      void budgets.refetch();
+      alsoStale();
+    }
+  );
+}
+
+/**
  * Saves one model's price, or removes it, as the whole set the prices route
- * takes. A save before the stored prices are read would replace them all
- * with this one, so it waits for them.
+ * takes. A save before the stored prices are read, or while they are read
+ * again after the last save, would send a set without the newest prices and
+ * replace them, so it waits for the read.
  */
 function savePriceTo(
-  prices: { data?: PricesAnswer; refetch: () => unknown },
+  prices: { data?: PricesAnswer; fetching: boolean; refetch: () => unknown },
   row: PriceRow,
   price: TypedPrice | null
 ): Promise<string | null> {
-  if (prices.data === undefined) {
+  if (prices.data === undefined || prices.fetching) {
     return Promise.resolve("The prices haven’t been read yet.");
   }
   return sendWrite(
@@ -262,10 +297,13 @@ function useUsageReads(month: string, by: GroupBy, pricesWanted: boolean) {
   const people = usePeopleNamed(peopleIn(lines));
   const providers = settings.data?.providers ?? [];
   const roles = settings.data?.roles;
-  // None until the stored prices are read: a price set before then would be
-  // saved as the whole set.
+  // None until the stored prices are read, and again while they are read
+  // after a save: a price set then would be saved with a set lacking the
+  // newest prices.
   const priceTable =
-    prices.data === undefined ? null : priceRows(providers, prices.data, roles);
+    prices.data === undefined || prices.fetching
+      ? null
+      : priceRows(providers, prices.data, roles);
   const nameOf = (id: string): string => {
     const provider = providers.find(each => each.id === id);
     return provider === undefined ? id : providerName(id, provider.kind);
@@ -363,25 +401,11 @@ export function AIUsagePage(): JSX.Element {
   const openBudget = (kind: BudgetKind, task: BudgetTask | null) =>
     setBudgetFor({ kind, task });
 
-  const saveBudget = (change: BudgetChange): Promise<string | null> => {
-    if (budgets.data === undefined) {
-      return Promise.resolve("The budgets haven’t been read yet.");
-    }
-    return sendWrite(
-      {
-        plugin: AI_PACKAGE,
-        path: AI_ROUTES.budgets,
-        method: "PUT",
-        body: budgetsWith(budgets.data, change),
-      },
-      budgetSaved(change.amount),
-      () => {
-        budgets.refetch();
-        usage.refetch();
-        reads.breakdown.refetch();
-      }
-    );
-  };
+  const saveBudget = (change: BudgetChange): Promise<string | null> =>
+    saveBudgetTo(budgets, change, () => {
+      usage.refetch();
+      reads.breakdown.refetch();
+    });
 
   const savePrice = (row: PriceRow, price: TypedPrice | null) =>
     savePriceTo(prices, row, price);

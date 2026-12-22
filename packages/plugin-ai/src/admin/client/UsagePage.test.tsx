@@ -103,6 +103,8 @@ function answers(options: {
   /** The prices route's answer, or that it is still being read. */
   prices?: PricesAnswer;
   pricesPending?: boolean;
+  /** A route being read again, its last answer still in hand. */
+  refreshing?: "/prices" | "/budgets";
 }): void {
   const lines = options.lines ?? LINES;
   const budgets: BudgetsAnswer = options.budgets ?? {
@@ -180,7 +182,7 @@ function answers(options: {
       pending,
       error: answer instanceof Error ? answer : null,
       refetch: () => {},
-      fetching: pending,
+      fetching: pending || path === options.refreshing,
     } as ReturnType<typeof usePluginRoute>;
   });
 }
@@ -397,6 +399,36 @@ describe("the Usage page", () => {
     );
     expect(screen.getByText("Reading the prices…")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /price for/ })).toBeNull();
+  });
+
+  it("offers no price to change while the prices are read again after a save", () => {
+    answers({
+      prices: {
+        list: { openai: { models: { "gpt-5": [] } } },
+        overrides: [],
+      } as unknown as PricesAnswer,
+      refreshing: "/prices",
+    });
+    renderIn("light", <AIUsagePage />);
+    fireEvent.click(
+      screen.getByRole("button", { name: "How costs are estimated" })
+    );
+    expect(screen.getByText("Reading the prices…")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /price for/ })).toBeNull();
+  });
+
+  it("refuses a budget save while the budgets are read again after one, sending nothing", async () => {
+    answers({ refreshing: "/budgets" });
+    renderIn("light", <AIUsagePage />);
+    fireEvent.click(screen.getByRole("button", { name: "Change site budget" }));
+    fireEvent.change(screen.getByLabelText("Amount in US dollars"), {
+      target: { value: "35.50" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "The budgets are being read again"
+    );
+    expect(write).not.toHaveBeenCalled();
   });
 
   it("saves a new price with every other price kept", async () => {
