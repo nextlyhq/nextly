@@ -468,10 +468,10 @@ async function settleKey(
   provider: AISettingsSummary["providers"][number],
   options: AISetupOptions,
   deps: SetupDeps
-): Promise<AISetupReport["key"]> {
+): Promise<SettledKey> {
   const variable = provider.variable;
   if (variable === null) {
-    return { variable, source: "not-needed", file: null, change: null };
+    return kept({ variable, source: "not-needed", file: null, change: null });
   }
   const fromEnv = deps.env[variable];
   if (
@@ -479,19 +479,19 @@ async function settleKey(
     (fromEnv !== undefined && fromEnv !== "")
   ) {
     deps.asker.say(`Using ${variable} from the environment.`);
-    return { variable, source: "environment", file: null, change: null };
+    return kept({ variable, source: "environment", file: null, change: null });
   }
   if (provider.key === "stored") {
     deps.asker.say(`A key for ${provider.id} is saved in the AI settings.`);
-    return { variable, source: "stored", file: null, change: null };
+    return kept({ variable, source: "stored", file: null, change: null });
   }
   if (options.dryRun === true) {
-    return {
+    return kept({
       variable,
       source: "none",
       file: localEnvFile(deps.root),
       change: null,
-    };
+    });
   }
   let key: string | undefined;
   if (options.keyStdin === true) {
@@ -505,21 +505,44 @@ async function settleKey(
     ).trim();
   }
   if (key === undefined || key === "") {
-    return { variable, source: "none", file: null, change: null };
+    return kept({ variable, source: "none", file: null, change: null });
   }
   if (!KEY_SHAPE.test(key)) throw aiSetupKeyShape(variable);
-  const written = writeKeyLine(deps.root, variable, key, file =>
-    deps.gitKeeps(file)
-  );
-  // This process's environment too, so the site started here, and Test my
-  // key, read the key just written, as the next start reads the file.
-  deps.env[variable] = key;
+  const given = key;
+  // Written only once every other answer is settled, so a run refused for
+  // one writes nothing.
   return {
-    variable,
-    source: "env-file",
-    file: written.file,
-    change: written.change,
+    key: { variable, source: "env-file", file: null, change: null },
+    write: () => {
+      const written = writeKeyLine(deps.root, variable, given, file =>
+        deps.gitKeeps(file)
+      );
+      // This process's environment too, so the site started here, and Test
+      // my key, read the key just written, as the next start reads the file.
+      deps.env[variable] = given;
+      return Promise.resolve({
+        variable,
+        source: "env-file" as const,
+        file: written.file,
+        change: written.change,
+      });
+    },
   };
+}
+
+/**
+ * A key as setup settled it: what the report says of it, and, for a key
+ * still to be written or sent, the step that does it, run only once every
+ * other answer is settled.
+ */
+interface SettledKey {
+  readonly key: AISetupReport["key"];
+  readonly write?: () => Promise<AISetupReport["key"]>;
+}
+
+/** A key with nothing to write. */
+function kept(key: AISetupReport["key"]): SettledKey {
+  return { key };
 }
 
 /** The roles setup would set, keep or leave, from the flags and the provider's proposals. */
@@ -682,9 +705,11 @@ async function setUpOnSite(
     }
     const settings = status.settings;
     const provider = await configuredProvider(settings, options, deps.asker);
-    const key = await settleKey(provider, options, deps);
+    const settledKey = await settleKey(provider, options, deps);
     const roles = await settleRoles(settings, provider, options, deps.asker);
     const budget = await settleBudget(settings, options, deps.asker);
+    // Every answer settled: only now is anything written.
+    const key = (await settledKey.write?.()) ?? settledKey.key;
     for (const role of roles) {
       if (role.change !== "set" || role.model === null) continue;
       settled(
@@ -946,22 +971,22 @@ async function settleLiveKey(
   options: AISetupOptions,
   deps: LiveSetupDeps,
   held: string[]
-): Promise<AISetupReport["key"]> {
+): Promise<SettledKey> {
   const variable = provider.variable;
   if (variable === null) {
-    return { variable, source: "not-needed", file: null, change: null };
+    return kept({ variable, source: "not-needed", file: null, change: null });
   }
   if (provider.key === "environment") {
     deps.asker.say(`${variable} is set on the server.`);
-    return { variable, source: "environment", file: null, change: null };
+    return kept({ variable, source: "environment", file: null, change: null });
   }
   if (provider.key === "stored") {
     deps.asker.say(
       `A key for ${provider.id} is saved in the site's AI settings.`
     );
-    return { variable, source: "stored", file: null, change: null };
+    return kept({ variable, source: "stored", file: null, change: null });
   }
-  const none = { variable, source: "none" as const, file: null, change: null };
+  const none = kept({ variable, source: "none", file: null, change: null });
   if (!summary.storedKeys) return none;
   let key: string | undefined;
   if (options.keyStdin === true && options.dryRun !== true) {
@@ -985,13 +1010,23 @@ async function settleLiveKey(
     // A dry run sends no key: the plan would name the provider alone.
     return none;
   }
-  const answer = await deps.site.run(
-    "ai.keys.save",
-    { provider: provider.id, key },
-    false
-  );
-  noteHeld(answer, held);
-  return { variable, source: "stored", file: null, change: "saved" };
+  const given = key;
+  // Sent only once every other answer is settled, so a run refused for one
+  // sends nothing.
+  return {
+    key: { variable, source: "stored", file: null, change: "saved" },
+    write: async () => {
+      noteHeld(
+        await deps.site.run(
+          "ai.keys.save",
+          { provider: provider.id, key: given },
+          false
+        ),
+        held
+      );
+      return { variable, source: "stored", file: null, change: "saved" };
+    },
+  };
 }
 
 /** A run the site held for a person's approval, noted with where to approve it. */
@@ -1023,9 +1058,17 @@ export async function setUpOnLiveSite(
   const summary = siteSummary(await site.run("ai.settings", {}, false));
   const provider = await configuredProvider(summary, options, deps.asker);
   const held: string[] = [];
-  const key = await settleLiveKey(provider, summary, options, deps, held);
+  const settledKey = await settleLiveKey(
+    provider,
+    summary,
+    options,
+    deps,
+    held
+  );
   const roles = await settleRoles(summary, provider, options, deps.asker);
   const budget = await settleBudget(summary, options, deps.asker);
+  // Every answer settled: only now is anything sent.
+  const key = (await settledKey.write?.()) ?? settledKey.key;
   for (const role of roles) {
     if (role.change !== "set" || role.model === null) continue;
     noteHeld(

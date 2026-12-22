@@ -172,6 +172,19 @@ describe("nextly ai setup --site", () => {
     expect(JSON.stringify(outcome)).not.toContain(FAKE_KEY.slice(-8));
   });
 
+  it("sends no key when an answer is missing: --key-stdin without --yes, roles unmapped", async () => {
+    const { site, runs } = liveSite(summary());
+    const error = await setUpOnLiveSite(
+      { keyStdin: true },
+      { asker: nobody, env: {}, readStdin: () => FAKE_KEY, site }
+    ).then(
+      () => undefined,
+      (thrown: unknown) => thrown
+    );
+    expect((error as CliError).code).toBe("AI_SETUP_ANSWER_NEEDED");
+    expect(runs.map(run => run.operation)).toEqual(["ai.settings"]);
+  });
+
   it("saves no key where the site's config turns saved keys off", async () => {
     const { site, runs } = liveSite(summary({ storedKeys: false }));
     const outcome = await setUpOnLiveSite(

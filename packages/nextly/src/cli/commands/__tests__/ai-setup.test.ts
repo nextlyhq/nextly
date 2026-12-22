@@ -424,6 +424,16 @@ describe("nextly ai setup with no one to ask", () => {
     expect(h.runs).toEqual([]);
   });
 
+  it("writes no key when an answer is missing: --key-stdin without --yes, roles unmapped", async () => {
+    writeFileSync(join(root, ".env"), "A=1\n");
+    const h = harness(nobody(), { stdin: FAKE_KEY });
+    const error = await refusalOf(runSetup({ keyStdin: true }, h.deps));
+    expect(error.code).toBe("AI_SETUP_ANSWER_NEEDED");
+    expect(files()).toEqual({ ".env": "A=1\n" });
+    expect(h.env["OPENAI_API_KEY"]).toBeUndefined();
+    expect(h.runs).toEqual([]);
+  });
+
   it("never supplies a key or a budget with --yes", async () => {
     const h = harness(nobody());
     const outcome = await runSetup({ yes: true }, h.deps);
