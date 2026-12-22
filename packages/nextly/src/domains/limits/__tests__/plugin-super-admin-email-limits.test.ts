@@ -1,0 +1,144 @@
+/**
+ * How often a plugin may email the site's owners, on a real limiter over the
+ * memory store: the event's declared allowance and 5 per plugin in a rolling
+ * 24 hours, both counted together or not at all; a release giving the count
+ * back; a plugin's own `ctx.limits` unable to reach these entries; and a
+ * transaction refusing the count.
+ */
+import { describe, expect, it } from "vitest";
+
+import { rateLimitClient } from "../../../plugins/routes/route-options";
+import { createMemoryLimitStore } from "../memory-limit-store";
+import { createPluginLimiter, type PluginLimiterDeps } from "../plugin-limiter";
+import {
+  createPluginSuperAdminEmailLimits,
+  SUPER_ADMIN_EMAILS_PER_PLUGIN_PER_DAY,
+} from "../plugin-super-admin-email-limits";
+
+const HOUR = 60 * 60 * 1000;
+
+/** A store with a clock the test moves, and the limits over it. */
+function setup(options: { transactionOpen?: () => boolean } = {}) {
+  let now = 1_700_000_000_000;
+  const store = createMemoryLimitStore({ clock: () => now });
+  const deps: Omit<PluginLimiterDeps, "plugin" | "rules" | "keyUse"> = {
+    store,
+    secret: "install secret",
+    singleInstance: false,
+    transactions: {
+      transactionOpenInFlow: options.transactionOpen ?? (() => false),
+    },
+    clientAddress: () => null,
+    clientOf: rateLimitClient,
+  };
+  return {
+    deps,
+    limits: createPluginSuperAdminEmailLimits(deps),
+    advance: (ms: number) => {
+      now += ms;
+    },
+  };
+}
+
+describe("how often a plugin may email the owners", () => {
+  it("admits an event's allowance in 24 hours, then refuses with when to try again", async () => {
+    const { limits, advance } = setup();
+    expect((await limits.reserve("@acme/ai", "changed", 1)).status).toBe(
+      "admitted"
+    );
+    const refused = await limits.reserve("@acme/ai", "changed", 1);
+    expect(refused.status).toBe("refused");
+    expect(
+      refused.status === "refused" && refused.retryAfterMs
+    ).toBeGreaterThan(0);
+    // Still refused most of a day later: the window is 24 hours.
+    advance(23 * HOUR);
+    expect((await limits.reserve("@acme/ai", "changed", 1)).status).toBe(
+      "refused"
+    );
+    advance(2 * HOUR);
+    expect((await limits.reserve("@acme/ai", "changed", 1)).status).toBe(
+      "admitted"
+    );
+  });
+
+  it("admits up to 3 of an event that declares 3", async () => {
+    const { limits } = setup();
+    const statuses = [];
+    for (let at = 0; at < 4; at += 1) {
+      statuses.push((await limits.reserve("@acme/ai", "changed", 3)).status);
+    }
+    expect(statuses).toEqual(["admitted", "admitted", "admitted", "refused"]);
+  });
+
+  it("admits at most 5 across one plugin's events, and the refused one spends no event's allowance", async () => {
+    const { limits } = setup();
+    const statuses = [];
+    for (let at = 0; at < 6; at += 1) {
+      statuses.push(
+        (await limits.reserve("@acme/ai", `event-${at}`, 1)).status
+      );
+    }
+    expect(statuses.filter(status => status === "admitted")).toHaveLength(
+      SUPER_ADMIN_EMAILS_PER_PLUGIN_PER_DAY
+    );
+    expect(statuses[5]).toBe("refused");
+    // Another plugin counts on its own.
+    expect((await limits.reserve("@acme/other", "event-0", 1)).status).toBe(
+      "admitted"
+    );
+  });
+
+  it("spends nothing of the plugin's 5 on an email its event's allowance refuses", async () => {
+    const { limits } = setup();
+    await limits.reserve("@acme/ai", "changed", 1);
+    for (let at = 0; at < 5; at += 1) {
+      expect((await limits.reserve("@acme/ai", "changed", 1)).status).toBe(
+        "refused"
+      );
+    }
+    const others = [];
+    for (let at = 0; at < 4; at += 1) {
+      others.push((await limits.reserve("@acme/ai", `other-${at}`, 1)).status);
+    }
+    expect(others).toEqual(["admitted", "admitted", "admitted", "admitted"]);
+  });
+
+  it("gives the count back on release, so the next email is admitted", async () => {
+    const { limits } = setup();
+    const first = await limits.reserve("@acme/ai", "changed", 1);
+    if (first.status !== "admitted") throw new Error("not admitted");
+    expect((await limits.release(first.reservation)).status).toBe("done");
+    expect((await limits.reserve("@acme/ai", "changed", 1)).status).toBe(
+      "admitted"
+    );
+  });
+
+  it("can't be reached by the plugin's own ctx.limits, even under the same name and rule", async () => {
+    const { deps, limits } = setup();
+    expect((await limits.reserve("@acme/ai", "changed", 1)).status).toBe(
+      "admitted"
+    );
+    // The plugin declares a rule of the same name and resets every key it
+    // could guess: the owners' count is in another key space.
+    const own = createPluginLimiter({
+      ...deps,
+      plugin: "super-admin-email",
+      rules: new Map([
+        [
+          "event-1",
+          { type: "window", windows: [{ max: 1, perMs: 24 * HOUR }] },
+        ],
+      ]),
+    });
+    await own.reset({ rule: "event-1", key: "@acme/ai\u241fchanged" });
+    expect((await limits.reserve("@acme/ai", "changed", 1)).status).toBe(
+      "refused"
+    );
+  });
+
+  it("refuses to count inside an open transaction", async () => {
+    const { limits } = setup({ transactionOpen: () => true });
+    await expect(limits.reserve("@acme/ai", "changed", 1)).rejects.toThrow();
+  });
+});

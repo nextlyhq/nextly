@@ -1,0 +1,632 @@
+/**
+ * A plugin's email to the site's owners, guard by guard: declared events
+ * only; production only and never while held; owners only, with nothing of
+ * them returned; rate-limited, failing closed and giving the count back when
+ * nothing was queued; a dedupe key already sent costing nothing; one activity
+ * row naming the plugin, the event and the count, in the same transaction as
+ * the emails; the subject prefixed with the plugin's label; plain text only;
+ * no link but core's own; one log line per outcome with no address, subject
+ * or body; and no throw, whatever fails.
+ *
+ * Each guard's steps are watched through the deps they would call, so a
+ * guard that let a call through to the count or the transaction fails here.
+ */
+import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
+import { describe, expect, it, vi } from "vitest";
+
+import {
+  SETTINGS_ACTIVITY_KINDS,
+  settingsNamespaceReadWith,
+} from "../../audit/settings-activity-namespaces";
+import type { LimitReservation } from "../../limits/plugin-limiter";
+import {
+  defineSuperAdminEmail,
+  hasLink,
+  PLUGIN_SUPER_ADMIN_EMAIL_ACTIVITY_COLLECTION,
+  sendPluginSuperAdminEmail,
+  superAdminEmailLabel,
+  type PluginSuperAdminEmailDeps,
+  type SuperAdminEmailActivity,
+  type SuperAdminEmailInput,
+  type SuperAdminEmailSender,
+  type SuperAdminEmailToQueue,
+} from "../plugin-super-admin-email";
+
+const CHANGED = defineSuperAdminEmail({
+  event: "providers-changed",
+  label: "AI providers changed in the config",
+  why: "Content may now be sent to a new AI provider or address.",
+});
+
+const SENDER: SuperAdminEmailSender = {
+  name: "@acme/ai",
+  declared: new Map([[CHANGED.event, CHANGED]]),
+};
+
+const OWNERS = [
+  { id: "owner-1", email: "first-owner@example.com" },
+  { id: "owner-2", email: "second-owner@example.com" },
+];
+
+const ADMITTED: LimitReservation = {
+  status: "admitted",
+  reservation: { id: "r1", at: 0, entries: [], epochs: [] },
+};
+
+const TX = { getDrizzle: () => ({}) } as unknown as TransactionContext;
+
+/** A site where everything says yes, with every step watched. */
+function site(overrides: Partial<PluginSuperAdminEmailDeps> = {}) {
+  const queued: SuperAdminEmailToQueue[] = [];
+  const rows: SuperAdminEmailActivity[] = [];
+  const lines: Array<{ level: string; line: Record<string, unknown> }> = [];
+  const logAt =
+    (level: string) =>
+    (line: object): void => {
+      lines.push({ level, line: line as Record<string, unknown> });
+    };
+  const deps: PluginSuperAdminEmailDeps = {
+    inTransaction: () => false,
+    environment: vi.fn(async () => ({
+      environment: "production",
+      held: false,
+    })),
+    turnedOff: vi.fn(async () => false),
+    emailConfigured: vi.fn(async () => true),
+    owners: vi.fn(async () => OWNERS),
+    alreadySent: vi.fn(async () => false),
+    reserve: vi.fn(async () => ADMITTED),
+    release: vi.fn(async () => ({ status: "done" })),
+    storeShared: () => true,
+    transaction: vi.fn(async work => work(TX)),
+    recordActivity: vi.fn(async (_tx, activity) => {
+      rows.push(activity);
+    }),
+    queue: vi.fn(async (_tx, email) => {
+      queued.push(email);
+    }),
+    ownHosts: () => new Set(["acme.example"]),
+    site: vi.fn(async () => ({ name: "Acme", origin: "https://acme.example" })),
+    displayLabel: () => "Acme AI",
+    log: {
+      debug: logAt("debug"),
+      info: logAt("info"),
+      warn: logAt("warn"),
+      error: logAt("error"),
+    },
+    ...overrides,
+  };
+  return { deps, queued, rows, lines };
+}
+
+const INPUT: SuperAdminEmailInput = {
+  event: CHANGED,
+  subject: "AI providers changed",
+  body: "Added: Mistral (mistral)\nAddress changed: none",
+  dedupeKey: "provider-set:000000000007",
+  adminPath: "/admin/settings/activity-log",
+};
+
+/** Nothing was counted, written or queued. */
+function expectNothingDone(deps: PluginSuperAdminEmailDeps): void {
+  expect(deps.reserve).not.toHaveBeenCalled();
+  expect(deps.transaction).not.toHaveBeenCalled();
+  expect(deps.recordActivity).not.toHaveBeenCalled();
+  expect(deps.queue).not.toHaveBeenCalled();
+}
+
+describe("a plugin's email to the site's owners", () => {
+  it("queues one email per owner, with core's subject, body, link and footer, under a key per owner", async () => {
+    const { deps, queued } = site();
+    const result = await sendPluginSuperAdminEmail(deps, SENDER, INPUT);
+    expect(result).toEqual({ status: "queued", recipients: 2 });
+    expect(queued.map(email => email.to)).toEqual([
+      "first-owner@example.com",
+      "second-owner@example.com",
+    ]);
+    const [first] = queued;
+    expect(first.subject).toBe("[Acme AI] AI providers changed");
+    expect(first.plainText).toBe(
+      [
+        "Added: Mistral (mistral)\nAddress changed: none",
+        "Open in your admin: https://acme.example/admin/settings/activity-log",
+        'Sent by the plugin @acme/ai on Acme, shown in your admin as "Acme AI". You get this because you’re an owner of Acme. Every email a plugin sends you is listed in the Activity log.',
+      ].join("\n\n")
+    );
+    // The only link is core's.
+    expect(first.html.match(/<a /g)).toHaveLength(1);
+    expect(first.html).toContain(
+      '<a href="https://acme.example/admin/settings/activity-log">Open in your admin</a>'
+    );
+    expect(queued.map(email => email.person)).toEqual([
+      { kind: "staff", id: "owner-1" },
+      { kind: "staff", id: "owner-2" },
+    ]);
+    expect(queued.map(email => email.idempotencyKey)).toEqual([
+      "notify:providers-changed:provider-set:000000000007:owner-1",
+      "notify:providers-changed:provider-set:000000000007:owner-2",
+    ]);
+  });
+
+  describe("declared events only", () => {
+    it("refuses an event the plugin didn't declare, before anything is read", async () => {
+      const { deps } = site();
+      const other = defineSuperAdminEmail({
+        event: "not-declared",
+        label: "Something",
+        why: "Because.",
+      });
+      expect(
+        await sendPluginSuperAdminEmail(deps, SENDER, {
+          ...INPUT,
+          event: other,
+        })
+      ).toEqual({ status: "invalid", problem: "undeclared-event" });
+      expect(deps.environment).not.toHaveBeenCalled();
+      expectNothingDone(deps);
+    });
+
+    it("sends by the declaration the start checked, not the one passed", async () => {
+      const { deps } = site();
+      // Same event, more per day than declared: the checked one decides.
+      await sendPluginSuperAdminEmail(deps, SENDER, {
+        ...INPUT,
+        event: { ...CHANGED, perDay: 3 },
+      });
+      expect(deps.reserve).toHaveBeenCalledWith(
+        "@acme/ai",
+        "providers-changed",
+        1
+      );
+    });
+  });
+
+  describe("production only", () => {
+    it.each([
+      ["local", false, "not-production"],
+      ["staging", false, "not-production"],
+      ["production", true, "held"],
+    ])(
+      "skips on %s (held: %s) with nothing counted, written or queued",
+      async (environment, held, reason) => {
+        const { deps } = site({
+          environment: vi.fn(async () => ({ environment, held })),
+        });
+        expect(await sendPluginSuperAdminEmail(deps, SENDER, INPUT)).toEqual({
+          status: "skipped",
+          reason,
+        });
+        expect(deps.owners).not.toHaveBeenCalled();
+        expectNothingDone(deps);
+      }
+    );
+  });
+
+  describe("owners only", () => {
+    it("skips with no owner to send to, and returns no id or address", async () => {
+      const { deps } = site({ owners: vi.fn(async () => []) });
+      expect(await sendPluginSuperAdminEmail(deps, SENDER, INPUT)).toEqual({
+        status: "skipped",
+        reason: "no-recipients",
+      });
+      expectNothingDone(deps);
+    });
+
+    it("tells the plugin how many, never who", async () => {
+      const { deps } = site();
+      const result = await sendPluginSuperAdminEmail(deps, SENDER, INPUT);
+      const said = JSON.stringify(result);
+      for (const owner of OWNERS) {
+        expect(said).not.toContain(owner.id);
+        expect(said).not.toContain(owner.email);
+      }
+    });
+  });
+
+  describe("turned off in Settings", () => {
+    it("skips an event the owners turned off, with nothing counted", async () => {
+      const { deps } = site({ turnedOff: vi.fn(async () => true) });
+      expect(await sendPluginSuperAdminEmail(deps, SENDER, INPUT)).toEqual({
+        status: "skipped",
+        reason: "turned-off",
+      });
+      expect(deps.turnedOff).toHaveBeenCalledWith(
+        "@acme/ai",
+        "providers-changed"
+      );
+      expectNothingDone(deps);
+    });
+  });
+
+  it("skips when the site can't send email", async () => {
+    const { deps } = site({ emailConfigured: vi.fn(async () => false) });
+    expect(await sendPluginSuperAdminEmail(deps, SENDER, INPUT)).toEqual({
+      status: "skipped",
+      reason: "email-not-configured",
+    });
+    expectNothingDone(deps);
+  });
+
+  describe("rate-limited, failing closed", () => {
+    it("counts against the event's declared allowance and the plugin's", async () => {
+      const { deps } = site();
+      await sendPluginSuperAdminEmail(deps, SENDER, INPUT);
+      expect(deps.reserve).toHaveBeenCalledWith(
+        "@acme/ai",
+        "providers-changed",
+        1
+      );
+    });
+
+    it("is refused, with when to try again, and nothing written", async () => {
+      const { deps } = site({
+        reserve: vi.fn(async () => ({
+          status: "refused" as const,
+          retryAfterMs: 3_600_000,
+          refusedBy: ["event-1"],
+          entries: [],
+        })),
+      });
+      expect(await sendPluginSuperAdminEmail(deps, SENDER, INPUT)).toEqual({
+        status: "refused",
+        reason: "rate-limited",
+        retryAfterMs: 3_600_000,
+      });
+      expect(deps.transaction).not.toHaveBeenCalled();
+      expect(deps.queue).not.toHaveBeenCalled();
+    });
+
+    it("sends nothing when the limit store doesn't answer", async () => {
+      const { deps } = site({
+        reserve: vi.fn(async () => ({ status: "unavailable" as const })),
+      });
+      expect(await sendPluginSuperAdminEmail(deps, SENDER, INPUT)).toEqual({
+        status: "unavailable",
+      });
+      expect(deps.transaction).not.toHaveBeenCalled();
+      expect(deps.queue).not.toHaveBeenCalled();
+    });
+
+    it("gives the count back when the emails couldn't be queued", async () => {
+      const { deps } = site({
+        queue: vi.fn(async () => {
+          throw new Error("queue down");
+        }),
+      });
+      expect(await sendPluginSuperAdminEmail(deps, SENDER, INPUT)).toEqual({
+        status: "unavailable",
+      });
+      expect(deps.release).toHaveBeenCalledWith(
+        ADMITTED.status === "admitted" ? ADMITTED.reservation : undefined
+      );
+    });
+
+    it("is refused inside a transaction, before anything is counted", async () => {
+      const { deps } = site({ inTransaction: () => true });
+      expect(await sendPluginSuperAdminEmail(deps, SENDER, INPUT)).toEqual({
+        status: "invalid",
+        problem: "in-transaction",
+      });
+      expect(deps.environment).not.toHaveBeenCalled();
+      expectNothingDone(deps);
+    });
+  });
+
+  describe("a dedupe key already sent", () => {
+    it("is skipped without counting, looked up by a digest of the key", async () => {
+      const { deps } = site({ alreadySent: vi.fn(async () => true) });
+      expect(await sendPluginSuperAdminEmail(deps, SENDER, INPUT)).toEqual({
+        status: "skipped",
+        reason: "duplicate",
+      });
+      expectNothingDone(deps);
+      const [entityId] = vi.mocked(deps.alreadySent).mock.calls[0];
+      expect(entityId).toMatch(/^providers-changed#[0-9a-f]{32}$/);
+      expect(entityId).not.toContain("provider-set");
+    });
+
+    it("files the same key under the same entry each time, and no key under a new one", async () => {
+      const first = site();
+      const again = site();
+      await sendPluginSuperAdminEmail(first.deps, SENDER, INPUT);
+      await sendPluginSuperAdminEmail(again.deps, SENDER, INPUT);
+      expect(first.rows[0].entityId).toBe(again.rows[0].entityId);
+      const keyless = site();
+      const { dedupeKey: _dropped, ...withoutKey } = INPUT;
+      await sendPluginSuperAdminEmail(keyless.deps, SENDER, withoutKey);
+      await sendPluginSuperAdminEmail(keyless.deps, SENDER, withoutKey);
+      expect(keyless.deps.alreadySent).not.toHaveBeenCalled();
+      expect(keyless.rows[0].entityId).not.toBe(keyless.rows[1].entityId);
+      expect(keyless.queued[0].idempotencyKey).toBeUndefined();
+    });
+  });
+
+  describe("on the record", () => {
+    it("writes one row naming the plugin, the event and the count, in the emails' transaction", async () => {
+      const order: string[] = [];
+      const { deps, rows } = site({
+        transaction: vi.fn(async work => {
+          order.push("open");
+          const done = await work(TX);
+          order.push("commit");
+          return done;
+        }),
+      });
+      const record = deps.recordActivity;
+      const queue = deps.queue;
+      deps.recordActivity = vi.fn(async (tx, activity) => {
+        expect(tx).toBe(TX);
+        order.push("row");
+        await record(tx, activity);
+      });
+      deps.queue = vi.fn(async (tx, email) => {
+        expect(tx).toBe(TX);
+        order.push("email");
+        await queue(tx, email);
+      });
+      await sendPluginSuperAdminEmail(deps, SENDER, INPUT);
+      expect(order).toEqual(["open", "row", "email", "email", "commit"]);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].metadata).toEqual({
+        plugin: "@acme/ai",
+        event: "providers-changed",
+        recipients: 2,
+      });
+      expect(rows[0].entityTitle).toBe(
+        "Acme AI: AI providers changed in the config"
+      );
+      const written = JSON.stringify(rows);
+      expect(written).not.toContain('AI providers changed"');
+      expect(written).not.toContain("Mistral");
+      expect(written).not.toContain("@example.com");
+    });
+
+    it("files rows under a namespace only owners read, keeping no fact of the email's words", () => {
+      expect(
+        settingsNamespaceReadWith(PLUGIN_SUPER_ADMIN_EMAIL_ACTIVITY_COLLECTION)
+      ).toBeNull();
+      expect(
+        SETTINGS_ACTIVITY_KINDS[PLUGIN_SUPER_ADMIN_EMAIL_ACTIVITY_COLLECTION]
+          .facts
+      ).not.toEqual(expect.arrayContaining(["subject"]));
+      expect(
+        SETTINGS_ACTIVITY_KINDS[PLUGIN_SUPER_ADMIN_EMAIL_ACTIVITY_COLLECTION]
+          .facts
+      ).not.toEqual(expect.arrayContaining(["body"]));
+    });
+
+    it("queues nothing and gives the count back when the row can't be written", async () => {
+      const { deps } = site({
+        recordActivity: vi.fn(async () => {
+          throw new Error("activity log down");
+        }),
+      });
+      expect(await sendPluginSuperAdminEmail(deps, SENDER, INPUT)).toEqual({
+        status: "unavailable",
+      });
+      expect(deps.queue).not.toHaveBeenCalled();
+      expect(deps.release).toHaveBeenCalledTimes(1);
+    });
+
+    it("logs one line per outcome, with no address, subject or body", async () => {
+      for (const overrides of [
+        {},
+        {
+          environment: vi.fn(async () => ({
+            environment: "staging",
+            held: false,
+          })),
+        },
+        { inTransaction: () => true },
+        {
+          queue: vi.fn(async () => {
+            throw new Error("smtp to first-owner@example.com refused");
+          }),
+        },
+      ] satisfies Array<Partial<PluginSuperAdminEmailDeps>>) {
+        const { deps, lines } = site(overrides);
+        await sendPluginSuperAdminEmail(deps, SENDER, INPUT);
+        expect(lines).toHaveLength(1);
+        const written = JSON.stringify(lines);
+        expect(written).not.toContain("@example.com");
+        expect(written).not.toContain("Mistral");
+        expect(written).not.toContain('AI providers changed"');
+        expect(lines[0].line.plugin).toBe("@acme/ai");
+      }
+    });
+  });
+
+  describe("the subject, prefixed with the plugin's label", () => {
+    it.each([
+      ["", "subject-empty"],
+      ["   ", "subject-empty"],
+      ["Line one\nline two", "subject-multiline"],
+      ["Tab\there", "subject-multiline"],
+      ["Right\u202eto left", "subject-multiline"],
+      ["x".repeat(101), "subject-too-long"],
+      ["Reset at https://evil.example", "subject-has-link"],
+    ])("refuses %j as %s", async (subject, problem) => {
+      const { deps } = site();
+      expect(
+        await sendPluginSuperAdminEmail(deps, SENDER, { ...INPUT, subject })
+      ).toEqual({ status: "invalid", problem });
+      expectNothingDone(deps);
+    });
+
+    it("takes 100 characters, never cutting one", async () => {
+      const { deps, queued } = site();
+      const subject = "y".repeat(100);
+      await sendPluginSuperAdminEmail(deps, SENDER, { ...INPUT, subject });
+      expect(queued[0].subject).toBe(`[Acme AI] ${subject}`);
+    });
+
+    it("puts the label on one line, at most 40 characters", () => {
+      expect(superAdminEmailLabel("Acme\n  AI\tTools", "@acme/ai")).toBe(
+        "Acme AI Tools"
+      );
+      const long = superAdminEmailLabel("L".repeat(60), "@acme/ai");
+      expect(long).toHaveLength(40);
+      expect(long.endsWith("…")).toBe(true);
+    });
+
+    it("refuses a label claiming Nextly outside @nextlyhq/, naming the package instead", () => {
+      expect(superAdminEmailLabel("Nextly Security", "@acme/ai")).toBe(
+        "@acme/ai"
+      );
+      expect(superAdminEmailLabel("nextly alerts", "acme-ai")).toBe("acme-ai");
+      expect(superAdminEmailLabel("Nextly AI", "@nextlyhq/plugin-ai")).toBe(
+        "Nextly AI"
+      );
+    });
+
+    it("prefixes with the label the admin shows, falling back from a Nextly claim", async () => {
+      const { deps, queued } = site({ displayLabel: () => "Nextly Security" });
+      await sendPluginSuperAdminEmail(deps, SENDER, INPUT);
+      expect(queued[0].subject).toBe("[@acme/ai] AI providers changed");
+    });
+  });
+
+  describe("plain text only", () => {
+    it.each([
+      ['<a href="x">Click</a>', "body-has-html"],
+      ['<img src="x">', "body-has-html"],
+      ["Hidden <!-- comment -->", "body-has-html"],
+      ["Bell \u0007 here", "body-has-control-character"],
+      ["Right\u202eto left", "body-has-control-character"],
+      ["", "body-empty"],
+      ["z".repeat(4001), "body-too-long"],
+      [Array.from({ length: 61 }, () => "line").join("\n"), "body-too-long"],
+    ])("refuses %j as %s", async (body, problem) => {
+      const { deps } = site();
+      expect(
+        await sendPluginSuperAdminEmail(deps, SENDER, { ...INPUT, body })
+      ).toEqual({ status: "invalid", problem });
+      expectNothingDone(deps);
+    });
+
+    it("escapes every line into the HTML part, and keeps `a < b` as text", async () => {
+      const { deps, queued } = site();
+      await sendPluginSuperAdminEmail(deps, SENDER, {
+        ...INPUT,
+        body: 'Spend went 5 > 3 & a < b\n\nTom\'s "note"',
+      });
+      expect(queued[0].html).toContain(
+        "<p>Spend went 5 &gt; 3 &amp; a &lt; b</p>"
+      );
+      expect(queued[0].html).toContain("<p>Tom&#39;s &quot;note&quot;</p>");
+    });
+  });
+
+  describe("no links but core's own", () => {
+    const OWN = new Set(["acme.example"]);
+
+    it.each([
+      "https://x.example",
+      "HTTP://X",
+      "mailto:a@b",
+      "javascript:alert(1)",
+      "www.x.com",
+      // A host on a top-level domain that is also a file ending: only the
+      // `www.` rule catches it.
+      "www.readme.md",
+      "see evil.example now",
+      "pay.evil.co.uk/reset",
+      "write to someone@evil.example",
+      "ftp://files.example",
+    ])("refuses %j", text => {
+      expect(hasLink(text, OWN)).toBe(true);
+    });
+
+    it.each([
+      "the site acme.example itself",
+      "edit nextly.config.ts",
+      "package.json and README.md",
+      "version v1.2.3",
+      "Mistral (mistral)",
+      "Note: one thing",
+      "3.5 times",
+    ])("accepts %j", text => {
+      expect(hasLink(text, OWN)).toBe(false);
+    });
+
+    it("refuses a body with a link to another host", async () => {
+      const { deps } = site();
+      expect(
+        await sendPluginSuperAdminEmail(deps, SENDER, {
+          ...INPUT,
+          body: "Re-enter your key at evil.example",
+        })
+      ).toEqual({ status: "invalid", problem: "body-has-link" });
+      expectNothingDone(deps);
+    });
+
+    it.each([
+      "//evil.example",
+      "/admin/../x",
+      "https://evil.example/admin/x",
+      "/settings",
+      "/admin//evil.example",
+      "/admin/x\\y",
+      `/admin/${"p".repeat(200)}`,
+    ])("refuses the admin path %j", async adminPath => {
+      const { deps } = site();
+      expect(
+        await sendPluginSuperAdminEmail(deps, SENDER, { ...INPUT, adminPath })
+      ).toEqual({ status: "invalid", problem: "bad-admin-path" });
+      expectNothingDone(deps);
+    });
+
+    it("leaves the link out where the site has no public origin", async () => {
+      const { deps, queued } = site({
+        site: vi.fn(async () => ({ name: "Acme", origin: null })),
+      });
+      await sendPluginSuperAdminEmail(deps, SENDER, INPUT);
+      expect(queued[0].html).not.toContain("<a ");
+      expect(queued[0].plainText).not.toContain("Open in your admin");
+    });
+  });
+
+  it.each(["", "k".repeat(129), "bad\nkey"])(
+    "refuses the dedupe key %j",
+    async dedupeKey => {
+      const { deps } = site();
+      expect(
+        await sendPluginSuperAdminEmail(deps, SENDER, { ...INPUT, dedupeKey })
+      ).toEqual({ status: "invalid", problem: "bad-dedupe-key" });
+      expectNothingDone(deps);
+    }
+  );
+
+  describe("never throws", () => {
+    const failing = () =>
+      vi.fn(async () => {
+        throw new Error("down");
+      });
+    it.each([
+      "environment",
+      "turnedOff",
+      "emailConfigured",
+      "owners",
+      "alreadySent",
+      "site",
+      "reserve",
+      "transaction",
+    ] as const)("answers unavailable when %s fails", async step => {
+      const { deps } = site({ [step]: failing() });
+      await expect(
+        sendPluginSuperAdminEmail(deps, SENDER, INPUT)
+      ).resolves.toEqual({ status: "unavailable" });
+    });
+
+    it("answers a call from plain JavaScript with no input at all", async () => {
+      const { deps } = site();
+      await expect(
+        sendPluginSuperAdminEmail(
+          deps,
+          SENDER,
+          undefined as unknown as SuperAdminEmailInput
+        )
+      ).resolves.toEqual({ status: "invalid", problem: "undeclared-event" });
+    });
+  });
+});
