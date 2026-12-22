@@ -26,6 +26,7 @@ import { useId, useState, type JSX } from "react";
 import type { SettingsRole } from "../contract";
 
 import { Refusal, WarningLine } from "./parts";
+import { useSave } from "./use-save";
 import { ROLE_WORDS } from "./words";
 
 /** A provider as the dialog offers it: its id, name and models for the role. */
@@ -35,22 +36,26 @@ export interface RoleChoiceProvider {
   readonly models: readonly string[];
 }
 
-/** A pick as the role route takes it. */
-export interface RolePick {
+/** A model on a provider. */
+interface Target {
   readonly provider: string;
   readonly model: string;
-  readonly fallback?: { readonly provider: string; readonly model: string };
+}
+
+/** A pick as the role route takes it. */
+export interface RolePick extends Target {
+  readonly fallback?: Target;
 }
 
 /** The option value naming another model of a provider's, typed by name. */
 const OTHER = "\u0000other";
 
-function valueOf(provider: string, model: string): string {
-  return JSON.stringify([provider, model]);
+function valueOf(target: Target): string {
+  return JSON.stringify([target.provider, target.model]);
 }
 
-function pickOf(value: string): { provider: string; model: string } | null {
-  if (value === "") return null;
+function targetOf(value: string): Target | null {
+  if (value === "" || value.startsWith(OTHER)) return null;
   const [provider, model] = JSON.parse(value) as [string, string];
   return { provider, model };
 }
@@ -60,8 +65,127 @@ function takesFallback(role: AIModelRole): boolean {
   return role !== "embedding" && role !== "image";
 }
 
+/** The native select's look, as the admin's inputs have it. */
+const SELECT =
+  "h-[var(--nx-control-height)] rounded-md border border-input bg-background px-3 text-sm text-foreground";
+
+/** Each provider's models for the role, grouped under its name, and optionally another of its models by name. */
+function ModelOptions({
+  providers,
+  offerOther,
+}: {
+  providers: readonly RoleChoiceProvider[];
+  offerOther: boolean;
+}): JSX.Element {
+  return (
+    <>
+      {providers.map(provider => (
+        <optgroup key={provider.id} label={provider.name}>
+          {provider.models.map(model => (
+            <option
+              key={model}
+              value={valueOf({ provider: provider.id, model })}
+            >
+              {model}
+            </option>
+          ))}
+          {offerOther ? (
+            <option value={`${OTHER}${provider.id}`}>
+              Other {provider.name} model…
+            </option>
+          ) : null}
+        </optgroup>
+      ))}
+    </>
+  );
+}
+
+/** What the dialog says under the model: the server's refusal, or that a model is untested. */
+function ModelHint({
+  id,
+  refused,
+  untested,
+}: {
+  id: string;
+  refused: string | null;
+  untested: boolean;
+}): JSX.Element | null {
+  if (refused !== null) return <Refusal id={id}>{refused}</Refusal>;
+  if (!untested) return null;
+  return (
+    <p className="text-sm text-muted-foreground">
+      Not in Nextly’s list: it will show as Untested until Test my key passes.
+    </p>
+  );
+}
+
+/** The fallback field and what a fallback does. */
+function FallbackField({
+  providers,
+  first,
+  fallback,
+  nameOf,
+  onFallback,
+}: {
+  providers: readonly RoleChoiceProvider[];
+  first: Target | null;
+  fallback: string;
+  nameOf: (provider: string) => string;
+  onFallback: (value: string) => void;
+}): JSX.Element {
+  const field = useId();
+  const second = targetOf(fallback);
+  return (
+    <div className="grid gap-2">
+      <Label htmlFor={field}>Fallback model (optional)</Label>
+      <select
+        id={field}
+        value={fallback}
+        onChange={event => onFallback(event.target.value)}
+        className={SELECT}
+      >
+        <option value="">None</option>
+        <ModelOptions
+          providers={providers.filter(each => each.id !== first?.provider)}
+          offerOther={false}
+        />
+      </select>
+      {second === null ? (
+        <p className="text-sm text-muted-foreground">
+          Used only when the first model’s provider fails. None by default.
+        </p>
+      ) : (
+        <WarningLine>
+          Used only when{" "}
+          {first === null ? "the first provider" : nameOf(first.provider)} fails
+          or can’t be reached. Then content for this role goes to a second
+          provider, {nameOf(second.provider)}. Which model answered is recorded.
+        </WarningLine>
+      )}
+    </div>
+  );
+}
+
+/** The model chosen, as the dialog holds it: a listed one, or another typed by name. */
+function useModelChoice(current: SettingsRole) {
+  const [model, setModel] = useState(() =>
+    current === null ? "" : valueOf(current)
+  );
+  const [otherName, setOtherName] = useState("");
+  const otherProvider = model.startsWith(OTHER)
+    ? model.slice(OTHER.length)
+    : null;
+  const typed = otherName.trim();
+  const first: Target | null =
+    otherProvider === null
+      ? targetOf(model)
+      : typed === ""
+        ? null
+        : { provider: otherProvider, model: typed };
+  return { model, setModel, otherProvider, otherName, setOtherName, first };
+}
+
 export interface RoleDialogProps {
-  open: boolean;
   role: AIModelRole;
   current: SettingsRole;
   providers: readonly RoleChoiceProvider[];
@@ -70,8 +194,76 @@ export interface RoleDialogProps {
   onClose: () => void;
 }
 
+/** Whether the dated list offers `target` among its provider's models. */
+function isListed(
+  providers: readonly RoleChoiceProvider[],
+  target: Target
+): boolean {
+  return providers.some(
+    each => each.id === target.provider && each.models.includes(target.model)
+  );
+}
+
+/** The model select: the current model where the list lacks it, then each provider's. */
+function ModelField({
+  value,
+  providers,
+  unlisted,
+  reason,
+  onChoose,
+}: {
+  value: string;
+  providers: readonly RoleChoiceProvider[];
+  unlisted: Target | null;
+  /** The id of the refusal beside the field, while there is one. */
+  reason: string | null;
+  onChoose: (value: string) => void;
+}): JSX.Element {
+  const field = useId();
+  return (
+    <div className="grid gap-2">
+      <Label htmlFor={field}>Model</Label>
+      <select
+        id={field}
+        value={value}
+        onChange={event => onChoose(event.target.value)}
+        aria-invalid={reason === null ? undefined : true}
+        aria-describedby={reason ?? undefined}
+        className={SELECT}
+      >
+        {value === "" ? <option value="">Choose a model</option> : null}
+        {unlisted === null ? null : (
+          <option value={valueOf(unlisted)}>{unlisted.model} (current)</option>
+        )}
+        <ModelOptions providers={providers} offerOther />
+      </select>
+    </div>
+  );
+}
+
+/** Another model of a provider's, typed by name. */
+function OtherModelField({
+  value,
+  onChange,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+}): JSX.Element {
+  const field = useId();
+  return (
+    <div className="grid gap-2">
+      <Label htmlFor={field}>Model name</Label>
+      <Input
+        id={field}
+        value={value}
+        spellCheck={false}
+        onChange={event => onChange(event.target.value)}
+      />
+    </div>
+  );
+}
+
 export function RoleDialog({
-  open,
   role,
   current,
   providers,
@@ -79,79 +271,36 @@ export function RoleDialog({
   onClose,
 }: RoleDialogProps): JSX.Element {
   const words = ROLE_WORDS[role];
-  const known = (provider: string, model: string) =>
-    providers.some(each => each.id === provider && each.models.includes(model));
-  const [model, setModel] = useState(() =>
-    current === null ? "" : valueOf(current.provider, current.model)
-  );
-  const [otherProvider, setOtherProvider] = useState<string | null>(null);
-  const [otherName, setOtherName] = useState("");
+  const choice = useModelChoice(current);
   const [fallback, setFallback] = useState(() =>
-    current?.fallback
-      ? valueOf(current.fallback.provider, current.fallback.model)
-      : ""
+    current?.fallback ? valueOf(current.fallback) : ""
   );
-  const [refused, setRefused] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
-  const modelField = useId();
-  const otherField = useId();
-  const fallbackField = useId();
+  const saver = useSave(onClose);
   const reason = useId();
-
-  const first =
-    otherProvider !== null
-      ? otherName.trim() === ""
-        ? null
-        : { provider: otherProvider, model: otherName.trim() }
-      : pickOf(model);
-  const untested =
-    otherProvider !== null ||
-    (first !== null && !known(first.provider, first.model));
-  const second = takesFallback(role) ? pickOf(fallback) : null;
-  const secondName =
-    second === null
-      ? null
-      : (providers.find(each => each.id === second.provider)?.name ??
-        second.provider);
-  const firstName =
-    first === null
-      ? null
-      : (providers.find(each => each.id === first.provider)?.name ??
-        first.provider);
-  const blocked = first === null;
+  const first = choice.first;
+  const nameOf = (id: string) =>
+    providers.find(each => each.id === id)?.name ?? id;
+  const second = takesFallback(role) ? targetOf(fallback) : null;
+  const refused = saver.refused;
 
   const choose = (value: string) => {
-    setRefused(null);
-    if (value.startsWith(OTHER)) {
-      setOtherProvider(value.slice(OTHER.length));
-      setModel(value);
-      return;
-    }
-    setOtherProvider(null);
-    setModel(value);
+    saver.clear();
+    choice.setModel(value);
     // A fallback on the provider now chosen would fail with it.
-    if (pickOf(value)?.provider === pickOf(fallback)?.provider) setFallback("");
+    if (targetOf(value)?.provider === targetOf(fallback)?.provider) {
+      setFallback("");
+    }
   };
 
-  const save = async () => {
-    if (blocked || saving || first === null) return;
-    setSaving(true);
-    const why = await onSave(
-      second === null ? first : { ...first, fallback: second }
+  const save = () => {
+    if (first === null) return;
+    void saver.run(() =>
+      onSave(second === null ? first : { ...first, fallback: second })
     );
-    setSaving(false);
-    if (why === null) onClose();
-    else setRefused(why);
   };
-
-  // The current model stays offered when the list doesn't name it.
-  const currentUnlisted =
-    current !== null && !known(current.provider, current.model)
-      ? current
-      : null;
 
   return (
-    <Dialog open={open} onOpenChange={next => (next ? undefined : onClose())}>
+    <Dialog open onOpenChange={next => (next ? undefined : onClose())}>
       <DialogContent size="md">
         <DialogHeader>
           <DialogTitle>Model for {words.name}</DialogTitle>
@@ -160,100 +309,38 @@ export function RoleDialog({
           </DialogDescription>
         </DialogHeader>
         <div className="grid gap-4">
-          <div className="grid gap-2">
-            <Label htmlFor={modelField}>Model</Label>
-            <select
-              id={modelField}
-              value={model}
-              onChange={event => choose(event.target.value)}
-              aria-invalid={refused === null ? undefined : true}
-              aria-describedby={refused === null ? undefined : reason}
-              className="h-[var(--nx-control-height)] rounded-md border border-input bg-background px-3 text-sm text-foreground"
-            >
-              {model === "" ? <option value="">Choose a model</option> : null}
-              {currentUnlisted ? (
-                <option
-                  value={valueOf(
-                    currentUnlisted.provider,
-                    currentUnlisted.model
-                  )}
-                >
-                  {currentUnlisted.model} (current)
-                </option>
-              ) : null}
-              {providers.map(provider => (
-                <optgroup key={provider.id} label={provider.name}>
-                  {provider.models.map(each => (
-                    <option key={each} value={valueOf(provider.id, each)}>
-                      {each}
-                    </option>
-                  ))}
-                  <option value={`${OTHER}${provider.id}`}>
-                    Other {provider.name} model…
-                  </option>
-                </optgroup>
-              ))}
-            </select>
-          </div>
-          {otherProvider === null ? null : (
-            <div className="grid gap-2">
-              <Label htmlFor={otherField}>Model name</Label>
-              <Input
-                id={otherField}
-                value={otherName}
-                spellCheck={false}
-                onChange={event => {
-                  setRefused(null);
-                  setOtherName(event.target.value);
-                }}
-              />
-            </div>
+          <ModelField
+            value={choice.model}
+            providers={providers}
+            // The current model stays offered when the list doesn't name it.
+            unlisted={
+              current !== null && !isListed(providers, current) ? current : null
+            }
+            reason={refused === null ? null : reason}
+            onChoose={choose}
+          />
+          {choice.otherProvider === null ? null : (
+            <OtherModelField
+              value={choice.otherName}
+              onChange={typed => {
+                saver.clear();
+                choice.setOtherName(typed);
+              }}
+            />
           )}
-          {refused === null ? (
-            untested && first !== null ? (
-              <p className="text-sm text-muted-foreground">
-                Not in Nextly’s list: it will show as Untested until Test my key
-                passes.
-              </p>
-            ) : null
-          ) : (
-            <Refusal id={reason}>{refused}</Refusal>
-          )}
+          <ModelHint
+            id={reason}
+            refused={refused}
+            untested={first !== null && !isListed(providers, first)}
+          />
           {takesFallback(role) && providers.length > 1 ? (
-            <div className="grid gap-2">
-              <Label htmlFor={fallbackField}>Fallback model (optional)</Label>
-              <select
-                id={fallbackField}
-                value={fallback}
-                onChange={event => setFallback(event.target.value)}
-                className="h-[var(--nx-control-height)] rounded-md border border-input bg-background px-3 text-sm text-foreground"
-              >
-                <option value="">None</option>
-                {providers
-                  .filter(provider => provider.id !== first?.provider)
-                  .map(provider => (
-                    <optgroup key={provider.id} label={provider.name}>
-                      {provider.models.map(each => (
-                        <option key={each} value={valueOf(provider.id, each)}>
-                          {each}
-                        </option>
-                      ))}
-                    </optgroup>
-                  ))}
-              </select>
-              {second === null ? (
-                <p className="text-sm text-muted-foreground">
-                  Used only when the first model’s provider fails. None by
-                  default.
-                </p>
-              ) : (
-                <WarningLine>
-                  Used only when {firstName ?? "the first provider"} fails or
-                  can’t be reached. Then content for this role goes to a second
-                  provider, {secondName}. Which model answered is recorded.
-                </WarningLine>
-              )}
-            </div>
+            <FallbackField
+              providers={providers}
+              first={first}
+              fallback={fallback}
+              nameOf={nameOf}
+              onFallback={setFallback}
+            />
           ) : null}
         </div>
         <DialogFooter>
@@ -262,10 +349,10 @@ export function RoleDialog({
           </Button>
           <Button
             type="button"
-            aria-disabled={blocked || saving || undefined}
-            onClick={() => void save()}
+            aria-disabled={first === null || saver.saving || undefined}
+            onClick={save}
           >
-            {saving ? "Saving…" : "Save"}
+            {saver.saving ? "Saving…" : "Save"}
           </Button>
         </DialogFooter>
       </DialogContent>

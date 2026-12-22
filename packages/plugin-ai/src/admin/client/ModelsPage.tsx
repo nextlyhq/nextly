@@ -41,15 +41,19 @@ import { RoleDialog, type RolePick } from "./RoleDialog";
 import { RoleRow } from "./RoleRow";
 import { StatusCard, type FinishedTest, type StatusFacts } from "./StatusCard";
 import { providerName, ROLE_WORDS } from "./words";
+import { refusalOf, sendWrite } from "./writes";
 
 /** The page's intro, as the AI settings' wording has it. */
 const INTRO =
   "The AI that runs on this site, with your own key. Content goes only to the providers you add; Nextly receives nothing.";
 
-/** What a refused write says, from the admin's parsed error. */
-function refusalOf(error: unknown): string {
-  return apiErrorMessage(error, "It couldn’t be saved. Try again.");
-}
+/** The dialog open on the page, if any. */
+type OpenDialog =
+  | { readonly kind: "key"; readonly provider: SettingsProvider }
+  | { readonly kind: "remove"; readonly provider: SettingsProvider }
+  | { readonly kind: "role"; readonly role: AIModelRole }
+  | { readonly kind: "add" }
+  | null;
 
 /** The roles whose model or fallback is on `provider`, by name. */
 function rolesUsing(status: SettingsStatus, provider: string): string[] {
@@ -80,6 +84,14 @@ function factsOf(status: SettingsStatus): StatusFacts {
   };
 }
 
+/** The people who saved the keys shown, once each. */
+function keySavers(status: SettingsStatus | null): string[] {
+  const ids = (status?.providers ?? []).flatMap(provider =>
+    provider.key.saved?.setBy ? [provider.key.saved.setBy] : []
+  );
+  return [...new Set(ids)];
+}
+
 /** A part that couldn't be read, with a way to ask again. */
 function ReadFailure({
   error,
@@ -98,6 +110,242 @@ function ReadFailure({
   );
 }
 
+/** Focus goes back to what opened a dialog once it closes. */
+function useFocusReturn(): { remember: () => void; restore: () => void } {
+  const opener = useRef<HTMLElement | null>(null);
+  return {
+    remember: () => {
+      opener.current =
+        document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null;
+    },
+    restore: () => {
+      const target = opener.current;
+      opener.current = null;
+      // After the dialog's own focus return, in case the list re-rendered.
+      requestAnimationFrame(() => {
+        if (target?.isConnected) target.focus();
+      });
+    },
+  };
+}
+
+/** Keys saved for providers the config no longer names, each with its removal. */
+function UnusedKeys({
+  status,
+  onRemove,
+}: {
+  status: SettingsStatus;
+  onRemove: (provider: string) => void;
+}): JSX.Element | null {
+  if (status.unusedKeys.length === 0) return null;
+  return (
+    <ul className="grid gap-2 border-t border-border p-4">
+      {status.unusedKeys.map(unused => (
+        <li
+          key={unused.provider}
+          className="flex flex-col gap-2 text-sm text-muted-foreground sm:flex-row sm:items-center sm:justify-between"
+        >
+          <span>
+            A key saved for {unused.provider}{" "}
+            <KeyLineParts parts={[{ lastFour: unused.lastFour }]} /> isn’t used:{" "}
+            {unused.provider} isn’t in nextly.config.ts.
+          </span>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            aria-label={`Remove the key saved for ${unused.provider}`}
+            onClick={() => onRemove(unused.provider)}
+          >
+            Remove saved key
+          </Button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** "Providers and keys": each provider, the unused keys, and the Add provider guide's button. */
+function ProvidersSection({
+  status,
+  view,
+  people,
+  open,
+  onRemoveUnused,
+}: {
+  status: SettingsStatus;
+  view: ModelsView | undefined;
+  people: Readonly<Record<string, string | null>>;
+  open: (dialog: OpenDialog) => void;
+  onRemoveUnused: (provider: string) => void;
+}): JSX.Element {
+  return (
+    <Panel>
+      <ul className="divide-y divide-border">
+        {status.providers.map(provider => (
+          <ProviderRow
+            key={provider.id}
+            provider={provider}
+            view={view?.providers.find(each => each.id === provider.id)}
+            usedBy={rolesUsing(status, provider.id)}
+            savedBy={people[provider.key.saved?.setBy ?? ""] ?? null}
+            onEnterKey={one => open({ kind: "key", provider: one })}
+            onRemoveKey={one => open({ kind: "remove", provider: one })}
+          />
+        ))}
+      </ul>
+      <UnusedKeys status={status} onRemove={onRemoveUnused} />
+      <div className="flex flex-col gap-2 border-t border-border p-4 sm:flex-row sm:items-center">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => open({ kind: "add" })}
+        >
+          Add provider
+        </Button>
+        <p className="text-sm text-muted-foreground">
+          Providers are added in nextly.config.ts. This shows how.
+        </p>
+      </div>
+    </Panel>
+  );
+}
+
+/** The page's writes, each to the route that owns its part. */
+function useModelsWrites(
+  refetch: () => void,
+  clearTest: () => void,
+  nameOf: (provider: string) => string
+) {
+  const after = () => {
+    // A changed key or role makes the last test's result stale.
+    clearTest();
+    refetch();
+  };
+  return {
+    runTest: async (): Promise<readonly AIKeyTestCheck[] | null> => {
+      try {
+        const answer = await writePluginRoute<KeyTestAnswer>({
+          plugin: AI_PACKAGE,
+          path: AI_ROUTES.test,
+          method: "POST",
+        });
+        return answer?.report.checks ?? [];
+      } catch (error) {
+        toastMutationResult(refusalOf(error), undefined);
+        return null;
+      }
+    },
+    saveKey: (provider: string, key: string) =>
+      sendWrite(
+        {
+          plugin: AI_PACKAGE,
+          path: AI_ROUTES.key(provider),
+          method: "PUT",
+          body: { key },
+        },
+        `${nameOf(provider)}’s key saved. Saved encrypted and recorded in the activity log. Press Test my key to check it.`,
+        after
+      ),
+    removeKey: (provider: string) =>
+      sendWrite(
+        { plugin: AI_PACKAGE, path: AI_ROUTES.key(provider), method: "DELETE" },
+        `${nameOf(provider)}’s saved key removed. Recorded in the activity log.`,
+        after
+      ),
+    saveRole: (role: AIModelRole, pick: RolePick) =>
+      sendWrite(
+        {
+          plugin: AI_PACKAGE,
+          path: AI_ROUTES.role(role),
+          method: "PUT",
+          body: pick,
+        },
+        `${ROLE_WORDS[role].name} now uses ${pick.model}. Recorded in the activity log.`,
+        after
+      ),
+  };
+}
+
+/** The dialog open on the page, drawn from what the page read. */
+function ModelsDialogs({
+  dialog,
+  status,
+  view,
+  writes,
+  nameOf,
+  close,
+}: {
+  dialog: OpenDialog;
+  status: SettingsStatus;
+  view: ModelsView | undefined;
+  writes: ReturnType<typeof useModelsWrites>;
+  nameOf: (provider: string) => string;
+  close: () => void;
+}): JSX.Element | null {
+  const secretPresent = view?.secretPresent ?? true;
+  if (dialog === null) return null;
+  if (dialog.kind === "key") {
+    const { provider } = dialog;
+    return (
+      <KeyDialog
+        name={nameOf(provider.id)}
+        askAgain={provider.key.askAgain}
+        replacing={provider.key.saved !== null}
+        variable={provider.key.variable}
+        secretPresent={secretPresent}
+        onSave={key => writes.saveKey(provider.id, key)}
+        onClose={close}
+      />
+    );
+  }
+  if (dialog.kind === "remove") {
+    const { provider } = dialog;
+    return (
+      <RemoveKeyDialog
+        name={nameOf(provider.id)}
+        variable={provider.key.variable}
+        serverHasKey={
+          provider.key.serverKeyWins || provider.key.source === "environment"
+        }
+        onRemove={() => writes.removeKey(provider.id)}
+        onClose={close}
+      />
+    );
+  }
+  if (dialog.kind === "role") {
+    const { role } = dialog;
+    return (
+      <RoleDialog
+        role={role}
+        current={status.roles[role]}
+        providers={status.providers.map(provider => ({
+          id: provider.id,
+          name: providerName(provider.id, provider.kind),
+          models:
+            view?.providers.find(each => each.id === provider.id)?.candidates[
+              role
+            ] ?? [],
+        }))}
+        onSave={pick => writes.saveRole(role, pick)}
+        onClose={close}
+      />
+    );
+  }
+  return (
+    <AddProviderGuide
+      open
+      kinds={view?.kinds ?? []}
+      storedKeys={status.storedKeys}
+      secretPresent={secretPresent}
+      onClose={close}
+    />
+  );
+}
+
 export function AIModelsPage(): JSX.Element {
   const settings = usePluginRoute<SettingsStatus>({
     plugin: AI_PACKAGE,
@@ -110,138 +358,28 @@ export function AIModelsPage(): JSX.Element {
     staleTime: 0,
   });
   const status = settings.data ?? null;
-  const savers = [
-    ...new Set(
-      (status?.providers ?? []).flatMap(provider =>
-        provider.key.saved?.setBy ? [provider.key.saved.setBy] : []
-      )
-    ),
-  ];
+  const savers = keySavers(status);
   const people = usePluginRoute<PeopleView>({
     plugin: AI_PACKAGE,
     path: `${AI_ROUTES.people}?ids=${savers.map(encodeURIComponent).join(",")}`,
     enabled: savers.length > 0,
   });
-
   const [test, setTest] = useState<FinishedTest | null>(null);
-  const [keyFor, setKeyFor] = useState<SettingsProvider | null>(null);
-  const [removeFor, setRemoveFor] = useState<SettingsProvider | null>(null);
-  // The role whose dialog is open, held as the dialog's subject.
-  const [roleFor, setRoleFor] = useState<{ readonly role: AIModelRole } | null>(
-    null
-  );
-  const [adding, setAdding] = useState(false);
-  // Where focus goes back to once a dialog closes.
-  const opener = useRef<HTMLElement | null>(null);
-  const remember = () => {
-    opener.current =
-      document.activeElement instanceof HTMLElement
-        ? document.activeElement
-        : null;
-  };
-  const restore = () => {
-    const target = opener.current;
-    opener.current = null;
-    // After the dialog's own focus return, in case the list re-rendered.
-    requestAnimationFrame(() => target?.isConnected && target.focus());
-  };
-
+  const [dialog, setDialog] = useState<OpenDialog>(null);
+  const focus = useFocusReturn();
   const nameOf = (id: string): string => {
     const provider = status?.providers.find(each => each.id === id);
     return provider === undefined ? id : providerName(id, provider.kind);
   };
-
-  const runTest = async (): Promise<readonly AIKeyTestCheck[] | null> => {
-    try {
-      const answer = await writePluginRoute<KeyTestAnswer>({
-        plugin: AI_PACKAGE,
-        path: AI_ROUTES.test,
-        method: "POST",
-      });
-      return answer?.report.checks ?? [];
-    } catch (error) {
-      toastMutationResult(refusalOf(error), undefined);
-      return null;
-    }
+  const writes = useModelsWrites(settings.refetch, () => setTest(null), nameOf);
+  const open = (next: OpenDialog) => {
+    focus.remember();
+    setDialog(next);
   };
-
-  const saveKey = async (
-    provider: SettingsProvider,
-    key: string
-  ): Promise<string | null> => {
-    try {
-      await writePluginRoute({
-        plugin: AI_PACKAGE,
-        path: AI_ROUTES.key(provider.id),
-        method: "PUT",
-        body: { key },
-      });
-      // A changed key makes the last test's result stale.
-      setTest(null);
-      settings.refetch();
-      toastMutationResult(
-        `${nameOf(provider.id)}’s key saved. Saved encrypted and recorded in the activity log. Press Test my key to check it.`,
-        undefined
-      );
-      return null;
-    } catch (error) {
-      return refusalOf(error);
-    }
+  const close = () => {
+    setDialog(null);
+    focus.restore();
   };
-
-  const removeKey = async (
-    provider: Pick<SettingsProvider, "id">
-  ): Promise<string | null> => {
-    try {
-      await writePluginRoute({
-        plugin: AI_PACKAGE,
-        path: AI_ROUTES.key(provider.id),
-        method: "DELETE",
-      });
-      setTest(null);
-      settings.refetch();
-      toastMutationResult(
-        `${nameOf(provider.id)}’s saved key removed. Recorded in the activity log.`,
-        undefined
-      );
-      return null;
-    } catch (error) {
-      return refusalOf(error);
-    }
-  };
-
-  const saveRole = async (
-    role: AIModelRole,
-    pick: RolePick
-  ): Promise<string | null> => {
-    try {
-      await writePluginRoute({
-        plugin: AI_PACKAGE,
-        path: AI_ROUTES.role(role),
-        method: "PUT",
-        body: pick,
-      });
-      setTest(null);
-      settings.refetch();
-      toastMutationResult(
-        `${ROLE_WORDS[role].name} now uses ${pick.model}. Recorded in the activity log.`,
-        undefined
-      );
-      return null;
-    } catch (error) {
-      return refusalOf(error);
-    }
-  };
-
-  const choices = (role: AIModelRole) =>
-    (status?.providers ?? []).map(provider => ({
-      id: provider.id,
-      name: providerName(provider.id, provider.kind),
-      models:
-        view.data?.providers.find(each => each.id === provider.id)?.candidates[
-          role
-        ] ?? [],
-    }));
 
   return (
     <PageFrame type="form">
@@ -258,95 +396,25 @@ export function AIModelsPage(): JSX.Element {
             <StatusCard
               facts={factsOf(status)}
               nameOf={nameOf}
-              runTest={runTest}
+              runTest={writes.runTest}
               test={test}
               onTested={setTest}
               onEnterKeyAgain={id => {
                 const provider = status.providers.find(each => each.id === id);
-                if (provider) {
-                  remember();
-                  setKeyFor(provider);
-                }
+                if (provider) open({ kind: "key", provider });
               }}
             />
             <Section id="ai-providers" title="Providers and keys">
               {view.error ? (
                 <ReadFailure error={view.error} retry={view.refetch} />
               ) : null}
-              <Panel>
-                <ul className="divide-y divide-border">
-                  {status.providers.map(provider => (
-                    <ProviderRow
-                      key={provider.id}
-                      provider={provider}
-                      view={view.data?.providers.find(
-                        each => each.id === provider.id
-                      )}
-                      usedBy={rolesUsing(status, provider.id)}
-                      savedBy={
-                        provider.key.saved?.setBy
-                          ? (people.data?.people[provider.key.saved.setBy] ??
-                            null)
-                          : null
-                      }
-                      onEnterKey={one => {
-                        remember();
-                        setKeyFor(one);
-                      }}
-                      onRemoveKey={one => {
-                        remember();
-                        setRemoveFor(one);
-                      }}
-                    />
-                  ))}
-                </ul>
-                {status.unusedKeys.length === 0 ? null : (
-                  <ul className="grid gap-2 border-t border-border p-4">
-                    {status.unusedKeys.map(unused => (
-                      <li
-                        key={unused.provider}
-                        className="flex flex-col gap-2 text-sm text-muted-foreground sm:flex-row sm:items-center sm:justify-between"
-                      >
-                        <span>
-                          A key saved for {unused.provider}{" "}
-                          <KeyLineParts
-                            parts={[{ lastFour: unused.lastFour }]}
-                          />{" "}
-                          isn’t used: {unused.provider} isn’t in
-                          nextly.config.ts.
-                        </span>
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          aria-label={`Remove the key saved for ${unused.provider}`}
-                          onClick={() => {
-                            void removeKey({ id: unused.provider });
-                          }}
-                        >
-                          Remove saved key
-                        </Button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-                <div className="flex flex-col gap-2 border-t border-border p-4 sm:flex-row sm:items-center">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => {
-                      remember();
-                      setAdding(true);
-                    }}
-                  >
-                    Add provider
-                  </Button>
-                  <p className="text-sm text-muted-foreground">
-                    Providers are added in nextly.config.ts. This shows how.
-                  </p>
-                </div>
-              </Panel>
+              <ProvidersSection
+                status={status}
+                view={view.data}
+                people={people.data?.people ?? {}}
+                open={open}
+                onRemoveUnused={provider => void writes.removeKey(provider)}
+              />
             </Section>
             <Section id="ai-roles" title="Models for each role">
               <Panel>
@@ -358,68 +426,19 @@ export function AIModelsPage(): JSX.Element {
                       model={status.roles[role]}
                       nameOf={nameOf}
                       canChoose={status.providers.length > 0}
-                      onChange={one => {
-                        remember();
-                        setRoleFor({ role: one });
-                      }}
+                      onChange={one => open({ kind: "role", role: one })}
                     />
                   ))}
                 </ul>
               </Panel>
             </Section>
-            {keyFor === null ? null : (
-              <KeyDialog
-                open
-                name={nameOf(keyFor.id)}
-                askAgain={keyFor.key.askAgain}
-                replacing={keyFor.key.saved !== null}
-                variable={keyFor.key.variable}
-                secretPresent={view.data?.secretPresent ?? true}
-                onSave={key => saveKey(keyFor, key)}
-                onClose={() => {
-                  setKeyFor(null);
-                  restore();
-                }}
-              />
-            )}
-            {removeFor === null ? null : (
-              <RemoveKeyDialog
-                open
-                name={nameOf(removeFor.id)}
-                variable={removeFor.key.variable}
-                serverHasKey={
-                  removeFor.key.serverKeyWins ||
-                  removeFor.key.source === "environment"
-                }
-                onRemove={() => removeKey(removeFor)}
-                onClose={() => {
-                  setRemoveFor(null);
-                  restore();
-                }}
-              />
-            )}
-            {roleFor === null ? null : (
-              <RoleDialog
-                open
-                role={roleFor.role}
-                current={status.roles[roleFor.role]}
-                providers={choices(roleFor.role)}
-                onSave={pick => saveRole(roleFor.role, pick)}
-                onClose={() => {
-                  setRoleFor(null);
-                  restore();
-                }}
-              />
-            )}
-            <AddProviderGuide
-              open={adding}
-              kinds={view.data?.kinds ?? []}
-              storedKeys={status.storedKeys}
-              secretPresent={view.data?.secretPresent ?? true}
-              onClose={() => {
-                setAdding(false);
-                restore();
-              }}
+            <ModelsDialogs
+              dialog={dialog}
+              status={status}
+              view={view.data}
+              writes={writes}
+              nameOf={nameOf}
+              close={close}
             />
           </>
         )}

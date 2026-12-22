@@ -36,7 +36,7 @@ export interface StatusFacts {
 }
 
 /** How many lines passed, failed and weren't tested, and what the test cost. */
-export function tally(checks: readonly AIKeyTestCheck[]): {
+function tally(checks: readonly AIKeyTestCheck[]): {
   passed: number;
   failed: number;
   notTested: number;
@@ -172,7 +172,7 @@ function ResultMark({
   );
 }
 
-export interface TestResultsProps {
+interface TestResultsProps {
   test: FinishedTest;
   nameOf: (provider: string) => string;
   /** Enter a provider's key again, for a line whose saved key can't be read. */
@@ -180,7 +180,7 @@ export interface TestResultsProps {
 }
 
 /** Each line of a finished test: what, how it went, time and cost, and what to do. */
-export function TestResults({
+function TestResults({
   test,
   nameOf,
   onEnterKeyAgain,
@@ -264,11 +264,52 @@ export function testSummary(test: FinishedTest): string {
 }
 
 /** What is said aloud when a test ends. */
-export function testAnnouncement(test: FinishedTest): string {
+function testAnnouncement(test: FinishedTest): string {
   const t = tally(test.checks);
   return t.failed > 0
     ? `${checks(t.failed)} failed. ${count(t.passed)} passed.`
     : `${checks(t.passed)} passed. ${count(t.notTested)} not tested.`;
+}
+
+/** The heading's classes: the problem tone where AI isn't working. */
+function headingClass(tone: "ok" | "problem" | "quiet"): string {
+  const colour = tone === "problem" ? "text-danger-text" : "text-foreground";
+  return `text-base font-semibold ${colour} outline-none focus-visible:ring-2 focus-visible:ring-ring`;
+}
+
+/** A finished test's summary, and its lines behind a disclosure. */
+function TestStrip({
+  test,
+  open,
+  onToggle,
+  nameOf,
+  onEnterKeyAgain,
+}: {
+  test: FinishedTest;
+  open: boolean;
+  onToggle: () => void;
+  nameOf: (provider: string) => string;
+  onEnterKeyAgain: (provider: string) => void;
+}): JSX.Element {
+  return (
+    <div className="grid gap-3 border-t border-border p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm text-foreground">{testSummary(test)}</p>
+        <Disclosure open={open} controls="ai-test-results" onToggle={onToggle}>
+          {open ? "Hide results" : "Show results"}
+        </Disclosure>
+      </div>
+      {open ? (
+        <div id="ai-test-results">
+          <TestResults
+            test={test}
+            nameOf={nameOf}
+            onEnterKeyAgain={onEnterKeyAgain}
+          />
+        </div>
+      ) : null}
+    </div>
+  );
 }
 
 export interface StatusCardProps {
@@ -326,11 +367,7 @@ export function StatusCard({
               id="ai-status-title"
               ref={heading}
               tabIndex={-1}
-              className={
-                words.tone === "problem"
-                  ? "text-base font-semibold text-danger-text outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  : "text-base font-semibold text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              }
+              className={headingClass(words.tone)}
             >
               {words.title}
             </h2>
@@ -346,27 +383,13 @@ export function StatusCard({
           </Button>
         </div>
         {test === null ? null : (
-          <div className="grid gap-3 border-t border-border p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-sm text-foreground">{testSummary(test)}</p>
-              <Disclosure
-                open={open}
-                controls="ai-test-results"
-                onToggle={() => setOpen(value => !value)}
-              >
-                {open ? "Hide results" : "Show results"}
-              </Disclosure>
-            </div>
-            {open ? (
-              <div id="ai-test-results">
-                <TestResults
-                  test={test}
-                  nameOf={nameOf}
-                  onEnterKeyAgain={onEnterKeyAgain}
-                />
-              </div>
-            ) : null}
-          </div>
+          <TestStrip
+            test={test}
+            open={open}
+            onToggle={() => setOpen(value => !value)}
+            nameOf={nameOf}
+            onEnterKeyAgain={onEnterKeyAgain}
+          />
         )}
       </Panel>
       <Announcer message={said} />

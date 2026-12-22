@@ -22,9 +22,9 @@ import {
 import { useId, useState, type JSX } from "react";
 
 import { Refusal } from "./parts";
+import { useSave, type SaveAnswer } from "./use-save";
 
 export interface KeyDialogProps {
-  open: boolean;
   /** The provider's name. */
   name: string;
   /** The saved key no longer opens, so it is asked for again. */
@@ -36,12 +36,66 @@ export interface KeyDialogProps {
   /** Whether the site has a secret to save keys under. */
   secretPresent: boolean;
   /** Save the key: null when saved, else why not. */
-  onSave: (key: string) => Promise<string | null>;
+  onSave: (key: string) => SaveAnswer;
   onClose: () => void;
 }
 
+/** The key dialog's title, for what it is asked for. */
+function keyTitle(name: string, askAgain: boolean, replacing: boolean): string {
+  if (askAgain) return `Enter ${name}’s key again`;
+  return replacing ? `Replace ${name}’s key` : `Save ${name}’s key here`;
+}
+
+/** Why keys can't be saved here, and what to do instead. */
+function NoSecret(): JSX.Element {
+  return (
+    <Refusal>
+      Keys can’t be saved here: this site has no secret. Set{" "}
+      <code className="font-mono text-xs">NEXTLY_SECRET</code> where the site is
+      deployed, then restart. Until then, put the key on the server.
+    </Refusal>
+  );
+}
+
+/** The write-only key field, with what wins over it and a refusal beside it. */
+function KeyField({
+  value,
+  variable,
+  refused,
+  onChange,
+}: {
+  value: string;
+  variable: string | null;
+  refused: string | null;
+  onChange: (value: string) => void;
+}): JSX.Element {
+  const field = useId();
+  const help = useId();
+  const error = useId();
+  return (
+    <div className="grid gap-2">
+      <Label htmlFor={field}>API key</Label>
+      <Input
+        id={field}
+        type="password"
+        autoComplete="off"
+        spellCheck={false}
+        value={value}
+        onChange={event => onChange(event.target.value)}
+        aria-describedby={refused === null ? help : `${help} ${error}`}
+        aria-invalid={refused === null ? undefined : true}
+      />
+      <p id={help} className="text-sm text-muted-foreground">
+        {variable === null
+          ? "Saved here, encrypted."
+          : `If the server also has ${variable}, the server’s key is used.`}
+      </p>
+      {refused === null ? null : <Refusal id={error}>{refused}</Refusal>}
+    </div>
+  );
+}
+
 export function KeyDialog({
-  open,
   name,
   askAgain,
   replacing,
@@ -51,43 +105,17 @@ export function KeyDialog({
   onClose,
 }: KeyDialogProps): JSX.Element {
   const [key, setKey] = useState("");
-  const [saving, setSaving] = useState(false);
-  const [refused, setRefused] = useState<string | null>(null);
-  const field = useId();
-  const help = useId();
-  const error = useId();
-
   const close = () => {
     setKey("");
-    setRefused(null);
     onClose();
   };
-
+  const save = useSave(close);
   const blocked = !secretPresent || key.trim() === "";
-
-  const save = async () => {
-    if (blocked || saving) return;
-    setSaving(true);
-    const why = await onSave(key);
-    setSaving(false);
-    if (why === null) {
-      close();
-      return;
-    }
-    setRefused(why);
-  };
-
-  const title = askAgain
-    ? `Enter ${name}’s key again`
-    : replacing
-      ? `Replace ${name}’s key`
-      : `Save ${name}’s key here`;
-
   return (
-    <Dialog open={open} onOpenChange={next => (next ? undefined : close())}>
+    <Dialog open onOpenChange={next => (next ? undefined : close())}>
       <DialogContent size="md">
         <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
+          <DialogTitle>{keyTitle(name, askAgain, replacing)}</DialogTitle>
           <DialogDescription>
             {askAgain
               ? "The site secret has changed since the key was saved, so it can’t be read. "
@@ -97,43 +125,34 @@ export function KeyDialog({
           </DialogDescription>
         </DialogHeader>
         {secretPresent ? (
-          <div className="grid gap-2">
-            <Label htmlFor={field}>API key</Label>
-            <Input
-              id={field}
-              type="password"
-              autoComplete="off"
-              spellCheck={false}
-              value={key}
-              onChange={event => setKey(event.target.value)}
-              aria-describedby={refused === null ? help : `${help} ${error}`}
-              aria-invalid={refused === null ? undefined : true}
-            />
-            <p id={help} className="text-sm text-muted-foreground">
-              {variable === null
-                ? "Saved here, encrypted."
-                : `If the server also has ${variable}, the server’s key is used.`}
-            </p>
-            {refused === null ? null : <Refusal id={error}>{refused}</Refusal>}
-          </div>
+          <KeyField
+            value={key}
+            variable={variable}
+            refused={save.refused}
+            onChange={setKey}
+          />
         ) : (
-          <Refusal>
-            Keys can’t be saved here: this site has no secret. Set{" "}
-            <code className="font-mono text-xs">NEXTLY_SECRET</code> where the
-            site is deployed, then restart. Until then, put the key on the
-            server.
-          </Refusal>
+          <NoSecret />
         )}
         <DialogFooter>
-          <Button type="button" variant="outline" onClick={close}>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => {
+              save.clear();
+              close();
+            }}
+          >
             Cancel
           </Button>
           <Button
             type="button"
-            aria-disabled={blocked || saving || undefined}
-            onClick={() => void save()}
+            aria-disabled={blocked || save.saving || undefined}
+            onClick={() => {
+              if (!blocked) void save.run(() => onSave(key));
+            }}
           >
-            {saving ? "Saving…" : "Save key"}
+            {save.saving ? "Saving…" : "Save key"}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -142,66 +161,57 @@ export function KeyDialog({
 }
 
 export interface RemoveKeyDialogProps {
-  open: boolean;
   name: string;
   /** The variable the provider then reads its key from, or null for none. */
   variable: string | null;
   /** Whether the server gives a key, so the provider keeps working. */
   serverHasKey: boolean;
   /** Remove it: null when removed, else why not. */
-  onRemove: () => Promise<string | null>;
+  onRemove: () => SaveAnswer;
   onClose: () => void;
 }
 
+/** What happens to a provider once its saved key is gone. */
+function afterRemoval(
+  name: string,
+  variable: string | null,
+  serverHasKey: boolean
+): string {
+  if (serverHasKey) return `${name} keeps working with the server’s key.`;
+  if (variable === null) return `${name} is then called with no key.`;
+  return `Until ${variable} is set where the site is deployed, tasks that use ${name} are refused.`;
+}
+
 export function RemoveKeyDialog({
-  open,
   name,
   variable,
   serverHasKey,
   onRemove,
   onClose,
 }: RemoveKeyDialogProps): JSX.Element {
-  const [removing, setRemoving] = useState(false);
-  const [refused, setRefused] = useState<string | null>(null);
-  const close = () => {
-    setRefused(null);
-    onClose();
-  };
-  const remove = async () => {
-    if (removing) return;
-    setRemoving(true);
-    const why = await onRemove();
-    setRemoving(false);
-    if (why === null) close();
-    else setRefused(why);
-  };
-  const after = serverHasKey
-    ? `${name} keeps working with the server’s key.`
-    : variable === null
-      ? `${name} is then called with no key.`
-      : `Until ${variable} is set where the site is deployed, tasks that use ${name} are refused.`;
+  const remove = useSave(onClose);
   return (
-    <Dialog open={open} onOpenChange={next => (next ? undefined : close())}>
+    <Dialog open onOpenChange={next => (next ? undefined : onClose())}>
       <DialogContent size="sm">
         <DialogHeader>
           <DialogTitle>Remove {name}’s saved key?</DialogTitle>
           <DialogDescription>
             The provider stays in nextly.config.ts; only the key saved here is
-            removed. {after}
+            removed. {afterRemoval(name, variable, serverHasKey)}
           </DialogDescription>
         </DialogHeader>
-        {refused === null ? null : <Refusal>{refused}</Refusal>}
+        {remove.refused === null ? null : <Refusal>{remove.refused}</Refusal>}
         <DialogFooter>
-          <Button type="button" variant="outline" onClick={close}>
+          <Button type="button" variant="outline" onClick={onClose}>
             Keep it
           </Button>
           <Button
             type="button"
             variant="destructive"
-            aria-disabled={removing || undefined}
-            onClick={() => void remove()}
+            aria-disabled={remove.saving || undefined}
+            onClick={() => void remove.run(onRemove)}
           >
-            {removing ? "Removing…" : "Remove saved key"}
+            {remove.saving ? "Removing…" : "Remove saved key"}
           </Button>
         </DialogFooter>
       </DialogContent>

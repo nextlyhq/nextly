@@ -13,7 +13,6 @@ import { KeyDialog, RemoveKeyDialog } from "./KeyDialogs";
 
 function keyDialog(overrides: Partial<Parameters<typeof KeyDialog>[0]> = {}) {
   const props = {
-    open: true,
     name: "Anthropic",
     askAgain: false,
     replacing: true,
@@ -101,7 +100,6 @@ describe("removing a saved key", () => {
     const onClose = vi.fn();
     render(
       <RemoveKeyDialog
-        open
         name="Anthropic"
         variable="ANTHROPIC_API_KEY"
         serverHasKey={false}

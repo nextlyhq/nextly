@@ -11,6 +11,7 @@
 import { Button } from "@nextlyhq/plugin-sdk/admin";
 import type { JSX } from "react";
 
+import type { ProviderKeyView } from "../../keys/store";
 import type { ModelsViewProvider, SettingsProvider } from "../contract";
 
 import { KeyLineParts, WarningLine } from "./parts";
@@ -30,6 +31,87 @@ export interface ProviderRowProps {
   onRemoveKey: (provider: SettingsProvider) => void;
 }
 
+/**
+ * The button that saves a key here, by what it does, or null where none is
+ * offered: saving is turned off in the config, or the server gives a key
+ * that would win over it. A key saved before saving was turned off can
+ * still be removed.
+ */
+function enterKeyButton(
+  key: ProviderKeyView,
+  name: string
+): { text: string; label: string } | null {
+  const hasSaved = key.saved !== null;
+  if (!key.savingAllowed) return null;
+  if (key.source === "environment" && !hasSaved) return null;
+  if (key.askAgain) {
+    return { text: "Enter key", label: `Enter ${name}’s key again` };
+  }
+  return hasSaved
+    ? { text: "Replace key", label: `Replace ${name}’s saved key` }
+    : { text: "Save key here", label: `Save a key for ${name} here` };
+}
+
+/** The lines about a key beside its source: the server's wins, or saving is off. */
+function KeyNotes({ keyView }: { keyView: ProviderKeyView }): JSX.Element {
+  return (
+    <>
+      {keyView.serverKeyWins ? (
+        <p className="text-sm text-muted-foreground">
+          The server’s key is used.
+        </p>
+      ) : null}
+      {keyView.saved !== null && !keyView.savingAllowed ? (
+        <p className="text-sm text-muted-foreground">
+          The key saved here isn’t used: saving keys is turned off in{" "}
+          <code className="font-mono text-xs">nextly.config.ts</code>.
+        </p>
+      ) : null}
+    </>
+  );
+}
+
+/** What can be done with the provider's key here. */
+function KeyActions({
+  provider,
+  name,
+  onEnterKey,
+  onRemoveKey,
+}: {
+  provider: SettingsProvider;
+  name: string;
+  onEnterKey: (provider: SettingsProvider) => void;
+  onRemoveKey: (provider: SettingsProvider) => void;
+}): JSX.Element {
+  const enter = enterKeyButton(provider.key, name);
+  return (
+    <div className="flex shrink-0 flex-wrap gap-2">
+      {enter === null ? null : (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          aria-label={enter.label}
+          onClick={() => onEnterKey(provider)}
+        >
+          {enter.text}
+        </Button>
+      )}
+      {provider.key.saved === null ? null : (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          aria-label={`Remove ${name}’s saved key`}
+          onClick={() => onRemoveKey(provider)}
+        >
+          Remove saved key
+        </Button>
+      )}
+    </div>
+  );
+}
+
 export function ProviderRow({
   provider,
   view,
@@ -39,14 +121,7 @@ export function ProviderRow({
   onRemoveKey,
 }: ProviderRowProps): JSX.Element {
   const name = providerName(provider.id, provider.kind);
-  const key = provider.key;
-  const line = keyLine(key, savedBy);
-  const hasSaved = key.saved !== null;
-  // Saving is offered only where the config allows it, and not beside a key
-  // the server already gives, which would win over it; a key saved before
-  // saving was turned off can still be removed.
-  const canEnter =
-    key.savingAllowed && (key.source !== "environment" || hasSaved);
+  const line = keyLine(provider.key, savedBy);
   return (
     <li className="flex flex-col gap-3 p-4 sm:flex-row sm:items-start sm:justify-between">
       <div className="grid min-w-0 gap-1">
@@ -65,17 +140,7 @@ export function ProviderRow({
         >
           <KeyLineParts parts={line.parts} />
         </p>
-        {key.serverKeyWins ? (
-          <p className="text-sm text-muted-foreground">
-            The server’s key is used.
-          </p>
-        ) : null}
-        {hasSaved && !key.savingAllowed ? (
-          <p className="text-sm text-muted-foreground">
-            The key saved here isn’t used: saving keys is turned off in{" "}
-            <code className="font-mono text-xs">nextly.config.ts</code>.
-          </p>
-        ) : null}
+        <KeyNotes keyView={provider.key} />
         <p className="text-sm text-muted-foreground">
           {usedBy.length > 0
             ? `Used by ${usedBy.join(", ")}`
@@ -85,40 +150,12 @@ export function ProviderRow({
           <WarningLine key={warning}>{warningWords(warning, name)}</WarningLine>
         ))}
       </div>
-      <div className="flex shrink-0 flex-wrap gap-2">
-        {canEnter ? (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            aria-label={
-              key.askAgain
-                ? `Enter ${name}’s key again`
-                : hasSaved
-                  ? `Replace ${name}’s saved key`
-                  : `Save a key for ${name} here`
-            }
-            onClick={() => onEnterKey(provider)}
-          >
-            {key.askAgain
-              ? "Enter key"
-              : hasSaved
-                ? "Replace key"
-                : "Save key here"}
-          </Button>
-        ) : null}
-        {hasSaved ? (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            aria-label={`Remove ${name}’s saved key`}
-            onClick={() => onRemoveKey(provider)}
-          >
-            Remove saved key
-          </Button>
-        ) : null}
-      </div>
+      <KeyActions
+        provider={provider}
+        name={name}
+        onEnterKey={onEnterKey}
+        onRemoveKey={onRemoveKey}
+      />
     </li>
   );
 }

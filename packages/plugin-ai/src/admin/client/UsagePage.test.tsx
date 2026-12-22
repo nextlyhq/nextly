@@ -28,7 +28,8 @@ import type {
 } from "../contract";
 
 import { expectThemeColours, MODES, renderIn } from "./__tests__/theme";
-import { AIUsagePage, budgetNotice } from "./UsagePage";
+import { budgetNotice } from "./usage-model";
+import { AIUsagePage } from "./UsagePage";
 import { currentMonth } from "./words";
 
 const read = vi.mocked(usePluginRoute);
