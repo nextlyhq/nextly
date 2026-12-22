@@ -8,6 +8,13 @@
  *   decision is answered, so the answer carries how it ended; a long plan is
  *   let go to its data run, and answered running.
  *
+ * An approved request whose operation hands a secret over (a new API key) is
+ * answered with the secret once, inside the decision's item
+ * (`item.handOver`), as the key routes answer a new key inside theirs, and
+ * only when it ran. Nothing stores it: the request, a read of it, the
+ * caller's answers and the log never hold it, so a read after the decision,
+ * and a hand-over lost to a run that stopped, show none.
+ *
  * A session only: an API key, an agent pass and a command-line sign-in are
  * refused as person-only, whatever they hold, so only the page decides. Its
  * own route group, apart from the command door's bearer routes
@@ -38,6 +45,7 @@ import {
 import type { ApprovalRequestRow } from "../../domains/agent-access/approvals/types";
 import type { effectiveAIAccessLevel } from "../../domains/command-door/ai-access-setting";
 import { NextlyError } from "../../errors/nextly-error";
+import type { OperationHandOver } from "../../operations/definition";
 import { readBoundedJsonBody } from "../read-json-body";
 import {
   privateToSession,
@@ -229,11 +237,18 @@ function runLeftBehind(request: ApprovalRequestRow, by: string): boolean {
   );
 }
 
+/** How a decision left a request, and the secret its run handed over, if any. */
+interface DecidedRequest {
+  readonly row: ApprovalRequestRow;
+  readonly handOver: OperationHandOver | null;
+}
+
 /**
  * Record the person's decision, from where `request` says it was made, and
  * run an approved request while the decision is answered: a short plan to
  * its end, a long one let go to its data run once that run is recorded as
- * queued. The request as it then stands.
+ * queued. The request as it then stands, with the secret its run handed
+ * over.
  *
  * @throws NextlyError (`CONFLICT`) when the compare-and-set found the
  *   request decided or ended already, unless it is the person's own approval
@@ -244,7 +259,7 @@ async function decidedAndRun(
   run: ApprovedRunDeps,
   request: Request,
   decision: { id: string; approve: boolean; by: string }
-): Promise<ApprovalRequestRow> {
+): Promise<DecidedRequest> {
   const { id, approve, by } = decision;
   const decided = await run.requests.decide(id, {
     approve,
@@ -259,7 +274,7 @@ async function decidedAndRun(
     }
     throw alreadyDecided(decided.request, approve, (run.now ?? Date.now)());
   }
-  if (!approve) return decided.request;
+  if (!approve) return { row: decided.request, handOver: null };
   return afterRun(run, id, decided.request);
 }
 
@@ -268,24 +283,41 @@ async function decidedAndRun(
  * run left nothing to answer with (it found no request to take up), the
  * request is read again, since another runner may have moved it on since the
  * decision; `decided`, the request as the decision left it, only when that
- * read finds nothing either.
+ * read finds nothing either. The secret the run handed over is kept here,
+ * in this one decision's answer, and nowhere else.
  */
 async function afterRun(
   run: ApprovedRunDeps,
   id: string,
   decided: ApprovalRequestRow
-): Promise<ApprovalRequestRow> {
-  return (
-    (await runApproved(run, id)) ?? (await run.requests.get(id)) ?? decided
-  );
+): Promise<DecidedRequest> {
+  let handOver: OperationHandOver | null = null;
+  const row =
+    (await runApproved(run, id, secret => {
+      handOver = secret;
+    })) ??
+    (await run.requests.get(id)) ??
+    decided;
+  return { row, handOver };
 }
 
-/** The decision's answer: accepted while its run goes on, done otherwise. */
-function decisionAnswer(view: ApprovalPageView): Response {
+/**
+ * The decision's answer: accepted while its run goes on, done otherwise. A
+ * secret the run handed over goes inside the item, as `handOver`, only for a
+ * request that ran: one that stopped after it was handed over shows the page's
+ * lost hand-over instead, and no secret.
+ */
+function decisionAnswer(
+  view: ApprovalPageView,
+  handOver: OperationHandOver | null
+): Response {
   const message = decisionMessage(view);
-  return view.running
-    ? respondAccepted(message, { item: view })
-    : respondAction(message, { item: view });
+  if (view.running) return respondAccepted(message, { item: view });
+  const item =
+    handOver !== null && view.state === "ran"
+      ? { ...view, handOver: { key: handOver.key } }
+      : view;
+  return respondAction(message, { item });
 }
 
 /** What the person is told of their decision, by how the request stands. */
@@ -370,11 +402,12 @@ export function createApprovalPageHandlers({
       });
       return decisionAnswer(
         approvalPageView(
-          ended,
+          ended.row,
           acceptedOwnOrigin(request),
           (run.now ?? Date.now)(),
           nameOf(person)
-        )
+        ),
+        ended.handOver
       );
     })
   );

@@ -29,6 +29,10 @@
  */
 import type { JsonValue } from "../../../direct-api/types/jobs";
 import { NextlyError } from "../../../errors/nextly-error";
+import type {
+  OperationApiKeysContext,
+  OperationHandOver,
+} from "../../../operations/definition";
 import type { OperationRunActivity } from "../../../operations/run/activity";
 import type { ApprovalDecider } from "../../../operations/run/approval";
 import type {
@@ -69,6 +73,8 @@ export interface ApprovedRunCaller {
   readonly site: SiteHandles;
   readonly activity: OperationRunActivity;
   readonly approval: ApprovalDecider;
+  /** The person's API keys, for an item that hands a key over; absent where none are made. */
+  readonly apiKeys?: OperationApiKeysContext;
 }
 
 /**
@@ -270,7 +276,8 @@ function requestFor(
   request: ApprovalRequestRow,
   item: ApprovalItem,
   caller: RunCaller,
-  dryRun: boolean
+  dryRun: boolean,
+  via: ApprovedRunVia
 ): OperationRunRequest {
   return {
     operation: item.operation,
@@ -278,9 +285,22 @@ function requestFor(
     door: request.door,
     caller,
     boundTo: { planId: item.planId, fingerprint: item.fingerprint },
+    // Names the run as this request's, and how it runs, so the run path
+    // runs a page-only operation only while the page's decision is answered.
+    approvedRun: { requestId: request.id, via },
     ...(dryRun ? { dryRun: true } : {}),
   };
 }
+
+/**
+ * How an approved request's items run: while the person's decision on the
+ * approval page is answered, or as the steps of a long plan's data run.
+ *
+ * @experimental
+ */
+export type ApprovedRunVia = NonNullable<
+  OperationRunRequest["approvedRun"]
+>["via"];
 
 /**
  * One request's items, run as its caller, from the runner's dependencies.
@@ -300,7 +320,8 @@ export interface ItemRunner {
  */
 export async function itemRunnerFor(
   deps: Pick<ApprovedRunDeps, "operations" | "callerFor" | "runs">,
-  request: ApprovalRequestRow
+  request: ApprovalRequestRow,
+  via: ApprovedRunVia
 ): Promise<ItemRunner> {
   const list = await deps.operations();
   const as = await deps.callerFor(request);
@@ -308,6 +329,7 @@ export async function itemRunnerFor(
     approval: as.approval,
     activity: as.activity,
     site: as.site,
+    ...(as.apiKeys === undefined ? {} : { apiKeys: as.apiKeys }),
     ...(deps.runs === undefined
       ? {}
       : { runs: { record: deps.runs(), operations: list.operations } }),
@@ -317,7 +339,7 @@ export async function itemRunnerFor(
       for (const item of request.items) {
         if (list.byId(item.operation)?.dryRun !== true) continue;
         const outcome = await list.run(
-          requestFor(request, item, as.caller, true),
+          requestFor(request, item, as.caller, true, via),
           dependencies
         );
         if (outcome.status !== "planned") {
@@ -327,7 +349,7 @@ export async function itemRunnerFor(
       return null;
     },
     run: item =>
-      list.run(requestFor(request, item, as.caller, false), dependencies),
+      list.run(requestFor(request, item, as.caller, false, via), dependencies),
   };
 }
 
@@ -365,11 +387,12 @@ async function savedProgress(
  */
 async function runInline(
   deps: ApprovedRunDeps,
-  claimed: ApprovalRequestRow
+  claimed: ApprovalRequestRow,
+  onHandOver: HandOverReceiver | undefined
 ): Promise<ApprovalRunEnd | null> {
   const results: ApprovalItemResult[] = [];
   try {
-    const runner = await itemRunnerFor(deps, claimed);
+    const runner = await itemRunnerFor(deps, claimed, "page-decision");
     const stale = await runner.check();
     if (stale !== null) return stale;
     let row: ApprovalRequestRow | null = claimed;
@@ -379,7 +402,11 @@ async function runInline(
       const outcome = await runner.run(item);
       results.push(itemResultOf(item, outcome));
       row = await savedProgress(deps, row, results);
+      // A secret handed over whose result could not be saved is lost: the
+      // request is settled as interrupted, and the page says the key may
+      // have been made, so the secret never rides on an error.
       if (row === null) return null;
+      if (outcome.handOver !== undefined) onHandOver?.(outcome.handOver);
       if (!wentOn(outcome)) return stoppedEnd(results);
     }
     return { state: "ran", result: results, errorCode: null };
@@ -391,16 +418,27 @@ async function runInline(
 }
 
 /**
+ * Where a secret an item's run handed over goes: the approval page's
+ * decision, which answers it to the approving person once. Called only after
+ * the item's result is saved on the request.
+ *
+ * @experimental
+ */
+export type HandOverReceiver = (secret: OperationHandOver) => void;
+
+/**
  * Run the approved request `id`, once, as its caller, and answer how it
  * stands: ran, failed or out of date for a short plan; running for a long
  * one, whose data run goes on. A request not approved, or that another
- * runner took up, is answered as it stands, and nothing runs.
+ * runner took up, is answered as it stands, and nothing runs. A secret an
+ * item hands over goes to `onHandOver` once its result is saved.
  *
  * @experimental
  */
 export async function runApproved(
   deps: ApprovedRunDeps,
-  id: string
+  id: string,
+  onHandOver?: HandOverReceiver
 ): Promise<ApprovalRequestRow | null> {
   const request = await deps.requests.get(id);
   if (request === null) return null;
@@ -429,6 +467,8 @@ export async function runApproved(
   // As claimed, so the run's saves are fenced on the row it took up.
   const claimed = await deps.requests.get(id);
   const end =
-    claimed?.state === "running" ? await runInline(deps, claimed) : null;
+    claimed?.state === "running"
+      ? await runInline(deps, claimed, onHandOver)
+      : null;
   return end === null ? deps.requests.get(id) : deps.requests.finish(id, end);
 }
