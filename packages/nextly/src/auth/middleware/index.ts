@@ -12,7 +12,9 @@ import {
   isTruthyParam,
   parseWhereParam,
 } from "../../dispatcher/helpers/validation";
+import { agentKeyRefusalNow } from "../../domains/agent-access/caller/agent-key-access";
 import { EVERY_LOCALE } from "../../domains/i18n/locale-selector";
+import type { MetaService } from "../../domains/meta/services/meta-service";
 import {
   genericPublicMessage,
   NEXTLY_ERROR_STATUS,
@@ -224,6 +226,12 @@ export interface AuthContext {
    */
   apiKeyId?: string;
   /**
+   * Whether the authenticating API key is one an admin marked as an agent's,
+   * present only for `api-key` requests: the request is then an agent's,
+   * acting for the key, and is recorded so.
+   */
+  apiKeyForAgent?: boolean;
+  /**
    * Verified non-canonical claims from the caller's token.
    *
    * A stored `custom` access rule may decide on a claim this framework knows
@@ -289,6 +297,8 @@ export async function requireApiKeyAuth(req: Request): Promise<
       keyHoldsSuperAdminUntil?: number;
       keyStandingAskedAt?: number;
       apiKeyId: string;
+      /** Whether an admin marked the key as an agent's. */
+      forAgent: boolean;
     }
   | ErrorResponse
   | null
@@ -329,6 +339,28 @@ export async function requireApiKeyAuth(req: Request): Promise<
     };
   }
 
+  // A key an admin marked as an agent's is refused while AI access is Off,
+  // set so or held there by the AI lock, before its grants are resolved: an
+  // agent is shut out at Off whatever credential it holds. Read only for a
+  // marked key, so an ordinary key costs nothing more.
+  if (keyAuth.forAgent) {
+    const refusal = await agentKeyRefusalNow(
+      container.get<MetaService>("metaService")
+    );
+    if (refusal !== null) {
+      return {
+        ...createErrorResponse(
+          refusal.statusCode,
+          refusal.publicMessage,
+          refusal.publicMessage,
+          undefined,
+          String(refusal.code)
+        ),
+        reason: "the API key is an agent's and AI access is Off",
+      };
+    }
+  }
+
   // 4. Rate limit check — enforced after auth, before permission resolution.
   //    Limits come from defineConfig().apiKeys.rateLimit when available;
   //    module-level constants are the fallback for unconfigured deployments.
@@ -360,6 +392,9 @@ export async function requireApiKeyAuth(req: Request): Promise<
       : { keyHoldsSuperAdminUntil }),
     ...(keyStandingAskedAt === undefined ? {} : { keyStandingAskedAt }),
     apiKeyId: keyAuth.id,
+    // Whether the key is an agent's travels with it too, so every door
+    // that takes the key classifies it the same way.
+    forAgent: keyAuth.forAgent,
   };
 }
 
@@ -485,6 +520,7 @@ export async function requireAuthentication(
       ? {}
       : { keyStandingAskedAt: apiKeyResult.keyStandingAskedAt }),
     apiKeyId: apiKeyResult.apiKeyId,
+    ...(apiKeyResult.forAgent ? { apiKeyForAgent: true } : {}),
   };
 }
 

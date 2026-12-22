@@ -64,6 +64,7 @@ import {
   turnedIntoComponent,
 } from "./index";
 import {
+  heldInMaxWidth,
   hideOnScreenSize,
   LAYERS_ROW_WORDS,
   MENU_WORDS,
@@ -78,6 +79,7 @@ import {
   styleCannotBeWornHere,
   styleNoLongerOffered,
   styleShownInstead,
+  WIDTH_WORDS,
 } from "./words";
 
 /** The groups of words the glossary sets, by name. */
@@ -104,6 +106,7 @@ const GROUPS = {
   STYLE_PROPERTY_WORDS,
   VARIABLE_WORDS,
   VERB_WORDS,
+  WIDTH_WORDS,
 };
 
 /** Every text the glossary's words and its phrase builders produce. */
@@ -112,6 +115,7 @@ function glossaryTexts(): string[] {
     ...Object.values(GROUPS).flatMap(group => Object.values(group)),
     BOX_DESCRIPTION,
     changeForThis("Box"),
+    heldInMaxWidth("Reading width"),
     connectedTo("Title"),
     connectToAField("Title"),
     disconnectNamed("Title"),

@@ -5,7 +5,10 @@
 import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 
 import type { PluginAuthApi } from "../../auth/plugin-auth-api";
-import type { RegistrationMode } from "../../di/registration-mode";
+import type {
+  RegistrationMode,
+  StartPurpose,
+} from "../../di/registration-mode";
 import type { PluginLimiter } from "../../domains/limits/plugin-limiter";
 import type { PluginWebhooksApi } from "../../domains/webhooks/plugin-record";
 import type { Logger } from "../../services/shared";
@@ -202,6 +205,15 @@ export interface PluginContext {
    * only. Left out by a context made outside a start.
    */
   readonly startMode?: RegistrationMode;
+
+  /**
+   * @experimental What this start began for (`StartPurpose`): `serve` to answer requests,
+   * `build` inside `next build`, `plugin-hooks` inside a command that boots the site only to run
+   * plugin hooks and tears it down once they return. A plugin leaves out background work only a
+   * serving start can finish. Read only. Taken as the context is made: one made outside a
+   * start reads the purpose the last start published, `serve` before any has.
+   */
+  readonly startPurpose?: StartPurpose;
 
   /**
    * @experimental Resolved names for this plugin's own entities. Read

@@ -3555,6 +3555,15 @@ export class SingleMutationService extends BaseService {
             })) ?? existingDeserialized
           )
         : existingDeserialized;
+      // Without its passwords, as an entry's: one put back here by a rule would
+      // be taken for a new password below, which keeps the stored one itself.
+      if (storedInLanguage !== existingDeserialized) {
+        stripPasswordFieldValues(
+          storedInLanguage,
+          fieldConfigs,
+          await passwordReachOf(fieldConfigs, this.fieldGroupDataService)
+        );
+      }
       // The Single's row alone carries no field-group instance, so what an
       // update removes is read here or judged against nothing: in the write's
       // own language, and in each other one, since a removal removes all.
