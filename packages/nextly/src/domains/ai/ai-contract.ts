@@ -36,6 +36,22 @@ export const AI_CAPABILITY = "ai";
 export const AI_SERVICE = "ai";
 
 /**
+ * @experimental The command noun core keeps for AI, as part of this
+ * contract: `nextly ai ...`. Core's own commands under it are
+ * {@link AI_CORE_COMMAND_VERBS}; the package that provides the "ai"
+ * capability adds its own operations under it (its settings), and no other
+ * plugin may.
+ */
+export const AI_COMMAND_NOUN = "ai";
+
+/** @experimental The verbs under {@link AI_COMMAND_NOUN} core keeps for its own commands. */
+export const AI_CORE_COMMAND_VERBS = Object.freeze([
+  "setup",
+  "test",
+  "status",
+] as const);
+
+/**
  * The deploy-time lock that turns AI off for a site: `NEXTLY_AI=off` in the
  * environment where it is deployed, which wins over the config's `ai`
  * setting. Nothing in the admin undoes it, and the AI settings are kept as
@@ -498,6 +514,87 @@ export interface AIKeyTestReport {
   readonly checks: readonly AIKeyTestCheck[];
 }
 
+/**
+ * @experimental Where a provider's key comes from, never the key: the
+ * server's environment, saved in the AI settings, saved but no longer
+ * readable (the site's secret changed), or nowhere.
+ */
+export const AI_KEY_SOURCES = [
+  "environment",
+  "stored",
+  "stored-unreadable",
+  "none",
+] as const;
+
+/** @experimental One of {@link AI_KEY_SOURCES}. */
+export type AIKeySource = (typeof AI_KEY_SOURCES)[number];
+
+/**
+ * @experimental One configured provider in the settings summary: what it is,
+ * where its key comes from, and the model proposed for each role it offers.
+ * Whether a key is there, never any part of one: no value, no length, no
+ * last characters.
+ */
+export interface AISettingsProvider {
+  /** The provider, by the id the site configures it under. */
+  readonly id: string;
+  /** Its kind, as the AI package names it (`openai`, `anthropic`, ...). */
+  readonly kind: string;
+  readonly key: AIKeySource;
+  /** The variable the server's key is read from, or null for a kind with none. */
+  readonly variable: string | null;
+  /** The model proposed for each role the provider offers. */
+  readonly proposed: Partial<Record<AIModelRole, string>>;
+}
+
+/** @experimental A role's model in the settings summary, and where it was set. */
+export interface AISettingsRole {
+  readonly provider: string;
+  readonly model: string;
+  /** In the site's config (which the AI settings can't change), or in the AI settings. */
+  readonly setIn: "config" | "settings";
+  /** The model asked when the first provider fails, on a second provider; null when none is set. */
+  readonly fallback: {
+    readonly provider: string;
+    readonly model: string;
+  } | null;
+}
+
+/** @experimental One monthly budget in the settings summary, with this month's use. */
+export interface AISettingsBudget {
+  /** The site's, the one each person has, or one task's. */
+  readonly scope: "site" | "per-person" | "task";
+  /** The task, for a task's budget; null otherwise. */
+  readonly task: { readonly owner: string; readonly name: string } | null;
+  /** The limit, in millionths of a US dollar of estimated cost a month. */
+  readonly limitMicroUsd: number;
+  /**
+   * What this month used of it, in millionths of a US dollar; null for the
+   * per-person budget, which each person uses on their own.
+   */
+  readonly usedMicroUsd: number | null;
+}
+
+/**
+ * @experimental The AI settings in a summary a command or a screen can show:
+ * each provider and where its key comes from, each role's model, whether
+ * keys may be saved, the budgets and this month's spend. Read from config
+ * and the site's own records alone: asking for it calls no provider and
+ * spends nothing. Holds no key, nor any part of one.
+ */
+export interface AISettingsSummary {
+  readonly providers: readonly AISettingsProvider[];
+  /** Each role's model; null for a role no model serves. */
+  readonly roles: Readonly<Record<AIModelRole, AISettingsRole | null>>;
+  /** Whether keys may be saved in the AI settings; false when the config turned it off. */
+  readonly storedKeys: boolean;
+  readonly budgets: readonly AISettingsBudget[];
+  /** The month the spend is for, `YYYY-MM` in UTC. */
+  readonly month: string;
+  /** What the site spent on AI this month, in millionths of a US dollar of estimated cost. */
+  readonly spentMicroUsd: number;
+}
+
 /** @experimental What core hands the provider for a key test. */
 export interface AIKeyTestRequest {
   /** The person the test runs for, or null for trusted server code. */
@@ -529,6 +626,14 @@ export interface AIProvider {
    * contract has none, and core then says the test isn't available.
    */
   test?(request: AIKeyTestRequest): Promise<AIKeyTestReport>;
+  /**
+   * @experimental The AI settings in summary, for the status of a caller
+   * who may manage them: read from config and the site's records, calling no
+   * provider and holding no key. Core asks it only of such a caller, and
+   * reads the answer as outside input. Optional: a provider older than this
+   * contract has none, and the status then carries no summary.
+   */
+  settings?(): Promise<AISettingsSummary>;
 }
 
 /**
@@ -576,6 +681,12 @@ export interface AIStatus {
   permissions: Record<AIPermissionKey, boolean>;
   /** Every registered task, and whether this caller may run it. */
   tasks: AITaskStatus[];
+  /**
+   * @experimental The AI settings in summary: present only where the status
+   * was asked for them, AI is configured, the caller may manage AI's
+   * settings, and the provider can give one. Never a key.
+   */
+  settings?: AISettingsSummary;
 }
 
 /** @experimental How a run ended. */

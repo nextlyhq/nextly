@@ -1,0 +1,124 @@
+/**
+ * Core's part of the AI settings summary: who may see it in a status, and
+ * what comes back.
+ *
+ * The summary itself is the AI package's (`AIProvider.settings`): it reads
+ * its config and its own records. Core holds only the rule every door
+ * shares and the boundary: the status was asked for it, AI is configured,
+ * the caller may manage AI's settings (the status's own `permissions.manage`,
+ * decided by core's one AI access decision), and the provider's answer is
+ * read as outside input, holding no key. Anyone else's status carries no
+ * summary, and the provider isn't asked.
+ *
+ * @experimental The contract settles as the first AI feature exercises it.
+ * @module domains/ai/ai-settings-summary
+ */
+import { z } from "zod";
+
+import { NextlyError } from "../../errors/nextly-error";
+
+import {
+  AI_KEY_SOURCES,
+  AI_MODEL_ROLES,
+  type AIProvider,
+  type AISettingsSummary,
+  type AIStatus,
+} from "./ai-contract";
+import { startedAIProvider } from "./ai-key-test";
+
+/** A name or a model as the summary carries it. */
+const NAME = z.string().min(1).max(200);
+
+/** A whole number of millionths of a dollar, zero or more. */
+const MICRO_USD = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
+
+const TARGET = z.strictObject({ provider: NAME, model: NAME });
+
+const ROLE = z.strictObject({
+  provider: NAME,
+  model: NAME,
+  setIn: z.enum(["config", "settings"]),
+  fallback: TARGET.nullable(),
+});
+
+/**
+ * A provider's summary, read as outside input. Strict, so a provider that
+ * adds a field (a key's last characters, a key itself) is refused rather
+ * than passed on to a person or an agent. The command line reads a live
+ * site's summary with it too, so both read one shape.
+ *
+ * @experimental
+ */
+export const AI_SETTINGS_SUMMARY_SCHEMA = z.strictObject({
+  providers: z
+    .array(
+      z.strictObject({
+        id: NAME,
+        kind: NAME,
+        key: z.enum(AI_KEY_SOURCES),
+        variable: z
+          .string()
+          .regex(/^[A-Z][A-Z0-9_]{0,99}$/)
+          .nullable(),
+        proposed: z.partialRecord(z.enum(AI_MODEL_ROLES), NAME),
+      })
+    )
+    .max(50),
+  roles: z.strictObject(
+    Object.fromEntries(
+      AI_MODEL_ROLES.map(role => [role, ROLE.nullable()])
+    ) as Record<(typeof AI_MODEL_ROLES)[number], z.ZodNullable<typeof ROLE>>
+  ),
+  storedKeys: z.boolean(),
+  budgets: z
+    .array(
+      z.strictObject({
+        scope: z.enum(["site", "per-person", "task"]),
+        task: z.strictObject({ owner: NAME, name: NAME }).nullable(),
+        limitMicroUsd: MICRO_USD,
+        usedMicroUsd: MICRO_USD.nullable(),
+      })
+    )
+    .max(1_000),
+  month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/),
+  spentMicroUsd: MICRO_USD,
+});
+
+/** What the summary reads besides the status: the started provider. */
+export interface AISettingsSummaryDeps {
+  provider(): AIProvider | undefined;
+}
+
+const PROCESS_DEPS: AISettingsSummaryDeps = { provider: startedAIProvider };
+
+/**
+ * `status` with the AI settings summary, where its caller may see one: AI is
+ * configured, the status says they may manage AI's settings, and the
+ * provider gives a summary. Otherwise `status` as it is, and the provider is
+ * not asked.
+ *
+ * @throws NextlyError (`INTERNAL_ERROR`) for a summary that isn't one.
+ */
+export async function withAISettings(
+  status: AIStatus,
+  deps: AISettingsSummaryDeps = PROCESS_DEPS
+): Promise<AIStatus> {
+  // Preconditions, before the provider is asked anything.
+  if (!status.configured || !status.permissions.manage) return status;
+  const provider = deps.provider();
+  if (provider?.settings === undefined) return status;
+  const parsed = AI_SETTINGS_SUMMARY_SCHEMA.safeParse(
+    await provider.settings()
+  );
+  if (!parsed.success) {
+    throw NextlyError.internal({
+      logContext: {
+        reason: "ai-settings-summary-unreadable",
+        // Where it went wrong, never what it held.
+        paths: parsed.error.issues.map(issue => issue.path.join(".")),
+      },
+    });
+  }
+  const settings: AISettingsSummary = parsed.data;
+  return { ...status, settings };
+}
