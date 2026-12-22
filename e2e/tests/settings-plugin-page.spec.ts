@@ -6,7 +6,8 @@
  * phone the navigation menu lists it as the panel does. An address in Settings
  * that no plugin of this site hosts says a plugin is missing, and the panel
  * never links there. And the AI plugin's own page, Settings › AI › Models,
- * opens for a reader who may manage AI settings.
+ * opens for a reader who may manage AI settings, and its Add provider guide
+ * fits a phone's width.
  *
  * What a unit test cannot see: the panel and trail as the shell draws them
  * from the server's answers, and the page drawn by the plugin's registered
@@ -127,4 +128,21 @@ test("Settings › AI › Models opens for a reader who may manage AI settings",
         (step.lastElementChild?.getBoundingClientRect().right ?? 0)
     );
   expect(gap).toBeLessThan(1);
+});
+
+test("the Add provider guide fits a phone's width, its config line scrolling inside", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await gotoAdmin(page, "/settings/ai/models");
+  await page
+    .getByRole("button", { name: "Add provider", exact: true })
+    .click({ timeout: 30_000 });
+  const dialog = page.getByRole("dialog", { name: "Add a provider" });
+  await expect(dialog).toBeVisible();
+  const box = await dialog.boundingBox();
+  expect(box).not.toBeNull();
+  // Wholly on screen: nothing of the guide is cut off at the right.
+  expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(390);
+  expect(box?.x ?? -1).toBeGreaterThanOrEqual(0);
 });

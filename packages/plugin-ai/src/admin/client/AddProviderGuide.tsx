@@ -288,7 +288,10 @@ function ConfigLineBlock({ line }: { line: string }): JSX.Element {
     }
   };
   return (
-    <div className="grid gap-2">
+    // `min-w-0` down to the line: a grid item is as wide as its content by
+    // default, so the unwrapped line would widen the dialog past a phone's
+    // screen instead of scrolling inside its box.
+    <div className="grid min-w-0 gap-2">
       <p className="text-sm font-medium text-foreground">
         Add it to nextly.config.ts
       </p>
@@ -297,7 +300,7 @@ function ConfigLineBlock({ line }: { line: string }): JSX.Element {
         lists, then restart the site. It shows in Providers and keys, and Test
         my key checks it.
       </p>
-      <pre className="overflow-x-auto rounded-md border border-border bg-muted p-3 font-mono text-xs text-foreground">
+      <pre className="min-w-0 overflow-x-auto rounded-md border border-border bg-muted p-3 font-mono text-xs text-foreground">
         <code>{line}</code>
       </pre>
       <div className="flex items-center gap-3">
@@ -349,7 +352,7 @@ export function AddProviderGuide({
             there; Nextly receives nothing.
           </DialogDescription>
         </DialogHeader>
-        <div className="grid gap-5">
+        <div className="grid min-w-0 gap-5">
           <div className="grid gap-2">
             <Label htmlFor={kindField}>Provider</Label>
             <select
