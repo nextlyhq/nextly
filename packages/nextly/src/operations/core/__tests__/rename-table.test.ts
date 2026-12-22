@@ -50,6 +50,13 @@ const RENAME_TABLE: readonly {
     becomes: `approvals ${verb}`,
     operation: `approvals.${verb}`,
   })),
+  // New with the operation list, on a site's door alone: an agent asks for a
+  // key, so it has no older name to answer to.
+  {
+    today: "api-keys request",
+    becomes: "api-keys request",
+    operation: "api-keys.request",
+  },
   // New with the list, so its name today is the name it keeps.
   {
     today: "plugins search",
