@@ -115,8 +115,14 @@ describeEachDialect("a new instance publishes by its parts", dialect => {
           );
           path = `collections/parts_pages/entries/${String(created.id)}`;
         } else {
-          // Set afresh: published with no card, and nothing held.
+          // Set afresh: published with no card, and nothing held, the shared part's held change
+          // too, which a language's discard leaves in place.
           for (const locale of ["en", "de"]) await by.discard(path, locale);
+          const shared = await by.send(
+            "DELETE",
+            `${path}/versions/working-draft?locale=en&fallback-locale=none&part=shared&_overwrite=true`
+          );
+          expect(shared.status, JSON.stringify(shared.json)).toBeLessThan(500);
           await by.ok(
             by.save(path, "en", {
               title: "one",
@@ -156,6 +162,47 @@ describeEachDialect("a new instance publishes by its parts", dialect => {
           kind: "plain",
         });
       });
+
+      // The held change gives the new card an id another entry's card already holds: it goes live
+      // under an id of its own, and the other card is left as it was.
+      it.each(HOLDERS)(
+        "puts %s's card live when its id is another card's",
+        async what => {
+          const other = await by.ok(
+            by.send(
+              "POST",
+              "collections/parts_pages/entries?locale=en&fallback-locale=none",
+              {
+                title: "other",
+                status: "published",
+                lead: { words: "theirs", note: "kept" },
+              }
+            )
+          );
+          const otherPath = `collections/parts_pages/entries/${String(other.id)}`;
+          const taken = one((await by.read(otherPath, "en")).lead)?.id;
+          expect(typeof taken).toBe("string");
+          const path = await heldNewCard(what, { withCard: false });
+          await by.ok(
+            by.save(path, "en", {
+              lead: { id: taken, words: "new", note: "given" },
+            })
+          );
+          const answer = await by.publish(path, {
+            locales: ["en"],
+            shared: true,
+          });
+          expect(answer.status, JSON.stringify(answer.json)).toBeLessThan(300);
+          const card = await live(path);
+          expect(card).toMatchObject({ words: "new", note: "given" });
+          expect(card?.id).not.toBe(taken);
+          expect(await live(otherPath)).toMatchObject({
+            id: taken,
+            words: "theirs",
+            note: "kept",
+          });
+        }
+      );
 
       // Two languages hold text for the same new instance, saved in either order, published at once:
       // one instance goes live, each language's text on it. A field of one field group matches any
