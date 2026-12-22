@@ -152,7 +152,7 @@ import type { TrustBound } from "../../../services/collections/trust-grant";
 import type { FieldGroupDataService } from "../../../services/field-groups/field-group-data-service";
 import type { Logger } from "../../../services/shared";
 import { addressableFields } from "../../../shared/addressable-fields";
-import type { BaseService } from "../../../shared/base-service";
+import { BaseService } from "../../../shared/base-service";
 import {
   convertTimestampsToCamelCase,
   rehydrateSystemTimestamps,
