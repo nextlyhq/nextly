@@ -152,12 +152,103 @@ export interface NextlyUploadHeadersOptions {
    * `publicPath`. Defaults to `/uploads`, that setting's default.
    */
   publicPath?: string;
+  /**
+   * Who may show the admin's pages in a frame: the sources of their
+   * `Content-Security-Policy: frame-ancestors` directive. Defaults to
+   * `'self'`, so only the site's own pages may frame the admin, which stops
+   * another site, even one on a sibling subdomain, laying its own page over
+   * the admin's buttons (clickjacking). `X-Frame-Options` is sent beside it
+   * when the value is `'self'` (`SAMEORIGIN`) or `'none'` (`DENY`), the two
+   * it can say. `false` sends neither header, leaving the admin's framing
+   * to the site's own headers.
+   *
+   * @default "'self'"
+   */
+  adminFrameAncestors?: string | false;
 }
 
 /** A rule of a Next.js config's `headers()`. */
 export interface NextlyHeaderRule {
   source: string;
   headers: { key: string; value: string }[];
+}
+
+/**
+ * The admin's pages as a request may spell their address: `/admin` and
+ * every path below it, each character also percent-encoded (Next.js matches
+ * a header rule against the address as sent but routes it decoded, so
+ * `/%61dmin/approvals/1` is the approvals page), except the API handler at
+ * `/admin/api`, whose route sets its own `frame-ancestors 'none'` on what
+ * it answers (`createSecurityHeadersMiddleware`).
+ */
+const ADMIN_PAGES_SOURCE = `/:nextlyAdmin(${asSent("admin", false)}(?:${SENT_SLASH}(?!${asSent("api", false)}(?:${SENT_SLASH}|$)).*)?)`;
+
+/** Whether a policy names a `frame-ancestors` directive of its own. */
+const FRAME_ANCESTORS_DIRECTIVE = /(?:^|;)\s*frame-ancestors(?:\s|;|$)/i;
+
+/**
+ * The headers an admin page carries against being framed, given the
+ * `Content-Security-Policy` and `X-Frame-Options` the site's own rules
+ * already set there, if any. The site's policy keeps its directives and
+ * gains `frame-ancestors`, so the page is sent one policy rather than ours
+ * replacing the site's; a policy that names `frame-ancestors` itself, or an
+ * `X-Frame-Options` of the site's, already decides and is left as it is.
+ */
+function adminFrameHeaders(
+  frameAncestors: string | false | undefined,
+  site: { csp?: string; xFrameOptions?: string } = {}
+): NextlyHeaderRule["headers"] {
+  if (frameAncestors === false) return [];
+  const sources = frameAncestorSources(frameAncestors);
+  // The site's own policy says who may frame its pages, the admin's too.
+  if (site.csp !== undefined && FRAME_ANCESTORS_DIRECTIVE.test(site.csp)) {
+    return [];
+  }
+  const csp =
+    site.csp === undefined
+      ? `frame-ancestors ${sources}`
+      : `${site.csp.trim().replace(/;\s*$/, "")}; frame-ancestors ${sources}`;
+  const headers = [{ key: "Content-Security-Policy", value: csp }];
+  const xFrameOptions = X_FRAME_OPTIONS_FOR.get(sources);
+  if (xFrameOptions !== undefined && site.xFrameOptions === undefined) {
+    headers.push({ key: "X-Frame-Options", value: xFrameOptions });
+  }
+  return headers;
+}
+
+/**
+ * The `X-Frame-Options` value saying the same as a `frame-ancestors` list.
+ * It cannot list origins, so only these two have one; for any other the
+ * policy stands alone, which browsers that read `frame-ancestors` follow
+ * over `X-Frame-Options` anyway.
+ */
+const X_FRAME_OPTIONS_FOR: ReadonlyMap<string, string> = new Map([
+  ["'self'", "SAMEORIGIN"],
+  ["'none'", "DENY"],
+]);
+
+/**
+ * The sources `adminFrameAncestors` names, `'self'` by default. The value
+ * becomes part of a header, so it must be one directive's sources: never a
+ * second directive (`;`), a second policy (`,`) or a line break.
+ */
+function frameAncestorSources(frameAncestors: string | undefined): string {
+  const sources = (frameAncestors ?? "'self'").trim();
+  if (sources === "" || /[;,\r\n]/.test(sources)) {
+    throw NextlyError.configuration({
+      logMessage: `adminFrameAncestors must be the sources of one frame-ancestors directive, such as "'self' https://preview.example.com" (got ${JSON.stringify(frameAncestors)}).`,
+    });
+  }
+  return sources;
+}
+
+/** The rule sending {@link adminFrameHeaders} on the admin's pages; none when it sends nothing. */
+function adminFrameRules(
+  frameAncestors: string | false | undefined,
+  site?: { csp?: string; xFrameOptions?: string }
+): NextlyHeaderRule[] {
+  const headers = adminFrameHeaders(frameAncestors, site);
+  return headers.length === 0 ? [] : [{ source: ADMIN_PAGES_SOURCE, headers }];
 }
 
 /**
@@ -169,8 +260,13 @@ export interface NextlyHeaderRule {
  * does: `nosniff` on every upload, and on an SVG the policy that stops it
  * running script or loading anything when opened directly
  * (`getSvgSecurityHeaders`). An `<img>` or a CSS background draws it as
- * before. `withNextly` adds them; a config not wrapped in it adds them
- * itself:
+ * before.
+ *
+ * They also carry the admin's pages' refusal to be framed by another site
+ * (`adminFrameAncestors`): the admin is prebuilt HTML Next.js serves itself,
+ * like those files, so a `headers()` rule is the one place its headers can
+ * be set, and this is the call every Nextly app's `headers()` already makes.
+ * `withNextly` adds them; a config not wrapped in it adds them itself:
  *
  * ```ts
  * import { nextlyUploadHeaders } from "nextly/next";
@@ -184,7 +280,15 @@ export interface NextlyHeaderRule {
 export function nextlyUploadHeaders(
   options: NextlyUploadHeadersOptions = {}
 ): NextlyHeaderRule[] {
-  const folder = (options.publicPath ?? "/uploads")
+  return [
+    ...uploadFileRules(options.publicPath),
+    ...adminFrameRules(options.adminFrameAncestors),
+  ];
+}
+
+/** The rules for local uploads alone: `nosniff`, and an SVG's policy. */
+function uploadFileRules(publicPath: string | undefined): NextlyHeaderRule[] {
+  const folder = (publicPath ?? "/uploads")
     .split("/")
     .filter(Boolean)
     .map(segment => asSent(segment, false))
@@ -241,26 +345,66 @@ function hexAnyCase(code: number): string {
 }
 
 /**
+ * An admin page no site rule names by itself, to ask which of the site's own
+ * header rules reach the admin's pages.
+ */
+const ADMIN_PAGE_SAMPLE = "/admin/nextly-any-page-7f3a";
+
+/**
+ * The `Content-Security-Policy` and `X-Frame-Options` the site's own rules
+ * send on an admin page: the last matching rule's, as Next.js applies them.
+ * A rule with `has` or `missing` conditions applies only to some requests,
+ * so its headers are not taken as the admin's.
+ */
+function siteAdminHeaders(
+  own: readonly NextlyHeaderRule[],
+  matches: SourceMatcher
+): { csp?: string; xFrameOptions?: string } {
+  const site: { csp?: string; xFrameOptions?: string } = {};
+  for (const rule of own) {
+    const conditional = "has" in rule || "missing" in rule;
+    if (conditional || !matches(rule.source, ADMIN_PAGE_SAMPLE)) continue;
+    for (const { key, value } of rule.headers) {
+      const name = key.toLowerCase();
+      if (name === "content-security-policy") site.csp = value;
+      if (name === "x-frame-options") site.xFrameOptions = value;
+    }
+  }
+  return site;
+}
+
+/**
  * The app's own `headers()`, with Nextly's upload rules after them, so an
- * SVG upload keeps its stricter policy whatever a site-wide rule sets.
+ * SVG upload keeps its stricter policy whatever a site-wide rule sets, and
+ * the admin's rule against being framed last of all, folded into whatever
+ * policy the site's own rules already send on the admin's pages.
  */
 function withUploadHeaders(
-  nextConfig: Record<string, unknown>
+  nextConfig: Record<string, unknown>,
+  options: WithNextlyOptions
 ): () => Promise<NextlyHeaderRule[]> {
   const theirs = nextConfig.headers as
     | (() => Promise<NextlyHeaderRule[]>)
     | undefined;
   return async () => {
-    const ours = nextlyUploadHeaders();
     // A config that sends the upload rules itself, as a new project's does
     // from its own `headers()`, gets them once: its copies are dropped and
     // Nextly's kept last, since Next.js applies the last matching rule for a
-    // header and the SVG policy must win over a site-wide one.
-    const sent = new Set(ours.map(rule => JSON.stringify(rule)));
+    // header and the SVG policy must win over a site-wide one. Its copy is
+    // the default set, so that is dropped too when this config sets
+    // `adminFrameAncestors`, rather than left to decide the admin's framing.
+    const sent = new Set(
+      nextlyUploadHeaders().map(rule => JSON.stringify(rule))
+    );
     const own = ((await theirs?.()) ?? []).filter(
       rule => !sent.has(JSON.stringify(rule))
     );
-    return [...own, ...ours];
+    const site = siteAdminHeaders(own, await sourceMatcher());
+    return [
+      ...own,
+      ...uploadFileRules(undefined),
+      ...adminFrameRules(options.adminFrameAncestors, site),
+    ];
   };
 }
 
@@ -463,6 +607,13 @@ export interface WithNextlyOptions {
    * Nextly reads it at run time.
    */
   dialect?: "postgresql" | "mysql" | "sqlite";
+  /**
+   * Who may show the admin's pages in a frame, as
+   * {@link NextlyUploadHeadersOptions.adminFrameAncestors} says: `'self'`
+   * by default, sent as `frame-ancestors 'self'` and
+   * `X-Frame-Options: SAMEORIGIN`; `false` sends neither.
+   */
+  adminFrameAncestors?: string | false;
 }
 
 type Rewrite = Record<string, unknown>;
@@ -742,7 +893,7 @@ export function withNextly<T extends object>(
     rewrites: withRootFileRewrites(config, options),
     // Local uploads Next.js serves as static files carry the headers the
     // uploads route sends.
-    headers: withUploadHeaders(config),
+    headers: withUploadHeaders(config, options),
   };
 }
 

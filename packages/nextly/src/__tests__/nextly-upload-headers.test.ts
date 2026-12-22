@@ -167,7 +167,10 @@ describe("withNextly", () => {
       headers: async () => [...nextlyUploadHeaders(), site],
     }) as { headers: () => Promise<HeaderRule[]> };
     const rules = await config.headers();
-    expect(rules).toEqual([site, ...nextlyUploadHeaders()]);
+    // The upload rules after the site's; the admin's rule last, carrying the
+    // site's policy with frame-ancestors added (admin-frame-headers.test.ts).
+    const uploads = nextlyUploadHeaders({ adminFrameAncestors: false });
+    expect(rules.slice(0, 1 + uploads.length)).toEqual([site, ...uploads]);
     expect(sentFor(rules, "/uploads/a.svg")["Content-Security-Policy"]).toBe(
       SVG_CSP_HEADER
     );
