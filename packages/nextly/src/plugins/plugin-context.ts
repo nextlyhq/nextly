@@ -28,7 +28,7 @@ import {
 import { runWithCallerScope } from "../auth/caller-scope";
 import { runAsPrincipal } from "../auth/principal-scope";
 import type { NextlyServiceConfig } from "../di/register";
-import { registrationMode } from "../di/registration-mode";
+import { registrationMode, startPurpose } from "../di/registration-mode";
 import type { CollectionRegistryService } from "../domains/collections/services/collection-registry-service";
 import { collectionFields } from "../domains/collections/services/collection-utils";
 import type { StoredReads } from "../domains/collections/services/stored-field-read";
@@ -1783,6 +1783,7 @@ export function createPluginContext(
     events,
     nextlyVersion: getCoreVersion(),
     startMode: registrationMode(),
+    startPurpose: startPurpose(),
     self,
     config: pluginConfigView(config),
     hooks: pluginHooks,

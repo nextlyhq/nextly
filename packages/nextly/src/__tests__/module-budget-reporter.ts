@@ -231,14 +231,22 @@ export const JUDGED_PROJECT = "nextly (isolated)";
  * versions, widgets), nine new ones are heavy, and one went back under. The two
  * boot apply tests stand in for the plugins' ready pass rather than load the
  * registry for it, and stay under the line.
- * The heavy-file pin rose to 182 when product modules a feature needs pushed
- * files over the line: the one instance of several field groups
+ * The heavy-file pin rose to 181 when two runs on the same code measured 178
+ * and a tail mean of 1,728, which the tail's pin holds within its margin. Five
+ * files crossed the line, each now loading 1,001 to 1,003 modules: the auth
+ * session's roles-read failure and row lock, the archive's rebuild on import,
+ * the dashboard's summary widget sources and the attention widget's items.
+ * Each already reached SQLite's tables through the dialect bundle at the last
+ * pin, and none gained an import of its own: the bundle gained the recent
+ * items table, and the two widget tests the recent items module too. CI had
+ * already counted the first and third heavy at the last pin.
+ * It rose to 182 when the one instance of several field groups
  * (`field-groups/one-instance.ts`), the text an earlier restore left
  * (`versions/left-over-text.ts`) and the refusal of a value that is no
  * instance (`shared/lib/not-an-instance.ts`), which the drafts and the shared
- * structures load. No new edge reaches the registry or a dialect bundle; six
- * files that sat just under the line load these three more and crossed it.
- * Measured 179 heavy files, and a tail mean of 1,728 under its pin.
+ * structures load, pushed one more file over the line: the user field-name
+ * check. No new edge reaches the registry or a dialect bundle. Measured 180
+ * heavy files at most, under its pin.
  * Each
  * pin is the higher measurement plus its margin, at
  * most the lower measurement plus it, so it holds on both. A run that

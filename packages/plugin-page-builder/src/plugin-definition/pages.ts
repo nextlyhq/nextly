@@ -43,6 +43,14 @@ import {
   type AddressedCollection,
   type RowsState,
 } from "../address-claims/start-pass";
+import {
+  boundedRun,
+  passTransactionBounds,
+  runsStartPasses,
+  settleAtStart,
+  unsettledPlace,
+  waitForPassesAtTeardown,
+} from "../address-claims/start-run";
 import { addressWaitingRoute } from "../address-claims/waiting-report-route";
 import { codedErrorIn } from "../coded-error";
 import { mayBeTemplated } from "../collection-reach";
@@ -142,6 +150,19 @@ export function installAddressClaims(ctx: InitContext, def: Definition): void {
     stopStart = () => resolve(null);
   });
   state.stopAddressStart = stopStart;
+  // Where the running start's passes could not settle, gathered from their
+  // warnings while a run of them is under way, for a build's refusal to name.
+  let unsettledInRun: Set<string> | null = null;
+  // The start-up passes' transactions: once one of a run meets its bound, the
+  // rest of that run is refused at once (`boundedRun`).
+  const passTransactions = boundedRun<Tx>(work =>
+    ctx.services.collections.withTransaction(work)
+  );
+  // A start-up pass's warning: logged, and noted for the run under way.
+  const passWarn = (message: string, meta: Record<string, unknown>): void => {
+    ctx.logger.warn(message, meta);
+    unsettledInRun?.add(unsettledPlace(meta));
+  };
   // On the save's own connection, so naming a refusal takes no second
   // connection from the pool while the save holds one.
   const readPage = async (
@@ -267,8 +288,8 @@ export function installAddressClaims(ctx: InitContext, def: Definition): void {
         });
         return pagesWithIds(found.data, ids);
       },
-      withTransaction: work => ctx.services.collections.withTransaction(work),
-      warn: (message, meta) => ctx.logger.warn(message, meta),
+      withTransaction: passTransactions.withTransaction,
+      warn: passWarn,
       current: () => claimsInit === state.pageClaimsInit,
       // The homepage taking a language's root in the pass, told to the
       // site's address record as its choice would tell it.
@@ -556,10 +577,8 @@ export function installAddressClaims(ctx: InitContext, def: Definition): void {
     settlePickedEntries(claimsDeps, tx, collection, ids);
   const passDeps = {
     ...claimsDeps,
-    withTransaction: <T>(work: (tx: Tx) => Promise<T>) =>
-      ctx.services.collections.withTransaction(work),
-    warn: (message: string, meta: Record<string, unknown>) =>
-      ctx.logger.warn(message, meta),
+    withTransaction: passTransactions.withTransaction,
+    warn: passWarn,
   };
   // Why a collection given an address in code cannot be served there, or
   // null when it can.
@@ -680,53 +699,72 @@ export function installAddressClaims(ctx: InitContext, def: Definition): void {
           )
         ),
     };
+    // One run of the passes, each transaction they open bounded as this
+    // start's purpose says (`passTransactionBounds`), noting where it could
+    // not settle.
+    const unsettled = new Set<string>();
+    const runPasses = (): Promise<boolean> => {
+      unsettled.clear();
+      unsettledInRun = unsettled;
+      passTransactions.reset();
+      return ctx.db
+        .withTransactionBounds(passTransactionBounds(ctx.startPurpose), () =>
+          runAddressStartupOnce()
+        )
+        .finally(() => {
+          if (unsettledInRun === unsettled) unsettledInRun = null;
+        });
+    };
+    const runAddressStartupOnce = () =>
+      runAddressStartup({
+        inputs: async () => {
+          const stored = await storedAtStart();
+          const addressed = [
+            ...new Set([...declaredPaths.keys(), ...stored.keys()]),
+          ].sort();
+          const collections: AddressedCollection[] = [];
+          for (const collection of addressed) {
+            collections.push(await addressedCollection(collection));
+          }
+          return {
+            plugin: PLUGIN_VERSION,
+            slugs: [pagesSlug, templatesSlug, claimsStore.slug],
+            locales: [...siteLocales()],
+            pagePath: opts.pagePreviewPath ?? null,
+            declared: sortedPairs(declaredPaths),
+            stored: sortedPairs(stored),
+            collections,
+            pages: rowsStateOf(
+              await ctx.services.ownCollections.listEntries(pagesSlug, {
+                ...NEWEST_ROW,
+                where: { status: { equals: "published" } },
+              })
+            ),
+            templates: rowsStateOf(
+              await ctx.services.ownCollections.listEntries(
+                templatesSlug,
+                NEWEST_ROW
+              )
+            ),
+            claims: await ctx.services.ownCollections.count(claimsStore.slug),
+          };
+        },
+        mark: startMarks,
+        pages: pageClaimsBackfill,
+        sweep: () => releaseUndeclared(startDeps),
+        entries: () => settleEntryClaimsAtStart(startDeps),
+        skipped: () => {
+          if (claimsInit === state.pageClaimsInit)
+            state.pageClaimsBackfilled = true;
+        },
+        current: () => claimsInit === state.pageClaimsInit,
+        warn: passWarn,
+      });
     return {
       check: () => checkTemplateAddresses(storedAtStart),
-      passes: () =>
-        runAddressStartup({
-          inputs: async () => {
-            const stored = await storedAtStart();
-            const addressed = [
-              ...new Set([...declaredPaths.keys(), ...stored.keys()]),
-            ].sort();
-            const collections: AddressedCollection[] = [];
-            for (const collection of addressed) {
-              collections.push(await addressedCollection(collection));
-            }
-            return {
-              plugin: PLUGIN_VERSION,
-              slugs: [pagesSlug, templatesSlug, claimsStore.slug],
-              locales: [...siteLocales()],
-              pagePath: opts.pagePreviewPath ?? null,
-              declared: sortedPairs(declaredPaths),
-              stored: sortedPairs(stored),
-              collections,
-              pages: rowsStateOf(
-                await ctx.services.ownCollections.listEntries(pagesSlug, {
-                  ...NEWEST_ROW,
-                  where: { status: { equals: "published" } },
-                })
-              ),
-              templates: rowsStateOf(
-                await ctx.services.ownCollections.listEntries(
-                  templatesSlug,
-                  NEWEST_ROW
-                )
-              ),
-              claims: await ctx.services.ownCollections.count(claimsStore.slug),
-            };
-          },
-          mark: startMarks,
-          pages: pageClaimsBackfill,
-          sweep: () => releaseUndeclared(startDeps),
-          entries: () => settleEntryClaimsAtStart(startDeps),
-          skipped: () => {
-            if (claimsInit === state.pageClaimsInit)
-              state.pageClaimsBackfilled = true;
-          },
-          current: () => claimsInit === state.pageClaimsInit,
-          warn: (message, meta) => ctx.logger.warn(message, meta),
-        }),
+      passes: runPasses,
+      unsettled: () => [...unsettled],
+      purpose: ctx.startPurpose,
     };
   };
   // Which page `/` serves: the holder of the site's root, chosen through
@@ -787,6 +825,7 @@ export function installAddressClaims(ctx: InitContext, def: Definition): void {
       ]),
     ],
     startup: () => state.addressStartup,
+    startupRefusal: () => state.addressStartupRefusal,
   });
 }
 
@@ -809,12 +848,26 @@ export async function startAddressClaims(
   // entries' under their collections' addresses, pages first, unless
   // nothing they follow from changed since the last start that settled
   // them (see `runAddressStartup`): the passes never throw, and a boot
-  // is not held for them.
-  if (addressStart !== null && passesMayRun) {
+  // is not held for them. A start booted only for a plugin hook runs none
+  // (`runsStartPasses`): its command tears it down as the hook returns.
+  state.addressStartupRefusal = null;
+  if (
+    addressStart !== null &&
+    passesMayRun &&
+    runsStartPasses(addressStart.purpose)
+  ) {
     // Not awaited, so the boot is not held; the address listing joins it
     // instead (see the content address service), which is also how a
-    // test waits for it.
-    const startup = addressStart.passes().catch(() => undefined);
+    // test waits for it. A build that could not settle the claims in two
+    // tries leaves the listing its refusal (`settleAtStart`).
+    const startup = settleAtStart(addressStart.purpose, {
+      run: addressStart.passes,
+      unsettled: addressStart.unsettled,
+    })
+      .then(refusal => {
+        state.addressStartupRefusal = refusal;
+      })
+      .catch(() => undefined);
     state.addressStartup = startup;
     void startup.finally(() => {
       if (state.addressStartup === startup) state.addressStartup = null;
@@ -837,12 +890,16 @@ export async function startAddressClaims(
  * waits for this while the boot waits for the rollback. No mark is written
  * for a start that stopped part way, so the next start runs the passes
  * again. The passes never reject.
+ *
+ * Waited for at most `PASS_TEARDOWN_WAIT_MS`: a pass that has not ended by
+ * then is left, its transaction ended by the server once it has been idle
+ * past its bound, so no teardown, and no command, waits on it for good.
  */
 export async function stopAddressClaims(state: DefinitionState): Promise<void> {
   state.pageClaimsInit += 1;
   state.stopAddressStart?.();
   const running = state.addressStartup;
-  if (running !== null) await running;
+  if (running !== null) await waitForPassesAtTeardown(running);
 }
 
 /** The routes pages and documents contribute, by name. */

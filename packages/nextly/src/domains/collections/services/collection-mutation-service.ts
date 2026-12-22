@@ -289,6 +289,11 @@ import {
   shareEntityInProcess,
 } from "../../dynamic-collections/services/entity-hold";
 import { refuseWriteIfRemovedFromCode } from "../../dynamic-collections/services/removed-from-code-writes";
+import {
+  answeredFieldGroups,
+  answerWithFieldGroups,
+  type AnsweredFieldGroups,
+} from "../../field-groups/answered-field-groups";
 import { directComponentFields } from "../../field-groups/direct-component-fields";
 import {
   applyFieldGroupWriteAccessToDocument,
@@ -326,7 +331,6 @@ import {
 } from "../../i18n/companion-columns";
 import {
   companionRowExists,
-  populateCompanionFields,
   populateCompanionFieldsAllLocales,
   populateCompanionFieldsByLanguage,
   readCompanionLocaleStatus,
@@ -431,6 +435,15 @@ import {
   sameSharedStructure,
   type SharedStructureShape,
 } from "../../i18n/shared-structure";
+import {
+  answerWithTexts,
+  besideWritten,
+  NO_TRANSLATION,
+  readStoredTranslation,
+  textsBeforeHooks,
+  withTranslation,
+  type StoredTranslation,
+} from "../../i18n/stored-translation";
 import { stopReleasesHolding } from "../../releases/early-stop";
 import { poolCanSpareOne } from "../../schema/busy-table/watch-connection";
 import { liveColumnNames } from "../../schema/pipeline/diff/introspect-live";
@@ -1332,25 +1345,6 @@ function upsertsTranslation(args: {
           )))) &&
     Object.keys(localizedUpdate.companionData).length > 0
   );
-}
-
-/**
- * The entry `row` as written in a language: its main row with the language's
- * translated values, `translation`, laid over it. Every installation keeps its
- * translatable fields in the per-language table, so the main row alone holds
- * no title, slug or other text field the write did not name. A field the
- * language holds no value for is `undefined` in `translation`, and never hides
- * a value the main row still holds.
- */
-function withTranslation(
-  row: Record<string, unknown>,
-  translation: Record<string, unknown>
-): Record<string, unknown> {
-  const entry = { ...row };
-  for (const [name, value] of Object.entries(translation)) {
-    if (value !== undefined || !(name in entry)) entry[name] = value;
-  }
-  return entry;
 }
 
 /**
@@ -11031,6 +11025,8 @@ export class CollectionMutationService extends BaseService {
       // is recorded, undefined where none was.
       let createdChangedFields: string[] | undefined;
       let createdVersion: string | undefined;
+      // What it answers of its field groups, by the attempt that commits.
+      let answeredGroups: AnsweredFieldGroups = {};
       // Verify every localized field group in this payload can actually be written
       // BEFORE the transaction opens. Inside it the probes would borrow a second
       // connection and deadlock a single-connection pool, and a NextlyError raised in
@@ -11433,6 +11429,17 @@ export class CollectionMutationService extends BaseService {
             user: params.user,
             context: sharedContext,
           });
+          answeredGroups = await answeredFieldGroups({
+            alreadyRead: snapshotComponents,
+            writtenSince: inTransactionHandlers.length > 0,
+            fieldGroupDataService: this.fieldGroupDataService,
+            tx,
+            entryId: entry.id as string,
+            parentTable: tableName,
+            fieldConfigs: fields as unknown as FieldConfig[],
+            locale: localizedWrite?.writeLocale ?? params.locale,
+            logContext: { collection: params.collectionName },
+          });
           // Once every write of this transaction is made: a new entry was
           // readable by nobody before.
           leftUnpublished = await this.entryUnpublishedOn(tx, {
@@ -11619,6 +11626,8 @@ export class CollectionMutationService extends BaseService {
         }
       }
 
+      // Everything that takes values out of the answer comes after this.
+      answerWithFieldGroups(responseEntry, answeredGroups);
       // Redact the response: drop write-only password hashes and any field
       // the caller may write but not read (parity with the query path).
       await this.redactResponseFields(
@@ -19487,19 +19496,18 @@ export class CollectionMutationService extends BaseService {
     id: unknown,
     locale: string | undefined,
     tx?: { getDrizzle<T = unknown>(): T }
-  ): Promise<Record<string, unknown>> {
+  ): Promise<StoredTranslation> {
     const language = locale ?? this.localization?.defaultLocale;
-    if (language === undefined) return {};
+    if (language === undefined) return NO_TRANSLATION;
     const companion = await this.fileManager.loadCompanionSchema(
       collectionName,
       tx?.getDrizzle()
     );
-    if (!companion) return {};
+    if (!companion) return NO_TRANSLATION;
     const executor: unknown = tx === undefined ? this.db : tx.getDrizzle();
-    const row: Record<string, unknown> = { id };
-    await populateCompanionFields({
-      db: executor as Parameters<typeof populateCompanionFields>[0]["db"],
-      companionTable: companion.table,
+    return readStoredTranslation({
+      db: executor as Parameters<typeof readStoredTranslation>[0]["db"],
+      companion,
       readiness:
         tx === undefined
           ? await resolveCompanionSchemaReadiness(this.adapter, companion)
@@ -19507,17 +19515,9 @@ export class CollectionMutationService extends BaseService {
               this.adapter,
               companion.companionTableName
             ),
-      localizedFields: companion.localizedFields,
-      rows: [row],
-      localeChain: [language],
+      id,
+      language,
     });
-    // A field the read filled is set on `row`, its value `undefined` where the
-    // language holds none; nothing is set where there was nothing to read.
-    const values: Record<string, unknown> = {};
-    for (const field of companion.localizedFields) {
-      if (field.name in row) values[field.name] = row[field.name];
-    }
-    return values;
   }
 
   /** Whether an update of `body` in `locale` moves the collection's shared part. */
@@ -20073,11 +20073,13 @@ export class CollectionMutationService extends BaseService {
       // for, its translated values included, rather than the main row alone.
       const hookOriginal: Record<string, unknown> = {
         ...(existingEntry as Record<string, unknown>),
-        ...(await this.translationIn(
-          params.collectionName,
-          (existingEntry as { id?: unknown }).id,
-          params.locale
-        )),
+        ...(
+          await this.translationIn(
+            params.collectionName,
+            (existingEntry as { id?: unknown }).id,
+            params.locale
+          )
+        ).values,
       };
       const sentBody = body;
       let finalData = await tries.once("beforeUpdate", () =>
@@ -20843,6 +20845,11 @@ export class CollectionMutationService extends BaseService {
       // durable, and a later write committed in between would be handed to
       // this one's hooks as its own. Empty for a held draft, handed as it is.
       let writtenTranslation: Record<string, unknown> = {};
+      // The text inside the repeaters and groups it didn't write, likewise.
+      let answeredTexts: StoredTranslation["inside"] = [];
+      // What it answers of its field groups, likewise. Empty for a held draft,
+      // which holds them itself.
+      let answeredGroups: AnsweredFieldGroups = {};
       // The prior working draft (shaped like a read), set only when a later
       // status-less save accumulates onto an existing draft, so the afterUpdate
       // hooks diff against it rather than the unchanged published row.
@@ -22074,6 +22081,7 @@ export class CollectionMutationService extends BaseService {
                 // The resolved write locale — see the create path.
                 localizedUpdate?.writeLocale ?? params.locale
               );
+              answeredGroups = snapshotComponents;
               const documentParts = {
                 parentRow,
                 components: snapshotComponents,
@@ -22776,14 +22784,34 @@ export class CollectionMutationService extends BaseService {
             (await this.entryUnpublishedOn(tx, asUnpublished));
           // After the in-transaction phase, whose writes go through this `tx`
           // too, so the after-hooks see what the transaction commits.
-          writtenTranslation = workingDraftDocument
-            ? {}
+          const translation = workingDraftDocument
+            ? NO_TRANSLATION
             : await this.translationIn(
                 params.collectionName,
                 params.entryId,
                 params.locale,
                 tx
               );
+          writtenTranslation = translation.values;
+          answeredTexts = besideWritten(
+            translation,
+            localizedUpdate?.companionData
+          ).inside;
+          answeredGroups = workingDraftDocument
+            ? {}
+            : await answeredFieldGroups({
+                alreadyRead: answeredGroups,
+                writtenSince:
+                  inTransactionHandlers.length > 0 ||
+                  onWrittenOf(params) !== undefined,
+                fieldGroupDataService: this.fieldGroupDataService,
+                tx,
+                entryId: params.entryId,
+                parentTable: tableName,
+                fieldConfigs: fields as unknown as FieldConfig[],
+                locale: localizedUpdate?.writeLocale ?? params.locale,
+                logContext: { collection: params.collectionName },
+              });
           // What the gate's verdict started is finished on this transaction, now the save is
           // written and before it commits; a gate that finds what it judged has changed throws, and
           // the save rolls back.
@@ -23079,6 +23107,10 @@ export class CollectionMutationService extends BaseService {
         }
       });
 
+      // The containers' text as the save left it in the answer, before a
+      // field hook may reshape it: what a hook changes there stays its answer.
+      const textsBefore = textsBeforeHooks(responseSource, answeredTexts);
+
       // Field-level afterChange hooks observe the PERSISTED values — run
       // before response expansion so hooks see stored IDs, not the
       // populated relationship objects the response returns. Not for a dry
@@ -23148,6 +23180,9 @@ export class CollectionMutationService extends BaseService {
         }
       }
 
+      answerWithTexts(responseEntry, answeredTexts, textsBefore);
+      // Everything that takes values out of the answer comes after this.
+      answerWithFieldGroups(responseEntry, answeredGroups);
       // Redact the response: drop write-only password hashes and any field
       // the caller may write but not read (parity with the query path).
       await this.redactResponseFields(
@@ -28289,12 +28324,14 @@ export class CollectionMutationService extends BaseService {
       const hookOriginal: Record<string, unknown> = options.runHooks
         ? {
             ...existingEntry,
-            ...(await this.translationIn(
-              params.collectionName,
-              existingEntry.id,
-              undefined,
-              tx
-            )),
+            ...(
+              await this.translationIn(
+                params.collectionName,
+                existingEntry.id,
+                undefined,
+                tx
+              )
+            ).values,
           }
         : existingEntry;
 
