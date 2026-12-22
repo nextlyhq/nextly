@@ -6,7 +6,7 @@ import { HostedSettingsTrail } from "@admin/components/features/settings/Setting
 
 import { PluginPageHost } from "./index";
 
-interface HostedSettingsPageHostProps {
+export interface HostedSettingsPageHostProps {
   /** Component path resolved via the registry. */
   componentPath: string;
   params?: Record<string, string | string[]>;

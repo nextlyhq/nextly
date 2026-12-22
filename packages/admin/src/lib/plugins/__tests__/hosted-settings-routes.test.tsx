@@ -107,12 +107,13 @@ describe("a page a plugin hosts in Settings", () => {
     );
   });
 
-  it("draws the page under the trail Settings › its group › its label", () => {
+  it("draws the page under the trail Settings › its group › its label", async () => {
     renderHook(() => usePluginPageRegistration([aiPlugin], true));
 
     draw(MODELS);
 
-    expect(screen.getByText("the models page")).toBeInTheDocument();
+    // The host's code is fetched as the page opens.
+    expect(await screen.findByText("the models page")).toBeInTheDocument();
     expect(trailSteps()).toEqual(["Settings", "AI", "Models"]);
     const trail = screen.getByRole("navigation", { name: "Breadcrumb" });
     expect(

@@ -3,7 +3,7 @@ import React from "react";
 import { NotFoundPage } from "@admin/components/shared/not-found-page";
 import { PluginPageHold } from "@admin/components/shared/plugin-page-hold";
 import { PluginPageHost } from "@admin/components/shared/plugin-page-host";
-import { HostedSettingsPageHost } from "@admin/components/shared/plugin-page-host/hosted-settings-page-host";
+import { LazyHostedSettingsPageHost } from "@admin/components/shared/plugin-page-host/lazy-hosted-settings-page-host";
 import {
   PLUGIN_SETTINGS_MISSING_SCREEN,
   PluginSettingsMissingPage,
@@ -276,7 +276,7 @@ function pluginPageRoute(
   return {
     Component: (props: PageProps) =>
       settings
-        ? React.createElement(HostedSettingsPageHost, {
+        ? React.createElement(LazyHostedSettingsPageHost, {
             ...props,
             componentPath: pluginPage.component,
             group: settings.group,

@@ -10,6 +10,7 @@ import {
   type BreadcrumbItem,
 } from "@admin/components/shared/breadcrumbs";
 import { ROUTES } from "@admin/constants/routes";
+import { useSettingsLanding } from "@admin/hooks/useSettingsLanding";
 import { contentTrail } from "@admin/lib/navigation/content-trail-model";
 
 interface SettingsLayoutProps {
@@ -39,12 +40,13 @@ interface SettingsLayoutProps {
 function settingsTrailItems(
   crumb: string | undefined,
   parentCrumb: { label: string; href: string } | undefined,
-  group?: string
+  group?: string,
+  settingsHref: string = ROUTES.SETTINGS
 ): BreadcrumbItem[] {
   const trail = contentTrail(
     {
       kind: "settings",
-      settingsHref: ROUTES.SETTINGS,
+      settingsHref,
       ...(group === undefined ? {} : { group }),
       ...(parentCrumb ? { parent: parentCrumb } : {}),
       ...(crumb ? { current: crumb } : {}),
@@ -58,6 +60,11 @@ function settingsTrailItems(
  * The trail of a page a plugin hosts in Settings, drawn by its host: Settings,
  * the heading of the group the menu lists it under, then the page, by the one
  * trail model core's settings pages are drawn by.
+ *
+ * Its Settings step leads where the rail's Settings entry lands this reader
+ * (`useSettingsLanding`): a reader whose only grant is a hosted page's would
+ * be turned away by General settings, and on a narrow bar that step is the
+ * only way back.
  */
 export function HostedSettingsTrail({
   group,
@@ -68,7 +75,12 @@ export function HostedSettingsTrail({
   /** The page's label, as the Settings menu lists it. */
   label: string;
 }): React.JSX.Element {
-  return <Breadcrumbs items={settingsTrailItems(label, undefined, group)} />;
+  const settingsHref = useSettingsLanding();
+  return (
+    <Breadcrumbs
+      items={settingsTrailItems(label, undefined, group, settingsHref)}
+    />
+  );
 }
 
 /**
