@@ -156,21 +156,22 @@ describe("previewDraftGate", () => {
     }
   );
 
-  it("grants nothing for a link whose document is served nowhere", async () => {
+  it("grants the entry without a path where it is served cannot be told", async () => {
     const cookies = await cookiesFor({
       collection: "posts",
       entryId: "entry-1",
     });
 
-    expect(
-      await gate(
-        cookies,
-        async () => null
-      )({
-        collection: "posts",
-        slug: "blog/hello",
-      })
-    ).toBe(false);
+    const grant = await gate(
+      cookies,
+      async () => null
+    )({
+      collection: "posts",
+      slug: "blog/hello",
+    });
+
+    expect(grant).toEqual(expect.objectContaining({ entryId: "entry-1" }));
+    expect(grant).not.toHaveProperty("at");
   });
 
   it("refuses a collection the token does not name", async () => {

@@ -51,6 +51,7 @@ import type {
   ContentTemplate,
   ContentPageConfig,
 } from "./next-page-config";
+import { GRANTED_DRAFT_KEY } from "./next-read-sources";
 import { publicReaderFor, readerFor as readerOf } from "./next-readers";
 
 /**
@@ -167,6 +168,16 @@ function addressOf(path: string): string | null {
     }
   }
   return slugToPath(segments.join("/"));
+}
+
+/**
+ * A granted draft as the route draws it: marked, so the template's bindings
+ * read this entry's own fields from it, as the person who shared it may read
+ * them, rather than from the published row. Only this entry: everything else
+ * the template reads stays published.
+ */
+function grantedDraft(entry: ContentEntry | null): ContentEntry | null {
+  return entry === null ? null : { ...entry, [GRANTED_DRAFT_KEY]: true };
 }
 
 /**
@@ -679,9 +690,7 @@ export function buildContentRoute(
     const decision = pages.draft;
     if (typeof decision !== "function") return null;
     if (isPublic && !(await isDraftModeRequest())) return null;
-    const collections = (await config.addressCollections?.()) ?? [];
-    for (const collection of collections) {
-      if (pageCollections.has(collection)) continue;
+    for (const collection of await entryCollectionsFor(holder)) {
       const grant = await entryGrantHere(
         decision,
         collection,
@@ -689,16 +698,45 @@ export function buildContentRoute(
         language,
         holder
       );
-      if (grant !== null) {
-        return await entryDraftDrawn(collection, grant, segments, language);
-      }
+      if (grant === null) continue;
+      // Placed as the published entry is, so its list's pages route alike:
+      // the path's holder where it holds the entry (its address or its
+      // list's space), else the address its draft is served at.
+      const target = holder ?? {
+        collection,
+        id: grant.entryId,
+        kind: "address" as const,
+      };
+      const place = entryPlaceOf(segments, target);
+      if (place === null) return null;
+      return await entryAnswer(target, place, language, async () =>
+        grantedDraft(await entryDraftOf(collection, grant, language.locale))
+      );
     }
     return null;
   }
 
   /**
+   * The collections whose entries a draft may be served for at a path: those
+   * the site's templates draw, and the collection of the entry holding the
+   * path, which a route that lists none still knows. Never a page's.
+   */
+  async function entryCollectionsFor(
+    holder: ContentAddressHolder | null
+  ): Promise<string[]> {
+    const listed = (await config.addressCollections?.()) ?? [];
+    const held = holder === null ? [] : [holder.collection];
+    return [...new Set([...listed, ...held])].filter(
+      collection => !pageCollections.has(collection)
+    );
+  }
+
+  /**
    * The grant the gate answers for `collection` at this path, where it names
-   * one entry and answers this path; null otherwise.
+   * one entry and that entry is this path's: the path holds it (its address,
+   * or its list's later pages), or its draft is served here (`at`). A grant
+   * that says no path draws an entry only where the path holds it, so it
+   * never draws an entry's draft anywhere else.
    */
   async function entryGrantHere(
     decision: DraftDecision,
@@ -715,41 +753,13 @@ export function buildContentRoute(
       })
     );
     if (grant === null) return null;
-    const here = await grantAnswersPath(
-      grant,
-      collection,
-      segments,
-      language,
-      holder
-    );
-    return here ? grant : null;
-  }
-
-  /**
-   * The granted entry's working draft, drawn with the design serving it at
-   * this path; null where it is gone or no design serves it.
-   */
-  async function entryDraftDrawn(
-    collection: string,
-    grant: NamedGrant,
-    segments: readonly string[],
-    language: RequestLanguage
-  ): Promise<ContentAnswer | null> {
-    const entry = await entryDraftOf(collection, grant, language.locale);
-    if (entry === null) return null;
-    const template = await designOf(collection, grant.entryId, language.locale);
-    if (template === null) return null;
-    const first = await servedAddress(pathOf(segments), language);
-    return {
-      kind: "entry",
-      route: entryRouteOf(collection),
-      entry: drawnEntry(collection, grant.entryId, entry, template, first),
-      context: {
-        collection,
-        slug: segments.join("/"),
-        ...(language.locale === undefined ? {} : { locale: language.locale }),
-      },
-    };
+    const holdsIt =
+      holder !== null &&
+      holder.collection === collection &&
+      holder.id === grant.entryId;
+    if (holdsIt) return grant;
+    if (holder !== null || grant.at === undefined) return null;
+    return (await isThisPath(grant.at, segments, language)) ? grant : null;
   }
 
   /**
@@ -930,7 +940,9 @@ export function buildContentRoute(
   async function entryAnswer(
     holder: ContentAddressHolder,
     place: ListPlace,
-    language: RequestLanguage
+    language: RequestLanguage,
+    readEntry: () => Promise<ContentEntry | null> = async () =>
+      await publicRead(holder.collection, holder.id, undefined, language.locale)
   ): Promise<ContentAnswer | null> {
     const template = await designOf(
       holder.collection,
@@ -942,12 +954,7 @@ export function buildContentRoute(
     // one does, so the answer never tells a visitor what access hides. Any
     // other failure throws: answered as not found, a fault would be cached as
     // a missing page.
-    const entry = await publicRead(
-      holder.collection,
-      holder.id,
-      undefined,
-      language.locale
-    ).catch((error: unknown) => {
+    const entry = await readEntry().catch((error: unknown) => {
       if (isReadRefusal(error)) return null;
       throw error;
     });

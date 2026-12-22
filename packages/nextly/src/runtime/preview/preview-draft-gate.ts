@@ -82,10 +82,11 @@ export interface PreviewDraftGrant {
   readAs: UserContext;
   /**
    * The site-relative path the link's document is served at, its working
-   * draft's, as the preview route redirects to it. A route that draws other
-   * documents too grants the draft only at this path.
+   * draft's, as the preview route redirects to it, where this gate can tell.
+   * A route that draws other documents too grants the draft only at this
+   * path.
    */
-  at: string;
+  at?: string;
   /**
    * Present only on a link minted to show embedded drafts. Without it, every
    * document the page embeds is read published, as before.
@@ -232,17 +233,19 @@ export function previewDraftGate(
 
     // Where the link's document is served: the redirect's own answer, asked
     // on every render as the rest of the grant is, so a draft that moved
-    // since is found where it is now. A link whose document has no address
-    // opens nothing, as its redirect would have.
+    // since is found where it is now. Where it cannot be told here (a
+    // collection that declares no preview address, or an absolute one the
+    // redirect resolved against the request's origin, which a render does not
+    // have), the grant says no path, and a route takes it only where it can
+    // tell the document is this path's by other means.
     const at = sitePathOf(
       await (config.redirectTo ?? (await defaultResolver()))(scope)
     );
-    if (at === null) return false;
 
     return {
       entryId: scope.entryId,
       readAs,
-      at,
+      ...(at === null ? {} : { at }),
       ...(render.embeddedDrafts
         ? { embeddedDrafts: sharerMayPreview(readAs, render.locale) }
         : {}),

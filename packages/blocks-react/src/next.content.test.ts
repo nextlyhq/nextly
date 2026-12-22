@@ -1498,16 +1498,25 @@ describe("the homepage at the root", () => {
 });
 
 describe("a preview grant naming one document", () => {
-  /** Whether the pages route was asked to read the granted page. */
+  /** The Direct API a route reads through, as `config` made it. */
+  let nextly: ReturnType<typeof instance>;
+
+  /** The by-id reads the route made, as it asked for them. */
+  const byIdReads = () =>
+    (nextly.findByID.mock.calls as unknown as [Record<string, unknown>][]).map(
+      ([args]) => args
+    );
+
+  /** Whether the pages route was asked to read the granted page, by its id. */
   const pageReadFor = (entryId: string) =>
-    runtime.contentReads.some(
-      ([collection, options]) =>
-        collection === "pages" && options.entryId === entryId
+    byIdReads().some(
+      read => read.collection === "pages" && read.id === entryId
     );
 
   /** A route whose gate grants the page `p-draft`, served at `at`. */
   function grantingPage(at: string | undefined) {
     const options = config();
+    nextly = options.pages.nextly as unknown as ReturnType<typeof instance>;
     return createContentPage({
       ...options,
       pages: {
@@ -1568,11 +1577,15 @@ describe("a preview grant naming one document", () => {
     };
 
     /** A route whose gate grants the post `post-9`, served at `at`. */
-    function grantingPost(at: string) {
-      const options = config({ addressCollections: async () => ["posts"] });
-      const nextly = options.pages.nextly as unknown as ReturnType<
-        typeof instance
-      >;
+    function grantingPost(
+      at: string | undefined,
+      overrides: Partial<ContentPageConfig> = {}
+    ) {
+      const options = config({
+        addressCollections: async () => ["posts"],
+        ...overrides,
+      });
+      nextly = options.pages.nextly as unknown as ReturnType<typeof instance>;
       nextly.findByID.mockImplementation((async (args: {
         collection: string;
         id: string;
@@ -1585,7 +1598,9 @@ describe("a preview grant naming one document", () => {
         pages: {
           ...options.pages,
           draft: async ({ collection }) =>
-            collection === "posts" ? { entryId: DRAFT.id, at } : false,
+            collection === "posts"
+              ? { entryId: DRAFT.id, ...(at === undefined ? {} : { at }) }
+              : false,
         },
       });
     }
@@ -1606,6 +1621,76 @@ describe("a preview grant naming one document", () => {
       await expect(served(route, ["blog", "elsewhere"])).rejects.toMatchObject(
         NOT_FOUND
       );
+    });
+
+    it("draws a grant that says no path only where the path holds that entry", async () => {
+      const route = grantingPost(undefined);
+      // Its draft's own address, which no published entry holds: not drawn,
+      // since nothing ties this path to the entry.
+      await expect(served(route, ["blog", "new-post"])).rejects.toMatchObject(
+        NOT_FOUND
+      );
+      // Another entry's address: that entry, published.
+      const html = await served(route, ["blog", "hello"]);
+      expect(html).toContain("Hello world");
+      expect(html).not.toContain("A post not yet out");
+    });
+
+    it("asks the gate for the collection of the entry holding the path, listed or not", async () => {
+      const route = grantingPost(undefined, {
+        addressCollections: async () => [],
+        resolveAddress: async (_locale, path) =>
+          path === "/blog/new-post"
+            ? { collection: "posts", id: DRAFT.id, kind: "address" as const }
+            : null,
+      });
+      expect(await served(route, ["blog", "new-post"])).toContain(
+        "A post not yet out"
+      );
+    });
+
+    it("reads every other thing the design draws as published", async () => {
+      // The design binds the entry's title and lists posts: the title is the
+      // draft's, the list's posts are read as the public reads them.
+      const design = JSON.parse(
+        JSON.stringify({
+          formatVersion: DOCUMENT_FORMAT_VERSION,
+          kind: "template",
+          nodes: [
+            {
+              id: "h",
+              type: "core/heading",
+              version: 1,
+              props: { text: "Own", level: "h1" },
+              bindings: { text: { $bind: "title", fallback: "No title" } },
+            },
+            {
+              id: "list",
+              type: "core/collection-loop",
+              version: 1,
+              props: { collection: "posts", limit: 5 },
+              slots: { children: [], empty: [] },
+            },
+          ],
+        })
+      ) as BlockDocument;
+      const route = grantingPost("/blog/new-post", {
+        templates: {
+          collection: "templates",
+          read: async collection =>
+            collection === "posts" ? { id: "t1", document: design } : null,
+        },
+      });
+      expect(await served(route, ["blog", "new-post"])).toContain(
+        "A post not yet out"
+      );
+      const posts = nextly.find.mock.calls
+        .map(([args]) => args)
+        .filter(args => args.collection === "posts");
+      expect(posts.length).toBeGreaterThan(0);
+      expect(posts.every(args => isPublicRead(args))).toBe(true);
+      // The draft is read by its id alone, never by a list.
+      expect(byIdReads().every(read => read.id === DRAFT.id)).toBe(true);
     });
   });
 });
