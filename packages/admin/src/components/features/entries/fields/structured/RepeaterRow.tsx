@@ -366,8 +366,13 @@ export function RepeaterRow<TFieldValues extends FieldValues = FieldValues>({
     <Card
       ref={setNodeRef}
       style={style}
+      /* Names the card a structured field draws, for whatever needs to find it. */
+      data-field-card=""
       className={cn(
-        "transition-all shadow-none border-border dark:border-border overflow-hidden",
+        // `overflow-clip` rounds the corners as `overflow-hidden` did but makes no scroll container,
+        // so a sticky part inside (the rich-text toolbar) follows the page's scrolling. `flow-root`
+        // keeps the formatting context `overflow-hidden` gave, so margins and floats sit as before.
+        "transition-all shadow-none border-border dark:border-border overflow-clip flow-root",
         isDragging && "opacity-50 ring-1 ring-primary z-10"
       )}
     >

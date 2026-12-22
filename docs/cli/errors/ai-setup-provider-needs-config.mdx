@@ -1,0 +1,27 @@
+---
+title: AI_SETUP_PROVIDER_NEEDS_CONFIG
+description: "`nextly ai setup` was asked for a provider it can't set up with a key alone, or one the site's config doesn't name, so it printed the config to add and changed nothing more."
+---
+
+## Cause
+
+`nextly ai setup` was asked for a provider it can't set up with a key alone, or one the site's config doesn't name, so it printed the config to add and changed nothing more.
+
+A provider, and the address it is reached at, are named in the site's config. `nextly ai setup` sets up the providers that need only a key (OpenAI, Anthropic, Google, Mistral and the AI Gateway) and fills in keys, role models and a budget; Azure, Bedrock and OpenAI-compatible services need their address or account in the config, and adding a second provider is done there too.
+
+## Fix
+
+- Add the lines the message prints to `nextly.config.ts`.
+- Run `nextly ai setup` again.
+
+## Example
+
+```text
+✗ azure needs its address or account in the config, which setup doesn't write. Nothing more was changed.
+  Why:  A provider, and the address it is reached at, are named in the site's config: setup fills in keys, role models and a budget, never the config's providers.
+  Next: Add this to nextly.config.ts, then run `nextly ai setup` again:
+        import { ai } from "@nextlyhq/plugin-ai";
+        // in defineConfig({ plugins: [...] }):
+        ai({ providers: [{ kind: "azure", resourceName: "<your-resource>" }] }),
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-setup-provider-needs-config  (AI_SETUP_PROVIDER_NEEDS_CONFIG)
+```

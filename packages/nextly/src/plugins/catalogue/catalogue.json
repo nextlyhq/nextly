@@ -223,6 +223,7 @@
         "core": ">=0.0.2-alpha.105",
         "databases": ["postgresql", "mysql", "sqlite"],
         "plugin": { "export": "ai", "call": true },
+        "provides": ["ai"],
         "access": {
           "outbound": [
             "api.openai.com",

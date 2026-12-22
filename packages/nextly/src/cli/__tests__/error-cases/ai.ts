@@ -9,6 +9,17 @@
  * @module cli/__tests__/error-cases/ai
  */
 import { NextlyError } from "../../../errors/nextly-error";
+import {
+  aiSetupAnswerNeeded,
+  aiSetupEnvFileUnsafe,
+  aiSetupEnvValueDiffers,
+  aiSetupFlagInvalid,
+  aiSetupKeyAsArgument,
+  aiSetupKeyShape,
+  aiSetupProviderNeedsConfig,
+  aiSetupSiteHasNoAI,
+  aiSetupTurnedOff,
+} from "../../errors/areas/ai";
 
 import type { ErrorCases } from "./types";
 
@@ -169,4 +180,33 @@ export const AI_CASES = {
         "This version of the AI package can't test keys. Upgrade it and Nextly together.",
       logContext: { reason: "ai-key-test-unavailable" },
     }),
+  // `nextly ai setup`'s refusals, as `cli/commands/ai-setup.ts` throws them.
+  AI_SETUP_KEY_AS_ARGUMENT: () => aiSetupKeyAsArgument("--key"),
+  AI_SETUP_ANSWER_NEEDED: () =>
+    aiSetupAnswerNeeded(
+      "which AI provider to use",
+      "--provider <openai|anthropic|google|mistral|gateway>"
+    ),
+  AI_SETUP_KEY_SHAPE: () => aiSetupKeyShape("OPENAI_API_KEY"),
+  AI_SETUP_ENV_FILE_UNSAFE: () =>
+    aiSetupEnvFileUnsafe(".env", "git doesn't ignore it"),
+  AI_SETUP_ENV_VALUE_DIFFERS: () =>
+    aiSetupEnvValueDiffers(".env.local", "OPENAI_API_KEY"),
+  AI_SETUP_PROVIDER_NEEDS_CONFIG: () =>
+    aiSetupProviderNeedsConfig(
+      "azure needs its address or account in the config, which setup doesn't write.",
+      [
+        'import { ai } from "@nextlyhq/plugin-ai";',
+        "// in defineConfig({ plugins: [...] }):",
+        'ai({ providers: [{ kind: "azure", resourceName: "<your-resource>" }] }),',
+      ]
+    ),
+  AI_SETUP_FLAG_INVALID: () =>
+    aiSetupFlagInvalid(
+      "--budget",
+      "a dollar amount, such as 20 or 12.50: the monthly site budget in US dollars of estimated cost"
+    ),
+  AI_SETUP_TURNED_OFF: () => aiSetupTurnedOff(),
+  AI_SETUP_SITE_HAS_NO_AI: () =>
+    aiSetupSiteHasNoAI("staging.example.com", "nextly ai setup"),
 } satisfies ErrorCases;

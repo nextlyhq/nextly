@@ -78,6 +78,11 @@ import {
   type RestoreMember,
 } from "./restore-members";
 import {
+  PUBLISHED,
+  refuseGroupRowsPlacedElsewhere,
+  refusePublishedWithPendingEdits,
+} from "./restore-refusals";
+import {
   idFolding,
   incomingStillHolding,
   relationColumnsOf,
@@ -94,11 +99,6 @@ import type {
   RestoredEntryRef,
   TrashConflict,
 } from "./restore-types";
-import {
-  PUBLISHED,
-  refuseGroupRowsPlacedElsewhere,
-  refusePublishedWithPendingEdits,
-} from "./restore-refusals";
 import { readTrashRecord, type TrashRecord } from "./trash-records";
 
 export type {
