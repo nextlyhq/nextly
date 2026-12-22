@@ -42,7 +42,10 @@ export const SUPER_ADMIN_EMAILS_PER_EVENT_MAX = 3;
 /** An event's allowance, as a declaration may give it. */
 export type SuperAdminEmailsPerDay = 1 | 2 | 3;
 
-/** The event rule for an allowance: one rule per allowance, so each counts alone. */
+/** Every allowance an event may declare. */
+const PER_DAY_ALLOWANCES: readonly SuperAdminEmailsPerDay[] = [1, 2, 3];
+
+/** The event rule for an allowance: the one that refuses at that allowance. */
 function eventRule(perDay: SuperAdminEmailsPerDay): string {
   return `event-${perDay}`;
 }
@@ -57,7 +60,7 @@ export const DEDUPE_RULE = "dedupe";
 
 /** The rules, by name. */
 const RULES: ReadonlyMap<string, LimitRule> = new Map<string, LimitRule>([
-  ...([1, 2, 3] as const).map(
+  ...PER_DAY_ALLOWANCES.map(
     perDay =>
       [
         eventRule(perDay),
@@ -115,16 +118,20 @@ export function createPluginSuperAdminEmailLimits(
     keyUse: "nextly plugin super-admin email keys",
   });
   return {
-    reserve: (plugin, event, perDay, dedupeKey) =>
-      limiter.reserve([
-        {
-          rule: eventRule(perDay),
-          key: `${plugin}${KEY_SEPARATOR}${event}`,
-          // Counted only when the plugin's allowance has room too, so a
-          // refusal by either spends nothing of the other.
-          count: "unanimous",
-        },
-        { rule: "plugin", key: plugin, count: "unanimous" },
+    reserve: (plugin, event, perDay, dedupeKey) => {
+      const eventKey = `${plugin}${KEY_SEPARATOR}${event}`;
+      return limiter.reserve([
+        // Every allowance's rule counts the event, and only the declared one
+        // refuses: each rule N holds the event's sends up to N, so a plugin
+        // update that changes `perDay` keeps the 24 hours already counted.
+        // Nothing is counted unless the reservation is admitted, so a
+        // refusal spends nothing.
+        ...PER_DAY_ALLOWANCES.map(allowance => ({
+          rule: eventRule(allowance),
+          key: eventKey,
+          enforce: allowance === perDay,
+        })),
+        { rule: "plugin", key: plugin },
         // Claimed with the allowances, atomically: of two calls with one key,
         // the store admits one, and the other is refused by this rule alone.
         ...(dedupeKey === undefined
@@ -132,11 +139,11 @@ export function createPluginSuperAdminEmailLimits(
           : [
               {
                 rule: DEDUPE_RULE,
-                key: `${plugin}${KEY_SEPARATOR}${event}${KEY_SEPARATOR}${dedupeKey}`,
-                count: "unanimous" as const,
+                key: `${eventKey}${KEY_SEPARATOR}${dedupeKey}`,
               },
             ]),
-      ]),
+      ]);
+    },
     release: reservation => limiter.release(reservation),
     get shared() {
       return limiter.store.shared;

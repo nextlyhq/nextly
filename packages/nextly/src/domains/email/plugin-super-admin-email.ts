@@ -207,11 +207,12 @@ const SCHEME =
 const WWW = /\bwww\./i;
 /**
  * A host name in running text: labels joined by dots, ending in a label of
- * letters, as mail clients link `pay.example.com` or `someone@example.com`
- * written plainly. Starts where no letter, digit, dot or hyphen precedes it.
+ * letters or an internationalized one in its ASCII form (`xn--p1ai`), as mail
+ * clients link `pay.example.com` or `someone@example.com` written plainly.
+ * Starts where no letter, digit, dot or hyphen precedes it.
  */
 const HOST_LIKE =
-  /(?<![\p{L}\p{N}_.-])(?:[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?\.)+\p{L}{2,63}(?![\p{L}\p{N}_-])/gu;
+  /(?<![\p{L}\p{N}_.-])(?:[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?\.)+(?:xn--[a-z0-9-]{1,59}|\p{L}{2,63})(?![\p{L}\p{N}_-])/giu;
 /**
  * File endings a body may name without reading as a host: `nextly.config.ts`
  * names a file. Mail clients do not link these as hosts.

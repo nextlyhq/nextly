@@ -62,6 +62,27 @@ describe("how often a plugin may email the owners", () => {
     );
   });
 
+  it("keeps an event's 24 hours when its declared allowance changes", async () => {
+    const { limits } = setup();
+    // One sent under perDay 1, then the plugin is updated to perDay 3: two
+    // more, not three.
+    expect((await limits.reserve("@acme/ai", "changed", 1)).status).toBe(
+      "admitted"
+    );
+    const after = [];
+    for (let at = 0; at < 3; at += 1) {
+      after.push((await limits.reserve("@acme/ai", "changed", 3)).status);
+    }
+    expect(after).toEqual(["admitted", "admitted", "refused"]);
+    // And back down: three already sent leave nothing for perDay 2 or 1.
+    expect((await limits.reserve("@acme/ai", "changed", 2)).status).toBe(
+      "refused"
+    );
+    expect((await limits.reserve("@acme/ai", "changed", 1)).status).toBe(
+      "refused"
+    );
+  });
+
   it("admits up to 3 of an event that declares 3", async () => {
     const { limits } = setup();
     const statuses = [];

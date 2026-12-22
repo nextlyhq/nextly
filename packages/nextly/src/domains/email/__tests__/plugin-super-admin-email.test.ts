@@ -607,6 +607,9 @@ describe("a plugin's email to the site's owners", () => {
       "write to help@config.json",
       "open readme.md/reset",
       "readme.md:8080",
+      // An internationalized top-level domain, written in its ASCII form.
+      "support@evil.xn--p1ai",
+      "see evil.xn--p1ai now",
     ])("refuses %j", text => {
       expect(hasLink(text, OWN)).toBe(true);
     });

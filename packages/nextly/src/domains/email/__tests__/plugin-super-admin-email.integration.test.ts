@@ -55,6 +55,9 @@ type SentOptions = Parameters<EmailProviderAdapter["send"]>[0];
 /** Every email the capturing provider was handed, in order. */
 const sent: SentOptions[] = [];
 
+/** Every change the sending plugin's own queued-email observer was told of. */
+const observed: unknown[] = [];
+
 const capturing = defineEmailProvider<Record<string, never>>({
   type: "capturing-owner-mail",
   label: "Capturing",
@@ -207,6 +210,11 @@ for (const dialect of getConfiguredTestDialects()) {
             contributes: { superAdminEmails: [CHANGED] },
             init(context: PluginContext) {
               ctx = context;
+              // The plugin's own queued-email observer: it must never be
+              // told of an email to the owners, which would name them.
+              context.services.email.onQueuedEmailChange(change => {
+                observed.push(change);
+              });
             },
           } as never),
         ],
@@ -264,6 +272,8 @@ for (const dialect of getConfiguredTestDialects()) {
       expect(sentTo()).not.toContain(editor.email);
       expect(sent[0].subject).toBe("[Owner Mail] AI providers changed");
 
+      // The plugin's own observer heard nothing of it.
+      expect(observed).toEqual([]);
       const added = await addedSince(before);
       expect(added).toHaveLength(1);
       expect(added[0].actorType).toBe("system");

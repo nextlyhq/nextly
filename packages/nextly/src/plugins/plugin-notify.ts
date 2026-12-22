@@ -164,13 +164,14 @@ function siteSuperAdminEmailDeps(
       );
     },
     queue: async (tx, email) => {
-      const { pluginKeyScope, scopedSender } = await import(
+      const { pluginOwnerEmailScope, scopedSender } = await import(
         "../domains/email/send-claims"
       );
-      // Scoped to the plugin, so its keys never meet another sender's.
+      // Core's own scope for this plugin's owner emails, never the plugin's:
+      // its queued-email reads and observers never see the owners reached.
       await scopedSender(
         getService("emailService"),
-        pluginKeyScope(owner)
+        pluginOwnerEmailScope(owner)
       ).queueInCoreTransaction(tx, email);
     },
     // The admin's public origin and the deploy's production addresses: read
