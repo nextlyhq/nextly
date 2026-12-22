@@ -35,6 +35,7 @@ const OWN_EXIT_CODES: Readonly<Record<string, readonly string[]>> = {
   // `aiSetupExitStatus`: Test my key's failure, and each refusal before anything is changed.
   "ai setup": [
     "2 Test my key found a failure, or refused until something named is fixed: a key given as an argument, an answer with no flag, an env file git keeps, a provider the config must name",
+    "5 with --site: a change waits for a person's approval on the site",
   ],
   // `migrateExitCode`: an edited applied file is told apart from any other
   // failure.

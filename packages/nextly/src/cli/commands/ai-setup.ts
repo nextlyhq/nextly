@@ -72,6 +72,8 @@ import {
 import { NextlyError } from "../../errors/nextly-error";
 import type { OperationRunOutcome } from "../../operations/run/request";
 import { createContext, type CommandContext } from "../context";
+import type { SiteRunAnswer } from "../door-client/site-run";
+import { runTargetOf } from "../door-client/target";
 import { CliError, printCliError } from "../errors";
 import {
   aiSetupAnswerNeeded,
@@ -91,7 +93,14 @@ import { agentIn } from "../render/terminal";
 import { exitRun } from "../usage-data/exit";
 import type { Logger } from "../utils/logger";
 
-import { aiRefusalExitStatus, printable, withLocalAISite } from "./ai-status";
+import {
+  aiRefusalExitStatus,
+  printable,
+  reachAILiveSite,
+  siteSummary,
+  withLocalAISite,
+  type AILiveSite,
+} from "./ai-status";
 import { testAsPerson } from "./ai-test";
 
 /** The command's words after `nextly`. */
@@ -953,6 +962,156 @@ export async function runSetup(
   return { exitCode: anyFailed(report.test) ? 2 : 0, result: report };
 }
 
+// ─── A live site ────────────────────────────────────────────────────────────
+
+/** What setup on a live site reaches, replaceable in a test. */
+export interface LiveSetupDeps {
+  readonly asker: SetupAsker;
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readStdin(): string;
+  readonly site: AILiveSite;
+}
+
+/** The answer a person gives for where a live site's key is kept. */
+const ON_THE_SERVER = "On the server (recommended)";
+const SAVED_HERE = "Saved in the site's AI settings, sealed";
+
+/** The variable `ai.keys.save` reads a key from beside standard input (the AI package's). */
+const KEY_INPUT_VARIABLE = "NEXTLY_AI_KEY";
+
+/**
+ * A live site's key: on the server, or saved in its AI settings through the
+ * AI package's write-only key operation, read from standard input, the
+ * operation's variable or a hidden prompt, never an argument. Saved only
+ * where the site's config allows it; the site also refuses a save without
+ * its secret, naming it.
+ */
+async function settleLiveKey(
+  provider: AISettingsSummary["providers"][number],
+  summary: AISettingsSummary,
+  options: AISetupOptions,
+  deps: LiveSetupDeps,
+  held: string[]
+): Promise<AISetupReport["key"]> {
+  const variable = provider.variable;
+  if (variable === null) {
+    return { variable, source: "not-needed", file: null, change: null };
+  }
+  if (provider.key === "environment") {
+    deps.asker.say(`${variable} is set on the server.`);
+    return { variable, source: "environment", file: null, change: null };
+  }
+  if (provider.key === "stored") {
+    deps.asker.say(
+      `A key for ${provider.id} is saved in the site's AI settings.`
+    );
+    return { variable, source: "stored", file: null, change: null };
+  }
+  const none = { variable, source: "none" as const, file: null, change: null };
+  if (!summary.storedKeys) return none;
+  let key: string | undefined;
+  if (options.keyStdin === true && options.dryRun !== true) {
+    key = deps.readStdin().replace(/\r?\n$/, "");
+  } else if ((deps.env[KEY_INPUT_VARIABLE] ?? "") !== "") {
+    key = deps.env[KEY_INPUT_VARIABLE];
+  } else if (deps.asker.canAsk && options.dryRun !== true) {
+    const where = await deps.asker.select(
+      `Where is the key for ${provider.id}?`,
+      [ON_THE_SERVER, SAVED_HERE]
+    );
+    if (where === SAVED_HERE) {
+      key = (
+        await deps.asker.secret(`Paste your ${provider.kind} key (hidden)`)
+      ).trim();
+    }
+  }
+  if (key === undefined || key === "") return none;
+  if (!KEY_SHAPE.test(key)) throw aiSetupKeyShape(variable);
+  if (options.dryRun === true) {
+    // A dry run sends no key: the plan would name the provider alone.
+    return none;
+  }
+  const answer = await deps.site.run(
+    "ai.keys.save",
+    { provider: provider.id, key },
+    false
+  );
+  noteHeld(answer, held);
+  return { variable, source: "stored", file: null, change: "saved" };
+}
+
+/** A run the site held for a person's approval, noted with where to approve it. */
+function noteHeld(answer: SiteRunAnswer, held: string[]): void {
+  if (answer.status === "held" && answer.approval !== undefined) {
+    held.push(`Waiting for a person's approval: ${answer.approval.link}`);
+  }
+}
+
+/**
+ * Setup on a saved live site, through its command door: only the site's
+ * stored AI settings change (the roles' models, the site budget, and a saved
+ * key where the config allows one), each through the AI package's own
+ * operation as the person this machine is signed in to the site as. Adding
+ * the package and setting environment keys are done in code and in the
+ * host, which it says; it runs no Test my key there.
+ */
+export async function setUpOnLiveSite(
+  options: AISetupOptions,
+  deps: LiveSetupDeps
+): Promise<RunOutcome<AISetupReport>> {
+  checkFlags(options);
+  const site = deps.site;
+  const dryRun = options.dryRun === true;
+  deps.asker.say(site.line);
+  if (!site.offers("ai.settings")) {
+    throw aiSetupSiteHasNoAI(site.host, COMMAND.join(" "));
+  }
+  const summary = siteSummary(await site.run("ai.settings", {}, false));
+  const provider = await configuredProvider(summary, options, deps.asker);
+  const held: string[] = [];
+  const key = await settleLiveKey(provider, summary, options, deps, held);
+  const roles = await settleRoles(summary, provider, options, deps.asker);
+  const budget = await settleBudget(summary, options, deps.asker);
+  for (const role of roles) {
+    if (role.change !== "set" || role.model === null) continue;
+    noteHeld(
+      await site.run(
+        "ai.roles.set",
+        { role: role.role, provider: provider.id, model: role.model },
+        dryRun
+      ),
+      held
+    );
+  }
+  if (budget.change === "set" && budget.siteUsd !== null) {
+    noteHeld(
+      await site.run("ai.budgets.set", { siteUsd: budget.siteUsd }, dryRun),
+      held
+    );
+  }
+  const variable = key.variable ?? "the provider's key variable";
+  return {
+    // 5: a change waits for a person's approval, as every run on a site says it.
+    exitCode: held.length > 0 ? 5 : 0,
+    result: {
+      target: "site",
+      site: site.host,
+      dryRun,
+      package: { added: false, plan: null },
+      provider: { id: provider.id, kind: provider.kind },
+      key,
+      roles,
+      budget: { offered: true, ...budget },
+      test: null,
+      nextSteps: [
+        ...held,
+        `Adding ${AI_PACKAGE} and setting provider keys are done in code and in your host: run \`nextly ai setup\` on your machine, deploy, and set ${variable} in the host's environment settings.`,
+        `Test the keys in Settings › AI on ${site.host}.`,
+      ],
+    },
+  };
+}
+
 // ─── Text ───────────────────────────────────────────────────────────────────
 
 /** The lines a person reads for a report, made from the report alone: never a key. */
@@ -1293,19 +1452,24 @@ export async function aiSetupAction(
 ): Promise<void> {
   const context = createContext(cmd.optsWithGlobals());
   const mode = outputModeOf(options, process.env);
+  const target = runTargetOf(cmd);
   const exitCode = await runAISetupCommand({
     mode,
     logger: context.logger,
-    run: async () =>
-      runSetup(
-        options,
-        realDeps(
-          options,
-          context,
-          mode,
-          await terminalAsker(mode, context.logger)
-        )
-      ),
+    run: async () => {
+      const asker = await terminalAsker(mode, context.logger);
+      if (target.kind === "site") {
+        // Refused before the site is reached: a key as an argument is never sent anywhere.
+        checkFlags(options);
+        return setUpOnLiveSite(options, {
+          asker,
+          env: process.env,
+          readStdin: () => readFileSync(0, "utf8"),
+          site: await reachAILiveSite(target.name, context.options.cwd),
+        });
+      }
+      return runSetup(options, realDeps(options, context, mode, asker));
+    },
   });
   await exitRun(exitCode);
 }

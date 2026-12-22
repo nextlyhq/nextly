@@ -17,7 +17,11 @@
  * the state (no config, a database it couldn't reach).
  *
  * The site it reads is the one on this machine, as its local owner
- * (`nextly whoami`).
+ * (`nextly whoami`), or with `--site <name>` (or `NEXTLY_SITE`) a saved live
+ * site, through its command door, as the person this machine is signed in
+ * to it as: there it reads the AI package's settings summary
+ * (`ai.settings`), which needs "Manage AI settings", and says where to see
+ * the rest.
  *
  * **Runtime restriction:** CLI-only. Do NOT import from runtime code.
  *
@@ -35,10 +39,15 @@ import type {
   AITaskStatus,
 } from "../../domains/ai/ai-contract";
 import { AI_MODEL_ROLES } from "../../domains/ai/ai-contract";
+import { AI_SETTINGS_SUMMARY_SCHEMA } from "../../domains/ai/ai-settings-summary";
+import { NextlyError } from "../../errors/nextly-error";
 import { createContext, type CommandContext } from "../context";
 import { databaseText } from "../database-target";
+import type { SiteRunAnswer } from "../door-client/site-run";
+import { runTargetOf } from "../door-client/target";
 import { runDatabaseTarget } from "../environment";
 import { CliError, printCliError } from "../errors";
+import { aiSetupSiteHasNoAI } from "../errors/areas/ai";
 import { localOwnerExitStatus } from "../errors/areas/local-owner";
 import {
   operationLiveDatabaseRefused,
@@ -451,16 +460,128 @@ export function runAIStatusCommand(args: {
   });
 }
 
+/** A saved live site, reached through its command door, as the AI commands run on it. */
+export interface AILiveSite {
+  /** The site's saved name and host, for what a person reads. */
+  readonly name: string;
+  readonly host: string;
+  /** The target line: `● STAGING <host> · as <person>`. */
+  readonly line: string;
+  /** Whether the site's door offers the AI package's operation `id`. */
+  offers(id: string): boolean;
+  /** One of the AI package's settings operations, run on the site as the signed-in person. */
+  run(
+    operation: string,
+    input: unknown,
+    dryRun: boolean
+  ): Promise<SiteRunAnswer>;
+}
+
+/**
+ * The saved site `name`, reached through its command door with this
+ * machine's sign-in to it, as `nextly <noun> <verb> --site` reaches one:
+ * refused, before anything is sent, where it isn't saved, isn't signed in
+ * to, or its AI access is Off.
+ */
+export async function reachAILiveSite(
+  name: string,
+  projectFolder: string
+): Promise<AILiveSite> {
+  const { reachSite, realSiteDoorDeps, runOnSite, liveLine } = await import(
+    "../door-client/site-run"
+  );
+  const deps = realSiteDoorDeps(projectFolder);
+  const site = await reachSite(name, deps);
+  return {
+    name: site.saved.name,
+    host: new URL(site.saved.url).host,
+    line: liveLine(site),
+    offers: id => site.discovery.operations.some(offered => offered.id === id),
+    run: (operation, input, dryRun) =>
+      runOnSite(site, { operation, input, dryRun }, deps.fetch),
+  };
+}
+
+/** The AI settings summary a live site answered, read as outside input. */
+export function siteSummary(answer: SiteRunAnswer): AISettingsSummary {
+  const parsed = AI_SETTINGS_SUMMARY_SCHEMA.safeParse(answer.result);
+  if (!parsed.success) {
+    throw NextlyError.externalService({
+      publicMessage:
+        "The site's AI settings answer couldn't be read. Upgrade Nextly and @nextlyhq/plugin-ai on the site together.",
+      logContext: {
+        reason: "ai-site-summary-unreadable",
+        paths: parsed.error.issues.map(issue => issue.path.join(".")),
+      },
+    });
+  }
+  return parsed.data;
+}
+
+/**
+ * The status of the saved site `name`, read through its command door: its
+ * AI settings summary, for a person who may manage them, or that they may
+ * not. Core's own status, and the tasks a person may run, aren't offered
+ * through the door; the site's AI settings show them.
+ */
+export async function statusOnSite(
+  name: string,
+  context: CommandContext,
+  reach: typeof reachAILiveSite = reachAILiveSite
+): Promise<AIStatusReport> {
+  const site = await reach(name, context.options.cwd);
+  const base = {
+    target: "site" as const,
+    site: site.host,
+    quietPlugins: [],
+    permissions: null,
+    tasks: null,
+  };
+  if (!site.offers("ai.settings")) {
+    // No AI package, or one from before its settings' operations: the door
+    // can't tell them apart, and either way there is nothing to read.
+    throw aiSetupSiteHasNoAI(site.host, COMMAND.join(" "));
+  }
+  try {
+    const summary = siteSummary(await site.run("ai.settings", {}, false));
+    return {
+      ...base,
+      configured: true,
+      reason: null,
+      settings: summary,
+      settingsLeftOut: null,
+    };
+  } catch (error) {
+    if (
+      error instanceof CliError &&
+      error.code === "ACTING_PERSON_NOT_PERMITTED"
+    ) {
+      return {
+        ...base,
+        configured: true,
+        reason: null,
+        settings: null,
+        settingsLeftOut: `needs ${MANAGE_AI_SETTINGS}`,
+      };
+    }
+    throw error;
+  }
+}
+
 /** The action of `nextly ai status`, loaded when it runs. */
 export async function aiStatusAction(
-  options: { json?: boolean },
+  options: { json?: boolean; site?: string },
   cmd: Command
 ): Promise<void> {
   const context = createContext(cmd.optsWithGlobals());
+  const target = runTargetOf(cmd);
   const exitCode = await runAIStatusCommand({
     mode: outputModeOf(options, process.env),
     logger: context.logger,
-    run: () => statusOnThisMachine(context),
+    run: () =>
+      target.kind === "site"
+        ? statusOnSite(target.name, context)
+        : statusOnThisMachine(context),
   });
   await exitRun(exitCode);
 }

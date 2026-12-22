@@ -10,6 +10,7 @@ import { NextlyError } from "../../errors/nextly-error";
 import { DATABASE_LINE, declareFirstLine } from "../first-line";
 import { lazyAction } from "../lazy-action";
 import { FLAG_HELP } from "../render/flags";
+import { SITE_HELP } from "../render/site-flag";
 
 /** Register `nextly ai status` under the `nextly ai` group. */
 export function registerAIStatusCommand(program: Command): void {
@@ -26,6 +27,7 @@ export function registerAIStatusCommand(program: Command): void {
         "Show whether AI is set up: each provider and where its key comes from, each role's model, the budgets and this month's spend, and the tasks you may run. Sends nothing to a provider"
       )
       .option("--json", FLAG_HELP.json, false)
+      .option("--site <name>", SITE_HELP)
       .action(
         lazyAction(async () => (await import("./ai-status")).aiStatusAction)
       ),

@@ -11,6 +11,7 @@ import { withDryRun } from "../dry-run";
 import { declareFirstLine, startLine } from "../first-line";
 import { lazyAction } from "../lazy-action";
 import { FLAG_HELP } from "../render/flags";
+import { SITE_HELP } from "../render/site-flag";
 
 /** Collects a repeated option into a list, in the order given. */
 const collect = (value: string, previous: string[]): string[] => [
@@ -66,6 +67,7 @@ export function registerAISetupCommand(program: Command): void {
           "Apply the add's plan and take the proposed models without asking; never supplies a key or a budget"
         )
         .option("--json", FLAG_HELP.json, false)
+        .option("--site <name>", SITE_HELP)
         // Declared only to be refused, naming the flag and never its value:
         // undeclared, the parser would echo `--key=<value>` in its refusal.
         .addOption(new Option("--key <key>").hideHelp())
