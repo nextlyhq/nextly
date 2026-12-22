@@ -267,10 +267,12 @@ const BACK_STEP_COMPACT = "min-w-0";
  * order: a Content menu group, whose name has no length limit, held to 10rem
  * and the first to shrink (its whole name a tooltip); then the way back, at a
  * hundredth of that (`BACK_STEP_WIDE`); then Content, short, at a thousandth.
- * Each keeps a floor that holds a few letters, so none is drawn over the next.
+ * Each keeps a floor that holds a few letters, so none is drawn over the next:
+ * 3rem, or the step's own width where that is less, so a short name ("AI")
+ * is not padded out with blank space after its "/".
  */
-const GROUP_STEP = "min-w-12 max-w-40 shrink";
-const CONTENT_STEP = "min-w-12 shrink-[0.001]";
+const GROUP_STEP = "min-w-[min(3rem,max-content)] max-w-40 shrink";
+const CONTENT_STEP = "min-w-[min(3rem,max-content)] shrink-[0.001]";
 const CURRENT_STEP = "min-w-16";
 
 /** An outer step's size: Content's, or a group's (`GROUP_STEP`). */

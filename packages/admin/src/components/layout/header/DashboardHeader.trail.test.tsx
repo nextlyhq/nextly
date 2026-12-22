@@ -211,7 +211,11 @@ describe("the top bar's trail", () => {
     // The group gives way first, down to a floor of a few letters; Content
     // last, at a thousandth of its weight.
     expect(step.className).toMatch(/(^|\s)shrink(\s|$)/);
-    expect(step.className).toMatch(/(^|\s)min-w-12(\s|$)/);
+    // The floor is 3rem or the step's own width, whichever is less: a short
+    // name ("AI") keeps no blank space after its "/".
+    expect(step.className).toMatch(
+      /(^|\s)min-w-\[min\(3rem,max-content\)\](\s|$)/
+    );
     const content = within(trail()).getByText("Content", { selector: "span" });
     expect(content.closest("li")?.className).toMatch(
       /(^|\s)shrink-\[0\.001\](\s|$)/
