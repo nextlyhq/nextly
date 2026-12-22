@@ -29,6 +29,7 @@ const SAVED = {
   lastFour: "3f9a",
   setBy: "u1",
   setAt: "2026-11-12T10:00:00.000Z",
+  revision: "a1b2c3d4e5f60718",
   readable: true,
 };
 
