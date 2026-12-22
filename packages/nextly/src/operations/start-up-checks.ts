@@ -111,6 +111,9 @@ export const OPERATIONS_WITHOUT_PERMISSION: Readonly<
   info: "project",
   "migrations.create": "project",
   "plugins.add": "project",
+  // The plugins the project's configuration registers, and one plugin's details: no site data.
+  "plugins.info": "project",
+  "plugins.list": "project",
   // Reads the plugin catalogue shipped with Nextly and the project's configuration, no site data.
   "plugins.search": "project",
   "schema.pull": "project",

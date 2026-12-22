@@ -166,6 +166,24 @@ export const CORE_LEVELS_TABLE: Readonly<Record<string, LevelsRow>> = {
     chatExposed: false,
     personOnly: false,
   },
+  // The plugins the project's configuration registers, and one plugin's details: read from their
+  // declarations and the configuration only, with no database opened.
+  "plugins.list": {
+    level: "read",
+    raises: [],
+    effects: PLAIN,
+    doors: ["local"],
+    chatExposed: false,
+    personOnly: false,
+  },
+  "plugins.info": {
+    level: "read",
+    raises: [],
+    effects: PLAIN,
+    doors: ["local"],
+    chatExposed: false,
+    personOnly: false,
+  },
   // Turn this machine's usage data on or off: the other one puts it back.
   "telemetry.enable": {
     level: "change",
@@ -240,6 +258,8 @@ export const PROJECT_ROWS: readonly string[] = [
   "info",
   "migrations.create",
   "plugins.add",
+  "plugins.info",
+  "plugins.list",
   "plugins.search",
   "schema.pull",
   "sites.add",

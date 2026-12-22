@@ -95,9 +95,7 @@ export const COMMAND_KINDS: Readonly<Record<string, CommandKind>> = {
   "permissions:cleanup": "super-admin",
   plugins: "setup",
   "plugins add": "setup",
-  "plugins info": "setup",
   "plugins install": "setup",
-  "plugins list": "setup",
   "plugins uninstall": "setup",
   // Moves an added plugin to a newer version through the same steps as `plugins add`.
   "plugins update": "setup",

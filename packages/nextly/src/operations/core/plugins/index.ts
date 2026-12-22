@@ -7,6 +7,9 @@
  * network, the npm registry included, so it gives the same answer offline. Plugins made by other
  * people are never searched; the list ends by saying how to add one by its package name.
  *
+ * The group also holds `nextly plugins list` and `nextly plugins info <name>`, the plugins the
+ * project registers (`./introspection`).
+ *
  * @module operations/core/plugins
  * @experimental
  */
@@ -18,6 +21,8 @@ import type {
 } from "../../../plugins/catalogue/search";
 import { PLUGIN_TIER_LABELS } from "../../../plugins/catalogue/tier";
 import { defineOperation, type OperationDefinition } from "../../definition";
+
+import { PLUGINS_INTROSPECTION_OPERATIONS } from "./introspection";
 
 /** The line every search ends with, as one sentence so it is said the same everywhere. */
 export const PLUGINS_SEARCH_CLOSING_LINE =
@@ -169,4 +174,5 @@ const pluginsSearchOperation = defineOperation({
 /** The plugins group, as core's list holds it. */
 export const PLUGINS_OPERATIONS: readonly OperationDefinition[] = [
   pluginsSearchOperation,
+  ...PLUGINS_INTROSPECTION_OPERATIONS,
 ];

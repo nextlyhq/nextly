@@ -55,6 +55,12 @@ const RENAME_TABLE: readonly {
     becomes: "plugins search",
     operation: "plugins.search",
   },
+  // Kept under the names they have today, now run from the list.
+  ...["list", "info"].map(verb => ({
+    today: `plugins ${verb}`,
+    becomes: `plugins ${verb}`,
+    operation: `plugins.${verb}`,
+  })),
 ];
 
 /** The command `words` names under `program`, by name only, never by an alias. */
