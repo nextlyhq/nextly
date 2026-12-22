@@ -10,6 +10,7 @@ export {
   type AIProviderKind,
   type AIProviderOptions,
   type AIRoleModel,
+  type AIShorthandProviderKind,
 } from "./options";
 export type { AIProviderWarning } from "./providers/warnings";
 export type { AITestCode } from "./test-my-key/codes";

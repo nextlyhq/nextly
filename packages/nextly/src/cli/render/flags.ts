@@ -37,7 +37,13 @@ export type FlaggedOperation = Pick<
   Partial<
     Pick<
       OperationDefinition,
-      "input" | "positional" | "doors" | "level" | "raise" | "effects"
+      | "input"
+      | "positional"
+      | "doors"
+      | "level"
+      | "raise"
+      | "effects"
+      | "secretInputs"
     >
   >;
 

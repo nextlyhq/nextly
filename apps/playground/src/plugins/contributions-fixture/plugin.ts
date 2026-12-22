@@ -15,8 +15,9 @@
  * until someone chooses it, and contributions to admin places: a block on the
  * dashboard; on a Post's edit page a block, a block behind `update-posts`, a
  * tab and a side panel section; on Posts' list a block, a field column, a
- * column the plugin draws, a row action on drafts and a bulk action; and a
- * replacement of the edit page's `editor` scoped to an e2e-only collection.
+ * column the plugin draws, a row action on drafts and a bulk action; a
+ * replacement of the edit page's `editor` scoped to an e2e-only collection;
+ * and a page in Settings, in a group of its own after People.
  * Each draws a component from `components.tsx`, which `admin.tsx` registers:
  * the committed component map is written with the fixture off, so it does not
  * import them. Every label names it a fixture, so nothing reads as product.
@@ -30,6 +31,7 @@ import {
   GATED_BLOCK,
   REPLACEMENT,
   SECTION,
+  SETTINGS_PAGE,
   TAB,
 } from "./constants";
 
@@ -155,6 +157,22 @@ export const contributionsFixturePlugin = definePlugin({
           collections: ["contribution-stories"],
           component: REPLACEMENT,
           replaces: "editor",
+        },
+      ],
+      // A group of its own in Settings, after People, holding one page, so
+      // the panel, the trail and the phone menu can be seen to host it. The
+      // page asks a permission the suite's user holds, so the browser test
+      // also proves a gated page reaches a reader who may open it.
+      settingsGroups: [
+        { id: "fixture-settings", label: "Fixture settings", after: "people" },
+      ],
+      settingsPages: [
+        {
+          group: "fixture-settings",
+          path: "overview",
+          label: "Fixture page",
+          component: SETTINGS_PAGE,
+          requiredPermission: "read-posts",
         },
       ],
     },

@@ -183,6 +183,33 @@ describe("where a plugin route answers", () => {
     }
   });
 
+  it("refuses a root route at /admin-search, which the admin's title search answers first", () => {
+    // The admin's search of entries and Singles by title answers a GET on
+    // `/admin-search` before the gate, so a plugin's root route there would
+    // register, be advertised, and never answer that GET. Refused as
+    // unreachable, naming the search as what takes the request.
+    let thrown: unknown;
+    try {
+      collectPluginRoutes([
+        {
+          name: "@acme/one",
+          contributes: {
+            routes: [route({ mount: "root", path: "/admin-search" })],
+          },
+        },
+      ] as never);
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toMatchObject({
+      code: "NEXTLY_ROUTE_UNREACHABLE_ROOT",
+      logContext: { path: "/admin-search" },
+    });
+    expect((thrown as { logMessage?: string }).logMessage).toContain(
+      "search of entries and Singles by title"
+    );
+  });
+
   it("allows those same paths when the route is NOT rooted", () => {
     // The control. A namespaced `/auth/...` resolves to
     // `/plugins/@acme/one/auth/...`, which the auth router never sees, so

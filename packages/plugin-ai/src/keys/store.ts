@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import {
   NextlyError,
   type PluginAuditApi,
@@ -54,6 +56,13 @@ export interface ProviderKeyView {
     readonly lastFour: string;
     readonly setBy: string | null;
     readonly setAt: string;
+    /**
+     * Which save this is: a digest of the sealed row, which a fresh random
+     * nonce makes new at every save. It tells one save from the next, so a
+     * change planned against one goes out of date when the key is replaced,
+     * and says nothing of the key: it is no digest of the key itself.
+     */
+    readonly revision: string;
     /** Null while the config turns saved keys off: the key isn't opened. */
     readonly readable: boolean | null;
   } | null;
@@ -215,6 +224,10 @@ function savedView(
     lastFour: row.lastFour,
     setBy: row.setBy,
     setAt: row.setAt.toISOString(),
+    revision: createHash("sha256")
+      .update(row.sealedKey)
+      .digest("hex")
+      .slice(0, 16),
     readable,
   };
 }

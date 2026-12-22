@@ -13,6 +13,7 @@ import {
   type PaginatedList,
   safeTimeZone,
 } from "@nextlyhq/blocks-engine";
+import { unstable_rethrow } from "next/navigation";
 import {
   cachedFind,
   failKeptRender,
@@ -29,6 +30,7 @@ import { listPagesOf, namedListBase } from "./blocks/list-read";
 import { namedQueryFailureLine, readNamedList } from "./blocks/named-read";
 import { createStandaloneContext } from "./context";
 import type { NamedQueryHost, QueryBudget } from "./context";
+import { warnAtMostEvery } from "./next-frame-warnings";
 import type { BlocksPageConfig } from "./next-page-config";
 import { readSite, cachedFieldShapes } from "./next-read-sources";
 import {
@@ -130,8 +132,11 @@ export function namedQueryHostFor(args: {
   readonly window: number | false | undefined;
   readonly budget: QueryBudget;
   readonly context: RenderContext;
+  /** What a failed run does; `"fail-kept-render"` where not given. */
+  readonly failedRuns?: NamedQueryFailedRuns | undefined;
 }): NamedQueryHost {
   const { config, locale, window, budget, context } = args;
+  const drawsEmpty = args.failedRuns === "draw-empty";
   const reader = publicReaderFor(config, locale, window);
   let today: Promise<string> | undefined;
   return {
@@ -208,12 +213,14 @@ export function namedQueryHostFor(args: {
     // an author is shown in place of the error, and the error by its code or
     // class only: its message may hold whatever the query's code put in it.
     report: failure => {
-      console.warn(
-        namedQueryFailureLine(
-          failure,
-          `"${context.collection}" page "${context.slug}"`
-        )
+      const line = namedQueryFailureLine(
+        failure,
+        `"${context.collection}" page "${context.slug}"`
       );
+      // A list around a page written in code says so once a minute, as the
+      // frame says its own failures.
+      if (drawsEmpty) warnAtMostEvery(`named-query:${failure.ref}`, line);
+      else console.warn(line);
     },
     // A render kept for later visitors (a build, a page drawn again once due) fails for every
     // failed run, whatever failed: a list kept empty in place of its rows is the harm either way.
@@ -222,7 +229,13 @@ export function namedQueryHostFor(args: {
     // failure of the read, and draw the empty state, as a run with no rows does. A render drawn
     // for one visit draws the empty state, which no later visitor is served.
     failRender: failure => {
+      // Next.js's own control flow, met while the query ran, goes on to
+      // Next.js: it is no failure of the query.
+      unstable_rethrow(failure.error);
       if (failure.code === "rows-hidden") return;
+      // A list in the header or footer around a page written in code draws
+      // its empty state instead: the frame never takes the page down.
+      if (drawsEmpty) return;
       failKeptRender(
         failure.error,
         namedQueryFailureLine(
@@ -234,6 +247,16 @@ export function namedQueryHostFor(args: {
     },
   };
 }
+
+/**
+ * What a failed run of a named query does to the render it is in:
+ * - `"fail-kept-render"`: a render Next.js keeps fails, so its last good
+ *   version stays; the page route's own lists.
+ * - `"draw-empty"`: the list draws its empty state and the failure is logged
+ *   once a minute; the site frame's header and footer, under its
+ *   `whenUnavailable` policy, so a page written in code is never taken down.
+ */
+export type NamedQueryFailedRuns = "fail-kept-render" | "draw-empty";
 
 /**
  * How many pages a paginated list whose source is a named query has, from

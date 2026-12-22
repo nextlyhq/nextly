@@ -387,6 +387,7 @@ import {
   sharedFieldsJudged,
   storePartDrafts,
   withPendingChange,
+  withRowIds,
 } from "../../versions/part-drafts";
 import {
   leftOverRefused,
@@ -3670,7 +3671,9 @@ export class SingleMutationService extends BaseService {
       });
       // For a conditional write made whole, what this pass takes out or keeps
       // is recorded, and refuses it once every hook has run.
-      const { storedPaths, storedValues } =
+      // `putBack`: the instances this pass put back in place of a removal it refused, which a held
+      // change holds as it held them (`keepDeniedFieldGroupsInDraft`).
+      const { storedPaths, storedValues, putBack } =
         await storedFieldRead.fieldAccessPass(
           options.context,
           { kind: "single", slug },
@@ -6398,6 +6401,9 @@ export class SingleMutationService extends BaseService {
             await keepDeniedFieldGroupsInDraft({
               draft: pending,
               replaces,
+              putBack,
+              // What the publish writes over, which tells a stored instance from a new one.
+              live: await liveDocument(),
               // The field groups the save wrote, and the containers it
               // wrote whole, which can hold field groups inline.
               names: [
@@ -6557,6 +6563,10 @@ export class SingleMutationService extends BaseService {
               ...suppliedFieldNames,
               ...Object.keys(attemptComponentFields),
             ]);
+            // Kept by part, each field-group list instance the save holds is
+            // named by an id before the save is recorded, answered or split, so
+            // its text is kept by that id in every copy.
+            if (singleParts) pending = withRowIds(pending, fieldConfigs);
             // The document before and after the save, which a structured
             // field's shares are judged by: one key holds structure and text.
             const heldValues = { before: replaces, after: pending };

@@ -1395,16 +1395,30 @@ export interface PluginInstallOption {
   description: string;
 }
 
-/** Options a plugin asks for that were not given, with no one at the terminal to ask. */
+/**
+ * How the missing options are given: the command that gives them, with each
+ * as `--option <name>=<value>`, and the entry that command writes into
+ * `nextly.config.ts`.
+ */
+export interface PluginInstallOptionsWay {
+  command: string;
+  entry: string;
+}
+
+/**
+ * Required options a plugin asks for that were not given, with no one at the
+ * terminal to ask: each named, with the exact command that gives them and the
+ * config line it writes, so the run can be repeated without guessing.
+ */
 export function pluginOptionMissing(
   pkg: string,
-  missing: readonly PluginInstallOption[]
+  missing: readonly PluginInstallOption[],
+  way: PluginInstallOptionsWay
 ): CliError {
-  const flags = missing.map(option => `--option ${option.name}=<value>`);
   return new CliError("PLUGIN_OPTION_MISSING", {
     what: `"${pkg}" needs ${missing.map(option => option.name).join(", ")} to be installed.`,
     why: `${missing.map(option => `${option.name}: ${closed(option.description)}`).join(" ")} The configuration was not changed.`,
-    next: `Run the command again with ${flags.join(" ")}, or in a terminal to be asked.`,
+    next: `Run \`${way.command}\`, which writes \`${way.entry}\` into nextly.config.ts, or run it in a terminal to be asked. The plugin's README says what each option takes.`,
   });
 }
 

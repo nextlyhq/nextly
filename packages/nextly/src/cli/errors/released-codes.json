@@ -63,6 +63,7 @@
   "DATABASE_ADAPTER_MISSING": "The database adapter package for the dialect `DATABASE_URL` names is not installed.",
   "DATABASE_BEHIND_MIGRATIONS": "The database lacks a table or column that the migrations it records as applied created.",
   "DATABASE_FILE_BUSY": "The SQLite file `DATABASE_URL` names was held by another connection for as long as the command waited to open it.",
+  "DATABASE_LOGIN_REFUSED_UNENCRYPTED": "The MySQL server refused the login over an unencrypted connection: a wrong user name or password, or a first login the server has not cached yet, which needs TLS or `allowPublicKeyRetrieval=true`.",
   "DATABASE_CATALOG_UNREADABLE": "The database catalog could not be read, so the command could not tell which field-group registry table the database uses.",
   "DATABASE_DIALECT_DIFFERS": "`DATABASE_URL` names a database of another dialect than the one the migrations are for, so `migrate:create --record-snapshot` would record another database's translation tables.",
   "DATABASE_DIALECT_INVALID": "`DB_DIALECT` names a database Nextly does not support.",
@@ -380,5 +381,14 @@
   "AI_STRUCTURED_OUTPUT_UNSUPPORTED": "A key test found that the model a role names didn't answer in the shape asked: it doesn't do structured output, which the fast and writer roles need.",
   "AI_NOT_CONFIGURED": "`nextly ai test` ran on a site with no AI: no package provides it, or AI is turned off for the site.",
   "AI_KEY_TEST_UNAVAILABLE": "`nextly ai test` ran with an AI package older than the key test, which can't test keys.",
-  "AI_VISION_UNSUPPORTED": "A key test found that the model the vision role names didn't name the colour of a tiny image it was sent: it doesn't take images in, or ignored the image."
+  "AI_VISION_UNSUPPORTED": "A key test found that the model the vision role names didn't name the colour of a tiny image it was sent: it doesn't take images in, or ignored the image.",
+  "AI_SETUP_KEY_AS_ARGUMENT": "`nextly ai setup` was given a key as a command-line argument (`--key` or `--api-key`), which it never takes, so it stopped before anything was changed.",
+  "AI_SETUP_ANSWER_NEEDED": "`nextly ai setup` ran with no terminal to ask at, or with `--non-interactive`, and an answer it needs had no flag, so it stopped before anything was changed.",
+  "AI_SETUP_KEY_SHAPE": "`nextly ai setup` was given a key with characters an environment file can't hold safely, or of a length no key has, so nothing was written.",
+  "AI_SETUP_ENV_FILE_UNSAFE": "`nextly ai setup` would have written a key into an environment file that git tracks or doesn't ignore, or that is a link out of the project, so nothing was written.",
+  "AI_SETUP_ENV_VALUE_DIFFERS": "`nextly ai setup` found the provider's key variable already holding another value in the project's environment file, which it never overwrites, so nothing was written.",
+  "AI_SETUP_PROVIDER_NEEDS_CONFIG": "`nextly ai setup` was asked for a provider it can't set up with a key alone, or one the site's config doesn't name, so it printed the config to add and changed nothing more.",
+  "AI_SETUP_TURNED_OFF": "`nextly ai setup` ran on a site where AI is turned off, by `NEXTLY_AI=off` or `ai: \"off\"` in its config, so nothing was changed.",
+  "AI_SETUP_SITE_HAS_NO_AI": "`nextly ai setup` or `nextly ai status` reached a site that offers no AI settings: it has no AI package, or one older than its settings.",
+  "AI_SETUP_FLAG_INVALID": "`nextly ai setup` was given a `--role` or `--budget` it can't read, so it stopped before anything was changed."
 }

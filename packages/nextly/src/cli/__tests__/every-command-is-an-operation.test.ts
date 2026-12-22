@@ -35,6 +35,10 @@ const REGISTERED_BY_HAND: readonly string[] = [
   // Moves onto the list once an operation's run can end with its result and
   // exit 2, as a test whose checks failed does; it keeps the ID `ai.test`.
   "ai test",
+  // Each runs more than one operation, or reads core's AI status beside the AI package's
+  // settings, so neither is one operation; their IDs are `ai.setup` and `ai.status`.
+  "ai setup",
+  "ai status",
   "build",
   "codemods run",
   "db:sync",
@@ -65,14 +69,13 @@ const REGISTERED_BY_HAND: readonly string[] = [
   "migrate:status",
   "permissions:cleanup",
   "plugins add",
-  "plugins info",
   "plugins install",
-  "plugins list",
   "plugins uninstall",
   // Moves onto the list with `plugins add`, whose plan and apply it runs.
   "plugins update",
   "prune",
   "repair-columns",
+  "setup token",
   "setup-token",
   "sync",
   // Judged per collection by the trash, which needs a permission named from the collection each

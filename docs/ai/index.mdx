@@ -19,6 +19,14 @@ nextly plugins add @nextlyhq/plugin-ai
 
 It writes `ai()` into `plugins`, with no provider yet, so the package is added but not set up. Then name your providers in `ai(...)` as the next section shows, and set each one's key.
 
+To name one provider as you add it, give its kind as the install option:
+
+```bash
+nextly plugins add @nextlyhq/plugin-ai --option provider=openai
+```
+
+That writes `ai({ provider: "openai" })`, a short way to write `ai({ providers: [{ kind: "openai" }] })`. The option takes the kinds named by their kind alone: `openai`, `anthropic`, `google`, `mistral` and `gateway`. Azure, Bedrock and an OpenAI-compatible service also need an address or a name, so list them in `providers`. Give `provider` or `providers`, not both. [`nextly ai setup`](/docs/ai/setup) does the add, the key and a test in one command.
+
 To add it by hand instead:
 
 ```bash

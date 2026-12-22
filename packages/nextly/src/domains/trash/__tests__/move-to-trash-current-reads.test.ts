@@ -24,18 +24,6 @@ vi.mock("../capture-entry", async importOriginal => ({
   },
 }));
 
-// No relationship deletes other entries with this one: the catalogue reads
-// that ask are left to the integration suites, which have a database.
-vi.mock(
-  "../../collections/services/entry-still-referenced",
-  async importOriginal => ({
-    ...(await importOriginal<
-      typeof import("../../collections/services/entry-still-referenced")
-    >()),
-    entriesDeletedWith: async () => [],
-  })
-);
-
 vi.mock("../../../di/service-access", async importOriginal => ({
   ...(await importOriginal<typeof import("../../../di/service-access")>()),
   getService: () => ({ getAllDefinitionsOn: async () => [] }),

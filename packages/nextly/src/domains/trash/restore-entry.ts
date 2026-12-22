@@ -11,7 +11,6 @@
  *
  * @module domains/trash/restore-entry
  */
-import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import type {
   SqlParam,
   SupportedDialect,
@@ -19,7 +18,6 @@ import type {
   WhereClause,
 } from "@nextlyhq/adapter-drizzle/types";
 
-import type { RequestActor } from "../../auth/request-actor";
 import { toDbError } from "../../database/errors";
 import { missingSchemaObject } from "../../database/missing-column";
 import { NextlyError } from "../../errors";
@@ -31,17 +29,16 @@ import {
   TRASH_TABLE,
   type KeptIncoming,
   type KeptRow,
-  type TrashedEntry,
 } from "../../schemas/trash";
 import { VERSION_VIEWS_TABLE } from "../../schemas/version-views";
 import { VERSIONS_TABLE } from "../../schemas/versions/types";
+import { toCamelCase, toSnakeCase } from "../../shared/lib/case-conversion";
 import { reopenEndedLife } from "../content-events/reopen-life";
 import { recordWriteEvent } from "../content-events/write-event";
 import {
-  extractFieldGroupReferences,
-  fieldGroupSlugList,
-  isFieldGroupFieldType,
-} from "../field-groups/storage/field-group-field-type";
+  SLUG_COLUMNS,
+  type SlugDerivedColumns,
+} from "../entity-rename/slug-columns";
 import { COMPANION_PARENT_COLUMN } from "../i18n/companion-columns";
 import { isTextKind } from "../i18n/migration/companion-unique-indexes";
 import { fieldToLocalizedColumnSpec } from "../i18n/migration/field-to-column-spec";
@@ -63,162 +60,63 @@ import {
 } from "../webhooks/sensitive-fields";
 
 import { keptValueAnswerable } from "./field-read-rule";
-import { keptColumn, rowGivenBack } from "./kept-values";
-import { putBackLanguageRevisions } from "./language-revisions";
-import { TRASH_KEEP_DAYS } from "./move-to-trash";
+import { keptColumn, keptRowsOf, rowGivenBack, textOf } from "./kept-values";
+import { holdsPendingEdits } from "./pending-edits";
+import { idsPresent } from "./put-back-references";
 import {
-  idsPresent,
-  putBackIncoming,
-  putBackLinks,
-} from "./put-back-references";
-import {
-  danglingJsonReferences,
   jsonRelationColumnsOf,
   jsonTargetSlugsOf,
 } from "./restore-json-relations";
 import {
-  clearGone,
-  goneTargets,
+  HeldRelations,
+  memberFieldLabel,
+  membersUnread,
+  memberRecord,
+  membersOf,
+  putBackMembers,
+  restoringOf,
+  type RestoreMember,
+} from "./restore-members";
+import {
+  PUBLISHED,
+  refuseGroupRowsPlacedElsewhere,
+  refusePublishedWithPendingEdits,
+} from "./restore-refusals";
+import {
+  idFolding,
   incomingStillHolding,
   relationColumnsOf,
+  targetKey,
   targetSlugsOf,
-  type EntityFieldsOf,
-  type RelationColumns,
 } from "./restore-relations";
+import type {
+  RestoreCollection,
+  RestoreDeps,
+  RestoreEntryInput,
+  RestoreEntryResult,
+  RestoreField,
+  RestoreFieldGroup,
+  RestoredEntryRef,
+  TrashConflict,
+} from "./restore-types";
 import { readTrashRecord, type TrashRecord } from "./trash-records";
+
+export type {
+  RestoreCollection,
+  RestoreDeps,
+  TrashConflict,
+  RestoreEntryInput,
+  NotPutBack,
+  RestoreEntryResult,
+  RestoreFieldGroup,
+} from "./restore-types";
 
 /** The status a restored entry takes where it had been published. */
 const DRAFT = "draft";
-const PUBLISHED = "published";
-
-/**
- * A field of the collection as the restore reads it: what the site's event
- * strips by, and whether its value is unique.
- */
-export type RestoreField = SensitiveFieldSource & {
-  options?: unknown;
-  unique?: unknown;
-};
-
-/** The collection a trashed entry belonged to, as it is now. */
-export interface RestoreCollection {
-  tableName: string;
-  fields: readonly RestoreField[];
-  /**
-   * Whether it has the Draft/Published lifecycle: only then is `status` its
-   * system column, which a restore puts back as a draft. Without it a field
-   * named `status` is the author's own, kept as it was.
-   */
-  lifecycle: boolean;
-  /** Its registry id: another collection made under the same slug has another. */
-  id?: string;
-}
-
-/** What a restore reads besides the database. */
-export interface RestoreDeps {
-  adapter: Pick<
-    DrizzleAdapter,
-    | "transaction"
-    | "select"
-    | "tableExists"
-    | "tableExistsThrough"
-    | "getCapabilities"
-  >;
-  /** The collection `slug` as it is now; undefined where it is gone. */
-  collectionOf(slug: string): Promise<RestoreCollection | undefined>;
-  /** Every field group's table and fields, as they are now. */
-  fieldGroups(): Promise<
-    readonly {
-      slug: string;
-      tableName: string;
-      fields: readonly RestoreField[];
-    }[]
-  >;
-  /** The fields of a collection or Single, as they are now. */
-  entityFieldsOf: EntityFieldsOf;
-  /**
-   * Takes the entry, on the restore's transaction, out of every release not
-   * yet out that would publish it, answering each release changed.
-   */
-  withdrawFromReleases(
-    tx: TransactionContext,
-    entry: { collection: string; id: string }
-  ): Promise<TakenOutOfRelease[]>;
-  /**
-   * The entry `id`, read on the restore's transaction once its rows are
-   * back, as the write events carry it (the same assembly a delete's event
-   * document is read by); undefined where it is not there.
-   */
-  eventDocument(
-    tx: TransactionContext,
-    id: string
-  ): Promise<
-    { document: Record<string, unknown>; locale?: string } | undefined
-  >;
-}
-
-/**
- * A release a restore took the entry out of: one that would have published
- * it at its instant, where a restore brings the entry back as a draft. An
- * ordinary release loses the entry; a single-document release, whose one
- * document it was, is cancelled and keeps it.
- */
-export interface TakenOutOfRelease {
-  releaseId: string;
-  title: string;
-  cancelled: boolean;
-}
-
-/** One value another entry has taken since the item was trashed. */
-export interface TrashConflict {
-  /** The field whose value is taken. */
-  field: string;
-  /**
-   * The value the trashed entry held; left out where the field has its own
-   * read rule, which a restore cannot judge for a row that is not there.
-   */
-  value?: unknown;
-  /** The language the value is in, for a translated field. */
-  locale?: string;
-}
-
-/** What a restore is asked to do. */
-export interface RestoreEntryInput {
-  trashId: string;
-  /** Who restores it. */
-  actor: RequestActor;
-  actorName?: string | null;
-}
-
-/**
- * What a restore could not put back as it was: links to or from entries
- * deleted since, its own relation fields whose target was deleted since, put
- * back empty, and the releases that would have published it, which it was
- * taken out of. Present only where there is any.
- */
-export interface NotPutBack {
-  links: number;
-  relationsCleared: string[];
-  releases: TakenOutOfRelease[];
-}
-
-export type RestoreEntryResult =
-  | {
-      restored: true;
-      collection: string;
-      id: string;
-      notPutBack?: NotPutBack;
-    }
-  | { restored: false; conflicts: TrashConflict[] };
 
 /** Whether `error` refuses a table this running instance has not registered. */
 function isUnregisteredTable(error: unknown): boolean {
   return missingSchemaObject(error)?.object === "unregistered";
-}
-
-/** The kept rows of `table`, or none. */
-function keptRowsOf(stored: TrashedEntry, table: string): KeptRow[] {
-  return stored.tables.find(kept => kept.table === table)?.rows ?? [];
 }
 
 /** The system slug, which every collection holding it indexes as unique. */
@@ -320,13 +218,6 @@ interface GroupLink {
   rowId: string;
 }
 
-/** A field group's table and fields, as the registry holds them now. */
-export interface RestoreFieldGroup {
-  slug: string;
-  tableName: string;
-  fields: readonly RestoreField[];
-}
-
 /**
  * The entry's own row, its rows in each language, and its field-group rows,
  * where kept.
@@ -349,12 +240,6 @@ function placesOf(
     })),
     ...groupPlaces(record, groupOf),
   ];
-}
-
-/** A kept column as text: a string or a number as itself, else nothing. */
-function textOf(value: unknown): string {
-  if (typeof value === "string") return value;
-  return typeof value === "number" ? `${value}` : "";
 }
 
 /**
@@ -643,203 +528,9 @@ function rowToPutBack(
   } else if (table === companion) {
     asDraft(row, "_status", collection.lifecycle);
   } else if (table.startsWith("nextly_")) {
-    underSlug(row, collection.slug);
+    underSlug(table, row, collection.slug);
   }
   return row;
-}
-
-/**
- * The field groups one field holds: its group, or a dynamic zone's groups.
- * A field definition may name them in more than one spelling, so they are
- * read where every other reader of a definition reads them.
- */
-function groupSlugsOf(field: object): Set<string> {
-  return new Set(
-    isFieldGroupFieldType((field as { type?: unknown }).type)
-      ? fieldGroupSlugList(field)
-      : []
-  );
-}
-
-/** The field groups a field holds, and whether it holds one row of them. */
-interface GroupSlot {
-  slugs: Set<string>;
-  /**
-   * Neither repeatable nor holding several kinds of group: a read of the
-   * slot shows one row per parent, as the field-group reads decide it.
-   */
-  single: boolean;
-}
-
-/**
- * The field groups each field in `fields` holds, by field name, inside
- * unnamed containers too; a field that holds no group holds none.
- */
-function groupsHeldIn(fields: readonly RestoreField[]): Map<string, GroupSlot> {
-  const held = new Map<string, GroupSlot>();
-  const walk = (list: readonly unknown[]) => {
-    for (const field of list) {
-      if (typeof field !== "object" || field === null) continue;
-      const {
-        name,
-        fields: nested,
-        repeatable,
-      } = field as {
-        name?: unknown;
-        fields?: unknown;
-        repeatable?: unknown;
-      };
-      if (typeof name === "string") {
-        held.set(name, {
-          slugs: groupSlugsOf(field),
-          single:
-            repeatable !== true &&
-            extractFieldGroupReferences(field).many === undefined,
-        });
-      }
-      if (Array.isArray(nested)) walk(nested);
-    }
-  };
-  walk(fields);
-  return held;
-}
-
-/** How long a refused entry can still be restored, for a refusal to end on. */
-const LEAVES_THE_TRASH = `It stays in the trash, and is removed for good ${TRASH_KEEP_DAYS} days after the delete.`;
-
-/**
- * Counts a kept row of a field group in a slot that holds one row: a second
- * under the same parent, field and language (kept while the slot held a
- * list) is refused, since a read of the slot would show one of them and the
- * other would be lost once the trash record is gone.
- */
-function countInSingleSlot(
-  counted: Map<string, number>,
-  row: KeptRow,
-  slot: { parent: string; field: string; table: string },
-  trashId: string
-): void {
-  const key = [
-    slot.parent,
-    textOf(keptColumn(row, "_parent_id")),
-    slot.field,
-    textOf(keptColumn(row, "_locale")),
-  ].join("\u0000");
-  const seen = (counted.get(key) ?? 0) + 1;
-  counted.set(key, seen);
-  if (seen < 2) return;
-  throw NextlyError.conflict({
-    message: `This entry kept a list in its field "${slot.field}", which holds only one field group now: the field was changed after the delete. Nothing was restored. Let the field hold a list again, then restore the entry. ${LEAVES_THE_TRASH}`,
-    logContext: {
-      trashId,
-      table: slot.table,
-      reason: "restore-fields-changed",
-    },
-  });
-}
-
-/**
- * Refuses, writing nothing, a restore whose field-group rows were written
- * under a field their parent no longer has holding that group: one renamed,
- * removed, or turned into another kind of field or another group since the
- * delete. Put back, such a row would sit where nothing reads it, and the
- * entry would come back without that group's values. The entry stays in the
- * trash; a later change follows the rename.
- */
-function refuseGroupRowsPlacedElsewhere(
-  record: TrashRecord,
-  collection: RestoreCollection,
-  groups: readonly RestoreFieldGroup[],
-  trashId: string
-): void {
-  const fieldsOf = new Map<string, readonly RestoreField[]>(
-    groups.map(group => [group.tableName, group.fields])
-  );
-  fieldsOf.set(collection.tableName, collection.fields);
-  const slugOf = new Map(groups.map(group => [group.tableName, group.slug]));
-  // Each parent's slots, read once, however many rows it holds.
-  const held = new Map<string, Map<string, GroupSlot>>();
-  const slotsOf = (parent: string) => {
-    const fields = fieldsOf.get(parent);
-    if (fields !== undefined && !held.has(parent)) {
-      held.set(parent, groupsHeldIn(fields));
-    }
-    return held.get(parent);
-  };
-  const counted = new Map<string, number>();
-  for (const kept of record.stored.tables) {
-    const slug = slugOf.get(kept.table);
-    if (slug === undefined) continue;
-    for (const row of kept.rows) {
-      const parent = textOf(keptColumn(row, "_parent_table"));
-      const field = textOf(keptColumn(row, "_parent_field"));
-      const slot = slotsOf(parent)?.get(field);
-      const at = { parent, field, table: kept.table };
-      refuseRowNotHeld(slot, slug, at, trashId);
-      if (slot?.single === true) countInSingleSlot(counted, row, at, trashId);
-    }
-  }
-}
-
-/**
- * Refuses a kept field-group row whose slot no longer holds its group: the
- * field renamed, removed, or made another kind of field or group since.
- */
-function refuseRowNotHeld(
-  slot: GroupSlot | undefined,
-  slug: string,
-  at: { field: string; table: string },
-  trashId: string
-): void {
-  if (slot?.slugs.has(slug) === true) return;
-  throw NextlyError.conflict({
-    message: `This entry kept the field group "${slug}" in its field "${at.field}", which doesn't hold that group now: the field was renamed, removed or changed after the delete. Nothing was restored. Declare "${at.field}" with that field group again, then restore the entry. ${LEAVES_THE_TRASH}`,
-    logContext: {
-      trashId,
-      table: at.table,
-      reason: "restore-fields-changed",
-    },
-  });
-}
-
-/** Whether a kept version row is a recovery point (an autosave). */
-function isRecoveryPoint(row: KeptRow): boolean {
-  const value = keptColumn(row, "isAutosave");
-  return value === true || value === 1;
-}
-
-/**
- * Refuses, writing nothing, the restore of an entry that was published, in
- * itself or in a language, and held unpublished edits (a working draft):
- * coming back as a draft, its pending edits would have to be folded into
- * the restored row as an unpublish folds them, which a restore does not do
- * yet. Putting the draft back beside a draft row would let a later publish
- * promote the old edits over newer ones. The entry stays in the trash as it
- * was.
- */
-function refusePublishedWithPendingEdits(
-  record: TrashRecord,
-  collection: RestoreCollection,
-  trashId: string
-): void {
-  if (!collection.lifecycle) return;
-  const companion = `${collection.tableName}${STORAGE_FORMAT.companionSuffix}`;
-  const published =
-    keptRowsOf(record.stored, collection.tableName)
-      .slice(0, 1)
-      .some(row => keptColumn(row, "status") === PUBLISHED) ||
-    keptRowsOf(record.stored, companion).some(
-      row => keptColumn(row, "_status") === PUBLISHED
-    );
-  const pending = keptRowsOf(record.stored, VERSIONS_TABLE).some(
-    row => !isRecoveryPoint(row)
-  );
-  if (!published || !pending) return;
-  throw NextlyError.conflict({
-    message:
-      "This entry was published and has unpublished edits. Restoring it is not available yet; it stays in the trash.",
-    logContext: { trashId, reason: "published-with-pending-edits" },
-  });
 }
 
 /**
@@ -861,120 +552,6 @@ async function selectTolerantly<T>(
 }
 
 /**
- * Every kept row of the entry put back, each as {@link rowToPutBack} gives
- * it, with each relation to a target gone since emptied, and then each
- * language's counter, changer and change time, which its rows were put back
- * without. Answers the fields emptied, in any row.
- */
-async function putBackEntryRows(
-  tx: TransactionContext,
-  deps: RestoreDeps,
-  record: TrashRecord,
-  collection: RestoreCollection,
-  asked: {
-    columns: RelationColumns;
-    gone: ReadonlySet<string>;
-  }
-): Promise<{ cleared: Set<string> }> {
-  const companion = `${collection.tableName}${STORAGE_FORMAT.companionSuffix}`;
-  const cleared = new Set<string>();
-  for (const kept of record.stored.tables) {
-    await putBackTable(
-      tx,
-      deps,
-      kept.table,
-      kept.rows.map(row => {
-        const back = rowToPutBack(kept.table, row, {
-          ...collection,
-          slug: record.scopeSlug,
-        });
-        for (const field of clearGone(
-          kept.table,
-          back,
-          asked.columns,
-          asked.gone
-        )) {
-          cleared.add(field);
-        }
-        return back;
-      })
-    );
-  }
-  await putBackLanguageRevisions(
-    tx,
-    deps.adapter.getCapabilities().dialect,
-    companion,
-    record.stored.languageRevisions ?? []
-  );
-  return { cleared };
-}
-
-/**
- * The entry's own many-to-many links, and what other entries held pointing
- * at it where that still holds; answers how many could not be put back.
- */
-async function putBackReferences(
-  tx: TransactionContext,
-  deps: RestoreDeps,
-  record: TrashRecord,
-  targetTables: ReadonlyMap<string, string | undefined>,
-  holds: (kept: KeptIncoming) => boolean
-): Promise<number> {
-  let leftOut = 0;
-  for (const links of record.stored.links) {
-    leftOut += await putBackLinks(
-      tx,
-      deps.adapter,
-      links,
-      record.itemId,
-      targetTables.get(links.targetSlug)
-    );
-  }
-  return (
-    leftOut +
-    (await putBackIncoming(
-      tx,
-      deps.adapter,
-      othersOnly(
-        record.stored.incoming ?? [],
-        record.stored.tables[0]?.table,
-        record.itemId
-      ),
-      record.itemId,
-      holds
-    ))
-  );
-}
-
-/**
- * What other entries held pointing at the entry, without the entry's own
- * rows: a relation of the entry to itself is in its own kept rows, put back
- * with them, so it is neither written again nor counted as not put back.
- */
-function othersOnly(
-  incoming: readonly KeptIncoming[],
-  ownTable: string | undefined,
-  entryId: string
-): KeptIncoming[] {
-  return incoming.flatMap(kept => {
-    if (kept.kind !== "column" || kept.table !== ownTable) return [kept];
-    const ids = kept.ids.filter(id => id !== entryId);
-    const languageRows = (kept.languageRows ?? []).filter(
-      row => row.parent !== entryId
-    );
-    if (ids.length === 0 && languageRows.length === 0) return [];
-    const { languageRows: _kept, ...rest } = kept;
-    return [
-      {
-        ...rest,
-        ids,
-        ...(languageRows.length === 0 ? {} : { languageRows }),
-      },
-    ];
-  });
-}
-
-/**
  * A published row's lifecycle column put back as a draft, where the
  * collection has the lifecycle: without it, the column is the author's own.
  */
@@ -988,23 +565,77 @@ function asDraft(
 
 /**
  * A record kept about the entry names its collection by the slug it has now,
- * which a rename since moved the trash record to.
+ * which a rename since moved the trash record to. A key made from the slug (a
+ * digest of the row's identity, such as a review state's `part_key`) is made
+ * again under it, by the function a rename itself uses (`SLUG_COLUMNS`), so
+ * the row is found by the key its readers look it up by.
  */
-function underSlug(row: Record<string, unknown>, slug: string): void {
-  for (const column of ["scopeSlug", "targetSlug", "subjectSlug"]) {
+function underSlug(
+  table: string,
+  row: Record<string, unknown>,
+  slug: string
+): void {
+  const columns = ["scopeSlug", "targetSlug", "subjectSlug"];
+  const from = columns.map(column => row[column]).find(isText);
+  for (const column of columns) {
     if (column in row) row[column] = slug;
   }
+  if (from !== undefined && from !== slug) rekeyed(table, row, slug, from);
+}
+
+/** How a rename keys `table`'s rows again, where it does (`SLUG_COLUMNS`). */
+function derivedKeysOf(table: string): SlugDerivedColumns | undefined {
+  for (const each of SLUG_COLUMNS) {
+    if (each.table === table && "derived" in each && each.derived) {
+      return each.derived;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * `row`'s keys made from the slug, made again under `slug` by the rename's own
+ * function. Only a row the rename itself keys again: a working draft carries a
+ * `draft_key`, a recovery point keeps it empty (`onlyWhereSet`).
+ */
+function rekeyed(
+  table: string,
+  row: Record<string, unknown>,
+  slug: string,
+  from: string
+): void {
+  const derived = derivedKeysOf(table);
+  if (derived === undefined) return;
+  // The kept row's keys are its fields' names; the rename reads columns.
+  const view: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(row)) {
+    view[key] = value;
+    view[toSnakeCase(key)] = value;
+  }
+  const only = derived.onlyWhereSet;
+  if (only !== undefined && (view[only] ?? null) === null) return;
+  for (const [column, value] of Object.entries(
+    derived.derive(view, slug, from)
+  )) {
+    row[toCamelCase(column) in row ? toCamelCase(column) : column] = value;
+  }
+}
+
+/** A value that is non-empty text. */
+function isText(value: unknown): value is string {
+  return typeof value === "string" && value !== "";
 }
 
 /**
  * The rows of `table` to put back: a media item's use only where the item
  * is still in the library, since its row there is what the use points at,
- * and no row that is there already.
+ * and no row that is there already, but for the entry's own row (`own`).
  */
 async function rowsStillValid(
   tx: TransactionContext,
   table: string,
-  rows: Record<string, unknown>[]
+  rows: Record<string, unknown>[],
+  own: boolean
 ): Promise<Record<string, unknown>[]> {
   if (table === MEDIA_USAGE_TABLE) {
     const present = await idsPresent(
@@ -1025,6 +656,11 @@ async function rowsStillValid(
     return [...rows.filter(row => !owns(row)), ...theirs];
   }
   if (table.startsWith("nextly_")) return rows;
+  // The entry's own row is written whatever: the restore checked its id is
+  // free, and one there now was saved since by another request, whose row a
+  // pass-over would keep while the restore reported the entry back. Its
+  // write fails instead, and the whole restore with it.
+  if (own) return rows;
   // Rows per language are keyed by their parent and language: one the
   // delete left in place (a field group's, where its cleanup failed) is
   // there still, and is not written twice.
@@ -1191,9 +827,9 @@ function tableGoneRefusal(table: string): NextlyError {
  */
 async function refuseTablesGoneSince(
   deps: Pick<RestoreDeps, "adapter">,
-  record: TrashRecord
+  stored: Pick<TrashRecord["stored"], "tables">
 ): Promise<void> {
-  for (const kept of record.stored.tables) {
+  for (const kept of stored.tables) {
     if (kept.rows.length === 0 || kept.table.startsWith("nextly_")) continue;
     if (!(await deps.adapter.tableExists(kept.table))) {
       throw tableGoneRefusal(kept.table);
@@ -1238,13 +874,15 @@ async function putBackRow(
 
 /**
  * Put one kept table's rows back. A core table not in the database yet is
- * skipped, as is a table gone since (`putBackRow`).
+ * skipped, as is a table gone since (`putBackRow`). `own` marks the entry's
+ * own table (`rowsStillValid`).
  */
 async function putBackTable(
   tx: TransactionContext,
   deps: RestoreDeps,
   table: string,
-  rows: Record<string, unknown>[]
+  rows: Record<string, unknown>[],
+  own: boolean
 ): Promise<void> {
   if (
     table.startsWith("nextly_") &&
@@ -1252,7 +890,7 @@ async function putBackTable(
   ) {
     return;
   }
-  for (const row of await rowsStillValid(tx, table, rows)) {
+  for (const row of await rowsStillValid(tx, table, rows, own)) {
     if (!(await putBackRow(tx, deps, table, row))) return;
   }
 }
@@ -1333,11 +971,77 @@ function conflictsAnswered(
   });
 }
 
+/**
+ * The values each entry `record`'s deletion took with it held that another
+ * entry holds now, named by the member's collection (`<collection>.<field>`),
+ * so a person knows which entry to free it on. One whose id is taken again
+ * refuses the whole restore.
+ */
+async function membersConflicts(
+  tx: TransactionContext,
+  record: TrashRecord,
+  members: readonly RestoreMember[],
+  groups: readonly RestoreFieldGroup[],
+  at: { dialect: SupportedDialect; unread: ReadonlySet<string> }
+): Promise<TrashConflict[]> {
+  const found: TrashConflict[] = [];
+  for (const member of members) {
+    const { kept } = member;
+    if (
+      (await idsPresent(tx, member.collection.tableName, [kept.entryId])).size
+    ) {
+      throw NextlyError.conflict({
+        // Neither the collection nor the id is named where the caller may
+        // not read the collection; the log keeps both.
+        message: at.unread.has(member.slug)
+          ? "An entry deleted together with this one has its id taken again, so they cannot be restored."
+          : `An entry with the id "${kept.entryId}" is in "${member.slug}" already, and this entry was deleted together with it, so they cannot be restored.`,
+        logContext: {
+          trashId: record.id,
+          member: kept.entryId,
+          memberCollection: member.slug,
+          reason: "restore-member-id-taken",
+        },
+      });
+    }
+    const conflicts = await conflictsOf(
+      tx,
+      memberRecord(record, member),
+      member.collection,
+      groups,
+      at.dialect
+    );
+    const hidden = at.unread.has(member.slug);
+    const label = memberFieldLabel(member.slug, at.unread);
+    found.push(
+      ...conflictsAnswered(
+        member.slug,
+        conflicts,
+        member.collection.fields,
+        member.sensitive
+      ).map(({ value, ...conflict }) => ({
+        ...conflict,
+        field: label(conflict.field),
+        // A value of a collection the caller may not read is never shown.
+        ...(hidden || value === undefined ? {} : { value }),
+      }))
+    );
+  }
+  return found;
+}
+
 /** A trash record a restore may go on with, and what it is put back into. */
 export interface RestorePreflight {
   record: TrashRecord;
   collection: RestoreCollection;
   groups: readonly RestoreFieldGroup[];
+  /** The entries its deletion took with it, each with its collection as it is now. */
+  members: readonly RestoreMember[];
+  /**
+   * The collections of those entries the caller may not read: no answer or
+   * refusal names them, nor shows a value of theirs ({@link membersUnread}).
+   */
+  unread: ReadonlySet<string>;
 }
 
 /**
@@ -1352,7 +1056,10 @@ export interface RestorePreflight {
  * which writes nothing then.
  */
 export async function restorePreflight(
-  deps: Pick<RestoreDeps, "adapter" | "collectionOf" | "fieldGroups">,
+  deps: Pick<
+    RestoreDeps,
+    "adapter" | "collectionOf" | "fieldGroups" | "mayReadDeleted"
+  >,
   trashId: string
 ): Promise<RestorePreflight> {
   // Read on the pool, before the transaction, with the collections it names:
@@ -1385,11 +1092,44 @@ export async function restorePreflight(
       },
     });
   }
-  refusePublishedWithPendingEdits(first, collection, trashId);
+  refusePublishedWithPendingEdits(
+    first.stored,
+    collection,
+    holdsPendingEdits(first.stored),
+    { trashId }
+  );
   const groups = await deps.fieldGroups();
-  refuseGroupRowsPlacedElsewhere(first, collection, groups, trashId);
-  await refuseTablesGoneSince(deps, first);
-  return { record: first, collection, groups };
+  refuseGroupRowsPlacedElsewhere(first, collection, groups, { trashId });
+  await refuseTablesGoneSince(deps, first.stored);
+  const members = await membersOf(deps.collectionOf, first, groups, trashId);
+  const unread = await membersUnread(deps, members);
+  // Each entry the deletion took with it is refused as the entry's own is,
+  // before the restore's transaction, so a preview answers the same.
+  for (const member of members) {
+    await refuseTablesGoneSince(deps, member.kept.stored);
+    // Named only where the caller may read the member's collection.
+    const refused = {
+      trashId,
+      member: {
+        collection: member.slug,
+        id: member.kept.entryId,
+        named: !unread.has(member.slug),
+      },
+    };
+    refuseGroupRowsPlacedElsewhere(
+      memberRecord(first, member),
+      member.collection,
+      groups,
+      refused
+    );
+    refusePublishedWithPendingEdits(
+      member.kept.stored,
+      member.collection,
+      member.kept.stored.pendingEdits === true,
+      refused
+    );
+  }
+  return { record: first, collection, groups, members, unread };
 }
 
 /**
@@ -1399,6 +1139,12 @@ export async function restorePreflight(
 export interface RestoreOutcome {
   result: RestoreEntryResult;
   document?: Record<string, unknown>;
+  /**
+   * Where it restored, each entry the deletion took with it, by its
+   * collection's slug now, and what other entries held pointing at it: whose
+   * cached reads to drop once it commits.
+   */
+  members?: { collection: string; id: string; incoming: KeptIncoming[] }[];
 }
 
 /**
@@ -1416,6 +1162,8 @@ export async function restoreTrashedEntry(
     record: first,
     collection,
     groups,
+    members,
+    unread,
   } = await restorePreflight(deps, input.trashId);
   // The fields the restore's event is stripped by, with every field group's
   // own as it is now, as any write's event is: a value in a group made hidden
@@ -1430,13 +1178,44 @@ export async function restoreTrashedEntry(
     STORAGE_FORMAT.companionSuffix
   );
   const targetTables = await targetTablesOf(deps, first, [
-    ...new Set([...targetSlugsOf(columns), ...jsonTargetSlugsOf(jsonColumns)]),
+    ...new Set([
+      ...targetSlugsOf(columns),
+      ...jsonTargetSlugsOf(jsonColumns),
+      ...members.flatMap(member => [
+        ...member.kept.stored.links.map(links => links.targetSlug),
+        ...targetSlugsOf(member.columns),
+        ...jsonTargetSlugsOf(member.jsonColumns),
+      ]),
+    ]),
   ]);
   const holds = await incomingStillHolding(
     first.stored.incoming ?? [],
     first.scopeSlug,
     deps.entityFieldsOf
   );
+  // How the database compares ids: on MySQL a relation may hold another
+  // spelling of an id the group keeps.
+  const fold = idFolding(deps.adapter.getCapabilities().dialect);
+  // Whether each reference to a member still holds, decided as the entry's own are.
+  const memberHolds = new Map<string, (kept: KeptIncoming) => boolean>();
+  for (const member of members) {
+    memberHolds.set(
+      targetKey(member.slug, member.kept.entryId, fold),
+      await incomingStillHolding(
+        member.kept.stored.incoming ?? [],
+        member.slug,
+        deps.entityFieldsOf
+      )
+    );
+  }
+  const restoring = restoringOf(first, members);
+  // Read committed where addresses are re-claimed, as a write running an
+  // in-transaction handler reads: a participant that waited on a lock row
+  // judges what the writer it waited for committed, which MySQL's default
+  // snapshot would hide.
+  const options = deps.reclaimAddresses
+    ? { isolationLevel: "read committed" as const }
+    : undefined;
   return deps.adapter.transaction(async tx => {
     // Locked and read again: a restore or an emptying that committed since
     // the read above leaves nothing to restore.
@@ -1462,16 +1241,30 @@ export async function restoreTrashedEntry(
       groups,
       deps.adapter.getCapabilities().dialect
     );
-    if (conflicts.length > 0) {
+    // So with each entry the deletion took with it.
+    const memberConflicts = await membersConflicts(
+      tx,
+      record,
+      members,
+      groups,
+      {
+        dialect: deps.adapter.getCapabilities().dialect,
+        unread,
+      }
+    );
+    if (conflicts.length > 0 || memberConflicts.length > 0) {
       return {
         result: {
           restored: false,
-          conflicts: conflictsAnswered(
-            record.scopeSlug,
-            conflicts,
-            collection.fields,
-            new Set(sensitiveFieldPaths(eventFields))
-          ),
+          conflicts: [
+            ...conflictsAnswered(
+              record.scopeSlug,
+              conflicts,
+              collection.fields,
+              new Set(sensitiveFieldPaths(eventFields))
+            ),
+            ...memberConflicts,
+          ],
         },
       };
     }
@@ -1481,25 +1274,56 @@ export async function restoreTrashedEntry(
       collection: record.scopeSlug,
       id: record.itemId,
     });
-    // Every relation of every row put back whose target is gone since.
-    const gone = await goneTargets(tx, record.stored, columns, targetTables, {
-      slug: record.scopeSlug,
-      id: record.itemId,
-    });
-    const { cleared } = await putBackEntryRows(tx, deps, record, collection, {
-      columns,
-      gone,
-    });
-    // And the references kept in a JSON list whose target is gone since,
-    // put back as they were and counted.
-    const linksLeftOut =
-      (await putBackReferences(tx, deps, record, targetTables, holds)) +
-      (await danglingJsonReferences(
-        tx,
-        record.stored,
+    // And every entry the deletion took with it: each comes back a draft
+    // too, never published by a release it was scheduled in.
+    for (const member of members) {
+      takenOut.push(
+        ...(await deps.withdrawFromReleases(tx, {
+          collection: member.slug,
+          id: member.kept.entryId,
+        }))
+      );
+    }
+    // Its relations to entries deleted with it are written once they are back.
+    const held = new HeldRelations(restoring, fold);
+    // The entry and what the deletion took with it, each after the entries
+    // its required relations name: the entry first where it requires none,
+    // so what points at it has it to point at. A relation to a target gone
+    // since is emptied, in any of their rows.
+    const membersPutBack = await putBackMembers(
+      tx,
+      members,
+      {
+        deps,
+        writer: {
+          back: rowToPutBack,
+          put: (on, table, rows, own) =>
+            putBackTable(on, deps, table, rows, own),
+        },
+        targetTables,
+        holds: memberHolds,
+        restoring,
+        held,
+        fold,
+        unread,
+      },
+      {
+        slug: record.scopeSlug,
+        id: record.itemId,
+        collection,
+        stored: record.stored,
+        columns,
         jsonColumns,
-        targetTables
-      ));
+        holds,
+      }
+    );
+    const { cleared, leftOut: linksLeftOut } = membersPutBack;
+    // Their public addresses, judged from the rows just written back: a
+    // page that took one meanwhile refuses the restore, rolling it back.
+    await deps.reclaimAddresses?.(
+      tx,
+      restoredEntriesOf(record, members, unread)
+    );
     await tx.delete(TRASH_TABLE, {
       and: [{ column: "id", op: "=", value: record.id }],
     });
@@ -1570,6 +1394,37 @@ export async function restoreTrashedEntry(
       },
       // Detached, for what is announced once the restore has committed.
       document: structuredClone(document),
+      members: members.map(member => ({
+        collection: member.slug,
+        id: member.kept.entryId,
+        incoming: member.kept.stored.incoming ?? [],
+      })),
     };
-  });
+  }, options);
+}
+
+/**
+ * The entries a restore wrote back, for their addresses: the entry first,
+ * then each its deletion took with it, by its collection's slug now, named
+ * only where the caller may read that collection's deleted entries.
+ */
+function restoredEntriesOf(
+  record: TrashRecord,
+  members: readonly RestoreMember[],
+  unread: ReadonlySet<string>
+): RestoredEntryRef[] {
+  return [
+    {
+      collection: record.scopeSlug,
+      id: record.itemId,
+      member: false,
+      nameable: true,
+    },
+    ...members.map(member => ({
+      collection: member.slug,
+      id: member.kept.entryId,
+      member: true,
+      nameable: !unread.has(member.slug),
+    })),
+  ];
 }

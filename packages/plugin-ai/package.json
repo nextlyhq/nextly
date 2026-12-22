@@ -29,8 +29,17 @@
     ],
     "plugin": {
       "export": "ai",
-      "call": true
+      "call": true,
+      "options": {
+        "provider": {
+          "description": "The provider to set up, named by its kind: openai, anthropic, google, mistral or gateway. Its key is read from the kind's usual variable or saved in the AI settings. Left out, the plugin is added but not set up.",
+          "required": false
+        }
+      }
     },
+    "provides": [
+      "ai"
+    ],
     "access": {
       "outbound": [
         "api.openai.com",

@@ -65,6 +65,9 @@ const RETIRED: Record<string, string[]> = {
   ],
   prune: ["--force"],
   "generate:widget": ["--force"],
+  // Never offered: declared only so a key given as an argument is refused
+  // naming the flag, where an unknown option's refusal would echo `--key=<key>`.
+  "ai setup": ["--key <key>", "--api-key <key>"],
 };
 
 /** The program's options, every one of which every command accepts. */
@@ -147,6 +150,7 @@ describe("the flag vocabulary", () => {
  */
 const WRITES = [
   "add",
+  "ai setup",
   "approvals reject",
   "build",
   "db:sync",
@@ -176,6 +180,7 @@ const WRITES = [
   "plugins uninstall",
   "plugins update",
   "prune",
+  "setup token",
   "setup-token",
   "sites add",
   "sites remove",
@@ -203,6 +208,8 @@ const READS = [
   // it and records what it spent; it changes nothing of the site, so a dry
   // run would be a test that tests nothing.
   "ai",
+  // Reads core's AI status and the AI settings' summary; sends nothing to a provider.
+  "ai status",
   "ai test",
   "approvals",
   "approvals get",
@@ -225,6 +232,7 @@ const READS = [
   "plugins info",
   "plugins list",
   "plugins search",
+  "setup",
   "sites",
   "sites list",
   "telemetry",

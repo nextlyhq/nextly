@@ -572,7 +572,13 @@ function splitLevel(
 export function assembleSharedStructure(
   structure: unknown,
   overlays: readonly unknown[],
-  shape: SharedStructureShape
+  shape: SharedStructureShape,
+  /**
+   * Which rows (or which group) are new rows a change puts there: a translatable value no
+   * language and not the structure holds is left unset on one, as the change sent it, not `null`.
+   * `null` is a value set empty; unset, a save fills its default.
+   */
+  isNew?: (row: Record<string, unknown>) => boolean
 ): unknown {
   const parsed = valueOf(structure);
   const levels = overlays
@@ -581,7 +587,12 @@ export function assembleSharedStructure(
   if (shape.kind === "group") {
     const held = instanceHeld(parsed);
     return isPlainRecord(held)
-      ? assembleLevel(held, levels, shapeOfRow(held, shape))
+      ? assembleLevel(
+          held,
+          levels,
+          shapeOfRow(held, shape),
+          isNew?.(held) === true
+        )
       : structure;
   }
   if (!Array.isArray(parsed)) return structure;
@@ -594,7 +605,12 @@ export function assembleSharedStructure(
       const entry = level[id];
       return isPlainRecord(entry) ? entry : {};
     });
-    return assembleLevel(row, rowLevels, shapeOfRow(row, shape));
+    return assembleLevel(
+      row,
+      rowLevels,
+      shapeOfRow(row, shape),
+      isNew?.(row) === true
+    );
   });
 }
 
@@ -602,18 +618,27 @@ export function assembleSharedStructure(
 function assembleLevel(
   level: Record<string, unknown>,
   overlays: readonly OverlayLevel[],
-  shape: SharedStructureShape
+  shape: SharedStructureShape,
+  /** A new row: a value nothing holds stays unset (see `assembleSharedStructure`). */
+  isNew = false
 ): Record<string, unknown> {
   const out: Record<string, unknown> = { ...level };
   for (const name of shape.texts) {
     const found = overlays.find(
       overlay => Object.hasOwn(overlay, name) && !isBlank(overlay[name])
     );
-    out[name] = found
-      ? found[name]
-      : Object.hasOwn(level, name) && !isBlank(level[name])
-        ? level[name]
-        : null;
+    if (found) {
+      out[name] = found[name];
+    } else if (Object.hasOwn(level, name) && !isBlank(level[name])) {
+      out[name] = level[name];
+    } else if (
+      !isNew ||
+      Object.hasOwn(level, name) ||
+      overlays.some(overlay => Object.hasOwn(overlay, name))
+    ) {
+      // Set empty, by a language or by the structure, or a stored row's value no one holds.
+      out[name] = null;
+    }
   }
   for (const [name, nestedShape] of Object.entries(shape.inner)) {
     if (!Object.hasOwn(level, name)) continue;
@@ -622,7 +647,9 @@ function assembleLevel(
       overlays.map(overlay =>
         Object.hasOwn(overlay, name) ? overlay[name] : undefined
       ),
-      nestedShape
+      nestedShape,
+      // What a new row holds is new with it.
+      isNew ? () => true : undefined
     );
   }
   return out;

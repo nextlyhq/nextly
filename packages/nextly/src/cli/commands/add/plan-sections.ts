@@ -16,7 +16,6 @@ import {
   pluginConfigNotEditable,
   pluginDeclarationInvalid,
 } from "../../errors/areas/plugins";
-import { CliError } from "../../errors/cli-error";
 import { buildScriptEdit } from "../plugins-add/build-script";
 import {
   manualRegistrationLines,
@@ -32,8 +31,10 @@ import {
 } from "../plugins-add/plan";
 import {
   entryText,
+  givenForRun,
+  isRequired,
+  missingOptionsRefusal,
   readDeclaration,
-  settleOptions,
   type Registration,
 } from "../plugins-add/registration";
 import {
@@ -93,7 +94,11 @@ export async function communityOf(
   };
 }
 
-/** The value each option is shown with in the plan: as given, or `<name>` where it is still to come. */
+/**
+ * The value each option is shown with in the plan: as given, or `<name>`
+ * where a required one is still to come. An optional one left out is not
+ * shown, since nothing is written for it.
+ */
 function shownOptions(
   registration: Registration,
   given: readonly string[]
@@ -103,40 +108,48 @@ function shownOptions(
     const at = flag.indexOf("=");
     if (at > 0) values[flag.slice(0, at).trim()] = flag.slice(at + 1).trim();
   }
-  for (const name of Object.keys(registration.options)) {
-    values[name] ??= `<${name}>`;
+  for (const [name, option] of Object.entries(registration.options)) {
+    if (isRequired(option)) values[name] ??= `<${name}>`;
   }
   return values;
 }
 
 /**
  * The options a run would settle: checked now, so a value that can't be used
- * is refused before anything is installed. One left out is asked for at a
- * terminal; with no one to ask, the real run refuses it here, and the plan
- * says it would.
+ * is refused before anything is installed. A required one left out is asked
+ * for at a terminal, before anything is installed; with no one to ask, the
+ * real run refuses it here, and the plan says it would, in the refusal's own
+ * words. An optional one left out is named, with the flag that would give it.
  */
-async function checkOptions(
+function checkOptions(
   name: string,
   registration: Registration,
   options: ResolvedAddOptions,
   planOnly: boolean,
   notes: string[]
-): Promise<void> {
-  try {
-    await settleOptions(name, registration.options, options.option ?? []);
-  } catch (error) {
-    if (
-      !(error instanceof CliError && error.code === "PLUGIN_OPTION_MISSING")
-    ) {
-      throw error;
-    }
-    if (!planOnly && !canPrompt()) throw error;
+): void {
+  const given = options.option ?? [];
+  const run = givenForRun(name, registration, given);
+  const left = Object.keys(registration.options).filter(
+    option => !(option in run.values) && !run.missing.includes(option)
+  );
+  if (left.length > 0) {
     notes.push(
-      planOnly && !canPrompt()
-        ? `A real run would refuse: ${error.what}`
-        : `It asks for ${Object.keys(registration.options).join(", ")} when it is added.`
+      `Not written unless given, as the plugin can do without them: ${left
+        .map(option => `${option} (\`--option ${option}=<value>\`)`)
+        .join(", ")}.`
     );
   }
+  if (run.missing.length === 0) return;
+  if (canPrompt()) {
+    notes.push(
+      `It asks for ${run.missing.join(", ")} before anything is installed.`
+    );
+    return;
+  }
+  const refusal = missingOptionsRefusal(name, registration, given, run);
+  if (!planOnly) throw refusal;
+  notes.push(`A real run would refuse: ${refusal.what} ${refusal.next}`);
 }
 
 /** The config section: the entry and its diff, or why the file is left to the person. */
@@ -159,7 +172,7 @@ export async function configSection(
     return { file: shown, change: "from-entry", ...none };
   }
   const registration = declared.registration;
-  await checkOptions(read.name, registration, options, planOnly, notes);
+  checkOptions(read.name, registration, options, planOnly, notes);
   const values = shownOptions(registration, options.option ?? []);
   const entry = (local: string) => entryText(registration, local, values);
   const lines = {

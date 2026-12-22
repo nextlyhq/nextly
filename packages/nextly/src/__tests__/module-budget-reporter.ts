@@ -247,6 +247,26 @@ export const JUDGED_PROJECT = "nextly (isolated)";
  * structures load, pushed one more file over the line: the user field-name
  * check. No new edge reaches the registry or a dialect bundle. Measured 180
  * heavy files at most, under its pin.
+ * The heavy-file pin rose to 184 when two runs measured 181 before the rise
+ * to 182 above, and a tail mean of 1,736, which the tail's pin holds within its
+ * margin. Three files crossed the line, one of them the same field-name check:
+ * the widget cards (1,008 modules), the notices' email timing parity (1,009)
+ * and the user field-name check (1,001). None gained an import of its own;
+ * each reaches the trash's modules on a chain it already held, and the trash
+ * gained the modules that keep and restore what a cascade deletes with an
+ * entry (8, 8 and 1 of those counts).
+ * The pins rose to 207 and 1,804 when a run measured 204 heavy files and a
+ * tail mean of 1,769. Twenty-three files crossed the line, none by an import
+ * of its own: each already reached the service registry or a dialect bundle
+ * and sat just under it, and the graph behind that reach gained 28 modules
+ * between 0.0.2-alpha.105 and this pin. Thirteen are the migration snapshot
+ * proof split into one module per area, the same code in more files; the
+ * rest came a few at a time with the transaction bounds, the schema-change
+ * notice and its catch-up, the AI key test, shell completion, the text an
+ * earlier restore left, the one instance of several field groups, and the
+ * unavailable error. Eight of the 23 are the DI and widget tests that reach
+ * the trash, which gained what a cascade deletes. No one module explains the
+ * rise, so no narrower import in the tests trims it.
  * Each
  * pin is the higher measurement plus its margin, at
  * most the lower measurement plus it, so it holds on both. A run that
@@ -254,7 +274,7 @@ export const JUDGED_PROJECT = "nextly (isolated)";
  * the list is refreshed with them. The pins are edited by hand so that a
  * change to one is a line a reviewer reads; only the list has a command.
  */
-export const BUDGET = { heavyFiles: 182, tailMeanModules: 1_757 };
+export const BUDGET = { heavyFiles: 207, tailMeanModules: 1_804 };
 const MARGIN = { heavyFiles: 3, tailMeanModules: 35 };
 const PINNED_HEAVY_FILES = new URL(
   "./module-budget-heavy-files.json",
