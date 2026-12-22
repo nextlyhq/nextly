@@ -447,20 +447,6 @@ describe("the Usage page", () => {
     expect(screen.queryByRole("button", { name: /price for/ })).toBeNull();
   });
 
-  it("refuses a budget save while the budgets are read again after one, sending nothing", async () => {
-    answers({ refreshing: "/budgets" });
-    renderIn("light", <AIUsagePage />);
-    fireEvent.click(screen.getByRole("button", { name: "Change site budget" }));
-    fireEvent.change(screen.getByLabelText("Amount in US dollars"), {
-      target: { value: "35.50" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    expect((await screen.findByRole("alert")).textContent).toContain(
-      "The budgets are being read again"
-    );
-    expect(write).not.toHaveBeenCalled();
-  });
-
   it("refuses a budget save after the read again failed, sending nothing, and says so with Try again", async () => {
     answers({ refreshFailed: "/budgets" });
     renderIn("light", <AIUsagePage />);
@@ -539,6 +525,13 @@ describe("the Usage page", () => {
     expect(
       (screen.getByLabelText("Amount in US dollars") as HTMLInputElement).value
     ).toBe("40");
+  });
+
+  it("opens no budget draft while the budgets are read again, so none starts from the old amount", () => {
+    answers({ refreshing: "/budgets" });
+    renderIn("light", <AIUsagePage />);
+    fireEvent.click(screen.getByRole("button", { name: "Change site budget" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("saves a new price with every other price kept", async () => {

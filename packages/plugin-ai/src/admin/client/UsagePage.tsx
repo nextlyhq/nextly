@@ -163,6 +163,15 @@ function UsageReadFailure({
   );
 }
 
+/** Whether a read in hand is finished and succeeded: not being read again, not failed. */
+function isFresh(read: {
+  data?: unknown;
+  fetching: boolean;
+  error: Error | null;
+}): boolean {
+  return read.data !== undefined && !read.fetching && read.error === null;
+}
+
 /**
  * One whole-set save at a time across the page. The budgets and prices
  * routes replace their whole set, and a dialog's own lock goes with the
@@ -397,6 +406,7 @@ interface BudgetTarget {
 /** The page's open form, a budget's or a price's, if any. */
 function UsageForms({
   budgetFor,
+  budgetsFresh,
   priceFor,
   budgets,
   tasks,
@@ -418,8 +428,14 @@ function UsageForms({
   ) => Promise<string | null>;
   closeBudget: () => void;
   closePrice: () => void;
+  /** Whether the budgets in hand are a finished, successful read. */
+  budgetsFresh: boolean;
 }): JSX.Element | null {
   if (budgetFor !== null) {
+    // A draft starts from the amount in hand and keeps what is typed, so it
+    // opens only once the budgets are freshly read: during the read after a
+    // save, the amount in hand is the old one.
+    if (!budgetsFresh) return null;
     return (
       <BudgetDialog
         kind={budgetFor.kind}
@@ -543,6 +559,7 @@ export function AIUsagePage(): JSX.Element {
         savePrice={savePrice}
         closeBudget={() => setBudgetFor(null)}
         closePrice={() => setPriceFor(null)}
+        budgetsFresh={isFresh(budgets)}
       />
     </PageFrame>
   );
