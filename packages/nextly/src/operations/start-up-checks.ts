@@ -890,48 +890,58 @@ function textFieldsOf(input: unknown): Map<string, boolean> | undefined {
 const secretInputsProblems: DefinitionCheck = op => {
   const secrets: unknown = op.secretInputs;
   if (secrets === undefined) return [];
-  if (
-    !Array.isArray(secrets) ||
-    secrets.length === 0 ||
-    !secrets.every(
+  if (!isSecretInputList(secrets)) {
+    return [
+      `its secret inputs are ${quoted(secrets)}, not a list of { field, env } with an environment variable's name in upper case`,
+    ];
+  }
+  const fields = secrets.map(entry => entry.field);
+  return [
+    ...(new Set(fields).size === fields.length
+      ? []
+      : ["it names one secret input twice"]),
+    ...(op.chatExposed === true ||
+    (Array.isArray(op.doors) && op.doors.includes("chat"))
+      ? [
+          "it takes a secret input and runs on the chat door, which keeps what was said in it",
+        ]
+      : []),
+    ...fields.flatMap(field => secretFieldProblems(op, field)),
+  ];
+};
+
+/** Whether `secrets` is a non-empty list of { field, env }, each env a variable's name. */
+function isSecretInputList(
+  secrets: unknown
+): secrets is { field: string; env: string }[] {
+  return (
+    Array.isArray(secrets) &&
+    secrets.length > 0 &&
+    secrets.every(
       (entry: unknown) =>
         isFieldRecord(entry) &&
         isNonEmptyText(entry.field) &&
         typeof entry.env === "string" &&
         ENV_NAME_PATTERN.test(entry.env)
     )
-  ) {
-    return [
-      `its secret inputs are ${quoted(secrets)}, not a list of { field, env } with an environment variable's name in upper case`,
-    ];
-  }
-  const fields = (secrets as { field: string }[]).map(entry => entry.field);
-  const problems: string[] = [];
-  if (new Set(fields).size !== fields.length) {
-    problems.push("it names one secret input twice");
-  }
-  if (
-    op.chatExposed === true ||
-    (Array.isArray(op.doors) && op.doors.includes("chat"))
-  ) {
-    problems.push(
-      "it takes a secret input and runs on the chat door, which keeps what was said in it"
-    );
-  }
+  );
+}
+
+/** Why one secret field can't be one: taken as a word, or not a top-level text field. */
+function secretFieldProblems(op: OperationDefinition, field: string): string[] {
   const words = Array.isArray(op.positional) ? op.positional : [];
   const shape = textFieldsOf(op.input);
-  for (const field of fields) {
-    if (words.includes(field)) {
-      problems.push(`it takes its secret input ${quoted(field)} as a word`);
-    }
-    if (shape !== undefined && shape.get(field) !== true) {
-      problems.push(
-        `its secret input ${quoted(field)} is not a top-level text field of its input`
-      );
-    }
-  }
-  return problems;
-};
+  return [
+    ...(words.includes(field)
+      ? [`it takes its secret input ${quoted(field)} as a word`]
+      : []),
+    ...(shape !== undefined && shape.get(field) !== true
+      ? [
+          `its secret input ${quoted(field)} is not a top-level text field of its input`,
+        ]
+      : []),
+  ];
+}
 
 /** The mark of an act kept for a person: yes, or left out. */
 const personOnlyMarkProblems: DefinitionCheck = op =>
@@ -1082,16 +1092,20 @@ async function dryRunPlaceholderProblem(
   const input: Record<string, unknown> = { ...example.input };
   for (const secret of secrets) input[secret.field] = SECRET_NOT_READ;
   const fields = secrets.map(secret => quoted(secret.field)).join(", ");
-  let result: unknown;
   try {
-    result = await op.input["~standard"].validate(input);
+    const result: unknown = await op.input["~standard"].validate(input);
+    return hasIssues(result)
+      ? `its secret inputs (${fields}) refuse ${quoted(SECRET_NOT_READ)}, what a dry run sends in their place (checked with example "${example.summary}"), so every dry run of it would be refused`
+      : undefined;
   } catch (error) {
     const reason = error instanceof Error ? error.message : quoted(error);
     return `its example "${example.summary}" could not be checked with its secret inputs (${fields}) as a dry run sends them: ${reason}`;
   }
-  return isObject(result) && "issues" in result && result.issues !== undefined
-    ? `its secret inputs (${fields}) refuse ${quoted(SECRET_NOT_READ)}, what a dry run sends in their place (checked with example "${example.summary}"), so every dry run of it would be refused`
-    : undefined;
+}
+
+/** Whether a schema's answer lists issues, as a refusal does. */
+function hasIssues(result: unknown): boolean {
+  return isObject(result) && "issues" in result && result.issues !== undefined;
 }
 
 /**
