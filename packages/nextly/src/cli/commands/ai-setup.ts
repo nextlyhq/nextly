@@ -509,16 +509,7 @@ async function setUpOnSite(
   // written.
   const key = (await settledKey.write?.()) ?? settledKey.key;
   const runTest = !dryRun && options.test !== false && key.source !== "none";
-  // The writes, and Test my key, on a full start: only after every check.
-  const test =
-    dryRun || (changes.length === 0 && !runTest)
-      ? null
-      : await deps.onSite(false, async site => {
-          for (const change of changes) {
-            settled(await site.run(change.operation, change.input, false));
-          }
-          return runTest ? site.test() : null;
-        });
+  const test = dryRun ? null : await writeAndTest(deps, changes, runTest);
   return {
     target: "local",
     dryRun,
@@ -531,6 +522,24 @@ async function setUpOnSite(
     addToConfig: null,
     nextSteps: localNextSteps(key, { dryRun, runTest, root: deps.root }),
   };
+}
+
+/**
+ * The writes, and Test my key where it runs, on a full start: only after every check, and only
+ * where there is something to do.
+ */
+async function writeAndTest(
+  deps: SetupDeps,
+  changes: readonly SettingsChange[],
+  runTest: boolean
+): Promise<AIKeyTestReport | null> {
+  if (changes.length === 0 && !runTest) return null;
+  return deps.onSite(false, async site => {
+    for (const change of changes) {
+      settled(await site.run(change.operation, change.input, false));
+    }
+    return runTest ? site.test() : null;
+  });
 }
 
 /** What the checks on the plan-only start settle: every answer, and every change planned. */
