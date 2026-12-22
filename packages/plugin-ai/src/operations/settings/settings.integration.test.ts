@@ -23,6 +23,9 @@ import type { AISettingsSummary } from "nextly/ai-contract";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { aiPlugin } from "../../plugin";
+import { pipelineSiteOf } from "../../pipeline/register";
+import { pipelineRunner } from "../../pipeline/runner";
+import type { AIRuntime } from "../../runtime";
 
 /** Obviously fake keys: the server's for OpenAI, and one saved for Anthropic. */
 const SERVER_KEY = "sk-FAKE-server-key-000000000000Aa11";
@@ -39,6 +42,7 @@ describe.each(getConfiguredTestDialects())(
   (dialect: TestDialect) => {
     let site: TestNextly;
     let plugin: ReturnType<typeof aiPlugin>;
+    let runtime: AIRuntime | undefined;
     let ownerId = "";
     let editorId = "";
 
@@ -59,17 +63,24 @@ describe.each(getConfiguredTestDialects())(
       );
     };
 
-    /** The owner's summary, read with every fetch refused. */
+    /** The owner's summary, read with every fetch refused, the plugin's own transport included. */
     const summary = async (): Promise<AISettingsSummary | undefined> => {
       const fetch = vi
         .spyOn(globalThis, "fetch")
         .mockRejectedValue(new Error("the summary sent a request"));
+      // The transport core hands the plugin, through which every provider
+      // request goes: refused and counted too.
+      const transport = vi.fn(() =>
+        Promise.reject(new Error("the summary reached a provider"))
+      );
+      runtime?.useTransport(transport);
       try {
         return (
           await site.nextly.ai.status({ user: { id: ownerId }, settings: true })
         ).settings;
       } finally {
         expect(fetch).not.toHaveBeenCalled();
+        expect(transport).not.toHaveBeenCalled();
         fetch.mockRestore();
       }
     };
@@ -77,9 +88,16 @@ describe.each(getConfiguredTestDialects())(
     beforeAll(async () => {
       vi.stubEnv("OPENAI_API_KEY", SERVER_KEY);
       vi.stubEnv("NEXTLY_SECRET", SECRET);
-      plugin = aiPlugin({
-        providers: [{ kind: "openai" }, { kind: "anthropic" }],
-      });
+      // Whatever the machine's own shell sets: Anthropic's key is the one
+      // the suite saves, so none may come from the environment.
+      vi.stubEnv("ANTHROPIC_API_KEY", undefined);
+      plugin = aiPlugin(
+        { providers: [{ kind: "openai" }, { kind: "anthropic" }] },
+        started => {
+          runtime = started;
+          return pipelineRunner(started, { site: pipelineSiteOf(started) });
+        }
+      );
       site = await createTestNextly({
         ...(dialect === "sqlite" ? {} : { dialect }),
         seedPublic: true,
@@ -146,6 +164,59 @@ describe.each(getConfiguredTestDialects())(
       });
       expect(status.configured).toBe(true);
       expect(status.settings).toBeUndefined();
+    });
+
+    it("keeps both of two first budget changes made at once, on a site with no budgets yet", async () => {
+      await Promise.all([
+        runAsOwner("ai.budgets.set", { siteUsd: "7" }),
+        runAsOwner("ai.budgets.set", { perPersonUsd: "2" }),
+      ]);
+      const read = await summary();
+      expect(read?.budgets).toEqual([
+        {
+          scope: "site",
+          task: null,
+          limitMicroUsd: 7_000_000,
+          usedMicroUsd: 0,
+        },
+        {
+          scope: "per-person",
+          task: null,
+          limitMicroUsd: 2_000_000,
+          usedMicroUsd: null,
+        },
+      ]);
+      await runAsOwner("ai.budgets.set", {
+        siteUsd: "none",
+        perPersonUsd: "none",
+      });
+    });
+
+    it("keeps both of two budget changes made at once over saved budgets", async () => {
+      await runAsOwner("ai.budgets.set", { siteUsd: "10", perPersonUsd: "1" });
+      await Promise.all([
+        runAsOwner("ai.budgets.set", { siteUsd: "20" }),
+        runAsOwner("ai.budgets.set", { perPersonUsd: "5" }),
+      ]);
+      const read = await summary();
+      expect(read?.budgets).toEqual([
+        {
+          scope: "site",
+          task: null,
+          limitMicroUsd: 20_000_000,
+          usedMicroUsd: 0,
+        },
+        {
+          scope: "per-person",
+          task: null,
+          limitMicroUsd: 5_000_000,
+          usedMicroUsd: null,
+        },
+      ]);
+      await runAsOwner("ai.budgets.set", {
+        siteUsd: "none",
+        perPersonUsd: "none",
+      });
     });
 
     it("saves a role's model, the site budget and a key through the operations, read back by the summary", async () => {
