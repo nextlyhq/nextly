@@ -99,6 +99,41 @@ describe("accessWords", () => {
     ]);
   });
 
+  it("words each email it may send the site's owners, with why", () => {
+    expect(
+      accessWords({
+        access: {
+          superAdminEmails: [
+            {
+              event: "providers-changed",
+              label: "AI providers changed",
+              why: "content may go to a new provider",
+            },
+            {
+              event: "key-rotated",
+              label: "Key rotated",
+              why: "it signs requests",
+            },
+          ],
+        },
+      })
+    ).toEqual([
+      'emails the site\'s owners about "AI providers changed" (content may go to a new provider) and "Key rotated" (it signs requests)',
+    ]);
+  });
+
+  it("says when an installed package emails the owners about more than the plan showed", () => {
+    const email = { event: "e", label: "Something", why: "because" };
+    expect(
+      accessDifferences(
+        { access: {} },
+        { access: { superAdminEmails: [email] } }
+      )
+    ).toEqual([
+      'it also emails the site\'s owners about "Something" (because)',
+    ]);
+  });
+
   it("words every kind at once, in the plan's order", () => {
     expect(
       accessWords({

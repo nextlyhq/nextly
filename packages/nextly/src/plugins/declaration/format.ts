@@ -221,9 +221,28 @@ const CONFLICTING_FILE = z
   .strict();
 
 /**
+ * One email the plugin may send the site's owners, as its definition declares
+ * it in `contributes.superAdminEmails`: the event, what happened and why the
+ * owners must know, shown before anything is installed.
+ */
+const SUPER_ADMIN_EMAIL = z
+  .object({
+    event: z
+      .string()
+      .regex(
+        /^[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?$/,
+        "must be lowercase letters, digits and hyphens, 1 to 48 characters"
+      ),
+    label: text,
+    why: text,
+  })
+  .strict();
+
+/**
  * What the plugin may access, in the words of `capabilities` (`outbound`,
  * `timeoutSeconds`, `secrets`, `rawSql`, `login`) plus the content it reads
- * and writes and the public addresses it adds to the site.
+ * and writes, the public addresses it adds to the site, and the emails it may
+ * send the site's owners.
  */
 const ACCESS = z
   .object({
@@ -243,6 +262,16 @@ const ACCESS = z
     secrets: uniqueList(text).optional(),
     rawSql: z.boolean().optional(),
     login: z.boolean().optional(),
+    // Optional, so it keeps format 1: left out, the plugin emails no owner.
+    superAdminEmails: z
+      .array(SUPER_ADMIN_EMAIL)
+      .max(5, "must name at most 5 emails")
+      .refine(
+        emails =>
+          new Set(emails.map(email => email.event)).size === emails.length,
+        "names an event more than once"
+      )
+      .optional(),
   })
   .strict();
 
