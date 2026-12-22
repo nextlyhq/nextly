@@ -126,17 +126,18 @@ export interface ProviderChangeDeps {
   /** Writes the change's activity row. */
   record(change: ProviderChange): Promise<void>;
   /**
-   * Tells the site's owners, where the change adds a provider or changes an
-   * address, on a production site that isn't held.
+   * Tells the site's owners, called only where the change adds a provider or
+   * changes an address. Who is told, and on which sites, is the step's own
+   * decision; for now the step sends nothing (`emailNotSentYet`).
    */
   notify(change: ProviderChange): Promise<void>;
 }
 
 /**
  * Notices a change of the config's providers since the last start, and has
- * the one start that claims it record it: an activity row always, and the
- * owners told where content may now go somewhere new (`notify` decides who
- * and whether). The first start of all only keeps what it saw.
+ * the one start that claims it record it: an activity row always, and
+ * `notify` called where content may now go somewhere new. The first start of
+ * all only keeps what it saw.
  */
 export async function noticeProviderChanges(
   store: SeenSetStore,
