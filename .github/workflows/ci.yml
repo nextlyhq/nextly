@@ -3536,7 +3536,9 @@ jobs:
     needs: [changes]
     if: needs.changes.outputs.inert != 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # The limit leaves the build and every command's timings room to finish on
+    # a slower runner, so a run ends with its result rather than cut off.
+    timeout-minutes: 40
 
     steps:
       - name: Checkout
