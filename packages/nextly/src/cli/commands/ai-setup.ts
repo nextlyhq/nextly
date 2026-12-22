@@ -46,7 +46,7 @@
  * @experimental
  * @module cli/commands/ai-setup
  */
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 import type { Command } from "commander";
@@ -62,6 +62,7 @@ import {
 } from "../../domains/ai/ai-contract";
 import { NextlyError } from "../../errors/nextly-error";
 import type { OperationRunOutcome } from "../../operations/run/request";
+import { findConfigFile } from "../../shared/lib/config-file";
 import { createContext, type CommandContext } from "../context";
 import type { SiteRunAnswer } from "../door-client/site-run";
 import { runTargetOf } from "../door-client/target";
@@ -1274,8 +1275,8 @@ async function terminalAsker(
   };
 }
 
-/** Whether the project lists the AI package in its dependencies and names it in its config. */
-function projectHasPackage(
+/** Whether the project lists the AI package in its dependencies and names it in its config. @internal */
+export function projectHasPackage(
   root: string,
   configPath: string | undefined
 ): boolean {
@@ -1290,16 +1291,12 @@ function projectHasPackage(
       manifest.dependencies?.[AI_PACKAGE] !== undefined ||
       manifest.devDependencies?.[AI_PACKAGE] !== undefined;
     if (!listed) return false;
+    // The config file the loader itself reads: the one given, else the
+    // first of the names and folders it looks in (`src/`, `config/`).
     const config =
-      configPath ??
-      [
-        "nextly.config.ts",
-        "nextly.config.mts",
-        "nextly.config.js",
-        "nextly.config.mjs",
-      ]
-        .map(name => join(root, name))
-        .find(path => existsSync(path));
+      configPath === undefined
+        ? findConfigFile(root)
+        : resolve(root, configPath);
     return (
       config !== undefined && readFileSync(config, "utf8").includes(AI_PACKAGE)
     );

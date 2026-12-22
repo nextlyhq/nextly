@@ -16,6 +16,7 @@
  * the proposals without `--yes`, sets a budget by default, or prints the key in a refusal.
  */
 import {
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
@@ -36,6 +37,7 @@ import type { OperationRunOutcome } from "../../../operations/run/request";
 import { CliError } from "../../errors";
 import { createLogger } from "../../utils/logger";
 import {
+  projectHasPackage,
   runAISetupCommand,
   runSetup,
   type AISetupOptions,
@@ -720,4 +722,34 @@ describe("nextly ai setup's output", () => {
       }
     }
   );
+});
+
+describe("whether the project has the AI package", () => {
+  /** A project listing the package, with its config at `path` naming it. */
+  function project(path: string) {
+    writeFileSync(
+      join(root, "package.json"),
+      JSON.stringify({ dependencies: { "@nextlyhq/plugin-ai": "0.0.1" } })
+    );
+    mkdirSync(join(root, path, ".."), { recursive: true });
+    writeFileSync(
+      join(root, path),
+      'import { ai } from "@nextlyhq/plugin-ai";\nexport default { plugins: [ai({ providers: [{ kind: "openai" }] })] };\n'
+    );
+  }
+
+  it.each([
+    "nextly.config.ts",
+    "src/nextly.config.ts",
+    "config/nextly.config.ts",
+  ])("finds the config where the loader looks: %s", path => {
+    project(path);
+    expect(projectHasPackage(root, undefined)).toBe(true);
+  });
+
+  it("reads the config given by --config, from the project's folder", () => {
+    project("settings/site.config.ts");
+    expect(projectHasPackage(root, "settings/site.config.ts")).toBe(true);
+    expect(projectHasPackage(root, undefined)).toBe(false);
+  });
 });
