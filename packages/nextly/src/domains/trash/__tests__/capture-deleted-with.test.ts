@@ -16,16 +16,24 @@ const statements: SQL[] = [];
 let captured = 0;
 /** How many rows point at the deleted entry, of which the database answers up to the bound. */
 let pointing = 0;
+/** The ids the rows pointing at the deleted entry have, where not `kid-<n>`. */
+let pointingIds: string[] | undefined;
+/** Whether roots point at roots (a self-relation), rather than kids at roots. */
+let selfLinked = false;
 
 vi.mock("../../schema/pipeline/classifier/count-helpers", async original => ({
   ...(await original<object>()),
   querySqlRows: async (_db: unknown, _dialect: unknown, statement: SQL) => {
     statements.push(statement);
     const bound = boundOf(statement);
-    return Array.from(
-      { length: bound === undefined ? pointing : Math.min(bound, pointing) },
-      (_, n) => ({ id: `kid-${n}` })
-    );
+    const ids =
+      pointingIds ?? Array.from({ length: pointing }, (_, n) => `kid-${n}`);
+    // Each level answers the rows once: the walk goes on from what it took.
+    pointingIds = [];
+    pointing = 0;
+    return ids
+      .slice(0, bound === undefined ? ids.length : bound)
+      .map(id => ({ id }));
   },
 }));
 
@@ -33,9 +41,16 @@ vi.mock(
   "../../collections/services/entry-still-referenced",
   async original => ({
     ...(await original<object>()),
-    // Kids point at the deleted root, and nothing points at a kid.
+    // Kids point at the deleted root, and nothing points at a kid; or, in a
+    // self-relation, roots at roots.
     cascadingKeys: async (_db: unknown, _dialect: unknown, table: string) =>
-      table === "dc_roots" ? [{ table: "dc_kids", column: "root_id" }] : [],
+      table !== "dc_roots"
+        ? []
+        : [
+            selfLinked
+              ? { table: "dc_roots", column: "parent_id" }
+              : { table: "dc_kids", column: "root_id" },
+          ],
   })
 );
 
@@ -67,6 +82,13 @@ const tx = {
       fields: [],
       revalidate: null,
     },
+    {
+      id: "2",
+      slug: "roots",
+      tableName: "dc_roots",
+      fields: [],
+      revalidate: null,
+    },
   ],
 };
 
@@ -88,6 +110,8 @@ function captureRoot(mayDeleteWith?: (collection: string) => Promise<boolean>) {
 beforeEach(() => {
   statements.length = 0;
   captured = 0;
+  pointingIds = undefined;
+  selfLinked = false;
 });
 
 describe("reading what a delete takes with an entry", () => {
@@ -147,6 +171,39 @@ describe("asking whether the caller may delete what a delete takes", () => {
 
     expect(members).toHaveLength(3);
     expect(asked).toEqual(["kids"]);
+  });
+
+  it("asks about the deleted entry's own collection where it takes other entries of it", async () => {
+    // The delete was judged for the one entry it names: a rule may allow that
+    // one and not the others of its collection.
+    selfLinked = true;
+    pointingIds = ["child-1", "child-2"];
+    const asked: string[] = [];
+
+    const refused = await captureRoot(async collection => {
+      asked.push(collection);
+      return false;
+    }).then(
+      () => undefined,
+      (error: unknown) => error
+    );
+
+    expect(refused).toMatchObject({ code: "FORBIDDEN" });
+    expect(asked).toEqual(["roots"]);
+    expect(captured).toBe(0);
+  });
+
+  it("asks nothing of the deleted entry's own collection where the only entry of it found is the deleted one", async () => {
+    selfLinked = true;
+    pointingIds = ["root-1"];
+    const asked: string[] = [];
+
+    await captureRoot(async collection => {
+      asked.push(collection);
+      return false;
+    });
+
+    expect(asked).toEqual([]);
   });
 
   it("asks nothing where the delete takes no other entry", async () => {

@@ -46,6 +46,8 @@ import {
 import { lockingReads } from "../../../database/locking-reads";
 import { container } from "../../../di/container";
 import { dispatchCollections } from "../../../dispatcher/handlers/collection-dispatcher";
+import { buildClaims } from "../../../auth/jwt/claims";
+import { signAccessToken } from "../../../auth/jwt/sign";
 import { NextlyError } from "../../../errors/nextly-error";
 import type { CacheRevalidator } from "../../../revalidation/types";
 import { MEDIA_USAGE_TABLE } from "../../../schemas/media-usage/table-name";
@@ -62,6 +64,7 @@ import {
   type TestDialect,
   type TestNextly,
 } from "../../../plugins/test-nextly";
+import { createDynamicHandlers } from "../../../routeHandler";
 import { DynamicCollectionRegistryService } from "../../dynamic-collections/services/dynamic-collection-registry-service";
 import {
   junctionLinkColumnsOf,
@@ -116,6 +119,37 @@ afterEach(async () => {
   current = undefined;
   vi.unstubAllEnvs();
 });
+
+/** A REST call as `userId`, signed in: its status and JSON body. */
+async function restAs(
+  userId: string,
+  method: "DELETE",
+  path: string[]
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const token = await signAccessToken(
+    buildClaims({
+      userId,
+      email: `${userId}@example.test`,
+      name: userId,
+      image: null,
+      roleIds: [],
+      sessionEpoch: 0,
+    }),
+    process.env.NEXTLY_SECRET!
+  );
+  const request = new Request(`http://localhost/api/${path.join("/")}`, {
+    method,
+    headers: { origin: "http://localhost", cookie: `nextly_session=${token}` },
+  });
+  const res = await createDynamicHandlers()[method](request, {
+    params: Promise.resolve({ params: path }),
+  });
+  const text = await res.text();
+  return {
+    status: res.status,
+    body: text === "" ? {} : (JSON.parse(text) as Record<string, unknown>),
+  };
+}
 
 /**
  * A refusal as its caller is told it: its code, its message and its public
@@ -1541,11 +1575,14 @@ describe.each(getConfiguredTestDialects())(
     });
 
     it.each([
-      { way: "a delete", many: false },
-      { way: "a bulk delete", many: true },
-    ])(
+      { way: "a delete", via: "direct" },
+      { way: "a bulk delete", via: "bulk" },
+      // The route authorizes the entry's own collection; the walk still asks
+      // the person of every other collection it reaches.
+      { way: "a REST delete", via: "rest" },
+    ] as const)(
       "refuses $way, changing nothing and naming no collection, to a person who may not delete every collection it would take entries of",
-      async ({ many }) => {
+      async ({ via }) => {
         const t = await boot(dialect);
         const { author, book } = await authorWithBook(t);
         // May read and delete authors, and not books.
@@ -1560,7 +1597,21 @@ describe.each(getConfiguredTestDialects())(
         // The refusal each way answers it, or undefined where it deleted.
         const deleteAs = async (user: string) => {
           const as = { user: { id: user }, overrideAccess: false };
-          if (many) {
+          if (via === "rest") {
+            const { status, body } = await restAs(user, "DELETE", [
+              "collections",
+              AUTHORS,
+              "entries",
+              author,
+            ]);
+            if (status < 400) return undefined;
+            const { code, message } = body.error as {
+              code: unknown;
+              message: unknown;
+            };
+            return { code, message };
+          }
+          if (via === "bulk") {
             const [failure] = (
               await t.nextly.bulkDelete({
                 collection: AUTHORS,
@@ -1673,6 +1724,63 @@ describe.each(getConfiguredTestDialects())(
       );
     });
 
+    it("removes only the records the emptying judged, leaving one trashed while it ran", async () => {
+      const t = await boot(dialect);
+      const { author } = await authorWithBook(t);
+      await t.nextly.delete({ collection: AUTHORS, id: author });
+      const later = await make(t, AUTHORS, { name: "Later" });
+      // Another author is trashed as the removal's transaction opens, after
+      // the emptying judged which records it takes.
+      const transaction = t.adapter.transaction.bind(t.adapter);
+      let raced = false;
+      const opened = vi
+        .spyOn(t.adapter, "transaction")
+        .mockImplementation(async (...args) => {
+          if (!raced) {
+            raced = true;
+            await t.nextly.delete({ collection: AUTHORS, id: later });
+          }
+          return transaction(...args);
+        });
+
+      try {
+        const { removed } = (
+          await t.nextly.trash.empty({ collection: AUTHORS })
+        ).item;
+
+        expect(raced).toBe(true);
+        expect(removed.map(item => item.itemId)).toEqual([author]);
+      } finally {
+        opened.mockRestore();
+      }
+      expect(
+        (await t.nextly.trash.list({})).items.map(item => item.itemId)
+      ).toEqual([later]);
+    });
+
+    it("empties a selection naming more records than one statement binds, removing only those in the trash", async () => {
+      const t = await boot(dialect);
+      const kept = await make(t, AUTHORS, { name: "Kept" });
+      const gone = await make(t, AUTHORS, { name: "Gone" });
+      await t.nextly.delete({ collection: AUTHORS, id: kept });
+      await t.nextly.delete({ collection: AUTHORS, id: gone });
+      const record = (await t.nextly.trash.list({})).items.find(
+        item => item.itemId === gone
+      );
+      // More ids than PostgreSQL and MySQL bind in one statement (65,535).
+      const ids = [
+        String(record?.id),
+        ...Array.from({ length: 70_000 }, () => randomUUID()),
+      ];
+
+      const { removed } = (await t.nextly.trash.empty({ ids })).item;
+
+      expect(removed.map(item => item.itemId)).toEqual([gone]);
+      expect(
+        (await t.nextly.trash.list({})).items.map(item => item.itemId)
+      ).toEqual([kept]);
+    });
+
     it("counts in what an emptying would remove only the entries taken in collections the person may read, and says there are more", async () => {
       const t = await boot(dialect);
       const { author } = await authorWithBook(t);
@@ -1758,12 +1866,15 @@ describe.each(getConfiguredTestDialects())(
           overrideAccess: false,
         })
       ).item;
+      // Neither the value nor the collection is named to a person who may not
+      // read it: the field is under `deletedWith`.
       expect(asReader).toMatchObject({
         restored: false,
-        conflicts: [{ field: `${BOOKS}.isbn` }],
+        conflicts: [{ field: "deletedWith.isbn" }],
       });
       const [hidden] = asReader.restored ? [] : asReader.conflicts;
       expect(hidden).not.toHaveProperty("value");
+      expect(JSON.stringify(asReader)).not.toContain(BOOKS);
       // Trusted code is shown the value.
       expect((await t.nextly.trash.restore({ id: author })).item).toMatchObject(
         {
