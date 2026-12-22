@@ -48,6 +48,13 @@ export interface InstructionTarget {
 const NAME = /^[A-Za-z][A-Za-z0-9_-]{0,99}$/;
 
 /**
+ * A field name, spelled the same way and as long as core lets a field be
+ * named: up to 255 characters, as a component field, which keeps no
+ * column, may be.
+ */
+const FIELD_NAME = /^[A-Za-z][A-Za-z0-9_-]{0,254}$/;
+
+/**
  * An instruction's key: one per collection or Single and per field of one.
  * The collection holds it in a unique column, so two saves at once can
  * never leave two instructions for one target.
@@ -78,7 +85,7 @@ export function parseTarget(sent: {
   if (field === undefined || field === null || field === "") {
     return { target: { collection, field: null }, problem: null };
   }
-  if (typeof field !== "string" || !NAME.test(field)) {
+  if (typeof field !== "string" || !FIELD_NAME.test(field)) {
     return {
       target: null,
       problem:

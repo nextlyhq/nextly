@@ -43,6 +43,21 @@ describe("the protected terms a run's content uses", () => {
     ]);
   });
 
+  it("looks in a string however deeply it is nested, in reading order", () => {
+    let deep: unknown = "the Night Shift crew";
+    for (let level = 0; level < 500; level += 1) {
+      deep = level % 2 === 0 ? { inner: deep } : [deep];
+    }
+    const content = { first: "Harbor Roast", deep, last: "Autumn Loop" };
+
+    expect(textsOf(content)).toEqual([
+      "Harbor Roast",
+      "the Night Shift crew",
+      "Autumn Loop",
+    ]);
+    expect(termsFoundIn(["Night Shift"], content)).toEqual(["Night Shift"]);
+  });
+
   it("never runs a match from one value into the next", () => {
     expect(termsFoundIn(["Harbor Roast"], { a: "Harbor", b: "Roast" })).toEqual(
       []

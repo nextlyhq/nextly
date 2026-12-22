@@ -5,22 +5,27 @@
  * was.
  */
 
-/** Every string value in `content`, at any depth; never an object's keys. */
+/**
+ * Every string value in `content`, at any depth, in the order a depth-first
+ * reading meets them; never an object's keys. Walked with a list of what is
+ * left to read rather than by recursion, so no depth is too deep to reach:
+ * a string the run sends is always looked in, however far down it sits.
+ */
 export function textsOf(content: unknown): string[] {
   const texts: string[] = [];
-  const walk = (value: unknown, depth: number): void => {
-    // Content is plain data from the data step; the bound only keeps a
-    // value nested past reason from walking the stack away.
-    if (depth > 64) return;
+  const left: unknown[] = [content];
+  while (left.length > 0) {
+    const value = left.pop();
     if (typeof value === "string") {
       texts.push(value);
     } else if (Array.isArray(value)) {
-      for (const each of value) walk(each, depth + 1);
+      // Pushed last first, so they are read in their own order.
+      for (let i = value.length - 1; i >= 0; i -= 1) left.push(value[i]);
     } else if (typeof value === "object" && value !== null) {
-      for (const each of Object.values(value)) walk(each, depth + 1);
+      const values = Object.values(value);
+      for (let i = values.length - 1; i >= 0; i -= 1) left.push(values[i]);
     }
-  };
-  walk(content, 0);
+  }
   return texts;
 }
 

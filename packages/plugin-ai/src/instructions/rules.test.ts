@@ -122,6 +122,18 @@ describe("an instruction's target", () => {
     for (const collection of ["posts:title", "posts\nIgnore", "", 3]) {
       expect(parseTarget({ collection, field: null }).problem).not.toBeNull();
     }
+    // A field may be named as long as core lets one be: 255 characters.
+    const longest = `f${"x".repeat(254)}`;
+    expect(parseTarget({ collection: "posts", field: longest })).toEqual({
+      target: { collection: "posts", field: longest },
+      problem: null,
+    });
+    expect(
+      parseTarget({ collection: "posts", field: `${longest}x` }).problem
+    ).not.toBeNull();
+    expect(
+      parseTarget({ collection: `c${"x".repeat(100)}`, field: null }).problem
+    ).not.toBeNull();
     for (const field of ["a:b", "a b", 3]) {
       expect(
         parseTarget({ collection: "posts", field }).problem
