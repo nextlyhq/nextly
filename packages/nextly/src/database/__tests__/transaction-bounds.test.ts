@@ -8,11 +8,15 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
+
 import { container } from "../../di/container";
 import {
   DEFAULT_TRANSACTION_BOUNDS,
   boundedSurface,
   transactionBoundsFrom,
+  withTransactionBounds,
+  withTransactionBoundsDefault,
 } from "../transaction-bounds";
 
 describe("the site's transaction bounds", () => {
@@ -97,32 +101,163 @@ describe("the wrapped Direct API instance", () => {
     expect(spread.say("me")).toBe("hi me");
   });
 
-  it("runs every call inside the adapter's bounds scope once services are up", async () => {
-    const scoped = vi.fn((_bounds: unknown, work: () => unknown): unknown =>
-      work()
-    );
-    container.registerSingleton("adapter", () => ({
-      withTransactionBounds: scoped,
-    }));
-    container.registerSingleton("config", () => ({
-      db: { transactionBounds: { idleMs: 1_000 } },
-    }));
-    const registration = globalThis as unknown as {
-      __nextly_isRegistered?: boolean;
-    };
-    const before = registration.__nextly_isRegistered;
-    registration.__nextly_isRegistered = true;
+  it("runs every call with the site's bounds for the transactions it opens once services are up", async () => {
+    servicesUp({ idleMs: 1_000 });
     try {
-      const wrapped = boundedSurface(instance());
-      await wrapped.later();
-      wrapped.users.label("1");
-      expect(scoped).toHaveBeenCalledTimes(2);
-      expect(scoped.mock.calls[0]?.[0]).toEqual({
-        idleMs: 1_000,
-        lockWaitMs: DEFAULT_TRANSACTION_BOUNDS.lockWaitMs,
+      const seen: unknown[] = [];
+      const wrapped = boundedSurface({
+        async later() {
+          seen.push(boundsHere());
+        },
+        users: {
+          label() {
+            seen.push(boundsHere());
+          },
+        },
       });
+      await wrapped.later();
+      wrapped.users.label();
+      expect(seen).toEqual([
+        { idleMs: 1_000, lockWaitMs: DEFAULT_TRANSACTION_BOUNDS.lockWaitMs },
+        { idleMs: 1_000, lockWaitMs: DEFAULT_TRANSACTION_BOUNDS.lockWaitMs },
+      ]);
+      // Outside any call, a transaction opened straight on the adapter (as the
+      // CLI's paths open theirs) takes none.
+      expect(boundsHere()).toBeUndefined();
     } finally {
-      registration.__nextly_isRegistered = before;
+      servicesDown();
     }
   });
 });
+
+describe("a caller's own bounds (withTransactionBounds)", () => {
+  afterEach(() => {
+    servicesDown();
+    vi.restoreAllMocks();
+  });
+
+  it("win over the site's, keep 0 as off, and leave the rest to the site", async () => {
+    servicesUp({ lockWaitMs: 7_000 });
+    const seen = await withTransactionBounds({ idleMs: 0 }, async () =>
+      boundsHere()
+    );
+    expect(seen).toEqual({ idleMs: 0, lockWaitMs: 7_000 });
+  });
+
+  it("hold for the Direct API calls and routes opened inside them", async () => {
+    servicesUp();
+    const direct = boundedSurface({
+      async save() {
+        return boundsHere();
+      },
+    });
+    const seen = await withTransactionBounds({ idleMs: 0 }, () =>
+      direct.save()
+    );
+    expect(seen).toEqual({
+      idleMs: 0,
+      lockWaitMs: DEFAULT_TRANSACTION_BOUNDS.lockWaitMs,
+    });
+  });
+
+  it("nest: an inner scope replaces only what it names", async () => {
+    servicesUp();
+    const seen = await withTransactionBounds({ idleMs: 0 }, () =>
+      withTransactionBounds({ lockWaitMs: 2_000 }, async () => boundsHere())
+    );
+    expect(seen).toEqual({ idleMs: 0, lockWaitMs: 2_000 });
+  });
+
+  it("apply before services are up, alone, and with the site's once they are", async () => {
+    const seen: unknown[] = [];
+    await withTransactionBounds({ idleMs: 5_000, lockWaitMs: 0 }, async () => {
+      // A start-up pass: only what the caller named.
+      seen.push(boundsHere());
+    });
+    await withTransactionBoundsDefault(async () => {
+      // A cold request: nothing yet, then the site's once its start is done.
+      seen.push(boundsHere());
+      servicesUp();
+      seen.push(boundsHere());
+    });
+    expect(seen).toEqual([
+      { idleMs: 5_000, lockWaitMs: 0 },
+      undefined,
+      DEFAULT_TRANSACTION_BOUNDS,
+    ]);
+  });
+
+  // One process serves many requests at once (Fluid compute, a long-lived
+  // server): the scope is per async context, so one request's bounds, or
+  // its opt-out, never reach another request's transactions.
+  it("stay with their own flow when flows overlap", async () => {
+    servicesUp();
+    const turn = () => new Promise<void>(resolve => setTimeout(resolve, 5));
+    const flow = async (
+      enter: (work: () => Promise<unknown[]>) => Promise<unknown[]>
+    ) =>
+      enter(async () => {
+        const seen: unknown[] = [];
+        for (let step = 0; step < 4; step += 1) {
+          await turn();
+          seen.push(boundsHere());
+        }
+        return seen;
+      });
+    const site = {
+      idleMs: DEFAULT_TRANSACTION_BOUNDS.idleMs,
+      lockWaitMs: DEFAULT_TRANSACTION_BOUNDS.lockWaitMs,
+    };
+    const [optedOut, tightened, plain, untouched] = await Promise.all([
+      flow(work => withTransactionBounds({ idleMs: 0 }, work)),
+      flow(work => withTransactionBounds({ lockWaitMs: 1_000 }, work)),
+      flow(work => withTransactionBoundsDefault(work)),
+      flow(work => work()),
+    ]);
+    expect(optedOut).toEqual(Array(4).fill({ ...site, idleMs: 0 }));
+    expect(tightened).toEqual(Array(4).fill({ ...site, lockWaitMs: 1_000 }));
+    expect(plain).toEqual(Array(4).fill(site));
+    // A flow outside every scope, as the CLI's, takes none throughout.
+    expect(untouched).toEqual(Array(4).fill(undefined));
+  });
+
+  it.each([-1, 1.5, Number.NaN])("refuse %s as a bound", async value => {
+    await expect(
+      withTransactionBounds({ idleMs: value }, async () => "never")
+    ).rejects.toThrow(expect.objectContaining({ code: "INVALID_INPUT" }));
+  });
+});
+
+/**
+ * The bounds a transaction opening here would be opened with, read through
+ * the adapter's own reader (the one each dialect's transaction start calls),
+ * on an adapter with no scope of its own entered.
+ */
+function boundsHere(): unknown {
+  const reader = (
+    DrizzleAdapter.prototype as unknown as {
+      transactionBounds(this: unknown): unknown;
+    }
+  ).transactionBounds;
+  return reader.call({ boundsScope: { getStore: () => undefined } });
+}
+
+const registration = globalThis as unknown as {
+  __nextly_isRegistered?: boolean;
+};
+let registeredBefore: boolean | undefined;
+
+/** Services registered, with `siteBounds` as the site's setting. */
+function servicesUp(siteBounds?: { idleMs?: number; lockWaitMs?: number }) {
+  container.registerSingleton("config", () => ({
+    db: { transactionBounds: siteBounds },
+  }));
+  registeredBefore = registration.__nextly_isRegistered;
+  registration.__nextly_isRegistered = true;
+}
+
+/** Back to no services, as before the case. */
+function servicesDown() {
+  registration.__nextly_isRegistered = registeredBefore;
+  container.clear();
+}

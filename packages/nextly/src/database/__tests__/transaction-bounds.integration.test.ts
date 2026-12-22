@@ -15,8 +15,19 @@
  * - a save behind one that keeps working past the lock-wait bound is answered
  *   busy (DATABASE_BUSY, with a retry hint), not left waiting;
  * - a slow save that keeps sending statements is never cut by the idle bound;
- * - a transaction opened outside REST and the Direct API (straight on the
- *   adapter, as the CLI's paths do) is not held to them.
+ * - a script's Direct API writes commit, however long the script runs between
+ *   them: the bounds are on each transaction, not on the caller;
+ * - a save whose own in-transaction work idles past the idle bound commits
+ *   when it runs inside `withTransactionBounds({ idleMs: 0 }, …)`, the public
+ *   opt-out, and is ended without it;
+ * - the Schema Builder's save hold, taken from inside a bounded request, stays
+ *   kept past the idle bound: it is held on a session of its own, which the
+ *   bounds do not reach;
+ * - a request that starts the services itself (a cold worker) has the
+ *   transactions it opens after that bounded too;
+ * - reading the started instance from inside a transaction is not refused
+ *   when the start is done, even where it was made without `getNextly` and
+ *   no instance was cached yet: only waiting for a start not finished is.
  *
  * Self-skips without TEST_POSTGRES_URL.
  *
@@ -28,10 +39,17 @@ process.env.NEXTLY_SECRET =
 
 import { afterEach, describe, expect, it } from "vitest";
 
+import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
+
 import { defineCollection, text } from "../../config";
-import { createDynamicHandlers } from "../../routeHandler";
+import { saveHoldScope } from "../../domains/schema/builder-save/save-hold";
+import { assertSaveHoldKept } from "../../domains/schema/pipeline/save-hold-check";
 import { definePlugin } from "../../plugins/plugin-context";
 import { createTestNextly, type TestNextly } from "../../plugins/test-nextly";
+import { getCachedNextly } from "../../init";
+import { createDynamicHandlers } from "../../routeHandler";
+import { withTransactionBounds } from "../index";
+import { withTransactionBoundsDefault } from "../transaction-bounds";
 
 /** Suite-local slug: integration files share fixed system-table names. */
 const POSTS = "txbound_posts";
@@ -71,12 +89,14 @@ async function settledWithin(
 
 /**
  * What the in-transaction handler does with the next update of a post: nothing
- * (unset), stop for good ("stuck"), or keep sending statements for `forMs`
- * ("working"). Each setting is taken by the next update only.
+ * (unset), stop for good ("stuck"), keep sending statements for `forMs`
+ * ("working"), or wait `forMs` with none running and then send one ("idle",
+ * a hook awaiting a slow service). Each setting is taken by the next update
+ * only.
  */
 let next:
   | { kind: "stuck"; reached: () => void }
-  | { kind: "working"; forMs: number; reached: () => void }
+  | { kind: "working" | "idle"; forMs: number; reached: () => void }
   | null = null;
 
 /** Statements a working save sends, every 150 ms, inside its transaction. */
@@ -108,6 +128,11 @@ const handler = definePlugin({
       }
       const list = ctx.services.ownCollections
         .listEntriesInTransaction as unknown as ListInTransaction;
+      if (taken.kind === "idle") {
+        await sleep(taken.forMs);
+        await list(write.transaction, NOTES, { pagination: { limit: 1 } });
+        return;
+      }
       const until = Date.now() + taken.forMs;
       while (Date.now() < until) {
         await list(write.transaction, NOTES, { pagination: { limit: 1 } });
@@ -161,7 +186,7 @@ describe("transactions through REST and the Direct API keep the site's bounds (p
 
   /** Arm the next update and wait until its handler is reached. */
   function arm(
-    setting: { kind: "stuck" } | { kind: "working"; forMs: number }
+    setting: { kind: "stuck" } | { kind: "working" | "idle"; forMs: number }
   ): Promise<void> {
     return new Promise<void>(resolve => {
       next = { ...setting, reached: resolve };
@@ -333,19 +358,124 @@ describe("transactions through REST and the Direct API keep the site's bounds (p
     expect(row?.title).toBe("slow");
   }, 60_000);
 
-  it("holds a transaction opened straight on the adapter, as the CLI's paths do, to no bound", async () => {
-    const { t } = await boot();
-    const adapter = t.getService("adapter") as unknown as {
-      transaction<T>(
-        work: (tx: { execute(sql: string): Promise<unknown> }) => Promise<T>
-      ): Promise<T>;
-    };
-    const idleThenCommit = adapter.transaction(async tx => {
-      await tx.execute("SELECT 1");
-      await sleep(IDLE_MS * 2);
-      await tx.execute("SELECT 1");
-      return "committed";
+  // (a) A script's writes: each Direct API call is bounded on its own, so a
+  // script that runs longer than the bounds between its calls commits each.
+  it("commits a script's Direct API writes, however long it runs between them", async () => {
+    const { direct, id } = await boot();
+    await sleep(IDLE_MS * 2);
+    await direct.update({
+      collection: POSTS,
+      id,
+      data: { title: "from a script", _overwrite: true },
+      overrideAccess: true,
     });
-    await expect(idleThenCommit).resolves.toBe("committed");
+    const made = await direct.create({
+      collection: POSTS,
+      data: { title: "a second" },
+      overrideAccess: true,
+    });
+    const row = await direct.findByID({
+      collection: POSTS,
+      id,
+      overrideAccess: true,
+    });
+    expect(row?.title).toBe("from a script");
+    expect(made.item.id).toEqual(expect.any(String));
+  }, 60_000);
+
+  // (b) The public opt-out: a save whose own hook idles past the idle bound
+  // commits inside `withTransactionBounds({ idleMs: 0 }, …)`, and is ended
+  // without it.
+  it("commits a save that idles past the bound inside withTransactionBounds({ idleMs: 0 }), and ends it without", async () => {
+    const { direct, id } = await boot();
+
+    const bounded = arm({ kind: "idle", forMs: IDLE_MS * 2 });
+    const ended = direct.update({
+      collection: POSTS,
+      id,
+      data: { title: "ended", _overwrite: true },
+      overrideAccess: true,
+    });
+    ended.catch(() => undefined);
+    await bounded;
+    const endedOutcome = await settledWithin(ended, 20_000);
+    expect(endedOutcome.outcome).toBe("rejected");
+    expect(endedOutcome.error).toMatchObject({ code: "SERVICE_UNAVAILABLE" });
+
+    const reached = arm({ kind: "idle", forMs: IDLE_MS * 2 });
+    const optedOut = withTransactionBounds({ idleMs: 0 }, () =>
+      direct.update({
+        collection: POSTS,
+        id,
+        data: { title: "opted out", _overwrite: true },
+        overrideAccess: true,
+      })
+    );
+    await reached;
+    const outcome = await settledWithin(optedOut, 20_000);
+    expect(outcome.outcome).toBe("resolved");
+    const row = await direct.findByID({
+      collection: POSTS,
+      id,
+      overrideAccess: true,
+    });
+    expect(row?.title).toBe("opted out");
+  }, 60_000);
+
+  // (c) The Schema Builder's save hold, taken inside a bounded request (as a
+  // field delete's save takes it), is held on a session of its own: it stays
+  // kept past the idle bound, and is let go at its end.
+  it("keeps the Schema Builder's save hold past the idle bound when a bounded request takes it", async () => {
+    const { t } = await boot();
+    const adapter = t.getService("adapter") as unknown as DrizzleAdapter;
+    const scope = saveHoldScope({ warn: () => undefined });
+    try {
+      await withTransactionBoundsDefault(async () => {
+        await scope.take(adapter, { kind: "collection", slug: POSTS });
+        await sleep(IDLE_MS * 2);
+        const asked = await scope
+          .during(() => assertSaveHoldKept())
+          .then(
+            () => "kept",
+            (error: unknown) => error
+          );
+        expect(asked).toBe("kept");
+      });
+    } finally {
+      await scope.end();
+    }
+  }, 60_000);
+
+  it("reads the started instance inside a transaction when the start is done, though none was cached", async () => {
+    const { t } = await boot();
+    // Started through registerServices, as a route's request-path start is:
+    // no instance cached yet, and nothing left to wait for.
+    const adapter = t.getService("adapter") as unknown as {
+      transaction<T>(work: () => Promise<T>): Promise<T>;
+    };
+    const read = await adapter.transaction(async () => getCachedNextly());
+    expect(read).toBeDefined();
+  }, 60_000);
+
+  // A cold worker: the route handler enters its scope before the services
+  // exist, and the request starts them itself. The transactions it opens
+  // once they are registered are bounded all the same.
+  it("bounds the transactions a request opens after it started the services itself", async () => {
+    const outcome = await withTransactionBoundsDefault(async () => {
+      const { t } = await boot();
+      const adapter = t.getService("adapter") as unknown as {
+        transaction<T>(
+          work: (tx: { execute(sql: string): Promise<unknown> }) => Promise<T>
+        ): Promise<T>;
+      };
+      const idle = adapter.transaction(async tx => {
+        await tx.execute("SELECT 1");
+        await sleep(IDLE_MS * 2);
+        await tx.execute("SELECT 1");
+        return "committed";
+      });
+      return settledWithin(idle, 20_000);
+    });
+    expect(outcome.outcome).toBe("rejected");
   }, 60_000);
 });

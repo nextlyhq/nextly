@@ -42,8 +42,10 @@ describe("the bounds a pass transaction is opened with", () => {
     expect(passTransactionBounds("serve")).toEqual(PASS_TRANSACTION_BOUNDS);
     expect(passTransactionBounds(undefined)).toEqual(PASS_TRANSACTION_BOUNDS);
     // A build waits for a working holder; one that stops is ended by its own
-    // idle bound.
+    // idle bound. The lock wait is named off, so the site's default lock
+    // wait does not fill it in.
     expect(passTransactionBounds("build")).toEqual({
+      lockWaitMs: 0,
       idleMs: PASS_TRANSACTION_BOUNDS.idleMs,
     });
   });

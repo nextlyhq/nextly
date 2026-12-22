@@ -6,7 +6,11 @@
  */
 
 import { recordRefusalReason } from "../auth/access/refusal-message";
-import { isDatabaseBusy } from "../database/errors";
+import {
+  isDatabaseBusy,
+  isTransactionEndedByDatabase,
+  toDbError,
+} from "../database/errors";
 import { recordFlattenedError } from "../hooks/side-effect-warnings";
 
 import { afterCommittedWrite } from "./committed-write";
@@ -304,29 +308,19 @@ export function errorEnvelopeFields(
   // bound for a connection, and the caller should be told DATABASE_BUSY and
   // when to retry, not the 500 a service gives an unexpected failure.
   if (!NextlyError.is(error)) {
-    // A rule that could not run, re-wrapped on its way out of a transaction,
-    // keeps its own answer: the request ends saying which rule, not as a
-    // busy database or an internal error.
-    const couldNotRun = ruleCouldNotRunIn(error);
-    if (couldNotRun) {
-      recordFlattenedError(couldNotRun);
-      return error instanceof Error
-        ? withOriginalError(publicFieldsOf(couldNotRun), error)
-        : publicFieldsOf(couldNotRun);
-    }
-    if (!isDatabaseBusy(error)) {
+    // The answer a raw failure is known to deserve, if any; otherwise it
+    // leaves with its provenance alone.
+    const known = answerForRawFailure(error);
+    if (known === undefined) {
       return error instanceof Error ? withOriginalError({}, error) : {};
     }
-    // The busy answer's public fields, with the raw error kept as the
-    // envelope's original: it carries the driver's message and stack, and the
-    // error a boundary rebuilds logs only its immediate cause.
-    const busy = NextlyError.databaseBusy({
-      cause: error instanceof Error ? error : undefined,
-    });
-    recordFlattenedError(busy);
+    // Its public fields, with the raw error kept as the envelope's original:
+    // it carries the driver's message and stack, and the error a boundary
+    // rebuilds logs only its immediate cause.
+    recordFlattenedError(known);
     return error instanceof Error
-      ? withOriginalError(publicFieldsOf(busy), error)
-      : publicFieldsOf(busy);
+      ? withOriginalError(publicFieldsOf(known), error)
+      : publicFieldsOf(known);
   }
   // Kept for the operator before the detail is dropped. This function IS the
   // flattening for every path that uses it, so recording here covers them all
@@ -339,6 +333,33 @@ export function errorEnvelopeFields(
   // them opting in separately, which is how the first version of this reached
   // only the collection writes.
   return withOriginalError(publicFieldsOf(error), error);
+}
+
+/**
+ * The typed answer a raw failure (not a `NextlyError`) is known to deserve,
+ * or undefined for one that is simply unexpected:
+ * - a rule that could not run, re-wrapped on its way out of a transaction,
+ *   keeps its own answer: the request ends saying which rule, not as a busy
+ *   database or an internal error;
+ * - a transaction the database ended for sitting idle past its bound: the
+ *   save was rolled back, and the caller is told so (SERVICE_UNAVAILABLE), as
+ *   a collection write is. Only PostgreSQL has the bound, so its
+ *   classification reads the error;
+ * - a busy database: a connection or a lock waited out its bound, and the
+ *   caller is told DATABASE_BUSY and when to retry.
+ */
+function answerForRawFailure(error: unknown): NextlyError | undefined {
+  const couldNotRun = ruleCouldNotRunIn(error);
+  if (couldNotRun) return couldNotRun;
+  if (isTransactionEndedByDatabase(error)) {
+    return NextlyError.fromDatabaseError(toDbError("postgresql", error));
+  }
+  if (isDatabaseBusy(error)) {
+    return NextlyError.databaseBusy({
+      cause: error instanceof Error ? error : undefined,
+    });
+  }
+  return undefined;
 }
 
 /** The fields of an envelope that reach the caller, for a typed error. */

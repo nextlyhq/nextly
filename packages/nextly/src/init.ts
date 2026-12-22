@@ -802,11 +802,6 @@ export function registerNextlyStart(start: () => Promise<Nextly>): void {
  * @public
  */
 export async function getCachedNextly(): Promise<Nextly> {
-  // About to wait for a start that has not finished: never from inside an
-  // open transaction, which would sit idle holding its locks meanwhile.
-  if (!globalForInit.__nextly_cachedInstance) {
-    refuseStartWaitInsideTransaction("getCachedNextly()");
-  }
   let instance: Nextly | undefined;
   try {
     instance = await startedOrStarting();
@@ -853,8 +848,14 @@ async function startedOrStarting(): Promise<Nextly | undefined> {
     return globalForInit.__nextly_cachedInstance;
   }
   // Concurrent first-call: another caller is mid-init; share their Promise.
+  // Each branch from here that waits for a start not finished first refuses
+  // to from inside an open transaction, which would sit idle holding its
+  // locks meanwhile (`refuseStartWaitInsideTransaction`). The branches that
+  // read a finished start (cached, or built from registered services) wait
+  // for nothing and are not refused.
   const inFlight = startInFlight();
   if (inFlight) {
+    refuseStartWaitInsideTransaction("getCachedNextly()");
     return inFlight;
   }
 
@@ -865,6 +866,7 @@ async function startedOrStarting(): Promise<Nextly | undefined> {
   // done. A registration that fails rejects, with its own error.
   const registering = registrationInFlight();
   if (registering !== undefined && !isServicesRegistered()) {
+    refuseStartWaitInsideTransaction("getCachedNextly()");
     await registering;
     if (globalForInit.__nextly_cachedInstance) {
       return globalForInit.__nextly_cachedInstance;
@@ -894,6 +896,7 @@ async function startedOrStarting(): Promise<Nextly | undefined> {
   // own error, which says what is wrong.
   const failedStart = globalForInit.__nextly_failedStartOptions;
   if (failedStart !== undefined) {
+    refuseStartWaitInsideTransaction("getCachedNextly()");
     return getNextly(failedStart);
   }
 
@@ -906,6 +909,7 @@ async function startedOrStarting(): Promise<Nextly | undefined> {
   // Not after a shutdown, until the app starts Nextly again itself.
   const start = globalForInit.__nextly_start;
   if (start !== undefined && globalForInit.__nextly_stopped !== true) {
+    refuseStartWaitInsideTransaction("getCachedNextly()");
     return start();
   }
 

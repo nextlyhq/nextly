@@ -667,7 +667,35 @@ export abstract class DrizzleAdapter {
    * @returns The bounds in force here
    */
   protected transactionBounds(): TransactionBounds | undefined {
-    return this.boundsScope.getStore();
+    const own = this.boundsScope.getStore();
+    const resolve = flowBoundsScope().getStore();
+    const flow = resolve?.();
+    if (flow === undefined) return own;
+    // The flow's bounds first, then this adapter's own scope over them, so a
+    // scope entered on the adapter (a plugin's, the start-up passes') keeps
+    // the names it sets and the flow fills the rest.
+    return { ...definedBounds(flow), ...own };
+  }
+
+  /**
+   * Run `work` with every outermost transaction its flow opens, on any
+   * adapter, bounded by what `resolve` returns when that transaction opens:
+   * for a caller above the adapter that enters the flow before the adapter
+   * exists, such as a request that starts the services itself. `resolve` is
+   * asked at each transaction's start, so it can answer none until the
+   * caller's settings are known. A scope entered on the adapter
+   * (`withTransactionBounds`) inside replaces what it names.
+   *
+   * @experimental
+   * @param resolve - The bounds for a transaction opening now, or none
+   * @param work - The work whose transactions take them
+   * @returns What `work` returns, as it returns it
+   */
+  static withFlowTransactionBounds<T>(
+    resolve: () => TransactionBounds | undefined,
+    work: () => T
+  ): T {
+    return flowBoundsScope().run(resolve, work);
   }
 
   /** Each pool's reporting views, by method list (`observedPool`). Gone with the pool. */
@@ -4404,19 +4432,42 @@ function renderDefaultValue(value: unknown, columnName: string): string {
   );
 }
 
+/** The registered symbol the flow scope is kept under (`flowBoundsScope`). */
+const FLOW_BOUNDS_KEY: unique symbol = Symbol.for(
+  "nextly.adapter-drizzle.flow-bounds"
+);
+
 /**
- * The bounds `bounds` names: a positive whole number of milliseconds each,
- * the rest left out, so a scope inside another never unsets one by naming it
- * `undefined`, and nothing that is not a duration reaches a dialect's SQL.
+ * The flow scope `DrizzleAdapter.withFlowTransactionBounds` enters, one for
+ * the process: kept on `globalThis` under a registered symbol, so a second
+ * copy of this package (installed twice by a package manager) reads the same
+ * scope the first was entered with, and no flow's bounds are lost between
+ * the copy the core enters it with and the copy an adapter extends.
+ */
+function flowBoundsScope(): AsyncLocalStorage<
+  () => TransactionBounds | undefined
+> {
+  const holder = globalThis as typeof globalThis & {
+    [FLOW_BOUNDS_KEY]?: AsyncLocalStorage<() => TransactionBounds | undefined>;
+  };
+  holder[FLOW_BOUNDS_KEY] ??= new AsyncLocalStorage();
+  return holder[FLOW_BOUNDS_KEY];
+}
+
+/**
+ * The bounds `bounds` names: a whole number of milliseconds each, 0 for a
+ * bound turned off, the rest left out, so a scope inside another never unsets
+ * one by naming it `undefined`, and nothing that is not a duration reaches a
+ * dialect's SQL.
  */
 function definedBounds(bounds: TransactionBounds): TransactionBounds {
   const defined: TransactionBounds = {};
   for (const key of ["lockWaitMs", "idleMs"] as const) {
     const value = bounds[key];
     if (value === undefined) continue;
-    if (!Number.isSafeInteger(value) || value <= 0) {
+    if (!Number.isSafeInteger(value) || value < 0) {
       throw new RangeError(
-        `withTransactionBounds: ${key} must be a positive whole number of milliseconds.`
+        `withTransactionBounds: ${key} must be a whole number of milliseconds, 0 or more (0 turns the bound off).`
       );
     }
     defined[key] = value;

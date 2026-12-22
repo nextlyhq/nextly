@@ -14,6 +14,7 @@
  */
 import { describe, expect, it } from "vitest";
 
+import { buildSingleErrorResult } from "../../domains/singles/services/single-utils";
 import { NextlyError } from "../../errors/nextly-error";
 import { toDbError } from "../errors";
 
@@ -81,6 +82,70 @@ describe("a transaction the database ended at its idle bound", () => {
       // The database's own words never reach the caller; the code reaches the log.
       expect(answer.publicMessage).not.toContain("idle");
       expect(answer.logContext).toMatchObject({ dbCode: "25P03" });
+    }
+  });
+});
+
+/** What an adapter raises for a failed statement: its own error, the driver's code kept. */
+function adapterError(cause: Error): Error {
+  const code = (cause as { code?: string }).code;
+  return Object.assign(new Error(cause.message), {
+    name: "DatabaseError",
+    kind: "unknown",
+    code,
+    cause,
+  });
+}
+
+// A Single's write answers with whatever its work threw, through the shared
+// envelope, rather than through `toDbError`: the same bounds have to give it
+// the same answers a collection write gets.
+describe("a Single's write meeting the bounds", () => {
+  it.each([
+    [
+      "PostgreSQL 55P03",
+      pgError("55P03", "canceling statement due to lock timeout"),
+    ],
+    [
+      "MySQL 1205",
+      mysqlError("ER_LOCK_WAIT_TIMEOUT", 1205, "Lock wait timeout exceeded"),
+    ],
+  ] as const)("is answered busy with a retry hint (%s)", (_, error) => {
+    for (const thrown of [
+      error,
+      wrappedByDrizzle(error),
+      adapterError(error),
+    ]) {
+      const result = buildSingleErrorResult(thrown, "Could not save");
+      expect(result).toMatchObject({
+        success: false,
+        statusCode: 503,
+        code: "DATABASE_BUSY",
+        publicData: { retryAfterSeconds: expect.any(Number) },
+      });
+    }
+  });
+
+  it("is answered as a cancelled save when the database ended it idle (PostgreSQL 25P03)", () => {
+    const error = pgError(
+      "25P03",
+      "terminating connection due to idle-in-transaction timeout",
+      "FATAL"
+    );
+    for (const thrown of [
+      error,
+      wrappedByDrizzle(error),
+      adapterError(error),
+    ]) {
+      const result = buildSingleErrorResult(thrown, "Could not save");
+      expect(result).toMatchObject({
+        success: false,
+        statusCode: 503,
+        code: "SERVICE_UNAVAILABLE",
+      });
+      expect(result.message).toBe(
+        "This save took too long and was cancelled. Nothing was saved. Try again."
+      );
     }
   });
 });

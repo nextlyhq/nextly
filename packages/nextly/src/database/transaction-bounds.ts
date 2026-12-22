@@ -19,12 +19,17 @@
  *   bound on purpose: a save queued behind one whose process stopped goes
  *   through once the database ends that one, instead of failing first.
  *
- * A site changes them with `db.transactionBounds`; 0 turns a bound off. The
- * CLI's `nextly migrate` and `nextly db:sync` keep their own paths and are not
- * held to them.
+ * A site changes them with `db.transactionBounds`; 0 turns a bound off. Work
+ * that keeps a transaction open on purpose (a hook that waits on a network
+ * call, a script) runs inside {@link withTransactionBounds} with its own
+ * bounds, which win over the site's. The CLI's `nextly migrate` and
+ * `nextly db:sync` keep their own paths and are not held to them.
  *
  * @module database/transaction-bounds
  */
+import { AsyncLocalStorage } from "node:async_hooks";
+
+import { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import type { TransactionBounds } from "@nextlyhq/adapter-drizzle/types";
 
 import { container } from "../di/container";
@@ -67,12 +72,71 @@ export function transactionBoundsFrom(
   return bounds;
 }
 
-/** The adapter surface this needs: the scope that bounds a flow's transactions. */
-interface BoundingAdapter {
-  withTransactionBounds?<T>(
-    bounds: TransactionBounds,
-    work: () => Promise<T>
-  ): Promise<T>;
+/**
+ * The bounds the caller named with `withTransactionBounds`, for the calling
+ * flow: kept here rather than only in the adapter's scope, so the defaults a
+ * route or a Direct API call opens inside fill only the names the caller left
+ * out. 0 is kept: it is the caller turning a bound off.
+ */
+const explicitScope = new AsyncLocalStorage<TransactionBounds>();
+
+/** `bounds`' named values, each checked to be a whole number of ms, 0 or more. */
+function checkedBounds(bounds: TransactionBoundsConfig): TransactionBounds {
+  const checked: TransactionBounds = {};
+  for (const key of ["idleMs", "lockWaitMs"] as const) {
+    const value = bounds[key];
+    if (value === undefined) continue;
+    if (!Number.isSafeInteger(value) || value < 0) {
+      throw NextlyError.invalidInput({
+        message: `withTransactionBounds: ${key} must be a whole number of milliseconds, 0 or more (0 turns the bound off).`,
+        logContext: { key, value: String(value) },
+      });
+    }
+    checked[key] = value;
+  }
+  return checked;
+}
+
+/**
+ * @experimental Run `work` with every transaction it opens held to `bounds`
+ * instead of the site's `db.transactionBounds`, wherever it opens them: a
+ * Direct API call, a service, a hook the save runs.
+ *
+ * For work that keeps a transaction open on purpose for longer than the
+ * site's bounds allow: an in-transaction hook that waits on a network call,
+ * or a script that holds one open while it works. Name only what changes;
+ * 0 turns a bound off, and a bound left out keeps the site's value. A scope
+ * inside another replaces what it names and keeps the rest.
+ *
+ * ```ts
+ * import { getNextly, withTransactionBounds } from "nextly";
+ *
+ * const nextly = await getNextly();
+ * // One call: its hook may wait on a slow service between statements.
+ * await withTransactionBounds({ idleMs: 0 }, () =>
+ *   nextly.update({ collection: "orders", id, data })
+ * );
+ * ```
+ *
+ * The bounds are enforced by the database: on PostgreSQL both, on MySQL the
+ * lock wait (in whole seconds), on SQLite neither.
+ *
+ * @param bounds - `idleMs` and `lockWaitMs`, whole milliseconds; 0 is off
+ * @param work - The work whose transactions take the bounds
+ * @returns What `work` resolves to
+ * @throws NextlyError `INVALID_INPUT` when a bound is not a whole number of
+ *   milliseconds, 0 or more
+ */
+export async function withTransactionBounds<T>(
+  bounds: TransactionBoundsConfig,
+  work: () => Promise<T>
+): Promise<T> {
+  // Async, so a refused bound rejects the promise as the work's own failure
+  // would, rather than throwing at the call.
+  const named = checkedBounds(bounds);
+  return explicitScope.run({ ...explicitScope.getStore(), ...named }, () =>
+    withTransactionBoundsDefault(work)
+  );
 }
 
 /** The site's own setting, as the running services were registered with it. */
@@ -86,27 +150,36 @@ function configuredBounds(): TransactionBoundsConfig | undefined {
 
 /**
  * Run `work` with every outermost transaction it opens held to the site's
- * transaction bounds. A transaction joined to an open one keeps that one's
- * bounds, and a scope inside (the start-up passes') replaces what it names.
- * Before services are registered there is no adapter to scope yet, so `work`
- * runs as given; it registers them itself. What `work` returns is returned as
- * it is, promise or not.
+ * transaction bounds, with what the caller named in `withTransactionBounds`
+ * in place of the site's. A transaction joined to an open one keeps that
+ * one's bounds, and a scope entered on the adapter inside replaces what it
+ * names. What `work` returns is returned as it is, promise or not.
+ *
+ * The bounds are read when each transaction opens, not here, so work entered
+ * before the services are registered (a request that starts them itself)
+ * still has the transactions it opens once they are registered bounded. The
+ * transactions the start opens on its way are not held to the site's bounds,
+ * as the CLI's are not: only to what a caller named.
  */
 export function withTransactionBoundsDefault<T>(work: () => T): T {
-  if (!isServicesRegistered() || !container.has("adapter")) return work();
-  const adapter = container.get<BoundingAdapter>("adapter");
-  if (adapter.withTransactionBounds === undefined) return work();
-  const bounds = transactionBoundsFrom(configuredBounds());
-  if (bounds.idleMs === undefined && bounds.lockWaitMs === undefined) {
-    return work();
-  }
-  // The scope runs `work` and hands back whatever it returns, a value or a
-  // promise, so a synchronous call stays synchronous.
-  const run = adapter.withTransactionBounds.bind(adapter) as (
-    bounds: TransactionBounds,
-    work: () => T
-  ) => T;
-  return run(bounds, work);
+  return DrizzleAdapter.withFlowTransactionBounds(boundsOpeningNow, work);
+}
+
+/**
+ * The bounds a transaction opening now takes: what the caller named, and,
+ * once the services are registered, the site's for the rest. None where
+ * neither names a bound.
+ */
+function boundsOpeningNow(): TransactionBounds | undefined {
+  const named = explicitScope.getStore();
+  if (!isServicesRegistered()) return named;
+  const bounds: TransactionBounds = {
+    ...transactionBoundsFrom(configuredBounds()),
+    ...named,
+  };
+  return bounds.idleMs === undefined && bounds.lockWaitMs === undefined
+    ? undefined
+    : bounds;
 }
 
 /**

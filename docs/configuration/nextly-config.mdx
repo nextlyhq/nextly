@@ -329,6 +329,8 @@ They exist for a save whose process stops part way, for example a serverless ins
 
 The CLI's `nextly migrate` and `nextly db:sync` keep their own paths and are not held to these bounds.
 
+Work that keeps a transaction open on purpose, such as an in-transaction hook that waits on another service, lifts or changes them around itself with `withTransactionBounds` from `nextly`, per call or around a whole job or script. See [Transactions and their time limits](/docs/database/transactions).
+
 ---
 
 ### `rateLimit`
