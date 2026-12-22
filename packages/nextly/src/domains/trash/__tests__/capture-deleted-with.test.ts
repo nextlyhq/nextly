@@ -223,6 +223,34 @@ describe("asking whether the caller may delete what a delete takes", () => {
     expect(asked).toEqual([["kids", ["kid-0", "kid-1", "kid-2"]]]);
   });
 
+  it("finds which tables hold collections through the current-read view, not the transaction's snapshot", async () => {
+    pointing = 1;
+    const asked: string[] = [];
+    // The transaction's own reads answer from a snapshot taken before the
+    // kids' collection was made (MySQL at REPEATABLE READ); the current-read
+    // view sees it, as the foreign-key catalogue and the entry reads do.
+    const snapshot = { getDrizzle: () => ({}), select: async () => [] };
+
+    await captureDeletedWith(
+      snapshot as never,
+      tx as never,
+      { tableName: "dc_roots", entryId: "root-1", slug: "roots", needs: [] },
+      {
+        dialect: "mysql",
+        fieldGroupTables: [],
+        fieldGroups: [],
+        tableExists: async () => true,
+        mayDeleteWith: async collection => {
+          asked.push(collection);
+          return true;
+        },
+      }
+    );
+
+    expect(asked).toEqual(["kids"]);
+    expect(captured).toBe(1);
+  });
+
   it("asks nothing where the delete takes no other entry", async () => {
     pointing = 0;
     const asked: string[] = [];
