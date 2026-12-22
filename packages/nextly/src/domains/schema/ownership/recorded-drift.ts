@@ -26,6 +26,8 @@
  *   (`going-index-drops.ts`). The index goes with its column, as `nextly migrate`'s check of what a
  *   file removes allows (`removed-elements.ts`); the file's snapshots describe neither, so the
  *   database that holds it, and one that does not, both stand where the file's history says.
+ *   Such an index is left out with no owner row too: the file's DOWN makes it again once its column
+ *   is back, without the row the UP retired, and the file applied again drops it as before.
  *
  * @module domains/schema/ownership/recorded-drift
  */
@@ -180,21 +182,38 @@ export function withoutRecordedPluginElements(args: {
       if (rebuilt.has(folded(table.name)) || !described(table.name)) {
         return table;
       }
-      const recorded = pluginElementsOn(table.name, rows).filter(
-        element =>
-          ![before, target].some(side =>
-            describes(side, table.name, element)
-          ) &&
-          (!namesIdentifier(statements, element.name) ||
-            droppedWithItsColumn({
-              table,
-              element,
-              before,
-              target,
-              statements,
-              dialect,
-            }))
-      );
+      const undescribed = (element: { kind: ElementKind; name: string }) =>
+        ![before, target].some(side => describes(side, table.name, element));
+      const dropsAsGenerated = (element: { kind: ElementKind; name: string }) =>
+        droppedWithItsColumn({
+          table,
+          element,
+          before,
+          target,
+          statements,
+          dialect,
+        });
+      const owned = pluginElementsOn(table.name, rows);
+      const recorded = [
+        ...owned.filter(
+          element =>
+            undescribed(element) &&
+            (!namesIdentifier(statements, element.name) ||
+              dropsAsGenerated(element))
+        ),
+        // An index the file drops as a generated file drops one going with its column, whose row
+        // is gone: a run of the file's DOWN made it again without the row the UP retired.
+        ...(table.indexes ?? [])
+          .map(index => ({ kind: "index" as const, name: index.name }))
+          .filter(
+            element =>
+              !owned.some(
+                each => each.kind === "index" && each.name === element.name
+              ) &&
+              undescribed(element) &&
+              dropsAsGenerated(element)
+          ),
+      ];
       if (recorded.length === 0) return table;
       return tableWithout(table, (kind, element) =>
         recorded.some(each => each.kind === kind && each.name === element.name)

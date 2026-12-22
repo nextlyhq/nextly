@@ -352,7 +352,14 @@ export function deletionsOfOperations(
     op.type === "drop_table"
       ? [{ kind: "table", table: op.tableName }]
       : op.type === "drop_column"
-        ? [{ kind: "column", table: op.tableName, column: op.columnName }]
+        ? [
+            {
+              kind: "column",
+              table: op.tableName,
+              column: op.columnName,
+              dropped: true,
+            },
+          ]
         : []
   );
 }
@@ -507,7 +514,9 @@ export async function indexesGoingWithRemoval(
 async function judgeRemoval(
   args: RemovalCheck
 ): Promise<{ going: GoingWithColumn[]; taken: Taken[] }> {
-  const { tablesRemoved, columnsRemoved, written } = removalOf(args.deletions);
+  const { tablesRemoved, columnsRemoved, columnsDropped, written } = removalOf(
+    args.deletions
+  );
   if (written.size === 0) return { going: [], taken: [] };
 
   const going: GoingWithColumn[] = [];
@@ -542,7 +551,7 @@ async function judgeRemoval(
         element,
         schema,
         removedBy,
-        { tablesRemoved, columnsRemoved, spellings },
+        { tablesRemoved, columnsRemoved, columnsDropped, spellings },
         going
       );
       if (one !== undefined) found.push(one);
@@ -551,6 +560,7 @@ async function judgeRemoval(
       ...(await keysTaken(args, schema, removedBy, found, {
         tablesRemoved,
         columnsRemoved,
+        columnsDropped,
         spellings,
       }))
     );
@@ -562,15 +572,20 @@ async function judgeRemoval(
 /**
  * The tables and the columns the deletions remove, by folded table name, and each table as the
  * change wrote it: two of one name where it touches both. A column of a table removed whole is not
- * counted again; one of Nextly's own tables is not counted at all.
+ * counted again; one of Nextly's own tables is not counted at all. Of the columns, those the change
+ * drops outright (`dropped`), apart from those whose values a type change or a key rewrites: only
+ * with a dropped column does a removed plugin's index go (`goesWithRemovedColumns`).
  */
 function removalOf(deletions: readonly Deletion[]): {
   tablesRemoved: Set<string>;
   columnsRemoved: Map<string, Set<string>>;
+  columnsDropped: Map<string, Set<string>>;
   written: Map<string, Set<string>>;
 } {
   const tablesRemoved = new Set<string>();
   const columnsRemoved = new Map<string, Set<string>>();
+  // Of those, the columns the change drops outright, not ones whose values it only rewrites.
+  const columnsDropped = new Map<string, Set<string>>();
   const written = new Map<string, Set<string>>();
   for (const deletion of deletions) {
     if (deletion.core === true) continue;
@@ -583,10 +598,18 @@ function removalOf(deletions: readonly Deletion[]): {
       const columns = columnsRemoved.get(table) ?? new Set<string>();
       columns.add(fold(deletion.column));
       columnsRemoved.set(table, columns);
+      if (deletion.dropped === true) {
+        const dropped = columnsDropped.get(table) ?? new Set<string>();
+        dropped.add(fold(deletion.column));
+        columnsDropped.set(table, dropped);
+      }
     }
   }
-  for (const table of tablesRemoved) columnsRemoved.delete(table);
-  return { tablesRemoved, columnsRemoved, written };
+  for (const table of tablesRemoved) {
+    columnsRemoved.delete(table);
+    columnsDropped.delete(table);
+  }
+  return { tablesRemoved, columnsRemoved, columnsDropped, written };
 }
 
 /** The refusal of a change that takes `taken`, naming each element, its owner and its table. */
@@ -754,10 +777,10 @@ export async function refuseRunRemovingOthersElements(args: {
 }
 
 /**
- * The indexes in `going` that SQLite still holds when their column's drop runs: no statement before
- * that drop, in `earlier` (the run's earlier statements) or in `statements` up to it, drops the
- * index or rebuilds its table. SQLite refuses to drop a column an index stands on. A drop that comes
- * after the column's is too late. Where `statements` drop the column with no statement of its own
+ * The indexes in `going` that SQLite still holds when their column's drop runs, from the run's earlier
+ * statements (`earlier`) and `statements` up to that drop, read in order (`standsAfter`). SQLite
+ * refuses to drop a column an index stands on. A drop that comes after the column's is too late, and
+ * one followed by a create of the index puts it back. Where `statements` drop the column with no statement of its own
  * (a rebuild of its table), every one of them counts. Elsewhere none is left: PostgreSQL and MySQL
  * drop the index with its column.
  */
@@ -776,13 +799,42 @@ export function indexesLeftStanding(args: {
       ...args.earlier,
       ...(at === -1 ? args.statements : args.statements.slice(0, at)),
     ];
-    const rebuilt = rebuiltTables(before, args.dialect).map(table =>
-      fold(table)
-    );
-    return (
-      !rebuilt.includes(fold(index.table)) && !dropsIndex(before, index.name)
-    );
+    return standsAfter(before, index, args.dialect);
   });
+}
+
+/**
+ * Whether the index still stands once `statements` have run, read in their order: it stands at the
+ * start, a drop of it or a rebuild of its table takes it away, and a create of an index of its name
+ * puts it back. The last of them decides.
+ */
+function standsAfter(
+  statements: readonly string[],
+  index: GoingWithColumn,
+  dialect: SupportedDialect
+): boolean {
+  let stands = true;
+  for (const [at, statement] of statements.entries()) {
+    // A rebuild is a block of statements; one starting here takes the table's indexes with it.
+    const rebuilt = rebuiltTables(statements.slice(at, at + 4), dialect);
+    if (rebuilt.some(table => fold(table) === fold(index.table))) {
+      stands = false;
+    } else if (dropsIndex([statement], index.name)) {
+      stands = false;
+    } else if (createsIndex(statement, index.name)) {
+      stands = true;
+    }
+  }
+  return stands;
+}
+
+/** Whether `statement` creates an index named `name`. */
+function createsIndex(statement: string, name: string): boolean {
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(
+    `^\\s*CREATE\\s+(?:UNIQUE\\s+)?INDEX\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?["\`\\[]?${escaped}["\`\\]]?(?![\\w$])`,
+    "i"
+  ).test(statement);
 }
 
 /**
@@ -965,7 +1017,13 @@ async function elementTaken(
   if (removed.size === 0 || element.kind === "column") return undefined;
   const found = await standsOnRemoved(args, element, schema, removed);
   if (found === undefined) return undefined;
-  return takenOrGoing(args.sources, element, found, removed, removedBy, going);
+  // Only a column the change drops outright takes an index with it; one whose type changes stays.
+  const dropped = new Set(
+    [...(removal.columnsDropped.get(at) ?? [])].filter(column =>
+      removed.has(column)
+    )
+  );
+  return takenOrGoing(args.sources, element, found, dropped, removedBy, going);
 }
 
 /**
@@ -1143,6 +1201,8 @@ async function keysTaken(
 interface Removal {
   tablesRemoved: ReadonlySet<string>;
   columnsRemoved: ReadonlyMap<string, ReadonlySet<string>>;
+  /** Of `columnsRemoved`, those the change drops outright (`removalOf`). */
+  columnsDropped: ReadonlyMap<string, ReadonlySet<string>>;
   spellings: ReadonlyMap<string, TableSpellings>;
 }
 
