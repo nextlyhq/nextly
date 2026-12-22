@@ -832,12 +832,10 @@ async function keepProtectedStoredInstances(params: {
         )
       : await keptInstanceList(name, sent, storedRows, slugOf, params);
     if (kept !== undefined) {
-      params.data[name] = asHeld(
-        kept,
-        params.heldIn?.[name],
-        storedRows,
-        slugOf
-      );
+      params.data[name] = asHeld(kept, params.heldIn?.[name], storedRows, {
+        holdsOne,
+        slugOf,
+      });
     }
     await keepProtectedNestedInstances(
       params,
@@ -853,21 +851,28 @@ async function keepProtectedStoredInstances(params: {
 
 /**
  * `kept`, the value a removal keeps, with each stored instance it puts back as the held change
- * holds it: the held instance of that id, or the field's one instance of that kind held without
- * one, under the stored id. An instance the change no longer holds is put back as stored.
+ * holds it: the held instance of that id, or, where the field holds one instance, its one of that
+ * kind held without an id, under the stored id. In a list, a row held without an id is a new row.
+ * An instance the change no longer holds is put back as stored.
  */
 function asHeld(
   kept: unknown,
   heldValue: unknown,
   storedRows: readonly Record<string, unknown>[],
-  slugOf: (row: Record<string, unknown>) => string | undefined
+  field: {
+    /** Whether the field holds one instance, whose one held without an id is the stored one. */
+    holdsOne: boolean;
+    slugOf: (row: Record<string, unknown>) => string | undefined;
+  }
 ): unknown {
+  const { holdsOne, slugOf } = field;
   const heldRows = rowsOf(heldValue);
   const held = (row: Record<string, unknown>): Record<string, unknown> => {
     if (!storedRows.includes(row)) return row;
     const same =
       heldRows.find(h => typeof h.id === "string" && h.id === row.id) ??
-      (heldRows.length === 1 &&
+      (holdsOne &&
+      heldRows.length === 1 &&
       namesNoInstance(heldRows[0]) &&
       slugOf(heldRows[0]) === slugOf(row)
         ? heldRows[0]
