@@ -30,17 +30,19 @@ export const DEFAULT_VIEW_PAGE_SIZE = 25;
 export const MAX_VIEW_PAGE_SIZE = 50;
 
 /**
- * Who saved or changed a document, as the trail recorded them: their kind
- * (a person, an API key, ...) and the name it recorded, or none once the
- * person's identity was erased.
+ * Who saved or changed a document, as the trail recorded them: the actor's
+ * id and kind (a person, an API key, ...), the name it recorded, and when the
+ * person's identity was erased. The same fields the dashboard's activity rows
+ * carry, so the admin names the actor by its one rule for an activity actor.
  *
  * @experimental
  */
 export interface ViewChanger {
+  userId: string;
   actorType: ActivityLogEntry["actorType"];
-  name: string | null;
-  /** The person's identity was erased: no name is shown for them. */
-  erased?: true;
+  /** The recorded name; null once the person's identity was erased. */
+  userName: string | null;
+  identityErasedAt: string | null;
 }
 
 /**
@@ -87,9 +89,13 @@ export interface ContentViewPage {
 
 /** A trail entry's actor, as a View names it. */
 export function changerOf(entry: ActivityLogEntry): ViewChanger {
-  return entry.identityErasedAt
-    ? { actorType: entry.actorType, name: null, erased: true }
-    : { actorType: entry.actorType, name: entry.userName };
+  return {
+    userId: entry.userId,
+    actorType: entry.actorType,
+    // An erased person's name is never handed on, whatever the row holds.
+    userName: entry.identityErasedAt ? null : entry.userName,
+    identityErasedAt: entry.identityErasedAt,
+  };
 }
 
 /**

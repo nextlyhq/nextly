@@ -1,11 +1,12 @@
 /**
  * The Content panel, top to bottom: one box, "Search or jump to…", that opens
  * the command palette and never filters the panel (`PaletteSearchBox`); the
- * person's Recent items (`RecentItems`), hidden when they have none; the
- * Views' place, which today holds "Waiting for my review" where reviews can
- * wait for the reader; then the Content menu's headings as the server arranges
- * them for the reader (`ContentCollections`). Pinned takes its place between
- * the Views and the headings as it arrives. Each
+ * Views, lists across all the reader's content (`ContentViews`: Recently
+ * edited, Drafts, Scheduled for a reader of releases, and Waiting for my
+ * review where reviews can wait for the reader); the person's Recent items
+ * (`RecentItems`), hidden when they have none; then the Content menu's
+ * headings as the server arranges them for the reader (`ContentCollections`).
+ * Each
  * of the site's groups holds its collections and Singles together; the types
  * that name none sit under Collections and then Singles; a plugin placed in
  * the menu has a folded group of its own.
@@ -20,8 +21,6 @@ import { type JSX, type MouseEvent, useCallback } from "react";
 
 import { usePluginMatchCounts } from "@admin/components/features/dashboard/PluginMenuItems";
 import { SectionErrorFallback } from "@admin/components/shared/error-fallbacks/SectionErrorFallback";
-import { Link } from "@admin/components/ui/link";
-import { ROUTES } from "@admin/constants/routes";
 import { useContentMenuGroups } from "@admin/hooks/queries/useContentMenu";
 import {
   useKeepLastListOf,
@@ -35,6 +34,7 @@ import {
 } from "@admin/hooks/useSidebarContentLists";
 
 import { ContentCollections } from "./ContentCollections";
+import { ContentViews } from "./ContentViews";
 import { useContentFolds } from "./lib/content-folds";
 import { PanelGhostRows } from "./RailColumn";
 import { RECENT_IN_PANEL, RecentItems } from "./RecentItems";
@@ -70,10 +70,11 @@ interface ContentPanelProps {
 }
 
 /**
- * The panel's headings as the server arranges them, and whether it leads with
- * "Waiting for my review", known together. The review scope is read beside the
- * arrangement so the panel draws the link and the headings in one go: a link
- * arriving after the headings pushed every one of them down. The person's
+ * The panel's headings as the server arranges them, and whether its Views
+ * offer "Waiting for my review", known together. The review scope is read
+ * beside the arrangement so the panel draws the Views and the headings in one
+ * go: a row arriving after the headings pushed every one of them down. The
+ * Views' numbers are no part of it: they fill in as they arrive. The person's
  * folds are read beside them too, so a folded heading is drawn folded the
  * first time, never open and then closed. `arranging` holds while any of the
  * answers is on its way; a preferences read that failed draws the folds this
@@ -135,6 +136,18 @@ export function ContentPanel({
     <div className="space-y-4 px-4 py-6">
       <PaletteSearchBox />
 
+      {/* Drawn with the headings, once the review scope says whether Waiting
+          for my review is among them; their numbers never hold the panel.
+          Outside the Content nav, as Recent is, with its own landmark. */}
+      {waiting ? null : (
+        <ContentViews
+          leadsWithReviews={leadsWithReviews}
+          isActive={isActive}
+          folds={folds}
+          onClickCapture={keepLastList}
+        />
+      )}
+
       <ContentReadFailure lists={[collections, singles]} />
 
       {/* Outside the Content nav: opening a recent item is not choosing the
@@ -156,53 +169,25 @@ export function ContentPanel({
           // the review scope or the recent items are on their way.
           <PanelGhostRows />
         ) : (
-          <>
-            {leadsWithReviews ? (
-              <WaitingForReviewLink isActive={isActive} />
-            ) : null}
-            <ContentCollections
-              groups={groups.data ?? []}
-              listed={{
-                collections: collections.items,
-                singles: singles.items,
-                plugin: pluginTotals,
-              }}
-              available={{ collections: hasCollections, singles: hasSingles }}
-              // Complete, not merely loaded: counts are drawn only once every
-              // page of a kind has arrived.
-              complete={{
-                collections: collections.isComplete,
-                singles: singles.isComplete,
-              }}
-              isActive={isActive}
-              folds={folds}
-            />
-          </>
+          <ContentCollections
+            groups={groups.data ?? []}
+            listed={{
+              collections: collections.items,
+              singles: singles.items,
+              plugin: pluginTotals,
+            }}
+            available={{ collections: hasCollections, singles: hasSingles }}
+            // Complete, not merely loaded: counts are drawn only once every
+            // page of a kind has arrived.
+            complete={{
+              collections: collections.isComplete,
+              singles: singles.isComplete,
+            }}
+            isActive={isActive}
+            folds={folds}
+          />
         )}
       </nav>
     </div>
-  );
-}
-
-/**
- * The panel's lead link, "Waiting for my review", drawn where anything can
- * ever wait for the reader's review: any stage, of any collection or Single,
- * whose next step they may take. It opens what waits for them, in the lists
- * they already use. The panel decides whether to draw it, from the review
- * scope it reads beside the arrangement.
- */
-function WaitingForReviewLink({
-  isActive,
-}: {
-  isActive: (href?: string, exact?: boolean) => boolean;
-}): JSX.Element {
-  return (
-    <Link
-      href={ROUTES.CONTENT_WAITING}
-      aria-current={isActive(ROUTES.CONTENT_WAITING, true) ? "page" : undefined}
-      className="block rounded-md px-2 py-1.5 text-sm font-medium text-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring aria-[current=page]:bg-accent"
-    >
-      Waiting for my review
-    </Link>
   );
 }

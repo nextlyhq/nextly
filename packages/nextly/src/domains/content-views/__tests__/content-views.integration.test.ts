@@ -86,7 +86,12 @@ interface ViewRow {
   title: string;
   status?: string;
   at: string;
-  by?: { actorType: string; name: string | null; erased?: true } | null;
+  by?: {
+    userId: string;
+    actorType: string;
+    userName: string | null;
+    identityErasedAt: string | null;
+  } | null;
   action?: "publish" | "unpublish";
   release?: { id: string; title: string } | null;
 }
@@ -446,7 +451,12 @@ describe.each(getConfiguredTestDialects())("on %s", (dialect: TestDialect) => {
       slug: PAGES,
       title: "Page draft",
       status: "draft",
-      by: { actorType: "user", name: BEN.name },
+      by: {
+        userId: BEN.id,
+        actorType: "user",
+        userName: BEN.name,
+        identityErasedAt: null,
+      },
     });
     expect(adminRows[0]!.at).toBe(at(20).toISOString());
   });
@@ -668,7 +678,7 @@ describe.each(getConfiguredTestDialects())("on %s", (dialect: TestDialect) => {
 
     const rows = await walk("recent", admin);
     expect(
-      rows.map(row => [row.entryId, row.by?.name ?? null, row.at])
+      rows.map(row => [row.entryId, row.by?.userName ?? null, row.at])
     ).toEqual([
       [page, BEN.name, at(30).toISOString()],
       [post, ANA.name, at(40).toISOString()],

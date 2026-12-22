@@ -271,7 +271,7 @@ export function singleLeftFrom(value: unknown): string | null {
 /** The address a kept last list names, or null for one this admin has no page for. */
 function lastListHref(
   lastList: string,
-  reviewsOffered: boolean,
+  offered: { reviews: boolean; scheduled: boolean },
   singleHref: (slug: string) => string
 ): string | null {
   const at = lastList.indexOf(":");
@@ -281,11 +281,31 @@ function lastListHref(
     return buildRoute(ROUTES.COLLECTION_ENTRIES, { slug });
   }
   if (kind === "single") return singleHref(slug);
-  // The one View the panel offers today, while reviews can wait for the reader.
-  if (kind === "view" && slug === "waiting" && reviewsOffered) {
-    return ROUTES.CONTENT_WAITING;
-  }
+  if (kind === "view") return viewHref(slug, offered);
   return null;
+}
+
+/**
+ * The page of one of the panel's Views, while the panel offers it to the
+ * reader: Recently edited and Drafts to everyone, Scheduled to a reader of
+ * releases, and Waiting for my review while reviews can wait for them.
+ */
+function viewHref(
+  name: string,
+  offered: { reviews: boolean; scheduled: boolean }
+): string | null {
+  switch (name) {
+    case "recent":
+      return ROUTES.CONTENT_RECENT;
+    case "drafts":
+      return ROUTES.CONTENT_DRAFTS;
+    case "scheduled":
+      return offered.scheduled ? ROUTES.CONTENT_SCHEDULED : null;
+    case "waiting":
+      return offered.reviews ? ROUTES.CONTENT_WAITING : null;
+    default:
+      return null;
+  }
 }
 
 /** A Content menu item's own page: a collection's list or a Single, where it opens. */
@@ -429,6 +449,7 @@ export function contentLanding({
   lists,
   available,
   reviewsOffered,
+  scheduledOffered = false,
   isPinned = () => false,
   leaving = null,
   pluginItemHrefs = [],
@@ -447,6 +468,8 @@ export function contentLanding({
   available: ContentKinds<boolean>;
   /** Whether "Waiting for my review" is offered to this reader. */
   reviewsOffered: boolean;
+  /** Whether the Scheduled View is offered to this reader: a reader of releases. */
+  scheduledOffered?: boolean;
   /** Whether the reader pinned an item, which the panel draws first in its run. */
   isPinned?: (item: ContentMenuItem) => boolean;
   /** The slug of the Single the person is leaving, never landed on. */
@@ -489,7 +512,11 @@ export function contentLanding({
     lastList !== left &&
     keptListReadable(lastList, lists, available)
   ) {
-    const href = lastListHref(lastList, reviewsOffered, singleHref);
+    const href = lastListHref(
+      lastList,
+      { reviews: reviewsOffered, scheduled: scheduledOffered },
+      singleHref
+    );
     if (href !== null && opensHere(href)) return { kind: "open", href };
   }
   // The panel draws a pinned row first: the first item waits for the pins.

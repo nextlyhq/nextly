@@ -13,8 +13,10 @@ import { useState } from "react";
 
 import { waitingForWords } from "@admin/components/features/entries/review/review-words";
 import type { StagedPart } from "@admin/components/features/entries/review/StageShape";
-import { useEveryNavCollection } from "@admin/hooks/queries/useCollections";
-import { useEverySingle } from "@admin/hooks/queries/useSingles";
+import {
+  contentTypeKey,
+  useContentTypeLabels,
+} from "@admin/hooks/queries/useContentTypeLabels";
 import {
   useWorkflowEntities,
   workflowMayHold,
@@ -94,7 +96,7 @@ function waitingRow(
   labels: ReadonlyMap<string, string>
 ): WaitingRow {
   const { scopeKind, scopeSlug, entryId } = item.document;
-  const label = labels.get(`${scopeKind}:${scopeSlug}`) ?? scopeSlug;
+  const label = labels.get(contentTypeKey(scopeKind, scopeSlug)) ?? scopeSlug;
   return {
     key: `${scopeKind}:${scopeSlug}:${entryId}:${item.part ?? "-"}`,
     title: item.title ?? "Untitled",
@@ -181,21 +183,8 @@ export function useWaitingForMe({
     enabled: before !== undefined,
   });
   const counted = before === undefined ? meta : counting.data?.meta;
-  const collections = useEveryNavCollection();
-  const singles = useEverySingle();
-  const labels = new Map<string, string>([
-    // A collection by its name as the sidebar shows it: the plural label, which names the list.
-    ...(collections.data ?? []).map(
-      each =>
-        [
-          `collection:${each.name}`,
-          each.labels?.plural || each.label || each.name,
-        ] as [string, string]
-    ),
-    ...(singles.data ?? []).map(
-      each => [`single:${each.slug}`, each.label] as [string, string]
-    ),
-  ]);
+  // Each type by the name the sidebar shows for it.
+  const labels = useContentTypeLabels();
   return {
     rows: (query.data?.items ?? []).map(item => waitingRow(item, labels)),
     total: counted?.total ?? 0,
@@ -206,4 +195,32 @@ export function useWaitingForMe({
     isLoading: query.isLoading,
     error: query.error ?? null,
   };
+}
+
+/**
+ * How many parts wait for the reader now, for the Content panel's Waiting for my review row: the
+ * waiting list's own total, read from its first page of one row, so the number and the list are
+ * the same count. `atLeast` where the list counted only so far ("1000+"); `count` is null until it
+ * is known or where it could not be read, and no number is drawn then.
+ *
+ * Kept under the waiting list's root, so a move that refreshes the list refreshes it too. Many rows
+ * of the panel are drawn while it is read, so a read that failed is not asked again as each one
+ * mounts (`retryOnMount: false`) and is asked once more at most.
+ */
+export function useWaitingCount({ enabled }: { enabled: boolean }): {
+  count: number | null;
+  atLeast: boolean;
+} {
+  const query = useQuery({
+    queryKey: waitingKeys.page(1, 1, null),
+    queryFn: () => fetchWaitingForMe({ page: 1, limit: 1 }),
+    enabled,
+    staleTime: 60 * 1000,
+    retry: 1,
+    retryOnMount: false,
+  });
+  const meta = query.data?.meta;
+  return meta === undefined
+    ? { count: null, atLeast: false }
+    : { count: meta.total, atLeast: meta.totalCapped === true };
 }

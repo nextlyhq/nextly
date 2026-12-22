@@ -9,6 +9,7 @@ import { type JSX, useEffect, useId, useRef } from "react";
 
 import { Clock } from "@admin/components/icons";
 import { Link } from "@admin/components/ui/link";
+import { ROUTES } from "@admin/constants/routes";
 import {
   type RecentItem,
   recentItemHref,
@@ -82,6 +83,16 @@ export function RecentItems({
           );
         })}
       </SidebarMenu>
+      {/* The panel lists the last few only; the rest of what was edited
+          lately, by anyone, is in the Recently edited View. */}
+      <Link
+        href={ROUTES.CONTENT_RECENT}
+        // Named for where it leads; the name keeps the words it draws.
+        aria-label="Show all recently edited"
+        className="block rounded-md px-3 py-1 text-xs font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        Show all
+      </Link>
     </nav>
   );
 }

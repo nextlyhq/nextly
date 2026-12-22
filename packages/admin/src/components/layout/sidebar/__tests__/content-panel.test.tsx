@@ -52,6 +52,7 @@ import {
   nameHoldsDrawnText,
 } from "@admin/__tests__/helpers/label-in-name";
 import type { ContentMenuGroup } from "@admin/services/collectionApi";
+import { CONTENT_VIEW_COUNTS_PATH } from "@admin/services/contentViewsApi";
 import type { AdminBranding } from "@admin/types/branding";
 
 type FixtureCollection = {
@@ -112,8 +113,29 @@ function preferencesRead(answer: () => Promise<unknown>): void {
   api.get.mockImplementation(path =>
     path === MY_PREFERENCES_PATH
       ? answer()
-      : Promise.reject(new Error(`unexpected ${path}`))
+      : path === CONTENT_VIEW_COUNTS_PATH
+        ? views.counts()
+        : Promise.reject(new Error(`unexpected ${path}`))
   );
+}
+
+/**
+ * The Views' numbers as the server answers them, made when the read is sent:
+ * none of either unless a test says otherwise.
+ */
+const views = vi.hoisted(() => ({
+  counts: (): Promise<unknown> =>
+    Promise.resolve({
+      drafts: { count: 0, atLeast: false },
+      scheduled: { count: 0, atLeast: false },
+    }),
+}));
+
+/** How many times the Views' numbers were asked for. */
+function countsReads(): number {
+  return api.get.mock.calls.filter(
+    ([path]) => path === CONTENT_VIEW_COUNTS_PATH
+  ).length;
 }
 
 /** A promise settled from outside, for a read still on its way. */
@@ -260,14 +282,25 @@ vi.mock("@admin/hooks/useSidebarContentLists", async () => {
     }),
   };
 });
-const scope = vi.hoisted(() => ({ reviews: false, pending: false }));
+const scope = vi.hoisted(() => ({
+  reviews: false,
+  pending: false,
+  /** How many parts wait for the reader, as the waiting list counts them. */
+  waiting: 0,
+}));
 vi.mock("@admin/hooks/queries/useWaitingForMe", () => ({
   // A pending scope answers nothing yet, as a read on its way does.
   useWaitingScope: () =>
     scope.pending
       ? { data: undefined, isPending: true }
       : { data: { reviews: scope.reviews, stages: 0 }, isPending: false },
+  useWaitingCount: ({ enabled }: { enabled: boolean }) =>
+    enabled
+      ? { count: scope.waiting, atLeast: false }
+      : { count: null, atLeast: false },
 }));
+/** Whether the reader may read releases, by the admin's one releases capability. */
+const releases = vi.hoisted(() => ({ readable: true }));
 vi.mock("@admin/context/providers/BrandingProvider", () => ({
   useBranding: () => lists.branding,
 }));
@@ -280,6 +313,7 @@ vi.mock("@admin/hooks/useCurrentUserPermissions", async () => {
     useCurrentUserPermissions: () => ({
       hasPermission: () => true,
       canAccessCollection: () => true,
+      capabilities: { canViewReleases: releases.readable },
     }),
   };
 });
@@ -403,6 +437,31 @@ function contentNav() {
   return screen.getByRole("navigation", { name: "Content" });
 }
 
+/** The panel's Views, under the box. */
+function viewsNav() {
+  return screen.getByRole("navigation", { name: "Views" });
+}
+
+/** The Views' links, each by its name and where it leads, in order. */
+function viewLinks(): Array<[string, string | null]> {
+  return within(viewsNav())
+    .queryAllByRole("link")
+    .map(link => [
+      link.getAttribute("aria-label") ?? link.textContent ?? "",
+      link.getAttribute("href"),
+    ]);
+}
+
+/** The person's recent items answered with `items` when the panel asks. */
+function recentAnswered(items: unknown[]): void {
+  const others = api.get.getMockImplementation();
+  api.get.mockImplementation(path =>
+    path.startsWith("/me/recent")
+      ? Promise.resolve({ items })
+      : (others?.(path) ?? Promise.reject(new Error(`unexpected ${path}`)))
+  );
+}
+
 /** The neutral rows the panel draws where its headings will be. */
 function ghostRows() {
   return within(contentNav()).queryAllByTestId("panel-ghost-row");
@@ -455,6 +514,13 @@ beforeEach(() => {
   lists.branding = {};
   scope.reviews = false;
   scope.pending = false;
+  scope.waiting = 0;
+  releases.readable = true;
+  views.counts = () =>
+    Promise.resolve({
+      drafts: { count: 0, atLeast: false },
+      scheduled: { count: 0, atLeast: false },
+    });
   client = newClient();
   api.get.mockReset();
   api.patch.mockReset();
@@ -472,19 +538,20 @@ afterEach(() => {
 });
 
 describe("ContentPanel — Waiting for my review", () => {
-  it("leads with Waiting for my review where anything can wait for the reader, opening the waiting view", async () => {
+  it("offers Waiting for my review among the Views where anything can wait for the reader, opening the waiting view", async () => {
     scope.reviews = true;
     await renderPanel();
 
-    expect(outline()[0]).toBe("Waiting for my review");
     expect(
-      within(contentNav()).getByRole("link", { name: "Waiting for my review" })
+      within(viewsNav()).getByRole("link", { name: "Waiting for my review" })
     ).toHaveAttribute("href", "/admin/content/waiting");
+    // Moved into the Views: the Content navigation leads with its headings.
+    expect(outline()[0]).toBe("Collections 2");
   });
 
-  it("holds its headings back while the review scope is on its way, then draws the link above them in one go", async () => {
-    // The headings first and the link a moment later moved every heading down
-    // by the link's height: the panel keeps its neutral rows until both are known.
+  it("holds the Views and the headings back while the review scope is on its way, then draws them in one go", async () => {
+    // The headings first and the row a moment later moved every heading down
+    // by the row's height: the panel keeps its neutral rows until both are known.
     // The preferences and the recent items are known before the panel draws,
     // so its neutral rows here wait on the review scope alone.
     await preferencesKnown();
@@ -495,11 +562,14 @@ describe("ContentPanel — Waiting for my review", () => {
 
     expect(outline()).toEqual([]);
     expect(ghostRows().length).toBeGreaterThan(0);
+    expect(screen.queryByRole("navigation", { name: "Views" })).toBeNull();
 
     scope.pending = false;
     rerender(<Panel />);
 
-    expect(outline()[0]).toBe("Waiting for my review");
+    expect(
+      within(viewsNav()).getByRole("link", { name: "Waiting for my review" })
+    ).toBeInTheDocument();
     expect(heading("Collections")).toBeInTheDocument();
     expect(
       within(contentNav()).queryAllByTestId("panel-ghost-row")
@@ -511,9 +581,174 @@ describe("ContentPanel — Waiting for my review", () => {
     await renderPanel();
 
     expect(
-      within(contentNav()).queryByRole("link", {
-        name: "Waiting for my review",
+      within(viewsNav()).queryByRole("link", {
+        name: /^Waiting for my review/,
       })
+    ).not.toBeInTheDocument();
+  });
+});
+
+describe("ContentPanel — Views", () => {
+  it("lists Recently edited, Drafts, Scheduled and Waiting for my review, each opening its View", async () => {
+    scope.reviews = true;
+    await renderPanel();
+
+    expect(viewLinks()).toEqual([
+      ["Recently edited", "/admin/content/recent"],
+      ["Drafts", "/admin/content/drafts"],
+      ["Scheduled", "/admin/content/scheduled"],
+      ["Waiting for my review", "/admin/content/waiting"],
+    ]);
+  });
+
+  it("offers Scheduled only to a reader of releases, and only where the server lists it", async () => {
+    releases.readable = false;
+    await renderPanel();
+    expect(viewLinks().map(([name]) => name)).toEqual([
+      "Recently edited",
+      "Drafts",
+    ]);
+    cleanup();
+
+    // A reader the server shows no releases to: its numbers leave Scheduled out.
+    releases.readable = true;
+    client = newClient();
+    views.counts = () =>
+      Promise.resolve({
+        drafts: { count: 0, atLeast: false },
+        scheduled: null,
+      });
+    await renderPanel();
+    await waitFor(() =>
+      expect(viewLinks().map(([name]) => name)).toEqual([
+        "Recently edited",
+        "Drafts",
+      ])
+    );
+  });
+
+  it("shows a View's number only above none, as N+ where the server counted only so far", async () => {
+    scope.reviews = true;
+    scope.waiting = 4;
+    views.counts = () =>
+      Promise.resolve({
+        drafts: { count: 99, atLeast: true },
+        scheduled: { count: 0, atLeast: false },
+      });
+    await renderPanel();
+
+    await waitFor(() =>
+      expect(
+        within(viewsNav()).getByRole("link", { name: "Drafts, 99+" })
+      ).toBeInTheDocument()
+    );
+    // Its name holds the words it draws, its number apart from its label.
+    const drafts = within(viewsNav()).getByRole("link", {
+      name: "Drafts, 99+",
+    });
+    expect(nameHoldsDrawnText("Drafts, 99+", drawnText(drafts))).toBe(true);
+    // None scheduled: the row draws no number at all, rather than a 0.
+    expect(
+      within(viewsNav()).getByRole("link", { name: "Scheduled" })
+    ).toHaveTextContent(/^Scheduled$/);
+    expect(
+      within(viewsNav()).getByRole("link", { name: "Waiting for my review, 4" })
+    ).toBeInTheDocument();
+    // Recently edited has no number.
+    expect(
+      within(viewsNav()).getByRole("link", { name: "Recently edited" })
+    ).toHaveTextContent(/^Recently edited$/);
+  });
+
+  it("draws the whole panel while the Views' numbers are on their way", async () => {
+    // A read that never answers: nothing else waits for it.
+    views.counts = () => new Promise(() => {});
+    await renderPanel();
+
+    expect(heading("Collections")).toBeInTheDocument();
+    expect(viewLinks().map(([name]) => name)).toEqual([
+      "Recently edited",
+      "Drafts",
+      "Scheduled",
+    ]);
+    expect(viewsNav()).toHaveAttribute("aria-busy", "true");
+  });
+
+  it("draws the rest of the panel when the Views' numbers fail, asks a bounded number of times, and asks again on Try again", async () => {
+    views.counts = () => Promise.reject(new Error("offline"));
+    const { rerender, unmount } = await renderPanel();
+
+    // The rows and the headings are drawn; only the numbers are missing.
+    expect(heading("Collections")).toBeInTheDocument();
+    expect(heading("Singles")).toBeInTheDocument();
+    expect(viewLinks().map(([name]) => name)).toEqual([
+      "Recently edited",
+      "Drafts",
+      "Scheduled",
+    ]);
+    await waitFor(
+      () =>
+        expect(
+          within(viewsNav()).getByText("Numbers didn't load.")
+        ).toBeInTheDocument(),
+      { timeout: 4000 }
+    );
+    const failedAfter = countsReads();
+    // The read and one more try at most.
+    expect(failedAfter).toBeLessThanOrEqual(2);
+
+    // Drawn again, and mounted again (a move between pages): the failed read
+    // is not asked again by every row that observes it.
+    rerender(<Panel />);
+    unmount();
+    render(<Panel />);
+    await waitFor(() => expect(ghostRows()).toHaveLength(0));
+    render(<Panel />);
+    await settle();
+    expect(countsReads()).toBe(failedAfter);
+
+    // Try again asks once more.
+    views.counts = () =>
+      Promise.resolve({
+        drafts: { count: 2, atLeast: false },
+        scheduled: { count: 0, atLeast: false },
+      });
+    await userEvent.click(
+      within(
+        screen.getAllByRole("navigation", { name: "Views" })[0]!
+      ).getByRole("button", { name: "Try again" })
+    );
+    await waitFor(() =>
+      expect(
+        screen.getAllByRole("link", { name: "Drafts, 2" }).length
+      ).toBeGreaterThan(0)
+    );
+    expect(countsReads()).toBe(failedAfter + 1);
+  });
+
+  it("keeps a View opened from the panel as the person's last list", async () => {
+    await renderPanel();
+
+    fireEvent.click(within(viewsNav()).getByRole("link", { name: "Drafts" }));
+
+    await waitFor(() =>
+      expect(api.patch).toHaveBeenCalledWith(
+        MY_PREFERENCES_PATH,
+        expect.objectContaining({ contentLastList: "view:drafts" })
+      )
+    );
+  });
+
+  it("folds the Views by their heading, as the headings fold", async () => {
+    await renderPanel();
+    const fold = within(viewsNav()).getByRole("button", { name: "Views" });
+    expect(fold).toHaveAttribute("aria-expanded", "true");
+
+    await userEvent.click(fold);
+
+    expect(fold).toHaveAttribute("aria-expanded", "false");
+    expect(
+      within(viewsNav()).queryByRole("link", { name: "Drafts" })
     ).not.toBeInTheDocument();
   });
 });
@@ -687,19 +922,31 @@ describe("ContentPanel", () => {
     expect(outline()).toEqual(["Collections 1", "Posts"]);
   });
 
-  it("draws, top to bottom, the box, then the Views' place, then the headings", async () => {
+  it("draws, top to bottom, the box, then the Views, then Recent, then the headings", async () => {
     scope.reviews = true;
+    recentAnswered([
+      {
+        targetType: "single",
+        targetSlug: "homepage",
+        entryId: "",
+        title: "Homepage",
+        openedAt: "2026-12-01T00:00:00.000Z",
+      },
+    ]);
     await renderPanel();
 
     const box = screen.getByRole("button", { name: /^Search or jump to…/ });
-    // The box sits above the panel's navigation, which it is not part of.
-    expect(
-      box.compareDocumentPosition(contentNav()) &
-        Node.DOCUMENT_POSITION_FOLLOWING
-    ).toBeTruthy();
-    // The Views' place leads the navigation, the headings after it.
+    const recent = await screen.findByRole("navigation", { name: "Recent" });
+    // Each part follows the one above it in the document.
+    const follows = (above: Element, below: Element) =>
+      Boolean(
+        above.compareDocumentPosition(below) & Node.DOCUMENT_POSITION_FOLLOWING
+      );
+    expect(follows(box, viewsNav())).toBe(true);
+    expect(follows(viewsNav(), recent)).toBe(true);
+    expect(follows(recent, contentNav())).toBe(true);
+    // The navigation holds the headings alone.
     expect(outline()).toEqual([
-      "Waiting for my review",
       "Collections 2",
       "Authors",
       "Posts",

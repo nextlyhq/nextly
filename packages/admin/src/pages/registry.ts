@@ -119,6 +119,11 @@ const ContentLandingPage = lazyRoute(() => import("./dashboard/content/index"));
 const ContentWaitingPage = lazyRoute(
   () => import("./dashboard/content/waiting")
 );
+const ContentRecentPage = lazyRoute(() => import("./dashboard/content/recent"));
+const ContentDraftsPage = lazyRoute(() => import("./dashboard/content/drafts"));
+const ContentScheduledPage = lazyRoute(
+  () => import("./dashboard/content/scheduled")
+);
 const EmailSettingsRedirect = lazyRoute(
   () => import("./dashboard/redirects/EmailSettingsRedirect")
 );
@@ -546,6 +551,28 @@ export const routeConfig: Record<string, RouteConfig> = {
     component: ContentWaitingPage,
     screenName: "Waiting for my review",
     type: "private",
+    section: "collections",
+  },
+  // The Content panel's other Views. Each reads as the person and lists only what they may read,
+  // so none needs a permission of its own, except Scheduled: it lists what releases will do, so it
+  // asks the releases list's own grants.
+  [ROUTES.CONTENT_RECENT]: {
+    component: ContentRecentPage,
+    screenName: "Recently edited",
+    type: "private",
+    section: "collections",
+  },
+  [ROUTES.CONTENT_DRAFTS]: {
+    component: ContentDraftsPage,
+    screenName: "Drafts",
+    type: "private",
+    section: "collections",
+  },
+  [ROUTES.CONTENT_SCHEDULED]: {
+    component: ContentScheduledPage,
+    screenName: "Scheduled",
+    type: "private",
+    requiredPermission: RELEASE_SECTION_PERMISSIONS,
     section: "collections",
   },
   [ROUTES.COLLECTIONS]: {
