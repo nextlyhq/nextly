@@ -43,6 +43,7 @@ import {
   firstBackgroundSource,
   sizedFirstBackground,
 } from "../image-sources";
+import { drawLink } from "../link-element";
 
 import {
   addressLinkFor,
@@ -581,9 +582,12 @@ function drawLinked(
       {...mainLandmarkAttributes(Tag, ctx)}
       {...{ [LINKED_ATTRIBUTE]: "" }}
     >
-      <a {...link} {...{ [STRETCHED_LINK_ATTRIBUTE]: "" }}>
+      {/* A page of the site moves without a reload where the route turned it on. */}
+      {drawLink(
+        ctx.link,
+        { ...link, ...{ [STRETCHED_LINK_ATTRIBUTE]: "" } },
         <span>{name}</span>
-      </a>
+      )}
       {/* Hoisted and deduped by React: one copy per page. */}
       <style href={STRETCHED_LINK_STYLE_KEY} precedence="default">
         {STRETCHED_LINK_CSS}

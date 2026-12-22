@@ -59,6 +59,8 @@ const NEXT_ONLY_IMPORTS = [
   "next",
   "next/cache",
   "next/headers",
+  // The soft links a route hands the blocks with `links: "soft"` (`next-link`).
+  "next/link",
   "next/navigation",
   // The CMS, for `createBlocksPage`. Promise 2 above says the renderer must not
   // import the CMS runtime, and this does not weaken it: that promise is about

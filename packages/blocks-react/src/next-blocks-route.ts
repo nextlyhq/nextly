@@ -57,6 +57,7 @@ import {
   siteSizesBlocks,
   type ImageCopies,
 } from "./image-slot";
+import type { LinkComponent } from "./link-element";
 import { routeCustomCss } from "./next-custom-css";
 import {
   drawnDocumentOf,
@@ -72,6 +73,7 @@ import {
 import { withFontVersions } from "./next-font-versions";
 import { routedFormsFor } from "./next-forms";
 import { checkedLayoutsProvider } from "./next-layouts";
+import { nextLinkFor } from "./next-link";
 import {
   MEDIA_TAG_COLLECTION,
   inRequestLanguage,
@@ -482,6 +484,8 @@ export function blocksRouteParts(
     // Read off `bound` where the page is drawn, never forwarded.
     main: _main,
     skipLinkLabel: _skipLinkLabel,
+    links: _links,
+    linkPrefetch: _linkPrefetch,
     notFound,
     ...routeConfig
   } = bound;
@@ -863,6 +867,9 @@ export function blocksRouteParts(
         resolveEntryLinks: entryPaths.links,
         // The published page draws the Lucide set, vendored with this package.
         resolveIcon: resolveLucideIcon,
+        // Links to the site's own pages move without a reload where the site
+        // turned it on (`softLinkOf`).
+        ...softLinkOf(bound, entry[WORKING_DRAFT_KEY] === true),
         // A list whose source is a named query runs it as a visitor reads.
         namedQueries: namedQueryHostFor({
           config,
@@ -1058,6 +1065,22 @@ export function blocksRouteParts(
       );
     }
   }
+}
+
+/**
+ * The link component a page's blocks draw links to the site's own pages
+ * with, where the route turned soft links on (`links: "soft"`), prefetching
+ * as `linkPrefetch` says. A working draft, served to its author alone, never
+ * prefetches: each prefetch would be a render for that one person.
+ */
+function softLinkOf(
+  bound: Pick<BlocksPageConfig, "links" | "linkPrefetch">,
+  workingDraft: boolean
+): { readonly link?: LinkComponent } {
+  if (bound.links !== "soft") return {};
+  return {
+    link: nextLinkFor(workingDraft ? false : (bound.linkPrefetch ?? "auto")),
+  };
 }
 
 /**

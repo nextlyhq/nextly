@@ -25,6 +25,7 @@ import {
 import type { ReactElement, ReactNode } from "react";
 
 import type { BlockRenderArgs, PageContext } from "../context";
+import { drawLink, type LinkComponent } from "../link-element";
 
 import { CONTENT } from "./categories";
 import { leftOutEmpty } from "./empty-words";
@@ -142,6 +143,7 @@ function drawQuote(
             words={boundText(source, bound?.source)}
             link={link}
             mark={markProp?.("source")}
+            linkComponent={ctx.link}
           />
         )}
       </figcaption>
@@ -171,19 +173,16 @@ function QuoteSource({
   words,
   link,
   mark,
+  linkComponent,
 }: {
   words: ReactNode;
   link: LinkAttributes | undefined;
+  /** The route's link component, for a page of the site (`link-element`). */
+  linkComponent: LinkComponent | undefined;
   mark: Record<string, string> | undefined;
 }): ReactElement {
   if (link === undefined) return <cite {...mark}>{words}</cite>;
-  return (
-    <cite>
-      <a {...link} {...mark}>
-        {words}
-      </a>
-    </cite>
-  );
+  return <cite>{drawLink(linkComponent, { ...link, ...mark }, words)}</cite>;
 }
 
 /**

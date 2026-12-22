@@ -428,6 +428,7 @@ async function renderMenu({
           index={index}
           partClass={partClass}
           labelMark={labelMark}
+          {...(ctx.link === undefined ? {} : { linkComponent: ctx.link })}
         />
       ))}
     </ul>
