@@ -49,7 +49,11 @@ import {
 import type { ApprovalRequestRow } from "../../domains/agent-access/approvals/types";
 import type { effectiveAIAccessLevel } from "../../domains/command-door/ai-access-setting";
 import { NextlyError } from "../../errors/nextly-error";
-import type { OperationHandOver } from "../../operations/definition";
+import type {
+  OperationHandOver,
+  OperationPermission,
+} from "../../operations/definition";
+import { MANAGE_BACKGROUND_JOBS } from "../../operations/run/access";
 import { readBoundedJsonBody } from "../read-json-body";
 import {
   privateToSession,
@@ -162,10 +166,58 @@ async function decisionOf(request: Request): Promise<boolean> {
 }
 
 /**
- * Refuse an approval the person can't give now: an operation they no longer
- * hold the permission of, asked as the run asks it, or AI access Off or held
- * there. Asked of approvals alone, so a refusal always goes through. An
- * operation's other kinds of access are the run's own question.
+ * What the approving person must hold for a run of an operation declaring
+ * `permission`, whatever identity the run itself acts as (a key's scope
+ * included), so a person can approve only what they could do:
+ *
+ * - `permission`: that stored permission;
+ * - `background-run`: the permission to follow every background run, since
+ *   the page can't tell which run the item reads or steers;
+ * - `own-data` and `own-approval-requests`: to be the person the run acts
+ *   for, and no more;
+ * - `project` and `maintenance`: never, since no site door runs them and the
+ *   page can't show what they would do.
+ *
+ * Exhaustive, so a kind added later must say what its approver holds.
+ */
+type ApproverNeed =
+  | { readonly kind: "permission"; readonly name: string }
+  | { readonly kind: "the-person" }
+  | { readonly kind: "never" };
+
+function approverNeedOf(permission: OperationPermission): ApproverNeed {
+  switch (permission.kind) {
+    case "permission":
+      return { kind: "permission", name: permission.name };
+    case "background-run":
+      return { kind: "permission", name: MANAGE_BACKGROUND_JOBS };
+    case "own-data":
+    case "own-approval-requests":
+      return { kind: "the-person" };
+    case "project":
+    case "maintenance":
+      return { kind: "never" };
+  }
+}
+
+/** Whether `personId` holds what `need` asks of the approver of `request`. */
+async function approverHolds(
+  need: ApproverNeed,
+  request: ApprovalRequestRow,
+  personId: string,
+  holds: (permission: string) => Promise<boolean>
+): Promise<boolean> {
+  if (need.kind === "never") return false;
+  if (need.kind === "the-person") return request.personId === personId;
+  return holds(need.name);
+}
+
+/**
+ * Refuse an approval the person can't give now: an operation whose run asks
+ * more than they hold (`approverNeedOf`, for every permission kind), asked
+ * as the run asks it, or AI access Off or held there. A precondition, asked
+ * before anything is decided or run, and of approvals alone, so a refusal
+ * always goes through.
  */
 async function mayApprove(
   deps: ApprovalPageDeps,
@@ -177,12 +229,15 @@ async function mayApprove(
   const holds = deps.holds(personId);
   for (const item of request.items) {
     const op = list.byId(item.operation);
-    const permission =
-      op?.permission.kind === "permission" ? op.permission.name : null;
     // An operation the site no longer lists can't be shown to be held.
     if (
       op === undefined ||
-      (permission !== null && !(await holds(permission)))
+      !(await approverHolds(
+        approverNeedOf(op.permission),
+        request,
+        personId,
+        holds
+      ))
     ) {
       throw NextlyError.approvalPermissionNotHeld({
         logContext: {
