@@ -74,6 +74,8 @@ export interface PluginActivityNoticeInput<TData>
   extends PluginNoticeRecordFields<TData> {
   /** The people it is for, by user id. */
   to: readonly string[];
+  /** Only an alert says what its repeat does. */
+  onRepeat?: never;
   /**
    * Never in the plugin's transaction: whom it reaches is read first, and
    * each person's item is written on its own, so record it once the
@@ -92,6 +94,15 @@ export interface PluginAlertNoticeInput<TData>
   extends PluginNoticeRecordFields<TData> {
   to?: never;
   tx?: never;
+  /**
+   * @experimental What a repeat does to the alert a person already has.
+   * `"replace"`, the default, rewrites it when its snapshot changed (back on
+   * top, unread) and leaves it alone when it is the same. `"reopen"` does the
+   * same and also opens again an alert already fixed when the same report
+   * comes back unchanged: for a standing condition, which can be over and
+   * then back under the same occurrence, recorded again on every check.
+   */
+  onRepeat?: "replace" | "reopen";
 }
 
 /** @experimental What a plugin's record call did. */
@@ -254,6 +265,7 @@ async function resolveOwn(
 type RecordInput = PluginNoticeRecordFields<unknown> & {
   to?: readonly string[];
   tx?: PluginTransaction;
+  onRepeat?: unknown;
 };
 
 /** Record an item of a kind already found to be the plugin's own. */
@@ -270,6 +282,8 @@ async function recordOwn(
     occurrence: input.occurrence,
     data: input.data,
     actor: input.actor ?? null,
+    // An alert's own choice of what a repeat does; core's default otherwise.
+    ...repeatOf(kind, input),
   };
   // Refused before anyone is chosen, and before the table is asked about, so
   // a bad call fails the same on a site that hasn't run `nextly migrate` yet.
@@ -347,6 +361,32 @@ async function recipientsOf(
  * Refuse a record addressed the other intent's way: an alert names nobody and
  * takes no transaction, and a For-you item names its people.
  */
+/** Whether `value` is one an alert may give `onRepeat`. */
+function isAlertRepeat(value: unknown): value is "replace" | "reopen" {
+  return value === "replace" || value === "reopen";
+}
+
+/**
+ * What a record asks of a repeat: nothing, or an alert's `"replace"` or
+ * `"reopen"`. Refused for a For-you item, which has no fixed state to open
+ * again, and for any other value, so a call from plain JavaScript cannot ask
+ * a repeat to be kept, which is core's alone.
+ */
+function repeatOf(
+  kind: NoticeKind<unknown>,
+  input: RecordInput
+): { onRepeat?: "replace" | "reopen" } {
+  const repeat = input.onRepeat;
+  if (repeat === undefined) return {};
+  if (kind.intent !== "operational" || !isAlertRepeat(repeat)) {
+    throw NextlyError.invalidInput({
+      message: `The Inbox kind "${kind.key}" takes "onRepeat" only as an alert, and only "replace" or "reopen".`,
+      logContext: { noticeKind: kind.key },
+    });
+  }
+  return { onRepeat: repeat };
+}
+
 function assertAddressing(kind: NoticeKind<unknown>, input: RecordInput): void {
   // A record is never written in the plugin's transaction: whom it reaches is
   // read on the pool, which on a pool of one connection would wait for the

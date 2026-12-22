@@ -521,6 +521,33 @@ Each kind says:
   when the problem is over, and may give `resolve` in the kind, asked when someone opens their
   alerts, for a subject fixed some other way.
 
+### Reading for the person a notice is shown to
+
+A kind whose subject people read through access rules can say what each person may be told:
+`readable(userId, notices)` gives each notice's snapshot as that person may see it, and
+`visible(userId)` whether they see the kind at all. Both are handed a user id. To read as that person,
+pass it to `noticeReaderFor` from `@nextlyhq/plugin-sdk`: it answers the identity a route's caller
+resolves to, the reader core's own notices use, or `null` for an account that is gone or
+deactivated, who is told nothing. A read made with it is judged by the site's access rules as any
+read is, field rules included, so a rule that reads a claim of the user, such as
+`req.user.role !== "guest"`, is honoured.
+
+```ts
+import { noticeReaderFor } from "@nextlyhq/plugin-sdk";
+
+const reportKind = defineNoticeKind({
+  // ...
+  visible: async userId => {
+    const reader = await noticeReaderFor(userId);
+    return reader !== null && (await countFor(reader)) > 0;
+  },
+});
+```
+
+It carries what the stored account carries, as core's own notices do, so a claim that only a live
+session's sign-in adds is not there. `noticeReaderFor` is meant to be stable: its name, parameter and
+answer change only with a major version.
+
 The site refuses to start, naming the plugin and the kind, when a plugin declares a kind with any
 other intent (`promotional` included), a key that doesn't start with the plugin's slug and a dot
 (`acme-billing.` for `@acme/billing`) or that uses one of core's namespaces, a key declared twice,
