@@ -1231,25 +1231,31 @@ function standingOf(
  */
 /**
  * Whether a field group's own fields declare a default anywhere `applyFieldDefaults` fills one: a
- * constant its stored definition keeps, or a function only the live config holds.
+ * constant its stored definition keeps, or a function only the live config holds (a named group's
+ * or repeater's children under its registry entry's own `fields`).
  */
 function declaresDefault(slug: string, own: readonly FieldConfig[]): boolean {
-  const functions = getFieldFunctions("fieldGroup", slug);
-  if (
-    functions !== undefined &&
-    Object.values(functions).some(entry => entry.defaultValue !== undefined)
-  ) {
-    return true;
-  }
-  const pending: unknown[] = [...own];
-  for (let field = pending.pop(); field !== undefined; field = pending.pop()) {
-    if (typeof field !== "object" || field === null) continue;
-    const { defaultValue, fields: inner } = field as {
+  return (
+    anyDeclaresDefault(
+      Object.values(getFieldFunctions("fieldGroup", slug) ?? {})
+    ) || anyDeclaresDefault([...own])
+  );
+}
+
+/** Whether any of `items`, or any of their `fields` at any depth, declares a default. */
+function anyDeclaresDefault(items: unknown[]): boolean {
+  const pending = [...items];
+  for (let item = pending.pop(); item !== undefined; item = pending.pop()) {
+    if (typeof item !== "object" || item === null) continue;
+    const { defaultValue, fields: inner } = item as {
       defaultValue?: unknown;
       fields?: unknown;
     };
     if (defaultValue !== undefined) return true;
-    if (Array.isArray(inner)) pending.push(...(inner as unknown[]));
+    // A list of fields in a stored definition; fields by name in the registry.
+    if (typeof inner === "object" && inner !== null) {
+      pending.push(...Object.values(inner));
+    }
   }
   return false;
 }

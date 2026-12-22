@@ -133,15 +133,21 @@ export function newRowsOf(
   shape: Pick<SharedStructureShape, "kind" | "byType">
 ): (row: Record<string, unknown>) => boolean {
   const alone = shape.kind === "group";
-  const single = alone && shape.byType === undefined;
-  const reachedAt = (instance: Record<string, unknown>): Reached => ({
-    instance,
-    field: name,
-    // Of one field group, any instance is its one: read by the field alone, live and held alike.
-    slug: single ? "" : (readFieldGroupType(instance) ?? ""),
-    single,
-    alone,
-  });
+  const reachedAt = (instance: Record<string, unknown>): Reached => {
+    // Of one field group, any instance is its one. A field offering field groups names each
+    // instance's, even where it offers one only, and matches it by id: its shape alone cannot
+    // tell the two apart, the kind an instance names does.
+    const type = readFieldGroupType(instance);
+    const single = alone && shape.byType === undefined && type === undefined;
+    return {
+      instance,
+      field: name,
+      // Read by the field alone where it holds one field group, live and held alike.
+      slug: single ? "" : (type ?? ""),
+      single,
+      alone,
+    };
+  };
   const keys = new Map<string, string>();
   const identity = new WeakMap<object, string>();
   const liveRows = alone
