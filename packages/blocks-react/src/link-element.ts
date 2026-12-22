@@ -31,18 +31,22 @@ export type LinkComponentProps = AnchorHTMLAttributes<HTMLAnchorElement> & {
 
 /**
  * A component that draws a link to another page of the site, such as one
- * wrapping `next/link`.
+ * wrapping `next/link`. `basePath`, where the app is served under one, is
+ * the prefix that component adds to every address itself: an address that
+ * already carries it is handed over without it, and judged without it.
  *
  * @experimental
  */
-export type LinkComponent = (props: LinkComponentProps) => ReactNode;
+export type LinkComponent = ((props: LinkComponentProps) => ReactNode) & {
+  readonly basePath?: string;
+};
 
 /**
- * Path prefixes that name no page: the API, the admin, uploaded files and
- * Next.js's own assets. A soft navigation to one would ask a route handler
- * for a page, or run it while prefetching.
+ * Path prefixes that name no page: the API, the admin, uploaded and served
+ * media files and Next.js's own assets. A soft navigation to one would ask a
+ * route handler for a page, or run it while prefetching.
  */
-const NOT_PAGES = ["/api", "/admin", "/uploads", "/_next"] as const;
+const NOT_PAGES = ["/api", "/admin", "/uploads", "/media", "/_next"] as const;
 
 /**
  * Whether a link goes to another page of this site, and so may move without
@@ -87,8 +91,30 @@ export function drawLink(
   attributes: LinkComponentProps & { readonly key?: Key },
   children?: ReactNode
 ): ReactElement {
-  if (link !== undefined && softNavigable(attributes)) {
-    return createElement(link, attributes, children);
+  if (link !== undefined) {
+    // Judged, and handed over, as the component sees it: without the base
+    // path it adds itself, so `/site/api/x` under `/site` stays a plain link
+    // and `/site/about` never becomes `/site/site/about`.
+    const local = {
+      ...attributes,
+      href: withoutBasePath(attributes.href, link.basePath),
+    };
+    if (softNavigable(local)) return createElement(link, local, children);
   }
   return createElement("a", attributes, children);
+}
+
+/**
+ * `href` without a leading `basePath`, where it carries one; as it is
+ * otherwise. `/site`, `/site/`, `/site?x` and `/site#y` under `/site` are
+ * the root.
+ */
+function withoutBasePath(href: string, basePath: string | undefined): string {
+  if (basePath === undefined || basePath === "" || basePath === "/") {
+    return href;
+  }
+  if (href === basePath) return "/";
+  const rest = href.slice(basePath.length);
+  if (!href.startsWith(basePath) || !/^[/?#]/.test(rest)) return href;
+  return rest.startsWith("/") ? rest : `/${rest}`;
 }

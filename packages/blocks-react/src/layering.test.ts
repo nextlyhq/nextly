@@ -151,6 +151,7 @@ function isInternal(specifier: string): boolean {
 const OWN_ENTRIES: Readonly<Record<string, string>> = {
   "@nextlyhq/blocks-react/form-state": "form-state.tsx",
   "@nextlyhq/blocks-react/form-send": "form-send.ts",
+  "@nextlyhq/blocks-react/soft-link": "soft-link.tsx",
 };
 
 /** Resolve a relative specifier to a file on disk, or null if it is not one. */

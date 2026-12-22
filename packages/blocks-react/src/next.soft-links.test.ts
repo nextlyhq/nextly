@@ -16,6 +16,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const handed: ContentRouteConfig<ReactElement>[] = [];
 
+/** Whether the request is in draft mode, as a test sets it. */
+const request = vi.hoisted(() => ({ draftMode: false }));
+
 vi.mock("nextly/runtime", async importOriginal => {
   const actual = await importOriginal<typeof import("nextly/runtime")>();
   return {
@@ -27,8 +30,15 @@ vi.mock("nextly/runtime", async importOriginal => {
     readPublicSiteSettings: async () => {
       throw new Error("no site settings");
     },
+    isDraftModeRequest: async () => request.draftMode,
   };
 });
+
+// The intent link, a client component, by a stand-in that marks its `<a>`.
+vi.mock("@nextlyhq/blocks-react/soft-link", () => ({
+  IntentLink: ({ children, ...rest }: { children?: ReactNode }) =>
+    createElement("a", { ...rest, "data-intent-link": "" }, children),
+}));
 
 vi.mock("next/link", () => ({
   default: ({
@@ -120,6 +130,7 @@ async function drawn(
 
 beforeEach(() => {
   handed.length = 0;
+  request.draftMode = false;
 });
 
 describe("the page route's links option", () => {
@@ -146,6 +157,34 @@ describe("the page route's links option", () => {
     const inside = anchorTo(markup, "/pricing");
     expect(inside).toContain("data-next-link");
     expect(inside).toContain('data-prefetch="false"');
+  });
+
+  it("never prefetches from a page not yet published", async () => {
+    const markup = await drawn(
+      { links: "soft" },
+      { ...ENTRY, status: "draft" }
+    );
+    expect(anchorTo(markup, "/pricing")).toContain('data-prefetch="false"');
+  });
+
+  it("never prefetches in a draft-mode request", async () => {
+    request.draftMode = true;
+    const markup = await drawn({ links: "soft" });
+    expect(anchorTo(markup, "/pricing")).toContain('data-prefetch="false"');
+  });
+
+  it("never prefetches from a page drawing the drafts of what it embeds", async () => {
+    // A route given drafts outright draws every embedded draft. A fresh
+    // row, as each request reads one: the answer is kept per row.
+    const markup = await drawn({ links: "soft", draft: true }, { ...ENTRY });
+    expect(anchorTo(markup, "/pricing")).toContain('data-prefetch="false"');
+  });
+
+  it("prefetches a published page as linkPrefetch says, intent included", async () => {
+    const markup = await drawn({ links: "soft", linkPrefetch: "intent" });
+    const inside = anchorTo(markup, "/pricing");
+    expect(inside).toContain("data-intent-link");
+    expect(inside).not.toContain("data-next-link");
   });
 
   it("keeps every link plain without the option", async () => {

@@ -474,7 +474,8 @@ export interface BlocksPageConfig
   links?: "soft";
   /**
    * How a soft link prefetches the page it leads to: `"auto"` (the default,
-   * Next.js's own) or `false`. A working draft never prefetches.
+   * Next.js's own), `"intent"` (once a visitor points at it or focuses it)
+   * or `false`. A page that shows drafts never prefetches.
    *
    * @experimental
    */
