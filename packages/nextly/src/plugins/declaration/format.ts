@@ -117,11 +117,20 @@ const relativePath = z
  * refuses `secret: true`, the site's lenient reader included, which would
  * otherwise read past it as an unknown key. A secret is declared under `env`
  * with `secret: true` instead.
+ *
+ * `required: false` makes the option one the plugin can do without: left
+ * out, the install neither asks for it nor refuses, and writes nothing for
+ * it. Left out, `required` means true, as every option was before the key
+ * existed, so a declaration without it is read as it always was. It keeps
+ * format 1: a reader that ignores the key treats the option as required,
+ * which asks for more than the plugin needs and never writes anything the
+ * plugin did not ask for.
  */
 const OPTION = z
   .object({
     description: text,
     format: z.enum(["text", "url"]).optional(),
+    required: z.boolean().optional(),
     secret: z
       .literal(false, {
         error:

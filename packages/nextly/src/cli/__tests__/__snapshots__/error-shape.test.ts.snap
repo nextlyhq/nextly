@@ -2373,7 +2373,7 @@ exports[`each code, as a command ends with it > PLUGIN_OPTION_INVALID 1`] = `
 exports[`each code, as a command ends with it > PLUGIN_OPTION_MISSING 1`] = `
 "✗ "@acme/seo" needs siteUrl to be installed.
   Why:  siteUrl: The site's production address. The configuration was not changed.
-  Next: Run the command again with --option siteUrl=<value>, or in a terminal to be asked.
+  Next: Run \`nextly plugins add @acme/seo --option siteUrl=<value>\`, which writes \`seoPlugin({ siteUrl: "<value>" })\` into nextly.config.ts, or run it in a terminal to be asked. The plugin's README says what each option takes.
   Docs: https://nextlyhq.com/docs/cli/errors/plugin-option-missing  (PLUGIN_OPTION_MISSING)"
 `;
 
