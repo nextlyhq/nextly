@@ -6621,9 +6621,15 @@ export class CollectionMutationService extends BaseService {
           })
         ).components,
       fields,
-      fieldGroupFields: await resolveComponentFieldMap(fields, slug =>
-        fieldGroups.getComponentFields(slug, executor)
-      ),
+      // Definitions too through the batch's own reads off a transaction, as the rest of the check
+      // reads them; under a row lock, on the lock's transaction.
+      fieldGroupFields: await resolveComponentFieldMap(fields, slug => {
+        const read = async () =>
+          (await fieldGroups.getComponentFields(slug, executor)) ?? null;
+        return args.batch === undefined || args.tx !== undefined
+          ? read()
+          : args.batch.componentFields(slug, read);
+      }),
     });
   }
 
