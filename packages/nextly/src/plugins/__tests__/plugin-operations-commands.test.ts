@@ -92,6 +92,7 @@ const archive = definePlugin({
         examples: [{ summary: "One archive", input: { titles: ["2025"] } }],
         exitCodes: [],
         stability: "experimental",
+        plan: async () => { throw new Error("listing ran the plugin's code"); },
         run: async () => { throw new Error("listing ran the plugin's code"); },
       },
     ],
@@ -131,15 +132,17 @@ async function listed(as: "on" | "off" | "removed") {
   const run = await runNextly(["commands", "--json"], project, UNREACHABLE);
   const document = JSON.parse(run.stdout) as {
     ok: boolean;
+    errors: unknown[];
     result: {
       commands: { id?: string; source: { kind: string; name?: string } }[];
-    };
+    } | null;
   };
   return {
     status: run.status,
-    stderr: run.stderr,
+    // What the run refused with, where it did, for a failing assertion to print.
+    stderr: `${run.stderr}${JSON.stringify(document.errors)}`,
     ok: document.ok,
-    ids: document.result.commands
+    ids: (document.result?.commands ?? [])
       .filter(each => each.source.name === PLUGIN)
       .map(each => each.id)
       .sort(),
