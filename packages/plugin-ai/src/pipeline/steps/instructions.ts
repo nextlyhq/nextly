@@ -1,4 +1,8 @@
-import { instructionParts, type RunScope } from "../../instructions/parts";
+import {
+  instructionParts,
+  refuseOverlongParts,
+  type RunScope,
+} from "../../instructions/parts";
 import { instructionsOf } from "../../instructions/started";
 import type { PipelineRun, RunData } from "../types";
 
@@ -26,6 +30,7 @@ function scopeOf(run: PipelineRun, data: RunData): RunScope {
  * for the run's collection and for the fields it sends), sent in the
  * instruction part after the task's own. It runs once the data step has
  * gathered what will be sent, and reads the owner's rows in one read. A
+ * run whose instructions come to more than one run carries is refused. A
  * runtime whose plugin never started has none, and sends the task's text
  * alone.
  */
@@ -37,5 +42,7 @@ export async function siteInstructions(
   const reader = instructionsOf(deps.runtime);
   if (reader === undefined) return [];
   const scope = scopeOf(run, data);
-  return instructionParts(await reader.read(scope), scope, data.content);
+  const parts = instructionParts(await reader.read(scope), scope, data.content);
+  refuseOverlongParts(parts, `${run.task.owner}/${run.task.name}`, scope);
+  return parts;
 }

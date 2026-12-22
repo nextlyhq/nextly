@@ -14,6 +14,14 @@ export const AI_PROTECTED_TERM_MAX_LENGTH = 100;
 export const AI_PROTECTED_TERMS_MAX_LENGTH = 2_000;
 
 /**
+ * The most characters the owner's instructions may come to in one run's
+ * request, all parts together. The brand voice and the terms take at most
+ * 4,000 of it; the rest bounds the collection's and the fields' instructions
+ * a task reading many fields would otherwise carry, 2,000 each.
+ */
+export const AI_INSTRUCTIONS_PER_RUN_MAX_LENGTH = 16_000;
+
+/**
  * A text's length as the limits count it: in Unicode code points, so an
  * emoji or a character outside the Basic Multilingual Plane counts as one,
  * as a person reading it would count it, and not as the two UTF-16 units

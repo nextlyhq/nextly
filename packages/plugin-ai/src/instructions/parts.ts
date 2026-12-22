@@ -18,8 +18,15 @@
  * keyed by the request it builds; with nothing stored it is empty, and the
  * request is what it would be without the step.
  */
+import { NextlyError } from "@nextlyhq/plugin-sdk";
+
 import type { RunData } from "../pipeline/types";
 
+import {
+  AI_INSTRUCTIONS_PER_RUN_MAX_LENGTH,
+  characterCount,
+  grouped,
+} from "./limits";
 import { BRAND_VOICE_KEY, instructionKey, PROTECTED_TERMS_KEY } from "./rules";
 import type { StoredInstruction } from "./store";
 import { termsFoundIn } from "./terms";
@@ -114,4 +121,28 @@ export function instructionParts(
   }
 
   return parts.length === 0 ? [] : [OWNER_PREAMBLE, ...parts];
+}
+
+/**
+ * Refuses a run whose owner's instructions come to more than one run
+ * carries, naming the task and what to shorten, before anything is sent.
+ * Brand voice and terms fit by their own limits; what overflows is the
+ * collection's and its fields' instructions a task reading many fields
+ * gathers.
+ */
+export function refuseOverlongParts(
+  parts: readonly string[],
+  task: string,
+  scope: RunScope
+): void {
+  const length = characterCount(parts.join("\n\n"));
+  if (length <= AI_INSTRUCTIONS_PER_RUN_MAX_LENGTH) return;
+  const where =
+    scope.collection === null
+      ? "the site's instructions"
+      : `the instructions for ${JSON.stringify(scope.collection)} and its fields`;
+  throw NextlyError.invalidInput({
+    message: `The AI task "${task}" can't run: the site's instructions for it come to ${grouped(length)} characters, more than the ${grouped(AI_INSTRUCTIONS_PER_RUN_MAX_LENGTH)} one run carries. Shorten ${where} in the AI settings. Nothing was sent to a model.`,
+    logContext: { reason: "ai-instructions-too-long-for-a-run", task, length },
+  });
 }
