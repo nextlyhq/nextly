@@ -22,6 +22,7 @@ import { SLUG_PATTERN } from "../shared/slug-pattern";
 import {
   DOORS,
   RISK_LEVELS,
+  SECRET_NOT_READ,
   SHARED_EXIT_CODES,
   type OperationDefinition,
   type OperationEffects,
@@ -113,6 +114,9 @@ export const OPERATIONS_WITHOUT_PERMISSION: Readonly<
   completion: "project",
   "migrations.create": "project",
   "plugins.add": "project",
+  // The plugins the project's configuration registers, and one plugin's details: no site data.
+  "plugins.info": "project",
+  "plugins.list": "project",
   // Reads the plugin catalogue shipped with Nextly and the project's configuration, no site data.
   "plugins.search": "project",
   "schema.pull": "project",
@@ -844,6 +848,104 @@ const secretMarkProblems: DefinitionCheck = op =>
         `its secret mark is ${quoted(op.printsSecret)}; it may only be true, or left out`,
       ];
 
+/** An environment variable's name as a secret input names it. */
+const ENV_NAME_PATTERN = /^[A-Z][A-Z0-9_]{0,99}$/;
+
+/** Whether `value` is an object whose fields can be read by name. */
+function isFieldRecord(value: unknown): value is Record<string, unknown> {
+  return isObject(value) && !Array.isArray(value);
+}
+
+/**
+ * The input's top-level fields and whether each takes text, as its JSON Schema publishes them;
+ * undefined where the schema publishes none, or fails to.
+ */
+function textFieldsOf(input: unknown): Map<string, boolean> | undefined {
+  try {
+    const standard = (input as { "~standard"?: unknown } | null)?.[
+      "~standard"
+    ] as
+      | {
+          jsonSchema?: {
+            input?: (options: { target: string }) => unknown;
+          };
+        }
+      | undefined;
+    const json = standard?.jsonSchema?.input?.({ target: "draft-2020-12" });
+    if (!isFieldRecord(json) || !isFieldRecord(json.properties))
+      return undefined;
+    return new Map(
+      Object.entries(json.properties).map(([name, field]) => [
+        name,
+        isFieldRecord(field) && field.type === "string",
+      ])
+    );
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The secret inputs: a list of a field and an environment variable each, each field once, a
+ * top-level text field of the input where its schema says, never taken as a word, and never on
+ * an operation chat apps may see, since a chat keeps what was said in it.
+ */
+const secretInputsProblems: DefinitionCheck = op => {
+  const secrets: unknown = op.secretInputs;
+  if (secrets === undefined) return [];
+  if (!isSecretInputList(secrets)) {
+    return [
+      `its secret inputs are ${quoted(secrets)}, not a list of { field, env } with an environment variable's name in upper case`,
+    ];
+  }
+  const fields = secrets.map(entry => entry.field);
+  return [
+    ...(new Set(fields).size === fields.length
+      ? []
+      : ["it names one secret input twice"]),
+    ...(op.chatExposed === true ||
+    (Array.isArray(op.doors) && op.doors.includes("chat"))
+      ? [
+          "it takes a secret input and runs on the chat door, which keeps what was said in it",
+        ]
+      : []),
+    ...fields.flatMap(field => secretFieldProblems(op, field)),
+  ];
+};
+
+/** Whether `secrets` is a non-empty list of { field, env }, each env a variable's name. */
+function isSecretInputList(
+  secrets: unknown
+): secrets is { field: string; env: string }[] {
+  return (
+    Array.isArray(secrets) &&
+    secrets.length > 0 &&
+    secrets.every(
+      (entry: unknown) =>
+        isFieldRecord(entry) &&
+        isNonEmptyText(entry.field) &&
+        typeof entry.env === "string" &&
+        ENV_NAME_PATTERN.test(entry.env)
+    )
+  );
+}
+
+/** Why one secret field can't be one: taken as a word, or not a top-level text field. */
+function secretFieldProblems(op: OperationDefinition, field: string): string[] {
+  const words = Array.isArray(op.positional) ? op.positional : [];
+  const shape = textFieldsOf(op.input);
+  return [
+    ...(words.includes(field)
+      ? [`it takes its secret input ${quoted(field)} as a word`]
+      : []),
+    ...(shape !== undefined && shape.get(field) !== true
+      ? [
+          `its secret input ${quoted(field)} is not a top-level text field of its input`,
+        ]
+      : []),
+  ];
+}
+
 /** The mark of an act kept for a person: yes, or left out. */
 const personOnlyMarkProblems: DefinitionCheck = op =>
   op.personOnly === undefined || op.personOnly === true
@@ -1017,6 +1119,7 @@ const DEFINITION_CHECKS: readonly DefinitionCheck[] = [
   handlerProblems,
   longProblems,
   secretMarkProblems,
+  secretInputsProblems,
   personOnlyMarkProblems,
   pageOnlyMarkProblems,
   contentMarkProblems,
@@ -1047,9 +1150,47 @@ async function examplesProblems(op: OperationDefinition): Promise<string[]> {
       continue;
     }
     const problem = exampleResultProblem(example.summary, result);
-    if (problem) problems.push(problem);
+    if (problem) {
+      problems.push(problem);
+      continue;
+    }
+    const dryRunProblem = await dryRunPlaceholderProblem(op, example);
+    if (dryRunProblem) problems.push(dryRunProblem);
   }
   return problems;
+}
+
+/**
+ * Why `example`, with each secret field holding what a dry run sends in its place
+ * (`SECRET_NOT_READ`), no longer parses, on an operation with a dry run: a schema that refuses
+ * the placeholder (a minimum length, a pattern) would refuse every dry run of it, whatever the
+ * secret. Asked of the input schema itself, with an example that parses otherwise.
+ */
+async function dryRunPlaceholderProblem(
+  op: OperationDefinition,
+  example: OperationDefinition["examples"][number]
+): Promise<string | undefined> {
+  const secrets = op.secretInputs ?? [];
+  if (op.dryRun !== true || secrets.length === 0 || !isObject(example.input)) {
+    return undefined;
+  }
+  const input: Record<string, unknown> = { ...example.input };
+  for (const secret of secrets) input[secret.field] = SECRET_NOT_READ;
+  const fields = secrets.map(secret => quoted(secret.field)).join(", ");
+  try {
+    const result: unknown = await op.input["~standard"].validate(input);
+    return hasIssues(result)
+      ? `its secret inputs (${fields}) refuse ${quoted(SECRET_NOT_READ)}, what a dry run sends in their place (checked with example "${example.summary}"), so every dry run of it would be refused`
+      : undefined;
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : quoted(error);
+    return `its example "${example.summary}" could not be checked with its secret inputs (${fields}) as a dry run sends them: ${reason}`;
+  }
+}
+
+/** Whether a schema's answer lists issues, as a refusal does. */
+function hasIssues(result: unknown): boolean {
+  return isObject(result) && "issues" in result && result.issues !== undefined;
 }
 
 /**

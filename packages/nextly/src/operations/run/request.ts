@@ -80,6 +80,11 @@ export interface OperationRunRequest {
     readonly requestId: string;
     readonly via: "page-decision" | "data-run";
   };
+  /**
+   * The configuration file the caller named (`--config`), handed to project
+   * work only (`OperationContext.configPath`).
+   */
+  readonly configPath?: string;
 }
 
 /**

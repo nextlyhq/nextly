@@ -239,7 +239,20 @@ function contextFor(
     ...(approvals === undefined ? {} : { approvals }),
     ...(apiKeys === undefined ? {} : { apiKeys }),
   };
-  if (access.kind === "project" || dependencies.site === undefined) {
+  if (access.kind === "project") {
+    // Project work reads the project's own files: the configuration file the caller named, where
+    // it named one, is the one it loads.
+    return {
+      door: request.door,
+      access,
+      site: null,
+      ...handed,
+      ...(request.configPath === undefined
+        ? {}
+        : { configPath: request.configPath }),
+    };
+  }
+  if (dependencies.site === undefined) {
     return { door: request.door, access, site: null, ...handed };
   }
   try {

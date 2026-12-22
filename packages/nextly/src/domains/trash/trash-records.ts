@@ -5,6 +5,8 @@
  * date passes. The item's history ended at its delete, as a delete's always
  * did; while the item is in the trash, retention keeps that history whatever
  * the activity log's window, and once it leaves, the window applies again.
+ * The history of each entry its deletion took stays open while it is in the
+ * trash, and ends when the record leaves for good (`endMemberLives`).
  *
  * @module domains/trash/trash-records
  */
@@ -14,14 +16,17 @@ import type {
   WhereClause,
 } from "@nextlyhq/adapter-drizzle/types";
 
+import { SYSTEM_ACTOR } from "../../auth/request-actor";
 import {
   TRASH_TABLE,
   type DeletedWithMember,
   type TrashedEntry,
   type TrashKind,
 } from "../../schemas/trash";
-import { systemRunTargetFor } from "../audit/system-run";
+import { systemRunTargetFor, type SystemRunTarget } from "../audit/system-run";
 
+import { collectionsNowOf } from "./collections-now";
+import { endMemberLives } from "./end-member-lives";
 import { recordPurged } from "./trash-removal-activity";
 
 /** One trash record, its stored rows parsed. */
@@ -57,6 +62,29 @@ export type DeletedWithEntry = Pick<
   DeletedWithMember,
   "collection" | "collectionId" | "entryId"
 >;
+
+/** The collection an entry a deletion took is in now: its slug and its table now. */
+export interface CollectionNow {
+  slug: string;
+  tableName: string;
+}
+
+/**
+ * What the records a removal takes took with them at their deletion, and
+ * where those entries' collections are now.
+ */
+export interface RemovedMembers {
+  /** What each record's deletion took with it, by record id (`deletedWithOf`). */
+  deletedWith: ReadonlyMap<string, readonly DeletedWithEntry[]>;
+  /** The collection each of those entries is in now; none where it is gone. */
+  collectionsNow: ReadonlyMap<DeletedWithEntry, CollectionNow | undefined>;
+}
+
+/** No entry taken: what a batch whose members were not asked for is handed. */
+const NO_MEMBERS: RemovedMembers = {
+  deletedWith: new Map(),
+  collectionsNow: new Map(),
+};
 
 /** How many records one read of their stored rows takes. */
 const MEMBERS_CHUNK = 100;
@@ -354,11 +382,14 @@ function pastDeadline(until: Date | undefined): boolean {
 /**
  * Records what one batch removed, on the batch's own transaction `tx`, after
  * its deletes: a failure rolls the batch back, so no record leaves the trash
- * unrecorded. Called only for a batch that removed something.
+ * unrecorded. Called only for a batch that removed something. `members` is
+ * what the batch's records took with them, where `members` was asked for
+ * (`RemoveFromTrashOptions.members`), and none otherwise.
  */
 export type RecordTrashRemoval = (
   tx: TransactionContext,
-  removed: readonly TrashListItem[]
+  removed: readonly TrashListItem[],
+  members: RemovedMembers
 ) => Promise<void>;
 
 /** How {@link removeFromTrash} takes its batches. */
@@ -370,6 +401,13 @@ export interface RemoveFromTrashOptions {
   until?: Date;
   /** What records each batch's removal, in its transaction. */
   record?: RecordTrashRemoval;
+  /**
+   * What each batch's records took with them, read before the batch's
+   * transaction opens and handed to `record`. A record's stored rows never
+   * change while it is in the trash, so reading them first is reading what
+   * the batch removes; only the records it took are recorded.
+   */
+  members?: (items: readonly TrashListItem[]) => Promise<RemovedMembers>;
 }
 
 /**
@@ -418,6 +456,10 @@ export async function removeFromTrash(
     });
     if (batch.length === 0) break;
     const items = batch.map(listItemOf);
+    // Read before the transaction opens, so a lookup the members need never
+    // waits for a connection while the batch holds one.
+    const members =
+      options.members === undefined ? NO_MEMBERS : await options.members(items);
     const batchRemoved = await db.transaction(async tx => {
       const taken: TrashListItem[] = [];
       for (const item of items) {
@@ -430,7 +472,7 @@ export async function removeFromTrash(
       }
       // On this transaction, so the batch and its record commit together.
       if (taken.length > 0 && options.record !== undefined) {
-        await options.record(tx, taken);
+        await options.record(tx, taken, members);
       }
       return taken;
     });
@@ -447,7 +489,9 @@ export async function removeFromTrash(
  *
  * Each batch it removes is recorded as one System row in the batch's own
  * transaction (`recordPurged`): how many entries, from which collections. A
- * pass that removed nothing writes none.
+ * pass that removed nothing writes none. Each entry a removed record's
+ * deletion took has its history ended there too, as the system's, under its
+ * collection's slug now (`endMemberLives`).
  */
 export async function purgeExpiredTrash(
   db: Pick<DrizzleAdapter, "select" | "transaction" | "tableExists">,
@@ -463,12 +507,47 @@ export async function purgeExpiredTrash(
     { purgeDueBy: now },
     {
       ...(until === undefined ? {} : { until }),
-      ...(target === undefined
-        ? {}
-        : {
-            record: (tx: TransactionContext, removed) =>
-              recordPurged(target, tx, removed),
-          }),
+      ...(target === undefined ? {} : purgeRecording(target)),
     }
   );
+}
+
+/**
+ * What the clean-up records of each batch on `target`'s database, the
+ * database its records leave: the history of each entry their deletions took
+ * ended, as the system's, and the batch's System row. Both on the batch's
+ * transaction, so they commit or roll back with it. A narrower stand-in for
+ * the database records neither.
+ */
+function purgeRecording(
+  target: SystemRunTarget
+): Pick<RemoveFromTrashOptions, "members" | "record"> {
+  return {
+    members: items => removedMembersOf(target.adapter, items),
+    record: async (tx, removed, members) => {
+      await endMemberLives(tx, target.adapter, removed, members, {
+        actor: SYSTEM_ACTOR,
+      });
+      await recordPurged(target, tx, removed);
+    },
+  };
+}
+
+/**
+ * What `items` took with them at their deletion, each entry with the
+ * collection it is in now, found as an emptying finds it
+ * (`collectionsNowOf`).
+ */
+async function removedMembersOf(
+  db: Pick<DrizzleAdapter, "select">,
+  items: readonly TrashListItem[]
+): Promise<RemovedMembers> {
+  const deletedWith = await deletedWithOf(
+    db,
+    items.map(item => item.id)
+  );
+  return {
+    deletedWith,
+    collectionsNow: await collectionsNowOf([...deletedWith.values()].flat()),
+  };
 }

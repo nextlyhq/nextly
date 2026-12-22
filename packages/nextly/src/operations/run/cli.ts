@@ -490,7 +490,7 @@ async function commandOutcome(
   // Project work reaches no site data, so it takes none of what reaching it needs: no database
   // setting, no configuration, no connection, no gate, no boot.
   if (operation.permission.kind === "project") {
-    return projectOutcome(list, operation, command, keepPlan, globals.cwd);
+    return projectOutcome(list, operation, command, keepPlan, globals);
   }
   // A saved site is reached through its door alone: no database setting is read for it.
   const target = runTargetOf(command);
@@ -715,7 +715,8 @@ async function inProject<T>(
  * elsewhere, or none at all, never refuses it; no configuration is loaded, so it runs outside any
  * project; and no gate is met, since the gate asks who acts on the site's data. It asks as no one:
  * the run path holds a project operation to the person's own machine and gives it no handle to
- * the site. It runs in the folder `--cwd` names (`inProject`). Never throws: anything thrown is a
+ * the site. It runs in the folder `--cwd` names (`inProject`), and is handed the configuration
+ * file `--config` names, where one is named. Never throws: anything thrown is a
  * run that could not run (exit 1).
  */
 async function projectOutcome(
@@ -723,13 +724,13 @@ async function projectOutcome(
   operation: OperationDefinition,
   command: Command,
   keepPlan: (plan: ShownPlan) => void,
-  cwd: string | undefined
+  globals: Pick<GlobalOptions, "cwd" | "config">
 ): Promise<RunOutcome<unknown>> {
   const target = documentTargetOf("local", undefined);
   try {
     const input = commandInput(command);
     const operations = await list();
-    const outcome = await inProject(cwd, () =>
+    const outcome = await inProject(globals.cwd, () =>
       operations.run(
         {
           operation: operation.id,
@@ -737,6 +738,10 @@ async function projectOutcome(
           door: "local",
           caller: { kind: "none" },
           dryRun: command.opts<{ dryRun?: boolean }>().dryRun === true,
+          // `--config`, read against the folder `--cwd` names, as every command reads it.
+          ...(globals.config === undefined
+            ? {}
+            : { configPath: globals.config }),
         },
         { approval: LOCAL_AND_DEPLOY_APPROVALS, activity: SITE_ACTIVITY_LOG }
       )

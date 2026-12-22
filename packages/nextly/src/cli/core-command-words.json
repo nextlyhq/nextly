@@ -37,6 +37,7 @@
   "plugins",
   "prune",
   "repair-columns",
+  "setup",
   "setup-token",
   "site",
   "sites",

@@ -21,6 +21,8 @@ import type { OperationDefinition } from "../operations/definition";
 import { getCoreVersion } from "../plugins/core-version";
 
 import { registerAddCommand } from "./commands/add.command";
+import { registerAISetupCommand } from "./commands/ai-setup.command";
+import { registerAIStatusCommand } from "./commands/ai-status.command";
 import { registerAICommand } from "./commands/ai-test.command";
 import { registerBuildCommand } from "./commands/build.command";
 import { registerClearPlaintextPasswordsCommand } from "./commands/clear-plaintext-passwords.command";
@@ -303,6 +305,8 @@ function registerCommands(program: Command): void {
   registerTrashCommand(program); // list, restore and empty deleted entries (experimental)
   // Tests the site's AI keys as the local owner (experimental).
   registerAICommand(program);
+  registerAISetupCommand(program);
+  registerAIStatusCommand(program);
   // Lists and moves documents in a workflow stage that no longer exists.
   registerWorkflowStrandedCommands(program);
   registerSetupTokenCommand(program, createContext); // replace or generate the production setup token
@@ -327,7 +331,8 @@ function registerCommands(program: Command): void {
   // administrator from the terminal, as `users:create-admin` makes it (experimental).
   attachCommand(program, createUsersCommand(createContext));
 
-  // Plugin introspection (D48) — `nextly plugins list` / `info`.
+  // `nextly plugins add`, `update`, `install` and `uninstall`; `list`, `info` and `search` are
+  // built from the operation list under the same group.
   registerPluginsCommand(program);
 
   // Who the command line acts as on this project's database, and choosing them (experimental).
