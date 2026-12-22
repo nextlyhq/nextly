@@ -50,6 +50,28 @@ describe("a page's own main", () => {
     expect(holdsOwnMain(page, null, new Map() as DefinitionsById)).toBe(false);
   });
 
+  it("is not found inside a collection loop, which draws it once per entry or not at all", () => {
+    const page = doc([
+      {
+        id: "loop",
+        type: "core/collection-loop",
+        version: 1,
+        props: { collection: "posts" },
+        slots: {
+          children: [
+            {
+              id: "m",
+              type: "core/section",
+              version: 1,
+              props: { as: "main" },
+            },
+          ],
+        },
+      },
+    ]);
+    expect(holdsOwnMain(page, null)).toBe(false);
+  });
+
   it("is not found in a definition the page never places", () => {
     const page = doc([
       { id: "h", type: "core/heading", version: 1, props: { text: "Hi" } },

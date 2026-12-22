@@ -58,7 +58,25 @@ vi.mock("nextly/runtime", async importActual => {
   };
 });
 
+/** What each routed page's forms were worked out as, in drawing order. */
+const formsDrawn: { page: { returnTo: string } }[] = [];
+
+vi.mock("./next-forms", async importActual => {
+  const actual = await importActual<typeof import("./next-forms")>();
+  return {
+    ...actual,
+    routedFormsFor: async (
+      ...args: Parameters<typeof actual.routedFormsFor>
+    ) => {
+      const forms = await actual.routedFormsFor(...args);
+      if (forms !== undefined) formsDrawn.push(forms);
+      return forms;
+    },
+  };
+});
+
 const { createBlocksPage, createSiteFrame } = await import("./next");
+const { SITE_FORMS_SERVICE } = await import("./resolver");
 const { resetFrameWarnings } = await import("./next-site-frame");
 const { nextlyTags, requireNextlyOnceStarted } = await import("nextly/runtime");
 
@@ -178,6 +196,8 @@ function siteReader(defaultHeader = "main-header") {
           meta: {},
         };
       }
+      // A collection with no entries, for a list that draws its empty state.
+      if (args.collection === "posts") return { items: [], meta: {} };
       if (args.collection === LAYOUTS) {
         const ids = (args.where?.id?.in ?? []) as string[];
         return {
@@ -256,11 +276,12 @@ async function framedStreamed(props: Record<string, unknown>): Promise<string> {
   return await new Response(stream).text();
 }
 
-/** A page of the route, as HTML. */
+/** A page of the route, as HTML; `streamed`, waiting for blocks that draw asynchronously. */
 async function routed(
   content: BlockDocument,
   extra: Record<string, unknown> = {},
-  defaultHeader = "main-header"
+  defaultHeader = "main-header",
+  streamed = false
 ): Promise<string> {
   const reader = siteReader(defaultHeader);
   reader.find.mockImplementation(async (args: FindArgs) => {
@@ -276,7 +297,14 @@ async function routed(
   const element = await throughBoundary(
     route.ContentPage({ params: { slug: ["about"] } })
   );
-  return renderToStaticMarkup(element as ReactElement);
+  if (!streamed) return renderToStaticMarkup(element as ReactElement);
+  const stream = await renderToReadableStream(element as ReactElement, {
+    onError(error) {
+      throw error;
+    },
+  });
+  await stream.allReady;
+  return await new Response(stream).text();
 }
 
 const count = (html: string, needle: string) => html.split(needle).length - 1;
@@ -388,6 +416,26 @@ describe("the site frame around a page written in code", () => {
     expect(html).toContain("Still drawn");
     expect(html).toContain("Coded page");
     expect(html).toContain("Main footer");
+  });
+
+  it("sends a header's forms back to the page's own path, its language prefix as given", async () => {
+    formsDrawn.length = 0;
+    const reader = Object.assign(siteReader(), {
+      plugins: {
+        [SITE_FORMS_SERVICE.plugin]: {
+          [SITE_FORMS_SERVICE.service]: {
+            action: "/forms/send",
+            documentOf: () => "page:none",
+            componentDocument: (id: string) => `component:${id}`,
+            describe: async () => ({ unavailable: "missing" }),
+          },
+        },
+      },
+    });
+    await framed({ locale: "de", path: "/de/account" }, PAGES(reader));
+    expect(formsDrawn.map(forms => forms.page.returnTo)).toEqual([
+      "/de/account",
+    ]);
   });
 
   it("draws a header block bound to the page as for an empty field, since a coded page is no entry", async () => {
@@ -673,6 +721,37 @@ describe("the page route's main landmark", () => {
     );
     expect(html).toMatch(/<main[^>]*id="content"/);
     expect(html).not.toContain('id="main-content"');
+  });
+
+  it("keeps its own main around a page whose only main is in a list's template, drawn with no entries", async () => {
+    const html = await routed(
+      doc([
+        {
+          id: "loop",
+          type: "core/collection-loop",
+          version: 1,
+          props: { collection: "posts", limit: 3 },
+          slots: {
+            children: [
+              {
+                id: "s",
+                type: "core/section",
+                version: 1,
+                props: { as: "main" },
+                slots: { default: [heading("t", "An entry")] },
+              },
+            ],
+          },
+        },
+      ]),
+      { main: true },
+      "main-header",
+      true
+    );
+    expect(html).not.toContain("An entry");
+    expect(count(html, "<main")).toBe(1);
+    expect(count(html, MAIN)).toBe(1);
+    expect(count(html, SKIP)).toBe(1);
   });
 
   it("gives the skip link's target to the page's own main alone, never a header's", async () => {

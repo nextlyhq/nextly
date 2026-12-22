@@ -13,6 +13,7 @@
  * @module page-landmarks
  */
 import {
+  COLLECTION_LIST_TYPE,
   componentIdsIn,
   renderedDomId,
   walkNodes,
@@ -100,8 +101,19 @@ function ownMainOf(
       ? [prepared.presented.nodes]
       : placedTrees(document.nodes, definitions);
   let found: BlockNode | undefined;
+  // A collection loop draws its item template once per entry and its empty
+  // slot only with none, so a `main` inside one is not sure to be drawn
+  // exactly once: it is never the page's own.
+  const inLoop = new Set<BlockNode>();
   for (const nodes of trees) {
-    walkNodes(nodes, node => {
+    walkNodes(nodes, (node, parent) => {
+      if (
+        parent !== undefined &&
+        (parent.type === COLLECTION_LIST_TYPE || inLoop.has(parent))
+      ) {
+        inLoop.add(node);
+        return;
+      }
       if (found === undefined && node.props.as === "main") found = node;
     });
   }

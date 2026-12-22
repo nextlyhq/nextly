@@ -815,6 +815,10 @@ export function blocksRouteParts(
         field,
         route: context,
         language: linkLanguageOf(config.locale, context.locale),
+        // The frame's page is served at its own `path`, as given: forms in
+        // its header and footer come back there, never to an address made
+        // again from a slug.
+        ...(drawn.path === undefined ? {} : { servedAt: drawn.path }),
         cacheScope: config.cacheScope,
         revalidate: await releaseBoundedRevalidate(listWindow),
       });
