@@ -119,6 +119,14 @@ describeEachDialect("one instance under an update rule", dialect => {
                   user?.id !== "refused",
               },
             }),
+            // Set once by whoever creates it, then kept from the refused person.
+            text({
+              name: "sealed",
+              access: {
+                update: ({ user }: { user?: { id?: string } | null }) =>
+                  user?.id !== "refused",
+              },
+            }),
           ],
         }),
       ],
@@ -358,8 +366,62 @@ describeEachDialect("one instance under an update rule", dialect => {
           | { badge?: { label?: unknown } }
           | undefined;
         expect(one(lead)?._componentType).toBe("card");
+        // The replacement itself landed, with its own values.
+        expect(one(lead)?.words).toBe("switched");
+        expect(typeof extras).toBe("object");
         expect(extras?.badge?.label ?? null).toBeNull();
       });
+
+      // What a replacement holds inline is judged as created with it and, as the stored instance's
+      // values are, by its update rules: a value set once and then kept from the refused person is
+      // not set by replacing an instance where it is empty.
+      it.each([false, true])(
+        "keeps an inline value its update rule refuses out of a replacement, drafts: %s",
+        async drafts => {
+          const { by, at, path, ok, publish } = await boot(
+            kind,
+            "a field inside",
+            perLanguageStorage,
+            ["en"],
+            drafts
+          );
+          // A card is live, its inline badge's sealed value empty.
+          await ok(
+            by.allowed.send("PATCH", at(path, "en"), {
+              lead: {
+                id: randomUUID(),
+                _componentType: "card",
+                words: "first card",
+                kind: "plain",
+                extras: { badge: {} },
+              },
+              ...(drafts ? published : {}),
+              _overwrite: true,
+            })
+          );
+          await ok(
+            by.refused.send("PATCH", at(path, "en"), {
+              lead: {
+                id: randomUUID(),
+                _componentType: "card",
+                words: "switched",
+                kind: "plain",
+                extras: { badge: { sealed: "Fake" } },
+              },
+              _overwrite: true,
+            })
+          );
+          if (drafts) await ok(publish("allowed"));
+          const { lead } = await ok(by.allowed.send("GET", at(path, "en")));
+          const extras = one(lead)?.extras as
+            | { badge?: { sealed?: unknown } }
+            | undefined;
+          // A card stands there, and its sealed value is still empty.
+          expect(one(lead)?._componentType).toBe("card");
+          expect(typeof extras).toBe("object");
+          expect(extras?.badge?.sealed ?? null).toBeNull();
+        }
+      );
 
       // Put in place of the stored instance, a new instance of another kind is still a new row:
       // it takes its kind's defaults, whoever saves it.
