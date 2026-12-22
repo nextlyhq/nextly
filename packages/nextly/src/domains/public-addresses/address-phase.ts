@@ -32,15 +32,18 @@ import {
 import { declaredFor } from "./public-address";
 
 /**
- * Whether `type` can hold an address at all, read on the transaction: a type
- * that declares none (and no plugin supplies one for) never asks, so a write
- * to a plugin's own or a system collection costs one lookup and nothing more.
+ * Whether the type a write names (`collection`, `single:<slug>` for a Single)
+ * can hold an address at all, read on `executor`: a type that declares none
+ * (and no plugin supplies one for) never asks, so a write to a plugin's own or
+ * a system collection costs one lookup and nothing more. Exported for the
+ * trash, whose release and re-claim of what a delete took skip the same types
+ * a save does.
  */
-async function hasAddress(
-  write: Parameters<InTransactionRunner>[1],
+export async function typeHasAddress(
+  collection: string,
   executor: unknown
 ): Promise<boolean> {
-  const type = typeOfWrite(write.collection);
+  const type = typeOfWrite(collection);
   try {
     // Asked in each language: a plugin may supply a Schema Builder type's
     // address for some languages only, and one is enough to hold.
@@ -67,7 +70,7 @@ const askOnSave: InTransactionRunner = async (tx, write) => {
   // address moves when the draft is published, which is a write of its own.
   if (write.data?._isWorkingDraft === true) return;
   const executor = tx.getDrizzle();
-  if (!(await hasAddress(write, executor))) return;
+  if (!(await typeHasAddress(write.collection, executor))) return;
 
   const type = typeOfWrite(write.collection);
   const title = write.data?.title;

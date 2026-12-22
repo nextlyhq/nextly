@@ -91,6 +91,7 @@ import type {
   RestoreEntryResult,
   RestoreField,
   RestoreFieldGroup,
+  RestoredEntryRef,
   TrashConflict,
 } from "./restore-types";
 import {
@@ -1208,6 +1209,13 @@ export async function restoreTrashedEntry(
     );
   }
   const restoring = restoringOf(first, members);
+  // Read committed where addresses are re-claimed, as a write running an
+  // in-transaction handler reads: a participant that waited on a lock row
+  // judges what the writer it waited for committed, which MySQL's default
+  // snapshot would hide.
+  const options = deps.reclaimAddresses
+    ? { isolationLevel: "read committed" as const }
+    : undefined;
   return deps.adapter.transaction(async tx => {
     // Locked and read again: a restore or an emptying that committed since
     // the read above leaves nothing to restore.
@@ -1310,6 +1318,12 @@ export async function restoreTrashedEntry(
       }
     );
     const { cleared, leftOut: linksLeftOut } = membersPutBack;
+    // Their public addresses, judged from the rows just written back: a
+    // page that took one meanwhile refuses the restore, rolling it back.
+    await deps.reclaimAddresses?.(
+      tx,
+      restoredEntriesOf(record, members, unread)
+    );
     await tx.delete(TRASH_TABLE, {
       and: [{ column: "id", op: "=", value: record.id }],
     });
@@ -1386,5 +1400,31 @@ export async function restoreTrashedEntry(
         incoming: member.kept.stored.incoming ?? [],
       })),
     };
-  });
+  }, options);
+}
+
+/**
+ * The entries a restore wrote back, for their addresses: the entry first,
+ * then each its deletion took with it, by its collection's slug now, named
+ * only where the caller may read that collection's deleted entries.
+ */
+function restoredEntriesOf(
+  record: TrashRecord,
+  members: readonly RestoreMember[],
+  unread: ReadonlySet<string>
+): RestoredEntryRef[] {
+  return [
+    {
+      collection: record.scopeSlug,
+      id: record.itemId,
+      member: false,
+      nameable: true,
+    },
+    ...members.map(member => ({
+      collection: member.slug,
+      id: member.kept.entryId,
+      member: true,
+      nameable: !unread.has(member.slug),
+    })),
+  ];
 }
