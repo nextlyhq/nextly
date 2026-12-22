@@ -1,5 +1,6 @@
 import type { ResolvedProvider } from "../options";
 
+import { addressWarnings } from "./address-warnings";
 import { providerOrigin } from "./catalog";
 
 /**
@@ -24,15 +25,6 @@ export type AIProviderWarning =
   | "unencrypted-address";
 
 /**
- * Whether a host is a model the owner runs themselves: this machine, named
- * `localhost`. A name on their own network is refused at the plugin's start
- * (`./reach`), since provider requests never reach inside it.
- */
-function isOwnModel(host: string): boolean {
-  return host === "localhost";
-}
-
-/**
  * The warnings that apply to one configured provider, in the order above. Read
  * from the provider's kind and the address it is called at, the same address
  * whose host the plugin declares, so a warning always describes where content
@@ -48,12 +40,6 @@ export function providerWarnings(
   if (provider.kind === "gateway") {
     warnings.push("gateway-falls-back-to-vercel-keys");
   }
-  const url = new URL(providerOrigin(provider));
-  if (provider.kind === "openai-compatible" && isOwnModel(url.hostname)) {
-    warnings.push("local-model-best-effort");
-  }
-  if (url.protocol === "http:" && !isOwnModel(url.hostname)) {
-    warnings.push("unencrypted-address");
-  }
+  warnings.push(...addressWarnings(provider.kind, providerOrigin(provider)));
   return warnings;
 }
