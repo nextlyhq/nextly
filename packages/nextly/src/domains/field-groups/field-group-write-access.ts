@@ -1291,10 +1291,10 @@ function standingOf(
     reached.alone &&
     parent !== undefined &&
     existing?.has(oneInstanceKey(parent, reached.field)) === true;
-  const isNew =
-    existing !== undefined && match === undefined && !replacesTheOne;
-  if (isNew) seen.created.add(instance);
-  return { isNew, storedId: match?.id };
+  // A new row all the same: what it holds inline is created with it, as the save creates it.
+  const newRow = existing !== undefined && match === undefined;
+  if (newRow) seen.created.add(instance);
+  return { isNew: newRow && !replacesTheOne, storedId: match?.id };
 }
 
 /**
