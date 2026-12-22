@@ -13,6 +13,7 @@ import { effectivePartsFor } from "../default-layout/effective-parts";
 import type { DefaultLayoutSlugs } from "../default-layout/store";
 import type { HostAddress } from "../host-rewrite/contract";
 import { layoutAreasDocument } from "../layout-areas-document";
+import { GONE, unlessGone } from "../unless-gone";
 
 /** What reading a page's Layout needs. */
 export interface LayoutRegionsDeps {
@@ -42,16 +43,25 @@ export async function layoutRegionsOf(
   }
   const { getCachedNextly } = await import("@nextlyhq/plugin-sdk");
   const nextly = await getCachedNextly();
-  const page = await nextly.findByID({
-    collection: at.slug,
-    id: at.id,
-    depth: 0,
-    status: "all",
-    // The working draft where there is one: the blocks judged are the
-    // draft's, so the Layout must be the one that draft chooses.
-    draft: true,
-    overrideAccess: true,
-  });
+  // Held apart from `at`: the guard above narrows the id, the read's closure
+  // would not see that.
+  const { slug, id } = at;
+  const page = await unlessGone(() =>
+    nextly.findByID({
+      collection: slug,
+      id,
+      depth: 0,
+      status: "all",
+      // The working draft where there is one: the blocks judged are the
+      // draft's, so the Layout must be the one that draft chooses.
+      draft: true,
+      overrideAccess: true,
+    })
+  );
+  // A page deleted since it was marked draws no Layout: it has nothing left
+  // to judge. The read answered not found for it, and that failed every jobs
+  // pass after the delete, so the report never settled.
+  if (page === GONE) return undefined;
   const parts = await effectivePartsFor(page ?? {}, {
     nextly,
     slugs: {
