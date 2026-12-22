@@ -1,0 +1,24 @@
+---
+title: AI_STRUCTURED_OUTPUT_UNSUPPORTED
+description: "A key test found that the model a role names didn't answer in the shape asked: it doesn't do structured output, which the fast and writer roles need."
+---
+
+## Cause
+
+A key test found that the model a role names didn't answer in the shape asked: it doesn't do structured output, which the fast and writer roles need.
+
+The fast and writer roles' tasks answer in a fixed shape, so the key test asks their model for a tiny one, `{"ok": true}`. The model answered with something else, or the provider refused to ask for a shape. Small models run on your own machine are the usual cause.
+
+## Fix
+
+- Choose a model for the role that supports structured output, in **Settings › AI** or in `ai({ roles })`.
+- Run `nextly ai test` again.
+
+## Example
+
+```text
+✗ The model "llama3.2" didn't answer in the shape asked. The "fast" role needs structured output: choose a model that supports it.
+  Why:  The fast and writer roles' tasks answer in a fixed shape, and the key test asked the model for a tiny one. The model answered with something else, or the provider refused to ask for a shape, so a task on the role would fail the same way.
+  Next: Choose a model for the role that supports structured output in Settings › AI or in `ai({ roles })`, then test again with `nextly ai test`.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-structured-output-unsupported  (AI_STRUCTURED_OUTPUT_UNSUPPORTED)
+```

@@ -16,13 +16,17 @@ import {
   START_PLACE_FOLDED_ROOM,
 } from "./bar-fold";
 import { pluginHeaderItems } from "./header-visibility";
-import { HeaderTrail } from "./HeaderTrail";
+import { HeaderTrail, useMenuOpener, type MenuOpener } from "./HeaderTrail";
 import { STAND_IN_PLACE, TopBarPlaceTarget } from "./TopBarPlaces";
 
 interface DashboardHeaderProps {
   className?: string;
-  /** Opens the navigation drawer, below the width where the rail shows. */
-  onOpenMenu?: () => void;
+  /**
+   * Opens the navigation drawer, below the width where the rail shows: on
+   * the panel of the page's own section, or, from a trail's Content, on the
+   * Content panel (`"content"`).
+   */
+  onOpenMenu?: MenuOpener;
 }
 
 /**
@@ -55,6 +59,9 @@ export function DashboardHeader({
 }: DashboardHeaderProps): JSX.Element {
   const pluginItems = pluginHeaderItems(useBranding()?.plugins);
   const railSuppressed = useSuppressedChrome().has("primaryRail");
+  // What opens the menu drawer, offered to the page's trail: a trail with no
+  // step that has a page of its own makes it the way back on a narrow bar.
+  useMenuOpener(onOpenMenu);
   return (
     <header
       className={cn(
@@ -69,7 +76,9 @@ export function DashboardHeader({
       {onOpenMenu && (
         <button
           type="button"
-          onClick={onOpenMenu}
+          // Called with nothing, not the click: the drawer then opens on the
+          // page's own section.
+          onClick={() => onOpenMenu()}
           aria-label="Open the navigation menu"
           className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-foreground transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary lg:hidden"
         >

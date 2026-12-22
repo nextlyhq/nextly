@@ -12,6 +12,7 @@ export {
   type AIRoleModel,
 } from "./options";
 export type { AIProviderWarning } from "./providers/warnings";
+export type { AITestCode } from "./test-my-key/codes";
 export { AI_PLUGIN_NAME } from "./name";
 /**
  * @experimental The owner's instructions: the collection they are kept in,
@@ -52,7 +53,11 @@ export {
  * from the one its `apiKeyEnv` names, else from a key saved in the AI
  * settings, sealed under the site's secret (`storedKeys: false` turns saving
  * off); never from the config itself.
+ *
+ * `ai()` with no providers is the plugin added but not set up, which is how
+ * `nextly plugins add @nextlyhq/plugin-ai` writes it: the site starts, AI is
+ * off and every run is refused until a provider is named.
  */
-export function ai(options: AIOptions): PluginDefinition {
+export function ai(options?: AIOptions): PluginDefinition {
   return aiPlugin(options);
 }

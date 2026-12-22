@@ -21,6 +21,7 @@ import {
   pathsKeptFromCaller,
   resolvePromotedDocument,
   storedProvenance,
+  type ShapeDefinitions,
 } from "../denied-change";
 
 /** Removes the named top-level or nested paths, as the field rules would. */
@@ -51,6 +52,19 @@ function deniesGuardedWhilePrivate(
 ): Promise<void> {
   if (document.kind === "private") delete document.guarded;
   return Promise.resolve();
+}
+
+/**
+ * The definitions of a schema in which only the field `name` of `owner` (or of the document) holds
+ * field groups, and offers several.
+ */
+function severalAt([owner, name]: [
+  string | undefined,
+  string,
+]): ShapeDefinitions {
+  const here = (at: string | undefined, path: readonly string[]) =>
+    at === owner && path.join(".") === name;
+  return { oneOfSeveral: here, holdsGroups: here };
 }
 
 function resolve(
@@ -84,6 +98,51 @@ describe("resolvePromotedDocument", () => {
     // Present, and at what the row already holds. Dropped instead, the write
     // clears a column nobody asked it to.
     expect(out).toEqual({ title: "new", guarded: "live" });
+  });
+
+  // A JSON value may hold an object that names a field group: there a list of one isn't the
+  // object, and a publisher the field's rule refuses may not put the change live.
+  it("refuses a denied JSON value changed from an object to a list of one", async () => {
+    const hero = { [currentFieldGroupTypeKey]: "hero", heading: "Hello" };
+    await expect(
+      resolve({
+        before: { title: "new", settings: [hero] },
+        live: { title: "old", settings: hero },
+        applyRules: denies("settings"),
+      })
+    ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+  });
+
+  // Where the definitions say the field offers several field groups, the same instance in either
+  // shape is no change, so a publisher its rule refuses may still publish the rest.
+  it("publishes the same instance of several field groups given in the other shape", async () => {
+    const hero = { [currentFieldGroupTypeKey]: "hero", heading: "Hello" };
+    const out = await resolve({
+      before: { title: "new", lead: [hero] },
+      live: { title: "old", lead: hero },
+      applyRules: denies("lead"),
+      definitions: severalAt([undefined, "lead"]),
+    });
+    expect(out.title).toBe("new");
+  });
+
+  // Inside a JSON value, an object that names a field group is still JSON: its fields are not that
+  // field group's, though the definitions say the group's own field of that name offers several.
+  it("refuses a denied JSON value changed inside an object that names a field group", async () => {
+    const hero = { [currentFieldGroupTypeKey]: "hero", heading: "Hello" };
+    const card = (lead: unknown) => ({
+      [currentFieldGroupTypeKey]: "card",
+      lead,
+    });
+    await expect(
+      resolve({
+        before: { title: "new", extra: card([hero]) },
+        live: { title: "old", extra: card(hero) },
+        applyRules: denies("extra"),
+        // `extra` is JSON: no field groups, where `card`'s `lead` offers several.
+        definitions: severalAt(["card", "lead"]),
+      })
+    ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
   });
 
   it("refuses when the promotion CHANGES a denied field", async () => {
@@ -403,6 +462,19 @@ describe("resolvePromotedDocument", () => {
 });
 
 describe("keepDeniedAtStored", () => {
+  // Lined up with the update only to be compared: a value the rules deny goes back as it is stored.
+  // JSON may hold an object that names a field group, and there a list of one is not the object.
+  it("puts a denied value back in the shape it is stored in", async () => {
+    const key = currentFieldGroupTypeKey;
+    const stored = { panel: { settings: [{ [key]: "hero", label: "old" }] } };
+    const { kept } = await keepDeniedAtStored({
+      update: { panel: { settings: { [key]: "hero", label: "new" } } },
+      stored,
+      applyRules: denies("panel.settings"),
+    });
+    expect(kept.panel).toEqual(stored.panel);
+  });
+
   /** Removes `locked` from every row of `rows`, as a rule denying it would. */
   const deniesLockedRows = (document: Record<string, unknown>) => {
     const rows = document.rows;
@@ -1155,6 +1227,91 @@ describe("keepDeniedAtStored keeps what the writer may not read", () => {
     expect([...storedProvenance(kept, permitted).paths]).toEqual([
       "meta.secret",
     ]);
+  });
+});
+
+// A field that holds one of several field groups: a read gives the instance in a list, the form
+// sends the instance itself. In either shape it is the same one.
+describe("one instance, stored in one shape and sent in the other", () => {
+  const spot = (heading: string, locked?: string) => ({
+    id: "i1",
+    [currentFieldGroupTypeKey]: "hero",
+    heading,
+    ...(locked === undefined ? {} : { locked }),
+  });
+  /** Takes `locked` out of the instance, in whichever shape it stands. */
+  const denied = (document: Record<string, unknown>) => {
+    for (const one of [document.spot].flat()) {
+      delete (one as Record<string, unknown> | undefined)?.locked;
+    }
+    return Promise.resolve();
+  };
+  const SHAPES: [string, unknown, unknown, unknown][] = [
+    [
+      "a list, sent by itself",
+      [spot("old", "kept")],
+      spot("new", "forged"),
+      spot("new", "kept"),
+    ],
+    [
+      "by itself, sent as a list",
+      spot("old", "kept"),
+      [spot("new", "forged")],
+      [spot("new", "kept")],
+    ],
+  ];
+
+  it.each(SHAPES)(
+    "keeps its denied value, stored as %s",
+    async (_what, stored, sent, written) => {
+      const { kept } = await keepDeniedAtStored({
+        update: { spot: sent },
+        stored: { spot: stored },
+        applyRules: denied,
+      });
+      expect(kept.spot).toEqual(written);
+    }
+  );
+
+  it.each(SHAPES)(
+    "is published where its denied value is unchanged, stored as %s",
+    async (_what, live, _sent, pending) => {
+      const before = { spot: pending };
+      await expect(
+        resolvePromotedDocument({
+          before,
+          live: { spot: live },
+          pending: { spot: pending },
+          applyRules: denied,
+          // As the definitions say: `spot` offers several field groups.
+          definitions: severalAt([undefined, "spot"]),
+          slug: "pages",
+        })
+      ).resolves.toEqual(before);
+    }
+  );
+
+  it.each(SHAPES)(
+    "is refused where its denied value is changed, stored as %s",
+    async (_what, live, changed) => {
+      await expect(
+        resolvePromotedDocument({
+          before: { spot: changed },
+          live: { spot: live },
+          applyRules: denied,
+          slug: "pages",
+        })
+      ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    }
+  );
+
+  it("leaves a list of other records a list", async () => {
+    const { kept } = await keepDeniedAtStored({
+      update: { links: { href: "new" } },
+      stored: { links: [{ href: "old", locked: "kept" }] },
+      applyRules: () => Promise.resolve(),
+    });
+    expect(kept.links).toEqual({ href: "new" });
   });
 });
 

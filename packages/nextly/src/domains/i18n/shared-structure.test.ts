@@ -478,6 +478,71 @@ describe("componentStructureShape", () => {
     const shape = componentStructureShape(layout, fieldsOf);
     expect(shape?.kind).toBe("repeater");
   });
+
+  // A read, and so every version and restore, gives the one instance in a list; the form and a
+  // save give the instance itself. Both are the same value: taken for something else, a list
+  // keeps the language's text on the structure, where it is every language's.
+  describe("one instance, given in a list as a read gives it", () => {
+    const lead = {
+      name: "lead",
+      type: "component",
+      components: ["hero", "cta"],
+    };
+    const hero = (title: string) => ({
+      id: "i1",
+      _componentType: "hero",
+      title,
+    });
+    const shape = () => componentStructureShape(lead, fieldsOf)!;
+
+    it("is split as the instance itself is", () => {
+      const asObject = splitSharedStructure(hero("Hello"), shape());
+      expect(asObject).toEqual({
+        structure: { id: "i1", _componentType: "hero" },
+        overlay: { title: "Hello" },
+      });
+      expect(splitSharedStructure([hero("Hello")], shape())).toEqual(asObject);
+    });
+
+    it("takes a language's text, over any text the list itself holds", () => {
+      expect(
+        assembleSharedStructure([hero("Hello")], [{ title: "Hola" }], shape())
+      ).toEqual(hero("Hola"));
+    });
+
+    it("is split inside another component too", () => {
+      const inside = (slug: string) =>
+        slug === "card"
+          ? [{ name: "note", type: "text" }, lead]
+          : fieldsOf(slug);
+      const panel = { name: "panel", type: "component", component: "card" };
+      expect(
+        splitSharedStructure(
+          { id: "c1", note: "Note", lead: [hero("Hello")] },
+          componentStructureShape(panel, inside)!
+        )
+      ).toEqual({
+        structure: { id: "c1", lead: { id: "i1", _componentType: "hero" } },
+        overlay: { note: "Note", lead: { title: "Hello" } },
+      });
+    });
+
+    // The controls: no instance is no text of any language's, and a repeatable field's list is
+    // kept as a list, its text by row id.
+    it("is nothing where the list is empty, and stays a list where the field is repeatable", () => {
+      expect(splitSharedStructure([], shape()).overlay ?? {}).toEqual({});
+      const list = { ...lead, repeatable: true };
+      expect(
+        splitSharedStructure(
+          [hero("Hello")],
+          componentStructureShape(list, fieldsOf)!
+        )
+      ).toEqual({
+        structure: [{ id: "i1", _componentType: "hero" }],
+        overlay: { i1: { title: "Hello" } },
+      });
+    });
+  });
 });
 
 describe("a container saying it is not translated", () => {

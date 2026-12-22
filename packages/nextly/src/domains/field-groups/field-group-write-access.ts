@@ -56,6 +56,7 @@ import {
   lookupOncePerFieldGroup,
   type FieldGroupFieldsSource,
 } from "./live-read-access";
+import { instanceHeld, isStoredOne, namesNoInstance } from "./one-instance";
 import type { FieldGroupWriteAccess } from "./services/field-group-mutation-service";
 import {
   asComponentReferenceList,
@@ -610,6 +611,43 @@ export async function keepDeniedInDraft(params: {
 }
 
 /**
+ * A pending change's shared part as a cleanup leaves it, `cleaned`, in place, with each value the
+ * caller may not change kept as `stored` holds it: the rules a save of it asks, the entity's own
+ * `update` rules (`ownRules`) on a field and on a field inside a container, and its field groups'
+ * own. `names` are the fields the cleanup changed.
+ */
+export async function keepDeniedInCleanedPart(params: {
+  cleaned: Record<string, unknown>;
+  stored: Record<string, unknown>;
+  names: readonly string[];
+  fields: readonly FieldConfig[];
+  fieldGroupFields: FieldGroupFieldsBySlug;
+  access: FieldGroupWriteAccess;
+  ownRules: (document: Record<string, unknown>) => Promise<void>;
+}): Promise<void> {
+  const { cleaned, stored, names } = params;
+  // The whole part, so a rule reading another of its fields reads it as a save would; only the
+  // fields the cleanup changed are taken back from what the rules leave.
+  const { kept } = await keepDeniedAtStored({
+    update: detachData(cleaned),
+    stored: detachData(stored),
+    applyRules: params.ownRules,
+  });
+  // A field the rules deny whole stays as it is stored.
+  for (const name of names) {
+    cleaned[name] = Object.hasOwn(kept, name) ? kept[name] : stored[name];
+  }
+  await keepDeniedFieldGroupsInDraft({
+    draft: cleaned,
+    replaces: stored,
+    names,
+    fields: params.fields,
+    fieldGroupFields: params.fieldGroupFields,
+    access: params.access,
+  });
+}
+
+/**
  * A held draft's field-group values, judged as its publish will judge them,
  * in place: each value the writer may not set is kept at what the draft
  * replaces (the previous draft, or the live document).
@@ -724,8 +762,9 @@ function singleInstanceKey(
 
 /**
  * The instances `document` holds in their own tables, each by its identity,
- * to the id it is stored under; a single field group's has it under
- * {@link singleInstanceKey} as well.
+ * to the id it is stored under; the one instance of a field that holds one,
+ * of one field group or of several, has it under {@link singleInstanceKey}
+ * as well.
  */
 async function storedInstanceKeys(
   document: Record<string, unknown>,
@@ -740,13 +779,13 @@ async function storedInstanceKeys(
     detachData(document),
     fields,
     fieldGroupFields,
-    ({ instance, slug, field, single, inline, outer }) => {
+    ({ instance, slug, field, alone, inline, outer }) => {
       const parent = outer === undefined ? "" : identity.get(outer);
       if (!inline && typeof instance.id === "string" && parent !== undefined) {
         const key = instanceKey(parent, field, slug, instance.id);
         identity.set(instance, key);
         keys.set(key, instance.id);
-        if (single)
+        if (alone)
           keys.set(singleInstanceKey(parent, field, slug), instance.id);
       }
       return Promise.resolve();
@@ -787,7 +826,7 @@ async function keepProtectedStoredInstances(params: {
     const holdsOne = (field as { repeatable?: unknown }).repeatable !== true;
     const kept = holdsOne
       ? await keptSingleInstance(
-          sent,
+          many === undefined ? sent : instanceHeld(sent),
           { row: storedRows[0], slugOf, zone: many !== undefined },
           params
         )
@@ -888,7 +927,7 @@ async function keptSingleInstance(
   return (await holdsProtectedValue(row, slug, params)) ? row : undefined;
 }
 
-/** Whether `sent` names the stored block `row`: its id, as its type. */
+/** Whether `sent` is the stored block `row`: of its type, under its id or none (`isStoredOne`). */
 function isStoredBlock(
   sent: unknown,
   row: Record<string, unknown>,
@@ -899,7 +938,7 @@ function isStoredBlock(
     return false;
   }
   const block = sent as Record<string, unknown>;
-  return block.id === row.id && slugOf(block) === slugOf(row);
+  return isStoredOne(block, slugOf(block), row, slugOf(row));
 }
 
 /**
@@ -1222,11 +1261,19 @@ function standingOf(
  * The stored instance one in its own table is matched to under `parent`, by the id it carries or
  * as its field's one instance, with the identity the instances placed in it name as their parent;
  * none without stored instances, or under a parent that matched none.
+ *
+ * A field of one field group replaces its instance in place under whatever id it is sent; one of
+ * several takes an instance sent under no id for its stored one where it is of that one's field
+ * group, as every other pass of the save does (`isStoredOne`), and one under another id for
+ * another instance.
  */
 function matchedStored(
   existing: ReadonlyMap<string, string> | undefined,
   parent: string | undefined,
-  at: Pick<FieldGroupInstanceVisit, "instance" | "field" | "slug">
+  at: Pick<
+    FieldGroupInstanceVisit,
+    "instance" | "field" | "slug" | "single" | "alone"
+  >
 ): { id: string; key: string } | undefined {
   if (existing === undefined || parent === undefined) return undefined;
   const { instance, field, slug } = at;
@@ -1234,7 +1281,12 @@ function matchedStored(
     typeof instance.id === "string"
       ? existing.get(instanceKey(parent, field, slug, instance.id))
       : undefined;
-  const id = byId ?? existing.get(singleInstanceKey(parent, field, slug));
+  const asTheOne = at.single || (at.alone && namesNoInstance(instance));
+  const id =
+    byId ??
+    (asTheOne
+      ? existing.get(singleInstanceKey(parent, field, slug))
+      : undefined);
   return id === undefined
     ? undefined
     : { id, key: instanceKey(parent, field, slug, id) };

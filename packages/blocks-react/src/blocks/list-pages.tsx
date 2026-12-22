@@ -72,7 +72,13 @@ export function ListPages({
 }): ReactElement | null {
   if (pages <= 1) return null;
   return (
-    <nav className={parts.nav} aria-label="Pages">
+    // Across the whole row of a list whose entries are laid in a grid, rather than in one cell
+    // beside them; anywhere else, `grid-column` does nothing.
+    <nav
+      className={parts.nav}
+      aria-label="Pages"
+      style={{ gridColumn: "1 / -1" }}
+    >
       {page > 1 ? (
         <a className={parts.link} href={href(page - 1)} rel="prev">
           <span aria-hidden="true">‹ </span>Previous
@@ -90,7 +96,8 @@ export function ListPages({
         ) : stop.page === page ? (
           <a
             key={stop.page}
-            className={`${parts.link} ${parts.current}`}
+            // Its own part alone, with the link's look in it: a plain link's rules would win.
+            className={parts.current}
             href={href(stop.page)}
             aria-current="page"
             aria-label={`Page ${String(stop.page)}`}

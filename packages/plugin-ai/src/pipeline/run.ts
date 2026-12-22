@@ -7,6 +7,7 @@ import {
 } from "nextly/ai-contract";
 
 import { endRunSpan, startRunSpan } from "./spans";
+import { forgetCachedAnswer } from "./steps/cache";
 import type {
   ModelAnswer,
   PipelineRun,
@@ -151,6 +152,9 @@ export async function runPipeline(
     const ended: RunEnd = fresh === undefined ? "cached" : "answered";
     const verdict = await steps.check(run, raw);
     if (verdict.verdict === "refused") {
+      // A kept answer core's check now refuses is dropped, so the next run
+      // asks the model rather than finding it again.
+      if (cached !== undefined) await forgetCachedAnswer(cached);
       // Nothing is written or kept. The answer goes back with what it cost,
       // and core's own check of the output fails the run there, its cost on
       // the run's usage event.

@@ -28,6 +28,7 @@ import {
 } from "@nextly/auth/middleware";
 import type { DispatchRequest } from "@nextly/services/dispatcher";
 
+import { getAdminSearch } from "./api/admin-search";
 import { handleCliSignInRequest } from "./api/cli-sign-in-wiring";
 import { serveCommandDoor } from "./api/command-door/route";
 import { handleContentEventsRequest } from "./api/content-events";
@@ -69,6 +70,7 @@ import {
   isSampleContentPath,
   sampleContentNotShipped,
 } from "./database/seeders/sample-content";
+import { withTransactionBoundsDefault } from "./database/transaction-bounds";
 import { container } from "./di/container";
 import { handleEmailDeliveryRequest } from "./dispatcher/handlers/email-dispatcher";
 import {
@@ -963,6 +965,20 @@ async function handleGet(req: Request, params: string[]): Promise<Response> {
   ) {
     return withinBuiltInLimit(() => getContentMenu(req));
   }
+  // The admin's search of entries and Singles by title, for a person's
+  // session only: the handler signs the person in and refuses an API key
+  // itself, so it is matched here, before the gate, as the content menu is.
+  if (
+    params.length === 1 &&
+    params[0] === "admin-search" &&
+    req.method === "GET"
+  ) {
+    // One language list from start to end, as every REST read: the search
+    // reads titles in the site's default language as it is now.
+    return withinBuiltInLimit(() =>
+      withCurrentLanguages(() => getAdminSearch(req))
+    );
+  }
   if (params[0] === "admin-meta") {
     return withinBuiltInLimit(() => handleAdminMetaRequest());
   }
@@ -1208,8 +1224,12 @@ export function createDynamicHandlers(options?: {
         // One memo of access lookups per request, so every gate, rule and
         // field rule the request reaches asks the database about its caller
         // once rather than each time.
+        // And every transaction it opens held to the request bounds, so a
+        // save whose process stops part way never keeps its locks for good.
         return await runWithAccessMemo(() =>
-          runWithRestLimitGate(gate, handler)
+          withTransactionBoundsDefault(() =>
+            runWithRestLimitGate(gate, handler)
+          )
         );
       } finally {
         flattenedInRequest = currentFlattenedErrors();

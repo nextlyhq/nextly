@@ -10,7 +10,7 @@ Every run of an AI task, whoever starts it (a button in the admin, the command l
 1. **Permissions.** Nextly checks the person may use AI, may read the entry the run is about, and may edit it where the task writes its result. A task whose result goes somewhere this version can't write, or that needs a model to see an image, which this version can't send yet, is refused here.
 2. **Budgets.** A run whose estimated cost would take the site's, its person's or its task's monthly budget past its limit is refused before anything is read or sent, and so is one a budget applies to whose model has no price. No budget is set by default. See [AI usage, budgets and prices](/docs/ai/usage).
 3. **The content to send, then the site's instructions for it**, are gathered: the instructions list only the protected terms that content uses (see [Brand voice, protected terms and instructions](/docs/ai/instructions)). Nothing is sent yet.
-4. **The cache.** An earlier answer to the same request can answer at no cost.
+4. **The cache.** For a task that may be cached, an earlier answer to the same request, made for the same person, answers at no cost. See [Reused AI answers](/docs/ai/cache).
 5. **The request** is built in two parts (below).
 6. **The call** to the model the task's role is mapped to, with a time limit and at most two retries.
 7. **The check.** Nextly's own check of the answer against the shape the task declares, right after the model answers. An answer that doesn't match is never kept or handed on, and the run fails with what it cost recorded.

@@ -1,4 +1,4 @@
 {
   "title": "AI",
-  "pages": ["index", "runs", "instructions", "usage"]
+  "pages": ["index", "test", "runs", "instructions", "cache", "usage"]
 }
