@@ -113,7 +113,7 @@ function columnsIn(snapshot: NextlySchemaSnapshot, table: string): Set<string> {
  * Whether the file drops a plugin's index only as a generated file drops one that goes with the
  * column it alone stands on (`goingIndexStatements`): the live index stands on one column, which
  * the file's snapshot before describes and its snapshot after does not, and every statement naming
- * the index is one of those that drop it, unique or not.
+ * the index is one of those that drop it, unique or not, with at least one there.
  */
 function droppedWithItsColumn(args: {
   table: TableSpec;
@@ -145,9 +145,15 @@ function droppedWithItsColumn(args: {
       .flatMap(statement => statement.split(/;\s+/))
       .map(statementText)
   );
-  return args.statements
-    .filter(statement => namesIdentifier([statement], element.name))
-    .every(statement => drops.has(statementText(statement)));
+  // At least one statement drops it, and every statement naming it is such a drop: a file that only
+  // drops the column leaves the index standing, so it is compared.
+  const naming = args.statements.filter(statement =>
+    namesIdentifier([statement], element.name)
+  );
+  return (
+    naming.length > 0 &&
+    naming.every(statement => drops.has(statementText(statement)))
+  );
 }
 
 /**
