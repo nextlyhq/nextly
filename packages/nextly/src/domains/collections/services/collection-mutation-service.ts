@@ -734,6 +734,7 @@ import {
   refuseOnEarlierSnapshot,
   type WhenHeld,
 } from "./entry-write-hold";
+import { languageSetKey, languageSetsToAsk } from "./language-sets";
 import { publishCallerOf, publishGate, type PublishPart } from "./publish-gate";
 import { type PartsState, publishValueIssues } from "./publish-parts";
 import { requiresEveryLanguage } from "./require-every-language";
@@ -1108,9 +1109,6 @@ interface DeleteEntryWriteParams {
  * Who deletes, as the entries a delete takes with the one asked are judged:
  * each of their collections asked of the delete gate as this caller.
  */
-/** Stands for an entry holding no language: its delete is asked once, in the operation's languages. */
-const NO_LANGUAGE = "";
-
 type MemberDeleteCaller = Pick<
   DeleteEntryWriteParams,
   "user" | "overrideAccess" | "authenticatedScope"
@@ -1146,11 +1144,6 @@ export interface DeleteRowLanguages {
   readonly bySet: ReadonlyMap<string, ReadonlyMap<string, DeleteGateAnswer>>;
   /** The answer for an entry holding no row in any language, asked once. */
   readonly once: DeleteGateAnswer;
-}
-
-/** One key for a set of languages, whatever order they were read in. */
-function languageSetKey(languages: readonly string[]): string {
-  return [...languages].sort().join(",");
 }
 
 interface DeleteEntryWriteOptions {
@@ -3063,9 +3056,9 @@ export class CollectionMutationService extends BaseService {
         ? (args.collection as { id?: unknown }).id
         : undefined;
     const { deleteBy } = args;
-    // The languages each collection's entries were found allowed in, for this
-    // delete: each is asked once per collection, however many of its entries
-    // the walk finds.
+    // The sets of languages each collection's entries were found allowed in,
+    // for this delete, by `languageSetKey`: each set is asked once per
+    // collection, however many of its entries the walk finds.
     const allowed = new Map<string, Set<string>>();
     const moved = await moveEntryToTrash(
       tx,
@@ -3111,12 +3104,16 @@ export class CollectionMutationService extends BaseService {
    * and always of the caller itself, since a route that authorized the
    * delete judged the entry's own collection, not this one. Allowed only
    * outright: a rule that allows only the entries its filter matches is not
-   * matched against the entries taken, so it allows none of them. Asked in
-   * each language those entries hold, each time told that one, as the delete
-   * of each would be (`languagesToDeleteEach`), and only in the languages not
-   * found allowed for that collection yet (`allowed`, kept for the delete);
-   * allowed only where every one allows. Refused where those languages could
-   * not be read, as a delete of them would be.
+   * matched against the entries taken, so it allows none of them. Asked for
+   * each set of languages those entries hold, in each language of it, each
+   * time told that one and the whole set, as the delete of such an entry is
+   * asked (`languagesToDeleteEach`, `deleteBatchGate`); once, in the
+   * operation's languages, for an entry holding none. A set already found
+   * allowed for that collection in this delete is not asked again
+   * (`allowed`, kept by `languageSetKey`): an answer for one set never
+   * stands for another, since a rule may judge the set itself. Allowed only
+   * where every answer allows. Refused where those languages could not be
+   * read, as a delete of them would be.
    */
   private async mayDeleteEntriesOf(
     tx: TransactionContext,
@@ -3128,29 +3125,28 @@ export class CollectionMutationService extends BaseService {
     }
   ): Promise<boolean> {
     const held = asked.allowed.get(collection) ?? new Set<string>();
-    const languages = await this.memberLanguagesToAsk(
+    const sets = await this.memberLanguageSetsToAsk(
       tx,
       collection,
       asked.entryIds,
       held
     );
-    if (languages === undefined) return false;
-    const named = languages.filter(language => language !== NO_LANGUAGE);
-    const refused =
-      (named.length > 0 &&
-        (await this.memberDeleteRefusedIn(tx, collection, caller, named))) ||
-      (languages.includes(NO_LANGUAGE) &&
-        (await this.memberDeleteRefusedIn(tx, collection, caller, [])));
-    if (refused) return false;
-    for (const language of languages) held.add(language);
+    if (sets === undefined) return false;
+    for (const languages of sets) {
+      if (await this.memberDeleteRefusedIn(tx, collection, caller, languages)) {
+        return false;
+      }
+    }
+    for (const languages of sets) held.add(languageSetKey(languages));
     asked.allowed.set(collection, held);
     return true;
   }
 
   /**
-   * Whether the gate refuses a delete of `collection`'s entries in any of
-   * `languages`, each time told that one (once, in the operation's languages,
-   * where there are none): an allow limited by a filter counts as a refusal.
+   * Whether the gate refuses a delete of `collection`'s entries holding
+   * exactly `languages`, in any of them, each time told that one and the
+   * whole set (once, in the operation's languages, where there are none): an
+   * allow limited by a filter counts as a refusal.
    */
   private async memberDeleteRefusedIn(
     tx: TransactionContext,
@@ -3172,17 +3168,17 @@ export class CollectionMutationService extends BaseService {
   }
 
   /**
-   * The languages `entryIds` of `collection` hold, as a delete of each would
-   * be asked in (`languagesToDeleteEach`), less those already in `held`;
-   * `NO_LANGUAGE` stands for an entry holding none. Undefined where they
-   * cannot be read yet.
+   * The distinct sets of languages `entryIds` of `collection` hold, as a
+   * delete of each would be asked in (`languagesToDeleteEach`), less the sets
+   * already in `held` (by `languageSetKey`); an entry holding none gives the
+   * empty set. Undefined where they cannot be read yet.
    */
-  private async memberLanguagesToAsk(
+  private async memberLanguageSetsToAsk(
     tx: TransactionContext,
     collection: string,
     entryIds: readonly string[],
     held: ReadonlySet<string>
-  ): Promise<string[] | undefined> {
+  ): Promise<string[][] | undefined> {
     const meta = await this.collectionService.getCollection(
       collection,
       tx.getDrizzle()
@@ -3199,13 +3195,7 @@ export class CollectionMutationService extends BaseService {
       tx: lockingReads(tx, this.dialect),
     });
     if (each === undefined) return undefined;
-    const wanted = new Set<string>();
-    for (const entryId of entryIds) {
-      const languages = each.get(entryId) ?? [];
-      if (languages.length === 0) wanted.add(NO_LANGUAGE);
-      for (const language of languages) wanted.add(language);
-    }
-    return [...wanted].filter(language => !held.has(language));
+    return languageSetsToAsk(each, entryIds, held);
   }
 
   /**

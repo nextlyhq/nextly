@@ -40,6 +40,10 @@ export function withoutVariables(
  * What {@link withoutVariables} takes out of `section` for `gone`: each entry
  * as stored, with its place in the list and in the colour order, so it can
  * be put back exactly where it was.
+ *
+ * Several are said as taken one after another, in list order: each place is
+ * in the section the ones before it left. That is what {@link withTakenBack}
+ * reads, latest first, whether they were taken by one write or by several.
  */
 export function takenFrom(
   section: Record<string, unknown>,
@@ -48,13 +52,22 @@ export function takenFrom(
   const entries: unknown[] = Array.isArray(section.tokens)
     ? section.tokens
     : [];
-  const order: unknown[] = Array.isArray(section.order) ? section.order : [];
-  return entries.flatMap((entry, at) => {
+  let order: unknown[] = Array.isArray(section.order) ? section.order : [];
+  const taken: VariableTaken[] = [];
+  for (const [index, entry] of entries.entries()) {
     const id = storedVariableIdentity(entry);
-    if (id === undefined || !gone.has(id)) return [];
+    if (id === undefined || !gone.has(id)) continue;
     const orderAt = order.indexOf(id);
-    return [{ id, entry, at, orderAt: orderAt === -1 ? null : orderAt }];
-  });
+    // Places in the section as the ones taken before this one left it.
+    taken.push({
+      id,
+      entry,
+      at: index - taken.length,
+      orderAt: orderAt === -1 ? null : orderAt,
+    });
+    order = order.filter(each => each !== id);
+  }
+  return taken;
 }
 
 /**

@@ -1,6 +1,8 @@
 import {
   isDatabaseBusy,
   isDbError,
+  isTransactionEndedByDatabase,
+  toDbError,
   type DbErrorKind,
 } from "../database/errors";
 
@@ -73,6 +75,14 @@ const DB_ERROR_MAPPING = {
     statusCode: NEXTLY_ERROR_STATUS.DATABASE_BUSY,
     publicMessage: genericPublicMessage("DATABASE_BUSY"),
     publicData: { retryAfterSeconds: DATABASE_BUSY_RETRY_AFTER_SECONDS },
+  },
+  // Ended by the database's idle bound, so the work rolled back whole; the
+  // detail (which bound, how long) stays in the log.
+  "transaction-ended": {
+    code: "SERVICE_UNAVAILABLE",
+    statusCode: NEXTLY_ERROR_STATUS.SERVICE_UNAVAILABLE,
+    publicMessage:
+      "This save took too long and was cancelled. Nothing was saved. Try again.",
   },
   timeout: {
     code: "DATABASE_ERROR",
@@ -1065,8 +1075,9 @@ export class NextlyError extends Error {
   /**
    * What a request boundary answers with for a thrown value that is not a
    * NextlyError: "database busy" when the request waited out its bound for a
-   * connection, which is retryable and no fault of the server's code, and an
-   * internal error for anything else.
+   * connection or a lock, which is retryable and no fault of the server's
+   * code, a cancelled save when the database ended its transaction left idle
+   * (`databaseAnswerFor`), and an internal error for anything else.
    *
    * The busy case has to be read here because it usually arrives raw:
    * `withDbErrors` converts only DbErrors, so a driver's error passes through
@@ -1091,10 +1102,31 @@ export class NextlyError extends Error {
    * internal error as its fallback.
    */
   static busyOr(error: unknown, otherwise: () => NextlyError): NextlyError {
-    if (!isDatabaseBusy(error)) return otherwise();
-    return NextlyError.databaseBusy({
-      cause: error instanceof Error ? error : undefined,
-    });
+    return NextlyError.databaseAnswerFor(error) ?? otherwise();
+  }
+
+  /**
+   * The answer a raw database failure is known to deserve, wherever a
+   * boundary meets it, or undefined for one that is simply unexpected:
+   * - "database busy" (DATABASE_BUSY, retryable) when a connection or a lock
+   *   waited out its bound;
+   * - a cancelled save (SERVICE_UNAVAILABLE, "nothing was saved") when the
+   *   database ended a transaction left idle past its bound. Only PostgreSQL
+   *   has that bound, so its classification reads the error.
+   *
+   * The one rule `busyOr`, `fromUnexpected` and the service envelope share,
+   * so a request answers a bound the same way on every path.
+   */
+  static databaseAnswerFor(error: unknown): NextlyError | undefined {
+    if (isTransactionEndedByDatabase(error)) {
+      return NextlyError.fromDatabaseError(toDbError("postgresql", error));
+    }
+    if (isDatabaseBusy(error)) {
+      return NextlyError.databaseBusy({
+        cause: error instanceof Error ? error : undefined,
+      });
+    }
+    return undefined;
   }
 
   static internal(opts?: {

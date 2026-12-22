@@ -80,7 +80,12 @@ interface CollectionAtTable {
   revalidate: unknown;
 }
 
-/** Every collection, by its own table, read on `tx`. */
+/**
+ * Every collection, by its own table, read through `reads`: the current-read
+ * view, as the walk reads the foreign keys and the entries, so a collection
+ * made after a MySQL transaction's snapshot is known for the entries the
+ * cascade deletes from its table.
+ */
 async function collectionsByTable(
   tx: TransactionContext
 ): Promise<Map<string, CollectionAtTable>> {
@@ -394,7 +399,7 @@ export async function captureDeletedWith(
         context.dialect,
         parent.tableName
       )) {
-        collections ??= await collectionsByTable(tx);
+        collections ??= await collectionsByTable(reads);
         const child = collections.get(key.table);
         if (child === undefined) continue;
         next.push(

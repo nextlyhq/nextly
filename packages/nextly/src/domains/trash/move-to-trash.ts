@@ -291,14 +291,17 @@ export async function moveEntryToTrash(
   );
   // Every other entry whose reference to the entry, or to one deleted with
   // it, the delete clears or removes: its cached reads drop with the
-  // delete's, once it commits. Read through the delete's own transaction.
+  // delete's, once it commits. Read through the delete's own transaction, as
+  // current rows like the capture's: a link committed after a MySQL
+  // transaction's snapshot is one the capture found, and the entry holding it
+  // must be judged on the same rows, registry included.
   const referrers = await referrerIntents(
-    tx,
+    reads,
     [
       ...(captured.incoming ?? []),
       ...deletedWith.flatMap(member => member.stored.incoming ?? []),
     ],
-    await registryLookup(tx, table => db.tableExistsThrough(tx, table))
+    await registryLookup(reads, table => db.tableExistsThrough(tx, table))
   );
   const dropped = mergeIntents([revalidation, ...referrers]);
   const groupTables = new Set(fieldGroups.map(group => group.tableName));

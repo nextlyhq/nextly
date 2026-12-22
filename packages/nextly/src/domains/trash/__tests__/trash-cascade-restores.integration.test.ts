@@ -1309,6 +1309,30 @@ describe.each(getConfiguredTestDialects())(
         (error: unknown) => error
       );
       expect(NextlyError.is(refused) && refused.statusCode).toBe(409);
+      // Trusted code is told which entry and field.
+      expect(NextlyError.is(refused) && refused.publicMessage).toContain(
+        `An entry of "${LABELS}" deleted together with this one kept the field group "${TAG}" in its field "tag"`
+      );
+
+      // A person who may restore both collections but may not read the
+      // labels is refused as well, told neither the collection, the field
+      // nor the field group: they go to the log only.
+      const restorer = await userWhoMay(t, "trashgrp-shelver", "read", [
+        SHELVES,
+      ]);
+      await grantTo(t, restorer, "restore", [SHELVES, LABELS]);
+      const hidden = await t.nextly.trash
+        .restore({ id: shelf, user: { id: restorer }, overrideAccess: false })
+        .then(
+          () => undefined,
+          (error: unknown) => error
+        );
+      expect(NextlyError.is(hidden) && hidden.statusCode).toBe(409);
+      const told = NextlyError.is(hidden) ? hidden.publicMessage : "";
+      expect(told).toContain("An entry deleted together with this one");
+      for (const name of [LABELS, TAG, '"tag"', "badge"]) {
+        expect(told).not.toContain(name);
+      }
     });
 
     it("restores an entry's recovery points under its collection's slug, renamed since the delete", async () => {
