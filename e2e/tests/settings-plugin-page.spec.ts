@@ -115,5 +115,16 @@ test("Settings › AI › Models opens for a reader who may manage AI settings",
   await expect(
     page.getByRole("heading", { level: 1, name: "AI models" })
   ).toBeVisible();
-  await expect(barTrail(page).getByText("AI", { exact: true })).toBeVisible();
+  const group = barTrail(page).getByText("AI", { exact: true });
+  await expect(group).toBeVisible();
+  // The short group name keeps no blank space after its "/": its step ends
+  // where the slash does, as laid out, not only as its classes say.
+  const gap = await group
+    .locator("xpath=ancestor::li[1]")
+    .evaluate(
+      step =>
+        step.getBoundingClientRect().right -
+        (step.lastElementChild?.getBoundingClientRect().right ?? 0)
+    );
+  expect(gap).toBeLessThan(1);
 });

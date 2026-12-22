@@ -197,6 +197,18 @@ describe("the top bar's trail", () => {
     ).toEqual(["Blog posts"]);
   });
 
+  it("keeps a short group name whole with no floor, so no blank space follows its slash", () => {
+    menu.groups = [{ ...POSTS_IN_BLOG[0], name: "AI" }];
+    renderHeader(<Editor trail={ENTRY} title="Spring is here" />);
+
+    const step = within(trail()).getByText("AI").closest("li")!;
+    // A name shorter than the floor never needs cutting short, and a floor
+    // wider than it would pad the step after its "/" (jsdom lays nothing out,
+    // so the browser test measures that gap).
+    expect(step.className).toMatch(/(^|\s)shrink-0(\s|$)/);
+    expect(step.className).not.toMatch(/(^|\s)min-w-12(\s|$)/);
+  });
+
   it("holds a long group name to 10rem, cut short with its whole name as a tooltip, so the title keeps the bar", () => {
     const long = "Quarterly investor relations announcements and filings";
     menu.groups = [{ ...POSTS_IN_BLOG[0], name: long }];
@@ -211,11 +223,7 @@ describe("the top bar's trail", () => {
     // The group gives way first, down to a floor of a few letters; Content
     // last, at a thousandth of its weight.
     expect(step.className).toMatch(/(^|\s)shrink(\s|$)/);
-    // The floor is 3rem or the step's own width, whichever is less: a short
-    // name ("AI") keeps no blank space after its "/".
-    expect(step.className).toMatch(
-      /(^|\s)min-w-\[min\(3rem,max-content\)\](\s|$)/
-    );
+    expect(step.className).toMatch(/(^|\s)min-w-12(\s|$)/);
     const content = within(trail()).getByText("Content", { selector: "span" });
     expect(content.closest("li")?.className).toMatch(
       /(^|\s)shrink-\[0\.001\](\s|$)/
