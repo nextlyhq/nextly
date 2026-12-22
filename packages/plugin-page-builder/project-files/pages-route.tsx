@@ -91,6 +91,10 @@ const route = createPublicContentPage({
     imageCopies: pageBuilderImageCopies(reader),
     // Asked only on a preview link's request, which is never cached.
     draft: previewDraftGate(),
+    // A link to another page of this site opens it without a full reload.
+    // Count page views on each move, not only on the first load:
+    // https://nextlyhq.com/docs/page-builder#links-that-move-without-a-reload
+    links: "soft",
   },
   // What `/` shows until a page is set as the homepage, rather than "Page not
   // found". Kept out of search results, since it is not the site's own page.

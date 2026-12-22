@@ -13,6 +13,7 @@ import type { ReactNode } from "react";
 
 import type { PageForms } from "./forms-context";
 import type { ImageCopies, ImageSlot } from "./image-slot";
+import type { LinkComponent } from "./link-element";
 import type { PageOutline } from "./outline";
 
 export type {
@@ -781,6 +782,15 @@ export interface PageContext {
    * @experimental
    */
   pageAddress?: string;
+  /**
+   * The component a block draws a link to another page of the site with, so
+   * following it moves without a full reload (`link-element`). Set by the
+   * `/next` routes when the site turns on `links: "soft"`; absent, every
+   * block draws a plain `<a>`, as in the standalone renderer and the canvas.
+   *
+   * @experimental
+   */
+  link?: LinkComponent;
   /** The locale being rendered, when the host is localized. */
   locale?: string;
   /**
