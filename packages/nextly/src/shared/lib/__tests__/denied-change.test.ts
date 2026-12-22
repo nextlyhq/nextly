@@ -914,6 +914,29 @@ describe("keepDeniedAtStored keeps what the writer may not read", () => {
     }
   );
 
+  // A read rule reads the stored document as a read serves it: one that looks into a sibling
+  // instance in its list still hides what it hides when the update sends that instance by itself.
+  it("keeps a value a rule hides by a sibling instance read in its stored shape", async () => {
+    const quote = {
+      [currentFieldGroupTypeKey]: "quote",
+      id: "q1",
+      audience: "private",
+    };
+    const stored = { meta: { lead: [quote], secret: "s" } };
+    const hidesWhenPrivate = (document: Record<string, unknown>) => {
+      const meta = document.meta as Record<string, unknown> | undefined;
+      const lead = meta?.lead as Record<string, unknown>[] | undefined;
+      if (meta && lead?.[0]?.audience === "private") delete meta.secret;
+      return Promise.resolve();
+    };
+    const kept = await saved(
+      { meta: { lead: quote } },
+      stored,
+      hidesWhenPrivate
+    );
+    expect((kept.meta as Record<string, unknown>).secret).toBe("s");
+  });
+
   it("keeps a hidden field the update leaves out of a group, and one it sends as sent", async () => {
     const stored = { meta: { note: "n", secret: "s" } };
     const hidden = denies("meta.secret");
