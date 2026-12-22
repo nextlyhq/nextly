@@ -335,16 +335,31 @@ async function withUnread(
   unread: UnreadValues
 ): Promise<Record<string, unknown>> {
   // The document as a read serves it, so a rule judges each stored value the
-  // way a read serves it: the schema decides what opens, at every level.
+  // way a read serves it: the schema decides what opens, at every level. The
+  // rules read it in its own shape, a sibling instance in its list included.
   const stored = unread.openStored(unread.stored);
   // Copies, since what is put back must reach neither the row nor the caller's own values.
   const kept = detachData(update);
-  const views = [stored, overlayRecord(stored, kept)].map(detachData);
+  // The document as this update leaves it, its values lined up with the stored shape, so the
+  // update's own change reaches the rules wherever it sends an instance in the other shape.
+  const leaves: Record<string, unknown> = {};
+  for (const key of Object.keys(kept)) {
+    leaves[key] = hasOwn(stored, key)
+      ? inShapeOf(kept[key], stored[key])
+      : kept[key];
+  }
+  const views = [stored, overlayRecord(stored, leaves)].map(detachData);
   for (const readable of views) await unread.applyRules(readable);
+  // Compared in the shape the update sends each value in: a field's one instance comes by
+  // itself or in a list of one, and in two shapes the value it hides would read as one taken out.
   for (const readable of views) {
     for (const key of Object.keys(kept)) {
       if (hasOwn(stored, key)) {
-        keepUnread(kept[key], stored[key], valueIn(readable, key));
+        keepUnread(
+          kept[key],
+          inShapeOf(stored[key], kept[key]),
+          inShapeOf(valueIn(readable, key), kept[key])
+        );
       }
     }
   }
@@ -362,9 +377,30 @@ function keepUnread(kept: unknown, stored: unknown, readable: unknown): void {
     if (Array.isArray(stored)) keepUnreadInRows(kept, stored, readable);
     return;
   }
-  if (isRecord(kept) && isRecord(stored) && sameFieldGroupType(kept, stored)) {
+  if (
+    isRecord(kept) &&
+    isRecord(stored) &&
+    sameFieldGroupType(kept, stored) &&
+    !anotherInstance(kept, stored)
+  ) {
     keepUnreadInRecord(kept, stored, readable);
   }
+}
+
+/**
+ * Whether the update sends another instance than the stored one, in whichever shape either came:
+ * both name the field group they are of and the id they are stored under, and the ids differ. Such
+ * an instance is a new one, which inherits nothing the stored one's writer was not shown. One
+ * that names no field group is a field's one instance, replaced in place under any id.
+ */
+function anotherInstance(
+  kept: Record<string, unknown>,
+  stored: Record<string, unknown>
+): boolean {
+  if (!readFieldGroupType(kept) || !readFieldGroupType(stored)) return false;
+  const id = rowId(kept);
+  const storedId = rowId(stored);
+  return id !== undefined && storedId !== undefined && id !== storedId;
 }
 
 /** Whether two records are of one field group, or either is of none: another's fields are not its. */
@@ -390,7 +426,8 @@ function keepUnreadInRecord(
       continue;
     }
     const hidden = hiddenPart(stored[key], judged);
-    if (hidden !== undefined) assign(kept, key, detachData(hidden));
+    // Put back as it is stored, whatever shape it was lined up in to compare.
+    if (hidden !== undefined) assign(kept, key, detachData(asStored(hidden)));
   }
 }
 

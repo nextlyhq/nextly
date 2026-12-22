@@ -95,11 +95,28 @@ export function rowStanding(
   reached: Reached,
   existing: ReadonlyMap<string, string> | undefined,
   identity: WeakMap<object, string>
-): { match: { id: string; key: string } | undefined; newRow: boolean } {
+): {
+  match: { id: string; key: string } | undefined;
+  newRow: boolean;
+  /** The identity of the stored row its parent was matched to; none under a new parent. */
+  parent: string | undefined;
+} {
   const parent = reached.outer === undefined ? "" : identity.get(reached.outer);
   const match = matchedStored(existing, parent, reached);
   if (match) identity.set(reached.instance, match.key);
-  return { match, newRow: existing !== undefined && match === undefined };
+  return {
+    match,
+    newRow: existing !== undefined && match === undefined,
+    parent,
+  };
+}
+
+/**
+ * Where the one instance a field holding one stores, of whichever field group, is recorded: no
+ * field group's slug is empty, so no instance's own identity is this.
+ */
+export function oneInstanceKey(parent: string, field: string): string {
+  return instanceKey(parent, field, "", "");
 }
 
 /**
@@ -118,7 +135,10 @@ export function recordStoredKey(
   const key = instanceKey(parent, field, slug, instance.id);
   identity.set(instance, key);
   keys.set(key, instance.id);
-  if (alone) keys.set(singleInstanceKey(parent, field, slug), instance.id);
+  if (alone) {
+    keys.set(singleInstanceKey(parent, field, slug), instance.id);
+    keys.set(oneInstanceKey(parent, field), instance.id);
+  }
 }
 
 /**

@@ -18766,6 +18766,8 @@ export class CollectionMutationService extends BaseService {
     await keepDeniedFieldGroupsInDraft({
       draft: draftDocument,
       replaces,
+      // What the publish writes over, which tells a stored instance from a new one.
+      live: await this.liveDocumentOf(tx, ctx),
       // The field groups the save wrote, and the containers it wrote whole,
       // which can hold field groups inline.
       names: [
