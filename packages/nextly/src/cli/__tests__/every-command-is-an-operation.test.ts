@@ -79,7 +79,6 @@ const REGISTERED_BY_HAND: readonly string[] = [
   "trash empty",
   "trash list",
   "trash restore",
-  "upgrade",
   "users create",
   "users create-admin",
   "users:clear-plaintext-passwords",

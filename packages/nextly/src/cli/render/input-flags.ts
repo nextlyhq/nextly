@@ -47,6 +47,8 @@ type InputShape =
       readonly open: boolean;
       /** The fields that take a list of text. */
       readonly lists: ReadonlySet<string>;
+      /** The fields the input must be given. */
+      readonly required: ReadonlySet<string>;
     };
 
 /** The shared flags that are input, by the input field each one sets. */
@@ -160,11 +162,17 @@ function inputShapeOf(input: unknown): InputShape {
     if (isTextList(field)) lists.add(name);
   }
   const extra = json.additionalProperties;
+  const required = new Set(
+    Array.isArray(json.required)
+      ? json.required.filter((name): name is string => typeof name === "string")
+      : []
+  );
   return {
     kind: "object",
     fields,
     open: extra !== undefined && extra !== false,
     lists,
+    required,
   };
 }
 
@@ -296,10 +304,38 @@ function takesTheRest(
 }
 
 /**
+ * Whether `field` is the last of `fields` and one the input may be given without: it may then be
+ * left out (`nextly upgrade [version]`).
+ */
+function mayBeLeftOut(
+  fields: readonly string[],
+  field: string,
+  shape: InputShape
+): boolean {
+  return (
+    fields.at(-1) === field &&
+    shape.kind === "object" &&
+    !shape.required.has(field)
+  );
+}
+
+/** How a command's usage shows the word for `field`: required, optional, or every word left. */
+function argumentSpelling(
+  fields: readonly string[],
+  field: string,
+  shape: InputShape
+): string {
+  const name = argumentName(field);
+  if (takesTheRest(fields, field, shape)) return `[${name}...]`;
+  return mayBeLeftOut(fields, field, shape) ? `[${name}]` : `<${name}>`;
+}
+
+/**
  * Declares each of `fields` as a word `command` takes after its own, in order, each required, with
  * the field's own description where its schema gives one; the last, where the input takes it as a
- * list, takes every word left and may be left out. That each is a text field of the input, or a
- * list of text for the last, is the list's start-up check, made where the list is assembled.
+ * list, takes every word left and may be left out, and otherwise may be left out where the input
+ * may be given without it. That each is a text field of the input, or a list of text for the last,
+ * is the list's start-up check, made where the list is assembled.
  */
 function addPositionalArguments(
   command: Command,
@@ -308,9 +344,8 @@ function addPositionalArguments(
   shape: InputShape
 ): readonly string[] {
   for (const field of fields) {
-    const name = argumentName(field);
     command.argument(
-      takesTheRest(fields, field, shape) ? `[${name}...]` : `<${name}>`,
+      argumentSpelling(fields, field, shape),
       descriptions.get(field) ?? INPUT_FLAG_HELP.field(field)
     );
   }

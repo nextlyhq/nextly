@@ -239,6 +239,38 @@ function doorOf(
 }
 
 /**
+ * The refusal of a run given a flag its command keeps for work it no longer does
+ * (`retiredFlags`), before anything is read: the flag is taken only so the run can say what does
+ * that work now, and the run changes nothing (exit 1). Undefined where no such flag was typed.
+ */
+async function retiredFlagGiven(
+  operation: OperationDefinition,
+  command: Command
+): Promise<RunOutcome<unknown> | undefined> {
+  const retired = operation.retiredFlags;
+  if (retired === undefined) return undefined;
+  const given = command.options.some(
+    option =>
+      retired.flags.includes(option.flags) &&
+      command.getOptionValueSource(option.attributeName()) === "cli"
+  );
+  if (!given) return undefined;
+  // A refusal that can't be made still ends the run here, with what stopped it.
+  const error: unknown = await retired
+    .refusal()
+    .catch((failure: unknown) => failure);
+  // Project work names no database; any other run names the one it would have used.
+  return operation.permission.kind === "project"
+    ? {
+        exitCode: RUN_EXIT_CODES.invalid,
+        result: null,
+        errors: [error],
+        target: documentTargetOf("local", undefined),
+      }
+    : endedEarly("local", RUN_EXIT_CODES.invalid, error);
+}
+
+/**
  * The refusal of a run given `--cwd` naming another folder than the one it was run in, before
  * anything is read: the database settings were read in the folder it was run in, so the
  * project's configuration would be read with another folder's database.
@@ -477,6 +509,20 @@ async function followHere(
  * run (exit 1).
  */
 async function commandOutcome(
+  list: () => Promise<OperationList>,
+  operation: OperationDefinition,
+  command: Command,
+  keepPlan: (plan: ShownPlan) => void
+): Promise<RunOutcome<unknown>> {
+  // First: a flag kept only to say where its work went ends the run before anything is read.
+  return (
+    (await retiredFlagGiven(operation, command)) ??
+    runOutcome(list, operation, command, keepPlan)
+  );
+}
+
+/** `commandOutcome` once no retired flag was given: the run, by where it reaches. */
+async function runOutcome(
   list: () => Promise<OperationList>,
   operation: OperationDefinition,
   command: Command,

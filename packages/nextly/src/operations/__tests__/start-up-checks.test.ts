@@ -1299,3 +1299,55 @@ describe("values a declaration carries keep working once listed", () => {
     expect(input.bytes.length).toBe(2);
   });
 });
+
+describe("the flags an operation keeps for work it no longer does", () => {
+  const refuses = () => Promise.resolve(new Error("that work moved"));
+
+  it("takes a list of flags as a command line declares them, with a refusal", async () => {
+    const list = await assembleOperationList({
+      core: [
+        {
+          ...writeOperation(),
+          retiredFlags: {
+            flags: ["--force-unlock", "-f, --force", "--target <name>"],
+            refusal: refuses,
+          },
+        },
+      ],
+    });
+    expect(list.operations.map(op => op.id)).toEqual(["posts.publish"]);
+  });
+
+  it.each([
+    [[], "[]"],
+    [["force"], '["force"]'],
+    [["--force", ""], '["--force",""]'],
+  ])("refuses the flags %j", async (flags, shown) => {
+    const problems = await refusal({
+      core: [
+        { ...writeOperation(), retiredFlags: { flags, refusal: refuses } },
+      ],
+    });
+    expect(problems).toEqual([
+      `Operation "posts.publish" from core: its retired flags are ${shown}, not a list of flags such as "--force-unlock"`,
+    ]);
+  });
+
+  it("refuses a flag named twice, and flags with no refusal", async () => {
+    const problems = await refusal({
+      core: [
+        {
+          ...writeOperation(),
+          retiredFlags: {
+            flags: ["--force", "--force"],
+            refusal: undefined as unknown as typeof refuses,
+          },
+        },
+      ],
+    });
+    expect(problems).toEqual([
+      'Operation "posts.publish" from core: it names one retired flag twice',
+      'Operation "posts.publish" from core: its retired flags name no refusal to end a run with',
+    ]);
+  });
+});

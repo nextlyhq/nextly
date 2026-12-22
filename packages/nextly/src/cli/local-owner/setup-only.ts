@@ -114,7 +114,6 @@ export const COMMAND_KINDS: Readonly<Record<string, CommandKind>> = {
   "trash empty": "person",
   "trash list": "person",
   "trash restore": "person",
-  upgrade: "setup",
   // Makes the first administrator, so it runs before one exists; a group that only leads to it is
   // setup too.
   users: "setup",
