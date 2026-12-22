@@ -31,10 +31,12 @@
  * record and the components; the next pass writes the defaults from them, so
  * nothing is made twice.
  *
- * A failure after this run's own claim removes the record and the
- * components, and rethrows: the next pass starts again with nothing
- * half-made. The record of the carry-over is written last, so a pass that
- * stops anywhere before it runs again.
+ * A failure before the claim removes the components this run made. A failure
+ * after it keeps the record and the components, and rethrows: once claimed,
+ * another run may already have made them the site's defaults, so removing
+ * them could leave the settings naming components that are gone. The next
+ * pass writes the defaults from the record. The record of the carry-over is
+ * written last, so a pass that stops anywhere before it runs again.
  *
  * A site that draws its header and footer in code gets no starter: only the
  * record of the carry-over.
@@ -108,13 +110,8 @@ async function startWithStarter(
     }
     return null;
   }
-  try {
-    await writeStarterDefaults(deps, made);
-  } catch (error) {
-    await starter.record.release(record).catch(() => undefined);
-    await removeStarterComponents({ ...deps, starter }, ids);
-    throw error;
-  }
+  // Not undone on failure: see the module docblock.
+  await writeStarterDefaults(deps, made);
   return made;
 }
 

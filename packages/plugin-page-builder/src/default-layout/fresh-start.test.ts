@@ -166,13 +166,34 @@ describe("startWithOwnParts", () => {
     );
   });
 
-  it("removes its record and components and records nothing done when the defaults cannot be written", async () => {
+  it("keeps its claimed starter and records nothing done when the defaults cannot be written, so the next pass finishes", async () => {
     vi.mocked(writeLayoutSettings).mockRejectedValueOnce(new Error("locked"));
     const store = record(null);
     const { run, mark } = deps(store);
     await expect(startWithOwnParts(run)).rejects.toThrow("locked");
-    expect(store.release).toHaveBeenCalledWith(
-      expect.objectContaining({ set: null })
+    // Claimed, it may already be another run's defaults: never removed.
+    expect(store.release).not.toHaveBeenCalled();
+    expect(removeStarterComponents).not.toHaveBeenCalled();
+    expect(mark.write).not.toHaveBeenCalled();
+
+    const next = deps(store);
+    await startWithOwnParts(next.run);
+    expect(createStarterComponents).toHaveBeenCalledTimes(1);
+    expect(writeLayoutSettings).toHaveBeenLastCalledWith(
+      next.run.nextly,
+      next.run.slugs,
+      expect.anything(),
+      expect.objectContaining({ defaultHeader: "mine-h" })
+    );
+    expect(next.mark.write).toHaveBeenCalledTimes(1);
+  });
+
+  it("removes what it made when its claim fails", async () => {
+    const store = record(null);
+    store.claim.mockRejectedValueOnce(new Error("options table locked"));
+    const { run, mark } = deps(store);
+    await expect(startWithOwnParts(run)).rejects.toThrow(
+      "options table locked"
     );
     expect(removeStarterComponents).toHaveBeenCalledWith(expect.anything(), [
       "mine-h",
