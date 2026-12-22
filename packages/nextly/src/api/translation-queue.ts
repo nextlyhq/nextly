@@ -690,7 +690,8 @@ export const getTranslationQueue = withErrorHandler(async (req: Request) => {
       const shownFields = fieldsHeldToUnits(
         fields,
         record?.fields,
-        units.byField
+        units.byField,
+        units.readableFields
       );
       // A document whose only work is in texts the caller may not read has
       // no work here, and is not counted either (see `remaining` below).
@@ -1255,7 +1256,8 @@ async function singleWork(args: {
       const shownFields = fieldsHeldToUnits(
         fields,
         single.fields,
-        units.byField
+        units.byField,
+        units.readableFields
       );
       if (shownFields.length === 0 && units.units.length === 0) return null;
       return {

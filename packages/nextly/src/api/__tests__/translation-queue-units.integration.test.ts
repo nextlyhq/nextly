@@ -446,6 +446,74 @@ describe("the translation queue, per text at any depth", () => {
     // Every document is still served, page by page.
     expect(pages.flatMap(page => page.items)).toHaveLength(3);
   });
+  it("lists no nested field only maybe out of date where it holds no text the caller may read", async () => {
+    current = await createTestNextly({
+      collections: [
+        defineCollection({
+          slug: "memos",
+          localized: true,
+          access: { read: () => true },
+          fields: [
+            text({ name: "title", localized: true }),
+            // A group whose only text no reader may read.
+            group({
+              name: "meta",
+              fields: [text({ name: "memo", access: { read: () => false } })],
+            }),
+          ],
+        }),
+      ],
+      localization: { locales: ["en", "de"], defaultLocale: "en" },
+    });
+    const t = current;
+    await userWhoMay(t, "u1", "read", ["memos"]);
+    const write = async (
+      id: string,
+      locale: string,
+      data: Record<string, unknown>
+    ) =>
+      expect(
+        await handlerOf(t).updateEntry(
+          {
+            collectionName: "memos",
+            entryId: id,
+            overrideAccess: true,
+            locale,
+            user: { id: "u1" },
+          },
+          { ...data, _overwrite: true }
+        )
+      ).toMatchObject({ success: true });
+    const created = (await t.nextly.create({
+      collection: "memos",
+      locale: "en",
+      data: { title: "Start", meta: { memo: "internal" } },
+    } as never)) as unknown as { item: { id: string } };
+    const id = created.item.id;
+    await write(id, "de", { title: "Anfang", meta: { memo: "intern" } });
+    await new Promise(resolve => setTimeout(resolve, 1100));
+    await write(id, "en", {
+      title: "Begin",
+      meta: { memo: "internal, revised" },
+    });
+    // Every record forgotten, as values written before any was kept: the
+    // German is out of date by its language's stamp alone.
+    await (
+      t.adapter as unknown as {
+        executeQuery(statement: string): Promise<unknown>;
+      }
+    ).executeQuery(
+      `DELETE FROM nextly_translation_provenance WHERE entry_id = '${id}'`
+    );
+    // The title alone is saved, which moves the language's stamp and leaves
+    // the group out.
+    await write(id, "de", { title: "Anfang" });
+
+    const { items } = await queue("locale=de&state=all");
+    // The group holds nothing the caller may read: listed, it would say there
+    // is work there they cannot see.
+    expect(items.find(item => item.id === id)).toBeUndefined();
+  });
 });
 
 /** A value that holds no text, by the rule a translation's fallback reads: absent, null or "". */

@@ -592,7 +592,9 @@ describe("the queue's fields held to their units", () => {
       label: "Title",
       state: "mayBeOutOfDate" as const,
     };
-    expect(fieldsHeldToUnits([title], schema, new Map())).toEqual([title]);
+    expect(fieldsHeldToUnits([title], schema, new Map(), new Set())).toEqual([
+      title,
+    ]);
   });
 
   it("keeps a nested field only maybe out of date, which no record names a text for", () => {
@@ -601,7 +603,20 @@ describe("the queue's fields held to their units", () => {
       label: "Steps",
       state: "mayBeOutOfDate" as const,
     };
-    expect(fieldsHeldToUnits([steps], schema, new Map())).toEqual([steps]);
+    expect(
+      fieldsHeldToUnits([steps], schema, new Map(), new Set(["steps"]))
+    ).toEqual([steps]);
+  });
+
+  it("drops such a field where it holds no text the caller may read", () => {
+    const steps = {
+      name: "steps",
+      label: "Steps",
+      state: "mayBeOutOfDate" as const,
+    };
+    expect(fieldsHeldToUnits([steps], schema, new Map(), new Set())).toEqual(
+      []
+    );
   });
 
   it("drops a nested field whose readable texts hold no work", () => {
@@ -617,7 +632,8 @@ describe("the queue's fields held to their units", () => {
           },
         ],
         schema,
-        new Map()
+        new Map(),
+        new Set()
       )
     ).toEqual([]);
   });
@@ -634,7 +650,8 @@ describe("the queue's fields held to their units", () => {
           },
         ],
         schema,
-        new Map([["steps", ["outOfDate", "missing"] as const]])
+        new Map([["steps", ["outOfDate", "missing"] as const]]),
+        new Set(["steps"])
       )
     ).toEqual([{ name: "steps", label: "Steps", state: "missing" }]);
   });

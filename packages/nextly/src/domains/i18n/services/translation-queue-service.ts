@@ -388,10 +388,17 @@ export function queueUnitsOf(args: {
   fields: readonly unknown[] | undefined;
   /** The top-level fields a draft stands in for in the worked-on language. */
   drafted?: ReadonlySet<string>;
-}): { units: QueueUnit[]; byField: Map<string, QueueUnitState[]> } {
+}): {
+  units: QueueUnit[];
+  byField: Map<string, QueueUnitState[]>;
+  /** The top-level fields holding any text the caller may read, work or none. */
+  readableFields: Set<string>;
+} {
   const out: QueueUnit[] = [];
   const byField = new Map<string, QueueUnitState[]>();
+  const readableFields = new Set<string>();
   for (const unit of args.units) {
+    readableFields.add(unit.address[0].field);
     const state = queueUnitState(
       unit,
       defaultTextOf(args.perLanguage, args.defaultLocale, unit.address),
@@ -412,7 +419,7 @@ export function queueUnitsOf(args: {
         : { origin: unit.origin }),
     });
   }
-  return { units: out, byField };
+  return { units: out, byField, readableFields };
 }
 
 /** The field types whose value holds texts of their own: a group, a row, a component, blocks. */
@@ -466,14 +473,16 @@ export function tallyQueueUnits(
  * of its texts the caller may read is work, in the state those texts give, and with no record of
  * the field's own. The per-field classification reads a nested field's value and record whole, so
  * a change to a text inside it the caller may not read would mark the whole field out of date and
- * tell them that text moved. A top-level text's field stays as that classification answers it,
- * and so does a field only maybe out of date: that hedge comes from the document's language,
- * where no record names which text moved, and no unit can stand in for it.
+ * tell them that text moved. A top-level text's field stays as that classification answers it.
+ * A nested field only maybe out of date keeps that hedge, which comes from the document's language
+ * where no record names which text moved, but only where it holds a text the caller may read:
+ * listed with none, it would say there is work they cannot see.
  */
 export function fieldsHeldToUnits(
   fields: readonly QueueField[],
   schemaFields: readonly unknown[] | undefined,
-  byField: ReadonlyMap<string, readonly QueueUnitState[]>
+  byField: ReadonlyMap<string, readonly QueueUnitState[]>,
+  readableFields: ReadonlySet<string>
 ): QueueField[] {
   const nests = (name: string) =>
     (schemaFields ?? []).some(
@@ -485,8 +494,12 @@ export function fieldsHeldToUnits(
     );
   const out: QueueField[] = [];
   for (const field of fields) {
-    if (!nests(field.name) || field.state === "mayBeOutOfDate") {
+    if (!nests(field.name)) {
       out.push(field);
+      continue;
+    }
+    if (field.state === "mayBeOutOfDate") {
+      if (readableFields.has(field.name)) out.push(field);
       continue;
     }
     const states = byField.get(field.name);
