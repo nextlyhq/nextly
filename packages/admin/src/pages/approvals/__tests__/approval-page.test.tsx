@@ -15,7 +15,7 @@
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { act, render, screen, within } from "@admin/__tests__/utils";
+import { act, render, screen, waitFor, within } from "@admin/__tests__/utils";
 import { request } from "@admin/components/features/approvals/__tests__/approval-request.fixture";
 import { parseApiError } from "@admin/lib/api/parseApiError";
 import type {
@@ -81,6 +81,19 @@ const DECIDED = {
 
 function open(): void {
   render(<ApprovalPage params={{ id: "req-1" }} />);
+}
+
+/**
+ * The page's result box once the request is drawn. The loading line is a
+ * status too, and it is on screen from the first render, so waiting for any
+ * status would read "Loading the request…" instead of the answer.
+ */
+async function resultBox(): Promise<HTMLElement> {
+  return waitFor(() => {
+    const box = screen.getByRole("status");
+    expect(box).not.toHaveTextContent("Loading the request…");
+    return box;
+  });
 }
 
 beforeEach(() => {
@@ -205,7 +218,7 @@ describe("a decision", () => {
     await userEvent.click(
       await screen.findByRole("button", { name: "Approve" })
     );
-    const done = await screen.findByRole("status");
+    const done = await resultBox();
     expect(done).toHaveTextContent("Done");
     expect(done).toHaveTextContent(
       "40 form submissions were permanently deleted. Build agent has been told and can go on."
@@ -223,7 +236,7 @@ describe("a decision", () => {
     await userEvent.click(
       await screen.findByRole("button", { name: "Don’t allow" })
     );
-    const refused = await screen.findByRole("status");
+    const refused = await resultBox();
     expect(refused).toHaveTextContent("Not allowed");
     expect(refused).toHaveTextContent(
       "Nothing was changed. Build agent has been told."
@@ -258,7 +271,7 @@ describe("a decision", () => {
     await userEvent.click(
       await screen.findByRole("button", { name: "Approve" })
     );
-    const running = await screen.findByRole("status");
+    const running = await resultBox();
     expect(running).toHaveTextContent("Running");
     expect(running).toHaveTextContent(
       "You approved this on phone at 10:51. The 40 form submissions are being permanently deleted now."
@@ -290,7 +303,7 @@ describe("a decision made already", () => {
     await userEvent.click(
       await screen.findByRole("button", { name: "Approve" })
     );
-    const box = await screen.findByRole("status");
+    const box = await resultBox();
     expect(box).toHaveTextContent("Not allowed");
     expect(box).toHaveTextContent(
       "Your Approve wasn’t used. You had already said no in browser at 10:50."
@@ -305,7 +318,7 @@ describe("a decision made already", () => {
     await userEvent.click(
       await screen.findByRole("button", { name: "Approve" })
     );
-    const box = await screen.findByRole("status");
+    const box = await resultBox();
     expect(box).toHaveTextContent("Done");
     expect(box).not.toHaveTextContent("wasn’t used");
   });
@@ -323,7 +336,7 @@ describe("an approval the server can't take now", () => {
     await userEvent.click(
       await screen.findByRole("button", { name: "Approve" })
     );
-    const box = await screen.findByRole("status");
+    const box = await resultBox();
     expect(box).toHaveTextContent("You can’t approve this now");
     expect(box).toHaveTextContent(
       "Your permissions changed after Build agent asked. You can no longer permanently delete form submissions. Nothing was changed."
@@ -348,7 +361,7 @@ describe("an approval the server can't take now", () => {
     await userEvent.click(
       await screen.findByRole("button", { name: "Approve" })
     );
-    expect(await screen.findByRole("status")).toHaveTextContent(title);
+    expect(await resultBox()).toHaveTextContent(title);
     expect(screen.getByRole("button", { name: "Don’t allow" })).toBeEnabled();
   });
 
@@ -399,7 +412,7 @@ describe("a request that ended", () => {
         })
       );
     open();
-    const box = await screen.findByRole("status");
+    const box = await resultBox();
     expect(box).toHaveTextContent("It stopped part-way");
     expect(box).toHaveTextContent(
       "18 of 40 form submissions were deleted, then it stopped: the database went away. The other 22 weren’t changed."
@@ -435,7 +448,7 @@ describe("a request that ended", () => {
           })
         );
       open();
-      expect(await screen.findByRole("status")).toHaveTextContent(title);
+      expect(await resultBox()).toHaveTextContent(title);
       expect(screen.getByRole("heading", { level: 1 })).toHaveClass(
         "opacity-60"
       );
