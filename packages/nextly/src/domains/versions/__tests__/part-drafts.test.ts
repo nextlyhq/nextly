@@ -603,10 +603,12 @@ describe("one instance of several component types, live in a list", () => {
   // A field offering one field group still names each instance's and matches it by id: a block
   // under another id is a new row, as the save makes it, not the live block filled in.
   it("tells a new block of a field offering one field group by its id", async () => {
-    const keys = await partKeysOf(
-      [{ type: "component", name: "lead", components: ["hero"] }],
-      { components }
-    );
+    const offeringOne = {
+      type: "component",
+      name: "lead",
+      components: ["hero"],
+    };
+    const keys = await partKeysOf([offeringOne], { components });
     const another = { id: "i2", _componentType: "hero", size: 3 };
     expect(
       leadOf(
