@@ -29,7 +29,6 @@ import {
   TRASH_TABLE,
   type KeptIncoming,
   type KeptRow,
-  type TrashedEntry,
 } from "../../schemas/trash";
 import { VERSION_VIEWS_TABLE } from "../../schemas/version-views";
 import { VERSIONS_TABLE } from "../../schemas/versions/types";
@@ -40,11 +39,6 @@ import {
   SLUG_COLUMNS,
   type SlugDerivedColumns,
 } from "../entity-rename/slug-columns";
-import {
-  extractFieldGroupReferences,
-  fieldGroupSlugList,
-  isFieldGroupFieldType,
-} from "../field-groups/storage/field-group-field-type";
 import { COMPANION_PARENT_COLUMN } from "../i18n/companion-columns";
 import { isTextKind } from "../i18n/migration/companion-unique-indexes";
 import { fieldToLocalizedColumnSpec } from "../i18n/migration/field-to-column-spec";
@@ -66,10 +60,9 @@ import {
 } from "../webhooks/sensitive-fields";
 
 import { keptValueAnswerable } from "./field-read-rule";
-import { keptColumn, rowGivenBack } from "./kept-values";
+import { keptColumn, keptRowsOf, rowGivenBack, textOf } from "./kept-values";
 import { holdsPendingEdits } from "./pending-edits";
 import { idsPresent } from "./put-back-references";
-import { TRASH_KEEP_DAYS } from "./move-to-trash";
 import {
   jsonRelationColumnsOf,
   jsonTargetSlugsOf,
@@ -100,6 +93,11 @@ import type {
   RestoreFieldGroup,
   TrashConflict,
 } from "./restore-types";
+import {
+  PUBLISHED,
+  refuseGroupRowsPlacedElsewhere,
+  refusePublishedWithPendingEdits,
+} from "./restore-refusals";
 import { readTrashRecord, type TrashRecord } from "./trash-records";
 
 export type {
@@ -114,19 +112,10 @@ export type {
 
 /** The status a restored entry takes where it had been published. */
 const DRAFT = "draft";
-const PUBLISHED = "published";
 
 /** Whether `error` refuses a table this running instance has not registered. */
 function isUnregisteredTable(error: unknown): boolean {
   return missingSchemaObject(error)?.object === "unregistered";
-}
-
-/** The kept rows of `table`, or none. */
-function keptRowsOf(
-  stored: Pick<TrashedEntry, "tables">,
-  table: string
-): KeptRow[] {
-  return stored.tables.find(kept => kept.table === table)?.rows ?? [];
 }
 
 /** The system slug, which every collection holding it indexes as unique. */
@@ -250,12 +239,6 @@ function placesOf(
     })),
     ...groupPlaces(record, groupOf),
   ];
-}
-
-/** A kept column as text: a string or a number as itself, else nothing. */
-function textOf(value: unknown): string {
-  if (typeof value === "string") return value;
-  return typeof value === "number" ? `${value}` : "";
 }
 
 /**
@@ -547,205 +530,6 @@ function rowToPutBack(
     underSlug(table, row, collection.slug);
   }
   return row;
-}
-
-/**
- * The field groups one field holds: its group, or a dynamic zone's groups.
- * A field definition may name them in more than one spelling, so they are
- * read where every other reader of a definition reads them.
- */
-function groupSlugsOf(field: object): Set<string> {
-  return new Set(
-    isFieldGroupFieldType((field as { type?: unknown }).type)
-      ? fieldGroupSlugList(field)
-      : []
-  );
-}
-
-/** The field groups a field holds, and whether it holds one row of them. */
-interface GroupSlot {
-  slugs: Set<string>;
-  /**
-   * Neither repeatable nor holding several kinds of group: a read of the
-   * slot shows one row per parent, as the field-group reads decide it.
-   */
-  single: boolean;
-}
-
-/**
- * The field groups each field in `fields` holds, by field name, inside
- * unnamed containers too; a field that holds no group holds none.
- */
-function groupsHeldIn(fields: readonly RestoreField[]): Map<string, GroupSlot> {
-  const held = new Map<string, GroupSlot>();
-  const walk = (list: readonly unknown[]) => {
-    for (const field of list) {
-      if (typeof field !== "object" || field === null) continue;
-      const {
-        name,
-        fields: nested,
-        repeatable,
-      } = field as {
-        name?: unknown;
-        fields?: unknown;
-        repeatable?: unknown;
-      };
-      if (typeof name === "string") {
-        held.set(name, {
-          slugs: groupSlugsOf(field),
-          single:
-            repeatable !== true &&
-            extractFieldGroupReferences(field).many === undefined,
-        });
-      }
-      if (Array.isArray(nested)) walk(nested);
-    }
-  };
-  walk(fields);
-  return held;
-}
-
-/** How long a refused entry can still be restored, for a refusal to end on. */
-const LEAVES_THE_TRASH = `It stays in the trash, and is removed for good ${TRASH_KEEP_DAYS} days after the delete.`;
-
-/**
- * Counts a kept row of a field group in a slot that holds one row: a second
- * under the same parent, field and language (kept while the slot held a
- * list) is refused, since a read of the slot would show one of them and the
- * other would be lost once the trash record is gone.
- */
-function countInSingleSlot(
-  counted: Map<string, number>,
-  row: KeptRow,
-  slot: { parent: string; field: string; table: string },
-  trashId: string
-): void {
-  const key = [
-    slot.parent,
-    textOf(keptColumn(row, "_parent_id")),
-    slot.field,
-    textOf(keptColumn(row, "_locale")),
-  ].join("\u0000");
-  const seen = (counted.get(key) ?? 0) + 1;
-  counted.set(key, seen);
-  if (seen < 2) return;
-  throw NextlyError.conflict({
-    message: `This entry kept a list in its field "${slot.field}", which holds only one field group now: the field was changed after the delete. Nothing was restored. Let the field hold a list again, then restore the entry. ${LEAVES_THE_TRASH}`,
-    logContext: {
-      trashId,
-      table: slot.table,
-      reason: "restore-fields-changed",
-    },
-  });
-}
-
-/**
- * Refuses, writing nothing, a restore whose field-group rows were written
- * under a field their parent no longer has holding that group: one renamed,
- * removed, or turned into another kind of field or another group since the
- * delete. Put back, such a row would sit where nothing reads it, and the
- * entry would come back without that group's values. The entry stays in the
- * trash; a later change follows the rename.
- */
-function refuseGroupRowsPlacedElsewhere(
-  record: TrashRecord,
-  collection: RestoreCollection,
-  groups: readonly RestoreFieldGroup[],
-  trashId: string
-): void {
-  const fieldsOf = new Map<string, readonly RestoreField[]>(
-    groups.map(group => [group.tableName, group.fields])
-  );
-  fieldsOf.set(collection.tableName, collection.fields);
-  const slugOf = new Map(groups.map(group => [group.tableName, group.slug]));
-  // Each parent's slots, read once, however many rows it holds.
-  const held = new Map<string, Map<string, GroupSlot>>();
-  const slotsOf = (parent: string) => {
-    const fields = fieldsOf.get(parent);
-    if (fields !== undefined && !held.has(parent)) {
-      held.set(parent, groupsHeldIn(fields));
-    }
-    return held.get(parent);
-  };
-  const counted = new Map<string, number>();
-  for (const kept of record.stored.tables) {
-    const slug = slugOf.get(kept.table);
-    if (slug === undefined) continue;
-    for (const row of kept.rows) {
-      const parent = textOf(keptColumn(row, "_parent_table"));
-      const field = textOf(keptColumn(row, "_parent_field"));
-      const slot = slotsOf(parent)?.get(field);
-      const at = { parent, field, table: kept.table };
-      refuseRowNotHeld(slot, slug, at, trashId);
-      if (slot?.single === true) countInSingleSlot(counted, row, at, trashId);
-    }
-  }
-}
-
-/**
- * Refuses a kept field-group row whose slot no longer holds its group: the
- * field renamed, removed, or made another kind of field or group since.
- */
-function refuseRowNotHeld(
-  slot: GroupSlot | undefined,
-  slug: string,
-  at: { field: string; table: string },
-  trashId: string
-): void {
-  if (slot?.slugs.has(slug) === true) return;
-  throw NextlyError.conflict({
-    message: `This entry kept the field group "${slug}" in its field "${at.field}", which doesn't hold that group now: the field was renamed, removed or changed after the delete. Nothing was restored. Declare "${at.field}" with that field group again, then restore the entry. ${LEAVES_THE_TRASH}`,
-    logContext: {
-      trashId,
-      table: at.table,
-      reason: "restore-fields-changed",
-    },
-  });
-}
-
-/**
- * Refuses, writing nothing, the restore of an entry that was published, in
- * itself or in a language, and held unpublished edits (a working draft):
- * coming back as a draft, its pending edits would have to be folded into
- * the restored row as an unpublish folds them, which a restore does not do
- * yet. Putting the draft back beside a draft row would let a later publish
- * promote the old edits over newer ones. The entry stays in the trash as it
- * was.
- */
-function refusePublishedWithPendingEdits(
-  stored: Pick<TrashedEntry, "tables">,
-  collection: RestoreCollection,
-  pending: boolean,
-  refused: {
-    trashId: string;
-    /** The entry the deletion took, where it is one; `named` where the caller may read its collection. */
-    member?: { collection: string; id: string; named: boolean };
-  }
-): void {
-  if (!collection.lifecycle || !pending) return;
-  const companion = `${collection.tableName}${STORAGE_FORMAT.companionSuffix}`;
-  const published =
-    keptRowsOf(stored, collection.tableName)
-      .slice(0, 1)
-      .some(row => keptColumn(row, "status") === PUBLISHED) ||
-    keptRowsOf(stored, companion).some(
-      row => keptColumn(row, "_status") === PUBLISHED
-    );
-  if (!published) return;
-  const { member } = refused;
-  throw NextlyError.conflict({
-    message:
-      member === undefined
-        ? "This entry was published and has unpublished edits. Restoring it is not available yet; it stays in the trash."
-        : `An entry ${member.named ? `of "${member.collection}" ` : ""}deleted together with this one was published and has unpublished edits. Restoring them is not available yet; they stay in the trash.`,
-    logContext: {
-      trashId: refused.trashId,
-      ...(member === undefined
-        ? {}
-        : { member: member.id, memberCollection: member.collection }),
-      reason: "published-with-pending-edits",
-    },
-  });
 }
 
 /**
@@ -1314,7 +1098,7 @@ export async function restorePreflight(
     { trashId }
   );
   const groups = await deps.fieldGroups();
-  refuseGroupRowsPlacedElsewhere(first, collection, groups, trashId);
+  refuseGroupRowsPlacedElsewhere(first, collection, groups, { trashId });
   await refuseTablesGoneSince(deps, first.stored);
   const members = await membersOf(deps.collectionOf, first, groups, trashId);
   const unread = await membersUnread(deps, members);
@@ -1322,24 +1106,26 @@ export async function restorePreflight(
   // before the restore's transaction, so a preview answers the same.
   for (const member of members) {
     await refuseTablesGoneSince(deps, member.kept.stored);
+    // Named only where the caller may read the member's collection.
+    const refused = {
+      trashId,
+      member: {
+        collection: member.slug,
+        id: member.kept.entryId,
+        named: !unread.has(member.slug),
+      },
+    };
     refuseGroupRowsPlacedElsewhere(
       memberRecord(first, member),
       member.collection,
       groups,
-      trashId
+      refused
     );
     refusePublishedWithPendingEdits(
       member.kept.stored,
       member.collection,
       member.kept.stored.pendingEdits === true,
-      {
-        trashId,
-        member: {
-          collection: member.slug,
-          id: member.kept.entryId,
-          named: !unread.has(member.slug),
-        },
-      }
+      refused
     );
   }
   return { record: first, collection, groups, members, unread };
