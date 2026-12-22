@@ -34,6 +34,7 @@ import type {
   AIStatus,
 } from "../../../domains/ai/ai-contract";
 import type { OperationRunOutcome } from "../../../operations/run/request";
+import { NextlyError } from "../../../errors/nextly-error";
 import { CliError } from "../../errors";
 import { createLogger } from "../../utils/logger";
 import {
@@ -296,6 +297,19 @@ function harness(
             : status(over.settings ?? summary(), over.manage ?? true),
         run: async (operation, input, dryRun): Promise<OperationRunOutcome> => {
           runs.push({ operation, input, dryRun });
+          // As the AI plugin's budget operation reads an amount: under a
+          // hundred million dollars, to the micro-dollar.
+          const usd = (input as { siteUsd?: string }).siteUsd;
+          if (usd !== undefined && !/^\d{1,8}(\.\d{1,6})?$/.test(usd)) {
+            return {
+              status: "invalid",
+              exitCode: 1,
+              result: null,
+              error: NextlyError.invalidInput({
+                message: "siteUsd: a dollar amount, 0 or more",
+              }),
+            } as OperationRunOutcome;
+          }
           return {
             status: dryRun ? "planned" : "done",
             exitCode: 0,
@@ -352,7 +366,7 @@ describe("nextly ai setup at a terminal", () => {
       ]
     `);
     expect(outcome.exitCode).toBe(0);
-    expect(h.runs).toEqual([
+    expect(h.runs.filter(run => !run.dryRun)).toEqual([
       {
         operation: "ai.roles.set",
         input: { role: "fast", provider: "openai", model: "gpt-fast" },
@@ -531,7 +545,7 @@ describe("nextly ai setup with no one to ask", () => {
       },
       h.deps
     );
-    expect(h.runs.map(run => run.input)).toEqual([
+    expect(h.runs.filter(run => !run.dryRun).map(run => run.input)).toEqual([
       { role: "fast", provider: "openai", model: "gpt-mine" },
       { role: "writer", provider: "openai", model: "gpt-writer" },
       { siteUsd: "12.50" },
@@ -577,6 +591,19 @@ describe("nextly ai setup with no one to ask", () => {
     expect(h.env["OPENAI_API_KEY"]).toBeUndefined();
     expect(h.runs).toEqual([]);
   });
+
+  it.each(["100000000", "000000020"])(
+    "refuses --budget %s as the AI plugin's budget does, before any key is written or setting saved",
+    async budget => {
+      writeFileSync(join(root, ".env"), "A=1\n");
+      const h = harness(nobody(), { stdin: FAKE_KEY });
+      await expect(
+        runSetup({ keyStdin: true, yes: true, budget }, h.deps)
+      ).rejects.toMatchObject({ code: "INVALID_INPUT" });
+      expect(files()).toEqual({ ".env": "A=1\n" });
+      expect(h.runs.filter(run => !run.dryRun)).toEqual([]);
+    }
+  );
 
   it("never supplies a key or a budget with --yes", async () => {
     const h = harness(nobody());
@@ -656,7 +683,7 @@ describe("nextly ai setup and the key", () => {
     expect(said).not.toContain(other.slice(-8));
     expect(said).not.toContain(FAKE_KEY.slice(-8));
     expect(files()[".env"]).toBe(`OPENAI_API_KEY=${other}\n`);
-    expect(h.runs).toEqual([]);
+    expect(h.runs.filter(run => !run.dryRun)).toEqual([]);
   });
 
   it("refuses a file git tracks or doesn't ignore, writing nothing", async () => {

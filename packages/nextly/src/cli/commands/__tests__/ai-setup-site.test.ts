@@ -142,7 +142,7 @@ describe("nextly ai setup --site", () => {
       { asker: nobody, env: {}, readStdin: () => "", site }
     );
     expect(outcome.exitCode).toBe(0);
-    expect(runs).toEqual([
+    expect(runs.filter(run => !run.dryRun)).toEqual([
       { operation: "ai.settings", input: {}, dryRun: false },
       {
         operation: "ai.roles.set",
@@ -165,7 +165,7 @@ describe("nextly ai setup --site", () => {
       { yes: true, keyStdin: true },
       { asker: nobody, env: {}, readStdin: () => `${FAKE_KEY}\n`, site }
     );
-    expect(runs[1]).toEqual({
+    expect(runs.find(run => run.operation === "ai.keys.save")).toEqual({
       operation: "ai.keys.save",
       input: { provider: "openai", key: FAKE_KEY },
       dryRun: false,

@@ -412,6 +412,37 @@ function kept(key: AISetupReport["key"]): SettledKey {
   return { key };
 }
 
+/** One settings change setup makes: the AI plugin's operation, and its input. */
+interface SettingsChange {
+  readonly operation: string;
+  readonly input: AISetRoleInput | AISetBudgetsInput;
+}
+
+/** The settings changes the settled answers make: each role set, then the budget. */
+function settingsChanges(
+  roles: readonly SetupRole[],
+  provider: string,
+  budget: { siteUsd: string | null; change: "set" | "kept" | "none" }
+): SettingsChange[] {
+  const changes: SettingsChange[] = roles.flatMap(role =>
+    role.change === "set" && role.model !== null
+      ? [
+          {
+            operation: AI_SETTINGS_OPERATIONS.setRole,
+            input: { role: role.role, provider, model: role.model },
+          },
+        ]
+      : []
+  );
+  if (budget.change === "set" && budget.siteUsd !== null) {
+    changes.push({
+      operation: AI_SETTINGS_OPERATIONS.setBudgets,
+      input: { siteUsd: budget.siteUsd },
+    });
+  }
+  return changes;
+}
+
 /** A settings operation's outcome, or its error where it didn't run or plan. */
 function settled(outcome: OperationRunOutcome): void {
   if (outcome.status === "done" || outcome.status === "planned") return;
@@ -451,30 +482,20 @@ async function setUpOnSite(
     const settledKey = await settleKey(provider, options, deps);
     const roles = await settleRoles(settings, provider, options, deps.asker);
     const budget = await settleBudget(settings, options, deps.asker);
-    // Every answer settled: only now is anything written.
-    const key = (await settledKey.write?.()) ?? settledKey.key;
-    for (const role of roles) {
-      if (role.change !== "set" || role.model === null) continue;
-      settled(
-        await site.run(
-          AI_SETTINGS_OPERATIONS.setRole,
-          {
-            role: role.role,
-            provider: provider.id,
-            model: role.model,
-          } satisfies AISetRoleInput,
-          dryRun
-        )
-      );
+    const changes = settingsChanges(roles, provider.id, budget);
+    // Each change planned first, through the AI plugin's own operation,
+    // which checks it as the real run will (a budget past its range, a
+    // model its role can't use): a refusal stops here, with nothing written.
+    for (const change of changes) {
+      settled(await site.run(change.operation, change.input, true));
     }
-    if (budget.change === "set" && budget.siteUsd !== null) {
-      settled(
-        await site.run(
-          AI_SETTINGS_OPERATIONS.setBudgets,
-          { siteUsd: budget.siteUsd } satisfies AISetBudgetsInput,
-          dryRun
-        )
-      );
+    // Every answer settled and every change planned: only now is anything
+    // written.
+    const key = (await settledKey.write?.()) ?? settledKey.key;
+    if (!dryRun) {
+      for (const change of changes) {
+        settled(await site.run(change.operation, change.input, false));
+      }
     }
     const runTest = !dryRun && options.test !== false && key.source !== "none";
     const test = runTest ? await site.test() : null;
@@ -855,32 +876,18 @@ export async function setUpOnLiveSite(
   );
   const roles = await settleRoles(summary, provider, options, deps.asker);
   const budget = await settleBudget(summary, options, deps.asker);
-  // Every answer settled: only now is anything sent.
-  const key = (await settledKey.write?.()) ?? settledKey.key;
-  for (const role of roles) {
-    if (role.change !== "set" || role.model === null) continue;
-    noteHeld(
-      await site.run(
-        AI_SETTINGS_OPERATIONS.setRole,
-        {
-          role: role.role,
-          provider: provider.id,
-          model: role.model,
-        } satisfies AISetRoleInput,
-        dryRun
-      ),
-      held
-    );
+  const changes = settingsChanges(roles, provider.id, budget);
+  // Each change planned on the site first, which checks it as the real run
+  // will: a refusal stops here, with no key sent and nothing changed.
+  for (const change of changes) {
+    await site.run(change.operation, change.input, true);
   }
-  if (budget.change === "set" && budget.siteUsd !== null) {
-    noteHeld(
-      await site.run(
-        AI_SETTINGS_OPERATIONS.setBudgets,
-        { siteUsd: budget.siteUsd } satisfies AISetBudgetsInput,
-        dryRun
-      ),
-      held
-    );
+  // Every answer settled and every change planned: only now is anything sent.
+  const key = (await settledKey.write?.()) ?? settledKey.key;
+  if (!dryRun) {
+    for (const change of changes) {
+      noteHeld(await site.run(change.operation, change.input, false), held);
+    }
   }
   const variable = key.variable ?? "the provider's key variable";
   return {
