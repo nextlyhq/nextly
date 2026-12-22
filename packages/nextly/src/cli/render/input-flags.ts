@@ -37,6 +37,13 @@ export const INPUT_FLAG_HELP = Object.freeze({
     `Read "${name}" from standard input (it is secret: never a flag or in --data; ${env} works too)`,
 });
 
+/**
+ * What a secret field holds on a dry run, which reads no secret and sends
+ * none: a placeholder, never a value anyone gave.
+ * @experimental
+ */
+export const SECRET_NOT_READ = "(not read on a dry run)";
+
 /** The kinds of value a field flag takes. */
 type FieldKind = "string" | "number" | "boolean";
 
@@ -88,6 +95,8 @@ interface CommandInput {
   /** The secret fields, each with its `--<field>-stdin` flag's attribute and its variable. */
   readonly secrets: readonly (OperationSecretInput & {
     readonly attribute: string;
+    /** The hidden flag declared under the field's own name, only to refuse it. */
+    readonly refused: { readonly flag: string; readonly attribute: string };
   })[];
 }
 
@@ -296,12 +305,21 @@ export function addInputFlags(
       ? addFieldFlags(command, shape, new Set(positional), secretFields)
       : new Map<string, string>();
   const secrets = (operation.secretInputs ?? []).map(each => {
+    const flag = flagFor(each.field) ?? "--secret";
     const option = new Option(
-      `${flagFor(each.field) ?? "--secret"}-stdin`,
+      `${flag}-stdin`,
       INPUT_FLAG_HELP.secret(each.field, each.env)
     );
     command.addOption(option);
-    return { ...each, attribute: option.attributeName() };
+    // Declared, hidden, only so a value given as `--key=<value>` is refused
+    // naming the flag: as an unknown option, the parser would echo it.
+    const refused = new Option(`${flag} <value>`).hideHelp();
+    command.addOption(refused);
+    return {
+      ...each,
+      attribute: option.attributeName(),
+      refused: { flag, attribute: refused.attributeName() },
+    };
   });
   inputOfCommand.set(command, { shape, fieldFlags, positional, secrets });
 }
@@ -511,7 +529,21 @@ function secretInput(
   sources: SecretSources
 ): Record<string, string> {
   const input: Record<string, string> = {};
+  // A dry run plans and changes nothing, so it reads no secret and sends
+  // none: the field holds a placeholder the plan never needs.
+  const dryRun = command.opts<{ dryRun?: boolean }>().dryRun === true;
   for (const secret of recorded?.secrets ?? []) {
+    if (typed(command, secret.refused.attribute) !== undefined) {
+      throw inputRefused(
+        command,
+        `"${secret.field}" is secret, so it is never taken as ${secret.refused.flag}. Give it on standard input with ${secret.refused.flag}-stdin, or set ${secret.env}. If it reached your shell history, replace it.`,
+        { secret: [secret.field] }
+      );
+    }
+    if (dryRun) {
+      input[secret.field] = SECRET_NOT_READ;
+      continue;
+    }
     if (typed(command, secret.attribute) === true) {
       input[secret.field] = sources.stdin().replace(/\r?\n$/, "");
       continue;

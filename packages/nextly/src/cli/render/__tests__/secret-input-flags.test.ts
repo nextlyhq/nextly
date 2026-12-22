@@ -25,8 +25,9 @@ const SAVE: BuiltOperation = {
   summary: "Save a widget key",
   doors: ["local"],
   exitCodes: [],
-  dryRun: false,
+  dryRun: true,
   long: false,
+  level: "change",
   input: z.object({ provider: z.string(), key: z.string() }),
   secretInputs: [{ field: "key", env: "WIDGETS_KEY" }],
 };
@@ -62,18 +63,44 @@ const run = (program: Command, args: string[]) =>
 describe("a secret input field's flags", () => {
   it("are no flag of its own, only --key-stdin, beside a flag for each other field", () => {
     const { program } = built({ stdin: () => "", env: {} });
-    const flags = command(program)?.options.map(o => o.long) ?? [];
+    const flags =
+      command(program)
+        ?.options.filter(o => !o.hidden)
+        .map(o => o.long) ?? [];
     expect(flags).toContain("--provider");
     expect(flags).toContain("--key-stdin");
     expect(flags).not.toContain("--key");
   });
 
-  it("refuse --key as a flag the command doesn't know", async () => {
-    const { program, given } = built({ stdin: () => "", env: {} });
-    await expect(
-      run(program, ["--provider", "openai", "--key", FAKE_KEY])
-    ).rejects.toMatchObject({ code: "commander.unknownOption" });
-    expect(given).toEqual([]);
+  it.each([["--key", FAKE_KEY], [`--key=${FAKE_KEY}`]])(
+    "refuse %s, naming the flag and never echoing the key",
+    async (...args) => {
+      const { program, given, thrown } = built({ stdin: () => "", env: {} });
+      await run(program, ["--provider", "openai", ...args]);
+      expect(given).toEqual([]);
+      const error = thrown[0];
+      expect(NextlyError.is(error)).toBe(true);
+      if (!NextlyError.is(error)) return;
+      expect(error.publicMessage).toContain("--key-stdin");
+      const everything = JSON.stringify({
+        message: error.publicMessage,
+        log: error.logContext,
+      });
+      expect(everything).not.toContain(FAKE_KEY.slice(-8));
+    }
+  );
+
+  it("read no secret on a dry run, and send a placeholder in its place", async () => {
+    const { program, given } = built({
+      stdin: () => {
+        throw new Error("standard input was read on a dry run");
+      },
+      env: { WIDGETS_KEY: FAKE_KEY },
+    });
+    await run(program, ["--provider", "openai", "--key-stdin", "--dry-run"]);
+    expect(given).toEqual([
+      { provider: "openai", key: "(not read on a dry run)" },
+    ]);
   });
 
   it("refuse the field in --data, naming where to give it and never what was given", async () => {
