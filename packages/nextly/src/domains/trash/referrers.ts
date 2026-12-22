@@ -125,6 +125,22 @@ async function parentsOf(
 }
 
 /**
+ * `owner`, the entity a group row's chain ends at, with the entry `parent`
+ * names, tagged by its id as its row stores it: a group row may point at it
+ * in another spelling (MySQL compares ids without case), as a junction may,
+ * and a cached read is keyed by the stored id. The pointer as it is where the
+ * row cannot be found.
+ */
+async function ownerReferrer(
+  reader: RowReader,
+  owner: Entity,
+  parent: { table: string; id: string }
+): Promise<Referrer> {
+  const stored = [...(await idsPresent(reader, parent.table, [parent.id]))];
+  return { ...owner, ids: stored.length > 0 ? stored : [parent.id] };
+}
+
+/**
  * The entry a field-group row of `table` belongs to: its parent row, walked
  * up through any enclosing group to the collection's or Single's own table.
  */
@@ -154,13 +170,7 @@ async function entriesHoldingGroupRows(
       seen.add(key);
       const owner = owners.get(parent.table);
       if (owner !== undefined) {
-        // Tagged by the owner's id as its row stores it: a group row may
-        // point at it in another spelling (MySQL compares ids without case),
-        // as a junction may, and a cached read is keyed by the stored id.
-        const stored = [
-          ...(await idsPresent(reader, parent.table, [parent.id])),
-        ];
-        found.push({ ...owner, ids: stored.length > 0 ? stored : [parent.id] });
+        found.push(await ownerReferrer(reader, owner, parent));
       } else if (parent.table !== "") {
         next.push({ table: parent.table, ids: [parent.id] });
       }
