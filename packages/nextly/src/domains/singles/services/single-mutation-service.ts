@@ -3668,6 +3668,9 @@ export class SingleMutationService extends BaseService {
         source: this.fieldGroupDataService,
         access: singleWriteAccess,
       });
+      // What the writer sent, before the rules take anything out or keep it: a held change keeps
+      // an instance whose removal they refused as it held it (`keepDeniedFieldGroupsInDraft`).
+      const sentBeforeRules = detachData(currentData);
       // For a conditional write made whole, what this pass takes out or keeps
       // is recorded, and refuses it once every hook has run.
       const { storedPaths, storedValues } =
@@ -6398,6 +6401,7 @@ export class SingleMutationService extends BaseService {
             await keepDeniedFieldGroupsInDraft({
               draft: pending,
               replaces,
+              sent: sentBeforeRules,
               // What the publish writes over, which tells a stored instance from a new one.
               live: await liveDocument(),
               // The field groups the save wrote, and the containers it

@@ -696,6 +696,11 @@ export async function keepDeniedFieldGroupsInDraft(params: {
    * what the live rows hold there.
    */
   storedIn?: StoredFieldGroupsInLanguages;
+  /**
+   * What the writer sent, before the update's own rules: a removal they refused already put the
+   * live instance back in its place, which the held change holds as it held it.
+   */
+  sent?: Record<string, unknown>;
 }): Promise<void> {
   if (params.access.overrideAccess) return;
   if (
@@ -720,6 +725,14 @@ export async function keepDeniedFieldGroupsInDraft(params: {
     params.fieldGroupFields
   );
   const update = pick(params.draft);
+  if (params.sent !== undefined) {
+    heldWherePutBack(update, {
+      sent: params.sent,
+      live,
+      held: stored,
+      fields: params.fields,
+    });
+  }
   // A draft that clears a field group, or drops a stored instance from a
   // list, removes it as an ordinary update would, and no save judges an
   // instance it is not sent: without this the removal is simply held, and a
@@ -880,6 +893,50 @@ function asHeld(
     return kept.map(row => (isRecord(row) ? held(row) : row));
   }
   return isRecord(kept) ? held(kept) : kept;
+}
+
+/**
+ * `update` with each stored instance the update's own pass put back, which the writer's change
+ * removed, as the held change holds it instead of as live: that pass judges a removal against the
+ * live row, before the draft exists, so it puts back the live instance and would undo what the
+ * held change had already edited in it. An instance the writer's change still holds is theirs.
+ */
+function heldWherePutBack(
+  update: Record<string, unknown>,
+  documents: {
+    sent: Record<string, unknown>;
+    live: Record<string, unknown>;
+    held: Record<string, unknown>;
+    fields: readonly FieldConfig[];
+  }
+): void {
+  for (const field of directFieldGroupFields(documents.fields)) {
+    const name = nameOf(field);
+    if (name === undefined || !Object.hasOwn(documents.sent, name)) continue;
+    if (!Object.hasOwn(update, name)) continue;
+    const { single, many } = extractFieldGroupReferences(field);
+    const slugOf = (row: Record<string, unknown>) =>
+      many !== undefined ? readFieldGroupType(row) : single;
+    const holdsOne = (field as { repeatable?: unknown }).repeatable !== true;
+    const shape = { holdsOne, slugOf };
+    const liveRows = rowsOf(documents.live[name]);
+    const sentRows = rowsOf(documents.sent[name]);
+    const heldRows = rowsOf(documents.held[name]);
+    const putBack = (row: Record<string, unknown>) =>
+      liveRows.some(stored => stored.id === row.id) &&
+      heldMatchOf(row, sentRows, shape) === undefined;
+    const asHeldRow = (row: Record<string, unknown>) => {
+      if (!putBack(row)) return row;
+      const held = heldMatchOf(row, heldRows, shape);
+      return held === undefined ? row : { ...held, id: row.id };
+    };
+    const value = update[name];
+    update[name] = Array.isArray(value)
+      ? value.map(row => (isRecord(row) ? asHeldRow(row) : row))
+      : isRecord(value)
+        ? asHeldRow(value)
+        : value;
+  }
 }
 
 /**

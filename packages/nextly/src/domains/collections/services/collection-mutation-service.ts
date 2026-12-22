@@ -18782,6 +18782,9 @@ export class CollectionMutationService extends BaseService {
       // What a stored instance holds in each language, read on the write's
       // own transaction: a held draft writes no translation, so another
       // language's values are the live rows'.
+      // What the writer sent, before the rules: a removal they refused is held as the change held
+      // the instance, not as the live one the update's own pass put back.
+      ...(ctx.keptAtStored ? { sent: ctx.keptAtStored.sent } : {}),
       storedIn: this.storedFieldGroupsInLanguages({
         stored: { id: params.entryId },
         tableName: collectionTableName(ctx.collection, params.collectionName),
