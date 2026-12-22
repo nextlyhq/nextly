@@ -192,8 +192,21 @@ describeEachDialectAndStorage(
         expect(answer.status, JSON.stringify(answer.json)).toBe(200);
         const live = await by.read(path, "en");
         expect(live.title).toBe("after");
-        // Nothing is written for it: the field still holds no instance.
-        expect(one(live.hero)).toBeUndefined();
+        const hero = one(live.hero);
+        if (!perLanguageStorage) {
+          // Kept whole, the held instance is new and nobody filled it in: nothing is written.
+          expect(hero).toBeUndefined();
+          return;
+        }
+        // Kept by part, the held instance carries an id of its own, as a part of a held change
+        // does, so it is written, and as the change holds it: nothing in it filled in.
+        expect({
+          kind: hero?.kind ?? "",
+          note: hero?.note ?? "",
+          tone: hero?.tone,
+          shown: hero?.shown,
+          featured: hero?.featured,
+        }).toEqual(UNTOUCHED);
       });
     }
 
