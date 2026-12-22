@@ -37,17 +37,20 @@ process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
   "test-secret-must-be-at-least-32-characters-long!!";
 
-import { afterEach, describe, expect, it } from "vitest";
+import pg from "pg";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
+import { sql } from "drizzle-orm";
 
 import { defineCollection, text } from "../../config";
 import { saveHoldScope } from "../../domains/schema/builder-save/save-hold";
 import { assertSaveHoldKept } from "../../domains/schema/pipeline/save-hold-check";
+import { getCachedNextly } from "../../init";
 import { definePlugin } from "../../plugins/plugin-context";
 import { createTestNextly, type TestNextly } from "../../plugins/test-nextly";
-import { getCachedNextly } from "../../init";
 import { createDynamicHandlers } from "../../routeHandler";
+import { BaseService } from "../../shared/base-service";
 import { withTransactionBounds } from "../index";
 import { withTransactionBoundsDefault } from "../transaction-bounds";
 
@@ -96,8 +99,35 @@ async function settledWithin(
  */
 let next:
   | { kind: "stuck"; reached: () => void }
-  | { kind: "working" | "idle"; forMs: number; reached: () => void }
+  | {
+      kind: "working" | "idle" | "idle-opted-out";
+      forMs: number;
+      reached: () => void;
+    }
   | null = null;
+
+/**
+ * The plugin's own context, kept from its `init`, so a case can open a
+ * transaction through `ctx.db.raw` as a plugin does.
+ */
+let pluginContext:
+  | {
+      db: {
+        raw: {
+          transaction<T>(
+            work: (tx: {
+              execute(query: unknown): Promise<unknown>;
+            }) => Promise<T>
+          ): Promise<T>;
+        };
+      };
+    }
+  | undefined;
+
+/** A timer a start's plugin sets, as a plugin's recheck does: its outcome. */
+let scheduledDuringStart: Promise<unknown> | undefined;
+/** Set by a case to have the next start's plugin schedule that timer. */
+let scheduleDuringStart: (() => Promise<unknown>) | undefined;
 
 /** Statements a working save sends, every 150 ms, inside its transaction. */
 type ListInTransaction = (
@@ -116,6 +146,19 @@ const handler = definePlugin({
     ],
   },
   init(ctx) {
+    pluginContext = ctx as unknown as typeof pluginContext;
+    const schedule = scheduleDuringStart;
+    scheduleDuringStart = undefined;
+    if (schedule !== undefined) {
+      scheduledDuringStart = new Promise(resolve => {
+        setTimeout(() => {
+          schedule().then(
+            () => resolve("committed"),
+            (error: unknown) => resolve(error)
+          );
+        }, 50);
+      });
+    }
     ctx.hooks.onInTransaction(POSTS, async write => {
       if (write.operation !== "update") return;
       const taken = next;
@@ -131,6 +174,15 @@ const handler = definePlugin({
       if (taken.kind === "idle") {
         await sleep(taken.forMs);
         await list(write.transaction, NOTES, { pagination: { limit: 1 } });
+        return;
+      }
+      if (taken.kind === "idle-opted-out") {
+        // The opt-out the docs give a hook that waits on a slow service:
+        // entered inside the save's open transaction.
+        await ctx.db.withTransactionBounds({ idleMs: 0 }, async () => {
+          await sleep(taken.forMs);
+          await list(write.transaction, NOTES, { pagination: { limit: 1 } });
+        });
         return;
       }
       const until = Date.now() + taken.forMs;
@@ -186,7 +238,9 @@ describe("transactions through REST and the Direct API keep the site's bounds (p
 
   /** Arm the next update and wait until its handler is reached. */
   function arm(
-    setting: { kind: "stuck" } | { kind: "working" | "idle"; forMs: number }
+    setting:
+      | { kind: "stuck" }
+      | { kind: "working" | "idle" | "idle-opted-out"; forMs: number }
   ): Promise<void> {
     return new Promise<void>(resolve => {
       next = { ...setting, reached: resolve };
@@ -477,5 +531,150 @@ describe("transactions through REST and the Direct API keep the site's bounds (p
       return settledWithin(idle, 20_000);
     });
     expect(outcome.outcome).toBe("rejected");
+  }, 60_000);
+
+  /** A service built on the core base, as the users, auth and API-key services are. */
+  class ProbeService extends BaseService {
+    run<T>(work: (tx: never) => Promise<T>): Promise<T> {
+      return this.withTransaction(work as never);
+    }
+  }
+
+  /**
+   * The statements PostgreSQL is sent while `work` runs, from node-postgres's
+   * own client: the statement log, as the server would record it.
+   */
+  async function statementsDuring(
+    work: () => Promise<unknown>
+  ): Promise<string[]> {
+    const sent = vi.spyOn(pg.Client.prototype, "query");
+    try {
+      await work();
+      return sent.mock.calls.flatMap(([query]) => {
+        const text =
+          typeof query === "string"
+            ? query
+            : (query as { text?: unknown } | undefined)?.text;
+        return typeof text === "string" ? [text] : [];
+      });
+    } finally {
+      sent.mockRestore();
+    }
+  }
+
+  /** The bounds statements among `statements`, as the site's bounds send them. */
+  const boundsSent = (statements: readonly string[]) =>
+    statements.filter(text => text.startsWith("SET LOCAL"));
+  const SITE_BOUNDS_SENT = [
+    `SET LOCAL lock_timeout = ${LOCK_WAIT_MS}`,
+    `SET LOCAL idle_in_transaction_session_timeout = ${IDLE_MS}`,
+  ];
+
+  // Every outermost transaction takes the bounds where it begins, whichever
+  // way it is opened: the pooled Drizzle handle core's repositories use, a
+  // service on the core base (users, auth, API keys), and a plugin's raw
+  // handle.
+  it("holds a transaction opened through the Drizzle handle, a core service and a plugin's raw handle to the bounds", async () => {
+    const { t } = await boot();
+    const adapter = t.getService("adapter") as unknown as DrizzleAdapter;
+    const drizzleHandle = adapter.getDrizzle<{
+      transaction<T>(work: (tx: unknown) => Promise<T>): Promise<T>;
+    }>();
+    const service = new ProbeService(adapter, {
+      info: () => undefined,
+      warn: () => undefined,
+      error: () => undefined,
+      debug: () => undefined,
+    } as never);
+    const raw = pluginContext?.db.raw;
+    expect(raw).toBeDefined();
+    const inRequest = (work: () => Promise<unknown>) =>
+      statementsDuring(() => withTransactionBoundsDefault(work));
+    expect(
+      boundsSent(
+        await inRequest(() => drizzleHandle.transaction(async () => 1))
+      )
+    ).toEqual(SITE_BOUNDS_SENT);
+    expect(
+      boundsSent(await inRequest(() => service.run(async () => 1)))
+    ).toEqual(SITE_BOUNDS_SENT);
+    expect(
+      boundsSent(
+        await inRequest(() =>
+          (raw as NonNullable<typeof raw>).transaction(async () => 1)
+        )
+      )
+    ).toEqual(SITE_BOUNDS_SENT);
+    // Outside any request, as the CLI's paths open theirs: none.
+    expect(
+      boundsSent(await statementsDuring(() => service.run(async () => 1)))
+    ).toEqual([]);
+    // And one left frozen there is ended by the database.
+    const frozen = withTransactionBoundsDefault(() =>
+      service.run(async tx => {
+        const execute = (tx as { execute(q: unknown): Promise<unknown> })
+          .execute;
+        await execute.call(tx, sql.raw("SELECT 1"));
+        await sleep(IDLE_MS * 2);
+        await execute.call(tx, sql.raw("SELECT 1"));
+        return "committed";
+      })
+    );
+    expect((await settledWithin(frozen, 20_000)).outcome).toBe("rejected");
+  }, 60_000);
+
+  // The opt-out the docs give an in-transaction hook, entered inside the
+  // save's transaction, holds that transaction from then on.
+  it("commits a save whose hook opts out inside the save's own transaction", async () => {
+    const { direct, id } = await boot();
+    const reached = arm({ kind: "idle-opted-out", forMs: IDLE_MS * 2 });
+    const save = direct.update({
+      collection: POSTS,
+      id,
+      data: { title: "hook opted out", _overwrite: true },
+      overrideAccess: true,
+    });
+    await reached;
+    expect((await settledWithin(save, 20_000)).outcome).toBe("resolved");
+    const row = await direct.findByID({
+      collection: POSTS,
+      id,
+      overrideAccess: true,
+    });
+    expect(row?.title).toBe("hook opted out");
+  }, 60_000);
+
+  // A start one caller triggers belongs to none: a plugin's timer set during
+  // it takes the site's bounds, not the first caller's opt-out.
+  it("keeps a first caller's opt-out from a timer a plugin sets during the start", async () => {
+    scheduleDuringStart = async () => {
+      // The start finishes first: the timer is set during it.
+      while (current === undefined) await sleep(20);
+      const adapter = (current as TestNextly).getService(
+        "adapter"
+      ) as unknown as {
+        transaction<T>(
+          work: (tx: { execute(q: string): Promise<unknown> }) => Promise<T>
+        ): Promise<T>;
+      };
+      // Its own Direct API-style work, under the default scope it enters.
+      return await withTransactionBoundsDefault(() =>
+        adapter.transaction(async tx => {
+          await tx.execute("SELECT 1");
+          await sleep(IDLE_MS * 2);
+          await tx.execute("SELECT 1");
+        })
+      );
+    };
+    await withTransactionBounds({ idleMs: 0 }, async () => {
+      await boot();
+    });
+    const outcome = await settledWithin(
+      scheduledDuringStart ?? Promise.resolve("never scheduled"),
+      20_000
+    );
+    expect(outcome.outcome).toBe("resolved");
+    expect(await scheduledDuringStart).not.toBe("committed");
+    expect(await scheduledDuringStart).not.toBe("never scheduled");
   }, 60_000);
 });

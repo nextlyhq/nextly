@@ -42,6 +42,22 @@ export const DEFAULT_TRANSACTION_BOUNDS = {
   lockWaitMs: 40_000,
 } as const;
 
+/**
+ * The largest bound, in milliseconds: PostgreSQL keeps both timeouts as a
+ * 32-bit integer and refuses a larger one when the transaction opens.
+ */
+export const MAX_TRANSACTION_BOUND_MS = 2_147_483_647;
+
+/** Whether `value` is a usable bound: a whole number of ms, 0 to the maximum. */
+function isBoundValue(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isSafeInteger(value) &&
+    value >= 0 &&
+    value <= MAX_TRANSACTION_BOUND_MS
+  );
+}
+
 /** What a site may set for each bound, in milliseconds; 0 turns it off. */
 export interface TransactionBoundsConfig {
   idleMs?: number;
@@ -50,24 +66,28 @@ export interface TransactionBoundsConfig {
 
 /**
  * The bounds `config` gives transactions: each one the site set, else the
- * default, and none where the site set 0.
+ * default. 0 is kept: the transaction is opened with that timeout off, which
+ * on PostgreSQL also lifts one the database role sets.
+ *
+ * Called when the services start, so a site whose setting is not usable
+ * fails its start saying so, not each transaction as it opens.
  *
  * @throws NextlyError `CONFIGURATION_ERROR` when a bound is not a whole number
- *   of milliseconds, 0 or more
+ *   of milliseconds from 0 to {@link MAX_TRANSACTION_BOUND_MS}
  */
 export function transactionBoundsFrom(
   config: TransactionBoundsConfig | undefined
 ): TransactionBounds {
   const bounds: TransactionBounds = {};
   for (const key of ["idleMs", "lockWaitMs"] as const) {
-    const value = config?.[key] ?? DEFAULT_TRANSACTION_BOUNDS[key];
-    if (!Number.isSafeInteger(value) || value < 0) {
+    const value: unknown = config?.[key] ?? DEFAULT_TRANSACTION_BOUNDS[key];
+    if (!isBoundValue(value)) {
       throw NextlyError.configuration({
-        logMessage: `db.transactionBounds.${key} must be a whole number of milliseconds, 0 or more (0 turns the bound off).`,
-        logContext: { key, value: String(value) },
+        logMessage: `db.transactionBounds.${key} must be a whole number of milliseconds from 0 to ${MAX_TRANSACTION_BOUND_MS} (0 turns the bound off).`,
+        logContext: { key, value: JSON.stringify(value) },
       });
     }
-    if (value > 0) bounds[key] = value;
+    bounds[key] = value;
   }
   return bounds;
 }
@@ -84,12 +104,12 @@ const explicitScope = new AsyncLocalStorage<TransactionBounds>();
 function checkedBounds(bounds: TransactionBoundsConfig): TransactionBounds {
   const checked: TransactionBounds = {};
   for (const key of ["idleMs", "lockWaitMs"] as const) {
-    const value = bounds[key];
+    const value: unknown = bounds[key];
     if (value === undefined) continue;
-    if (!Number.isSafeInteger(value) || value < 0) {
+    if (!isBoundValue(value)) {
       throw NextlyError.invalidInput({
-        message: `withTransactionBounds: ${key} must be a whole number of milliseconds, 0 or more (0 turns the bound off).`,
-        logContext: { key, value: String(value) },
+        message: `withTransactionBounds: ${key} must be a whole number of milliseconds from 0 to ${MAX_TRANSACTION_BOUND_MS} (0 turns the bound off).`,
+        logContext: { key, value: JSON.stringify(value) },
       });
     }
     checked[key] = value;
@@ -134,9 +154,50 @@ export async function withTransactionBounds<T>(
   // Async, so a refused bound rejects the promise as the work's own failure
   // would, rather than throwing at the call.
   const named = checkedBounds(bounds);
+  // Called inside a transaction already open (a save's in-transaction hook),
+  // that transaction is held to what is named from now until it ends: the
+  // bounds it opened with would otherwise stand for the work below.
+  await openTransactionAdapter()?.boundOpenTransaction(named);
   return explicitScope.run({ ...explicitScope.getStore(), ...named }, () =>
     withTransactionBoundsDefault(work)
   );
+}
+
+/**
+ * Run `work` with no caller's transaction bounds: none named with
+ * `withTransactionBounds`, and no request's defaults, for it and for every
+ * flow it starts. For the services' start, which one caller's call may
+ * trigger but which belongs to none, and whose plugins schedule work (timers,
+ * catch-up passes) that would otherwise keep that caller's bounds for good.
+ * The transactions such work opens take the bounds of whatever scope it
+ * enters itself, as a request's or a plugin's own.
+ */
+export function outsideTransactionBounds<T>(work: () => T): T {
+  return explicitScope.exit(() =>
+    DrizzleAdapter.withoutFlowTransactionBounds(work)
+  );
+}
+
+/** The adapter surface an opt-out inside an open transaction needs. */
+interface OpenTransactionBounding {
+  transactionOpenInFlow?(): boolean;
+  boundOpenTransaction(bounds: TransactionBounds): Promise<boolean>;
+}
+
+/**
+ * The running services' adapter where the calling flow is inside one of its
+ * transactions, so the bounds can be sent on it; none otherwise.
+ */
+function openTransactionAdapter(): OpenTransactionBounding | undefined {
+  if (!isServicesRegistered() || !container.has("adapter")) return undefined;
+  const adapter = container.get<Partial<OpenTransactionBounding>>("adapter");
+  if (
+    adapter.boundOpenTransaction === undefined ||
+    adapter.transactionOpenInFlow?.() !== true
+  ) {
+    return undefined;
+  }
+  return adapter as OpenTransactionBounding;
 }
 
 /** The site's own setting, as the running services were registered with it. */
@@ -193,28 +254,36 @@ export function boundedSurface<T extends object>(
   target: T,
   skip: ReadonlySet<PropertyKey> = new Set()
 ): T {
-  const wrapped = new Map<PropertyKey, unknown>();
+  // Each wrapper kept by the function it wraps, not by the name it was read
+  // under: the same method read twice is the same function, and a method
+  // replaced on the instance afterwards (a test's `vi.spyOn`, a site's own
+  // reassignment) is the one called from then on, through a wrapper of its
+  // own. Namespaces are kept by the object they wrap, for the same reason.
+  const wrappedFunctions = new WeakMap<object, unknown>();
+  const wrappedNamespaces = new WeakMap<object, unknown>();
   return new Proxy(target, {
     get(object, key, receiver) {
       const value: unknown = Reflect.get(object, key, receiver);
-      if (skip.has(key)) return value;
+      // `constructor` and the names given are read as they are, so the
+      // instance still names its own class.
+      if (skip.has(key) || key === "constructor") return value;
       if (typeof value === "function") {
-        const known = wrapped.get(key);
+        const known = wrappedFunctions.get(value);
         if (known !== undefined) return known;
         const method = value as (...args: unknown[]) => unknown;
         const bounded = (...args: unknown[]) =>
           withTransactionBoundsDefault(() => method.apply(object, args));
-        wrapped.set(key, bounded);
+        wrappedFunctions.set(value, bounded);
         return bounded;
       }
       // Only a namespace the instance holds itself, as the principal guard
       // reads one: a plain object reached through a getter or the prototype
       // is not one.
       if (isNamespace(value) && Object.hasOwn(object, key)) {
-        const known = wrapped.get(key);
+        const known = wrappedNamespaces.get(value);
         if (known !== undefined) return known;
         const bounded = boundedSurface(value);
-        wrapped.set(key, bounded);
+        wrappedNamespaces.set(value, bounded);
         return bounded;
       }
       return value;

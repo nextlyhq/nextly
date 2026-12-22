@@ -5,7 +5,7 @@ description: Every save Nextly runs through REST, the admin, plugin routes and t
 
 A save runs inside a database transaction and takes its content's locks there. Every later save of the same content waits for them. When the process doing a save stops part way, for example a serverless instance paused after its response, its transaction stays open and keeps those locks, and the saves behind it wait until its connection ends.
 
-So Nextly holds every transaction it opens through REST, the admin, plugin routes and the Direct API to two limits, which the database enforces:
+So Nextly holds every transaction it opens through REST, the admin, plugin routes and the Direct API to two limits, which the database enforces. That covers every way such work opens one: a save, a core service or repository, and a plugin's `ctx.db` and `ctx.db.raw` handles alike.
 
 | Limit        | Default | What happens past it                                                                                                                                                                                                                   |
 | ------------ | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -29,7 +29,7 @@ The CLI's `nextly migrate` and `nextly db:sync` keep their own paths and are not
 
 ## Change the defaults
 
-Set `db.transactionBounds` in `nextly.config.ts`. Values are whole milliseconds, and `0` turns a limit off. See [`db.transactionBounds`](/docs/configuration/nextly-config#dbtransactionbounds).
+Set `db.transactionBounds` in `nextly.config.ts`. Values are whole milliseconds, from `0` to `2147483647`, and `0` turns a limit off; on PostgreSQL that also lifts a timeout set on the database role. A value outside that range fails Nextly's start, naming the setting. See [`db.transactionBounds`](/docs/configuration/nextly-config#dbtransactionbounds).
 
 ```ts title="nextly.config.ts"
 import { defineConfig } from "nextly/config";
@@ -50,6 +50,7 @@ Keep `lockWaitMs` longer than `idleMs`. Then a save queued behind a stopped one 
 
 - Name only what changes. A limit you leave out keeps the site's value.
 - `0` turns a limit off for that work. On PostgreSQL that also lifts a timeout set on the database role. On MySQL, `lockWaitMs: 0` leaves the connection's own setting.
+- Called inside a transaction that is already open, such as from an in-transaction hook, it holds that transaction to what you name from then until it ends.
 - What you name wins over the site's values and over the request's. A call inside another `withTransactionBounds` replaces only what it names.
 
 Both forms below use the same function. It is experimental.
@@ -98,6 +99,16 @@ await ctx.db.withTransactionBounds({ idleMs: 0 }, () =>
     // ...
   })
 );
+```
+
+An in-transaction hook that waits on a slow service opts its save's transaction out from inside the hook:
+
+```ts
+ctx.hooks.onInTransaction("orders", async write => {
+  await ctx.db.withTransactionBounds({ idleMs: 0 }, async () => {
+    await paymentService.confirm(write.data);
+  });
+});
 ```
 
 It also tightens the limits for work a request starts and does not await, which a serverless platform may freeze once the response is sent: for example `{ lockWaitMs: 2_000, idleMs: 5_000 }`. Expect such work to fail now and then, and try it again later.

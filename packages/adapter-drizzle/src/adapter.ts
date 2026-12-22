@@ -661,6 +661,44 @@ export abstract class DrizzleAdapter {
   }
 
   /**
+   * Bound the transaction the calling flow is inside, from now until it
+   * ends, by what `bounds` names: for a caller that opts out (`0`) or tightens
+   * the bounds from inside a transaction already open, such as a save's
+   * in-transaction hook, where the bounds its transaction opened with would
+   * otherwise stand. Sent on that transaction, as a part joined to it
+   * ({@link applyBoundsInOpenTransaction}).
+   *
+   * @experimental
+   * @param bounds - The bounds to hold the open transaction to
+   * @returns False where the flow is inside no transaction, or `bounds`
+   *   names none, and nothing was sent
+   */
+  async boundOpenTransaction(bounds: TransactionBounds): Promise<boolean> {
+    const defined = definedBounds(bounds);
+    if (!this.transactionOpenInFlow()) return false;
+    if (defined.idleMs === undefined && defined.lockWaitMs === undefined) {
+      return false;
+    }
+    await this.transaction(async context => {
+      await this.applyBoundsInOpenTransaction(context, defined);
+    });
+    return true;
+  }
+
+  /**
+   * Hold the open transaction `context` is joined to by `bounds` for the
+   * rest of it. Each dialect that keeps a bound sends it; the default sends
+   * nothing, as SQLite keeps none.
+   *
+   * @param _context - A part joined to the open transaction
+   * @param _bounds - The bounds named, each checked
+   */
+  protected async applyBoundsInOpenTransaction(
+    _context: TransactionContext,
+    _bounds: TransactionBounds
+  ): Promise<void> {}
+
+  /**
    * The bounds the calling flow's next outermost transaction is opened with
    * (`withTransactionBounds`), or none outside any scope.
    *
@@ -696,6 +734,20 @@ export abstract class DrizzleAdapter {
     work: () => T
   ): T {
     return flowBoundsScope().run(resolve, work);
+  }
+
+  /**
+   * Run `work` outside any flow's bounds ({@link withFlowTransactionBounds}),
+   * it and every flow it starts: for work one caller triggers but that
+   * belongs to none, such as a start whose plugins schedule work of their
+   * own.
+   *
+   * @experimental
+   * @param work - The work to run with no flow's bounds
+   * @returns What `work` returns, as it returns it
+   */
+  static withoutFlowTransactionBounds<T>(work: () => T): T {
+    return flowBoundsScope().exit(work);
   }
 
   /** Each pool's reporting views, by method list (`observedPool`). Gone with the pool. */
@@ -4465,9 +4517,11 @@ function definedBounds(bounds: TransactionBounds): TransactionBounds {
   for (const key of ["lockWaitMs", "idleMs"] as const) {
     const value = bounds[key];
     if (value === undefined) continue;
-    if (!Number.isSafeInteger(value) || value < 0) {
+    // At most PostgreSQL's 32-bit timeout, which refuses a larger one when the
+    // transaction opens.
+    if (!Number.isSafeInteger(value) || value < 0 || value > 2_147_483_647) {
       throw new RangeError(
-        `withTransactionBounds: ${key} must be a whole number of milliseconds, 0 or more (0 turns the bound off).`
+        `withTransactionBounds: ${key} must be a whole number of milliseconds from 0 to 2147483647 (0 turns the bound off).`
       );
     }
     defined[key] = value;

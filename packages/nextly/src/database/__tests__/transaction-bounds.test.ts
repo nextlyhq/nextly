@@ -15,29 +15,45 @@ import {
   DEFAULT_TRANSACTION_BOUNDS,
   boundedSurface,
   transactionBoundsFrom,
+  MAX_TRANSACTION_BOUND_MS,
+  outsideTransactionBounds,
   withTransactionBounds,
   withTransactionBoundsDefault,
 } from "../transaction-bounds";
 
 describe("the site's transaction bounds", () => {
-  it("are the defaults when the site sets none, and 0 turns one off", () => {
+  it("are the defaults when the site sets none, and 0 is kept to turn one off", () => {
     expect(transactionBoundsFrom(undefined)).toEqual(
       DEFAULT_TRANSACTION_BOUNDS
     );
+    // Kept, so the transaction opens with it off, a role's timeout included.
     expect(transactionBoundsFrom({ idleMs: 0 })).toEqual({
+      idleMs: 0,
       lockWaitMs: DEFAULT_TRANSACTION_BOUNDS.lockWaitMs,
     });
-    expect(transactionBoundsFrom({ idleMs: 0, lockWaitMs: 0 })).toEqual({});
+    expect(transactionBoundsFrom({ idleMs: 0, lockWaitMs: 0 })).toEqual({
+      idleMs: 0,
+      lockWaitMs: 0,
+    });
     expect(transactionBoundsFrom({ lockWaitMs: 5_000 })).toEqual({
       idleMs: DEFAULT_TRANSACTION_BOUNDS.idleMs,
       lockWaitMs: 5_000,
     });
   });
 
-  it.each([-1, 1.5, Number.NaN])("refuse %s as a bound", value => {
-    expect(() => transactionBoundsFrom({ idleMs: value })).toThrow(
-      expect.objectContaining({ code: "CONFIGURATION_ERROR" })
-    );
+  it.each([-1, 1.5, Number.NaN, 2_147_483_648, "1000"])(
+    "refuse %s as a bound",
+    value => {
+      expect(() => transactionBoundsFrom({ idleMs: value as number })).toThrow(
+        expect.objectContaining({ code: "CONFIGURATION_ERROR" })
+      );
+    }
+  );
+
+  it("take the largest bound PostgreSQL keeps", () => {
+    expect(
+      transactionBoundsFrom({ idleMs: MAX_TRANSACTION_BOUND_MS }).idleMs
+    ).toBe(MAX_TRANSACTION_BOUND_MS);
   });
 });
 
@@ -90,6 +106,24 @@ describe("the wrapped Direct API instance", () => {
     expect(wrapped.service).toBeInstanceOf(Service);
     expect(wrapped.service.hello()).toBe("hello svc");
     expect(wrapped.greeting).toBe("hi");
+  });
+
+  it("calls a method replaced after it was read, as a spy replaces it", () => {
+    const wrapped = boundedSurface(instance());
+    // Read first, as a test binding the instance before it spies does.
+    expect(wrapped.say("you")).toBe("hi you");
+    const spy = vi.spyOn(wrapped, "say").mockReturnValue("spied");
+    expect(wrapped.say("you")).toBe("spied");
+    expect(spy).toHaveBeenCalledTimes(1);
+    spy.mockRestore();
+    expect(wrapped.say("you")).toBe("hi you");
+  });
+
+  it("still names its own class", () => {
+    const target = new Service("svc");
+    const wrapped = boundedSurface(target);
+    expect(wrapped.constructor).toBe(Service);
+    expect(wrapped).toBeInstanceOf(Service);
   });
 
   it("enumerates and spreads every member", () => {
@@ -221,10 +255,61 @@ describe("a caller's own bounds (withTransactionBounds)", () => {
     expect(untouched).toEqual(Array(4).fill(undefined));
   });
 
-  it.each([-1, 1.5, Number.NaN])("refuse %s as a bound", async value => {
-    await expect(
-      withTransactionBounds({ idleMs: value }, async () => "never")
-    ).rejects.toThrow(expect.objectContaining({ code: "INVALID_INPUT" }));
+  it.each([-1, 1.5, Number.NaN, 2_147_483_648])(
+    "refuse %s as a bound",
+    async value => {
+      await expect(
+        withTransactionBounds({ idleMs: value }, async () => "never")
+      ).rejects.toThrow(expect.objectContaining({ code: "INVALID_INPUT" }));
+    }
+  );
+
+  it("are sent at once on a transaction already open, for the rest of it", async () => {
+    servicesUp();
+    const boundOpenTransaction = vi.fn(async () => true);
+    container.registerSingleton("adapter", () => ({
+      transactionOpenInFlow: () => true,
+      boundOpenTransaction,
+    }));
+    await withTransactionBounds({ idleMs: 0 }, async () => "hook");
+    expect(boundOpenTransaction).toHaveBeenCalledWith({ idleMs: 0 });
+  });
+
+  it("are not sent anywhere outside a transaction", async () => {
+    servicesUp();
+    const boundOpenTransaction = vi.fn(async () => true);
+    container.registerSingleton("adapter", () => ({
+      transactionOpenInFlow: () => false,
+      boundOpenTransaction,
+    }));
+    await withTransactionBounds({ idleMs: 0 }, async () => "call");
+    expect(boundOpenTransaction).not.toHaveBeenCalled();
+  });
+});
+
+describe("work outside every caller's bounds (outsideTransactionBounds)", () => {
+  afterEach(() => {
+    servicesDown();
+  });
+
+  it("keeps a caller's opt-out from the work a start schedules", async () => {
+    servicesUp();
+    const seen = await withTransactionBounds({ idleMs: 0 }, async () =>
+      outsideTransactionBounds(
+        () =>
+          new Promise<unknown[]>(resolve => {
+            // A plugin's timer, set during a start the caller triggered.
+            setTimeout(() => {
+              const outside = boundsHere();
+              // Its own Direct API call takes the site's bounds, not the
+              // caller's opt-out.
+              const own = withTransactionBoundsDefault(() => boundsHere());
+              resolve([outside, own]);
+            }, 1);
+          })
+      )
+    );
+    expect(seen).toEqual([undefined, DEFAULT_TRANSACTION_BOUNDS]);
   });
 });
 

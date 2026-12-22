@@ -6,11 +6,6 @@
  */
 
 import { recordRefusalReason } from "../auth/access/refusal-message";
-import {
-  isDatabaseBusy,
-  isTransactionEndedByDatabase,
-  toDbError,
-} from "../database/errors";
 import { recordFlattenedError } from "../hooks/side-effect-warnings";
 
 import { afterCommittedWrite } from "./committed-write";
@@ -351,15 +346,7 @@ export function errorEnvelopeFields(
 function answerForRawFailure(error: unknown): NextlyError | undefined {
   const couldNotRun = ruleCouldNotRunIn(error);
   if (couldNotRun) return couldNotRun;
-  if (isTransactionEndedByDatabase(error)) {
-    return NextlyError.fromDatabaseError(toDbError("postgresql", error));
-  }
-  if (isDatabaseBusy(error)) {
-    return NextlyError.databaseBusy({
-      cause: error instanceof Error ? error : undefined,
-    });
-  }
-  return undefined;
+  return NextlyError.databaseAnswerFor(error);
 }
 
 /** The fields of an envelope that reach the caller, for a typed error. */

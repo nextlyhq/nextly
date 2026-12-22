@@ -314,7 +314,7 @@ See [Environment variables](/docs/configuration/environment) for the runtime dat
 db: { transactionBounds?: { idleMs?: number; lockWaitMs?: number } }
 ```
 
-What every transaction opened through REST, the admin, plugin routes and the Direct API is held to, in milliseconds. `0` turns a bound off. These settings are experimental.
+What every transaction opened through REST, the admin, plugin routes and the Direct API is held to, in whole milliseconds from `0` to `2147483647`. `0` turns a bound off, and on PostgreSQL also lifts a timeout set on the database role. A value outside that range fails Nextly's start with a configuration error naming it. These settings are experimental.
 
 | Property     | Default | What happens past it                                                                                                                                                                                                                                                                  |
 | ------------ | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

@@ -519,6 +519,26 @@ function resolvedHost(client: object): string | undefined {
  *
  * @public
  */
+/**
+ * Sends a transaction's bounds (`withTransactionBounds`) through `send`, for
+ * that transaction alone: SET LOCAL ends with it, so the pooled session keeps
+ * its own settings. Whole milliseconds, checked when the scope was entered;
+ * 0 turns a timeout off, a role's included.
+ */
+async function setLocalBounds(
+  send: (sql: string) => Promise<unknown>,
+  bounds: TransactionBounds | undefined
+): Promise<void> {
+  if (bounds?.lockWaitMs !== undefined) {
+    await send(`SET LOCAL lock_timeout = ${bounds.lockWaitMs}`);
+  }
+  if (bounds?.idleMs !== undefined) {
+    await send(
+      `SET LOCAL idle_in_transaction_session_timeout = ${bounds.idleMs}`
+    );
+  }
+}
+
 export class PostgresAdapter extends DrizzleAdapter {
   // getDrizzle memoization: drizzle v1's constructor builds a relational
   // query builder per table in the relations config (~40 tables), and the
@@ -1370,9 +1390,25 @@ export class PostgresAdapter extends DrizzleAdapter {
     return this.joiningHandle(
       onClient(reported),
       async () => {
+        // Read in the calling flow, before the checkout, as `runAttempt`
+        // reads them: a transaction opened through the handle (a service's,
+        // a repository's, a plugin's raw handle) is held to the same bounds.
+        const bounds = this.transactionBounds();
         const client = await pool.connect();
+        const handle = onClient(client);
         return {
-          drizzle: onClient(client),
+          // Drizzle sends BEGIN itself, so the bounds are the first
+          // statements inside its transaction, on the same client.
+          drizzle:
+            bounds === undefined
+              ? handle
+              : {
+                  transaction: async (work, config) =>
+                    await handle.transaction(async tx => {
+                      await setLocalBounds(sql => client.query(sql), bounds);
+                      return await work(tx);
+                    }, config),
+                },
           rollback: () => client.query("ROLLBACK"),
           release: dirty => client.release(dirty),
           join: this.joinSteps(client),
@@ -1533,17 +1569,18 @@ export class PostgresAdapter extends DrizzleAdapter {
       await client.query(`SET LOCAL statement_timeout = ${options.timeoutMs}`);
     }
 
-    // The scope's bounds (`withTransactionBounds`), for this transaction
-    // alone: SET LOCAL ends with it, so the pooled session keeps its own
-    // settings. Whole milliseconds, checked when the scope was entered.
-    if (bounds?.lockWaitMs !== undefined) {
-      await client.query(`SET LOCAL lock_timeout = ${bounds.lockWaitMs}`);
-    }
-    if (bounds?.idleMs !== undefined) {
-      await client.query(
-        `SET LOCAL idle_in_transaction_session_timeout = ${bounds.idleMs}`
-      );
-    }
+    await setLocalBounds(sql => client.query(sql), bounds);
+  }
+
+  /**
+   * The open transaction held to `bounds` from now on: SET LOCAL lasts to its
+   * end, the savepoint this part runs in included once it is released.
+   */
+  protected override async applyBoundsInOpenTransaction(
+    context: TransactionContext,
+    bounds: TransactionBounds
+  ): Promise<void> {
+    await setLocalBounds(sql => context.execute(sql), bounds);
   }
 
   /**

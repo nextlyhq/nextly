@@ -3,6 +3,10 @@
  * shares one in flight, and releases a failed one.
  */
 
+import {
+  outsideTransactionBounds,
+  transactionBoundsFrom,
+} from "../../database/transaction-bounds";
 import { assertBootMigrationsNotRefused } from "../../init/boot-migrations-gate";
 import { ensureSupportedFrameworkVersions } from "../../runtime/framework-versions";
 import { container } from "../container";
@@ -51,10 +55,19 @@ export async function registerServices(
   // same refusal at the migration phase.
   assertBootMigrationsNotRefused();
 
+  // A site's transaction bounds that are not usable fail the start, saying
+  // which, rather than every transaction as it opens.
+  transactionBoundsFrom(config.db?.transactionBounds);
+
   // Nothing awaits between the loop above finding no attempt in flight and
   // this line publishing one, so no other caller can start an attempt in
-  // between.
-  await startRegistrationAttempt(config, options);
+  // between. Run outside the transaction bounds of whoever's call started
+  // it (a request, a script inside `withTransactionBounds`): the start, and
+  // the work its plugins schedule from it, belong to no one caller, and a
+  // first caller's opt-out must not reach a plugin's timer for good.
+  await outsideTransactionBounds(() =>
+    startRegistrationAttempt(config, options)
+  );
 }
 
 /**
