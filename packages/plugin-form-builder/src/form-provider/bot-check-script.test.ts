@@ -633,6 +633,56 @@ describe("a spam check that can't finish", () => {
     }
   });
 
+  it("gives up a Google script that never arrives, so its retry loads it again", async () => {
+    vi.useFakeTimers();
+    try {
+      const { form } = formWith("recaptcha");
+      vi.spyOn(HTMLFormElement.prototype, "requestSubmit").mockImplementation(
+        function (this: HTMLFormElement) {
+          this.dispatchEvent(new Event("submit", { cancelable: true }));
+        }
+      );
+      run();
+      form.dispatchEvent(new Event("submit", { cancelable: true }));
+      // Google's script fires neither load nor error.
+      const first = document.head.querySelector("script");
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(notice()?.textContent).toContain(FAILED);
+      retryButton()?.click();
+      await vi.advanceTimersByTimeAsync(0);
+      const tags = document.head.querySelectorAll("script");
+      expect(tags[tags.length - 1]).not.toBe(first);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("abandons a Turnstile send at the limit: a token arriving later never sends it unasked", async () => {
+    vi.useFakeTimers();
+    try {
+      const { form, input } = formWith("turnstile");
+      const { calls } = fakeTurnstile();
+      const send = vi
+        .spyOn(HTMLFormElement.prototype, "requestSubmit")
+        .mockImplementation(() => undefined);
+      run();
+      form.dispatchEvent(new Event("submit", { cancelable: true }));
+      document.head.querySelector("script")?.dispatchEvent(new Event("load"));
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(notice()?.textContent).toContain(FAILED);
+      // The token comes late, perhaps while the visitor is editing.
+      calls.options?.callback?.("late-token");
+      expect(send).not.toHaveBeenCalled();
+      // It is kept for the visitor's next press, which goes with it.
+      expect(input.value).toBe("late-token");
+      const next = new Event("submit", { cancelable: true });
+      form.dispatchEvent(next);
+      expect(next.defaultPrevented).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("never holds a send silently: no token in 20 seconds says so", async () => {
     vi.useFakeTimers();
     try {

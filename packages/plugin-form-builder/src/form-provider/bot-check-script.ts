@@ -182,6 +182,10 @@ function turnstile(input, siteKey) {
   const notice = failureNotice(input, box, start);
   const limit = holdLimit(() => {
     if (!held || input.value !== "") return;
+    // The send is abandoned: a token arriving later is kept for the next
+    // press, never sent on its own while the visitor may be editing. Only a
+    // press on Send, or on the retry and then Send, sends again.
+    held = false;
     // A script still loading after the limit is given up on, so a retry
     // loads it again rather than waiting on the same load.
     if (loading) {
@@ -238,7 +242,11 @@ function recaptcha(input, siteKey) {
   spentOnSend(form, input, () => undefined);
   // Google's script, asked for on the form's first use, which a send is;
   // \`load\` asks for it once however often it is called.
-  const start = () => load("https://www.google.com/recaptcha/api.js?render=" + encodeURIComponent(siteKey));
+  const src = "https://www.google.com/recaptcha/api.js?render=" + encodeURIComponent(siteKey);
+  // Whether Google's script has arrived: one that never fires load or error
+  // is forgotten at the hold limit, so a retry injects it again.
+  let arrived = false;
+  const start = () => load(src).then(() => { arrived = true; });
   onFirstUse(form, start);
   // A send already waiting for its token: a second press while Google's
   // script loads is held with it, not sent again once the token is made.
@@ -254,6 +262,7 @@ function recaptcha(input, siteKey) {
     if (!held || input.value !== "") return;
     held = false;
     attempt++;
+    if (!arrived) loaded.delete(src);
     notice.show();
   });
   form.addEventListener("submit", event => {
