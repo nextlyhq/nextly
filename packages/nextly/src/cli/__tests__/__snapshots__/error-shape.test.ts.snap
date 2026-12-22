@@ -1107,6 +1107,13 @@ exports[`each code, as a command ends with it > DATABASE_FILE_BUSY 1`] = `
   Docs: https://nextlyhq.com/docs/cli/errors/database-file-busy  (DATABASE_FILE_BUSY)"
 `;
 
+exports[`each code, as a command ends with it > DATABASE_LOGIN_REFUSED_UNENCRYPTED 1`] = `
+"✗ The MySQL server refused the login over an unencrypted connection.
+  Why:  Either the user name or password in \`DATABASE_URL\` is wrong, or this is the first login since the server started: MySQL 8's default \`caching_sha2_password\` login needs TLS, or the server's public key, until the server has cached it.
+  Next: Check the user name and password. If they are right, connect with TLS (the \`ssl\` option), or, on a network you trust, add \`allowPublicKeyRetrieval=true\` to \`DATABASE_URL\`.
+  Docs: https://nextlyhq.com/docs/cli/errors/database-login-refused-unencrypted  (DATABASE_LOGIN_REFUSED_UNENCRYPTED)"
+`;
+
 exports[`each code, as a command ends with it > DATABASE_NOT_BASELINED 1`] = `
 "✗ Migration \`20261020_120000_000_initial\` cannot be applied: schema drift detected.
   Why:  This database already has tables, and this migration expects to start from an empty one. That is what a project managed by \`db:sync\` looks like the first time it creates a migration: the schema is real, but nothing has recorded where the history begins.

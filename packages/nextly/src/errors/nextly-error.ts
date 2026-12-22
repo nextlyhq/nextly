@@ -158,6 +158,20 @@ function hasBrand(value: unknown): boolean {
 }
 
 /**
+ * What a refusal of a group's delete, restore or emptying says
+ * (`trashGroupNotGranted`): why, in the act's own words, and never which
+ * collections, one of which the caller may not be allowed to read.
+ */
+const TRASH_GROUP_REFUSALS = {
+  delete:
+    "Deleting this entry would also delete entries in other collections, and deleting them needs permission to delete those collections too, so nothing was deleted.",
+  restore:
+    "This entry was deleted together with entries in other collections, which a restore brings back with it, and restoring them needs permission to restore those collections too.",
+  empty:
+    "An entry this would remove for good was deleted together with entries in other collections, which go for good with it, and removing them needs permission to empty those collections too, so nothing was removed.",
+} as const;
+
+/**
  * Unified error class for Nextly. Used at every throw site across services,
  * direct API, auth, and plugins. Carries two distinct payloads:
  *
@@ -480,6 +494,26 @@ export class NextlyError extends Error {
             `Its data is kept. To change it, add the plugin back to nextly.config.ts.`,
       publicData: { kind: opts.kind, slug: opts.slug },
       logContext: { kind: opts.kind, slug: opts.slug, ...opts.logContext },
+    });
+  }
+
+  /**
+   * A delete, restore or emptying of an entry that goes together with
+   * entries of other collections (those a relation deletes with it), by a
+   * caller who may not do the same to one of those collections. The group
+   * is deleted, restored or removed for good whole or not at all, so each
+   * needs the caller's permission on every collection in it. Forbidden, and
+   * the message says why without naming the collections, one of which the
+   * caller may not be allowed to read; they go to the log.
+   */
+  static trashGroupNotGranted(opts: {
+    action: "delete" | "restore" | "empty";
+    logContext?: Record<string, unknown>;
+  }): NextlyError {
+    return new NextlyError({
+      code: "FORBIDDEN",
+      publicMessage: TRASH_GROUP_REFUSALS[opts.action],
+      logContext: opts.logContext,
     });
   }
 

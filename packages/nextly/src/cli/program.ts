@@ -327,7 +327,8 @@ function registerCommands(program: Command): void {
   // administrator from the terminal, as `users:create-admin` makes it (experimental).
   attachCommand(program, createUsersCommand(createContext));
 
-  // Plugin introspection (D48) — `nextly plugins list` / `info`.
+  // `nextly plugins add`, `update`, `install` and `uninstall`; `list`, `info` and `search` are
+  // built from the operation list under the same group.
   registerPluginsCommand(program);
 
   // Who the command line acts as on this project's database, and choosing them (experimental).
