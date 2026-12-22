@@ -32,6 +32,7 @@ import {
   useRef,
   useState,
   type JSX,
+  type FocusEvent as ReactFocusEvent,
   type KeyboardEvent,
   type MouseEvent,
   type RefObject,
@@ -248,13 +249,17 @@ function useSelectionToolbarState(
     );
   }, [editor, toolbarRef, setActive]);
 
-  /** Close it for the selection now shown, and give the focus back to the text. */
-  const close = useCallback(() => {
-    setClosedFor(current => range ?? current);
-    // The text takes the focus back, then the editor puts its selection back in it.
-    editor.getRootElement()?.focus({ preventScroll: true });
-    editor.focus();
-  }, [editor, range]);
+  /** Close it for the selection now shown, giving the focus back to the text where asked. */
+  const close = useCallback(
+    (returnFocus: boolean) => {
+      setClosedFor(current => range ?? current);
+      if (!returnFocus) return;
+      // The text takes the focus back, then the editor puts its selection back in it.
+      editor.getRootElement()?.focus({ preventScroll: true });
+      editor.focus();
+    },
+    [editor, range]
+  );
 
   return { open, range, close };
 }
@@ -318,10 +323,20 @@ export function SelectionToolbar(
     } else if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
-      close();
+      close(true);
     }
   };
   const stop = Math.min(active, items.length - 1);
+  // The focus leaving its buttons for anywhere but the text, by Tab or a click, closes it and
+  // leaves the focus where it went: the text's own blur never hears of a move from here.
+  const onBlur = (event: ReactFocusEvent<HTMLDivElement>) => {
+    const next = event.relatedTarget;
+    const staysNear =
+      next instanceof Node &&
+      (Boolean(toolbarRef.current?.contains(next)) ||
+        Boolean(editor.getRootElement()?.contains(next)));
+    if (!staysNear) close(false);
+  };
 
   return createPortal(
     <div
@@ -332,6 +347,7 @@ export function SelectionToolbar(
       className="absolute z-30 flex items-center gap-0.5 rounded-md border border-border bg-background p-1 shadow-md"
       style={{ top: place.top, left: place.left }}
       onKeyDown={onKeyDown}
+      onBlur={onBlur}
     >
       {items.map((item, index) => (
         <ToolbarButton

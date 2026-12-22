@@ -258,6 +258,25 @@ describe("the toolbar beside selected text", () => {
     expect(document.activeElement).toBe(surface);
   });
 
+  it("closes when the focus leaves it for another field, and leaves the focus there", async () => {
+    const { surface, editor } = await mount();
+    const other = document.createElement("input");
+    document.body.append(other);
+    act(() => surface.focus());
+    await select(editor, 0, 5);
+    await waitFor(() => expect(selectionToolbar()).not.toBeNull());
+    fireEvent.keyDown(surface, { key: "F10", code: "F10", altKey: true });
+    const first = within(selectionToolbar()!).getAllByRole("button")[0]!;
+    await waitFor(() => expect(document.activeElement).toBe(first));
+
+    // Tab or a click takes the focus from its button to a field outside the editor.
+    act(() => other.focus());
+
+    await waitFor(() => expect(selectionToolbar()).toBeNull());
+    expect(document.activeElement).toBe(other);
+    other.remove();
+  });
+
   it("opens again when the same words are selected again after Escape", async () => {
     const { surface, editor } = await mount();
     act(() => surface.focus());

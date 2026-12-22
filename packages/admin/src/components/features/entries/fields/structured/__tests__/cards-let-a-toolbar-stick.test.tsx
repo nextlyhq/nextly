@@ -18,7 +18,7 @@ import {
 } from "react-hook-form";
 import { describe, expect, it } from "vitest";
 
-import { render } from "@admin/__tests__/utils";
+import { render, screen } from "@admin/__tests__/utils";
 
 import {
   ComponentInput,
@@ -42,6 +42,16 @@ function Form({
 }
 
 const text = { type: "text", name: "words", label: "Words" } as never;
+
+/** The cards drawn, by the corner clipping every card has, and the fields drawn inside them. */
+function drawn(container: HTMLElement): { cards: number; fields: number } {
+  return {
+    cards: container.querySelectorAll('[class~="overflow-clip"]').length,
+    fields: Array.from(container.querySelectorAll("label")).filter(
+      label => label.textContent?.trim() === "Words"
+    ).length,
+  };
+}
 
 /** The elements clipped without the formatting context that keeps margins inside them. */
 function clippedWithoutContext(container: HTMLElement): string[] {
@@ -75,6 +85,8 @@ describe("the cards around fields make no scroll container", () => {
       </Form>
     );
 
+    // The group's card and its field, drawn before anything is judged of them.
+    expect(drawn(container)).toEqual({ cards: 1, fields: 1 });
     expect(scrollContainers(container)).toEqual([]);
     expect(clippedWithoutContext(container)).toEqual([]);
   });
@@ -98,6 +110,9 @@ describe("the cards around fields make no scroll container", () => {
       </Form>
     );
 
+    // The repeater's card and each of its two rows' (folded, so their fields are not drawn yet).
+    expect(drawn(container)).toEqual({ cards: 3, fields: 0 });
+    expect(screen.getByText("(2)")).toBeTruthy();
     expect(scrollContainers(container)).toEqual([]);
     expect(clippedWithoutContext(container)).toEqual([]);
   });
@@ -128,6 +143,8 @@ describe("the cards around fields make no scroll container", () => {
       </Form>
     );
 
+    // The field group's card and the list's row, each with its field.
+    expect(drawn(container)).toEqual({ cards: 2, fields: 2 });
     expect(scrollContainers(container)).toEqual([]);
     expect(clippedWithoutContext(container)).toEqual([]);
   });
