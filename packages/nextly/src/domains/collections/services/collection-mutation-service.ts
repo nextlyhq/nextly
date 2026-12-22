@@ -65,7 +65,6 @@ import type { FieldConfig } from "../../../collections/fields/types";
 // PR 4 migration: switched from mapDbErrorToServiceError to NextlyError.
 import { toDbError } from "../../../database/errors";
 import { lockingReads } from "../../../database/locking-reads";
-import { asksOnTransaction } from "../../../shared/lib/read-transaction-scope";
 import {
   asNotMigrated,
   collectionNotMigrated,
@@ -210,6 +209,7 @@ import {
   stripPasswordFieldValues,
   stripServerOnlyColumns,
 } from "../../../shared/lib/password-fields";
+import { asksOnTransaction } from "../../../shared/lib/read-transaction-scope";
 import {
   assignRepeaterRowIds,
   reachesRepeaterField,
@@ -305,6 +305,7 @@ import {
   mayHideInside,
   reachesFieldGroup,
   unreadBy,
+  withNewRowDefaults,
   withStoredFieldGroups,
 } from "../../field-groups/field-group-write-access";
 import {
@@ -1723,22 +1724,17 @@ export class GoingLiveRelationsBatch {
   }
 
   /**
-   * One document's stored relations, its components in `language`, through
-   * `load`. The two reads are awaited in turn, one statement at a time on the
-   * connection they run on.
+   * One document's stored components in `language` alone, through `load`, shared with the batch
+   * as `read` shares them; its many-to-many ids are left to `read`, so a reader wanting only the
+   * components never fills the batch's many-to-many read with what it did not ask for.
    */
-  async read(
+  async readComponents(
     entryId: string,
     language: string | undefined,
-    load: StoredRelationsLoad
-  ): Promise<StoredRelations> {
+    load: Pick<StoredRelationsLoad, "components">
+  ): Promise<Record<string, unknown>> {
     if (!this.entryIds.includes(entryId)) {
-      const components = await load.components([entryId], language);
-      const manyToMany = await load.manyToMany([entryId]);
-      return {
-        components: components.get(entryId) ?? {},
-        manyToMany: manyToMany.get(entryId) ?? {},
-      };
+      return (await load.components([entryId], language)).get(entryId) ?? {};
     }
     // `undefined` is the default resolution, a language of its own here.
     const key = language === undefined ? "" : `:${language}`;
@@ -1747,10 +1743,29 @@ export class GoingLiveRelationsBatch {
       components = load.components(this.entryIds, language);
       this.components.set(key, components);
     }
-    const ofDocument = (await components).get(entryId) ?? {};
+    return (await components).get(entryId) ?? {};
+  }
+
+  /**
+   * One document's stored relations, its components in `language` through `readComponents`, and
+   * its many-to-many ids, which this reader alone loads, once for the batch. The two reads are
+   * awaited in turn, one statement at a time on the connection they run on.
+   */
+  async read(
+    entryId: string,
+    language: string | undefined,
+    load: StoredRelationsLoad
+  ): Promise<StoredRelations> {
+    const components = await this.readComponents(entryId, language, load);
+    if (!this.entryIds.includes(entryId)) {
+      return {
+        components,
+        manyToMany: (await load.manyToMany([entryId])).get(entryId) ?? {},
+      };
+    }
     this.manyToMany ??= load.manyToMany(this.entryIds);
     return {
-      components: ofDocument,
+      components,
       manyToMany: (await this.manyToMany).get(entryId) ?? {},
     };
   }
@@ -6683,7 +6698,13 @@ export class CollectionMutationService extends BaseService {
   private async promotedDocumentIssues(
     args: Pick<
       GoingLiveArgs,
-      "collectionName" | "entryId" | "locale" | "fields" | "user" | "reader"
+      | "collectionName"
+      | "entryId"
+      | "tableName"
+      | "locale"
+      | "fields"
+      | "user"
+      | "reader"
     > & {
       /** The companion already resolved for a batch; read when absent. */
       companion?: CompanionSchema | null;
@@ -6694,7 +6715,8 @@ export class CollectionMutationService extends BaseService {
     merged: Record<string, unknown>
   ): Promise<ValidationIssue[]> {
     return this.entryIssues({
-      data: merged,
+      // With the defaults each new field-group row takes as the promotion's save writes it.
+      data: await this.withNewInstanceDefaults(args, merged),
       fields: args.fields,
       collectionName: args.collectionName,
       mode: "update",
@@ -6713,6 +6735,63 @@ export class CollectionMutationService extends BaseService {
       goesLive: true,
       ...(args.batch === undefined ? {} : { batch: args.batch }),
       ...(args.tx === undefined ? {} : { tx: args.tx }),
+    });
+  }
+
+  /**
+   * `merged` as a promotion's save writes it: each field-group instance it puts in a row of its
+   * own for the first time takes its field group's defaults there, as any new instance does. Going
+   * live, a top-level instance is judged as its row stores it, so without them a required field
+   * with a default refused an instance the save would complete. One already stored is left as it
+   * is kept: told apart against the instances the entry holds now, by the save's own rule.
+   */
+  private async withNewInstanceDefaults(
+    args: Pick<
+      GoingLiveArgs,
+      "collectionName" | "entryId" | "tableName" | "fields"
+    > & {
+      tx: TransactionContext | undefined;
+      batch?: GoingLiveRelationsBatch;
+    },
+    merged: Record<string, unknown>
+  ): Promise<Record<string, unknown>> {
+    const fieldGroups = this.fieldGroupDataService;
+    const fields = args.fields as unknown as FieldConfig[];
+    if (fieldGroups === undefined || !fields.some(isFieldGroupField)) {
+      return merged;
+    }
+    const executor = args.tx?.getDrizzle();
+    return withNewRowDefaults({
+      document: merged,
+      // Read with the batch's own components, where it goes live with others, and never its
+      // many-to-many read. Ids are the same in every language.
+      stored: () =>
+        relationsBatchFor({
+          entryId: args.entryId,
+          onTransaction: args.tx !== undefined,
+          shared: args.batch,
+        }).readComponents(args.entryId, undefined, {
+          components: (entryIds, language) =>
+            readStoredComponents({
+              collectionName: args.collectionName,
+              parentTable: args.tableName,
+              fields: args.fields,
+              ...(executor === undefined ? {} : { executor }),
+              fieldGroups,
+              entryIds,
+              language,
+            }),
+        }),
+      fields,
+      // Definitions too through the batch's own reads off a transaction, as the rest of the check
+      // reads them; under a row lock, on the lock's transaction.
+      fieldGroupFields: await resolveComponentFieldMap(fields, slug => {
+        const read = async () =>
+          (await fieldGroups.getComponentFields(slug, executor)) ?? null;
+        return args.batch === undefined || args.tx !== undefined
+          ? read()
+          : args.batch.componentFields(slug, read);
+      }),
     });
   }
 
@@ -12417,6 +12496,7 @@ export class CollectionMutationService extends BaseService {
           {
             collectionName: args.collectionName,
             entryId: args.entryId,
+            tableName: args.tableName,
             locale,
             user: args.caller.user,
             // Told only the issues on fields the caller may read.
