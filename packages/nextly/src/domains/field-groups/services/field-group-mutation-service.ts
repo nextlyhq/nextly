@@ -137,6 +137,7 @@ import {
   type ComponentInstanceData,
 } from "./field-group-utils";
 import { INSTANCE_ORDER, instanceKey } from "./instance-query";
+import { usableGivenInstanceId } from "./usable-given-instance-id";
 
 /**
  * Who a field-group write is made as, for the write rules declared on the
@@ -2118,7 +2119,7 @@ export class FieldGroupMutationService extends BaseService {
       } else {
         const row = this.buildInsertRow({
           data: main,
-          givenId: data.id,
+          id: await this.newInstanceId(tx, tableName, data.id),
           componentFields,
           tableName,
           parentId,
@@ -2750,6 +2751,7 @@ export class FieldGroupMutationService extends BaseService {
           {
             existing: existingRow,
             givenId: instanceId,
+            replacesTheOne: prepared.replacesTheOne,
             tableName: meta.tableName,
             split: { schema, main, companion, sharedStructures },
             componentFields,
@@ -2985,8 +2987,10 @@ export class FieldGroupMutationService extends BaseService {
       | undefined,
     params: {
       existing: { id: string; tableName: string } | undefined;
-      /** The id a new instance was given; see `buildInsertRow`. */
+      /** The id a new instance was given; see `newInstanceId`. */
       givenId?: unknown;
+      /** Put in place of the field's one stored instance (`prepareZoneBlock`). */
+      replacesTheOne?: boolean;
       tableName: string;
       split: Pick<
         Awaited<
@@ -3041,7 +3045,9 @@ export class FieldGroupMutationService extends BaseService {
     } else {
       const row = this.buildInsertRow({
         data: split.main,
-        givenId: params.givenId,
+        id: await this.newInstanceId(store, params.tableName, params.givenId, {
+          replacesTheOne: params.replacesTheOne === true,
+        }),
         componentFields,
         tableName: params.tableName,
         ...params.parent,
@@ -3068,10 +3074,31 @@ export class FieldGroupMutationService extends BaseService {
     return written;
   }
 
+  /**
+   * The id a new instance is inserted under. A restore's write keeps the UUID it was given
+   * (`keptInstanceId`). The shared part alone keeps one only where it is free in the table
+   * (`usableGivenInstanceId`), and never for an instance put in place of the field's one stored
+   * instance: the languages' held text there is the stored instance's, and under the id the held
+   * change gave the new one each language's change would lay that text onto it. A fresh id
+   * otherwise.
+   */
+  private async newInstanceId(
+    store: Pick<TransactionContext, "selectOne">,
+    tableName: string,
+    given: unknown,
+    options: { replacesTheOne?: boolean } = {}
+  ): Promise<string> {
+    const kept = keptInstanceId(given);
+    if (kept === undefined) return crypto.randomUUID();
+    if (writeScope.getStore()?.exact === true) return kept;
+    if (options.replacesTheOne === true) return crypto.randomUUID();
+    return usableGivenInstanceId(store, tableName, kept);
+  }
+
   private buildInsertRow(params: {
     data: ComponentInstanceData;
-    /** The id the instance was given; kept only by a restore's write (`keptInstanceId`). */
-    givenId?: unknown;
+    /** The id to insert under (`newInstanceId`); left out, a fresh one. */
+    id?: string;
     componentFields: FieldConfig[];
     /** The table the row is inserted into. */
     tableName: string;
@@ -3100,7 +3127,7 @@ export class FieldGroupMutationService extends BaseService {
     );
 
     return {
-      id: keptInstanceId(params.givenId) ?? crypto.randomUUID(),
+      id: params.id ?? crypto.randomUUID(),
       [STORAGE_FORMAT.columns.parentId]: parentId,
       [STORAGE_FORMAT.columns.parentTable]: parentTable,
       [STORAGE_FORMAT.columns.parentField]: fieldName,
