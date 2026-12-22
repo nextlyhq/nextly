@@ -449,9 +449,14 @@ describe("a request that ended", () => {
         );
       open();
       expect(await resultBox()).toHaveTextContent(title);
-      expect(screen.getByRole("heading", { level: 1 })).toHaveClass(
-        "opacity-60"
-      );
+      // Quietened in the muted text colour, which keeps its contrast, rather
+      // than faded with opacity, which took the red warning below AA.
+      const heading = screen.getByRole("heading", { level: 1 });
+      expect(heading).toHaveClass("text-muted-foreground");
+      expect(heading).not.toHaveClass("opacity-60");
+      const warning = screen.getByText("This can’t be undone").closest("li");
+      expect(warning).toHaveClass("text-muted-foreground");
+      expect(warning).not.toHaveClass("text-danger-text");
       expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
       expect(screen.queryByRole("button", { name: "Don’t allow" })).toBeNull();
       // Its list was cleared with its inputs.

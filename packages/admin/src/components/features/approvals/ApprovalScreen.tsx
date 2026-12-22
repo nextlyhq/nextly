@@ -247,22 +247,34 @@ function Fact({
   icon,
   children,
   warn = false,
+  quiet = false,
 }: {
   icon: ReactNode;
   children: ReactNode;
   warn?: boolean;
+  /**
+   * A request that ended: the fact in the muted text colour, its warning
+   * included, as nothing is left to warn about. A colour, not opacity, so
+   * the text keeps its contrast in both schemes.
+   */
+  quiet?: boolean;
 }): JSX.Element {
+  const alarm = warn && !quiet;
   return (
     <li
       className={cn(
         "flex items-start gap-2",
-        warn ? "font-medium text-danger-text" : "text-foreground"
+        alarm
+          ? "font-medium text-danger-text"
+          : quiet
+            ? "text-muted-foreground"
+            : "text-foreground"
       )}
     >
       <span
         className={cn(
           "mt-0.5 shrink-0 [&>svg]:size-4",
-          warn ? "text-danger-text" : "text-muted-foreground"
+          alarm ? "text-danger-text" : "text-muted-foreground"
         )}
         aria-hidden="true"
       >
@@ -385,23 +397,22 @@ function RequestWords({
   return (
     <>
       <EnvironmentLine view={view} />
-      <h1 tabIndex={-1} className={cn(HEADING, dim && "opacity-60")}>
+      {/* An ended request is quietened in the muted text colour, never faded
+          with opacity: opacity took the red warning below AA contrast. */}
+      <h1 tabIndex={-1} className={cn(HEADING, dim && "text-muted-foreground")}>
         {headingOf(view)}
       </h1>
-      <ul
-        className={cn(
-          "m-0 grid list-none gap-1.5 p-0 text-sm leading-5",
-          dim && "opacity-60"
-        )}
-      >
+      <ul className="m-0 grid list-none gap-1.5 p-0 text-sm leading-5">
         {view.summary.detail === null ? null : (
-          <Fact icon={<Folder />}>{view.summary.detail}</Fact>
+          <Fact icon={<Folder />} quiet={dim}>
+            {view.summary.detail}
+          </Fact>
         )}
-        <Fact icon={<User />}>
+        <Fact icon={<User />} quiet={dim}>
           For {view.for} · requested {times.requested}
         </Fact>
         {view.summary.cannotBeUndone ? (
-          <Fact icon={<AlertTriangle />} warn>
+          <Fact icon={<AlertTriangle />} warn quiet={dim}>
             This can’t be undone
           </Fact>
         ) : null}
