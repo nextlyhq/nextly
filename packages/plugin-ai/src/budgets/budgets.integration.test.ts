@@ -111,6 +111,18 @@ describe.each(getConfiguredTestDialects())(
           perPerson: null,
           tasks: [{ owner: OWNER, name: "describe", limitUsd: 5 }],
         });
+        // The site's own prices, put back at the end: the cases after this
+        // one price their runs with them.
+        const kept = (await (
+          await t.route("GET", "prices", t.ownerKey)
+        ).json()) as {
+          overrides: {
+            provider: string;
+            model: string;
+            inUsdPerMillion: string;
+            outUsdPerMillion: string;
+          }[];
+        };
         const priced = await t.route("PUT", "prices", t.ownerKey, {
           overrides: [
             {
@@ -151,6 +163,15 @@ describe.each(getConfiguredTestDialects())(
             metadata: { prices: 1, via: "api" },
           },
         ]);
+        const restored = await t.route("PUT", "prices", t.ownerKey, {
+          overrides: kept.overrides.map(each => ({
+            provider: each.provider,
+            model: each.model,
+            inUsdPerMillion: each.inUsdPerMillion,
+            outUsdPerMillion: each.outUsdPerMillion,
+          })),
+        });
+        expect(restored.status).toBe(200);
       },
       SLOW
     );
