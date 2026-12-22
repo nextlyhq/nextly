@@ -683,6 +683,24 @@ describe("a spam check that can't finish", () => {
     }
   });
 
+  it("abandons a Turnstile send when the check errs: a token arriving later never sends it unasked", async () => {
+    const { form, input } = formWith("turnstile");
+    const { calls } = fakeTurnstile();
+    const send = vi
+      .spyOn(HTMLFormElement.prototype, "requestSubmit")
+      .mockImplementation(() => undefined);
+    run();
+    form.dispatchEvent(new Event("submit", { cancelable: true }));
+    document.head.querySelector("script")?.dispatchEvent(new Event("load"));
+    await after();
+    calls.options?.["error-callback"]?.();
+    expect(notice()?.textContent).toContain(FAILED);
+    // A token comes before the 20 seconds are up, with no press.
+    calls.options?.callback?.("late-token");
+    expect(send).not.toHaveBeenCalled();
+    expect(input.value).toBe("late-token");
+  });
+
   it("never holds a send silently: no token in 20 seconds says so", async () => {
     vi.useFakeTimers();
     try {

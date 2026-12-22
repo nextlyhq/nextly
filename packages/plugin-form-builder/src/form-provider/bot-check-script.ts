@@ -175,25 +175,31 @@ function turnstile(input, siteKey) {
     loading = load(src)
       .then(
         () => { if (mine === attempt) render(); },
-        () => { if (mine === attempt) notice.show(); }
+        () => { if (mine === attempt) fail(); }
       )
       .finally(() => { if (mine === attempt) loading = undefined; });
   };
   const notice = failureNotice(input, box, start);
-  const limit = holdLimit(() => {
-    if (!held || input.value !== "") return;
-    // The send is abandoned: a token arriving later is kept for the next
-    // press, never sent on its own while the visitor may be editing. Only a
-    // press on Send, or on the retry and then Send, sends again.
+  // Wherever the visitor is told nothing was sent, the send is abandoned:
+  // a token arriving later is kept for the next press, never sent on its own
+  // while the visitor may be editing. Only a press on Send (after the retry,
+  // or not) sends again. A script still loading is given up on too, so a
+  // retry loads it again rather than waiting on the same load.
+  function abandonHeldSend() {
     held = false;
-    // A script still loading after the limit is given up on, so a retry
-    // loads it again rather than waiting on the same load.
+    limit.stop();
+    attempt++;
     if (loading) {
-      attempt++;
       loading = undefined;
       loaded.delete(src);
     }
+  }
+  function fail() {
+    abandonHeldSend();
     notice.show();
+  }
+  const limit = holdLimit(() => {
+    if (held && input.value === "") fail();
   });
   if (form) {
     form.addEventListener("submit", event => {
@@ -229,7 +235,7 @@ function turnstile(input, siteKey) {
       // A check that erred is cleared and the visitor told, with a retry.
       "error-callback": () => {
         input.value = "";
-        notice.show();
+        fail();
       },
     });
   }
@@ -258,12 +264,20 @@ function recaptcha(input, siteKey) {
   let attempt = 0;
   // A retry sends again, which asks for a token again.
   const notice = failureNotice(input, input, () => resume(form));
-  const limit = holdLimit(() => {
-    if (!held || input.value !== "") return;
+  // As for Turnstile: wherever the visitor is told, the attempt is given up,
+  // its late answer ignored, and a script that never arrived forgotten.
+  function abandonHeldSend() {
     held = false;
+    limit.stop();
     attempt++;
     if (!arrived) loaded.delete(src);
+  }
+  function fail() {
+    abandonHeldSend();
     notice.show();
+  }
+  const limit = holdLimit(() => {
+    if (held && input.value === "") fail();
   });
   form.addEventListener("submit", event => {
     if (input.value !== "") return;
@@ -288,10 +302,7 @@ function recaptcha(input, siteKey) {
       // A token that could not be made (Google's script blocked, or its
       // check failing): the visitor is told, and the next press asks again.
       .catch(() => {
-        if (mine !== attempt) return;
-        held = false;
-        limit.stop();
-        notice.show();
+        if (mine === attempt) fail();
       });
   });
 }
