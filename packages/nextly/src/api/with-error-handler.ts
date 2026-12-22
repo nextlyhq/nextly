@@ -4,6 +4,7 @@
 import { getUnstableRethrow } from "../actions/next-runtime";
 import { runWithAccessMemo } from "../auth/access/request-memo";
 import { isDbError } from "../database/errors";
+import { withTransactionBoundsDefault } from "../database/transaction-bounds";
 import { recordIfServerError } from "../domains/health/server-errors";
 import { NextlyError } from "../errors/nextly-error";
 import { runWithRequestScope } from "../hooks/request-scope";
@@ -88,8 +89,15 @@ export function withErrorHandler<TArgs extends unknown[]>(
           // still uses that one.
           // With one memo of access lookups for the request; see
           // `runWithAccessMemo`.
+          // And every transaction it opens held to the request bounds, as a
+          // request through `createDynamicHandlers` is: a standalone handler
+          // (a media replace, a Single's detail) whose process stops part way
+          // never keeps its locks for good. Scopes nest, so one reached
+          // through the dynamic router keeps that request's.
           return await runWithAccessMemo(() =>
-            runWithRequestScope(req, () => handler(...args))
+            withTransactionBoundsDefault(() =>
+              runWithRequestScope(req, () => handler(...args))
+            )
           );
         } finally {
           // Captured, not logged, and inside the scope because it closes when
