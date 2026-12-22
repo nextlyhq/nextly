@@ -99,6 +99,11 @@ function pinNames(pin: ShownPin, target: PinTarget): boolean {
 export function useDashboardPins() {
   return useQuery({
     queryKey: DASHBOARD_PINS_KEY,
+    // Every Content panel row reads the pins (`useSidebarPins`), and rows
+    // mount whenever the panel draws them: a read that failed is asked again
+    // by the person (the dialog's "Try again"), never by each row mounting,
+    // which would send it again with every redraw.
+    retryOnMount: false,
     queryFn: async (): Promise<ReaderPins> => {
       const answer = await protectedApi.get<{
         items: ShownPin[];
