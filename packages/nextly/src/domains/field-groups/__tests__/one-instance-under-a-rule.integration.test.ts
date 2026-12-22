@@ -328,6 +328,38 @@ describeEachDialect("one instance under an update rule", dialect => {
         }
       );
 
+      // A save that sends the instance without its id leaves a change that holds it so: the next
+      // save of it, without its id too, is still of the stored instance, judged by its update
+      // rules against the live rows, as its publish is.
+      it("keeps a guarded value the refused person sends after a save that left the id out", async () => {
+        const { by, at, path, ok, publish, shown, live } = await boot(
+          kind,
+          "a field inside",
+          perLanguageStorage
+        );
+        const { lead } = await ok(
+          by.refused.send("GET", at(path, "en", "&draft=1"))
+        );
+        const { id: _stored, shut: _shut, pin: _pin, ...held } = one(lead)!;
+        await ok(
+          by.refused.send("PATCH", at(path, "en"), {
+            lead: { ...held, words: "new" },
+            _overwrite: true,
+          })
+        );
+        await ok(
+          by.refused.send("PATCH", at(path, "en"), {
+            lead: { _componentType: "quote", words: "new", shut: "Fake" },
+            _overwrite: true,
+          })
+        );
+        const after = live("en", { words: "new" });
+        expect(await shown("en", true)).toEqual(after);
+
+        await ok(publish("allowed"));
+        expect(await shown()).toEqual(after);
+      });
+
       it("stays empty where somebody who may change it emptied it", async () => {
         const { ok, save, publish, shown, live } = await boot(
           kind,
