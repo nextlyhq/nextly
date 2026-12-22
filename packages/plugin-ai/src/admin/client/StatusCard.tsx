@@ -19,10 +19,16 @@ import { ROLE_ORDER } from "../contract";
 import { Announcer, Disclosure, Panel, Refusal } from "./parts";
 import { count, ROLE_WORDS, usd } from "./words";
 
+/** What the card says of a test the settings changed under. */
+const STALE_TEST =
+  "The settings changed while the test ran. Press Test my key again.";
+
 /** What Test my key came to: the checks it ran, or why it was refused. */
 export type KeyTestOutcome =
   | { readonly checks: readonly AIKeyTestCheck[] }
-  | { readonly refused: string };
+  | { readonly refused: string }
+  /** The settings changed while it ran: what it tested is gone. */
+  | { readonly discarded: true };
 
 /** A finished test: its lines, and when it ended. */
 export interface FinishedTest {
@@ -346,6 +352,63 @@ export interface StatusCardProps {
   onTested: (test: FinishedTest) => void;
 }
 
+/** What Test my key left to say beside the button: why it was refused, or that it went stale. */
+type KeyTestAside =
+  | { kind: "refused"; text: string }
+  | { kind: "stale" }
+  | null;
+
+/** The line beside the button for a test that left no report. */
+function TestAside({ aside }: { aside: KeyTestAside }): JSX.Element | null {
+  if (aside === null) return null;
+  return aside.kind === "refused" ? (
+    <div className="px-4 pb-4">
+      <Refusal>{aside.text}</Refusal>
+    </div>
+  ) : (
+    <p className="px-4 pb-4 text-sm text-muted-foreground">{STALE_TEST}</p>
+  );
+}
+
+/**
+ * Running Test my key: busy while it runs, then its report handed up, or
+ * the reason it left none (a refusal, or settings changed under it) kept to
+ * say beside the button.
+ */
+function useKeyTest(
+  runTest: () => Promise<KeyTestOutcome>,
+  onTested: (test: FinishedTest) => void
+) {
+  const [running, setRunning] = useState(false);
+  const [open, setOpen] = useState(false);
+  const [said, setSaid] = useState("");
+  const [aside, setAside] = useState<KeyTestAside>(null);
+  const finished = useRef(false);
+  const press = async () => {
+    if (running) return;
+    setRunning(true);
+    setAside(null);
+    const outcome = await runTest();
+    setRunning(false);
+    if ("refused" in outcome) {
+      setAside({ kind: "refused", text: outcome.refused });
+      return;
+    }
+    if ("discarded" in outcome) {
+      setAside({ kind: "stale" });
+      setSaid(STALE_TEST);
+      return;
+    }
+    const done: FinishedTest = { checks: outcome.checks, at: new Date() };
+    finished.current = true;
+    // A failure opens the results by itself: they say what to do.
+    setOpen(tally(outcome.checks).failed > 0);
+    setSaid(testAnnouncement(done));
+    onTested(done);
+  };
+  return { running, open, setOpen, said, aside, finished, press };
+}
+
 export function StatusCard({
   facts,
   nameOf,
@@ -354,39 +417,16 @@ export function StatusCard({
   test,
   onTested,
 }: StatusCardProps): JSX.Element {
-  const [running, setRunning] = useState(false);
-  const [open, setOpen] = useState(false);
-  const [said, setSaid] = useState("");
-  const [refused, setRefused] = useState<string | null>(null);
+  const keyTest = useKeyTest(runTest, onTested);
   const heading = useRef<HTMLHeadingElement>(null);
-  const finished = useRef(false);
   const words = statusWords(facts, test, nameOf);
+  const { running, aside, open, setOpen, said, finished } = keyTest;
 
   useEffect(() => {
     if (!finished.current) return;
     finished.current = false;
     heading.current?.focus();
-  }, [test]);
-
-  const press = async () => {
-    if (running) return;
-    setRunning(true);
-    setRefused(null);
-    const outcome = await runTest();
-    setRunning(false);
-    // A refused request ran no check: say why, beside the button.
-    if ("refused" in outcome) {
-      setRefused(outcome.refused);
-      return;
-    }
-    const lines = outcome.checks;
-    const done: FinishedTest = { checks: lines, at: new Date() };
-    finished.current = true;
-    // A failure opens the results by itself: they say what to do.
-    setOpen(tally(lines).failed > 0);
-    setSaid(testAnnouncement(done));
-    onTested(done);
-  };
+  }, [test, finished]);
 
   return (
     <section aria-labelledby="ai-status-title">
@@ -407,16 +447,12 @@ export function StatusCard({
             type="button"
             aria-disabled={running || undefined}
             aria-busy={running || undefined}
-            onClick={() => void press()}
+            onClick={() => void keyTest.press()}
           >
             {running ? "Testing…" : "Test my key"}
           </Button>
         </div>
-        {refused === null ? null : (
-          <div className="px-4 pb-4">
-            <Refusal>{refused}</Refusal>
-          </div>
-        )}
+        <TestAside aside={aside} />
         {test === null ? null : (
           <TestStrip
             test={test}

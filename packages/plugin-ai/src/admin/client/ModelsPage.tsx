@@ -259,13 +259,18 @@ function useModelsWrites(
   clearTest: () => void,
   nameOf: (provider: string) => string
 ) {
+  // Each save that changes a key or role is a new revision of the settings;
+  // a test that began before it tested settings that are gone.
+  const revision = useRef(0);
   const after = () => {
     // A changed key or role makes the last test's result stale.
+    revision.current += 1;
     clearTest();
     refetch();
   };
   return {
     runTest: async (): Promise<KeyTestOutcome> => {
+      const began = revision.current;
       try {
         const answer = await writePluginRoute<KeyTestAnswer>({
           plugin: AI_PACKAGE,
@@ -276,6 +281,7 @@ function useModelsWrites(
         // settings again so its role loses Untested. Not `after`, which would
         // clear the report this test just made.
         refetch();
+        if (revision.current !== began) return { discarded: true };
         return { checks: answer?.report.checks ?? [] };
       } catch (error) {
         return { refused: refusalOf(error) };

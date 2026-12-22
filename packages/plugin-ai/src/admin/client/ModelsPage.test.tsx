@@ -298,6 +298,53 @@ describe("the Models page", () => {
     ).toBeTruthy();
   });
 
+  it("drops a test's result when a key is saved while it runs, rather than report the old key working", async () => {
+    let finishTest: (answer: object) => void = () => {};
+    write.mockImplementation(({ path }) =>
+      path === "/test"
+        ? new Promise<object>(resolve => (finishTest = resolve))
+        : Promise.resolve({ message: "Saved.", item: {} })
+    );
+    renderIn("light", <AIModelsPage />);
+    fireEvent.click(screen.getByRole("button", { name: "Test my key" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Replace key for Anthropic" })
+    );
+    fireEvent.change(screen.getByLabelText("API key"), {
+      target: { value: "sk-ant-next-1a2b" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save key" }));
+    await waitFor(() => expect(refetch).toHaveBeenCalled());
+    finishTest({
+      report: {
+        checks: [
+          {
+            kind: "role",
+            provider: "anthropic",
+            role: "writer",
+            fallback: false,
+            model: "claude-sonnet-4-5",
+            result: "passed",
+            message: "Answered.",
+            code: null,
+            docs: null,
+            ms: 600,
+            costMicroUsd: 100,
+          },
+        ],
+      },
+    });
+    // Shown under the button and announced to a screen reader alike.
+    expect(
+      await screen.findAllByText(
+        "The settings changed while the test ran. Press Test my key again."
+      )
+    ).toHaveLength(2);
+    expect(
+      screen.queryByRole("heading", { name: "AI is set up and working" })
+    ).toBeNull();
+  });
+
   it("says why Test my key couldn't run, never as a success", async () => {
     write.mockRejectedValueOnce(new Error("You may not test the key."));
     renderIn("light", <AIModelsPage />);
