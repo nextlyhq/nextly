@@ -615,6 +615,10 @@ export async function keepDeniedInDraft(params: {
  * caller may not change kept as `stored` holds it: the rules a save of it asks, the entity's own
  * `update` rules (`ownRules`) on a field and on a field inside a container, and its field groups'
  * own. `names` are the fields the cleanup changed.
+ *
+ * Judged against the part itself, not the live document a held save is judged against, since no
+ * live document is at hand here: a cleanup only takes text out of an existing part and never
+ * changes an instance's id, so it cannot bring a value in.
  */
 export async function keepDeniedInCleanedPart(params: {
   cleaned: Record<string, unknown>;
@@ -658,7 +662,12 @@ export async function keepDeniedInCleanedPart(params: {
  * the save touched. Which instance is new, and judged as a create, is told
  * against the LIVE document (`live`), as the publish's save tells it: against
  * the previous draft, an instance that draft held without its id would be new
- * here and the stored one when the publish writes it.
+ * here and the stored one when the publish writes it. A removal is judged on
+ * the live instance too, in every language, as the publish removes it.
+ *
+ * Against live, a change that clears a field and then sets it again is told
+ * the field's one instance, judged by its update rules, where two saves made
+ * at once would create it: stricter than those saves, and accepted so.
  */
 export async function keepDeniedFieldGroupsInDraft(params: {
   draft: Record<string, unknown>;
@@ -695,8 +704,11 @@ export async function keepDeniedFieldGroupsInDraft(params: {
         .map(name => [name, document[name]])
     );
   const stored = pick(params.replaces);
+  // The rows the publish's save writes over: what tells a stored instance from a new one, and
+  // what a removal takes. Values are kept at what the change replaces.
+  const live = params.live === undefined ? stored : pick(params.live);
   const existing = await storedInstanceKeys(
-    params.live === undefined ? stored : pick(params.live),
+    live,
     params.fields,
     params.fieldGroupFields
   );
@@ -708,7 +720,9 @@ export async function keepDeniedFieldGroupsInDraft(params: {
   if (anyFieldGroupHasAccessRule("update")) {
     await keepProtectedStoredInstances({
       data: update,
-      stored,
+      // A removal removes the live instance, in every language: judged on it, as an instance the
+      // change holds without its id would name no row whose translations could be read.
+      stored: live,
       fields: params.fields,
       fieldGroupFields: params.fieldGroupFields,
       access: params.access,

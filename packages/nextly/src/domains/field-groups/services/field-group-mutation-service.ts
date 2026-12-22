@@ -3052,9 +3052,10 @@ export class FieldGroupMutationService extends BaseService {
             this.judgeInstanceForWrite(
               instance,
               componentFields,
-              rulesMode,
+              judgedMode,
               slug,
-              judgedStoredId
+              judgedStoredId,
+              rulesMode
             )
         )
       : new Set<string>();
@@ -3211,7 +3212,13 @@ export class FieldGroupMutationService extends BaseService {
     componentFields: FieldConfig[],
     mode: "create" | "update",
     slug: string | undefined,
-    storedId: string | undefined
+    storedId: string | undefined,
+    /**
+     * The field rules' operation, where it is not `mode`'s: an instance put in place of a
+     * field's one stored instance is judged by the update rules, while it is still the new row
+     * `mode` says, which takes its defaults.
+     */
+    rulesMode: "create" | "update" = mode
   ): Promise<ReadonlySet<string>> {
     // The id an update's rules are told: the row the save updates.
     const ruleId =
@@ -3221,7 +3228,7 @@ export class FieldGroupMutationService extends BaseService {
         : undefined);
     const restoredHashes = await this.applyInstanceWriteRules(
       instance,
-      mode,
+      rulesMode,
       slug,
       ruleId,
       componentFields
@@ -3242,7 +3249,7 @@ export class FieldGroupMutationService extends BaseService {
       // writer may not create does not take one, as an entry's does not.
       await this.applyInstanceWriteRules(
         instance,
-        mode,
+        rulesMode,
         slug,
         ruleId,
         componentFields
