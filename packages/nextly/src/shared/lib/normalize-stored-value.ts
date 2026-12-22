@@ -111,6 +111,21 @@ export function normalizeStoredValue(
 }
 
 /**
+ * The field types whose stored value is a boolean. `boolean` is not in the
+ * config field-type union but can reach a stored value as a runtime alias
+ * for `checkbox`; both are read alike wherever a stored boolean is read.
+ */
+const BOOLEAN_FIELD_TYPES: ReadonlySet<string> = new Set([
+  "checkbox",
+  "boolean",
+]);
+
+/** Whether a field of `type` stores a boolean. */
+export function isBooleanFieldType(type: string): boolean {
+  return BOOLEAN_FIELD_TYPES.has(type);
+}
+
+/**
  * A stored boolean read as one: every encoding the three supported dialects
  * produce for true and for false, and `undefined` for anything else, which is
  * no stored boolean at all and is left for whoever reads it to judge.
@@ -163,11 +178,7 @@ function fieldGroupValue(field: NormalizableField, value: unknown): unknown {
  * stay readable apart from the per-type mapping below.
  */
 function reshapeTypedValue(field: NormalizableField, value: unknown): unknown {
-  // `boolean` is not in the config field-type union but can reach here as a
-  // runtime alias for `checkbox`; both are matched.
-  if (field.type === "checkbox" || field.type === "boolean") {
-    return coerceBooleanEncoding(value);
-  }
+  if (isBooleanFieldType(field.type)) return coerceBooleanEncoding(value);
 
   // Asked through the shared predicate: only the legacy spelling in the unwrap
   // would leave a migrated definition's array in place, and the nested diff

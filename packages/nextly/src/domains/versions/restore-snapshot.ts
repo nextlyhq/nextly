@@ -18,7 +18,10 @@
 
 import type { FieldConfig } from "../../collections/fields/types";
 import { IMMUTABLE_SYSTEM_FIELDS_ANY_ENTITY } from "../../lib/immutable-system-fields";
-import { readStoredBoolean } from "../../shared/lib/normalize-stored-value";
+import {
+  isBooleanFieldType,
+  readStoredBoolean,
+} from "../../shared/lib/normalize-stored-value";
 import { fieldGroupSlugList } from "../field-groups/storage/field-group-field-type";
 import {
   currentFieldGroupTypeKey,
@@ -53,7 +56,7 @@ const IMMUTABLE_FIELDS = IMMUTABLE_SYSTEM_FIELDS_ANY_ENTITY;
  * own validation to judge.
  */
 function restoredValue(field: FieldConfig, value: unknown): unknown {
-  if (field.type !== "checkbox") return value;
+  if (!isBooleanFieldType(field.type)) return value;
   return readStoredBoolean(value) ?? value;
 }
 
