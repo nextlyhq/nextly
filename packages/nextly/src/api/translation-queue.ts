@@ -561,6 +561,328 @@ function countPlan<T extends LocalizedCollectionRef>(
   };
 }
 
+/** A localized collection as the registry describes it, with what its reads need. */
+type LocalizedSource = Awaited<ReturnType<typeof localizedCollections>>[number];
+
+/** Where a source's read starts: after a row already read, or from its start. */
+type SourcePosition = NonNullable<QueueCursor["collections"][string]>;
+
+/**
+ * What every read of a source shares within one request: the caller and the language,
+ * each localized collection's record by slug, and the store held drafts are read from,
+ * where values' origins are recorded at all.
+ */
+interface SourceReadContext {
+  handler: CollectionsHandler;
+  caller: ReadCaller;
+  request: Request;
+  locale: string;
+  defaultLocale: string;
+  bySlug: ReadonlyMap<string, LocalizedSource>;
+  adapter: ReturnType<typeof getAdapterFromDI>;
+  drizzle: Parameters<typeof fieldProvenanceOf>[0] | undefined;
+  provenancePresent: boolean;
+}
+
+/**
+ * A source that could not be consulted: named, with no documents and no cursor, so one
+ * failure does not empty the page for every source that answered.
+ */
+function failedSource(slug: string): SourceAnswer {
+  return { slug, failed: true, documents: [], readCount: 0, remaining: null };
+}
+
+/**
+ * The read options of one page of a source, as the worklist's read states them.
+ */
+function sourceListParams(
+  ctx: SourceReadContext,
+  args: {
+    slug: string;
+    position: SourcePosition | undefined;
+    work: TranslationQueueWork;
+    limit: number;
+    nested: boolean;
+  }
+): Parameters<CollectionsHandler["listEntries"]>[0] {
+  return {
+    collectionName: args.slug,
+    user: ctx.caller.user,
+    ...(ctx.caller.authenticatedScope === undefined
+      ? {}
+      : { authenticatedScope: ctx.caller.authenticatedScope }),
+    // The coarse read gate was already decided for this collection, by
+    // `canReadEntity` — attesting it here elides only that redundant
+    // re-check, as the worklist's read does. The read that follows still
+    // applies the collection's field-level rules against the real user.
+    routeAuthorized: true,
+    // The queue's own condition, which no caller's filter can carry. A
+    // kind whose texts nest is read without it: the condition compares
+    // each top-level value whole and cannot see a text missing inside
+    // one, so each document's units decide its work instead.
+    ...(args.nested
+      ? {}
+      : { translationQueueFilter: { locale: ctx.locale, work: args.work } }),
+    ...(args.position === undefined
+      ? {}
+      : { where: seekAfter(args.position) as never }),
+    limit: args.limit,
+    sort: "-updatedAt",
+    depth: 0,
+    // The lifecycle scope is stated, as the worklist states it: a
+    // document still in draft is absent from no state, because it is
+    // precisely the document a translator needs before it is published.
+    status: "all" as const,
+    // The language being worked on, with no fallback: a field it holds
+    // no value of reads as absent, which is what "missing" means here —
+    // and no other language's text stands in for it.
+    locale: ctx.locale,
+    fallbackLocale: false,
+    // Every language's values beside each row, each language withheld
+    // where a read rule refuses it there — the source and the current
+    // value of every field, in one read.
+    translations: "all",
+    // The per-language overview, whose staleness answer and per-field
+    // records the classification reads.
+    translationStatus: true,
+  };
+}
+
+/**
+ * One page of a source's rows, as the read returned them. `null` where the source could
+ * not be consulted: a FAILED read is not an empty collection, as on the worklist, and a
+ * count that contradicts its own rows did not run, so its rows are left out and
+ * `notConsulted` keeps ONE meaning.
+ */
+async function readSourceRows(
+  ctx: SourceReadContext,
+  args: Parameters<typeof sourceListParams>[1]
+): Promise<{
+  docs: Record<string, unknown>[];
+  rowsRead: ReturnType<typeof rowsReadOf>;
+  totalDocs: unknown;
+} | null> {
+  const result = await ctx.handler
+    .listEntries(sourceListParams(ctx, args))
+    .catch(() => null);
+  if (result?.success !== true || result.data === null) return null;
+  const docs = (result.data.docs ?? []) as Record<string, unknown>[];
+  if (!countIsTrustworthy(result.data.totalDocs, docs.length)) return null;
+  // The rows the query returned, before the read's hooks had them. Where
+  // the next page starts and whether the read filled its limit are read
+  // off these, so a hook that turns the page around or hands back fewer
+  // rows moves neither.
+  const rowsRead = result.data.rowsRead ?? rowsReadOf(docs);
+  return { docs, rowsRead, totalDocs: result.data.totalDocs };
+}
+
+/**
+ * The held-draft records of a page's documents, read together. Where values' origins are
+ * recorded, the held drafts are too, so a field drafted text stands in is left out of the
+ * missing work, and the draft is judged by its own answer rather than by the live value
+ * still shown. None where origins are not recorded or the collection keeps no
+ * per-language values; `null` where they could not be read, which is not "no held
+ * drafts": every drafted field would be offered as missing work.
+ */
+async function heldDraftsOf(
+  ctx: SourceReadContext,
+  record: LocalizedSource | undefined,
+  ids: readonly string[]
+): Promise<Map<string, Record<string, FieldAnswer>> | null> {
+  const { adapter, drizzle } = ctx;
+  if (adapter === undefined || drizzle === undefined || record === undefined)
+    return new Map();
+  const companion = companionFor(record, adapter.dialect);
+  if (companion === null) return new Map();
+  return fieldProvenanceOf(
+    drizzle,
+    adapter.dialect,
+    {
+      scopeKind: "collection",
+      scopeSlug: record.slug,
+      ...provenanceFieldsOf(companion.localizedFields),
+    },
+    ids,
+    "draft"
+  ).catch(() => null);
+}
+
+/**
+ * The held-draft records of a page's documents the caller is shown. A held draft is
+ * shown only to a caller who may update the document in this language, so its record
+ * is used only there; for any other document the live record stands. `null` where
+ * either half could not be had.
+ */
+async function heldDraftsShown(
+  ctx: SourceReadContext,
+  slug: string,
+  record: LocalizedSource | undefined,
+  docs: readonly Record<string, unknown>[]
+): Promise<Map<string, Record<string, FieldAnswer>> | null> {
+  const ids = docs.map(doc => worklistId(doc));
+  const drafted = await heldDraftsOf(ctx, record, ids);
+  if (drafted === null) return null;
+  return draftsShownTo(
+    { kind: "collection", slug },
+    ctx.caller,
+    ctx.locale,
+    ids,
+    drafted
+  );
+}
+
+/** One row of a collection as the queue lists it, with the work found in it. */
+function collectionQueueDocument(
+  ctx: SourceReadContext,
+  coll: LocalizedCollectionRef,
+  record: LocalizedSource | undefined,
+  doc: Record<string, unknown>,
+  found: NonNullable<Awaited<ReturnType<typeof documentWork>>>
+): QueueDocument {
+  return {
+    kind: "collection",
+    collection: coll.slug,
+    collectionLabel: coll.label,
+    id: worklistId(doc),
+    title: worklistTitle(
+      titleRowOf(doc, ctx.defaultLocale),
+      record?.useAsTitle
+    ),
+    updatedAt: worklistUpdatedAt(doc.updatedAt ?? doc.updated_at),
+    fields: found.fields,
+    units: found.units,
+  };
+}
+
+/**
+ * The documents of a page's rows that hold work the caller is shown. A document whose
+ * only work is in texts the caller may not read has no work here, and is not counted
+ * either (see {@link sourceRemaining}). `null` where a document's units could not be
+ * read, which is not "no units": the source is named as unconsulted, as a failed read is.
+ */
+async function documentsOfRows(
+  ctx: SourceReadContext,
+  args: {
+    coll: LocalizedCollectionRef;
+    record: LocalizedSource | undefined;
+    work: TranslationQueueWork;
+    docs: readonly Record<string, unknown>[];
+    shown: ReadonlyMap<string, Record<string, FieldAnswer>>;
+  }
+): Promise<QueueDocument[] | null> {
+  const documents: QueueDocument[] = [];
+  for (const doc of args.docs) {
+    const id = worklistId(doc);
+    const found = await documentWork({
+      document: { kind: "collection", slug: args.coll.slug, id },
+      caller: ctx.caller,
+      request: ctx.request,
+      locale: ctx.locale,
+      work: args.work,
+      defaultLocale: ctx.defaultLocale,
+      doc,
+      fields: args.record?.fields,
+      drafted: args.shown.get(documentLanguageKey(id, ctx.locale)),
+    });
+    if (found === null) return null;
+    if (found.fields.length === 0 && found.units.length === 0) continue;
+    documents.push(
+      collectionQueueDocument(ctx, args.coll, args.record, doc, found)
+    );
+  }
+  return documents;
+}
+
+/**
+ * Whether a collection's own count may stand for what it has left (see
+ * {@link sourceRemaining}). Never for a kind read without the queue's condition, nor
+ * where the count could name work the caller is not shown. A count can name a document
+ * whose only match is a held draft where the queue's condition asks held drafts, which
+ * it does wherever origins are recorded and the work is not `missing`. Such a match is
+ * work the caller is shown only where they may update the document, and one standing on
+ * a later page is beyond what this page's equalities can see — so there the count is
+ * refused and this page's documents stand in for it.
+ */
+function collectionCountShown(
+  ctx: SourceReadContext,
+  slug: string,
+  nested: boolean,
+  work: TranslationQueueWork
+): boolean {
+  const countMayNameHeldDrafts = work !== "missing" && ctx.provenancePresent;
+  return !nested && countShowsOnlyReadableWork(slug) && !countMayNameHeldDrafts;
+}
+
+/**
+ * One page of one collection's work: read from `position` for `pageWork`, at most
+ * `pageLimit` rows. The page a request serves reads each source once from the cursor;
+ * the count reads each from its start, page by page, through this same function, so the
+ * two cannot judge a document apart.
+ */
+async function readSource(
+  ctx: SourceReadContext,
+  coll: LocalizedCollectionRef,
+  position: QueueCursor["collections"][string] | undefined,
+  pageWork: TranslationQueueWork,
+  pageLimit: number
+): Promise<SourceAnswer> {
+  // Read to its end on an earlier page: nothing is asked again, and its
+  // remaining count stays what it was — nothing.
+  if (position === null) {
+    return {
+      slug: coll.slug,
+      failed: false,
+      documents: [],
+      readCount: 0,
+      remaining: 0,
+    };
+  }
+  const record = ctx.bySlug.get(coll.slug);
+  const nested = hasNestedTexts(record?.fields);
+  const rows = await readSourceRows(ctx, {
+    slug: coll.slug,
+    position,
+    work: pageWork,
+    limit: pageLimit,
+    nested,
+  });
+  if (rows === null) return failedSource(coll.slug);
+  const shown = await heldDraftsShown(ctx, coll.slug, record, rows.docs);
+  if (shown === null) return failedSource(coll.slug);
+  const documents = await documentsOfRows(ctx, {
+    coll,
+    record,
+    work: pageWork,
+    docs: rows.docs,
+    shown,
+  });
+  if (documents === null) return failedSource(coll.slug);
+  return {
+    slug: coll.slug,
+    failed: false,
+    documents,
+    readCount: rows.rowsRead.count,
+    remaining: sourceRemaining({
+      totalDocs: rows.totalDocs,
+      countShown: collectionCountShown(ctx, coll.slug, nested, pageWork),
+      shown: documents.length,
+      returned: rows.docs.length,
+      rowsRead: rows.rowsRead.count,
+    }),
+    ...lastReadOf(rows.rowsRead.last),
+  };
+}
+
+/** Where a read's last row stands, `[updatedAt, id]`; nothing where it returned none. */
+function lastReadOf(
+  last: ReturnType<typeof rowsReadOf>["last"]
+): Pick<SourceAnswer, "lastRead"> {
+  if (last === undefined) return {};
+  return {
+    lastRead: [worklistUpdatedAt(last.updatedAt), worklistId({ id: last.id })],
+  };
+}
+
 /**
  * GET /api/translations/fields
  *
@@ -635,237 +957,17 @@ export const getTranslationQueue = withErrorHandler(async (req: Request) => {
     adapter !== undefined && provenancePresent
       ? adapter.getDrizzle<never>()
       : undefined;
-  // One page of one collection's work: read from `position` for `pageWork`,
-  // at most `pageLimit` rows. The page this answer serves reads each source
-  // once from the cursor; the count reads each from its start, page by page,
-  // through the same function, so the two cannot judge a document apart.
-  const readSource = async (
-    coll: (typeof queried)[number],
-    position: QueueCursor["collections"][string] | undefined,
-    pageWork: TranslationQueueWork,
-    pageLimit: number
-  ): Promise<SourceAnswer> => {
-    // Whether a collection's own count can name a document whose only match is
-    // a held draft: the queue's condition asks held drafts wherever origins are
-    // recorded and the work is not `missing`. Such a match is work the caller
-    // is shown only where they may update the document, and one standing on a
-    // later page is beyond what this page's equalities can see — so where the
-    // condition asks for drafts at all, the count is refused below and this
-    // page's documents stand in for it.
-    const countMayNameHeldDrafts = pageWork !== "missing" && provenancePresent;
-    // Read to its end on an earlier page: nothing is asked again, and its
-    // remaining count stays what it was — nothing.
-    if (position === null) {
-      return {
-        slug: coll.slug,
-        failed: false,
-        documents: [],
-        readCount: 0,
-        remaining: 0,
-      };
-    }
-    const record = bySlug.get(coll.slug);
-    const nested = hasNestedTexts(record?.fields);
-    const result = await handler
-      .listEntries({
-        collectionName: coll.slug,
-        user: caller.user,
-        ...(caller.authenticatedScope === undefined
-          ? {}
-          : { authenticatedScope: caller.authenticatedScope }),
-        // The coarse read gate was already decided for this collection, by
-        // `canReadEntity` — attesting it here elides only that redundant
-        // re-check, as the worklist's read does. The read that follows still
-        // applies the collection's field-level rules against the real user.
-        routeAuthorized: true,
-        // The queue's own condition, which no caller's filter can carry. A
-        // kind whose texts nest is read without it: the condition compares
-        // each top-level value whole and cannot see a text missing inside
-        // one, so each document's units decide its work instead.
-        ...(nested
-          ? {}
-          : { translationQueueFilter: { locale, work: pageWork } }),
-        ...(position === undefined
-          ? {}
-          : { where: seekAfter(position) as never }),
-        limit: pageLimit,
-        sort: "-updatedAt",
-        depth: 0,
-        // The lifecycle scope is stated, as the worklist states it: a
-        // document still in draft is absent from no state, because it is
-        // precisely the document a translator needs before it is published.
-        status: "all" as const,
-        // The language being worked on, with no fallback: a field it holds
-        // no value of reads as absent, which is what "missing" means here —
-        // and no other language's text stands in for it.
-        locale,
-        fallbackLocale: false,
-        // Every language's values beside each row, each language withheld
-        // where a read rule refuses it there — the source and the current
-        // value of every field, in one read.
-        translations: "all",
-        // The per-language overview, whose staleness answer and per-field
-        // records the classification reads.
-        translationStatus: true,
-      })
-      .catch(() => null);
-    // A FAILED read is not an empty collection, as on the worklist: the
-    // source is named as unconsulted, and one failure does not empty the
-    // page for every source that answered.
-    if (result?.success !== true || result.data === null) {
-      return {
-        slug: coll.slug,
-        failed: true,
-        documents: [],
-        readCount: 0,
-        remaining: null,
-      };
-    }
-    const docs = (result.data.docs ?? []) as Record<string, unknown>[];
-    // The rows the query returned, before the read's hooks had them. Where
-    // the next page starts and whether the read filled its limit are read
-    // off these, so a hook that turns the page around or hands back fewer
-    // rows moves neither.
-    const rowsRead = result.data.rowsRead ?? rowsReadOf(docs);
-    // A count that contradicts its own rows did not run, as on the worklist:
-    // the source is named as unconsulted and its rows are left out, so
-    // `notConsulted` keeps ONE meaning.
-    if (!countIsTrustworthy(result.data.totalDocs, docs.length)) {
-      return {
-        slug: coll.slug,
-        failed: true,
-        documents: [],
-        readCount: 0,
-        remaining: null,
-      };
-    }
-    // Where values' origins are recorded, the held drafts are too: one read
-    // of the draft records for this page's documents, so a field drafted
-    // text stands in is left out of the missing work, and the draft is
-    // judged by its own answer rather than by the live value still shown.
-    const companion =
-      adapter !== undefined && drizzle !== undefined && record !== undefined
-        ? companionFor(record, adapter.dialect)
-        : null;
-    const drafted =
-      adapter !== undefined && companion !== null && drizzle !== undefined
-        ? await fieldProvenanceOf(
-            drizzle,
-            adapter.dialect,
-            {
-              scopeKind: "collection",
-              scopeSlug: coll.slug,
-              ...provenanceFieldsOf(companion.localizedFields),
-            },
-            docs.map(doc => worklistId(doc)),
-            "draft"
-          ).catch(() => null)
-        : new Map<string, Record<string, FieldAnswer>>();
-    // Held drafts that could not be read are not "no held drafts": every
-    // drafted field would be offered as missing work. The source is named
-    // as unconsulted instead, as a failed read is.
-    if (drafted === null) {
-      return {
-        slug: coll.slug,
-        failed: true,
-        documents: [],
-        readCount: 0,
-        remaining: null,
-      };
-    }
-    // A held draft is shown only to a caller who may update the document in
-    // this language, so its record is used only there. For any other
-    // document the live record stands.
-    const shown = await draftsShownTo(
-      { kind: "collection", slug: coll.slug },
-      caller,
-      locale,
-      docs.map(doc => worklistId(doc)),
-      drafted
-    );
-    if (shown === null) {
-      return {
-        slug: coll.slug,
-        failed: true,
-        documents: [],
-        readCount: 0,
-        remaining: null,
-      };
-    }
-    const documents: QueueDocument[] = [];
-    const schemaFields = record?.fields;
-    let unitsFailed = false;
-    for (const doc of docs) {
-      const id = worklistId(doc);
-      const found = await documentWork({
-        document: { kind: "collection", slug: coll.slug, id },
-        caller,
-        request: req,
-        locale,
-        work: pageWork,
-        defaultLocale,
-        doc,
-        fields: schemaFields,
-        drafted: shown.get(documentLanguageKey(id, locale)),
-      });
-      if (found === null) {
-        unitsFailed = true;
-        break;
-      }
-      // A document whose only work is in texts the caller may not read has
-      // no work here, and is not counted either (see `remaining` below).
-      if (found.fields.length === 0 && found.units.length === 0) continue;
-      documents.push({
-        kind: "collection",
-        collection: coll.slug,
-        collectionLabel: coll.label,
-        id,
-        title: worklistTitle(
-          titleRowOf(doc, defaultLocale),
-          record?.useAsTitle
-        ),
-        updatedAt: worklistUpdatedAt(doc.updatedAt ?? doc.updated_at),
-        fields: found.fields,
-        units: found.units,
-      });
-    }
-    // A document's units that could not be read are not "no units": the
-    // source is named as unconsulted, as a failed read is.
-    if (unitsFailed) {
-      return {
-        slug: coll.slug,
-        failed: true,
-        documents: [],
-        readCount: 0,
-        remaining: null,
-      };
-    }
-    const last = rowsRead.last;
-    return {
-      slug: coll.slug,
-      failed: false,
-      documents,
-      readCount: rowsRead.count,
-      // Where the collection's own count is shown: see `sourceRemaining`.
-      remaining: sourceRemaining({
-        totalDocs: result.data.totalDocs,
-        countShown:
-          !nested &&
-          countShowsOnlyReadableWork(coll.slug) &&
-          !countMayNameHeldDrafts,
-        shown: documents.length,
-        returned: docs.length,
-        rowsRead: rowsRead.count,
-      }),
-      ...(last === undefined
-        ? {}
-        : {
-            lastRead: [
-              worklistUpdatedAt(last.updatedAt),
-              worklistId({ id: last.id }),
-            ] as [string, string],
-          }),
-    };
+  // What every read of a source below shares, the page's and the count's alike.
+  const sourceReads: SourceReadContext = {
+    handler,
+    caller,
+    request: req,
+    locale,
+    defaultLocale,
+    bySlug,
+    adapter,
+    drizzle,
+    provenancePresent,
   };
 
   // One source's part of this page: read on, `limit` rows at a time, until it
@@ -882,7 +984,7 @@ export const getTranslationQueue = withErrorHandler(async (req: Request) => {
     let read = 0;
     let answer: SourceAnswer | undefined;
     for (;;) {
-      const step = await readSource(coll, position, work, limit);
+      const step = await readSource(sourceReads, coll, position, work, limit);
       if (step.failed) return step;
       const first = answer === undefined;
       answer = step;
@@ -948,11 +1050,11 @@ export const getTranslationQueue = withErrorHandler(async (req: Request) => {
       if (read >= QUEUE_COUNT_CAP) {
         // At the cap, one more row tells a source read to its end from one
         // with work left: only the second makes the count a floor.
-        const beyond = await readSource(coll, position, "all", 1);
+        const beyond = await readSource(sourceReads, coll, position, "all", 1);
         return { read, exact: !beyond.failed && beyond.readCount === 0 };
       }
       const step = Math.min(QUEUE_COUNT_PAGE, QUEUE_COUNT_CAP - read);
-      const answer = await readSource(coll, position, "all", step);
+      const answer = await readSource(sourceReads, coll, position, "all", step);
       if (answer.failed) return { read, exact: false };
       tallyQueueUnits(counts, answer.documents);
       read += answer.readCount;
