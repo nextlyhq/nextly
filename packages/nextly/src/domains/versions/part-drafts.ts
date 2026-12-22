@@ -495,10 +495,13 @@ export function combinedDraft(
       structure,
       [inLanguage ? overlayOver(language[name], text, shape) : text],
       shape,
-      // A new row's text no part holds stays unset, as a change kept whole holds it: its save
-      // fills a default there. A stored row's reads as today, its live text or `null`. A reader
-      // with no live document to hand cannot tell the two apart, and reads every row as today.
-      Object.hasOwn(source.live, name)
+      // Where a language's text is laid on the field, a new row's text no part holds stays unset,
+      // as a change kept whole holds it: its save fills a default there. The shared part on its
+      // own carries no language's text, and its new rows keep `null` for each, as before: unset,
+      // a row holding nothing but its kind would read as no row at all, and the text its language
+      // holds would lose the row it belongs on. A stored row reads as today, its live text or
+      // `null`; so does every row for a reader with no live document to hand.
+      inLanguage && Object.hasOwn(source.live, name)
         ? newRowsOf(name, source.live[name], shape)
         : undefined
     );

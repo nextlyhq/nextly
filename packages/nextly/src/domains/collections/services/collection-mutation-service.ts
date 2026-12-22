@@ -1716,6 +1716,28 @@ export class GoingLiveRelationsBatch {
   }
 
   /**
+   * One document's stored components in `language` alone, through `load`, shared with the batch
+   * as `read` shares them; its many-to-many ids are left to `read`, so a reader wanting only the
+   * components never fills the batch's many-to-many read with what it did not ask for.
+   */
+  async readComponents(
+    entryId: string,
+    language: string | undefined,
+    load: Pick<StoredRelationsLoad, "components">
+  ): Promise<Record<string, unknown>> {
+    if (!this.entryIds.includes(entryId)) {
+      return (await load.components([entryId], language)).get(entryId) ?? {};
+    }
+    const key = language === undefined ? "" : `:${language}`;
+    let components = this.components.get(key);
+    if (components === undefined) {
+      components = load.components(this.entryIds, language);
+      this.components.set(key, components);
+    }
+    return (await components).get(entryId) ?? {};
+  }
+
+  /**
    * One document's stored relations, its components in `language`, through
    * `load`. The two reads are awaited in turn, one statement at a time on the
    * connection they run on.
@@ -6603,23 +6625,25 @@ export class CollectionMutationService extends BaseService {
     const executor = args.tx?.getDrizzle();
     return withNewRowDefaults({
       document: merged,
-      // Read with the batch's own, where it goes live with others. Ids are the same in every
-      // language.
-      stored: async () =>
-        (
-          await this.storedRelationsOf({
-            entryId: args.entryId,
-            collectionName: args.collectionName,
-            fields: args.fields,
-            language: undefined,
-            tx: args.tx,
-            relations: {
-              tableName: args.tableName,
-              manyToManyFields: [],
-              ...(args.batch === undefined ? {} : { batch: args.batch }),
-            },
-          })
-        ).components,
+      // Read with the batch's own components, where it goes live with others, and never its
+      // many-to-many read. Ids are the same in every language.
+      stored: () =>
+        relationsBatchFor({
+          entryId: args.entryId,
+          onTransaction: args.tx !== undefined,
+          shared: args.batch,
+        }).readComponents(args.entryId, undefined, {
+          components: (entryIds, language) =>
+            readStoredComponents({
+              collectionName: args.collectionName,
+              parentTable: args.tableName,
+              fields: args.fields,
+              ...(executor === undefined ? {} : { executor }),
+              fieldGroups,
+              entryIds,
+              language,
+            }),
+        }),
       fields,
       // Definitions too through the batch's own reads off a transaction, as the rest of the check
       // reads them; under a row lock, on the lock's transaction.
