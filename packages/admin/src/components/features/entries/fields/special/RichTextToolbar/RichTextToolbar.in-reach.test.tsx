@@ -320,7 +320,9 @@ describe("where the toolbar beside the selection sits", () => {
   function measured(
     selection: { top: number; bottom: number; left: number },
     /** Where the toolbar stuck above the text ends, on screen; above the field by default. */
-    stuckToolbarBottom = 60
+    stuckToolbarBottom = 60,
+    /** Where the end being moved sits, measured by a caret put there; the selection's by default. */
+    focus?: { top: number; bottom: number; left: number }
   ) {
     const box = (r: {
       top: number;
@@ -343,8 +345,12 @@ describe("where the toolbar beside the selection sits", () => {
           : box({ top: 100, bottom: 500, left: 0, width: 400 });
       });
     const original = Range.prototype.getBoundingClientRect;
-    Range.prototype.getBoundingClientRect = () =>
-      box({ ...selection, width: 20 });
+    Range.prototype.getBoundingClientRect = function (this: Range) {
+      return box({
+        ...(this.collapsed && focus ? focus : selection),
+        width: 20,
+      });
+    };
     const width = vi
       .spyOn(HTMLElement.prototype, "offsetWidth", "get")
       .mockReturnValue(200);
@@ -362,9 +368,10 @@ describe("where the toolbar beside the selection sits", () => {
 
   async function placed(
     selection: { top: number; bottom: number; left: number },
-    stuckToolbarBottom?: number
+    stuckToolbarBottom?: number,
+    focus?: { top: number; bottom: number; left: number }
   ) {
-    measured(selection, stuckToolbarBottom);
+    measured(selection, stuckToolbarBottom, focus);
     const { surface, editor } = await mount();
     act(() => surface.focus());
     await select(editor, 0, 5);
@@ -399,6 +406,31 @@ describe("where the toolbar beside the selection sits", () => {
     const style = await placed({ top: 230, bottom: 250, left: 40 }, 200);
 
     expect(style.top).toBe("158px");
+  });
+
+  // A selection running past both edges of what is seen (all of a long text, scrolled to its
+  // middle): neither above nor below it is on screen, so the toolbar sits at the edge nearest the
+  // end being moved. The field is seen from 100 to 500 px on screen.
+  it("sits at the bottom of what is seen when the selection runs past both and is moved down", async () => {
+    const style = await placed({ top: 40, bottom: 1200, left: 40 }, 60, {
+      top: 1180,
+      bottom: 1200,
+      left: 40,
+    });
+
+    // 500 - 40 - 8 = 452 px on screen, 352 px into the field.
+    expect(style.top).toBe("352px");
+  });
+
+  it("sits at the top of what is seen when the selection runs past both and is moved up", async () => {
+    const style = await placed({ top: 40, bottom: 1200, left: 40 }, 60, {
+      top: 40,
+      bottom: 60,
+      left: 40,
+    });
+
+    // 100 + 8 = 108 px on screen, 8 px into the field.
+    expect(style.top).toBe("8px");
   });
 });
 

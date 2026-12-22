@@ -84,8 +84,10 @@ function selectedRange(): string | null {
 /**
  * Where the toolbar sits against `anchor`: above the selection where it has room there below the
  * highest it may be seen (`ceiling`, the toolbar stuck above the text, and the top of the screen),
- * else below the selection; and moved left as far as it needs to stay within the field, whose cards
- * clip it. None where the browser gives no measure.
+ * else below the selection where it has room above the lowest (the field's bottom and the screen's);
+ * and where it fits neither, as for a selection running past both, at the edge of what is seen
+ * nearest the end the person is moving (`focusTop`). Moved left as far as it needs to stay within
+ * the field, whose cards clip it. None where the browser gives no measure.
  */
 function selectionPlace(
   anchor: HTMLElement,
@@ -98,16 +100,59 @@ function selectionPlace(
   if (!range || typeof range.getBoundingClientRect !== "function") return null;
   const box = range.getBoundingClientRect();
   const frame = anchor.getBoundingClientRect();
-  // The highest edge a toolbar above the selection would be seen below, on screen.
+  // The highest edge a toolbar above the selection would be seen below, on screen, and the lowest
+  // a toolbar below it would be seen above.
   const visibleTop = Math.max(frame.top, ceiling, 0);
-  const fitsAbove = box.top - toolbar.height - GAP >= visibleTop;
+  const visibleBottom = Math.min(frame.bottom, window.innerHeight);
+  const above = box.top - toolbar.height - GAP;
+  const below = box.bottom + GAP;
   const room = Math.max(0, frame.width - toolbar.width);
+  const top =
+    above >= visibleTop
+      ? above
+      : below + toolbar.height <= visibleBottom
+        ? below
+        : nearestVisibleEdge(
+            focusTop(box.bottom),
+            visibleTop,
+            visibleBottom,
+            toolbar.height
+          );
   return {
-    top: fitsAbove
-      ? box.top - frame.top - toolbar.height - GAP
-      : box.bottom - frame.top + GAP,
+    top: top - frame.top,
     left: Math.min(Math.max(0, box.left - frame.left), room),
   };
+}
+
+/**
+ * The top of the end of the selection the person is moving, on screen: measured from a caret put
+ * there, or `fallback` where the browser gives no measure.
+ */
+function focusTop(fallback: number): number {
+  const selection = window.getSelection();
+  if (!selection?.focusNode) return fallback;
+  const caret = document.createRange();
+  caret.setStart(selection.focusNode, selection.focusOffset);
+  caret.collapse(true);
+  if (typeof caret.getBoundingClientRect !== "function") return fallback;
+  const { top, bottom } = caret.getBoundingClientRect();
+  // An empty measure (all zero) is no measure.
+  return top === 0 && bottom === 0 ? fallback : top;
+}
+
+/**
+ * The toolbar's top at the edge of what is seen (between `visibleTop` and `visibleBottom`) nearest
+ * `point`, kept inside it whole where it fits.
+ */
+function nearestVisibleEdge(
+  point: number,
+  visibleTop: number,
+  visibleBottom: number,
+  height: number
+): number {
+  const highest = visibleTop + GAP;
+  const lowest = Math.max(highest, visibleBottom - height - GAP);
+  return point - visibleTop <= visibleBottom - point ? highest : lowest;
 }
 
 /** A button of the toolbar: the feature it needs, and what it shows and does. */
