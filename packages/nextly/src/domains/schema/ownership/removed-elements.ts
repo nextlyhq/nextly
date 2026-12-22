@@ -75,6 +75,7 @@ import {
   type ExtensionSchemaRecord,
   type RecordedElementsAdapter,
 } from "./dependent-elements";
+import { rebuiltTables } from "./drop-guard";
 import type { OwnerRecord } from "./owner-registry";
 import {
   SchemaOwnersRepository,
@@ -729,10 +730,9 @@ export async function refuseRunRemovingOthersElements(args: {
     args.dialect,
     await readDeletionFacts(args.db, args.dialect, runStatements(lists))
   );
-  // Every statement of the run up to and including the file being judged, in run order.
-  const runSoFar: string[] = [];
+  // Every statement of the files before the one being judged, in run order.
+  const earlier: string[] = [];
   for (const [at, file] of args.files.entries()) {
-    runSoFar.push(...file.statements);
     const going = await refuseRemovingOthersElements({
       deletions: perFile[at] ?? [],
       dialect: args.dialect,
@@ -741,43 +741,75 @@ export async function refuseRunRemovingOthersElements(args: {
       // A file has the fields' columns, not their definitions: each column names its field.
       fieldOf: (_table, column) => column,
     });
-    await refuseGoingIndexesLeftStanding(args.dialect, file, runSoFar, going);
+    refuseGoingIndexesLeftStanding({
+      dialect: args.dialect,
+      entity: `Migration ${file.name}.sql`,
+      earlier,
+      statements: file.statements,
+      going,
+      next: "Write the file again with `nextly migrate:create` where it can read a database that holds the index: it drops the index first.",
+    });
+    earlier.push(...file.statements);
   }
 }
 
 /**
- * Refuse, before the run's first file, a SQLite file that removes a column a removed plugin's index
- * goes with where nothing in the run drops that index first: SQLite refuses to drop a column an
- * index stands on, and the run would stop part way. A file `nextly migrate:create` writes where it
- * can read the database drops the index first (`going-index-drops.ts`); one written where none
- * could be read cannot know of an index its history does not record. The drop may be the file's
- * own or an earlier file's of the same run (`runSoFar`: every statement up to and including the
- * file's), such as the plugin's own removal of the index, written while it was configured. A table
- * the run has rebuilt by then lost the index with it. PostgreSQL and MySQL drop the index with its
- * column.
+ * The indexes in `going` that SQLite still holds when their column's drop runs: no statement before
+ * that drop, in `earlier` (the run's earlier statements) or in `statements` up to it, drops the
+ * index or rebuilds its table. SQLite refuses to drop a column an index stands on. A drop that comes
+ * after the column's is too late. Where `statements` drop the column with no statement of its own
+ * (a rebuild of its table), every one of them counts. Elsewhere none is left: PostgreSQL and MySQL
+ * drop the index with its column.
  */
-async function refuseGoingIndexesLeftStanding(
-  dialect: SupportedDialect,
-  file: { name: string },
-  runSoFar: readonly string[],
-  going: readonly GoingWithColumn[]
-): Promise<void> {
-  if (dialect !== "sqlite" || going.length === 0) return;
-  const { rebuiltTables } = await import("./drop-guard");
-  const rebuilt = new Set(
-    rebuiltTables(runSoFar, dialect).map(table => fold(table))
-  );
-  const standing = going.filter(
-    index =>
-      !rebuilt.has(fold(index.table)) && !dropsIndex(runSoFar, index.name)
-  );
+export function indexesLeftStanding(args: {
+  dialect: SupportedDialect;
+  earlier: readonly string[];
+  statements: readonly string[];
+  going: readonly GoingWithColumn[];
+}): GoingWithColumn[] {
+  if (args.dialect !== "sqlite") return [];
+  return args.going.filter(index => {
+    const at = args.statements.findIndex(statement =>
+      dropsColumn(statement, index.table, index.columns[0] ?? "")
+    );
+    const before = [
+      ...args.earlier,
+      ...(at === -1 ? args.statements : args.statements.slice(0, at)),
+    ];
+    const rebuilt = rebuiltTables(before, args.dialect).map(table =>
+      fold(table)
+    );
+    return (
+      !rebuilt.includes(fold(index.table)) && !dropsIndex(before, index.name)
+    );
+  });
+}
+
+/**
+ * Refuse, before anything runs, a change that removes a column a removed plugin's index goes with
+ * where SQLite would still hold the index when the column's drop runs (`indexesLeftStanding`), and
+ * the change would stop part way. A file `nextly migrate:create` writes where it can read the
+ * database drops the index first (`going-index-drops.ts`); one written where none could be read
+ * cannot know of an index its history does not record, and a per-language table's reconcile drops
+ * only its columns. `next` says what to do instead.
+ */
+function refuseGoingIndexesLeftStanding(args: {
+  dialect: SupportedDialect;
+  /** How the refusal names what it refuses: "Migration x.sql", "Collection 'posts'". */
+  entity: string;
+  earlier: readonly string[];
+  statements: readonly string[];
+  going: readonly GoingWithColumn[];
+  next: string;
+}): void {
+  const standing = indexesLeftStanding(args);
   if (standing.length === 0) return;
   throw NextlyError.conflict({
     message:
-      `Migration ${file.name}.sql: removing its column ${describeGoingWith(standing)}, ` +
-      `but the file does not drop the index first, which SQLite needs before the column can go, so nothing was changed. ` +
-      `Write the file again with \`nextly migrate:create\` where it can read a database that holds the index: it drops the index first.`,
-    // Named as a refusal over another owner's element (`FOREIGN_ELEMENT_REMOVED`): the file would
+      `${args.entity}: removing its column ${describeGoingWith(standing)}, ` +
+      `but nothing drops the index before the column, which SQLite needs before the column can go, so nothing was changed. ` +
+      args.next,
+    // Named as a refusal over another owner's element (`FOREIGN_ELEMENT_REMOVED`): the change would
     // take the plugin's index in a way the database cannot.
     logContext: {
       reason: "field-change-removes-others-elements",
@@ -788,6 +820,20 @@ async function refuseGoingIndexesLeftStanding(
       })),
     },
   });
+}
+
+/** Whether `statement` drops `column` from `table` by name: `ALTER TABLE t DROP [COLUMN] c`. */
+function dropsColumn(
+  statement: string,
+  table: string,
+  column: string
+): boolean {
+  const name = (each: string) =>
+    `["\`\\[]?${each.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}["\`\\]]?`;
+  return new RegExp(
+    `^\\s*ALTER\\s+TABLE\\s+${name(table)}\\s+DROP\\s+(?:COLUMN\\s+)?${name(column)}(?![\\w$])`,
+    "i"
+  ).test(statement);
 }
 
 /** Whether a statement of `statements` drops the index `name`. */
@@ -1308,7 +1354,8 @@ export function fieldOfColumn(
 
 /**
  * Refuse, before any statement of a change, what the reconcile of its per-language table would drop
- * where another owner built on it: a removed field's per-language column, or the table itself. The
+ * where another owner built on it: a removed field's per-language column, or the table itself, and on
+ * SQLite a column a removed plugin's index goes with, which the reconcile drops without the index. The
  * reconcile runs once the entity's own table has changed, so its plan's statements are judged here,
  * read as the data-loss consent reads a file's (`fileDeletions`). One judgement for collections,
  * Singles and field groups, each passing the plan its own reconcile runs.
@@ -1335,14 +1382,15 @@ export async function refuseCompanionPlanTakingOthersElements(args: {
       import("../migrate/file-deletions"),
       import("../value-conversion/type-change/field-type-changes"),
     ]);
-  await refuseRemovingOthersElements({
+  const entity = entityLabel(args.kind, args.slug);
+  const going = await refuseRemovingOthersElements({
     deletions: fileDeletions(
       statements,
       dialect,
       await readDeletionFacts(db, dialect, statements)
     ),
     dialect,
-    entity: entityLabel(args.kind, args.slug),
+    entity,
     sources: databaseRemovedElementsSources(args.adapter, dialect),
     fieldOf: (_table, column) =>
       column === undefined
@@ -1353,6 +1401,17 @@ export async function refuseCompanionPlanTakingOthersElements(args: {
             dialect,
             args.kind === "fieldGroup" ? "fieldGroup" : "collection"
           ),
+  });
+  // A removed plugin's index going with a per-language column: the reconcile drops the column
+  // alone, so on SQLite, which refuses that while the index stands, the change is refused here,
+  // before the entity's own table changes.
+  refuseGoingIndexesLeftStanding({
+    dialect,
+    entity,
+    earlier: [],
+    statements,
+    going,
+    next: "Drop that index by hand first, then make the change again.",
   });
 }
 
