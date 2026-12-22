@@ -350,7 +350,9 @@ export function ComponentRow<TFieldValues extends FieldValues = FieldValues>({
         // The collapsible header tints itself edge to edge, so without clipping
         // that fill paints square across the card's rounded top corners at any
         // nonzero --radius. Matches the other structured-field cards.
-        "overflow-hidden transition-shadow",
+        // `overflow-clip` rounds the corners as `overflow-hidden` did but makes no scroll container,
+        // so a sticky part inside (the rich-text toolbar) follows the page's scrolling.
+        "overflow-clip transition-shadow",
         isDragging && "opacity-50 ring-2 ring-primary shadow-lg z-10"
       )}
     >

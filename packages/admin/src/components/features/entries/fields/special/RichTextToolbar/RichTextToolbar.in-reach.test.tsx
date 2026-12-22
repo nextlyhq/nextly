@@ -21,6 +21,8 @@ import {
 } from "@testing-library/react";
 import {
   $getRoot,
+  $getSelection,
+  $isRangeSelection,
   $isTextNode,
   COMMAND_PRIORITY_CRITICAL,
   FORMAT_TEXT_COMMAND,
@@ -28,7 +30,7 @@ import {
 } from "lexical";
 import type { RichTextFieldConfig } from "nextly/config";
 import { useForm } from "react-hook-form";
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { OPEN_IMAGE_DIALOG_COMMAND } from "../RichTextMediaPlugin";
 import { RichTextInput } from "../RichTextInput";
@@ -124,6 +126,16 @@ async function select(editor: LexicalEditor, from: number, to = from) {
       },
       { discrete: true }
     );
+  });
+}
+
+/** The selection's two ends, as the editor keeps them; none for no selection. */
+function selectionEnds(editor: LexicalEditor): string | null {
+  return editor.getEditorState().read(() => {
+    const selection = $getSelection();
+    if (!$isRangeSelection(selection)) return null;
+    const { anchor, focus } = selection;
+    return `${anchor.key}:${anchor.offset}-${focus.key}:${focus.offset}`;
   });
 }
 
@@ -235,17 +247,29 @@ describe("the toolbar beside selected text", () => {
     act(() => surface.focus());
     await select(editor, 0, 5);
     await waitFor(() => expect(selectionToolbar()).not.toBeNull());
+    const before = selectionEnds(editor);
+    expect(before).toMatch(/:0-.*:5$/);
 
     fireEvent.keyDown(surface, { key: "Escape", code: "Escape" });
 
     await waitFor(() => expect(selectionToolbar()).toBeNull());
-    expect(
-      editor.getEditorState().read(() => {
-        const text = $getRoot().getTextContent();
-        return text;
-      })
-    ).toBe("Hello world");
+    // The same words are still selected, the selection's ends where they were.
+    expect(selectionEnds(editor)).toBe(before);
     expect(document.activeElement).toBe(surface);
+  });
+
+  it("opens again when the same words are selected again after Escape", async () => {
+    const { surface, editor } = await mount();
+    act(() => surface.focus());
+    await select(editor, 0, 5);
+    await waitFor(() => expect(selectionToolbar()).not.toBeNull());
+    fireEvent.keyDown(surface, { key: "Escape", code: "Escape" });
+    await waitFor(() => expect(selectionToolbar()).toBeNull());
+
+    await select(editor, 3);
+    await select(editor, 0, 5);
+
+    await waitFor(() => expect(selectionToolbar()).not.toBeNull());
   });
 
   it("takes the focus only when asked with Alt+F10, and Escape gives it back to the text", async () => {
@@ -267,5 +291,79 @@ describe("the toolbar beside selected text", () => {
     fireEvent.keyDown(second, { key: "Escape", code: "Escape" });
     await waitFor(() => expect(document.activeElement).toBe(surface));
     await waitFor(() => expect(selectionToolbar()).toBeNull());
+  });
+});
+
+describe("where the toolbar beside the selection sits", () => {
+  // jsdom measures nothing: the field, the selection and the toolbar are given sizes here. The
+  // field is 400 px wide from the left of its frame at 100 px down; the toolbar 200 by 40.
+  const restore: (() => void)[] = [];
+  function measured(selection: { top: number; bottom: number; left: number }) {
+    const box = (r: {
+      top: number;
+      bottom: number;
+      left: number;
+      width: number;
+    }) =>
+      ({
+        ...r,
+        right: r.left + r.width,
+        height: r.bottom - r.top,
+        x: r.left,
+        y: r.top,
+      }) as DOMRect;
+    const frame = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockReturnValue(box({ top: 100, bottom: 500, left: 0, width: 400 }));
+    const original = Range.prototype.getBoundingClientRect;
+    Range.prototype.getBoundingClientRect = () =>
+      box({ ...selection, width: 20 });
+    const width = vi
+      .spyOn(HTMLElement.prototype, "offsetWidth", "get")
+      .mockReturnValue(200);
+    const height = vi
+      .spyOn(HTMLElement.prototype, "offsetHeight", "get")
+      .mockReturnValue(40);
+    restore.push(() => {
+      frame.mockRestore();
+      width.mockRestore();
+      height.mockRestore();
+      Range.prototype.getBoundingClientRect = original;
+    });
+  }
+  afterEach(() => restore.splice(0).forEach(undo => undo()));
+
+  async function placed(selection: {
+    top: number;
+    bottom: number;
+    left: number;
+  }) {
+    measured(selection);
+    const { surface, editor } = await mount();
+    act(() => surface.focus());
+    await select(editor, 0, 5);
+    const toolbar = await waitFor(() => {
+      const found = selectionToolbar();
+      if (!found) throw new Error("no toolbar beside the selection");
+      return found;
+    });
+    // Measured again once it is drawn and has its size.
+    act(() => window.dispatchEvent(new Event("resize")));
+    return toolbar.style;
+  }
+
+  it("stays within the field near its right edge", async () => {
+    const style = await placed({ top: 150, bottom: 170, left: 380 });
+
+    // 380 px in would end at 580 px, past the field's 400: it moves left to end at its edge.
+    expect(style.left).toBe("200px");
+    expect(style.top).toBe("2px");
+  });
+
+  it("goes below the selection where there is no room above it", async () => {
+    const style = await placed({ top: 110, bottom: 130, left: 40 });
+
+    expect(style.left).toBe("40px");
+    expect(style.top).toBe("38px");
   });
 });

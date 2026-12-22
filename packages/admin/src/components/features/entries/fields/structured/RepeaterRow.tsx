@@ -367,7 +367,9 @@ export function RepeaterRow<TFieldValues extends FieldValues = FieldValues>({
       ref={setNodeRef}
       style={style}
       className={cn(
-        "transition-all shadow-none border-border dark:border-border overflow-hidden",
+        // `overflow-clip` rounds the corners as `overflow-hidden` did but makes no scroll container,
+        // so a sticky part inside (the rich-text toolbar) follows the page's scrolling.
+        "transition-all shadow-none border-border dark:border-border overflow-clip",
         isDragging && "opacity-50 ring-1 ring-primary z-10"
       )}
     >

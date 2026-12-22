@@ -78,10 +78,14 @@ function selectedRange(): string | null {
   return `${anchor.key}:${anchor.offset}-${focus.key}:${focus.offset}`;
 }
 
-/** Where the selection sits against `anchor`, or none where the browser gives no measure. */
+/**
+ * Where the toolbar sits against `anchor`: above the selection, or below it where there is no room
+ * above, and moved left as far as it needs to stay within the field, whose cards clip it. None
+ * where the browser gives no measure.
+ */
 function selectionPlace(
   anchor: HTMLElement,
-  height: number
+  toolbar: { width: number; height: number }
 ): { top: number; left: number } | null {
   const range = window.getSelection()?.rangeCount
     ? window.getSelection()!.getRangeAt(0)
@@ -89,9 +93,11 @@ function selectionPlace(
   if (!range || typeof range.getBoundingClientRect !== "function") return null;
   const box = range.getBoundingClientRect();
   const frame = anchor.getBoundingClientRect();
+  const above = box.top - frame.top - toolbar.height - GAP;
+  const room = Math.max(0, frame.width - toolbar.width);
   return {
-    top: Math.max(0, box.top - frame.top - height - GAP),
-    left: Math.max(0, box.left - frame.left),
+    top: above >= 0 ? above : box.bottom - frame.top + GAP,
+    left: Math.min(Math.max(0, box.left - frame.left), room),
   };
 }
 
@@ -199,6 +205,8 @@ function useSelectionToolbarState(
   openRef.current = open;
   // Set while Alt+F10 moves the focus in, so the text's blur that follows keeps the toolbar.
   const movingIn = useRef(false);
+  // The selection last seen, to tell another one from the same one updated again.
+  const shownRange = useRef<string | null>(null);
 
   useEffect(() => {
     const closeShown = () =>
@@ -226,9 +234,14 @@ function useSelectionToolbarState(
       return false;
     };
     return mergeRegister(
-      editor.registerUpdateListener(({ editorState }) =>
-        setRange(editorState.read(selectedRange))
-      ),
+      editor.registerUpdateListener(({ editorState }) => {
+        const next = editorState.read(selectedRange);
+        // Another selection, a caret among them, ends a dismissal: Escape closes the toolbar
+        // for the selection it was pressed on, never for the same words selected again later.
+        if (next !== shownRange.current) setClosedFor(null);
+        shownRange.current = next;
+        setRange(next);
+      }),
       editor.registerCommand(KEY_ESCAPE_COMMAND, escape, COMMAND_PRIORITY_LOW),
       editor.registerCommand(KEY_DOWN_COMMAND, moveIn, COMMAND_PRIORITY_LOW),
       editor.registerCommand(BLUR_COMMAND, leave, COMMAND_PRIORITY_LOW)
@@ -257,10 +270,10 @@ function useSelectionPlace(
   useLayoutEffect(() => {
     if (!shown || !anchor) return;
     const measure = () => {
-      const next = selectionPlace(
-        anchor,
-        toolbarRef.current?.offsetHeight ?? 0
-      );
+      const next = selectionPlace(anchor, {
+        width: toolbarRef.current?.offsetWidth ?? 0,
+        height: toolbarRef.current?.offsetHeight ?? 0,
+      });
       if (next) setPlace(next);
     };
     measure();

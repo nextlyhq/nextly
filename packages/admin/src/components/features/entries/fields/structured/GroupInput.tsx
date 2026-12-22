@@ -248,7 +248,9 @@ export function GroupInput({
   return (
     <Card
       className={cn(
-        "shadow-none  border border-border dark:border-border overflow-hidden",
+        // `overflow-clip` rounds the corners as `overflow-hidden` did but makes no scroll container,
+        // so a sticky part inside (the rich-text toolbar) follows the page's scrolling.
+        "shadow-none  border border-border dark:border-border overflow-clip",
         field.admin?.className
       )}
     >
