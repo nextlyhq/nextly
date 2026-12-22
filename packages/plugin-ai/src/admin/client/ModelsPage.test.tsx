@@ -216,6 +216,49 @@ describe("the Models page", () => {
     });
   });
 
+  it("lists a key saved for a provider the config no longer names, which can be removed", async () => {
+    const withUnused = {
+      ...STATUS,
+      unusedKeys: [
+        {
+          provider: "mistral",
+          lastFour: "9a1c",
+          setAt: "2026-11-01T00:00:00.000Z",
+        },
+      ],
+    };
+    read.mockImplementation(
+      ({ path }) =>
+        ({
+          data:
+            path === "/settings"
+              ? withUnused
+              : path === "/admin-view/models"
+                ? VIEW
+                : { people: {} },
+          pending: false,
+          error: null,
+          refetch,
+          fetching: false,
+        }) as ReturnType<typeof usePluginRoute>
+    );
+    write.mockResolvedValue({ message: "The saved key is removed.", item: {} });
+    renderIn("light", <AIModelsPage />);
+    expect(screen.getByText(/A key saved for mistral/).textContent).toContain(
+      "isn’t used: mistral isn’t in nextly.config.ts."
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Remove the key saved for mistral" })
+    );
+    await waitFor(() =>
+      expect(write).toHaveBeenCalledWith({
+        plugin: "@nextlyhq/plugin-ai",
+        path: "/keys/mistral",
+        method: "DELETE",
+      })
+    );
+  });
+
   it("opens the Add provider guide, which adds nothing itself", () => {
     renderIn("light", <AIModelsPage />);
     fireEvent.click(screen.getByRole("button", { name: "Add provider" }));

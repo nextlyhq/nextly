@@ -35,7 +35,7 @@ import {
 
 import { AddProviderGuide } from "./AddProviderGuide";
 import { KeyDialog, RemoveKeyDialog } from "./KeyDialogs";
-import { Panel, Refusal, Section } from "./parts";
+import { KeyLineParts, Panel, Refusal, Section } from "./parts";
 import { ProviderRow } from "./ProviderRow";
 import { RoleDialog, type RolePick } from "./RoleDialog";
 import { RoleRow } from "./RoleRow";
@@ -190,7 +190,7 @@ export function AIModelsPage(): JSX.Element {
   };
 
   const removeKey = async (
-    provider: SettingsProvider
+    provider: Pick<SettingsProvider, "id">
   ): Promise<string | null> => {
     try {
       await writePluginRoute({
@@ -300,6 +300,36 @@ export function AIModelsPage(): JSX.Element {
                     />
                   ))}
                 </ul>
+                {status.unusedKeys.length === 0 ? null : (
+                  <ul className="grid gap-2 border-t border-border p-4">
+                    {status.unusedKeys.map(unused => (
+                      <li
+                        key={unused.provider}
+                        className="flex flex-col gap-2 text-sm text-muted-foreground sm:flex-row sm:items-center sm:justify-between"
+                      >
+                        <span>
+                          A key saved for {unused.provider}{" "}
+                          <KeyLineParts
+                            parts={[{ lastFour: unused.lastFour }]}
+                          />{" "}
+                          isn’t used: {unused.provider} isn’t in
+                          nextly.config.ts.
+                        </span>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          aria-label={`Remove the key saved for ${unused.provider}`}
+                          onClick={() => {
+                            void removeKey({ id: unused.provider });
+                          }}
+                        >
+                          Remove saved key
+                        </Button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
                 <div className="flex flex-col gap-2 border-t border-border p-4 sm:flex-row sm:items-center">
                   <Button
                     type="button"
