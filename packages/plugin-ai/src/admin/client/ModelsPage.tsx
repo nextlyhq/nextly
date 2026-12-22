@@ -15,11 +15,10 @@ import {
   Button,
   PageFrame,
   PageHeader,
-  toastMutationResult,
   usePluginRoute,
   writePluginRoute,
 } from "@nextlyhq/plugin-sdk/admin";
-import type { AIKeyTestCheck, AIModelRole } from "nextly/ai-contract";
+import type { AIModelRole } from "nextly/ai-contract";
 import { useRef, useState, type JSX } from "react";
 
 import {
@@ -39,7 +38,12 @@ import { KeyLineParts, Panel, Refusal, Section } from "./parts";
 import { ProviderRow } from "./ProviderRow";
 import { RoleDialog, type RolePick } from "./RoleDialog";
 import { RoleRow } from "./RoleRow";
-import { StatusCard, type FinishedTest, type StatusFacts } from "./StatusCard";
+import {
+  StatusCard,
+  type FinishedTest,
+  type KeyTestOutcome,
+  type StatusFacts,
+} from "./StatusCard";
 import { providerName, ROLE_WORDS } from "./words";
 import { refusalOf, sendWrite } from "./writes";
 
@@ -132,11 +136,19 @@ function useFocusReturn(): { remember: () => void; restore: () => void } {
 }
 
 /** Keys saved for providers the config no longer names, each with its removal. */
+/** Why removing an unused key was refused, for the row it belongs to. */
+interface UnusedRefusal {
+  readonly provider: string;
+  readonly text: string;
+}
+
 function UnusedKeys({
   status,
+  refused,
   onRemove,
 }: {
   status: SettingsStatus;
+  refused: UnusedRefusal | null;
   onRemove: (provider: string) => void;
 }): JSX.Element | null {
   if (status.unusedKeys.length === 0) return null;
@@ -145,7 +157,7 @@ function UnusedKeys({
       {status.unusedKeys.map(unused => (
         <li
           key={unused.provider}
-          className="flex flex-col gap-2 text-sm text-muted-foreground sm:flex-row sm:items-center sm:justify-between"
+          className="flex flex-col gap-2 text-sm text-muted-foreground sm:flex-row sm:flex-wrap sm:items-center sm:justify-between"
         >
           <span>
             A key saved for {unused.provider}{" "}
@@ -161,6 +173,11 @@ function UnusedKeys({
           >
             Remove saved key
           </Button>
+          {refused?.provider === unused.provider ? (
+            <div className="sm:basis-full">
+              <Refusal>{refused.text}</Refusal>
+            </div>
+          ) : null}
         </li>
       ))}
     </ul>
@@ -173,12 +190,14 @@ function ProvidersSection({
   view,
   people,
   open,
+  unusedRefused,
   onRemoveUnused,
 }: {
   status: SettingsStatus;
   view: ModelsView | undefined;
   people: Readonly<Record<string, string | null>>;
   open: (dialog: OpenDialog) => void;
+  unusedRefused: UnusedRefusal | null;
   onRemoveUnused: (provider: string) => void;
 }): JSX.Element {
   return (
@@ -196,7 +215,11 @@ function ProvidersSection({
           />
         ))}
       </ul>
-      <UnusedKeys status={status} onRemove={onRemoveUnused} />
+      <UnusedKeys
+        status={status}
+        refused={unusedRefused}
+        onRemove={onRemoveUnused}
+      />
       <div className="flex flex-col gap-2 border-t border-border p-4 sm:flex-row sm:items-center">
         <Button
           type="button"
@@ -226,17 +249,20 @@ function useModelsWrites(
     refetch();
   };
   return {
-    runTest: async (): Promise<readonly AIKeyTestCheck[] | null> => {
+    runTest: async (): Promise<KeyTestOutcome> => {
       try {
         const answer = await writePluginRoute<KeyTestAnswer>({
           plugin: AI_PACKAGE,
           path: AI_ROUTES.test,
           method: "POST",
         });
-        return answer?.report.checks ?? [];
+        // A passed check marks its model tested on the server: read the
+        // settings again so its role loses Untested. Not `after`, which would
+        // clear the report this test just made.
+        refetch();
+        return { checks: answer?.report.checks ?? [] };
       } catch (error) {
-        toastMutationResult(refusalOf(error), undefined);
-        return null;
+        return { refused: refusalOf(error) };
       }
     },
     saveKey: (provider: string, key: string) =>
@@ -372,6 +398,16 @@ export function AIModelsPage(): JSX.Element {
     return provider === undefined ? id : providerName(id, provider.kind);
   };
   const writes = useModelsWrites(settings.refetch, () => setTest(null), nameOf);
+  const [unusedRefused, setUnusedRefused] = useState<UnusedRefusal | null>(
+    null
+  );
+  // No dialog asks for an unused key's removal, so its refusal is shown on
+  // its row rather than lost.
+  const removeUnused = async (provider: string) => {
+    setUnusedRefused(null);
+    const refused = await writes.removeKey(provider);
+    if (refused !== null) setUnusedRefused({ provider, text: refused });
+  };
   const open = (next: OpenDialog) => {
     focus.remember();
     setDialog(next);
@@ -413,7 +449,8 @@ export function AIModelsPage(): JSX.Element {
                 view={view.data}
                 people={people.data?.people ?? {}}
                 open={open}
-                onRemoveUnused={provider => void writes.removeKey(provider)}
+                unusedRefused={unusedRefused}
+                onRemoveUnused={provider => void removeUnused(provider)}
               />
             </Section>
             <Section id="ai-roles" title="Models for each role">

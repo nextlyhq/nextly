@@ -16,8 +16,13 @@ import { useEffect, useRef, useState, type JSX } from "react";
 
 import { ROLE_ORDER } from "../contract";
 
-import { Announcer, Disclosure, Panel } from "./parts";
+import { Announcer, Disclosure, Panel, Refusal } from "./parts";
 import { count, ROLE_WORDS, usd } from "./words";
+
+/** What Test my key came to: the checks it ran, or why it was refused. */
+export type KeyTestOutcome =
+  | { readonly checks: readonly AIKeyTestCheck[] }
+  | { readonly refused: string };
 
 /** A finished test: its lines, and when it ended. */
 export interface FinishedTest {
@@ -93,11 +98,20 @@ export function statusWords(
       meta: `Set ${facts.waitingFor} where the site is deployed, then restart the site and press Test my key.`,
     };
   }
-  if (test !== null) {
+  // Working only once a check passed: a test whose every check was not
+  // tested (no role has a model, so nothing was asked) proves nothing.
+  if (test !== null && tally(test.checks).passed > 0) {
     return {
       tone: "ok",
       title: "AI is set up and working",
       meta: `${summary} · tested today at ${clock(test.at)}`,
+    };
+  }
+  if (test !== null) {
+    return {
+      tone: "quiet",
+      title: "AI is set up",
+      meta: `${summary} · nothing could be tested: give a role a model, then press Test my key`,
     };
   }
   return {
@@ -315,8 +329,8 @@ function TestStrip({
 export interface StatusCardProps {
   facts: StatusFacts;
   nameOf: (provider: string) => string;
-  /** Run Test my key: the answer's lines, or null when the request failed. */
-  runTest: () => Promise<readonly AIKeyTestCheck[] | null>;
+  /** Run Test my key: the answer's lines, or why the request was refused. */
+  runTest: () => Promise<KeyTestOutcome>;
   onEnterKeyAgain: (provider: string) => void;
   /** The last finished test, kept by the page across re-renders. */
   test: FinishedTest | null;
@@ -334,6 +348,7 @@ export function StatusCard({
   const [running, setRunning] = useState(false);
   const [open, setOpen] = useState(false);
   const [said, setSaid] = useState("");
+  const [refused, setRefused] = useState<string | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const finished = useRef(false);
   const words = statusWords(facts, test, nameOf);
@@ -347,9 +362,15 @@ export function StatusCard({
   const press = async () => {
     if (running) return;
     setRunning(true);
-    const lines = await runTest();
+    setRefused(null);
+    const outcome = await runTest();
     setRunning(false);
-    if (lines === null) return;
+    // A refused request ran no check: say why, beside the button.
+    if ("refused" in outcome) {
+      setRefused(outcome.refused);
+      return;
+    }
+    const lines = outcome.checks;
     const done: FinishedTest = { checks: lines, at: new Date() };
     finished.current = true;
     // A failure opens the results by itself: they say what to do.
@@ -382,6 +403,11 @@ export function StatusCard({
             {running ? "Testing…" : "Test my key"}
           </Button>
         </div>
+        {refused === null ? null : (
+          <div className="px-4 pb-4">
+            <Refusal>{refused}</Refusal>
+          </div>
+        )}
         {test === null ? null : (
           <TestStrip
             test={test}

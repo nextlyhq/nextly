@@ -24,6 +24,7 @@ import {
   statusWords,
   testSummary,
   type FinishedTest,
+  type KeyTestOutcome,
   type StatusFacts,
 } from "./StatusCard";
 
@@ -96,6 +97,25 @@ describe("what the status says", () => {
     });
   });
 
+  it("doesn't say AI works when the test passed nothing: every check not tested, or none", () => {
+    const untested = [
+      check({
+        kind: "provider",
+        role: null,
+        model: null,
+        result: "not-tested",
+      }),
+    ];
+    for (const checks of [untested, []]) {
+      const words = statusWords(FACTS, { checks, at: AT }, nameOf);
+      expect(words.title).toBe("AI is set up");
+      expect(words.tone).toBe("quiet");
+      expect(words.meta).toBe(
+        "2 providers · 4 of 5 roles have a model · nothing could be tested: give a role a model, then press Test my key"
+      );
+    }
+  });
+
   it("says AI works once a test passed, with when", () => {
     const words = statusWords(FACTS, { checks: PASSED, at: AT }, nameOf);
     expect(words.title).toBe("AI is set up and working");
@@ -162,7 +182,7 @@ function Harness({
   runTest,
   onEnterKeyAgain = () => {},
 }: {
-  runTest: () => Promise<readonly AIKeyTestCheck[] | null>;
+  runTest: () => Promise<KeyTestOutcome>;
   onEnterKeyAgain?: (provider: string) => void;
 }) {
   const [test, setTest] = useState<FinishedTest | null>(null);
@@ -180,12 +200,9 @@ function Harness({
 
 describe("Test my key", () => {
   it("stays focusable and says it is busy while a test runs, then focuses the status and says the result once", async () => {
-    let finish: (lines: readonly AIKeyTestCheck[]) => void = () => {};
+    let finish: (outcome: KeyTestOutcome) => void = () => {};
     const runTest = vi.fn(
-      () =>
-        new Promise<readonly AIKeyTestCheck[] | null>(
-          resolve => (finish = resolve)
-        )
+      () => new Promise<KeyTestOutcome>(resolve => (finish = resolve))
     );
     render(<Harness runTest={runTest} />);
     const button = screen.getByRole("button", { name: "Test my key" });
@@ -199,7 +216,7 @@ describe("Test my key", () => {
     fireEvent.click(busy);
     expect(runTest).toHaveBeenCalledTimes(1);
 
-    await act(async () => finish(PASSED));
+    await act(async () => finish({ checks: PASSED }));
     await waitFor(() =>
       expect(document.activeElement).toBe(
         screen.getByRole("heading", { name: "AI is set up and working" })
@@ -220,7 +237,7 @@ describe("Test my key", () => {
     const onEnterKeyAgain = vi.fn();
     render(
       <Harness
-        runTest={() => Promise.resolve(FAILED)}
+        runTest={() => Promise.resolve({ checks: FAILED })}
         onEnterKeyAgain={onEnterKeyAgain}
       />
     );
@@ -251,13 +268,20 @@ describe("Test my key", () => {
     );
   });
 
-  it("leaves the status as it was when the test request itself failed", async () => {
-    render(<Harness runTest={() => Promise.resolve(null)} />);
+  it("leaves the status as it was when the test request itself failed, saying why", async () => {
+    render(
+      <Harness
+        runTest={() => Promise.resolve({ refused: "The test couldn’t run." })}
+      />
+    );
     fireEvent.click(screen.getByRole("button", { name: "Test my key" }));
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Test my key" })).toBeTruthy()
     );
     expect(screen.getByRole("heading", { name: "AI is set up" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /results/ })).toBeNull();
+    expect(screen.getByRole("alert").textContent).toContain(
+      "The test couldn’t run."
+    );
   });
 });

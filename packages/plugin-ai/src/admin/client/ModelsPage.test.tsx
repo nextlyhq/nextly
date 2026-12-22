@@ -16,7 +16,11 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async importOriginal => ({
   toastMutationResult: vi.fn(),
 }));
 
-import { usePluginRoute, writePluginRoute } from "@nextlyhq/plugin-sdk/admin";
+import {
+  toastMutationResult,
+  usePluginRoute,
+  writePluginRoute,
+} from "@nextlyhq/plugin-sdk/admin";
 
 import type { ModelsView, SettingsStatus } from "../contract";
 
@@ -117,6 +121,7 @@ beforeEach(() => {
   read.mockReset();
   write.mockReset();
   refetch.mockReset();
+  vi.mocked(toastMutationResult).mockReset();
   read.mockImplementation(({ path }) => {
     const data =
       path === "/settings"
@@ -257,6 +262,80 @@ describe("the Models page", () => {
         method: "DELETE",
       })
     );
+  });
+
+  it("reads the settings again after Test my key, so a model it passed loses Untested, keeping the report", async () => {
+    write.mockResolvedValue({
+      report: {
+        checks: [
+          {
+            kind: "role",
+            provider: "openai",
+            role: "writer",
+            fallback: false,
+            model: "gpt-5",
+            result: "passed",
+            message: "Answered.",
+            code: null,
+            docs: null,
+            ms: 600,
+            costMicroUsd: 100,
+          },
+        ],
+      },
+    });
+    renderIn("light", <AIModelsPage />);
+    fireEvent.click(screen.getByRole("button", { name: "Test my key" }));
+    await waitFor(() => expect(refetch).toHaveBeenCalled());
+    expect(
+      await screen.findByRole("heading", { name: "AI is set up and working" })
+    ).toBeTruthy();
+  });
+
+  it("says why Test my key couldn't run, never as a success", async () => {
+    write.mockRejectedValueOnce(new Error("You may not test the key."));
+    renderIn("light", <AIModelsPage />);
+    fireEvent.click(screen.getByRole("button", { name: "Test my key" }));
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "You may not test the key."
+    );
+    expect(vi.mocked(toastMutationResult)).not.toHaveBeenCalled();
+  });
+
+  it("says why an unused saved key couldn't be removed, beside it", async () => {
+    read.mockImplementation(
+      ({ path }) =>
+        ({
+          data:
+            path === "/settings"
+              ? {
+                  ...STATUS,
+                  unusedKeys: [
+                    {
+                      provider: "mistral",
+                      lastFour: "9a1c",
+                      setAt: "2026-11-01T00:00:00.000Z",
+                    },
+                  ],
+                }
+              : path === "/admin-view/models"
+                ? VIEW
+                : { people: {} },
+          pending: false,
+          error: null,
+          refetch,
+          fetching: false,
+        }) as ReturnType<typeof usePluginRoute>
+    );
+    write.mockRejectedValueOnce(new Error("The key couldn’t be removed."));
+    renderIn("light", <AIModelsPage />);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Remove the key saved for mistral" })
+    );
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "The key couldn’t be removed."
+    );
+    expect(refetch).not.toHaveBeenCalled();
   });
 
   it("opens the Add provider guide, which adds nothing itself", () => {
