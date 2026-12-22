@@ -195,6 +195,89 @@ export async function configuredProvider(
   return providers.find(p => p.id === id) ?? first;
 }
 
+/** A role's model the provider proposes, waiting for the person's yes. */
+interface ProposedModel {
+  readonly role: AIModelRole;
+  model: string;
+}
+
+/**
+ * One role as setup finds it, before any proposal is taken: set in the config, given by a
+ * `--role` flag, kept as saved, left with none where the provider proposes none, or a proposal.
+ */
+function roleBeforeProposals(
+  role: AIModelRole,
+  settings: AISettingsSummary,
+  provider: AISettingsSummary["providers"][number],
+  asked: string | undefined
+): SetupRole | ProposedModel {
+  const now = settings.roles[role];
+  if (now?.setIn === "config") {
+    return { role, provider: now.provider, model: now.model, change: "config" };
+  }
+  if (asked !== undefined) {
+    return { role, provider: provider.id, model: asked, change: "set" };
+  }
+  if (now !== null) {
+    return { role, provider: now.provider, model: now.model, change: "kept" };
+  }
+  const model = provider.proposed[role];
+  if (model === undefined) {
+    return { role, provider: null, model: null, change: "none" };
+  }
+  return { role, model };
+}
+
+/** Whether `settled` is a proposal still to be taken, not a settled role. */
+function isProposal(
+  settled: SetupRole | ProposedModel
+): settled is ProposedModel {
+  return !("change" in settled);
+}
+
+/**
+ * Takes the proposals: with `--yes` as they are; at a terminal, shown and confirmed, or each
+ * typed in place of its proposal (Enter for none); with nothing to ask, refused naming the flags.
+ */
+async function takeProposals(
+  proposed: ProposedModel[],
+  providerId: string,
+  options: AISetupOptions,
+  asker: SetupAsker
+): Promise<void> {
+  if (options.yes === true) return;
+  if (!asker.canAsk) {
+    throw aiSetupAnswerNeeded(
+      "whether to use the proposed models",
+      "--yes to take them, or --role <role>=<model> for each role"
+    );
+  }
+  asker.say(`Proposed models for ${providerId}:`);
+  for (const each of proposed)
+    asker.say(`  ${each.role.padEnd(10)} ${each.model}`);
+  if (await asker.confirm("Use these models?")) return;
+  for (const each of proposed) {
+    each.model = (
+      await asker.text(
+        `Model for the ${each.role} role (Enter for none)`,
+        each.model
+      )
+    ).trim();
+  }
+}
+
+/** A taken proposal as a role: set, or none where the person left it empty. */
+function proposalTaken(each: ProposedModel, providerId: string): SetupRole {
+  return each.model === ""
+    ? { role: each.role, provider: null, model: null, change: "none" }
+    : {
+        role: each.role,
+        provider: providerId,
+        model: each.model,
+        change: "set",
+      };
+}
+
 /** The roles setup would set, keep or leave, from the flags and the provider's proposals. */
 export async function settleRoles(
   settings: AISettingsSummary,
@@ -203,81 +286,16 @@ export async function settleRoles(
   asker: SetupAsker
 ): Promise<SetupRole[]> {
   const flagged = rolesFromFlags(options.role);
-  const roles: SetupRole[] = [];
-  const proposed: { role: AIModelRole; model: string }[] = [];
-  for (const role of AI_MODEL_ROLES) {
-    const now = settings.roles[role];
-    if (now?.setIn === "config") {
-      roles.push({
-        role,
-        provider: now.provider,
-        model: now.model,
-        change: "config",
-      });
-      continue;
-    }
-    const asked = flagged[role];
-    if (asked !== undefined) {
-      roles.push({ role, provider: provider.id, model: asked, change: "set" });
-      continue;
-    }
-    if (now !== null) {
-      roles.push({
-        role,
-        provider: now.provider,
-        model: now.model,
-        change: "kept",
-      });
-      continue;
-    }
-    const model = provider.proposed[role];
-    if (model === undefined) {
-      roles.push({ role, provider: null, model: null, change: "none" });
-      continue;
-    }
-    proposed.push({ role, model });
-  }
+  const found = AI_MODEL_ROLES.map(role =>
+    roleBeforeProposals(role, settings, provider, flagged[role])
+  );
+  const proposed = found.filter(isProposal);
   if (proposed.length > 0) {
-    let accept = options.yes === true;
-    if (!accept && asker.canAsk) {
-      asker.say(`Proposed models for ${provider.id}:`);
-      for (const each of proposed)
-        asker.say(`  ${each.role.padEnd(10)} ${each.model}`);
-      accept = await asker.confirm("Use these models?");
-      if (!accept) {
-        for (const each of proposed) {
-          const typed = (
-            await asker.text(
-              `Model for the ${each.role} role (Enter for none)`,
-              each.model
-            )
-          ).trim();
-          each.model = typed;
-        }
-        accept = true;
-      }
-    } else if (!accept) {
-      throw aiSetupAnswerNeeded(
-        "whether to use the proposed models",
-        "--yes to take them, or --role <role>=<model> for each role"
-      );
-    }
-    for (const each of proposed) {
-      roles.push(
-        each.model === ""
-          ? { role: each.role, provider: null, model: null, change: "none" }
-          : {
-              role: each.role,
-              provider: provider.id,
-              model: each.model,
-              change: "set",
-            }
-      );
-    }
+    await takeProposals(proposed, provider.id, options, asker);
   }
   // In the roles' own order, whatever order they were settled in.
-  return AI_MODEL_ROLES.flatMap(role =>
-    roles.filter(each => each.role === role)
+  return found.map(each =>
+    isProposal(each) ? proposalTaken(each, provider.id) : each
   );
 }
 

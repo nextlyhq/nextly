@@ -245,29 +245,48 @@ export function writeKeyLine(
   const path = join(root, file);
   const before = existsSync(path) ? readFileSync(path, "utf8") : "";
   refuseUncertain(before, file, variable);
+  const edited = editedText(before, file, variable, key);
+  if (edited === "unchanged") return { file, change: "unchanged" };
+  replaceFile(fs, path, edited.after);
+  return { file, change: edited.change };
+}
+
+/**
+ * `before` with `variable=key` in it: the last assignment of the variable filled where it is
+ * empty, or a line added at the end where there is none; "unchanged" where it already holds the
+ * key. Refuses an assignment holding another value, naming the file and the variable only.
+ */
+function editedText(
+  before: string,
+  file: string,
+  variable: string,
+  key: string
+): { after: string; change: "filled" | "added" } | "unchanged" {
   // The file's own line ending, kept: a Windows file stays CRLF.
   const eol = before.includes("\r\n") ? "\r\n" : "\n";
   const lines = before.split(/\r?\n/);
   // The last assignment is the one that counts, as dotenv reads a file
   // that names the variable twice: that one is filled or refused.
-  let at = -1;
-  lines.forEach((line, index) => {
-    if (assigns(line, variable)) at = index;
-  });
-  let after: string;
-  let change: KeyWritten["change"];
-  if (at >= 0) {
-    const value = valueOf(lines[at] ?? "", variable);
-    if (value === key) return { file, change: "unchanged" };
-    if (value !== "") throw aiSetupEnvValueDiffers(file, variable);
-    lines[at] = `${variable}=${key}`;
-    after = lines.join(eol);
-    change = "filled";
-  } else {
+  const at = lines.findLastIndex(line => assigns(line, variable));
+  if (at < 0) {
     const ending = before === "" || before.endsWith("\n") ? "" : eol;
-    after = `${before}${ending}# Added by nextly ai setup${eol}${variable}=${key}${eol}`;
-    change = "added";
+    return {
+      after: `${before}${ending}# Added by nextly ai setup${eol}${variable}=${key}${eol}`,
+      change: "added",
+    };
   }
+  const value = valueOf(lines[at] ?? "", variable);
+  if (value === key) return "unchanged";
+  if (value !== "") throw aiSetupEnvValueDiffers(file, variable);
+  lines[at] = `${variable}=${key}`;
+  return { after: lines.join(eol), change: "filled" };
+}
+
+/**
+ * Replaces the file at `path` with `after`: written to a file beside it and renamed over it,
+ * keeping its mode (a new file is the owner's alone), so a stop part-way leaves the old file whole.
+ */
+function replaceFile(fs: EnvFileSystem, path: string, after: string): void {
   const mode = existsSync(path) ? statSync(path).mode & 0o777 : 0o600;
   // Named so the ignore rules that cover env files cover it too (`.env*`,
   // `.env*.local`): it holds every secret the file does, for a moment.
@@ -285,7 +304,6 @@ export function writeKeyLine(
     }
     throw error;
   }
-  return { file, change };
 }
 
 /**
