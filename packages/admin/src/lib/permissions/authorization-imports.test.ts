@@ -35,32 +35,41 @@ function resolveIn(from: string, specifier: string): string | null {
   return null;
 }
 
+/** The parsed module record of a file, as `oxc-parser` gives it. */
+type ModuleRecord = ReturnType<typeof parseSync>["module"];
+
+/** The addresses of a module's imports that name a value: a bare import too, not types alone. */
+function staticValueImports(module: ModuleRecord): string[] {
+  return module.staticImports
+    .filter(
+      declaration =>
+        declaration.entries.length === 0 ||
+        declaration.entries.some(entry => !entry.isType)
+    )
+    .map(declaration => declaration.moduleRequest.value);
+}
+
+/** The addresses of a module's re-exports of values. */
+function valueReExports(module: ModuleRecord): string[] {
+  return module.staticExports.flatMap(declaration =>
+    declaration.entries.flatMap(entry =>
+      entry.moduleRequest !== null && !entry.isType
+        ? [entry.moduleRequest.value]
+        : []
+    )
+  );
+}
+
 /** The specifiers of a file's value imports, re-exports and dynamic imports. */
 function valueImportsOf(file: string): string[] {
-  const code = readFileSync(file, "utf8");
-  const { module, program } = parseSync(file, code);
-  const found: string[] = [];
-  for (const declaration of module.staticImports) {
-    // A bare import, or one naming any value, is followed; one of types alone is not.
-    if (
-      declaration.entries.length === 0 ||
-      declaration.entries.some(entry => !entry.isType)
-    ) {
-      found.push(declaration.moduleRequest.value);
-    }
-  }
-  for (const declaration of module.staticExports) {
-    for (const entry of declaration.entries) {
-      if (entry.moduleRequest !== null && !entry.isType) {
-        found.push(entry.moduleRequest.value);
-      }
-    }
-  }
-  // A dynamic import's address as the parser decoded it, so one written with escapes resolves as
-  // the build would read it. Only a written-out address is followed; a computed one names no file.
-  if (module.dynamicImports.length > 0)
-    found.push(...dynamicAddressesIn(program));
-  return found;
+  const { module, program } = parseSync(file, readFileSync(file, "utf8"));
+  return [
+    ...staticValueImports(module),
+    ...valueReExports(module),
+    // A dynamic import's address as the parser decoded it, so one written with escapes resolves
+    // as the build would read it. Only a written-out address is followed; a computed one is not.
+    ...(module.dynamicImports.length > 0 ? dynamicAddressesIn(program) : []),
+  ];
 }
 
 /** A node of the parsed tree, as far as its type and children are read here. */
