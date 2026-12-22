@@ -8,6 +8,7 @@
  * streams are replayed.
  */
 import { readFileSync } from "node:fs";
+import { deflateSync } from "node:zlib";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -225,6 +226,33 @@ describe("the incremental cache handler", () => {
     vi.advanceTimersByTime(1);
     recordElsewhere("posts");
     expect(await handler.get("/blog")).toBeNull();
+  });
+
+  it("expires a stored page for a write to what its postponed reads name", async () => {
+    const { ledger, recordElsewhere } = memoryLedger();
+    publishTagExpiryLedger(ledger);
+    const handler = new IncrementalHandler();
+    const resumeData = JSON.stringify({
+      store: {
+        fetch: {},
+        cache: {
+          styles: { entry: { value: "", tags: ["nextly:single:site-style"] } },
+        },
+        encryptedBoundArgs: {},
+      },
+    });
+    const postponed = '11["slug"]null';
+    await handler.set("/[[...slug]]", {
+      kind: "APP_PAGE",
+      headers: { "x-next-cache-tags": "_N_T_/[[...slug]]/page" },
+      postponed: `${postponed.length}:${postponed}${deflateSync(resumeData).toString("base64")}`,
+    });
+    vi.advanceTimersByTime(1);
+    recordElsewhere("posts");
+    expect(await handler.get("/[[...slug]]")).not.toBeNull();
+    vi.advanceTimersByTime(TAG_LOOKUP_TTL_MS);
+    recordElsewhere("nextly:single:site-style");
+    expect(await handler.get("/[[...slug]]")).toBeNull();
   });
 
   it("keeps an entry across the handlers Next.js makes, one per request", async () => {

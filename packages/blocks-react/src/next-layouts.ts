@@ -35,6 +35,7 @@ import {
 } from "@nextlyhq/blocks-engine";
 import {
   cachedFind,
+  failRenderWhenUnavailable,
   nextlySingleTags,
   releaseBoundedRevalidate,
 } from "nextly/runtime";
@@ -452,8 +453,12 @@ interface SiteDefaults {
  * for the default's change to reach the page. Read only for a page that
  * depends on the default, which is what keeps those tags off every other page.
  *
- * A provider that throws costs the regions, never the page, and how the
- * failure is cached depends on which read met it:
+ * Where Nextly is unavailable, in production, either read fails the render
+ * (`failRenderWhenUnavailable`), so Next.js keeps the page's last good one: a
+ * page kept without its header because the database was away for a moment
+ * would be served that way to everyone. Any other failure of the provider
+ * costs the regions, never the page, and how it is cached depends on which
+ * read met it:
  *
  * - The ordinary read lets the error out of its cached function, so it is
  *   never stored, let alone under the ordinary lifetime. Read as no default,
@@ -487,6 +492,8 @@ async function readDefaults(
       return { layout: layoutRelationId(layout), parts: siteParts(parts) };
     } catch (error) {
       if (!bounded) throw error;
+      // Thrown, so the cached function stores no answer for it.
+      failRenderWhenUnavailable(error);
       reportUnreadableDefault(error);
       return null;
     }
@@ -512,6 +519,7 @@ async function readDefaults(
       revalidate,
     });
   } catch (error) {
+    failRenderWhenUnavailable(error);
     // What reaches here is never stored. The ordinary read's provider failure
     // is reported by the bounded read that follows it; anything else (the
     // cache itself failing) is reported now.

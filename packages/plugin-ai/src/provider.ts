@@ -20,6 +20,7 @@ import { AI_PERMISSION_REFS } from "./permissions";
 import { SDK_TELEMETRY_OFF } from "./providers/sdk-telemetry";
 import type { ResolvedRole } from "./roles/resolve";
 import type { AIRunner, AIRuntime, RoleTarget } from "./runtime";
+import { testKeys } from "./test-my-key/started";
 
 /** Retries a provider call gets after its first attempt fails. */
 const MAX_RETRIES = 2;
@@ -288,5 +289,8 @@ export function createAIProvider(runtime: AIRuntime): AIProvider {
     run: request => runtime.runner.run(request),
     stream: request => runtime.runner.stream(request),
     embed: request => runtime.runner.embed(request),
+    // Test my key, for core's `test`: core has decided the caller may
+    // manage AI's settings before asking.
+    test: request => testKeys(runtime, request),
   };
 }

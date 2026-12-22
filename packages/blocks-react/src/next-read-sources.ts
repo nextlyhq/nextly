@@ -245,11 +245,20 @@ async function readPublicEntry(args: {
   entrySource: EntrySource;
   entryRef: BlocksFieldShapeRef;
   reads: SourceReads;
+  /** The entry itself, already read: its granted working draft. */
+  inHand?: Readonly<Record<string, unknown>>;
 }): Promise<PublicRecord> {
   const { demand, slug, reads } = args;
   let record: PublicRecord;
   if (args.entrySource === "single") {
     record = await readSingle(reads, slug, demand.fields);
+  } else if (
+    args.inHand !== undefined &&
+    String(args.inHand.id) === String(args.entryId)
+  ) {
+    // The page's own entry, as it was read for the preview. Its relations
+    // are still followed as the public reads them, below.
+    record = args.inHand;
   } else {
     const id = args.entryId;
     if (typeof id !== "string" && typeof id !== "number") return undefined;
@@ -442,9 +451,24 @@ async function readFieldShapes(
  *
  * @experimental Settles with the editor's binding sources.
  */
+/**
+ * The key a route marks an entry with when it draws that entry's working
+ * draft, granted by a preview link: the bindings then read the entry's own
+ * fields from it, as read for the person who shared the link, and nothing
+ * else from it.
+ */
+export const GRANTED_DRAFT_KEY = "__nextlyGrantedDraft";
+
 export interface BindingSourcesArgs {
   /** The documents drawn, as the read pipeline prepared them. */
   readonly documents: readonly BlockDocument[];
+  /**
+   * The entry the page is drawn for, already read, where the route draws its
+   * working draft for a preview link: the page's own entry is answered from
+   * it rather than read published. Every other read (other entries, lists,
+   * relations, Singles) is made as published, whatever this holds.
+   */
+  readonly entryInHand?: Readonly<Record<string, unknown>>;
   /**
    * The media library, as the page's images are read from it: a relation a
    * binding follows into the built-in `media` collection (an image's alt text
@@ -576,6 +600,9 @@ export async function readBindingSources(
           entrySource: args.entrySource,
           entryRef,
           reads,
+          ...(args.entryInHand === undefined
+            ? {}
+            : { inHand: args.entryInHand }),
         });
   const singles = await readSingles(demand.singles, reads);
   return {
@@ -750,6 +777,7 @@ export function routeReadSources(args: {
     bindings: async ask =>
       await readBindingSources({
         documents: ask.documents,
+        ...(entry[GRANTED_DRAFT_KEY] === true ? { entryInHand: entry } : {}),
         entrySource: args.entrySource,
         slug: context.collection,
         entryId: entry.id,

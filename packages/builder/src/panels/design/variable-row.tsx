@@ -26,7 +26,6 @@ import { Braces, Bold, Check, Hash, Ruler, Timer, Type } from "lucide-react";
 import * as React from "react";
 
 import { useCanvasWidth } from "../../canvas/canvas-frame-context";
-import { DESKTOP_PREVIEW_WIDTH } from "../../canvas/canvas-width";
 import { COLOUR_SELECTION_WORDS } from "../../glossary/editor-words";
 import { WIDTH_WORDS } from "../../glossary/words";
 import {
@@ -882,9 +881,9 @@ function colourText(
  * What the value chip says: a type size in px beside its line height
  * ("36 / 1.2", a fluid one by the sizes it reaches, "32 → 48 px / 1.17"), so
  * the type scale reads in one unit whatever each size is written in; a fluid
- * length's range ("Fluid · 16–20px"); a font size alone in px; the content
- * width in px, as the block panel's Boxed option measures it; or the value
- * in the picker's words. The value as written is the chip's tooltip.
+ * length's range ("Fluid · 16–20px"); a font size alone in px; or the value
+ * in the picker's words, which say a width in px as Boxed's line does. The
+ * value as written is the chip's tooltip.
  */
 export function tailWords(entry: VariableEntry, own: string): string {
   const range = fluidRange(own);
@@ -904,10 +903,6 @@ export function tailWords(entry: VariableEntry, own: string): string {
   if (lengthFamilyOf(entry.row) === "font-size") {
     const size = sizePx(own);
     if (size !== undefined) return `${size}px`;
-  }
-  if (variableGroupOf(entry.row) === "content") {
-    const px = pxAtWidth(own, DESKTOP_PREVIEW_WIDTH);
-    if (px !== undefined) return `${String(Math.round(px))}px`;
   }
   return chipText(entry, own);
 }
@@ -944,6 +939,7 @@ function chipText(
       : variableValueText({
           name: entry.row.name,
           kind: entry.row.kind,
+          purpose: entry.row.purpose,
           value: own,
         });
   if (entry.lineHeight === undefined) return text;

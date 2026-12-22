@@ -8,7 +8,7 @@ import {
   SheetDescription,
 } from "@nextlyhq/ui";
 import type React from "react";
-import { useState, useEffect, useLayoutEffect } from "react";
+import { useCallback, useState, useEffect, useLayoutEffect } from "react";
 
 import { EnvironmentMark } from "@admin/components/features/environments/EnvironmentMark";
 import { Menu } from "@admin/components/icons";
@@ -223,11 +223,50 @@ function MainRegion({ children }: { children: React.ReactNode }) {
   );
 }
 
+/**
+ * The phone's navigation drawer: whether it is open, and which panel it opens
+ * on, the page's own section's (the bar's menu button) or Content's where a
+ * trail's "< Content" opened it.
+ */
+function useNavigationDrawer(pathname: string): {
+  isMobileMenuOpen: boolean;
+  setIsMobileMenuOpen: (open: boolean) => void;
+  menuOpensOn: "content" | undefined;
+  openMenu: (on?: "content") => void;
+  openMenuOnSection: () => void;
+} {
+  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const [menuOpensOn, setMenuOpensOn] = useState<"content" | undefined>();
+  const openMenu = useCallback((on?: "content") => {
+    setMenuOpensOn(on);
+    setIsMobileMenuOpen(true);
+  }, []);
+  const openMenuOnSection = useCallback(() => openMenu(), [openMenu]);
+  // Close the drawer on a route change.
+  useEffect(() => {
+    setIsMobileMenuOpen(false);
+  }, [pathname]);
+  return {
+    isMobileMenuOpen,
+    setIsMobileMenuOpen,
+    menuOpensOn,
+    openMenu,
+    openMenuOnSection,
+  };
+}
+
 function DashboardChrome({
   children,
   sessionConfirmed = true,
 }: DashboardLayoutProps) {
-  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const { pathname } = useRouter();
+  const {
+    isMobileMenuOpen,
+    setIsMobileMenuOpen,
+    menuOpensOn,
+    openMenu,
+    openMenuOnSection,
+  } = useNavigationDrawer(pathname);
   const hidden = useSuppressedChrome();
   /*
    * The rail and the panel live in one component, so "hide the rail" is asked of
@@ -237,7 +276,6 @@ function DashboardChrome({
    */
   const hideSidebarColumn =
     hidden.has("primaryRail") && hidden.has("subSidebar");
-  const { pathname } = useRouter();
   const branding = useBranding();
   /*
    * A panel pinned to the window's edge is `position: fixed`, so it is outside
@@ -247,11 +285,6 @@ function DashboardChrome({
    * instead of sitting under it, unclickable and silent about it.
    */
   const reservedInlineEnd = useReservedInlineEnd();
-
-  // Close mobile menu on route change
-  useEffect(() => {
-    setIsMobileMenuOpen(false);
-  }, [pathname]);
 
   return (
     <MediaProvider>
@@ -282,7 +315,7 @@ function DashboardChrome({
                     variant="ghost"
                     size="icon"
                     className="-ml-2 h-9 w-9 text-foreground"
-                    onClick={() => setIsMobileMenuOpen(true)}
+                    onClick={openMenuOnSection}
                   >
                     <Menu className="h-5 w-5" />
                     <span className="sr-only">Open the navigation menu</span>
@@ -319,7 +352,7 @@ function DashboardChrome({
                 onOpenChange={setIsMobileMenuOpen}
               >
                 {sessionConfirmed ? (
-                  <DualSidebar isMobile />
+                  <DualSidebar isMobile opensOn={menuOpensOn} />
                 ) : (
                   <DualSidebarOutline isMobile />
                 )}
@@ -331,9 +364,7 @@ function DashboardChrome({
                 style={{ paddingInlineEnd: reservedInlineEnd }}
               >
                 {!hidden.has("header") && (
-                  <DashboardHeader
-                    onOpenMenu={() => setIsMobileMenuOpen(true)}
-                  />
+                  <DashboardHeader onOpenMenu={openMenu} />
                 )}
                 {/* The line under the bar and the slow-start message, while
                   the screen waits; laid over the column, so they move

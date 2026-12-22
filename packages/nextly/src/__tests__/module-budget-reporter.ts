@@ -240,6 +240,13 @@ export const JUDGED_PROJECT = "nextly (isolated)";
  * pin, and none gained an import of its own: the bundle gained the recent
  * items table, and the two widget tests the recent items module too. CI had
  * already counted the first and third heavy at the last pin.
+ * It rose to 182 when the one instance of several field groups
+ * (`field-groups/one-instance.ts`), the text an earlier restore left
+ * (`versions/left-over-text.ts`) and the refusal of a value that is no
+ * instance (`shared/lib/not-an-instance.ts`), which the drafts and the shared
+ * structures load, pushed one more file over the line: the user field-name
+ * check. No new edge reaches the registry or a dialect bundle. Measured 180
+ * heavy files at most, under its pin.
  * Each
  * pin is the higher measurement plus its margin, at
  * most the lower measurement plus it, so it holds on both. A run that
@@ -247,7 +254,7 @@ export const JUDGED_PROJECT = "nextly (isolated)";
  * the list is refreshed with them. The pins are edited by hand so that a
  * change to one is a line a reviewer reads; only the list has a command.
  */
-export const BUDGET = { heavyFiles: 181, tailMeanModules: 1_757 };
+export const BUDGET = { heavyFiles: 182, tailMeanModules: 1_757 };
 const MARGIN = { heavyFiles: 3, tailMeanModules: 35 };
 const PINNED_HEAVY_FILES = new URL(
   "./module-budget-heavy-files.json",

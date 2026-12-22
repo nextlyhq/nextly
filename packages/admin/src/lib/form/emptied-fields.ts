@@ -23,7 +23,7 @@ import {
 
 import { isRichTextEmpty } from "@admin/lib/field-validation";
 
-import { instanceFields, nestedFields } from "./stored-references";
+import { instanceFields, nestedFields } from "./nested-fields";
 
 type Values = Record<string, unknown>;
 
