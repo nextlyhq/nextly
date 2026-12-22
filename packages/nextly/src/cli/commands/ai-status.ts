@@ -48,6 +48,7 @@ import { runTargetOf } from "../door-client/target";
 import { runDatabaseTarget } from "../environment";
 import { CliError, printCliError } from "../errors";
 import { aiSetupSiteHasNoAI } from "../errors/areas/ai";
+import { connectionFailure } from "../errors/areas/database";
 import { localOwnerExitStatus } from "../errors/areas/local-owner";
 import {
   operationLiveDatabaseRefused,
@@ -59,7 +60,7 @@ import { projectOutsideRun } from "../project-folder";
 import { outputModeOf, type OutputMode } from "../render/output-mode";
 import { runRendered, type RunOutcome } from "../render/run-rendered";
 import { exitRun } from "../usage-data/exit";
-import { createCliAdapter } from "../utils/adapter";
+import { createCliAdapter, openDryRunAdapter } from "../utils/adapter";
 import { databaseEnvOrThrow } from "../utils/command-prerequisites";
 import { loadConfig } from "../utils/config-loader";
 import type { Logger } from "../utils/logger";
@@ -332,6 +333,30 @@ export interface LocalAISite {
 }
 
 /**
+ * The database a run opens: as a real run opens it for one that may write,
+ * and read-only for one that changes nothing, so a SQLite file, its folder or
+ * a PostgreSQL schema that isn't there is never made by a read. One that
+ * isn't there ends the read as the run path ends it: it couldn't connect.
+ */
+async function openFor(
+  database: ReturnType<typeof databaseEnvOrThrow>,
+  mode: "full" | "plan-only"
+): Promise<DrizzleAdapter> {
+  const connection = {
+    dialect: database.dialect,
+    databaseUrl: database.databaseUrl,
+  };
+  if (mode === "full") {
+    return (await createCliAdapter(connection)) as unknown as DrizzleAdapter;
+  }
+  const opened = await openDryRunAdapter(connection);
+  if ("missing" in opened) {
+    throw connectionFailure(database.dialect, opened.missing);
+  }
+  return opened as unknown as DrizzleAdapter;
+}
+
+/**
  * Starts the application from its configuration on this machine's database,
  * as the person the command line's gate settled, runs `work`, then stops it.
  * Refused, before anything is read, from another project's folder and for a
@@ -357,10 +382,7 @@ export async function withLocalAISite<T>(
     cwd: context.options.cwd,
   });
   const database = databaseEnvOrThrow();
-  const adapter = (await createCliAdapter({
-    dialect: database.dialect,
-    databaseUrl: database.databaseUrl,
-  })) as unknown as DrizzleAdapter;
+  const adapter = await openFor(database, mode);
   try {
     const gate = runGateAnswer();
     if (gate.kind !== "person") throw operationNeedsPerson([...command]);
