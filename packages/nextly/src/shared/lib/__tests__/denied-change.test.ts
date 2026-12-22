@@ -937,6 +937,29 @@ describe("keepDeniedAtStored keeps what the writer may not read", () => {
     expect((kept.meta as Record<string, unknown>).secret).toBe("s");
   });
 
+  // The document as the update leaves it carries the update's own change, whichever shape the
+  // update sends the instance in: a value hidden only once that change is made is still kept.
+  it("keeps a value the update's own change to a sibling instance hides, sent in the other shape", async () => {
+    const quote = (audience: string) => ({
+      [currentFieldGroupTypeKey]: "quote",
+      id: "q1",
+      audience,
+    });
+    const stored = { meta: { lead: [quote("public")], secret: "s" } };
+    const hidesWhenPrivate = (document: Record<string, unknown>) => {
+      const meta = document.meta as Record<string, unknown> | undefined;
+      const lead = meta?.lead as Record<string, unknown>[] | undefined;
+      if (meta && lead?.[0]?.audience === "private") delete meta.secret;
+      return Promise.resolve();
+    };
+    const kept = await saved(
+      { meta: { lead: quote("private") } },
+      stored,
+      hidesWhenPrivate
+    );
+    expect((kept.meta as Record<string, unknown>).secret).toBe("s");
+  });
+
   it("keeps a hidden field the update leaves out of a group, and one it sends as sent", async () => {
     const stored = { meta: { note: "n", secret: "s" } };
     const hidden = denies("meta.secret");
