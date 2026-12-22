@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 
 import { characterCount } from "./limits";
 import {
+  declaredField,
   instructionKey,
   protectedTerms,
   storedText,
@@ -126,5 +127,42 @@ describe("an instruction's target", () => {
         parseTarget({ collection: "posts", field }).problem
       ).not.toBeNull();
     }
+  });
+});
+
+describe("a field's declared spelling", () => {
+  it("keeps a name spelled as declared, and spells one that differs only in case as declared", () => {
+    const declared = ["title", "seoTitle", "body"];
+    expect(declaredField(declared, "posts", "seoTitle")).toEqual({
+      field: "seoTitle",
+      problem: null,
+    });
+    for (const typed of ["Title", "TITLE", "title"]) {
+      expect(declaredField(declared, "posts", typed)).toEqual({
+        field: "title",
+        problem: null,
+      });
+    }
+    expect(declaredField(declared, "posts", "SEOTITLE")).toEqual({
+      field: "seoTitle",
+      problem: null,
+    });
+  });
+
+  it("refuses a name no field has, and one two fields differing only in case could be", () => {
+    expect(declaredField(["title"], "posts", "subtitle")).toEqual({
+      field: null,
+      problem: '"posts" has no field named "subtitle".',
+    });
+    expect(declaredField(["label", "Label"], "cards", "LABEL")).toEqual({
+      field: null,
+      problem:
+        '"cards" has fields named "label" and "Label", which differ only in case. Name the field exactly as it is spelled.',
+    });
+    // Spelled exactly as one of them, it is that one.
+    expect(declaredField(["label", "Label"], "cards", "Label")).toEqual({
+      field: "Label",
+      problem: null,
+    });
   });
 });

@@ -182,3 +182,33 @@ export function protectedTerms(
   }
   return { terms, problem: null };
 }
+
+/**
+ * A field as the owner named it, spelled as the collection or Single
+ * declares it, or why it can't be. A run asks for a field's instruction by
+ * the name the task reads, which is the declared one, so an instruction
+ * saved under another spelling would never be sent. A name that differs
+ * from one declared field only in case is that field; one that matches two
+ * fields differing only in case is refused, rather than guessed.
+ */
+export function declaredField(
+  declared: readonly string[],
+  collection: string,
+  field: string
+):
+  | { readonly field: string; readonly problem: null }
+  | { readonly field: null; readonly problem: string } {
+  if (declared.includes(field)) return { field, problem: null };
+  const folded = field.toLowerCase();
+  const alike = declared.filter(name => name.toLowerCase() === folded);
+  if (alike.length === 1 && alike[0] !== undefined) {
+    return { field: alike[0], problem: null };
+  }
+  return {
+    field: null,
+    problem:
+      alike.length === 0
+        ? `${JSON.stringify(collection)} has no field named ${JSON.stringify(field)}.`
+        : `${JSON.stringify(collection)} has fields named ${alike.map(name => JSON.stringify(name)).join(" and ")}, which differ only in case. Name the field exactly as it is spelled.`,
+  };
+}

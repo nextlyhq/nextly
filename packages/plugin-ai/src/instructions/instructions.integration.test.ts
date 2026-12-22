@@ -429,6 +429,45 @@ describe.each(getConfiguredTestDialects())(
     );
 
     it(
+      "keeps an instruction named for a field in another case under the field's own spelling, where its runs find it",
+      async () => {
+        const saved = await t.route("PUT", "/instructions/item", manager, {
+          collection: "posts",
+          field: "BODY",
+          text: "Bodies open with the news.",
+        });
+        expect(saved.status, saved.text).toBe(200);
+        expect(saved.body["item"]).toMatchObject({ field: "body" });
+
+        // One instruction for the field, under its declared spelling.
+        const keys = (await rows(t)).map(row => row["partKey"]);
+        expect(keys).toContain("instruction:posts:body");
+        expect(keys).not.toContain("instruction:posts:BODY");
+
+        // And a run on the post sends it.
+        const sentBefore = t.models.requests.length;
+        expect(await t.run()).toBeNull();
+        const messages = t.models.requests.slice(sentBefore)[0]?.body
+          .messages as { role: string; content: string }[];
+        expect(
+          messages.find(m => m.role === "system")?.content ?? ""
+        ).toContain("Bodies open with the news.");
+
+        // The field's earlier text comes back for the run below.
+        expect(
+          (
+            await t.route("PUT", "/instructions/item", manager, {
+              collection: "posts",
+              field: "body",
+              text: "Bodies use short paragraphs.",
+            })
+          ).status
+        ).toBe(200);
+      },
+      SLOW
+    );
+
+    it(
       "sends a run's model the brand voice, only the protected terms the post uses, and the post's and its fields' instructions, in the instruction part",
       async () => {
         expect(

@@ -33,6 +33,7 @@ import {
 } from "./limits";
 import {
   BRAND_VOICE_KEY,
+  declaredField,
   instructionKey,
   PROTECTED_TERMS_KEY,
   protectedTerms,
@@ -116,7 +117,8 @@ function wellFormedTarget(sent: {
 
 /**
  * An instruction's target from what was sent, refused unless the site has
- * the collection or Single, and the field where it names one the site lists.
+ * the collection or Single and, where it names a field, a field of that
+ * name, whose declared spelling the target then carries.
  */
 async function targetOf(
   ctx: PluginRouteContext,
@@ -130,17 +132,20 @@ async function targetOf(
       "target-unknown"
     );
   }
-  if (
-    target.field !== null &&
-    facts.fieldNames !== null &&
-    !facts.fieldNames.has(target.field.toLowerCase())
-  ) {
-    throw refused(
-      `${JSON.stringify(target.collection)} has no field named ${JSON.stringify(target.field)}.`,
-      "field-unknown"
-    );
+  // Kept under the field's declared spelling, the one a run asks for. A
+  // collection whose fields the site doesn't list keeps the name as sent.
+  if (target.field === null || facts.declaredNames === undefined) {
+    return target;
   }
-  return target;
+  const resolved = declaredField(
+    facts.declaredNames,
+    target.collection,
+    target.field
+  );
+  if (resolved.problem !== null) {
+    throw refused(resolved.problem, "field-unknown");
+  }
+  return { collection: target.collection, field: resolved.field };
 }
 
 /** The target a query names, as `?collection=posts&field=title`. */
