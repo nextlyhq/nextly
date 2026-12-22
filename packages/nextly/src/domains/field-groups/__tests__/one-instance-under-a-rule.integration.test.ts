@@ -21,6 +21,7 @@ import {
   defineFieldGroup,
   defineSingle,
   fieldGroup,
+  group,
   number,
   text,
 } from "../../../config";
@@ -100,6 +101,24 @@ describeEachDialect("one instance under an update rule", dialect => {
             text({ name: "words" }),
             text({ name: "kind", required: true, defaultValue: "plain" }),
             text({ name: "tone", defaultValue: "calm" }),
+            // A field group held inline, in a group of the card's.
+            group({
+              name: "extras",
+              fields: [fieldGroup({ name: "badge", component: "badge" })],
+            }),
+          ],
+        }),
+        // Its label is set by whoever may create one: the refused person may change it, not set it.
+        defineFieldGroup({
+          slug: "badge",
+          fields: [
+            text({
+              name: "label",
+              access: {
+                create: ({ user }: { user?: { id?: string } | null }) =>
+                  user?.id !== "refused",
+              },
+            }),
           ],
         }),
       ],
@@ -310,6 +329,37 @@ describeEachDialect("one instance under an update rule", dialect => {
           expect((await shown()).shut).toBeNull();
         }
       );
+
+      // A new instance put in place of the stored one is judged by its update rules, and what it
+      // holds inline is new with it: judged by its create rules, as the save that writes it judges.
+      it("judges what a replacement holds inline as created, in a held change", async () => {
+        const { by, at, path, ok, save, publish } = await boot(
+          kind,
+          "a field inside",
+          perLanguageStorage
+        );
+        await ok(save("allowed", { shut: null, pin: null }, published));
+        await ok(
+          by.refused.send("PATCH", at(path, "en"), {
+            lead: {
+              id: randomUUID(),
+              _componentType: "card",
+              words: "switched",
+              // Given, as a held save checks a new instance's required fields as sent.
+              kind: "plain",
+              extras: { badge: { label: "Fake" } },
+            },
+            _overwrite: true,
+          })
+        );
+        await ok(publish("allowed"));
+        const { lead } = await ok(by.allowed.send("GET", at(path, "en")));
+        const extras = one(lead)?.extras as
+          | { badge?: { label?: unknown } }
+          | undefined;
+        expect(one(lead)?._componentType).toBe("card");
+        expect(extras?.badge?.label ?? null).toBeNull();
+      });
 
       // Put in place of the stored instance, a new instance of another kind is still a new row:
       // it takes its kind's defaults, whoever saves it.
