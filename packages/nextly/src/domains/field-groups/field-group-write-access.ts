@@ -655,12 +655,20 @@ export async function keepDeniedInCleanedPart(params: {
  * A held save writes no instance, so no save judges what it holds; judged
  * only by a pass over a copy, the draft would keep a denied value for a later
  * publisher who may write it to promote. `names` are the field-group fields
- * the save touched; an instance the replaced document does not hold is new,
- * and judged as a create.
+ * the save touched. Which instance is new, and judged as a create, is told
+ * against the LIVE document (`live`), as the publish's save tells it: against
+ * the previous draft, an instance that draft held without its id would be new
+ * here and the stored one when the publish writes it.
  */
 export async function keepDeniedFieldGroupsInDraft(params: {
   draft: Record<string, unknown>;
   replaces: Record<string, unknown>;
+  /**
+   * The live document, which the publish's save writes over: what tells a
+   * stored instance from a new one. Where none is given, as for a cleanup
+   * that judges a part against itself, `replaces` tells them.
+   */
+  live?: Record<string, unknown>;
   names: readonly string[];
   fields: readonly FieldConfig[];
   fieldGroupFields: FieldGroupFieldsBySlug;
@@ -688,7 +696,7 @@ export async function keepDeniedFieldGroupsInDraft(params: {
     );
   const stored = pick(params.replaces);
   const existing = await storedInstanceKeys(
-    stored,
+    params.live === undefined ? stored : pick(params.live),
     params.fields,
     params.fieldGroupFields
   );
@@ -761,10 +769,18 @@ function singleInstanceKey(
 }
 
 /**
+ * Where the one instance a field holding one stores, of whichever field group, is recorded: no
+ * field group's slug is empty, so no instance's own identity is this.
+ */
+function oneInstanceKey(parent: string, field: string): string {
+  return instanceKey(parent, field, "", "");
+}
+
+/**
  * The instances `document` holds in their own tables, each by its identity,
  * to the id it is stored under; the one instance of a field that holds one,
  * of one field group or of several, has it under {@link singleInstanceKey}
- * as well.
+ * and {@link oneInstanceKey} as well.
  */
 async function storedInstanceKeys(
   document: Record<string, unknown>,
@@ -785,8 +801,10 @@ async function storedInstanceKeys(
         const key = instanceKey(parent, field, slug, instance.id);
         identity.set(instance, key);
         keys.set(key, instance.id);
-        if (alone)
+        if (alone) {
           keys.set(singleInstanceKey(parent, field, slug), instance.id);
+          keys.set(oneInstanceKey(parent, field), instance.id);
+        }
       }
       return Promise.resolve();
     },
@@ -1252,7 +1270,15 @@ function standingOf(
   const parent = outer === undefined ? "" : seen.identity.get(outer);
   const match = matchedStored(existing, parent, reached);
   if (match) seen.identity.set(instance, match.key);
-  const isNew = existing !== undefined && match === undefined;
+  // An instance put in place of a field's one stored instance, of another field group too, is that
+  // field's one instance, judged by its update rules: as a create, a value its update rule keeps
+  // from this writer could be put there by replacing the instance, and back.
+  const replacesTheOne =
+    reached.alone &&
+    parent !== undefined &&
+    existing?.has(oneInstanceKey(parent, reached.field)) === true;
+  const isNew =
+    existing !== undefined && match === undefined && !replacesTheOne;
   if (isNew) seen.created.add(instance);
   return { isNew, storedId: match?.id };
 }
@@ -1264,8 +1290,9 @@ function standingOf(
  *
  * A field of one field group replaces its instance in place under whatever id it is sent; one of
  * several takes an instance sent under no id for its stored one where it is of that one's field
- * group, as every other pass of the save does (`isStoredOne`), and one under another id for
- * another instance.
+ * group, as every other pass of the save does (`isStoredOne`). One put in its place under
+ * another id or of another field group is no stored row, though it is judged as an update
+ * (`standingOf`).
  */
 function matchedStored(
   existing: ReadonlyMap<string, string> | undefined,

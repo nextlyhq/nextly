@@ -3022,7 +3022,12 @@ export class FieldGroupMutationService extends BaseService {
     /** The host write's context, seen through {@link instanceWriteOf}. */
     write: EntryWriteContext | NotAnEntryWrite,
     /** See {@link SaveComponentDataParams.assembledFromStorage}. */
-    assembledFromStorage?: boolean
+    assembledFromStorage?: boolean,
+    /**
+     * The field rules' operation where it is not `mode`'s: an instance put in place of a field's
+     * one stored instance is a new row, judged by the field group's update rules.
+     */
+    rulesAs?: "update"
   ): Promise<void> {
     // As a restore's write judges it, where it is one (`judgingOf`), and with
     // what the field rules would change in silence refused there.
@@ -3031,6 +3036,10 @@ export class FieldGroupMutationService extends BaseService {
       storedId: judgedStoredId,
       rules,
     } = judgingOf(mode, storedId, instance.id);
+    const rulesMode =
+      rulesAs !== undefined && writeScope.getStore()?.exact !== true
+        ? rulesAs
+        : judgedMode;
     refuseUnkeptInstanceId(instance);
     const restoredHashes = rules
       ? await refusingSilentChanges(
@@ -3043,7 +3052,7 @@ export class FieldGroupMutationService extends BaseService {
             this.judgeInstanceForWrite(
               instance,
               componentFields,
-              judgedMode,
+              rulesMode,
               slug,
               judgedStoredId
             )
@@ -3667,6 +3676,13 @@ export class FieldGroupMutationService extends BaseService {
         : undefined;
     const existingEntry =
       storedAs?.tableName === meta.tableName ? storedAs : undefined;
+    // Put in place of the one instance a field holding one stores, under another id or of another
+    // field group: a new row, judged by the update rules as the stored one is, so a value its
+    // update rule keeps from the writer cannot be put there by replacing the instance.
+    const replacesTheOne =
+      existingEntry === undefined &&
+      args.field.repeatable !== true &&
+      args.globalExistingMap.size > 0;
     await this.prepareInstanceForWrite(
       args.instance,
       componentFields,
@@ -3676,7 +3692,8 @@ export class FieldGroupMutationService extends BaseService {
       // The stored row an existing block is, for its stored passwords.
       existingEntry ? instanceId : undefined,
       args.write,
-      args.assembledFromStorage
+      args.assembledFromStorage,
+      replacesTheOne ? "update" : undefined
     );
     return { meta, componentFields, instanceId, existingEntry };
   }
