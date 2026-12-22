@@ -141,12 +141,6 @@ export interface KeyTestAnswer {
   readonly report: AIKeyTestReport;
 }
 
-/** A route's mutation answer: `{ message, item }`. */
-export interface MutationAnswer<T> {
-  readonly message: string;
-  readonly item: T;
-}
-
 /** `GET /budgets`. */
 export type BudgetsAnswer = BudgetsView;
 

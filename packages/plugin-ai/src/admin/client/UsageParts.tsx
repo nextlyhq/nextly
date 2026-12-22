@@ -322,14 +322,14 @@ export function BudgetsSection({
 }
 
 /** The ways the cost can be broken down. */
-export const GROUPS = [
+const GROUPS = [
   { by: "task", label: "Task" },
   { by: "person", label: "Person" },
   { by: "model", label: "Model" },
   { by: "provider", label: "Provider" },
 ] as const;
 
-export type GroupBy = (typeof GROUPS)[number]["by"];
+type GroupBy = (typeof GROUPS)[number]["by"];
 
 /** The buttons choosing how the cost is broken down. */
 function GroupChoice({

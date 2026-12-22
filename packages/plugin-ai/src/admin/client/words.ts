@@ -121,7 +121,7 @@ export function currentMonth(now: Date = new Date()): string {
 }
 
 /** A day as the pages write it: `12 Nov`. */
-export function shortDay(iso: string): string {
+function shortDay(iso: string): string {
   return new Date(iso).toLocaleString("en-GB", {
     day: "numeric",
     month: "short",
@@ -224,7 +224,7 @@ function literal(value: string): string {
  * with the name and address an OpenAI-compatible service needs and an Azure
  * resource name to replace.
  */
-export function configEntry(
+function configEntry(
   kind: AIProviderKind,
   compatible: { readonly id: string; readonly address: string }
 ): string {
