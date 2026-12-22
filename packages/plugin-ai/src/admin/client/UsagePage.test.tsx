@@ -534,6 +534,25 @@ describe("the Usage page", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  it("keeps an open budget draft, and what was typed, while the budgets are read again in the background", () => {
+    answers({});
+    const view = renderIn("light", <AIUsagePage />);
+    fireEvent.click(screen.getByRole("button", { name: "Change site budget" }));
+    fireEvent.change(screen.getByLabelText("Amount in US dollars"), {
+      target: { value: "42" },
+    });
+    answers({ refreshing: "/budgets" });
+    view.rerender(
+      <div className="nextly-admin">
+        <AIUsagePage />
+      </div>
+    );
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    expect(
+      (screen.getByLabelText("Amount in US dollars") as HTMLInputElement).value
+    ).toBe("42");
+  });
+
   it("saves a new price with every other price kept", async () => {
     const kept = {
       provider: "openai",

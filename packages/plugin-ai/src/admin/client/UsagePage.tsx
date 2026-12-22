@@ -29,6 +29,7 @@ import {
   type UsageAnswer,
 } from "../contract";
 
+import { useDraftOpen } from "./fresh-draft";
 import { Refusal, Section } from "./parts";
 import {
   budgetNotice,
@@ -431,11 +432,12 @@ function UsageForms({
   /** Whether the budgets in hand are a finished, successful read. */
   budgetsFresh: boolean;
 }): JSX.Element | null {
+  // A draft starts from the amount in hand and keeps what is typed, so it
+  // opens only once the budgets are freshly read (during the read after a
+  // save, the amount in hand is the old one), then stays open.
+  const budgetOpen = useDraftOpen(budgetFor, budgetsFresh);
   if (budgetFor !== null) {
-    // A draft starts from the amount in hand and keeps what is typed, so it
-    // opens only once the budgets are freshly read: during the read after a
-    // save, the amount in hand is the old one.
-    if (!budgetsFresh) return null;
+    if (!budgetOpen) return null;
     return (
       <BudgetDialog
         kind={budgetFor.kind}

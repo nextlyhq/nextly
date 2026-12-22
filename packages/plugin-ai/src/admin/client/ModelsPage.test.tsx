@@ -665,6 +665,43 @@ describe("the Models page", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  it("keeps an open role draft, and what it chose, while the settings are read again in the background", () => {
+    let refreshing = false;
+    read.mockImplementation(
+      ({ path }) =>
+        ({
+          data:
+            path === "/settings"
+              ? STATUS
+              : path === "/admin-view/models"
+                ? VIEW
+                : { people: {} },
+          pending: false,
+          error: null,
+          refetch,
+          fetching: path === "/settings" && refreshing,
+        }) as ReturnType<typeof usePluginRoute>
+    );
+    const view = renderIn("light", <AIModelsPage />);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Change the model for Writer" })
+    );
+    const chosen = JSON.stringify(["anthropic", "claude-haiku-4-5"]);
+    fireEvent.change(screen.getByLabelText("Model"), {
+      target: { value: chosen },
+    });
+    refreshing = true;
+    view.rerender(
+      <div className="nextly-admin">
+        <AIModelsPage />
+      </div>
+    );
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    expect((screen.getByLabelText("Model") as HTMLSelectElement).value).toBe(
+      chosen
+    );
+  });
+
   it("opens the Add provider guide, which adds nothing itself", () => {
     renderIn("light", <AIModelsPage />);
     fireEvent.click(screen.getByRole("button", { name: "Add provider" }));

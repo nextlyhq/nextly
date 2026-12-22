@@ -33,6 +33,7 @@ import {
 } from "../contract";
 
 import { AddProviderGuide } from "./AddProviderGuide";
+import { useDraftOpen } from "./fresh-draft";
 import { KeyDialog, RemoveKeyDialog } from "./KeyDialogs";
 import { KeyLineParts, Panel, Refusal, Section } from "./parts";
 import { ProviderRow } from "./ProviderRow";
@@ -338,11 +339,15 @@ function ModelsDialogs({
   settingsFresh: boolean;
 }): JSX.Element | null {
   const secretPresent = view?.secretPresent ?? true;
-  if (dialog === null) return null;
   // A role draft starts from the mapping in hand and keeps what is chosen,
-  // so it opens only once the settings are freshly read: during the read
-  // after a save, the mapping in hand is the old one.
-  if (dialog.kind === "role" && !settingsFresh) return null;
+  // so it opens only once the settings are freshly read (during the read
+  // after a save, the mapping in hand is the old one), then stays open.
+  const roleOpen = useDraftOpen(
+    dialog?.kind === "role" ? dialog : null,
+    settingsFresh
+  );
+  if (dialog === null) return null;
+  if (dialog.kind === "role" && !roleOpen) return null;
   if (dialog.kind === "key") {
     const { provider } = dialog;
     return (
