@@ -243,35 +243,52 @@ function taskLines(tasks: readonly AITaskStatus[]): string[] {
 /** The lines a person reads for a report, made from the report alone. */
 function statusLines(report: AIStatusReport): string[] {
   const where = report.site === null ? "" : ` on ${report.site}`;
-  if (!report.configured) {
-    if (report.reason === "turned-off") {
-      return [
-        `AI${where}: turned off (NEXTLY_AI=off, or ai: "off" in the config).`,
-        ...(report.quietPlugins.length === 0
-          ? []
-          : [`Kept quiet for it: ${report.quietPlugins.join(", ")}`]),
-      ].map(printable);
-    }
+  if (!report.configured) return notConfiguredLines(report, where);
+  return [
+    `AI${where}: configured`,
+    ...settingsPartLines(report),
+    ...tasksPartLines(report),
+  ].map(printable);
+}
+
+/** The status where AI isn't configured: turned off, with what it quiets, or not set up. */
+function notConfiguredLines(report: AIStatusReport, where: string): string[] {
+  if (report.reason !== "turned-off") {
     return [`AI${where}: not set up. Run \`nextly ai setup\`.`];
   }
-  const lines = [`AI${where}: configured`];
-  if (report.settings !== null) lines.push(...settingsLines(report.settings));
-  else if (report.settingsLeftOut === "needs-permission") {
-    lines.push(
-      `Providers, keys, roles and budgets need ${report.settingsPermission === null ? "the AI settings' permission" : `"${report.settingsPermission}"`}, which you don't hold.`
-    );
-  } else if (report.settingsLeftOut === "package-too-old") {
-    lines.push(
-      "This version of the AI plugin gives no settings summary: upgrade it and Nextly together."
-    );
+  return [
+    `AI${where}: turned off (NEXTLY_AI=off, or ai: "off" in the config).`,
+    ...(report.quietPlugins.length === 0
+      ? []
+      : [`Kept quiet for it: ${report.quietPlugins.join(", ")}`]),
+  ].map(printable);
+}
+
+/** The settings summary, or why it was left out: a permission not held, or a plugin too old. */
+function settingsPartLines(report: AIStatusReport): string[] {
+  if (report.settings !== null) return settingsLines(report.settings);
+  if (report.settingsLeftOut === "needs-permission") {
+    const permission =
+      report.settingsPermission === null
+        ? "the AI settings' permission"
+        : `"${report.settingsPermission}"`;
+    return [
+      `Providers, keys, roles and budgets need ${permission}, which you don't hold.`,
+    ];
   }
-  if (report.tasks !== null) lines.push(...taskLines(report.tasks));
-  else if (report.site !== null) {
-    lines.push(
-      `The AI tasks you may run are in Settings › AI on ${report.site}.`
-    );
+  if (report.settingsLeftOut === "package-too-old") {
+    return [
+      "This version of the AI plugin gives no settings summary: upgrade it and Nextly together.",
+    ];
   }
-  return lines.map(printable);
+  return [];
+}
+
+/** The AI tasks the person may run, or, on a live site, where to find them. */
+function tasksPartLines(report: AIStatusReport): string[] {
+  if (report.tasks !== null) return taskLines(report.tasks);
+  if (report.site === null) return [];
+  return [`The AI tasks you may run are in Settings › AI on ${report.site}.`];
 }
 
 /** The exit code a run that failed with `error` ends with: 2 for a refusal to fix first, else 1. */
