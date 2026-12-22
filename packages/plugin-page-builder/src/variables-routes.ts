@@ -1137,9 +1137,10 @@ export function variableRoutes(setup: VariableRouteSetup): {
 }
 
 /**
- * The clean-up's removal of one variable: the remove route's own, asked for
- * that variable alone, so its refusal is its own and its write a transaction
- * of its own. Names are read once, from the stored section.
+ * The clean-up's removals: of all its variables in one write, as the remove
+ * route removes several, and of one variable alone, the remove route's own,
+ * asked for that variable alone, so its refusal is its own and its write a
+ * transaction of its own. Names are read once, from the stored section.
  */
 export function cleanUpEach(
   store: VariableStore,
@@ -1156,6 +1157,8 @@ export function cleanUpEach(
         )
       ),
     remove: id => removeStoredVariables([id], store, supplied, checks),
+    // All of them in one write, judged together: the stored pages read once for the lot.
+    removeAll: ids => removeStoredVariables(ids, store, supplied, checks),
   };
 }
 

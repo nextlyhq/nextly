@@ -1,8 +1,13 @@
 /**
  * "Clean up unused…" on the server: removing many variables the site added
- * at once, each judged and removed on its own.
+ * at once, all in one write where none is in use, else each judged and
+ * removed on its own.
  *
- * Each variable goes through the remove route's own removal, alone: its
+ * Every variable stored goes first through the remove route's own removal of
+ * them all together: one judgement and one write, which read the stored pages
+ * once each, however many variables are asked. Where that is refused (one is
+ * in use, or a write failed), or one asked is not stored, each goes through
+ * the remove route's own removal, alone: its
  * checks read just before its write (the usage index, counted first where it
  * is not whole, then the shared styles, the other variables and the stored
  * documents), and its own write, which reads the stored documents once more
@@ -46,6 +51,12 @@ export interface CleanUpEach {
    * it may not go.
    */
   readonly remove: (id: string) => Promise<RemovedOne>;
+  /**
+   * Remove every variable named in one write, judged together as the remove
+   * route judges several; throws the refusal when any of them may not go, so
+   * that nothing is removed.
+   */
+  readonly removeAll?: (ids: readonly string[]) => Promise<RemovedOne>;
   /** Told of a failure that is no refusal, for the site's log. */
   readonly failed?: (id: string, error: unknown) => void;
 }
@@ -110,7 +121,9 @@ export async function cleanUpVariables(
   }
   const names = await each.names();
   const ids = [...new Set(parsed.data.ids)];
-  const done = await removeInTurn(ids, each);
+  const done =
+    (await removedTogether(ids, names, each)) ??
+    (await removeInTurn(ids, each));
   const kept = [
     ...done.refused.map(({ id, reason }) => ({
       id,
@@ -139,6 +152,34 @@ interface InTurn {
   section: { readonly value: unknown } | undefined;
   /** How many ids were judged before a failure that is no refusal. */
   reached: number;
+}
+
+/**
+ * Every variable asked removed in one write, where each is stored and none
+ * may not go; nothing where the write is refused or fails, which leaves each
+ * to be judged on its own.
+ */
+async function removedTogether(
+  ids: readonly string[],
+  names: ReadonlyMap<string, string>,
+  { removeAll }: Pick<CleanUpEach, "removeAll">
+): Promise<InTurn | undefined> {
+  if (removeAll === undefined || ids.some(id => !names.has(id))) {
+    return undefined;
+  }
+  try {
+    const all = await removeAll(ids);
+    return {
+      removed: [...ids],
+      refused: [],
+      taken: [...all.taken],
+      section: { value: all.section },
+      reached: ids.length,
+    };
+  } catch {
+    // Judged again one at a time, which says which one is in use and why.
+    return undefined;
+  }
 }
 
 /**
