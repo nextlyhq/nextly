@@ -30,6 +30,7 @@
  * @module next-site-frame
  */
 import type { StoredPageParts } from "@nextlyhq/blocks-engine";
+import { unstable_rethrow } from "next/navigation";
 import {
   cachedFind,
   failRenderWhenUnavailable,
@@ -158,6 +159,11 @@ export function createSiteFrame(config: BlocksPageConfig): {
         }
       );
     } catch (error) {
+      // Next.js's own control flow first (a dynamic bail-out, an aborted
+      // prerender, a redirect, a not-found): those are no failure of the
+      // frame, and caught here a bail-out would be kept as a page without
+      // its header that never heals.
+      unstable_rethrow(error);
       // `"keep-last-good"`, while the site serves: a kept render fails, so
       // Next.js keeps the last good version. Never during `next build`.
       if (
@@ -310,5 +316,13 @@ async function keepBriefly(config: BlocksPageConfig): Promise<void> {
     tags: [],
     keyParts: ["nextly-frame-degraded", config.cacheScope ?? ""],
     revalidate: DEGRADED_LIFETIME_SECONDS,
-  }).catch(() => undefined);
+  }).catch((error: unknown) => {
+    // Next.js's own control flow goes on to the render, as above.
+    unstable_rethrow(error);
+    // The page is then kept as long as Next.js keeps it otherwise, so say so.
+    warnAtMostEvery(
+      "frame-keep-briefly-failed",
+      `[site frame] A page drawn without its header and footer could not be given a one-minute lifetime, so it may be kept longer: ${reasonOf(error)}`
+    );
+  });
 }

@@ -861,9 +861,6 @@ export function blocksRouteParts(
         forms: forms?.page,
         // The frame's page has no entry to name its address: its own `path`.
         pageAddress: drawn.path,
-        // Where the route draws a skip link, the id a block's own `main`
-        // takes, so the link reaches it.
-        ...(bound.main === true ? { mainLandmarkId: MAIN_CONTENT_ID } : {}),
       });
 
       // Each self-hosted font drawn at its file's current version, read
@@ -989,8 +986,17 @@ export function blocksRouteParts(
           ? {}
           : { bindings, onBindingIssues: bindingIssueLog(context) }),
       };
+      // A page whose own blocks draw its `main`, where the route draws the
+      // skip link: that `main` takes the link's target id. Handed to the
+      // page's content alone, never to the header's or footer's blocks.
+      const ownMain =
+        bound.main === true &&
+        holdsOwnMain(document, page.prepared, definitions);
       const pageProps: PageRendererElementProps = {
         ...shared,
+        ...(ownMain && shared.context !== undefined
+          ? { context: { ...shared.context, mainLandmarkId: MAIN_CONTENT_ID } }
+          : {}),
         document,
         styles: resolved,
         // Spread conditionally: a page holding no instance resolves to an
@@ -1039,7 +1045,7 @@ export function blocksRouteParts(
                       bound.skipLinkLabel,
                       context.locale
                     ),
-                    wrap: !holdsOwnMain(document, page.prepared, definitions),
+                    wrap: !ownMain,
                   }
                 : undefined,
           }),

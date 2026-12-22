@@ -120,6 +120,16 @@ const COMPONENTS: Record<string, unknown> = {
       },
     },
   ]),
+  // A header whose own Section is set to draw a `main`.
+  "main-section-header": definition([
+    {
+      id: "hs",
+      type: "core/section",
+      version: 1,
+      props: { as: "main" },
+      slots: { default: [heading("hh", "Header in a main")] },
+    },
+  ]),
   // The same heading with no binding: its stored words are drawn.
   "unbound-header": definition([heading("tu", "Literal title")]),
   // A heading bound to the page's title: a page written in code has none.
@@ -249,9 +259,10 @@ async function framedStreamed(props: Record<string, unknown>): Promise<string> {
 /** A page of the route, as HTML. */
 async function routed(
   content: BlockDocument,
-  extra: Record<string, unknown> = {}
+  extra: Record<string, unknown> = {},
+  defaultHeader = "main-header"
 ): Promise<string> {
-  const reader = siteReader();
+  const reader = siteReader(defaultHeader);
   reader.find.mockImplementation(async (args: FindArgs) => {
     if (args.collection === "pages") {
       return {
@@ -259,7 +270,7 @@ async function routed(
         meta: {},
       };
     }
-    return await siteReader().find(args);
+    return await siteReader(defaultHeader).find(args);
   });
   const route = createBlocksPage(PAGES(reader, extra) as never);
   const element = await throughBoundary(
@@ -528,6 +539,45 @@ describe("the site frame while Nextly is unavailable", () => {
     ).toBe(true);
   });
 
+  it("leaves Next.js's own control flow to Next.js: a dynamic bail-out rejects, never degrades", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const bailOut = Object.assign(new Error("Dynamic server usage"), {
+      digest: "DYNAMIC_SERVER_USAGE",
+    });
+    // Thrown from inside the frame's own try, as a draft-mode read under a
+    // static render throws it.
+    vi.mocked(requireNextlyOnceStarted).mockRejectedValueOnce(bailOut);
+    const pages = { ...PAGES(), nextly: undefined };
+    await expect(framed({}, pages as never)).rejects.toBe(bailOut);
+    expect(keptBriefly()).toHaveLength(0);
+    expect(
+      warn.mock.calls.some(call => String(call[0]).includes("[site frame]"))
+    ).toBe(false);
+  });
+
+  it("says so when the page drawn without its frame can't be kept briefly", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.stubEnv("NODE_ENV", "production");
+    cached.mockImplementation((options: { keyParts: string[] }) => {
+      if (options.keyParts.includes("nextly-frame-degraded")) {
+        throw new Error("the cache is away");
+      }
+    });
+    try {
+      const html = await framed({}, failingPages());
+      expect(html).toContain("Coded page");
+      expect(
+        warn.mock.calls.some(
+          call =>
+            String(call[0]).includes("one-minute lifetime") &&
+            String(call[0]).includes("the cache is away")
+        )
+      ).toBe(true);
+    } finally {
+      cached.mockReset();
+    }
+  });
+
   it("says so at most once a minute, however many pages fail", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     vi.stubEnv("NODE_ENV", "production");
@@ -584,5 +634,29 @@ describe("the page route's main landmark", () => {
     // The skip link stays, and the block's own main is its target.
     expect(count(html, SKIP)).toBe(1);
     expect(html).toMatch(/<main[^>]*id="main-content"[^>]*tabindex="-1"/);
+  });
+
+  it("gives the skip link's target to the page's own main alone, never a header's", async () => {
+    const ownMain = await routed(
+      doc([
+        {
+          id: "s",
+          type: "core/section",
+          version: 1,
+          props: { as: "main" },
+          slots: { default: [heading("p", "Page body")] },
+        },
+      ]),
+      { main: true },
+      "main-section-header"
+    );
+    expect(count(ownMain, 'id="main-content"')).toBe(1);
+    expect(ownMain.indexOf('id="main-content"')).toBeGreaterThan(
+      ownMain.indexOf("Header in a main")
+    );
+    // A page with no main of its own: the route's, and still one target.
+    const drawnMain = await routed(PAGE, { main: true }, "main-section-header");
+    expect(count(drawnMain, 'id="main-content"')).toBe(1);
+    expect(count(drawnMain, MAIN)).toBe(1);
   });
 });

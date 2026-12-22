@@ -50,6 +50,30 @@ describe("a page's own main", () => {
     expect(holdsOwnMain(page, null, new Map() as DefinitionsById)).toBe(false);
   });
 
+  it("is not found in a definition the page never places", () => {
+    const page = doc([
+      { id: "h", type: "core/heading", version: 1, props: { text: "Hi" } },
+    ]);
+    const definitions = new Map([
+      [
+        "unplaced",
+        {
+          formatVersion: DOCUMENT_FORMAT_VERSION,
+          kind: "component",
+          nodes: [
+            {
+              id: "m",
+              type: "core/section",
+              version: 1,
+              props: { as: "main" },
+            },
+          ],
+        },
+      ],
+    ]) as unknown as DefinitionsById;
+    expect(holdsOwnMain(page, null, definitions)).toBe(false);
+  });
+
   it("is found in the page's own nodes", () => {
     const page = doc([
       { id: "m", type: "core/section", version: 1, props: { as: "main" } },

@@ -13,8 +13,10 @@
  * @module page-landmarks
  */
 import {
+  componentIdsIn,
   walkNodes,
   type BlockDocument,
+  type BlockNode,
   type DefinitionsById,
 } from "@nextlyhq/blocks-engine";
 import { createElement, Fragment, type ReactElement } from "react";
@@ -57,9 +59,10 @@ export function skipLinkWords(
 /**
  * Whether a drawn document holds a `main` of its own: a block anywhere in it
  * whose `as` is `"main"`, as the Section and Container blocks offer. Asked of
- * the composed tree where there is one; else of the stored nodes and every
- * component definition they place, so a `main` inside a placed component is
- * found either way.
+ * the composed tree where there is one; else of the stored nodes and the
+ * component definitions they place (and those place, in turn), so a `main`
+ * inside a placed component is found either way, and one in a definition the
+ * page never places is not.
  */
 export function holdsOwnMain(
   document: BlockDocument,
@@ -69,12 +72,7 @@ export function holdsOwnMain(
   const trees =
     prepared != null
       ? [prepared.presented.nodes]
-      : [
-          document.nodes,
-          ...[...(definitions?.values() ?? [])].map(
-            definition => definition.nodes
-          ),
-        ];
+      : placedTrees(document.nodes, definitions);
   let found = false;
   for (const nodes of trees) {
     walkNodes(nodes, node => {
@@ -82,6 +80,27 @@ export function holdsOwnMain(
     });
   }
   return found;
+}
+
+/**
+ * The stored nodes, and the nodes of each definition they place, followed
+ * through definitions that place others, each once.
+ */
+function placedTrees(
+  nodes: BlockNode[],
+  definitions: DefinitionsById | undefined
+): BlockNode[][] {
+  const trees = [nodes];
+  const seen = new Set<string>();
+  for (let index = 0; index < trees.length; index += 1) {
+    for (const id of componentIdsIn(trees[index] ?? [])) {
+      const definition = definitions?.get(id);
+      if (seen.has(id) || definition === undefined) continue;
+      seen.add(id);
+      trees.push(definition.nodes);
+    }
+  }
+  return trees;
 }
 
 /**
