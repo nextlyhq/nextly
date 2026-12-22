@@ -414,7 +414,18 @@ async function configuredProvider(
   if (first === undefined) return undefined;
   const asked = options.provider?.trim();
   if (asked !== undefined && asked !== "") {
-    const found = providers.find(p => p.id === asked || p.kind === asked);
+    // A provider's own ID first; a kind only where no ID is it, and only
+    // where one provider alone is of that kind.
+    const byId = providers.find(p => p.id === asked);
+    if (byId !== undefined) return byId;
+    const byKind = providers.filter(p => p.kind === asked);
+    if (byKind.length > 1) {
+      throw aiSetupAnswerNeeded(
+        `which of the ${printable(asked).slice(0, 40)} providers to set up`,
+        `--provider with one of their IDs: ${byKind.map(p => p.id).join(", ")}`
+      );
+    }
+    const [found] = byKind;
     if (found !== undefined) return found;
     // The package's own lines for the kind asked, where it offers one.
     const kind = settings.kinds.find(each => each.kind === asked);

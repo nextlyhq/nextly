@@ -674,6 +674,51 @@ describe("nextly ai setup on a site", () => {
     expect(error.what).toContain("manage-ai-settings");
   });
 
+  it("takes --provider as a provider's own ID before a kind", async () => {
+    const { asker } = scripted({}, false);
+    const openai = (id: string, variable: string) => ({
+      id,
+      kind: "openai",
+      key: "environment" as const,
+      variable,
+      proposed: { fast: "gpt-fast" },
+    });
+    const h = harness(asker, {
+      settings: summary({
+        providers: [
+          openai("primary", "PRIMARY_OPENAI_KEY"),
+          openai("openai", "SECONDARY_OPENAI_KEY"),
+        ],
+      }),
+    });
+    const outcome = await runSetup(
+      { yes: true, provider: "openai", test: false },
+      h.deps
+    );
+    expect(outcome.result?.provider).toEqual({ id: "openai", kind: "openai" });
+    expect(h.runs[0]?.input).toMatchObject({ provider: "openai" });
+  });
+
+  it("refuses a kind more than one provider is of, naming their IDs", async () => {
+    const { asker } = scripted({}, false);
+    const openai = (id: string) => ({
+      id,
+      kind: "openai",
+      key: "environment" as const,
+      variable: "OPENAI_API_KEY",
+      proposed: {},
+    });
+    const h = harness(asker, {
+      settings: summary({ providers: [openai("primary"), openai("backup")] }),
+    });
+    const error = await refusalOf(
+      runSetup({ yes: true, provider: "openai" }, h.deps)
+    );
+    expect(error.code).toBe("AI_SETUP_ANSWER_NEEDED");
+    expect(error.next).toContain("primary, backup");
+    expect(h.runs).toEqual([]);
+  });
+
   it("refuses a provider the config doesn't name, in the plugin's own lines for it", async () => {
     const { asker } = scripted({}, false);
     const h = harness(asker, { env: { OPENAI_API_KEY: FAKE_KEY } });
