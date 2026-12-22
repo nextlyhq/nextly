@@ -649,11 +649,37 @@ function OwnRequest({
         <ResultBox result={result} extra={extra} focusOn={answered} />
       )}
       {secret === null ? null : <KeyHandOver secret={secret} />}
+      {view.state === "approved" && !view.running && state.blocked === null ? (
+        // Approved, but its run was never taken up. Approving again resumes
+        // it: the decision route runs an approval the same person left behind.
+        <>
+          {state.sendFailed ? (
+            <p role="alert" className="text-sm leading-5 text-danger-text">
+              It may not have started. Check your connection, then try again.
+            </p>
+          ) : null}
+          <Button
+            type="button"
+            className="h-11 justify-center px-3"
+            disabled={busy !== null}
+            onClick={() => onDecide("approve")}
+          >
+            {busy === "approve" ? (
+              <Loader2
+                className="size-4 motion-safe:animate-spin"
+                aria-hidden
+              />
+            ) : null}
+            Start it now
+          </Button>
+        </>
+      ) : null}
       {view.state === "waiting" ? (
         <>
           {state.sendFailed ? (
             <p role="alert" className="text-sm leading-5 text-danger-text">
-              Your answer wasn’t sent. Check your connection, then try again.
+              Your answer may not have been sent. Check your connection, then
+              try again.
             </p>
           ) : null}
           <p className={META}>{askedFromLine(view, times)}</p>

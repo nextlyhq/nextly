@@ -114,9 +114,58 @@ async function answerOf(
     }
     if (isApiError(error) && error.status === 404) return { kind: "not-found" };
     const blocked = choice === "approve" ? blockedBy(error) : null;
-    return blocked === null
-      ? { ...before, sendFailed: true }
-      : { ...before, blocked, sendFailed: false };
+    if (blocked === null) return unsentAsItStands(about, before);
+    return refusedAsItStands(about, blocked, before);
+  }
+}
+
+/**
+ * An answer whose reply never came. It may have reached the site, which may
+ * have decided and run the request before the reply was lost, so the request
+ * is read again: decided, it is shown as it stands; still open, the page says
+ * the answer may not have been sent and offers the answers again (an answer
+ * repeated for a request decided since is answered as decided already).
+ */
+async function unsentAsItStands(
+  about: string,
+  before: OwnState
+): Promise<ApprovalPageState> {
+  try {
+    const read = await readApproval(about);
+    if (read.view !== "own") {
+      return { kind: "not-you", signedInAs: read.signedInAs };
+    }
+    const open =
+      read.state === "waiting" || (read.state === "approved" && !read.running);
+    return open ? { ...own(read), sendFailed: true } : own(read);
+  } catch {
+    return { ...before, sendFailed: true };
+  }
+}
+
+/**
+ * A refused approval, against the request as it now stands. The route checks
+ * the person may approve before it looks at the request, so a page left open
+ * while the request was decided elsewhere is refused rather than told it was
+ * decided: it is read again, and the refusal is shown only while the request
+ * can still be approved or started.
+ */
+async function refusedAsItStands(
+  about: string,
+  blocked: ApprovalBlocked,
+  before: OwnState
+): Promise<ApprovalPageState> {
+  try {
+    const read = await readApproval(about);
+    if (read.view !== "own") {
+      return { kind: "not-you", signedInAs: read.signedInAs };
+    }
+    const open =
+      read.state === "waiting" || (read.state === "approved" && !read.running);
+    return open ? { ...own(read), blocked, sendFailed: false } : own(read);
+  } catch {
+    // Unread: the refusal is still true of what the page shows.
+    return { ...before, blocked, sendFailed: false };
   }
 }
 
@@ -204,9 +253,15 @@ export function useApprovalRequest(id: string): {
   }, [id, attempt]);
 
   // An approved request still running is read again until it ends. A read
-  // that fails leaves the page as it is, and the next one tries again.
+  // that fails leaves the page as it is, and the next one tries again. One
+  // approved but not running was never taken up: reading it again changes
+  // nothing, so the page offers to start it instead.
   const runningView =
-    state.kind === "own" && state.view.state === "approved" ? state.view : null;
+    state.kind === "own" &&
+    state.view.state === "approved" &&
+    state.view.running
+      ? state.view
+      : null;
   useEffect(() => {
     if (runningView === null) return;
     let current = true;

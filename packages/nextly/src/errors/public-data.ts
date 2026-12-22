@@ -97,10 +97,14 @@ export type ReleaseProblemsPublicData = {
  *   components are kept per language and hold shared parts a change edited,
  *   which each language's copy would write over the others'. Publishing one
  *   language at a time settles it.
+ * - `restored-text-not-placed`: a version restored before an update left its
+ *   text for these fields without a language, and `locales` wait without a
+ *   text of their own. Restoring it again, or typing the text in, settles it.
  *
  * @experimental
  */
 export type SharedFieldsConflictReason =
+  | "restored-text-not-placed"
   | "shared-fields-out-of-date"
   | "shared-edits-unordered"
   | "shared-edits-unmergeable";
@@ -117,6 +121,8 @@ export type SharedFieldsConflictPublicData = {
   reason: SharedFieldsConflictReason;
   fields: string[];
   hiddenCount?: number;
+  /** The languages it is over, those the caller may read, where the reason names any. */
+  locales?: string[];
 };
 
 /**

@@ -36,7 +36,7 @@ Checked against `nextly` 0.0.2-alpha.67 with Next.js 16.4. Run
 npx create-nextly-app@alpha          # npm
 pnpm dlx create-nextly-app@alpha     # pnpm
 yarn dlx create-nextly-app@alpha     # yarn 2 and later
-yarn create nextly-app               # yarn 1 (Classic): no tag; installs `latest`, the current release
+yarn create nextly-app               # yarn 1 (Classic): takes no tag; installs `latest`, which can be older than `@alpha`
 bunx create-nextly-app@alpha         # bun
 ```
 

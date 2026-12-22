@@ -395,6 +395,65 @@ describe("a request for an API key", () => {
   });
 });
 
+describe("an approval whose run never started", () => {
+  it("offers to start it, reads it no more while it waits, and starts it with one approval", async () => {
+    read = () =>
+      Promise.resolve(
+        request({ state: "approved", running: false, ...DECIDED })
+      );
+    open();
+    const box = await resultBox();
+    expect(box).toHaveTextContent("It hasn’t started");
+    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Don’t allow" })).toBeNull();
+    // Nothing is running, so the page doesn't read it again on its own.
+    await act(() => new Promise(resolve => setTimeout(resolve, 3_300)));
+    expect(calls).toEqual(["read req-1"]);
+
+    await userEvent.click(screen.getByRole("button", { name: "Start it now" }));
+    expect(await screen.findByText("Done")).toBeInTheDocument();
+    expect(calls).toEqual(["read req-1", "approve req-1"]);
+  }, 10_000);
+});
+
+describe("starting an approval that a permission change now blocks", () => {
+  it("says why and stops offering to start it", async () => {
+    read = () =>
+      Promise.resolve(
+        request({ state: "approved", running: false, ...DECIDED })
+      );
+    decision = () =>
+      Promise.reject(
+        refusal(403, "FORBIDDEN", { approvalBlocked: "permission" })
+      );
+    open();
+    await resultBox();
+    await userEvent.click(screen.getByRole("button", { name: "Start it now" }));
+    expect(
+      await screen.findByText("You can’t start this now")
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Start it now" })).toBeNull();
+    expect(calls).toEqual(["read req-1", "approve req-1", "read req-1"]);
+  });
+});
+
+describe("a refusal answered for a page that went stale", () => {
+  it("reads the request again and shows how it stands, not the refusal", async () => {
+    open();
+    const approve = await screen.findByRole("button", { name: "Approve" });
+    // Meanwhile it ran from another device, then the permission was removed.
+    decision = () =>
+      Promise.reject(
+        refusal(403, "FORBIDDEN", { approvalBlocked: "permission" })
+      );
+    read = () => Promise.resolve(request({ state: "ran", ...DECIDED }));
+    await userEvent.click(approve);
+    expect(await screen.findByText("Done")).toBeInTheDocument();
+    expect(calls).toEqual(["read req-1", "approve req-1", "read req-1"]);
+    expect(screen.queryByText("You can’t approve this now")).toBeNull();
+  });
+});
+
 describe("a decision made already", () => {
   it("shows the request as it stands, never an error, and says when the tap didn't count", async () => {
     decision = () => Promise.reject(refusal(409, "CONFLICT"));
@@ -453,7 +512,13 @@ describe("an approval the server can't take now", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "Don’t allow" }));
     expect(await screen.findByText("Not allowed")).toBeInTheDocument();
-    expect(calls).toEqual(["read req-1", "approve req-1", "refuse req-1"]);
+    // The refusal reads the request again, to show it against how it stands.
+    expect(calls).toEqual([
+      "read req-1",
+      "approve req-1",
+      "read req-1",
+      "refuse req-1",
+    ]);
   });
 
   it.each([
@@ -472,16 +537,29 @@ describe("an approval the server can't take now", () => {
     expect(screen.getByRole("button", { name: "Don’t allow" })).toBeEnabled();
   });
 
-  it("says an answer that couldn't be sent wasn't, and keeps both answers", async () => {
+  it("says an answer may not have been sent when the request still waits, and keeps both answers", async () => {
     decision = () => Promise.reject(new TypeError("Failed to fetch"));
     open();
     await userEvent.click(
       await screen.findByRole("button", { name: "Approve" })
     );
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Your answer wasn’t sent."
+      "Your answer may not have been sent. Check your connection, then try again."
     );
     expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled();
+    // The request is read again before the answers are offered again.
+    expect(calls).toEqual(["read req-1", "approve req-1", "read req-1"]);
+  });
+
+  it("shows the request as it stands when the answer reached the site but its reply was lost", async () => {
+    open();
+    const approve = await screen.findByRole("button", { name: "Approve" });
+    decision = () => Promise.reject(new TypeError("Failed to fetch"));
+    read = () => Promise.resolve(request({ state: "ran", ...DECIDED }));
+    await userEvent.click(approve);
+    expect(await screen.findByText("Done")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Don’t allow" })).toBeNull();
   });
 });
 

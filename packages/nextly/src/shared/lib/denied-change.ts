@@ -132,6 +132,12 @@ export interface PromotionAccessInput {
    * that has no schema to hand.
    */
   authoredFieldNames?: ReadonlySet<string>;
+  /**
+   * What the definitions say of a field: whether it offers several field groups, where alone the
+   * one instance in a list and by itself are the same value, and whether it holds field groups at
+   * all. Omitted, no shapes are lined up.
+   */
+  definitions?: ShapeDefinitions;
   slug: string;
   /** The language being published, for the log context; `null` when there is none. */
   locale?: string | null;
@@ -144,8 +150,28 @@ export interface PromotionAccessInput {
  * whole pending change or none of it.
  */
 export async function resolvePromotedDocument(
-  input: PromotionAccessInput
+  asked: PromotionAccessInput
 ): Promise<Record<string, unknown>> {
+  // The four documents come from a read, a draft and a request, which need not hold a field's one
+  // instance in the same shape; a path of one would then be no path of another. Lined up only where
+  // the definitions say the field offers several field groups: elsewhere, a JSON value among them,
+  // a list of one is not the object, and changing one into the other is a change.
+  const { definitions } = asked;
+  const alike = (document: Record<string, unknown>) =>
+    definitions === undefined
+      ? document
+      : (inShapeOf(document, asked.before, {
+          definitions,
+          path: [],
+        }) as Record<string, unknown>);
+  const input: PromotionAccessInput = {
+    ...asked,
+    live: alike(asked.live),
+    ...(asked.pending === undefined ? {} : { pending: alike(asked.pending) }),
+    ...(asked.callerSupplied === undefined
+      ? {}
+      : { callerSupplied: alike(asked.callerSupplied) }),
+  };
   // Deep copies, because the rules delete in place and a shallow one shares
   // every nested group, repeater row and component with the original: the
   // deletion would land on both and leave nothing to compare against.
@@ -249,7 +275,9 @@ export async function keepDeniedAtStored(input: {
   await input.applyRules(permitted);
   const stored: Record<string, unknown> = {};
   for (const key of Object.keys(input.update)) {
-    if (hasOwn(input.stored, key)) stored[key] = input.stored[key];
+    if (hasOwn(input.stored, key)) {
+      stored[key] = inShapeOf(input.stored[key], input.update[key]);
+    }
   }
   // Judged too, so a denied child the update omits is told from an allowed
   // one it deletes: only the first is put back.
@@ -867,7 +895,7 @@ function restoreDenied(
   }
   if (!isRecord(before)) return before;
   // The rules removed this whole level, so the row keeps what it has.
-  if (!isRecord(permitted)) return live;
+  if (!isRecord(permitted)) return asStored(live);
   return restoreRecord(
     before,
     permitted,
@@ -885,7 +913,7 @@ function restoreArray(
   settled?: WeakSet<object>
 ): unknown {
   // The rules removed the whole list, so the row keeps what it has.
-  if (!Array.isArray(permitted)) return live;
+  if (!Array.isArray(permitted)) return asStored(live);
   // Paired by row identity, not by position: a list that is merely reordered
   // pairs each row with whatever row now sits at its index, and a denied value
   // taken from there is written onto a row it never belonged to — the
@@ -924,7 +952,7 @@ function keepDeniedLiveOnlyRows(
   for (const [index, row] of rows.entries()) {
     if (paired.has(index)) continue;
     if (!removedAValue(row, itemAt(permittedLive, index))) continue;
-    out.splice(Math.min(index, out.length), 0, row);
+    out.splice(Math.min(index, out.length), 0, asStored(row));
   }
 }
 
@@ -1012,6 +1040,140 @@ function idIndex(
 }
 
 /**
+ * `value` with each field that holds one of several field groups in the shape `like` holds it in:
+ * a read gives the one instance in a list, and the form sends the instance itself. Every comparison
+ * here goes by key and by row, so in two shapes the same instance would read as one taken out and
+ * another added. Only a value that names its field group is one; every other is left as it is.
+ */
+function inShapeOf(
+  value: unknown,
+  like: unknown,
+  where: ShapePlace = { path: [] }
+): unknown {
+  const given = Array.isArray(value) === Array.isArray(like);
+  const shaped = given ? value : inOtherShape(value, like, where);
+  const lined =
+    Array.isArray(shaped) && Array.isArray(like)
+      ? rowsInShapeOf(shaped, like, where)
+      : isRecord(shaped) && isRecord(like)
+        ? fieldsInShapeOf(shaped, like, where)
+        : shaped;
+  if (lined !== value && typeof lined === "object" && lined !== null) {
+    storedAs.set(lined, value);
+  }
+  return lined;
+}
+
+/**
+ * What each value {@link inShapeOf} lined up was before: the shapes are lined up only to be
+ * compared, and a value the rules deny goes back as it is stored. Without the definitions here,
+ * an object that names a field group could be a JSON value's, where a list of one is not the object.
+ */
+const storedAs = new WeakMap<object, unknown>();
+
+/** `value` as it was before it was lined up, or as it is. */
+function asStored(value: unknown): unknown {
+  return typeof value === "object" && value !== null && storedAs.has(value)
+    ? storedAs.get(value)
+    : value;
+}
+
+/**
+ * Where a value sits, for the definitions to say whether its field offers several field groups:
+ * the field group whose instance holds it (none for the document's own fields) and the field's
+ * name through the plain groups and repeaters around it, rows left out. Without the definitions, a
+ * value that names a field group is taken for one by its shape alone.
+ */
+interface ShapePlace {
+  readonly definitions?: ShapeDefinitions;
+  readonly owner?: string;
+  readonly path: readonly string[];
+}
+
+/**
+ * What the definitions say of the field at `path` of the field group `owner`, or of the document
+ * where there is none: the field's name through the plain groups and repeaters around it.
+ */
+export interface ShapeDefinitions {
+  /** Whether the field offers several field groups and holds one. */
+  readonly oneOfSeveral: (
+    owner: string | undefined,
+    path: readonly string[]
+  ) => boolean;
+  /**
+   * Whether the field holds field groups at all. Only in such a field is a value that names a field
+   * group an instance of it, whose fields are that group's; inside a JSON value it is JSON.
+   */
+  readonly holdsGroups: (
+    owner: string | undefined,
+    path: readonly string[]
+  ) => boolean;
+}
+
+/** One instance out of its list, or in one, where `like` holds it so; anything else as it is. */
+function inOtherShape(
+  value: unknown,
+  like: unknown,
+  where: ShapePlace
+): unknown {
+  if (
+    where.definitions &&
+    !where.definitions.oneOfSeveral(where.owner, where.path)
+  ) {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    const [one] = value as unknown[];
+    return value.length === 1 && isRecord(like) && isInstance(one)
+      ? one
+      : value;
+  }
+  return Array.isArray(like) && like.length === 1 && isInstance(value)
+    ? [value]
+    : value;
+}
+
+function rowsInShapeOf(
+  rows: readonly unknown[],
+  like: readonly unknown[],
+  where: ShapePlace
+): unknown[] {
+  const pairing = rowPairing(rows, like);
+  return rows.map((row, index) => {
+    const at = pairing(index);
+    return at === undefined ? row : inShapeOf(row, like[at], where);
+  });
+}
+
+function fieldsInShapeOf(
+  value: Record<string, unknown>,
+  like: Record<string, unknown>,
+  where: ShapePlace
+): Record<string, unknown> {
+  // Inside an instance, its fields are its field group's: where the definitions say the field
+  // holding it holds field groups. A JSON value's object that names one is the JSON's own.
+  const named = readFieldGroupType(value) ?? readFieldGroupType(like);
+  const group =
+    named !== undefined &&
+    (where.definitions?.holdsGroups(where.owner, where.path) ?? true)
+      ? named
+      : undefined;
+  const out: Record<string, unknown> = {};
+  for (const key of Object.keys(value)) {
+    const held = value[key];
+    const at: ShapePlace =
+      group === undefined
+        ? { ...where, path: [...where.path, key] }
+        : { ...where, owner: group, path: [key] };
+    assign(out, key, hasOwn(like, key) ? inShapeOf(held, like[key], at) : held);
+  }
+  return out;
+}
+
+const isInstance = (value: unknown): boolean =>
+  isRecord(value) && readFieldGroupType(value) !== undefined;
+
+/**
  * The row as an update leaves it: its stored values, with every change the
  * writer is allowed to make laid over them.
  *
@@ -1080,7 +1242,7 @@ function restoreRecord(
       );
     } else if (live && hasOwn(live, key)) {
       // Denied: the row keeps what it has.
-      assign(out, key, live[key]);
+      assign(out, key, asStored(live[key]));
     }
   }
   keepDeniedLiveOnlyKeys(out, before, live, permittedLive);
@@ -1105,7 +1267,7 @@ function keepDeniedLiveOnlyKeys(
   for (const key of Object.keys(live)) {
     if (hasOwn(before, key)) continue;
     if (!holdsDenied(live[key], permittedLive, key)) continue;
-    assign(out, key, live[key]);
+    assign(out, key, asStored(live[key]));
   }
 }
 

@@ -1,0 +1,25 @@
+---
+title: AI_KEY_REFUSED
+description: "A key test found an AI provider refusing its key: the key is revoked, mistyped, or not one the provider accepts."
+---
+
+## Cause
+
+A key test found an AI provider refusing its key: the key is revoked, mistyped, or not one the provider accepts.
+
+A provider refuses a key it doesn't recognise: one revoked at the provider, mistyped, copied with a character missing, or made for another provider. `nextly ai test` and Test my key in **Settings › AI** say which variable the key is read from, or that it is the key saved in the AI settings. The key itself is never shown.
+
+## Fix
+
+- Make a new key at the provider if the old one was revoked.
+- Put it in the variable the message names (`OPENAI_API_KEY`, for example) where the site runs, or enter it in **Settings › AI** if it is saved there.
+- Run `nextly ai test` again.
+
+## Example
+
+```text
+✗ The key was refused. Check OPENAI_API_KEY.
+  Why:  The provider answered the key test's request by refusing its key (a 401, or its own code for a bad key). Every request with that key would be refused the same way, so no AI task can use the provider until the key is fixed.
+  Next: Set a working key in the variable the message names, where the site runs, or enter it again in Settings › AI, then test again with `nextly ai test`.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-key-refused  (AI_KEY_REFUSED)
+```

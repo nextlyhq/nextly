@@ -30,6 +30,7 @@ import { warnAboutLateQueuedEmail } from "../domains/email/queued-email-warning"
 import { getEmailProviderRegistry } from "../domains/email/services/email-provider-registry";
 import { ownershipFromConfig } from "../domains/email/template-ownership";
 import { recordSiteFirstStarted } from "../domains/health/scheduled-work-times";
+import { catchUpSchemaChangeNotices } from "../domains/schema/journal/schema-change-notice";
 import { provisionUserFieldStorage } from "../domains/users/services/provision-user-field-storage";
 
 import { isProductionStart } from "./production-start";
@@ -397,5 +398,18 @@ export async function runPostInitTasks(): Promise<void> {
     await warnAboutLateQueuedEmail(getService("adapter"), getService("logger"));
   } catch {
     // The adapter or the logger is not registered; there is nothing to check.
+  }
+
+  // The super admins hear of schema changes applied to production's database
+  // while this site was not running to journal them, such as a deploy's
+  // `nextly migrate`. In the background, after the start: one stamp read on
+  // any other database, one indexed journal read on production's. Not in
+  // `next build`, which writes nothing.
+  if (!building) {
+    try {
+      await catchUpSchemaChangeNotices("start");
+    } catch {
+      // It never throws; a failure is its own to log.
+    }
   }
 }

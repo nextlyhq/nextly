@@ -240,10 +240,27 @@ export interface RanRow {
   mark: string;
 }
 
-/** Each operation of the request, and whether its run went on. */
+/**
+ * The code an operation ends with when it stopped where its target had
+ * changed since the request was asked. Its writes before that point stay, so
+ * the request ends out of date with part of it done.
+ */
+const STOPPED_AT_CHANGED_TARGET = "OPERATION_STOPPED_AT_CHANGED_TARGET";
+
+/**
+ * Each operation of the request, and whether its run went on. One that
+ * stopped at a changed target counts as having run part-way: its earlier
+ * writes stay.
+ */
 function whichRan(view: ApprovalPageView): RanRow[] {
+  // A run the site stopped in the middle of keeps no result for the operation
+  // it was in, which may have written before it stopped: that one is not
+  // known, and only those after it are known unchanged.
+  const unknownAt = interrupted(view) ? (view.result ?? []).length : -1;
   return view.operations.map((operation, index) => {
-    const ran = wentOn(view.result?.[index]?.status);
+    const result = view.result?.[index];
+    const stoppedThere = result?.error?.code === STOPPED_AT_CHANGED_TARGET;
+    const ran = wentOn(result?.status) || stoppedThere;
     const { summary } = operation;
     const done = summary === null ? "Ran" : upperFirst(pastOf(summary.action));
     return {
@@ -252,9 +269,28 @@ function whichRan(view: ApprovalPageView): RanRow[] {
           ? `nextly ${operation.command.join(" ")}`
           : `${summary.action} ${counted(summary.count, summary.unit)}`,
       ran,
-      mark: ran ? done : "Not changed",
+      mark: stoppedThere
+        ? "Stopped part-way"
+        : ran
+          ? done
+          : index === unknownAt
+            ? "Not known"
+            : "Not changed",
     };
   });
+}
+
+/** The code a run ends with when the site stopped while it was running. */
+const RUN_INTERRUPTED = "APPROVAL_RUN_INTERRUPTED";
+
+/** Whether the site stopped while the request's run was in an operation. */
+function interrupted(view: ApprovalPageView): boolean {
+  return view.errorCode === RUN_INTERRUPTED;
+}
+
+/** Whether any of the request's run went on, so some of its changes stay. */
+function keptChanges(view: ApprovalPageView): boolean {
+  return whichRan(view).some(row => row.ran);
 }
 
 /** Why a run stopped, as the end of "then it stopped: …". */
@@ -263,7 +299,6 @@ const STOP_REASONS: Readonly<Record<string, string>> = {
   APPROVAL_CALLER_SIGNED_OUT: "the sign-in it ran as was signed out",
   APPROVAL_CALLER_DEACTIVATED: "the account it ran for was deactivated",
   APPROVAL_CALLER_GONE: "the sign-in it ran as no longer exists",
-  APPROVAL_RUN_INTERRUPTED: "the site stopped before it finished",
 };
 
 /** Why the run stopped: the site's reason for its code, else the run's own words. */
@@ -326,7 +361,7 @@ function failedOrLostResult(
   view: ApprovalPageView,
   times: ApprovalTimes
 ): ApprovalResult {
-  return handsOver(view) && view.errorCode === "APPROVAL_RUN_INTERRUPTED"
+  return handsOver(view) && interrupted(view)
     ? lostHandOverResult(view, times)
     : failedResult(view, times);
 }
@@ -336,9 +371,10 @@ function failedResult(
   view: ApprovalPageView,
   times: ApprovalTimes
 ): ApprovalResult {
-  const reason = stopReason(view);
   const told = `${askerAtStart(view)} has been told.`;
   const ran = whichRan(view).filter(operation => operation.ran).length;
+  if (interrupted(view)) return interruptedResult(view, times, ran, told);
+  const reason = stopReason(view);
   if (ran === 0) {
     return {
       tone: "warning",
@@ -382,6 +418,50 @@ function failedResult(
   };
 }
 
+/**
+ * The words for a run the site stopped in the middle of. The operation it was
+ * in may have written before it stopped, so nothing past what is known to have
+ * run is said to be unchanged, and the person is sent to the Activity log
+ * before asking again.
+ */
+function interruptedResult(
+  view: ApprovalPageView,
+  times: ApprovalTimes,
+  ran: number,
+  told: string
+): ApprovalResult {
+  const check = `${approvedBy(view, times)} Check the Activity log before you ask again: what ran is recorded there.`;
+  const title = "The site stopped before it finished";
+  if (ran === 0) {
+    return {
+      tone: "warning",
+      title,
+      lines: [
+        `It stopped while it was running, so some of it may have been done. ${told}`,
+        check,
+      ],
+    };
+  }
+  const kinds = wordedKinds(view);
+  const kind = kinds?.length === 1 ? kinds[0] : null;
+  let first: string;
+  if (kind === null) {
+    const total = view.operations.length;
+    first = `${ran} of ${total} steps ran, then the site stopped before it finished. The rest may or may not have been changed.`;
+  } else {
+    const done = view.operations.reduce(
+      (sum, operation, index) =>
+        wentOn(view.result?.[index]?.status)
+          ? sum + (operation.summary?.count ?? 0)
+          : sum,
+      0
+    );
+    const left = kind.count - done;
+    first = `${done} of ${counted(kind.count, kind.unit)} ${done === 1 ? "was" : "were"} ${pastOf(kind.action)}, then the site stopped before it finished. The other ${left} may or may not have been changed.`;
+  }
+  return { tone: "warning", title, lines: [`${first} ${told}`, check] };
+}
+
 /** "You can still say no. Otherwise it ends at 11:42." */
 function stillWaits(times: ApprovalTimes): string {
   return `You can still say no. Otherwise it ends at ${times.ends}.`;
@@ -399,13 +479,21 @@ export function blockedResult(
   times: ApprovalTimes,
   site: string
 ): ApprovalResult {
+  // A request still waiting can be refused, and ends on its own; one approved
+  // whose run never started (refused again on "Start it now") can do neither,
+  // so it is told it can't start until what blocks it changes.
+  const starting = view.state === "approved";
+  const verb = starting ? "started" : "approved";
+  const after = starting
+    ? "It can’t be started until that changes."
+    : stillWaits(times);
   if (blocked.reason === "ai-access-off") {
     return {
       tone: "warning",
       title: "AI access is Off on this site",
       lines: [
-        `An owner turned it Off after ${askerOf(view)} asked, so agents’ requests can’t be approved now. Nothing was changed.`,
-        `${stillWaits(times)} An owner can turn AI access back on in Settings › AI › Access.`,
+        `An owner turned it Off after ${askerOf(view)} asked, so agents’ requests can’t be ${verb} now. Nothing was changed.`,
+        `${after} An owner can turn AI access back on in Settings › AI › Access.`,
       ],
     };
   }
@@ -414,16 +502,18 @@ export function blockedResult(
       tone: "warning",
       title: "AI access is off where this site is deployed",
       lines: [
-        "So agents’ requests can’t be approved. Nothing was changed. Only the site’s deploy settings can change this.",
-        stillWaits(times),
+        `So agents’ requests can’t be ${verb}. Nothing was changed. Only the site’s deploy settings can change this.`,
+        after,
       ],
     };
   }
   if (blocked.reason === "other") {
     return {
       tone: "warning",
-      title: "You can’t approve this now",
-      lines: [blocked.message, stillWaits(times)],
+      title: starting
+        ? "You can’t start this now"
+        : "You can’t approve this now",
+      lines: [blocked.message, after],
     };
   }
   const kind = wordedKinds(view)?.[0];
@@ -433,10 +523,10 @@ export function blockedResult(
       : `${lowerFirst(kind.action)} ${kind.unit.other}`;
   return {
     tone: "warning",
-    title: "You can’t approve this now",
+    title: starting ? "You can’t start this now" : "You can’t approve this now",
     lines: [
       `Your permissions changed after ${askerOf(view)} asked. You can no longer ${what}. Nothing was changed.`,
-      `${stillWaits(times)} If this looks wrong, ask an owner of ${site}.`,
+      `${after} If this looks wrong, ask an owner of ${site}.`,
     ],
   };
 }
@@ -458,6 +548,19 @@ export function resultOf(
     case "waiting":
       return null;
     case "approved":
+      // Approved but never taken up: the site stopped between recording the
+      // approval and starting its run. Nothing ran, and approving again (the
+      // page's "Start it now") resumes it.
+      if (!view.running) {
+        return {
+          tone: "warning",
+          title: "It hasn’t started",
+          lines: [
+            `You approved this${whereAndWhen(view, times)}, but it hasn’t started, so nothing was changed yet.`,
+            `Start it now to run it. ${askerAtStart(view)} is still waiting.`,
+          ],
+        };
+      }
       return {
         tone: "running",
         title: "Running",
@@ -467,6 +570,19 @@ export function resultOf(
         ],
       };
     case "ran":
+      // A long operation's run ends once its background job is queued
+      // (`started`), not when the job has made its changes: say it carries on
+      // there, rather than that it is done.
+      if ((view.result ?? []).some(item => item.status === "started")) {
+        return {
+          tone: "running",
+          title: "Handed to a background job",
+          lines: [
+            `${runningSentence(view)} It carries on in the background, and ${asker} has been told.`,
+            `${approvedBy(view, times)} You can follow it in Jobs; how it ends is in the Activity log.`,
+          ],
+        };
+      }
       return {
         tone: "done",
         title: "Done",
@@ -526,6 +642,18 @@ export function resultOf(
         view.agent === null
           ? "Make a new request from your command line."
           : `Ask ${view.agent} to make a new request.`;
+      // Part of it may have run before it stopped at a changed target, and
+      // what ran stays: saying nothing changed would have it asked for again.
+      if (keptChanges(view)) {
+        return {
+          tone: "warning",
+          title: "It stopped where something had changed",
+          lines: [
+            `Something changed since ${askerOf(view)} asked${what}. It stopped there, and what ran before that stays. ${askerAtStart(view)} has been told.`,
+            `${approvedBy(view, times)} What ran is in the Activity log. If you still want the rest, ${lowerFirst(next)}`,
+          ],
+        };
+      }
       return {
         tone: "warning",
         title: "This request is out of date",
@@ -563,12 +691,15 @@ export function tapNotUsed(
   return null;
 }
 
-/** Whether a request's words are dimmed: it ended without anything changing. */
-export function isDimmed(view: Pick<ApprovalPageView, "state">): boolean {
+/**
+ * Whether a request's words are quietened: it ended without anything
+ * changing. One out of date after part of it ran is not, since what ran stays.
+ */
+export function isDimmed(view: ApprovalPageView): boolean {
   return (
     view.state === "withdrawn" ||
     view.state === "expired" ||
-    view.state === "out of date"
+    (view.state === "out of date" && !keptChanges(view))
   );
 }
 
@@ -583,7 +714,7 @@ export function isDimmed(view: Pick<ApprovalPageView, "state">): boolean {
 export function requestListOf(
   view: ApprovalPageView
 ): { kind: "plan"; lines: string[] } | { kind: "ran"; rows: RanRow[] } | null {
-  if (view.state === "failed") {
+  if (view.state === "failed" || view.state === "out of date") {
     const rows = whichRan(view);
     return rows.some(row => row.ran) ? { kind: "ran", rows } : null;
   }
@@ -604,7 +735,11 @@ export function boxOf(
   site: string,
   keyShown = false
 ): ApprovalResult | null {
-  if (view.state !== "waiting") return resultOf(view, times, keyShown);
+  // An approved request whose restart was refused says why, as one waiting does.
+  const stalled = view.state === "approved" && !view.running;
+  if (view.state !== "waiting" && !(stalled && blocked !== null)) {
+    return resultOf(view, times, keyShown);
+  }
   return blocked === null ? null : blockedResult(view, blocked, times, site);
 }
 

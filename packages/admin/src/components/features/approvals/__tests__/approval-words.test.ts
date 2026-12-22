@@ -15,8 +15,11 @@ import type { ApprovalPageView } from "@admin/services/approvalsApi";
 import { request, UNIT } from "./approval-request.fixture";
 import {
   blockedResult,
+  boxOf,
   headingOf,
+  isDimmed,
   pastOf,
+  requestListOf,
   resultOf,
   tapNotUsed,
   type ApprovalTimes,
@@ -111,6 +114,26 @@ describe("the result box", () => {
     });
   });
 
+  it("doesn't say done when the work was handed to a background job", () => {
+    const result = resultOf(
+      request({
+        state: "ran",
+        decidedAt: "2026-12-21T10:51:00.000Z",
+        decidedVia: "phone",
+        result: [{ operation: "forms.purge", status: "started", exitCode: 0 }],
+      }),
+      TIMES
+    );
+    expect(result).toEqual({
+      tone: "running",
+      title: "Handed to a background job",
+      lines: [
+        "The 40 form submissions are being permanently deleted now. It carries on in the background, and Build agent has been told.",
+        "Approved by you on phone at 10:51. You can follow it in Jobs; how it ends is in the Activity log.",
+      ],
+    });
+  });
+
   it("writes one change in the singular", () => {
     const one = { one: "post", other: "posts" };
     const result = resultOf(
@@ -151,6 +174,26 @@ describe("the result box", () => {
       lines: [
         "You approved this on phone at 10:51. The 40 form submissions are being permanently deleted now.",
         "You can close this page. It carries on, and Build agent will be told when it’s done.",
+      ],
+    });
+  });
+
+  it("says an approval whose run never started changed nothing, and can be started", () => {
+    const result = resultOf(
+      request({
+        state: "approved",
+        running: false,
+        decidedAt: "2026-12-21T10:51:00.000Z",
+        decidedVia: "phone",
+      }),
+      TIMES
+    );
+    expect(result).toEqual({
+      tone: "warning",
+      title: "It hasn’t started",
+      lines: [
+        "You approved this on phone at 10:51, but it hasn’t started, so nothing was changed yet.",
+        "Start it now to run it. Build agent is still waiting.",
       ],
     });
   });
@@ -262,6 +305,143 @@ describe("the result box", () => {
     expect(result?.lines).toEqual([
       "Something changed since Build agent asked: 43 submissions match now, not 40. Nothing was changed. Ask Build agent to make a new request.",
     ]);
+  });
+});
+
+describe("a request out of date after part of it ran", () => {
+  // The run stopped at an operation whose target changed: the one before it
+  // ran, and the stopped one's own earlier writes stay too.
+  const stopped = twoParts({
+    state: "out of date",
+    errorCode: "OPERATION_STOPPED_AT_CHANGED_TARGET",
+    result: [
+      { operation: "forms.purge", status: "done", exitCode: 0 },
+      {
+        operation: "forms.purge",
+        status: "refused",
+        exitCode: 1,
+        error: {
+          code: "OPERATION_STOPPED_AT_CHANGED_TARGET",
+          message: "3 of the submissions changed after it was asked.",
+        },
+      },
+    ],
+  });
+
+  it("says what ran before it stopped stays, rather than that nothing changed", () => {
+    expect(resultOf(stopped, TIMES)).toEqual({
+      tone: "warning",
+      title: "It stopped where something had changed",
+      lines: [
+        "Something changed since Build agent asked: 3 of the submissions changed after it was asked. It stopped there, and what ran before that stays. Build agent has been told.",
+        "Approved by you on phone at 10:51. What ran is in the Activity log. If you still want the rest, ask Build agent to make a new request.",
+      ],
+    });
+  });
+
+  it("lists which ran, the stopped one as part-way, and isn't quietened", () => {
+    expect(requestListOf(stopped)).toEqual({
+      kind: "ran",
+      rows: [
+        { label: "Delete 18 form submissions", ran: true, mark: "Deleted" },
+        {
+          label: "Delete 22 form submissions",
+          ran: true,
+          mark: "Stopped part-way",
+        },
+      ],
+    });
+    expect(isDimmed(stopped)).toBe(false);
+  });
+
+  it("stays quietened, with no list, when nothing ran before it changed", () => {
+    const untouched = twoParts({
+      state: "out of date",
+      result: [
+        {
+          operation: "forms.purge",
+          status: "refused",
+          exitCode: 1,
+          error: { code: "OPERATION_PLAN_CHANGED", message: "It changed." },
+        },
+      ],
+    });
+    expect(requestListOf(untouched)).toBeNull();
+    expect(isDimmed(untouched)).toBe(true);
+  });
+});
+
+describe("a run the site stopped in the middle of", () => {
+  // Settled after a restart: the operation that was running has no saved
+  // result, so whether it wrote anything isn't known.
+  it("doesn't say nothing changed when it stopped during the first operation", () => {
+    const interrupted = twoParts({
+      state: "failed",
+      errorCode: "APPROVAL_RUN_INTERRUPTED",
+      result: [],
+    });
+    expect(resultOf(interrupted, TIMES)).toEqual({
+      tone: "warning",
+      title: "The site stopped before it finished",
+      lines: [
+        "It stopped while it was running, so some of it may have been done. Build agent has been told.",
+        "Approved by you on phone at 10:51. Check the Activity log before you ask again: what ran is recorded there.",
+      ],
+    });
+  });
+
+  it("counts what is known to have run, and doesn't vouch for the rest", () => {
+    const interrupted = twoParts({
+      state: "failed",
+      errorCode: "APPROVAL_RUN_INTERRUPTED",
+      result: [{ operation: "forms.purge", status: "done", exitCode: 0 }],
+    });
+    expect(resultOf(interrupted, TIMES)).toEqual({
+      tone: "warning",
+      title: "The site stopped before it finished",
+      lines: [
+        "18 of 40 form submissions were deleted, then the site stopped before it finished. The other 22 may or may not have been changed. Build agent has been told.",
+        "Approved by you on phone at 10:51. Check the Activity log before you ask again: what ran is recorded there.",
+      ],
+    });
+    expect(requestListOf(interrupted)).toEqual({
+      kind: "ran",
+      rows: [
+        { label: "Delete 18 form submissions", ran: true, mark: "Deleted" },
+        { label: "Delete 22 form submissions", ran: false, mark: "Not known" },
+      ],
+    });
+  });
+});
+
+describe("an approval that hasn't started and can't be started now", () => {
+  it("says why, without offering to say no or naming an end", () => {
+    const stalled = request({
+      state: "approved",
+      running: false,
+      decidedAt: "2026-12-21T10:51:00.000Z",
+      decidedVia: "phone",
+    });
+    expect(
+      boxOf(stalled, { reason: "permission" }, TIMES, "Harbor Café")
+    ).toEqual({
+      tone: "warning",
+      title: "You can’t start this now",
+      lines: [
+        "Your permissions changed after Build agent asked. You can no longer permanently delete form submissions. Nothing was changed.",
+        "It can’t be started until that changes. If this looks wrong, ask an owner of Harbor Café.",
+      ],
+    });
+    expect(
+      boxOf(stalled, { reason: "ai-access-off" }, TIMES, "Harbor Café")
+    ).toEqual({
+      tone: "warning",
+      title: "AI access is Off on this site",
+      lines: [
+        "An owner turned it Off after Build agent asked, so agents’ requests can’t be started now. Nothing was changed.",
+        "It can’t be started until that changes. An owner can turn AI access back on in Settings › AI › Access.",
+      ],
+    });
   });
 });
 
@@ -391,7 +571,7 @@ describe("a lost hand-over", () => {
 
   it("keeps a request that hands nothing over to its own words (control)", () => {
     const words = resultOf(request(interrupted), TIMES);
-    expect(words?.title).toBe("It didn’t run");
-    expect(words?.lines[0]).toContain("Nothing was changed.");
+    expect(words?.title).toBe("The site stopped before it finished");
+    expect(words?.lines.join(" ")).not.toContain("API keys");
   });
 });

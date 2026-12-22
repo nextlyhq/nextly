@@ -27,6 +27,8 @@ export const FIRST_LINE_ARGUMENTS: Readonly<Record<string, readonly string[]>> =
   {
     add: ["@nextlyhq/plugin-seo"],
     build: [],
+    ai: [],
+    "ai test": [],
     approvals: [],
     // A request ID as a site makes one; without `--site` the run is refused before anything is read.
     "approvals get": ["6f1d2c3b-4a5e-4f60-8b7a-9c0d1e2f3a4b"],
@@ -39,6 +41,8 @@ export const FIRST_LINE_ARGUMENTS: Readonly<Record<string, readonly string[]>> =
     // A report over the test's own folder: it changes nothing.
     "codemods run": ["checked-server-calls"],
     commands: [],
+    // A shell's script: it reads nothing, so any shell names it.
+    completion: ["bash"],
     "db:sync": [],
     events: [],
     "events abandon": [],

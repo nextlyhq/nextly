@@ -112,12 +112,16 @@ function sharedEditor(setsColours = false) {
     options: AttachedWith | undefined;
   }[] = [];
   const sessions: ReturnType<typeof session>[] = [];
-  function session(start: unknown, told?: (state: unknown) => void) {
+  function session(
+    start: unknown,
+    told?: (state: unknown) => void,
+    letGo: () => void = () => undefined
+  ) {
     let words = start;
     return {
       focus: vi.fn(),
       read: vi.fn(() => words),
-      detach: vi.fn(),
+      detach: vi.fn(letGo),
       hold: vi.fn(),
       format: vi.fn(),
       link: vi.fn(),
@@ -139,7 +143,13 @@ function sharedEditor(setsColours = false) {
   const attach = vi.fn(
     (element: HTMLElement, value: unknown, options?: AttachedWith) => {
       attached.push({ element, value, options });
-      const live = session(value, options?.onSelection);
+      // As the shared editor does: the element's own style attribute is kept
+      // on attaching and put back on letting go.
+      const style = element.getAttribute("style");
+      const live = session(value, options?.onSelection, () => {
+        if (style === null) element.removeAttribute("style");
+        else element.setAttribute("style", style);
+      });
       sessions.push(live);
       return { status: "attached" as const, session: live };
     }
@@ -197,6 +207,18 @@ function drawPanel(
   return { editor, onCommit, openPassages };
 }
 
+/**
+ * The value of a custom property where `element` is drawn: its own, or the
+ * nearest one set above it, which it inherits.
+ */
+function propertyAt(element: HTMLElement, name: string): string {
+  for (let at: HTMLElement | null = element; at; at = at.parentElement) {
+    const value = at.style.getPropertyValue(name);
+    if (value !== "") return value;
+  }
+  return "";
+}
+
 /** Open the full editor and let the shared editor attach to its page. */
 async function openFullEditor(options: Parameters<typeof drawPanel>[0] = {}) {
   const panel = drawPanel(options);
@@ -238,9 +260,7 @@ describe("a Rich text's panel", () => {
       const drawn = options?.styles?.draw(stored) ?? "";
       expect(drawn).toContain("var(--acme-color-brand,");
       expect(options?.styles?.store(drawn)).toBe(stored);
-      expect(field.style.getPropertyValue("--acme-color-brand")).toBe(
-        "#112233"
-      );
+      expect(propertyAt(field, "--acme-color-brand")).toBe("#112233");
     }
   );
 
@@ -248,7 +268,26 @@ describe("a Rich text's panel", () => {
     document.body.classList.add("dark");
     drawPanel({ colours: true });
     const field = screen.getByRole("textbox", { name: "Text" });
-    expect(field.style.getPropertyValue("--acme-color-brand")).toBe("#ddeeff");
+    expect(propertyAt(field, "--acme-color-brand")).toBe("#ddeeff");
+  });
+
+  it("keeps the panel field's colors for the theme the admin changed to while it was being edited", async () => {
+    const { editor } = drawPanel({ colours: true });
+    const field = screen.getByRole("textbox", { name: "Text" });
+    await act(async () => {
+      fireEvent.focus(field);
+    });
+    expect(editor.attached[0]?.element).toBe(field);
+    expect(propertyAt(field, "--acme-color-brand")).toBe("#112233");
+    await act(async () => {
+      document.body.classList.add("dark");
+    });
+    expect(propertyAt(field, "--acme-color-brand")).toBe("#ddeeff");
+    await act(async () => {
+      fireEvent.blur(field);
+    });
+    expect(editor.sessions[0]?.detach).toHaveBeenCalled();
+    expect(propertyAt(field, "--acme-color-brand")).toBe("#ddeeff");
   });
 
   it("offers neither for a Text, whose words are one paragraph", () => {

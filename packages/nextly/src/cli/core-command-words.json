@@ -1,5 +1,6 @@
 [
   "add",
+  "ai",
   "api-key",
   "api-keys",
   "approval",
@@ -7,6 +8,7 @@
   "build",
   "codemods",
   "commands",
+  "completion",
   "db:sync",
   "events",
   "generate:manifest",
