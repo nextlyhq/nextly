@@ -23,7 +23,7 @@ import { registerKeys } from "./keys/register";
 import { registerLedger } from "./ledger/register";
 import { AI_PLUGIN_NAME } from "./name";
 import { registerOperations } from "./operations/register";
-import { resolveOptions } from "./options";
+import { isSetUp, NOT_SET_UP_NOTE, resolveOptions } from "./options";
 import { AI_PERMISSIONS } from "./permissions";
 import { pipelineSiteOf, registerPipeline } from "./pipeline/register";
 import { pipelineRunner } from "./pipeline/runner";
@@ -69,9 +69,9 @@ const OUTBOUND_TIMEOUT_SECONDS = 75;
 
 /**
  * The transport core gives the plugin at its start, `ctx.fetch`. Core gives it
- * to a plugin that declares outbound hosts, and this one always declares at
- * least one, since the options name at least one provider; a start without it
- * is refused here rather than left to fail at a first request.
+ * to a plugin that declares outbound hosts, and this one declares one for each
+ * configured provider; a set-up start without it is refused here rather than
+ * left to fail at a first request.
  */
 function transportOf(ctx: PluginContext): FetchFunction {
   if (ctx.fetch === undefined) {
@@ -108,6 +108,7 @@ export function aiPlugin(
     pipelineRunner(runtime, { site: pipelineSiteOf(runtime) })
 ): PluginDefinition {
   const resolved = resolveOptions(options);
+  const setUp = isSetUp(resolved);
   const runtime = createAIRuntime(resolved, initialRunner);
   const provider = createAIProvider(runtime);
   const { contributions, initHooks } = gatherContributions(FOLDERS, runtime, {
@@ -127,15 +128,28 @@ export function aiPlugin(
     // try itself at 60 seconds and the whole call at 150, so this is only
     // the transport's backstop, set past the pipeline's own limit so the
     // pipeline's, which it can retry within, is the one that fires.
-    capabilities: {
-      net: {
-        outbound: [...new Set(resolved.providers.map(providerHost))],
-        timeoutSeconds: OUTBOUND_TIMEOUT_SECONDS,
-      },
-    },
+    //
+    // Not set up, the plugin has no provider to reach, so it declares no host
+    // and is given no transport: nothing it does can call out.
+    ...(setUp
+      ? {
+          capabilities: {
+            net: {
+              outbound: [...new Set(resolved.providers.map(providerHost))],
+              timeoutSeconds: OUTBOUND_TIMEOUT_SECONDS,
+            },
+          },
+        }
+      : {}),
     contributes: contributions,
     init: async ctx => {
-      runtime.useTransport(transportOf(ctx));
+      if (setUp) {
+        runtime.useTransport(transportOf(ctx));
+      } else {
+        // Said at each start, so the owner learns why AI is off from the log
+        // as well as from the AI settings.
+        ctx.logger.warn(NOT_SET_UP_NOTE);
+      }
       for (const hook of initHooks) await hook(ctx);
     },
   });

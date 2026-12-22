@@ -55,6 +55,72 @@ const inUse = (message: string) =>
     errors: [{ path: "t-accent", code: "IN_USE", message }],
   });
 
+/** The same removals, with the one write of every variable asked, refused as `refusal` if given. */
+function allAtOnce(refusal?: unknown) {
+  const each = eachOf();
+  const removeAll = vi.fn(async (ids: readonly string[]) => {
+    if (refusal !== undefined) throw refusal;
+    return {
+      taken: ids.map(id => ({ id, entry: { id }, at: 0, orderAt: null })),
+      section: { tokens: [], after: [...ids] },
+    };
+  });
+  return Object.assign(each, { removeAll });
+}
+
+// Every variable judged and written at once reads the stored pages once, however many are asked:
+// each on its own would read them again for each one.
+describe("cleaning up unused variables in one write", () => {
+  it("removes every variable asked in one write where none is in use", async () => {
+    const each = allAtOnce();
+    const response = await cleanUpVariables(
+      post({ ids: ["t-spare", "t-other", "t-accent"] }),
+      each
+    );
+    expect(each.removeAll).toHaveBeenCalledTimes(1);
+    expect(each.removeAll).toHaveBeenCalledWith([
+      "t-spare",
+      "t-other",
+      "t-accent",
+    ]);
+    expect(each.remove).not.toHaveBeenCalled();
+    const { item } = (await response.json()) as {
+      item: { removed: string[]; kept: unknown[]; section: unknown };
+    };
+    expect(item.removed).toEqual(["t-spare", "t-other", "t-accent"]);
+    expect(item.kept).toEqual([]);
+    expect(item.section).toEqual({
+      tokens: [],
+      after: ["t-spare", "t-other", "t-accent"],
+    });
+  });
+
+  it("judges each on its own where the one write is refused, keeping the one in use", async () => {
+    const each = allAtOnce(inUse("Accent is used on Home."));
+    each.remove = eachOf({ "t-accent": inUse("Accent is used on Home.") })
+      .remove as typeof each.remove;
+    const response = await cleanUpVariables(
+      post({ ids: ["t-spare", "t-accent"] }),
+      each
+    );
+    expect(each.removeAll).toHaveBeenCalledTimes(1);
+    const { item } = (await response.json()) as {
+      item: { removed: string[]; kept: { id: string; reason: string }[] };
+    };
+    expect(item.removed).toEqual(["t-spare"]);
+    expect(item.kept).toEqual([
+      { id: "t-accent", name: "Accent", reason: "Accent is used on Home." },
+    ]);
+  });
+
+  it("judges each on its own where one asked is not stored", async () => {
+    const each = allAtOnce();
+    await cleanUpVariables(post({ ids: ["t-spare", "t-gone"] }), each);
+    expect(each.removeAll).not.toHaveBeenCalled();
+    expect(each.remove).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe("cleaning up unused variables", () => {
   it("removes each variable on its own, in the order asked", async () => {
     const each = eachOf();

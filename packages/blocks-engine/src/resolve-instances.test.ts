@@ -4411,6 +4411,65 @@ describe("an instance carrying visibility conditions", () => {
     }
   });
 
+  it("is expanded when asked to carry under a box carrying conditions, the box keeping its gate", () => {
+    // A box a list's item decides, holding an instance: the box stands for the
+    // reader that decides it, and what it holds is drawn if it passes, so the
+    // instance under it is composed as one standing anywhere else would be.
+    // Left unexpanded, it reached the renderer as a block of no registered
+    // type and drew a hidden placeholder where the component belonged.
+    const result = resolveComponentInstances(
+      page([box("b1", [instance("i1", "card")], { conditions: vip })]),
+      defs({ card }),
+      { conditioned: "carry" }
+    );
+    const [held] = result.document.nodes;
+    expect(held?.visibility).toEqual({ conditions: vip });
+    const inside = (held?.slots?.children ?? []) as ResolvedBlockNode[];
+    expect(inside.map(each => each.type)).toEqual(["core/text", "core/text"]);
+    expect(inside.map(each => each.instanceOf)).toEqual(["i1", "i1"]);
+    expect(result.unresolved).toEqual([]);
+  });
+
+  it("composes what a component's own conditioned box holds when asked to carry", () => {
+    // The same rule inside a definition: its gated box is cloned, ids and
+    // all, and the instance it holds expanded, so two placements of the
+    // outer component publish distinct ids and no instance is left standing.
+    const outer = component([
+      box("gated", [instance("inner", "card")], { conditions: featured }),
+    ]);
+    const result = resolveComponentInstances(
+      page([instance("i1", "outer"), instance("i2", "outer")]),
+      defs({ card: component([node("plain")]), outer }),
+      { conditioned: "carry" }
+    );
+    const roots = result.document.nodes;
+    expect(roots.map(each => each.type)).toEqual(["core/box", "core/box"]);
+    for (const root of roots) {
+      expect(root.visibility?.conditions).toEqual(featured);
+      const inside = (root.slots?.children ?? []) as ResolvedBlockNode[];
+      expect(inside.map(each => each.type)).toEqual(["core/text"]);
+    }
+    const ids = roots.flatMap(root => [
+      root.id,
+      ...((root.slots?.children ?? []) as ResolvedBlockNode[]).map(c => c.id),
+    ]);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(result.unresolved).toEqual([]);
+  });
+
+  it("still leaves a conditioned box's instance standing by default", () => {
+    // CONTROL for the two above: a reader deciding nothing prunes the box and
+    // all it holds, so composing what it holds is work nobody receives.
+    const result = resolveComponentInstances(
+      page([box("b1", [instance("i1", "card")], { conditions: vip })]),
+      defs({ card })
+    );
+    const [held] = result.document.nodes;
+    expect(
+      ((held?.slots?.children ?? []) as ResolvedBlockNode[]).map(e => e.type)
+    ).toEqual([COMPONENT_INSTANCE_TYPE]);
+  });
+
   it("keeps each placement's gate apart through nested components", () => {
     const outer = component([
       instance("inner", "card", {}, { visibility: { conditions: featured } }),
