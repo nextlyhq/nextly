@@ -1269,13 +1269,21 @@ function walkFieldsOnce(
 function standingOf(
   reached: FieldGroupInstanceVisit,
   existing: ReadonlyMap<string, string> | undefined,
-  seen: { created: WeakSet<object>; identity: WeakMap<object, string> }
-): { isNew: boolean; storedId: string | undefined } {
+  seen: {
+    created: WeakSet<object>;
+    replaced: WeakSet<object>;
+    identity: WeakMap<object, string>;
+  }
+): { isNew: boolean; storedId: string | undefined; asUpdateToo: boolean } {
   const { instance, inline, outer } = reached;
   if (inline) {
     return {
       isNew: outer !== undefined && seen.created.has(outer),
       storedId: undefined,
+      // Held in an instance put in place of the stored one: created with it, and judged by its
+      // update rules as well, as the stored instance's values are, so a value set once and then
+      // kept from the writer is not set by replacing an instance where it is empty.
+      asUpdateToo: outer !== undefined && seen.replaced.has(outer),
     };
   }
   // The stored row this instance's parent was matched to: none for a parent this
@@ -1294,7 +1302,12 @@ function standingOf(
   // A new row all the same: what it holds inline is created with it, as the save creates it.
   const newRow = existing !== undefined && match === undefined;
   if (newRow) seen.created.add(instance);
-  return { isNew: newRow && !replacesTheOne, storedId: match?.id };
+  if (newRow && replacesTheOne) seen.replaced.add(instance);
+  return {
+    isNew: newRow && !replacesTheOne,
+    storedId: match?.id,
+    asUpdateToo: false,
+  };
 }
 
 /**
@@ -1353,6 +1366,7 @@ async function judgeFieldGroupInstances(params: {
   const { access, existing } = params;
   const seen = {
     created: new WeakSet<object>(),
+    replaced: new WeakSet<object>(),
     identity: new WeakMap<object, string>(),
   };
   await forEachFieldGroupInstance(
@@ -1361,24 +1375,31 @@ async function judgeFieldGroupInstances(params: {
     params.fieldGroupFields,
     async reached => {
       const { instance, slug, inline } = reached;
-      const { isNew, storedId } = standingOf(reached, existing, seen);
+      const { isNew, storedId, asUpdateToo } = standingOf(
+        reached,
+        existing,
+        seen
+      );
       if (params.inlineOnly && !inline) return;
-      await applyFieldWriteAccess({
-        kind: "fieldGroup",
-        slug,
-        data: instance,
-        operation: isNew ? "create" : params.operation,
-        user: access.user,
-        authenticatedScope: access.authenticatedScope,
-        overrideAccess: false,
-        // The stored instance's id, so an id-dependent rule is told what the
-        // save will tell it. Only one verified against the live document is
-        // named: a new instance is stored under an id of its own, so the one
-        // it was sent with is the client's, and an inline instance has no row
-        // of its own to name.
-        id: storedId,
-        grants: access.grants,
-      });
+      const judge = (operation: "create" | "update") =>
+        applyFieldWriteAccess({
+          kind: "fieldGroup",
+          slug,
+          data: instance,
+          operation,
+          user: access.user,
+          authenticatedScope: access.authenticatedScope,
+          overrideAccess: false,
+          // The stored instance's id, so an id-dependent rule is told what the
+          // save will tell it. Only one verified against the live document is
+          // named: a new instance is stored under an id of its own, so the one
+          // it was sent with is the client's, and an inline instance has no row
+          // of its own to name.
+          id: storedId,
+          grants: access.grants,
+        });
+      await judge(isNew ? "create" : params.operation);
+      if (asUpdateToo) await judge("update");
     },
     // A write's value is live, so a single field group's instance is judged by
     // the field group its field declares, whatever type it claims.
