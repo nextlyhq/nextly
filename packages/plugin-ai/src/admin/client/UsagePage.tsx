@@ -164,17 +164,56 @@ function UsageReadFailure({
 }
 
 /**
+ * This month's budgets, once read; or why they couldn't be, with Try again,
+ * in place of controls that would save a set that may lack the newest.
+ */
+function BudgetsArea({
+  budgets,
+  onOpen,
+}: {
+  budgets: {
+    data?: BudgetsAnswer;
+    error: Error | null;
+    refetch: () => unknown;
+  };
+  onOpen: (kind: BudgetKind, task: BudgetTask | null) => void;
+}): JSX.Element | null {
+  if (budgets.error) {
+    return (
+      <Section id="ai-budgets" title="Monthly budgets">
+        <UsageReadFailure
+          error={budgets.error}
+          retry={() => void budgets.refetch()}
+        />
+      </Section>
+    );
+  }
+  if (budgets.data === undefined) return null;
+  return (
+    <Section id="ai-budgets" title="Monthly budgets">
+      <BudgetsSection budgets={budgets.data} onOpen={onOpen} />
+    </Section>
+  );
+}
+
+/**
  * Saves the budgets with one changed, as the whole set the budgets route
  * takes. Before the stored budgets are read, or while they are read again
  * after the last save, the set in hand may lack the newest budget, which the
  * save would undo, so it waits for the read.
  */
 function saveBudgetTo(
-  budgets: { data?: BudgetsAnswer; fetching: boolean; refetch: () => unknown },
+  budgets: {
+    data?: BudgetsAnswer;
+    fetching: boolean;
+    error: Error | null;
+    refetch: () => unknown;
+  },
   change: BudgetChange,
   alsoStale: () => void
 ): Promise<string | null> {
-  if (budgets.data === undefined) {
+  // A failed read leaves the last answer in hand, which may lack the newest.
+  if (budgets.data === undefined || budgets.error) {
     return Promise.resolve("The budgets haven’t been read yet.");
   }
   if (budgets.fetching) {
@@ -204,11 +243,16 @@ function saveBudgetTo(
  * replace them, so it waits for the read.
  */
 function savePriceTo(
-  prices: { data?: PricesAnswer; fetching: boolean; refetch: () => unknown },
+  prices: {
+    data?: PricesAnswer;
+    fetching: boolean;
+    error: Error | null;
+    refetch: () => unknown;
+  },
   row: PriceRow,
   price: TypedPrice | null
 ): Promise<string | null> {
-  if (prices.data === undefined || prices.fetching) {
+  if (prices.data === undefined || prices.fetching || prices.error) {
     return Promise.resolve("The prices haven’t been read yet.");
   }
   return sendWrite(
@@ -301,7 +345,7 @@ function useUsageReads(month: string, by: GroupBy, pricesWanted: boolean) {
   // after a save: a price set then would be saved with a set lacking the
   // newest prices.
   const priceTable =
-    prices.data === undefined || prices.fetching
+    prices.data === undefined || prices.fetching || prices.error
       ? null
       : priceRows(providers, prices.data, roles);
   const nameOf = (id: string): string => {
@@ -435,11 +479,7 @@ export function AIUsagePage(): JSX.Element {
             onOpen={openBudget}
           />
         )}
-        {isNow && budgets.data !== undefined ? (
-          <Section id="ai-budgets" title="Monthly budgets">
-            <BudgetsSection budgets={budgets.data} onOpen={openBudget} />
-          </Section>
-        ) : null}
+        {isNow ? <BudgetsArea budgets={budgets} onOpen={openBudget} /> : null}
         <Section id="ai-where" title="Where it went">
           <WhereItWent
             by={by}

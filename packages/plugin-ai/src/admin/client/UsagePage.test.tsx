@@ -105,6 +105,8 @@ function answers(options: {
   pricesPending?: boolean;
   /** A route being read again, its last answer still in hand. */
   refreshing?: "/prices" | "/budgets";
+  /** A route whose read again failed, its last answer still in hand. */
+  refreshFailed?: "/prices" | "/budgets";
 }): void {
   const lines = options.lines ?? LINES;
   const budgets: BudgetsAnswer = options.budgets ?? {
@@ -177,10 +179,16 @@ function answers(options: {
     const pending =
       (by !== null && by === options.pendingBy) ||
       (path === "/prices" && options.pricesPending === true);
+    const refreshFailed = path === options.refreshFailed;
     return {
       data: answer instanceof Error || pending ? undefined : answer,
       pending,
-      error: answer instanceof Error ? answer : null,
+      error:
+        answer instanceof Error
+          ? answer
+          : refreshFailed
+            ? new Error("The read again failed.")
+            : null,
       refetch: () => {},
       fetching: pending || path === options.refreshing,
     } as ReturnType<typeof usePluginRoute>;
@@ -440,6 +448,37 @@ describe("the Usage page", () => {
       "The budgets are being read again"
     );
     expect(write).not.toHaveBeenCalled();
+  });
+
+  it("refuses a budget save after the read again failed, sending nothing, and says so with Try again", async () => {
+    answers({ refreshFailed: "/budgets" });
+    renderIn("light", <AIUsagePage />);
+    expect(
+      screen.queryByRole("button", { name: "Change site budget" })
+    ).toBeNull();
+    expect(screen.getByRole("alert").textContent).toContain(
+      "The read again failed."
+    );
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it("offers no price to change after the prices' read again failed", () => {
+    answers({
+      prices: {
+        list: { openai: { models: { "gpt-5": [] } } },
+        overrides: [],
+      } as unknown as PricesAnswer,
+      refreshFailed: "/prices",
+    });
+    renderIn("light", <AIUsagePage />);
+    fireEvent.click(
+      screen.getByRole("button", { name: "How costs are estimated" })
+    );
+    expect(screen.queryByRole("button", { name: /price for/ })).toBeNull();
+    expect(screen.getByRole("alert").textContent).toContain(
+      "The read again failed."
+    );
   });
 
   it("saves a new price with every other price kept", async () => {
