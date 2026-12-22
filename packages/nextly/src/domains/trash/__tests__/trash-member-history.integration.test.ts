@@ -116,10 +116,17 @@ async function authorWithBook(
       })
     ).item.id
   );
+  // An update names the version it changes, as a client sends back the
+  // `_rev` of its last read.
+  const { _rev } = (await t.nextly.findByID({
+    collection: BOOKS,
+    id: book,
+    depth: 0,
+  })) as { _rev?: unknown };
   await t.nextly.update({
     collection: BOOKS,
     id: book,
-    data: { title: "Notes, revised" },
+    data: { title: "Notes, revised", _rev },
   });
   return { author, book };
 }
