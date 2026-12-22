@@ -22,6 +22,7 @@ import type { RequestActor } from "../../auth/request-actor";
 import { recordWriteEvent } from "../content-events/write-event";
 
 import { idsPresent } from "./put-back-references";
+import { idFolding, type IdFold } from "./restore-relations";
 import type {
   DeletedWithEntry,
   RemovedMembers,
@@ -39,12 +40,15 @@ export interface MemberLivesEndedBy {
  * Those of `entries` whose id a row of their collection holds again now: an
  * entry made since under the id lives a life of its own, which a deletion
  * recorded now would end with the earlier one. One of a collection gone
- * since has no row to hold it. Read a table at a time.
+ * since has no row to hold it. Read a table at a time, ids compared as the
+ * database compares them (`fold`): on MySQL an entry made since under the id
+ * in other case holds it, and its read answers its own spelling.
  */
 async function heldAgain(
   tx: TransactionContext,
   entries: readonly DeletedWithEntry[],
-  collectionsNow: RemovedMembers["collectionsNow"]
+  collectionsNow: RemovedMembers["collectionsNow"],
+  fold: IdFold
 ): Promise<Set<DeletedWithEntry>> {
   const byTable = new Map<string, DeletedWithEntry[]>();
   for (const entry of entries) {
@@ -54,13 +58,17 @@ async function heldAgain(
   }
   const held = new Set<DeletedWithEntry>();
   for (const [table, inTable] of byTable) {
-    const present = await idsPresent(
-      tx,
-      table,
-      inTable.map(entry => entry.entryId)
+    const present = new Set(
+      [
+        ...(await idsPresent(
+          tx,
+          table,
+          inTable.map(entry => entry.entryId)
+        )),
+      ].map(fold)
     );
     for (const entry of inTable) {
-      if (present.has(entry.entryId)) held.add(entry);
+      if (present.has(fold(entry.entryId))) held.add(entry);
     }
   }
   return held;
@@ -89,7 +97,12 @@ export async function endMemberLives(
     item => members.deletedWith.get(item.id) ?? []
   );
   if (ending.length === 0) return;
-  const held = await heldAgain(tx, ending, members.collectionsNow);
+  const held = await heldAgain(
+    tx,
+    ending,
+    members.collectionsNow,
+    idFolding(adapter.getCapabilities().dialect)
+  );
   for (const member of ending) {
     if (held.has(member)) continue;
     await recordWriteEvent(
