@@ -292,21 +292,28 @@ export interface SetupDeps {
 
 /** The add's problem as this command's own error, its code kept where it is one of the CLI's. */
 function addProblem(problem: AddRun["problem"], exitCode: number): CliError {
-  const named = problem?.code ?? "";
-  const code: CliErrorCode = Object.hasOwn(CLI_ERROR_CODES, named)
-    ? (named as CliErrorCode)
-    : "PLUGIN_ADD_FAILED";
-  return new CliError(code, {
-    what: printable(
-      problem?.message ??
-        `\`nextly plugins add ${AI_PLUGIN_TO_ADD}\` ended with ${exitCode} and said nothing.`
-    ),
-    why: printable(problem?.cause ?? "Every file it changed was put back."),
+  // What the add said, or, where it said nothing, its exit code.
+  const said = problem ?? {
+    code: "",
+    message: `\`nextly plugins add ${AI_PLUGIN_TO_ADD}\` ended with ${exitCode} and said nothing.`,
+    cause: null,
+    next: null,
+  };
+  return new CliError(addProblemCode(said.code), {
+    what: printable(said.message),
+    why: printable(said.cause ?? "Every file it changed was put back."),
     next: printable(
-      problem?.next ??
+      said.next ??
         `Run \`nextly plugins add ${AI_PLUGIN_TO_ADD}\` yourself to see why, then \`nextly ai setup\` again.`
     ),
   });
+}
+
+/** The add's code where it is one of the CLI's, else the add's own failure. */
+function addProblemCode(named: string): CliErrorCode {
+  return Object.hasOwn(CLI_ERROR_CODES, named)
+    ? (named as CliErrorCode)
+    : "PLUGIN_ADD_FAILED";
 }
 
 /** The package the add's plan names, or "the AI plugin" where it can't be read. */
@@ -343,20 +350,11 @@ async function settleKey(
   deps: SetupDeps
 ): Promise<SettledKey> {
   const variable = provider.variable;
-  if (variable === null) {
-    return kept({ variable, source: "not-needed", file: null, change: null });
-  }
-  const fromEnv = deps.env[variable];
-  if (
-    provider.key === "environment" ||
-    (fromEnv !== undefined && fromEnv !== "")
-  ) {
-    deps.asker.say(`Using ${variable} from the environment.`);
-    return kept({ variable, source: "environment", file: null, change: null });
-  }
-  if (provider.key === "stored") {
-    deps.asker.say(`A key for ${provider.id} is saved in the AI settings.`);
-    return kept({ variable, source: "stored", file: null, change: null });
+  const already = keyInPlace(provider, deps);
+  if (already !== undefined || variable === null) {
+    return kept(
+      already ?? { variable, source: "not-needed", file: null, change: null }
+    );
   }
   if (options.dryRun === true) {
     return kept({
@@ -366,22 +364,11 @@ async function settleKey(
       change: null,
     });
   }
-  let key: string | undefined;
-  if (options.keyStdin === true) {
-    key = deps.readStdin().replace(/\r?\n$/, "");
-  }
-  if (key === undefined && deps.asker.canAsk) {
-    key = (
-      await deps.asker.secret(
-        `Paste your ${provider.kind} key for ${variable} (hidden; Enter to skip)`
-      )
-    ).trim();
-  }
+  const key = await keyGiven(provider, variable, options, deps);
   if (key === undefined || key === "") {
     return kept({ variable, source: "none", file: null, change: null });
   }
   if (!KEY_SHAPE.test(key)) throw aiSetupKeyShape(variable);
-  const given = key;
   // Written only once every other answer is settled, so a run refused for
   // one writes nothing.
   return {
@@ -390,7 +377,7 @@ async function settleKey(
       const written = writeKeyLine(
         deps.root,
         variable,
-        given,
+        key,
         file => deps.gitKeeps(file),
         undefined,
         deps.envFiles(),
@@ -398,7 +385,7 @@ async function settleKey(
       );
       // This process's environment too, so the site started here, and Test
       // my key, read the key just written, as the next start reads the file.
-      deps.env[variable] = given;
+      deps.env[variable] = key;
       return Promise.resolve({
         variable,
         source: "env-file" as const,
@@ -407,6 +394,47 @@ async function settleKey(
       });
     },
   };
+}
+
+/**
+ * The key where it is already in place on this machine, said to the person: in the environment
+ * (the provider's own variable set, or the plugin reading it there), or saved in the AI settings;
+ * undefined where none is, or the kind needs none.
+ */
+function keyInPlace(
+  provider: AISettingsSummary["providers"][number],
+  deps: SetupDeps
+): AISetupReport["key"] | undefined {
+  const variable = provider.variable;
+  if (variable === null) return undefined;
+  const fromEnv = deps.env[variable];
+  if (provider.key === "environment" || (fromEnv ?? "") !== "") {
+    deps.asker.say(`Using ${variable} from the environment.`);
+    return { variable, source: "environment", file: null, change: null };
+  }
+  if (provider.key === "stored") {
+    deps.asker.say(`A key for ${provider.id} is saved in the AI settings.`);
+    return { variable, source: "stored", file: null, change: null };
+  }
+  return undefined;
+}
+
+/** The key given on this machine: standard input with `--key-stdin`, else the hidden prompt. */
+async function keyGiven(
+  provider: AISettingsSummary["providers"][number],
+  variable: string,
+  options: AISetupOptions,
+  deps: SetupDeps
+): Promise<string | undefined> {
+  if (options.keyStdin === true) {
+    return deps.readStdin().replace(/\r?\n$/, "");
+  }
+  if (!deps.asker.canAsk) return undefined;
+  return (
+    await deps.asker.secret(
+      `Paste your ${provider.kind} key for ${variable} (hidden; Enter to skip)`
+    )
+  ).trim();
 }
 
 /**
