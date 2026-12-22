@@ -383,6 +383,34 @@ interface WriteScope {
 const writeScope = new AsyncLocalStorage<WriteScope>();
 
 /**
+ * The fields of each instance this write created that took their declared default, by name. The
+ * write of the shared part alone stores no language's text, but a new instance's translated
+ * defaults are its own, not any language's edit: they go in the default language, as a direct
+ * save writes them, or the instance would go live with none.
+ */
+const defaultedFields = new WeakMap<object, ReadonlySet<string>>();
+
+/**
+ * Of an instance's translated values, by column, those its own declared defaults gave it in this
+ * write (`defaultedFields`): none for an instance the write did not create.
+ */
+function defaultedTextOf(
+  companion: Record<string, unknown>,
+  localizedFields: readonly { name: string; column: string }[],
+  defaulted: ReadonlySet<string> | undefined
+): Record<string, unknown> {
+  if (defaulted === undefined || defaulted.size === 0) return {};
+  return Object.fromEntries(
+    localizedFields
+      .filter(
+        field =>
+          defaulted.has(field.name) && Object.hasOwn(companion, field.column)
+      )
+      .map(field => [field.column, companion[field.column]])
+  );
+}
+
+/**
  * How one instance is judged: as the save path asks, or, in a restore's write
  * ({@link SaveComponentDataParams.exact}), by whether the target holds it.
  *
@@ -965,13 +993,16 @@ export class FieldGroupMutationService extends BaseService {
     // The main row goes through serializeComponentRow, but the companion is upserted directly.
     // Serialize the companion values the same way so a JSON-backed localized field (richText/
     // group/json) is JSON-stringified and a Date is stored as text, not written as a raw object.
+    // The shared part alone writes no language's text: only a new instance's own defaults, which
+    // go in the default language (`defaultedFields`).
+    const written =
+      writeScope.getStore()?.sharedPartAlone === true
+        ? defaultedTextOf(companion, localizedFields, defaultedFields.get(data))
+        : companion;
     return {
       schema: shaped,
       main,
-      companion:
-        writeScope.getStore()?.sharedPartAlone === true
-          ? {}
-          : this.serializeCompanionValues(companion, shaped, meta.fields),
+      companion: this.serializeCompanionValues(written, shaped, meta.fields),
       sharedStructures,
       companionExists,
     };
@@ -3224,10 +3255,15 @@ export class FieldGroupMutationService extends BaseService {
     // A restore's write takes none: a value it was not given stays empty, and
     // a required one is refused by validation.
     if (mode === "create" && writeScope.getStore()?.exact !== true) {
+      const sent = new Set(Object.keys(instance));
       applyFieldDefaults(
         instance,
         componentFields,
         slug ? getFieldFunctions("fieldGroup", slug) : undefined
+      );
+      defaultedFields.set(
+        instance,
+        new Set(Object.keys(instance).filter(name => !sent.has(name)))
       );
       // Judged again: a default is a value like any other, so a field the
       // writer may not create does not take one, as an entry's does not.

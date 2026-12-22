@@ -496,8 +496,11 @@ export function combinedDraft(
       [inLanguage ? overlayOver(language[name], text, shape) : text],
       shape,
       // A new row's text no part holds stays unset, as a change kept whole holds it: its save
-      // fills a default there. A stored row's reads as today, its live text or `null`.
-      newRowsOf(name, source.live[name], shape)
+      // fills a default there. A stored row's reads as today, its live text or `null`. A reader
+      // with no live document to hand cannot tell the two apart, and reads every row as today.
+      Object.hasOwn(source.live, name)
+        ? newRowsOf(name, source.live[name], shape)
+        : undefined
     );
   }
   return combined;

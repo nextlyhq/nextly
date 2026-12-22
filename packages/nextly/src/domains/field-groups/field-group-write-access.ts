@@ -1229,15 +1229,47 @@ function standingOf(
  * For a check that judges a document before the save that writes it: judged without them, a
  * required field with a default refuses an instance the save would complete.
  */
+/**
+ * Whether a field group's own fields declare a default anywhere `applyFieldDefaults` fills one: a
+ * constant its stored definition keeps, or a function only the live config holds.
+ */
+function declaresDefault(slug: string, own: readonly FieldConfig[]): boolean {
+  const functions = getFieldFunctions("fieldGroup", slug);
+  if (
+    functions !== undefined &&
+    Object.values(functions).some(entry => entry.defaultValue !== undefined)
+  ) {
+    return true;
+  }
+  const pending: unknown[] = [...own];
+  for (let field = pending.pop(); field !== undefined; field = pending.pop()) {
+    if (typeof field !== "object" || field === null) continue;
+    const { defaultValue, fields: inner } = field as {
+      defaultValue?: unknown;
+      fields?: unknown;
+    };
+    if (defaultValue !== undefined) return true;
+    if (Array.isArray(inner)) pending.push(...(inner as unknown[]));
+  }
+  return false;
+}
+
 export async function withNewRowDefaults(params: {
   document: Record<string, unknown>;
-  stored: Record<string, unknown>;
+  /** The live document's field groups, read only where a field group declares a default. */
+  stored: () => Promise<Record<string, unknown>>;
   fields: readonly FieldConfig[];
-  fieldGroupFields: FieldGroupFieldsBySlug;
+  fieldGroupFields: ReadonlyMap<string, readonly FieldConfig[]>;
 }): Promise<Record<string, unknown>> {
   const { fields, fieldGroupFields } = params;
+  // With no default to fill, every instance is judged as it is, new or stored.
+  if (
+    ![...fieldGroupFields].some(([slug, own]) => declaresDefault(slug, own))
+  ) {
+    return params.document;
+  }
   const existing = await storedInstanceKeys(
-    params.stored,
+    await params.stored(),
     fields,
     fieldGroupFields
   );

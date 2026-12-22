@@ -6589,7 +6589,10 @@ export class CollectionMutationService extends BaseService {
     args: Pick<
       GoingLiveArgs,
       "collectionName" | "entryId" | "tableName" | "fields"
-    > & { tx: TransactionContext | undefined },
+    > & {
+      tx: TransactionContext | undefined;
+      batch?: GoingLiveRelationsBatch;
+    },
     merged: Record<string, unknown>
   ): Promise<Record<string, unknown>> {
     const fieldGroups = this.fieldGroupDataService;
@@ -6598,19 +6601,25 @@ export class CollectionMutationService extends BaseService {
       return merged;
     }
     const executor = args.tx?.getDrizzle();
-    const stored = await readStoredComponents({
-      collectionName: args.collectionName,
-      parentTable: args.tableName,
-      fields: args.fields,
-      ...(executor === undefined ? {} : { executor }),
-      fieldGroups,
-      entryIds: [args.entryId],
-      // Ids are the same in every language.
-      language: undefined,
-    });
     return withNewRowDefaults({
       document: merged,
-      stored: stored.get(args.entryId) ?? {},
+      // Read with the batch's own, where it goes live with others. Ids are the same in every
+      // language.
+      stored: async () =>
+        (
+          await this.storedRelationsOf({
+            entryId: args.entryId,
+            collectionName: args.collectionName,
+            fields: args.fields,
+            language: undefined,
+            tx: args.tx,
+            relations: {
+              tableName: args.tableName,
+              manyToManyFields: [],
+              ...(args.batch === undefined ? {} : { batch: args.batch }),
+            },
+          })
+        ).components,
       fields,
       fieldGroupFields: await resolveComponentFieldMap(fields, slug =>
         fieldGroups.getComponentFields(slug, executor)
