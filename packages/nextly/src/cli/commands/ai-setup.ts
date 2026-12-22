@@ -105,6 +105,7 @@ import {
   writeKeyLine,
   type GitKeeps,
 } from "./ai-setup-env-file";
+import { setupLines, THE_AI_PLUGIN } from "./ai-setup-lines";
 import {
   aiRefusalExitStatus,
   printable,
@@ -151,9 +152,6 @@ const AFTER_ADD_VARIABLE = "NEXTLY_AI_SETUP_AFTER_ADD";
 export function afterAddEnvironment(): Readonly<Record<string, string>> {
   return { [AFTER_ADD_VARIABLE]: "1", NEXTLY_SITE: "" };
 }
-
-/** The AI plugin, in what a person reads, where the add's plan names no package. */
-const THE_AI_PLUGIN = "the AI plugin";
 
 /**
  * What a key may be, as an environment file holds it safely on one line:
@@ -502,38 +500,9 @@ async function setUpOnSite(
   // Every check and answer first, on a start that changes nothing (the
   // schema as stored, no sync, no follow-ups): a refused or unauthorized
   // run leaves the project as it was.
-  const checked = await deps.onSite(true, async site => {
-    const status = await site.status();
-    if (!status.configured) {
-      if (status.reason === "turned-off") throw aiSetupTurnedOff();
-      // No plugin provides AI, as the capability registry says: it is added.
-      return "no-ai-plugin" as const;
-    }
-    if (!status.permissions.manage) {
-      throw actingPersonNotPermitted(site.person, COMMAND.join(" "), [
-        status.settingsPermission ?? "the AI settings' permission",
-      ]);
-    }
-    if (status.settings === undefined) {
-      throw aiSetupSiteHasNoAI("This site", COMMAND.join(" "));
-    }
-    const settings = status.settings;
-    const provider = await configuredProvider(settings, options, deps.asker);
-    if (provider === undefined) {
-      return providerToName(settings, options, deps.asker, dryRun);
-    }
-    const settledKey = await settleKey(provider, options, deps);
-    const roles = await settleRoles(settings, provider, options, deps.asker);
-    const budget = await settleBudget(settings, options, deps.asker);
-    const changes = settingsChanges(roles, provider.id, budget);
-    // Each change planned first, through the AI plugin's own operation,
-    // which checks it as the real run will (a budget past its range, a
-    // model its role can't use): a refusal stops here, with nothing written.
-    for (const change of changes) {
-      settled(await site.run(change.operation, change.input, true));
-    }
-    return { provider, settledKey, roles, budget, changes };
-  });
+  const checked = await deps.onSite(true, site =>
+    checkOnSite(site, options, deps)
+  );
   if (checked === "no-ai-plugin" || "target" in checked) return checked;
   const { provider, settledKey, roles, budget, changes } = checked;
   // Every answer settled and every change planned: only now is anything
@@ -550,24 +519,6 @@ async function setUpOnSite(
           }
           return runTest ? site.test() : null;
         });
-  const nextSteps = [
-    ...(key.source === "none" && key.variable !== null
-      ? [
-          dryRun
-            ? `The key for ${key.variable} would be read from the environment, standard input (--key-stdin) or a hidden prompt, and written to ${key.file ?? ".env"}.`
-            : `Set ${key.variable} in ${localEnvFile(deps.root)} or your environment, then run \`nextly ai test\`.`,
-        ]
-      : []),
-    ...(key.variable !== null
-      ? [
-          `For a deploy, set ${key.variable} in your host's environment settings, never in a committed file.`,
-        ]
-      : []),
-    ...(!runTest && !dryRun && key.source !== "none"
-      ? ["Run `nextly ai test` to test the key and each role's model."]
-      : []),
-    "Check AI anytime with `nextly ai status`.",
-  ];
   return {
     target: "local",
     dryRun,
@@ -578,8 +529,109 @@ async function setUpOnSite(
     budget: { offered: true, ...budget },
     test,
     addToConfig: null,
-    nextSteps,
+    nextSteps: localNextSteps(key, { dryRun, runTest, root: deps.root }),
   };
+}
+
+/** What the checks on the plan-only start settle: every answer, and every change planned. */
+interface CheckedOnSite {
+  readonly provider: AISettingsSummary["providers"][number];
+  readonly settledKey: SettledKey;
+  readonly roles: SetupRole[];
+  readonly budget: Awaited<ReturnType<typeof settleBudget>>;
+  readonly changes: SettingsChange[];
+}
+
+/**
+ * The checks and answers, on a start that changes nothing: the AI settings the person may manage
+ * (or no plugin that provides AI, to be added), the provider (or its config lines to add), the
+ * key, the roles and the budget, then each change planned through the AI plugin's own operation,
+ * which checks it as the real run will (a budget past its range, a model its role can't use): a
+ * refusal stops here, with nothing written.
+ */
+async function checkOnSite(
+  site: SetupSite,
+  options: AISetupOptions,
+  deps: SetupDeps
+): Promise<CheckedOnSite | AISetupReport | "no-ai-plugin"> {
+  const settings = await manageableSettings(site);
+  if (settings === "no-ai-plugin") return settings;
+  const provider = await configuredProvider(settings, options, deps.asker);
+  if (provider === undefined) {
+    return providerToName(
+      settings,
+      options,
+      deps.asker,
+      options.dryRun === true
+    );
+  }
+  const settledKey = await settleKey(provider, options, deps);
+  const roles = await settleRoles(settings, provider, options, deps.asker);
+  const budget = await settleBudget(settings, options, deps.asker);
+  const changes = settingsChanges(roles, provider.id, budget);
+  for (const change of changes) {
+    settled(await site.run(change.operation, change.input, true));
+  }
+  return { provider, settledKey, roles, budget, changes };
+}
+
+/**
+ * The AI settings summary, for a person who may manage it; "no-ai-plugin" where no plugin
+ * provides AI, as the capability registry says. Refused where AI is turned off, the person may
+ * not manage its settings, or the plugin gives no summary.
+ */
+async function manageableSettings(
+  site: SetupSite
+): Promise<AISettingsSummary | "no-ai-plugin"> {
+  const status = await site.status();
+  if (!status.configured) {
+    if (status.reason === "turned-off") throw aiSetupTurnedOff();
+    return "no-ai-plugin";
+  }
+  if (!status.permissions.manage) {
+    throw actingPersonNotPermitted(site.person, COMMAND.join(" "), [
+      status.settingsPermission ?? "the AI settings' permission",
+    ]);
+  }
+  if (status.settings === undefined) {
+    throw aiSetupSiteHasNoAI("This site", COMMAND.join(" "));
+  }
+  return status.settings;
+}
+
+/**
+ * What to do next on this machine: where a missing key goes (or, on a dry run, where it would be
+ * read from and written to), the key's place in a deploy, Test my key where it didn't run, and
+ * the status.
+ */
+function localNextSteps(
+  key: AISetupReport["key"],
+  run: { dryRun: boolean; runTest: boolean; root: string }
+): string[] {
+  const missing = key.source === "none" && key.variable !== null;
+  return [
+    ...(missing ? [missingKeyStep(key, run.dryRun, run.root)] : []),
+    ...(key.variable !== null
+      ? [
+          `For a deploy, set ${key.variable} in your host's environment settings, never in a committed file.`,
+        ]
+      : []),
+    ...(!run.runTest && !run.dryRun && key.source !== "none"
+      ? ["Run `nextly ai test` to test the key and each role's model."]
+      : []),
+    "Check AI anytime with `nextly ai status`.",
+  ];
+}
+
+/** The step for a key not set yet: where it would come from on a dry run, else where to set it. */
+function missingKeyStep(
+  key: AISetupReport["key"],
+  dryRun: boolean,
+  root: string
+): string {
+  return dryRun
+    ? `The key for ${key.variable ?? ""} would be read from the environment, standard input (--key-stdin) or a hidden prompt, and written to ${key.file ?? ".env"}.`
+    : `Set ${key.variable ?? ""} in ${localEnvFile(root)} or your environment, then run \`nextly ai test\`.`;
 }
 
 /**
@@ -1059,127 +1111,6 @@ export async function setUpOnLiveSite(
 }
 
 // ─── Text ───────────────────────────────────────────────────────────────────
-
-/** The lines a person reads for a report, made from the report alone: never a key. */
-function setupLines(report: AISetupReport): string[] {
-  const lines = [
-    ...headLines(report),
-    ...keyLines(report.key),
-    ...roleLines(report),
-    budgetLine(report.budget),
-    ...(report.test?.checks ?? []).flatMap(checkLines),
-    ...nextStepLines(report),
-  ];
-  return lines.map(printable);
-}
-
-/** The lines a report opens with: a dry run, the site, the plugin added, the provider. */
-function headLines(report: AISetupReport): string[] {
-  return [
-    ...(report.dryRun ? ["Dry run: nothing was changed."] : []),
-    ...(report.site === undefined ? [] : [`Site: ${report.site}`]),
-    ...(report.package.added ? [`Added ${THE_AI_PLUGIN}.`] : []),
-    ...(report.provider === null ? [] : [`Provider: ${report.provider.id}`]),
-  ];
-}
-
-/** Where a key is, in words, by where it comes from; an env file's is worded apart. */
-const KEY_WHERE: Readonly<
-  Record<Exclude<AISetupReport["key"]["source"], "env-file">, string>
-> = {
-  environment: "from the environment",
-  stored: "saved in the AI settings",
-  none: "not set yet",
-  "not-needed": "not set yet",
-};
-
-/** The key's line, for a kind that needs one: its variable and where it is. */
-function keyLines(key: AISetupReport["key"]): string[] {
-  if (key.variable === null) return [];
-  const where =
-    key.source !== "env-file"
-      ? KEY_WHERE[key.source]
-      : key.change === "unchanged"
-        ? `already in ${key.file}`
-        : `written to ${key.file}`;
-  return [`Key: ${key.variable}, ${where}`];
-}
-
-/** What became of a role's model, in words; a set one "would be set" on a dry run. */
-const ROLE_HOW: Readonly<Record<SetupRole["change"], string>> = {
-  set: "set",
-  pending: "waiting for approval",
-  kept: "kept",
-  config: "set in config",
-  none: "",
-};
-
-/** The roles, one line each: the model, and what became of it. */
-function roleLines(report: AISetupReport): string[] {
-  if (report.roles.length === 0) return [];
-  return [
-    "Roles",
-    ...report.roles.map(role => {
-      const what =
-        role.model === null
-          ? "no model"
-          : `${role.provider ?? ""} · ${role.model}`;
-      const how =
-        role.change === "set" && report.dryRun
-          ? "would be set"
-          : ROLE_HOW[role.change];
-      return `  ${role.role.padEnd(10)} ${what}${how === "" ? "" : `  (${how})`}`;
-    }),
-  ];
-}
-
-/** What became of the budget, in words, after its amount. */
-const BUDGET_HOW: Readonly<Record<AISetupReport["budget"]["change"], string>> =
-  {
-    set: "",
-    pending: " (waiting for approval)",
-    kept: " (kept)",
-    none: "",
-  };
-
-/** The site budget's line. */
-function budgetLine(budget: AISetupReport["budget"]): string {
-  const amount =
-    budget.siteUsd === null ? "none" : `$${budget.siteUsd} a month`;
-  return `Site budget: ${amount}${BUDGET_HOW[budget.change]}`;
-}
-
-/** The mark a check's result is shown with; any other result is shown as "-". */
-const CHECK_MARK: Readonly<Record<string, string>> = {
-  passed: "✓",
-  failed: "✗",
-};
-
-/** One check of Test my key: its mark, what it checked and its message; a failure's code and docs. */
-function checkLines(check: AIKeyTestReport["checks"][number]): string[] {
-  const subject =
-    check.kind === "provider"
-      ? `${check.provider} key`
-      : `${check.role ?? ""}${check.fallback ? " (fallback)" : ""} · ${check.provider} · ${check.model ?? ""}`;
-  const lines = [
-    `${CHECK_MARK[check.result] ?? "-"} ${subject}: ${check.message}`,
-  ];
-  if (check.result === "failed" && check.code !== null) {
-    lines.push(
-      `  ${check.code}${check.docs === null ? "" : ` · ${check.docs}`}`
-    );
-  }
-  return lines;
-}
-
-/** The next steps; the config step first, with its lines right under it. */
-function nextStepLines(report: AISetupReport): string[] {
-  const [first, ...rest] = report.nextSteps;
-  if (report.addToConfig === null || first === undefined) {
-    return [...report.nextSteps];
-  }
-  return [first, ...report.addToConfig.map(line => `  ${line}`), ...rest];
-}
 
 // ─── The command ────────────────────────────────────────────────────────────
 
