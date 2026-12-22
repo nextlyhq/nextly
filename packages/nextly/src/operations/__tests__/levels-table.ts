@@ -44,6 +44,15 @@ export const CORE_LEVELS_TABLE: Readonly<Record<string, LevelsRow>> = {
     chatExposed: false,
     personOnly: false,
   },
+  // Prints a shell's completion script made from Nextly's own command list: reads no project file.
+  completion: {
+    level: "read",
+    raises: [],
+    effects: PLAIN,
+    doors: ["local"],
+    chatExposed: false,
+    personOnly: false,
+  },
   // Reports versions, configuration and target: reads the project's files only.
   info: {
     level: "read",
@@ -255,6 +264,7 @@ export const MAINTENANCE_ROWS: readonly string[] = [
  */
 export const PROJECT_ROWS: readonly string[] = [
   "commands.list",
+  "completion",
   "info",
   "migrations.create",
   "plugins.add",

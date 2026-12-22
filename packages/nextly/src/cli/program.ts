@@ -21,6 +21,7 @@ import type { OperationDefinition } from "../operations/definition";
 import { getCoreVersion } from "../plugins/core-version";
 
 import { registerAddCommand } from "./commands/add.command";
+import { registerAICommand } from "./commands/ai-test.command";
 import { registerBuildCommand } from "./commands/build.command";
 import { registerClearPlaintextPasswordsCommand } from "./commands/clear-plaintext-passwords.command";
 import { registerCodemodsCommand } from "./commands/codemods.command";
@@ -300,6 +301,8 @@ function registerCommands(program: Command): void {
   registerWebhooksPruneCommand(program); // manual webhook-queue retention pass
   registerEventsCommand(program); // report and abandon plugins' durable event deliveries
   registerTrashCommand(program); // list, restore and empty deleted entries (experimental)
+  // Tests the site's AI keys as the local owner (experimental).
+  registerAICommand(program);
   // Lists and moves documents in a workflow stage that no longer exists.
   registerWorkflowStrandedCommands(program);
   registerSetupTokenCommand(program, createContext); // replace or generate the production setup token

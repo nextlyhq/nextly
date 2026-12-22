@@ -12,6 +12,7 @@
 
 import { parsedValue } from "../../../shared/lib/json-column-value";
 import { isPlainObject } from "../../../shared/lib/plain-copy";
+import { instanceHeld } from "../../field-groups/one-instance";
 import { rowKeys } from "../shared-structure";
 
 import type { UnitAddress, UnitSegment } from "./unit-address";
@@ -32,8 +33,9 @@ function rowIndex(list: readonly unknown[], id: string): number {
 function stepInto(from: unknown, segment: UnitSegment): UnitValue {
   const value = parsedValue(from);
   if ("field" in segment) {
-    return isPlainObject(value) && Object.hasOwn(value, segment.field)
-      ? { found: true, value: value[segment.field] }
+    const level = instanceHeld(value);
+    return isPlainObject(level) && Object.hasOwn(level, segment.field)
+      ? { found: true, value: level[segment.field] }
       : NOT_FOUND;
   }
   // A block declares no translatable text yet, so none is found.
@@ -75,6 +77,16 @@ export function unitWithheld(
   return false;
 }
 
+/**
+ * The level a group's text is written into. A group holds one value and no row of its own, so one
+ * nothing was ever written in is written as a new one; its text has no other place. One of several
+ * field groups names its type, so an empty list of them is no place for one.
+ */
+function levelToWrite(value: unknown): unknown {
+  if (value === null || value === undefined) return {};
+  return instanceHeld(value) ?? value;
+}
+
 /** {@link withUnitValue} from one value down, or `undefined` where the way is not there. */
 function replaced(
   from: unknown,
@@ -85,9 +97,7 @@ function replaced(
   if (segment === undefined) return { value: text };
   const value = parsedValue(from);
   if ("field" in segment) {
-    // A group holds one value and no row of its own, so one nothing was ever
-    // written in is written as a new one; its text has no other place.
-    const level = value === null || value === undefined ? {} : value;
+    const level = levelToWrite(value);
     if (!isPlainObject(level)) return undefined;
     const inner = replaced(level[segment.field], after, text);
     return inner && { value: { ...level, [segment.field]: inner.value } };

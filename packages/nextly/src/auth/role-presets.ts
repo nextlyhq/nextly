@@ -205,6 +205,26 @@ export const ROLE_PRESETS: RolePreset[] = [
 ];
 
 /**
+ * Whether the preset `slug` grants `action` on an ordinary content
+ * collection: one that is not the framework's own, whose permission no plugin
+ * or workflow declared. Read from `ROLE_PRESETS`, so a test that checks what a
+ * preset holds asks the rule itself rather than keeping a copy of it, which
+ * would fall behind when a preset changes. An unknown slug grants nothing.
+ */
+export function presetGrantsContentAction(
+  slug: string,
+  action: string
+): boolean {
+  const preset = ROLE_PRESETS.find(candidate => candidate.slug === slug);
+  return (
+    preset?.grants(
+      { action, resource: "content", owner: null },
+      { isSystem: false, isPlugin: false, isWorkflow: false }
+    ) ?? false
+  );
+}
+
+/**
  * Which permissions a preset resolves to, against the live permission list: those `reach` lets the
  * preset hold at all, and of them those its own rule grants. `isWorkflow` says which ones a workflow
  * seeded (`workflowSeededPermissions`), which only the seeder, reading the attached workflows, can

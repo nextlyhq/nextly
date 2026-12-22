@@ -28,6 +28,7 @@ import { isDeepStrictEqual } from "node:util";
 import { addressableFields } from "../../shared/addressable-fields";
 import { parsedValue } from "../../shared/lib/json-column-value";
 import { isPlainObject as isPlainRecord } from "../../shared/lib/plain-copy";
+import { instanceHeld } from "../field-groups/one-instance";
 import { componentRowContentEntries } from "../field-groups/storage/component-row-content";
 import { extractFieldGroupReferences } from "../field-groups/storage/field-group-field-type";
 import { readFieldGroupType } from "../field-groups/storage/field-group-type-key";
@@ -517,12 +518,10 @@ export function splitSharedStructure(
 ): { structure: unknown; overlay: OverlayLevel | undefined } {
   const parsed = valueOf(value);
   if (shape.kind === "group") {
-    if (!isPlainRecord(parsed)) return { structure: value, overlay: undefined };
+    const held = instanceHeld(parsed);
+    if (!isPlainRecord(held)) return { structure: value, overlay: undefined };
     // A single component instance offering several types is read by its own type's shape.
-    const { structure, overlay } = splitLevel(
-      parsed,
-      shapeOfRow(parsed, shape)
-    );
+    const { structure, overlay } = splitLevel(held, shapeOfRow(held, shape));
     return { structure, overlay };
   }
   if (!Array.isArray(parsed)) return { structure: value, overlay: undefined };
@@ -580,8 +579,9 @@ export function assembleSharedStructure(
     .map(overlay => overlayOf(overlay, shape))
     .map(o => (isPlainRecord(o) ? o : {}));
   if (shape.kind === "group") {
-    return isPlainRecord(parsed)
-      ? assembleLevel(parsed, levels, shapeOfRow(parsed, shape))
+    const held = instanceHeld(parsed);
+    return isPlainRecord(held)
+      ? assembleLevel(held, levels, shapeOfRow(held, shape))
       : structure;
   }
   if (!Array.isArray(parsed)) return structure;
@@ -806,12 +806,13 @@ export function pruneOverlay(
   const kept = valueOf(structure);
   const earlier = valueOf(before);
   if (shape.kind === "group") {
-    const structureKept = isPlainRecord(kept) ? kept : {};
+    const now = instanceHeld(kept);
+    const was = instanceHeld(earlier);
     return pruneLevel(
       level,
-      structureKept,
+      isPlainRecord(now) ? now : {},
       shape,
-      isPlainRecord(earlier) ? earlier : undefined
+      isPlainRecord(was) ? was : undefined
     );
   }
   const rows = keyedRowsOf(kept);
@@ -943,9 +944,10 @@ export function holdsUnkeyedText(
 ): boolean {
   const parsed = valueOf(value);
   if (shape.kind === "group") {
+    const held = instanceHeld(parsed);
     return (
-      isPlainRecord(parsed) &&
-      innerHoldsUnkeyedText(parsed, shapeOfRow(parsed, shape))
+      isPlainRecord(held) &&
+      innerHoldsUnkeyedText(held, shapeOfRow(held, shape))
     );
   }
   if (!Array.isArray(parsed)) return false;

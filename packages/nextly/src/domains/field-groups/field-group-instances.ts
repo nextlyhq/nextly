@@ -124,6 +124,11 @@ export interface FieldGroupInstanceVisit {
    */
   single: boolean;
   /**
+   * Whether that field holds at most one instance, of one field group or of several: one sent under
+   * no id is its stored one where it is of that one's field group (`isStoredOne`).
+   */
+  alone: boolean;
+  /**
    * Whether the instance sits inside a container's value (a group or a repeater
    * row, or anything held in one) rather than in a field-group field of the
    * document or of a stored instance. One in such a field is stored in its field
@@ -235,6 +240,8 @@ export async function forEachFieldGroupInstance(
     inline: boolean,
     outer: Record<string, unknown> | undefined
   ): Promise<void> {
+    // A field that isn't repeatable holds one instance, whichever field groups it offers.
+    const alone = (field as { repeatable?: unknown }).repeatable !== true;
     for (const { slug, instance } of componentInstances(
       field,
       rows,
@@ -248,9 +255,8 @@ export async function forEachFieldGroupInstance(
         instance,
         slug,
         field: nameOf(field) ?? "",
-        single:
-          (field as { repeatable?: unknown }).repeatable !== true &&
-          extractFieldGroupReferences(field).many === undefined,
+        single: alone && extractFieldGroupReferences(field).many === undefined,
+        alone,
         inline,
         outer,
       });

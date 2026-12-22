@@ -20,6 +20,9 @@ const OWN_ANSWERS: Readonly<Record<string, RegExp>> = {
   "commands.list":
     /(Content|Core|Plugin \S+|\d+ commands? match|No command matches|nextly \S+)/,
   info: /Nextly +\S+/,
+  // The script's own first line: zsh's must be `#compdef`, the others name their shell.
+  completion:
+    /(#compdef nextly|# nextly completion for (bash|fish|PowerShell))/,
   "telemetry.status": /Telemetry is (on|off)\b/,
   "telemetry.enable": /Telemetry enabled\./,
   "telemetry.disable": /Telemetry disabled\./,

@@ -61,6 +61,7 @@ import {
   getFieldFunctions,
   storedAtThisLevel,
 } from "./field-level-registry";
+import { notAnInstance } from "./not-an-instance";
 
 export type ValidationIssue = ValidationPublicData["errors"][number];
 
@@ -68,7 +69,7 @@ export type ValidationIssue = ValidationPublicData["errors"][number];
 const MAX_REGEX_PATTERN_LENGTH = 200;
 
 /** The signature every concrete field-config `validate` narrows from. */
-export type CustomFieldValidator = (
+type CustomFieldValidator = (
   value: unknown,
   args: { data: Record<string, unknown>; req: Record<string, unknown> }
 ) => string | true | Promise<string | true>;
@@ -1580,11 +1581,7 @@ async function validateContainedComponents(
     // The component write refuses a value that is not an object, and none
     // reaches this one, so the shape is refused here or it is stored as sent.
     if (typeof instance !== "object" || Array.isArray(instance)) {
-      issues.push({
-        path: at,
-        code: "INVALID_TYPE",
-        message: "Component data must be an object.",
-      });
+      issues.push(notAnInstance(at));
       continue;
     }
     const slug =

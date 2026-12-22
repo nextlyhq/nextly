@@ -26,6 +26,8 @@ import {
 import { NOTICES_TABLE } from "../../../schemas/notices/table-name";
 import { ServiceContainer } from "../../../services";
 import { RELEASE_STOPPED_NOTICE } from "../../releases/release-stopped-notice";
+import { makeSuperAdmin } from "../../../cli/__tests__/helpers/local-people";
+import { SCHEMA_CHANGED_NOTICE } from "../../schema/journal/schema-change-notice";
 import { WORKFLOW_ASSIGNED_NOTICE } from "../../workflows/workflow-notices";
 import {
   clearNoticeKindsForTests,
@@ -1345,5 +1347,37 @@ describe.each(getConfiguredTestDialects())("Inbox alerts (%s)", dialect => {
         .map(row => row.kind)
         .sort()
     ).toEqual(["releases.stopped", "workflows.assigned"]);
+  });
+
+  it("leaves the actor out of the schema-change kind, which reaches super admins", async () => {
+    const { notices, people } = await boot(dialect);
+    const [alice, bob] = [people.alice!, people.bob!];
+    // Alice is the site's first account, its super admin; Bob is made one, so
+    // each may see the kind and only the actor rule can leave Alice out.
+    await makeSuperAdmin(current!, bob);
+    for (const userId of [alice, bob]) {
+      await notices.record({
+        kind: SCHEMA_CHANGED_NOTICE,
+        userId,
+        subjectId: "site",
+        occurrence: "2026-12-18T05",
+        data: {
+          people: ["alice"],
+          byDeploy: false,
+          changed: ["Posts"],
+          changes: 1,
+        },
+        actor: alice,
+      });
+    }
+    const stored = await current!.adapter.select<{
+      userId: string;
+      kind: string;
+    }>("nextly_notices", { columns: ["userId", "kind"] });
+    expect(stored.filter(row => row.userId === alice)).toEqual([]);
+    // Positive control: the same write reached the other super admin.
+    expect(
+      stored.filter(row => row.userId === bob).map(row => row.kind)
+    ).toEqual(["schema.changed"]);
   });
 });

@@ -35,6 +35,7 @@ export const READ_ENTITIES: ReadonlyArray<readonly string[]> = [
   ["db:sync", "--demote", "notes"],
   ["plugins", "install", "@acme/seo"],
   ["plugins", "uninstall", "@acme/seo"],
+  ["ai", "test"],
   ["trash", "list"],
   ["trash", "restore", "an-id"],
   ["trash", "empty"],
@@ -75,6 +76,10 @@ export const LOAD_CONFIGURATION: ReadonlyArray<readonly string[]> = [
 /** The commands the check is not asked of, each with why. */
 export const NOT_CHECKED: ReadonlyMap<string, string> = new Map([
   ["init", "writes a project's first configuration"],
+  [
+    "completion",
+    "prints a script from Nextly's own command list, reading no configuration",
+  ],
   ["generate:widget", "writes a widget's files, reading no configuration"],
   ["generate:schema", "a placeholder that does nothing"],
   ["events report", "reads the event tables alone"],

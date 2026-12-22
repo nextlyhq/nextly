@@ -200,12 +200,18 @@ const PREVIEWS = [
   "users:clear-plaintext-passwords",
 ];
 const READS = [
+  // A key test sends each provider and role the smallest request that proves
+  // it and records what it spent; it changes nothing of the site, so a dry
+  // run would be a test that tests nothing.
+  "ai",
+  "ai test",
   "approvals",
   "approvals get",
   "approvals list",
   "codemods",
   "codemods run",
   "commands",
+  "completion",
   "events",
   "events report",
   "generate:schema",

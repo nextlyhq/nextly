@@ -1,10 +1,12 @@
 [
   "add",
+  "ai",
   "approval",
   "approvals",
   "build",
   "codemods",
   "commands",
+  "completion",
   "db:sync",
   "events",
   "generate:manifest",
