@@ -332,6 +332,19 @@ const GROUPS = [
 /** How the cost is broken down: by task, person, model or provider. */
 export type GroupBy = (typeof GROUPS)[number]["by"];
 
+/**
+ * Where the chosen grouping's read stands: read (its lines are the answer,
+ * none meaning no runs), still being read, or refused, with a way to ask again.
+ */
+export type BreakdownRead =
+  | { readonly kind: "read" }
+  | { readonly kind: "reading" }
+  | {
+      readonly kind: "failed";
+      readonly message: string;
+      readonly retry: () => void;
+    };
+
 /** How many lines the grouping has in all, where the page shows fewer. */
 export interface MoreLines {
   readonly shown: number;
@@ -420,11 +433,56 @@ function BreakdownRows({
 }
 
 /** Where the cost went: the breakdown chosen, as a table with its caption and total. */
+/** A row across the table saying the grouping is being read, or why it couldn't be. */
+function BreakdownState({
+  read,
+}: {
+  read: Exclude<BreakdownRead, { kind: "read" }>;
+}): JSX.Element {
+  return (
+    <tr>
+      <td colSpan={3} className="px-4 py-3 text-muted-foreground">
+        {read.kind === "reading" ? (
+          <span role="status">Reading the usage…</span>
+        ) : (
+          <div className="grid justify-items-start gap-2">
+            <Refusal>{read.message}</Refusal>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={read.retry}
+            >
+              Try again
+            </Button>
+          </div>
+        )}
+      </td>
+    </tr>
+  );
+}
+
+/** Under the table, where people's names couldn't be read: why, and Try again. */
+function NamesFailed({ retry }: { retry: () => void }): JSX.Element {
+  return (
+    <div className="grid justify-items-start gap-2 border-t border-border px-4 py-3">
+      <Refusal>
+        People’s names couldn’t be read, so they show as Unnamed person.
+      </Refusal>
+      <Button type="button" variant="outline" size="sm" onClick={retry}>
+        Try again
+      </Button>
+    </div>
+  );
+}
+
 export function WhereItWent({
   by,
   onBy,
+  read,
   lines,
   more,
+  namesFailed,
   total,
   month,
   isNow,
@@ -433,7 +491,10 @@ export function WhereItWent({
 }: {
   by: GroupBy;
   onBy: (by: GroupBy) => void;
+  read: BreakdownRead;
   lines: readonly UsageLine[];
+  /** Set where people's names couldn't be read: asks for them again. */
+  namesFailed: (() => void) | null;
   /** Set where the grouping has more lines than the page was sent. */
   more: MoreLines | null;
   total: UsageCounts | undefined;
@@ -472,13 +533,17 @@ export function WhereItWent({
             </tr>
           </thead>
           <tbody>
-            <BreakdownRows
-              lines={lines.filter(line => line.by === by)}
-              month={month}
-              isNow={isNow}
-              people={people}
-              nameOf={nameOf}
-            />
+            {read.kind === "read" ? (
+              <BreakdownRows
+                lines={lines.filter(line => line.by === by)}
+                month={month}
+                isNow={isNow}
+                people={people}
+                nameOf={nameOf}
+              />
+            ) : (
+              <BreakdownState read={read} />
+            )}
           </tbody>
           {total === undefined ? null : (
             <tfoot>
@@ -497,6 +562,7 @@ export function WhereItWent({
           )}
         </table>
       </div>
+      {namesFailed === null ? null : <NamesFailed retry={namesFailed} />}
       {more === null ? null : (
         <p className="border-t border-border px-4 py-3 text-sm text-muted-foreground">
           Showing the first {count(more.shown)} of {count(more.total)}{" "}

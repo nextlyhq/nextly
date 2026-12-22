@@ -25,6 +25,7 @@ import { checkRoleModel } from "../roles/models";
 
 import {
   AI_ROUTES,
+  PEOPLE_PER_READ,
   type ModelsView,
   type ModelsViewProvider,
   type PeopleView,
@@ -34,8 +35,8 @@ import {
 /** The answers here are the settings', for those who manage them. */
 const PRIVATE = { headers: { "Cache-Control": "private, no-store" } };
 
-/** At most this many people are named in one answer. */
-const MAX_PEOPLE = 200;
+/** At most this many people are named in one answer, as the pages ask. */
+const MAX_PEOPLE = PEOPLE_PER_READ;
 
 /** A person's id as the page sends it: what an account id is made of. */
 const PERSON_ID = /^[A-Za-z0-9_-]{1,64}$/;

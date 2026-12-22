@@ -48,6 +48,12 @@ export const USAGE_PAGE = {
   component: "@nextlyhq/plugin-ai/admin#AIUsagePage",
 } as const;
 
+/** At most this many people are named in one answer of the people route. */
+export const PEOPLE_PER_READ = 200;
+
+/** At most this many lines of a usage grouping are read at once. */
+export const USAGE_LINES_PER_READ = 500;
+
 /** The routes the pages read and write, within the package's namespace. */
 export const AI_ROUTES = {
   settings: "/settings",
@@ -61,7 +67,7 @@ export const AI_ROUTES = {
   // One grouping at a time: each pages on its own, so a long one never
   // pushes another past the first page.
   usage: (month: string, by: UsageLine["by"]): string =>
-    `/usage?month=${encodeURIComponent(month)}&by=${by}&limit=500`,
+    `/usage?month=${encodeURIComponent(month)}&by=${by}&limit=${USAGE_LINES_PER_READ}`,
   usageCsv: (month: string): string =>
     `/usage/csv?month=${encodeURIComponent(month)}`,
 } as const;

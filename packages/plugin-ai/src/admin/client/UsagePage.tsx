@@ -21,6 +21,7 @@ import { useState, type JSX } from "react";
 import {
   AI_PACKAGE,
   AI_ROUTES,
+  PEOPLE_PER_READ,
   type BudgetsAnswer,
   type PeopleView,
   type PricesAnswer,
@@ -52,6 +53,7 @@ import {
   PricesSection,
   UsageSummary,
   WhereItWent,
+  type BreakdownRead,
   type GroupBy,
 } from "./UsageParts";
 import { currentMonth, providerName } from "./words";
@@ -161,6 +163,54 @@ function UsageReadFailure({
   );
 }
 
+/** Where the breakdown's read stands, for the table to draw. */
+function breakdownRead(read: {
+  data?: unknown;
+  error: Error | null;
+  refetch: () => unknown;
+}): BreakdownRead {
+  if (read.error) {
+    return {
+      kind: "failed",
+      message: apiErrorMessage(read.error, "Usage couldn’t be read."),
+      retry: () => void read.refetch(),
+    };
+  }
+  return read.data === undefined ? { kind: "reading" } : { kind: "read" };
+}
+
+/** One read of the names of up to {@link PEOPLE_PER_READ} people. */
+function usePeopleRead(ids: readonly string[]) {
+  return useAIRead<PeopleView>(
+    `${AI_ROUTES.people}?ids=${ids.map(encodeURIComponent).join(",")}`,
+    { enabled: ids.length > 0 }
+  );
+}
+
+/**
+ * The names of the people a breakdown page names, read in batches the
+ * people route takes. A page holds at most `USAGE_LINES_PER_READ`
+ * lines, so three batches of {@link PEOPLE_PER_READ} always cover it
+ * (a test holds the two numbers to that); a fixed number of reads, since a
+ * hook can't be called a varying number of times.
+ */
+function usePeopleNamed(ids: readonly string[]) {
+  const batch = (index: number) =>
+    ids.slice(index * PEOPLE_PER_READ, (index + 1) * PEOPLE_PER_READ);
+  const reads = [
+    usePeopleRead(batch(0)),
+    usePeopleRead(batch(1)),
+    usePeopleRead(batch(2)),
+  ];
+  const names: Record<string, string | null> = {};
+  for (const read of reads) Object.assign(names, read.data?.people ?? {});
+  return {
+    names,
+    error: reads.find(read => read.error)?.error ?? null,
+    retry: () => reads.forEach(read => void read.refetch()),
+  };
+}
+
 /** The routes the page reads: the month's usage, the budgets, the providers, the prices when wanted, and the people named. */
 function useUsageReads(month: string, by: GroupBy, pricesWanted: boolean) {
   // The month's whole, its budgets and the tasks a budget can name come with
@@ -184,11 +234,7 @@ function useUsageReads(month: string, by: GroupBy, pricesWanted: boolean) {
     breakdown.data?.meta.hasNext === true
       ? { shown: lines.length, total: breakdown.data.meta.total }
       : null;
-  const personIds = peopleIn(lines);
-  const people = useAIRead<PeopleView>(
-    `${AI_ROUTES.people}?ids=${personIds.map(encodeURIComponent).join(",")}`,
-    { enabled: personIds.length > 0 }
-  );
+  const people = usePeopleNamed(peopleIn(lines));
   const providers = settings.data?.providers ?? [];
   const roles = settings.data?.roles;
   const nameOf = (id: string): string => {
@@ -355,12 +401,14 @@ export function AIUsagePage(): JSX.Element {
           <WhereItWent
             by={by}
             onBy={setBy}
+            read={breakdownRead(reads.breakdown)}
             lines={lines}
             more={reads.more}
+            namesFailed={people.error === null ? null : people.retry}
             total={total}
             month={month}
             isNow={isNow}
-            people={people.data?.people ?? {}}
+            people={people.names}
             nameOf={nameOf}
           />
           <PricesSection

@@ -19,12 +19,14 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async importOriginal => ({
 
 import { usePluginRoute, writePluginRoute } from "@nextlyhq/plugin-sdk/admin";
 
-import type {
-  BudgetUse,
-  BudgetsAnswer,
-  SettingsStatus,
-  UsageAnswer,
-  UsageLine,
+import {
+  PEOPLE_PER_READ,
+  USAGE_LINES_PER_READ,
+  type BudgetUse,
+  type BudgetsAnswer,
+  type SettingsStatus,
+  type UsageAnswer,
+  type UsageLine,
 } from "../contract";
 
 import { expectThemeColours, MODES, renderIn } from "./__tests__/theme";
@@ -90,7 +92,15 @@ function answers(options: {
   siteUse?: BudgetUse | null;
   /** How many lines each grouping has in all, where more than are sent. */
   totalOf?: Partial<Record<UsageLine["by"], number>>;
+  /** The month's lines, where not the usual few. */
+  lines?: readonly UsageLine[];
+  /** A grouping whose read fails, or is still being read. */
+  failBy?: UsageLine["by"];
+  pendingBy?: UsageLine["by"];
+  /** Whether the people route refuses. */
+  peopleFail?: boolean;
 }): void {
+  const lines = options.lines ?? LINES;
   const budgets: BudgetsAnswer = options.budgets ?? {
     site: { limitMicroUsd: 20_000_000, limitUsd: "20" },
     perPerson: null,
@@ -100,7 +110,7 @@ function answers(options: {
   // alone, with whether a next page holds more.
   const usage = (path: string): UsageAnswer => {
     const by = new URLSearchParams(path.split("?")[1]).get("by");
-    const items = LINES.filter(line => by === null || line.by === by);
+    const items = lines.filter(line => by === null || line.by === by);
     const total =
       (by === null ? undefined : options.totalOf?.[by as UsageLine["by"]]) ??
       items.length;
@@ -126,22 +136,43 @@ function answers(options: {
     roles: {},
     unusedKeys: [],
   } as unknown as SettingsStatus;
-  read.mockImplementation(({ path }) => {
-    const data = path.startsWith("/usage")
-      ? usage(path)
-      : path === "/budgets"
-        ? budgets
-        : path === "/settings"
-          ? settings
-          : path.startsWith("/admin-view/people")
-            ? { people: { u1: "Ada Lovelace" } }
-            : undefined;
+  // As the people route answers: each id's name, refusing more than 200 at once.
+  const people = (path: string) => {
+    const ids = (new URLSearchParams(path.split("?")[1]).get("ids") ?? "")
+      .split(",")
+      .filter(id => id !== "");
+    if (ids.length > 200 || options.peopleFail === true) {
+      return new Error("Ask for at most 200 people.");
+    }
     return {
-      data,
-      pending: false,
-      error: null,
+      people: Object.fromEntries(
+        ids.map(id => [id, id === "u1" ? "Ada Lovelace" : `Name of ${id}`])
+      ),
+    };
+  };
+  read.mockImplementation(({ path, enabled }) => {
+    const by = new URLSearchParams(path.split("?")[1]).get("by");
+    const answer: unknown =
+      enabled === false
+        ? undefined
+        : path.startsWith("/usage")
+          ? by !== null && by === options.failBy
+            ? new Error("The usage couldn’t be read.")
+            : usage(path)
+          : path === "/budgets"
+            ? budgets
+            : path === "/settings"
+              ? settings
+              : path.startsWith("/admin-view/people")
+                ? people(path)
+                : undefined;
+    const pending = by !== null && by === options.pendingBy;
+    return {
+      data: answer instanceof Error || pending ? undefined : answer,
+      pending,
+      error: answer instanceof Error ? answer : null,
       refetch: () => {},
-      fetching: false,
+      fetching: pending,
     } as ReturnType<typeof usePluginRoute>;
   });
 }
@@ -280,6 +311,74 @@ describe("the Usage page", () => {
         "Showing the first 1 of 600 models. The CSV download has every line."
       )
     ).toBeTruthy();
+  });
+
+  it("names every person of a long breakdown, asking for at most 200 at a time", () => {
+    const many: UsageLine[] = Array.from({ length: 250 }, (_, index) => ({
+      by: "person",
+      personId: `p${index + 1}`,
+      ...COUNTS,
+      runs: 1,
+      estimatedCostMicroUsd: 100,
+    }));
+    answers({ lines: [...LINES, ...many] });
+    renderIn("light", <AIUsagePage />);
+    fireEvent.click(screen.getByRole("button", { name: "Person" }));
+    const table = screen.getByRole("table", {
+      name: /Estimated cost by person/,
+    });
+    expect(within(table).getByText("Name of p1")).toBeTruthy();
+    expect(within(table).getByText("Name of p250")).toBeTruthy();
+    expect(within(table).queryByText("Unnamed person")).toBeNull();
+    const asked = read.mock.calls
+      .map(([options]) => options)
+      .filter(
+        options =>
+          options.path.startsWith("/admin-view/people") &&
+          options.enabled !== false
+      )
+      .map(
+        options =>
+          (new URLSearchParams(options.path.split("?")[1]).get("ids") ?? "")
+            .split(",")
+            .filter(Boolean).length
+      );
+    expect(Math.max(...asked)).toBeLessThanOrEqual(200);
+  });
+
+  it("reads names in three batches, which hold a whole page of a breakdown", () => {
+    // The page makes exactly three name reads; a larger page or a smaller
+    // batch would leave people past the third unnamed.
+    expect(3 * PEOPLE_PER_READ).toBeGreaterThanOrEqual(USAGE_LINES_PER_READ);
+  });
+
+  it("says when people's names couldn't be read, with Try again", () => {
+    answers({ peopleFail: true });
+    renderIn("light", <AIUsagePage />);
+    fireEvent.click(screen.getByRole("button", { name: "Person" }));
+    expect(screen.getByRole("alert").textContent).toContain(
+      "People’s names couldn’t be read"
+    );
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+  });
+
+  it("says a grouping couldn't be read, with Try again, rather than that there were no runs", () => {
+    answers({ failBy: "model" });
+    renderIn("light", <AIUsagePage />);
+    fireEvent.click(screen.getByRole("button", { name: "Model" }));
+    expect(screen.getByRole("alert").textContent).toContain(
+      "The usage couldn’t be read."
+    );
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+    expect(screen.queryByText(/No AI runs/)).toBeNull();
+  });
+
+  it("says a grouping is being read while it is, rather than that there were no runs", () => {
+    answers({ pendingBy: "provider" });
+    renderIn("light", <AIUsagePage />);
+    fireEvent.click(screen.getByRole("button", { name: "Provider" }));
+    expect(screen.getByText("Reading the usage…")).toBeTruthy();
+    expect(screen.queryByText(/No AI runs/)).toBeNull();
   });
 
   it("links the CSV of the month chosen, and leaves budgets and the meter out of an earlier month", () => {
