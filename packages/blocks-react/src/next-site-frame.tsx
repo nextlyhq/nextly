@@ -273,9 +273,14 @@ const WARN_EVERY_MS = 60_000;
 /** When each line was last said. */
 const said = new Map<string, number>();
 
-/** Say `line`, at most once every {@link WARN_EVERY_MS} for `key`. */
+/**
+ * Say `line`, at most once every {@link WARN_EVERY_MS} for `key`. Timed by
+ * the monotonic clock: a prerender under Cache Components refuses a read of
+ * the current time (`Date.now()`), and a log line must never fail the render
+ * it reports on.
+ */
 function warnAtMostEvery(key: string, line: string): void {
-  const now = Date.now();
+  const now = performance.now();
   const last = said.get(key);
   if (last !== undefined && now - last < WARN_EVERY_MS) return;
   said.set(key, now);

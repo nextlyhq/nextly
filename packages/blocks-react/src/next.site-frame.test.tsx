@@ -578,6 +578,24 @@ describe("the site frame while Nextly is unavailable", () => {
     }
   });
 
+  it("logs without reading the current time, which a prerender refuses", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.stubEnv("NODE_ENV", "production");
+    // As a Cache Components prerender answers a read of the current time.
+    vi.spyOn(Date, "now").mockImplementation(() => {
+      throw new Error("Route used Date.now() before reading uncached data");
+    });
+    const unavailable = await framed({}, failingPages());
+    expect(unavailable).toContain("Coded page");
+    const unknownSlug = await framed({
+      header: { component: "no-such-header" },
+    });
+    expect(unknownSlug).toContain("Main header");
+    expect(
+      warn.mock.calls.filter(call => String(call[0]).includes("[site frame]"))
+    ).toHaveLength(2);
+  });
+
   it("says so at most once a minute, however many pages fail", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     vi.stubEnv("NODE_ENV", "production");
@@ -634,6 +652,27 @@ describe("the page route's main landmark", () => {
     // The skip link stays, and the block's own main is its target.
     expect(count(html, SKIP)).toBe(1);
     expect(html).toMatch(/<main[^>]*id="main-content"[^>]*tabindex="-1"/);
+  });
+
+  it("points the skip link at the id an author gave the page's own main", async () => {
+    const html = await routed(
+      doc([
+        {
+          id: "s",
+          type: "core/section",
+          version: 1,
+          cssId: "content",
+          props: { as: "main" },
+          slots: { default: [heading("p", "Page body")] },
+        },
+      ]),
+      { main: true }
+    );
+    expect(html).toContain(
+      '<a class="nx-skip-link" href="#content">Skip to content</a>'
+    );
+    expect(html).toMatch(/<main[^>]*id="content"/);
+    expect(html).not.toContain('id="main-content"');
   });
 
   it("gives the skip link's target to the page's own main alone, never a header's", async () => {

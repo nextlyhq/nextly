@@ -14,6 +14,7 @@
  */
 import {
   componentIdsIn,
+  renderedDomId,
   walkNodes,
   type BlockDocument,
   type BlockNode,
@@ -24,7 +25,7 @@ import { createElement, Fragment, type ReactElement } from "react";
 import type { PreparedDocument } from "./prepare-document";
 
 /** The id the skip link points at, on the `<main>` it draws. */
-export const MAIN_CONTENT_ID = "main-content";
+const MAIN_CONTENT_ID = "main-content";
 
 /** The skip link's words where the site gives none. */
 const DEFAULT_SKIP_LINK_LABEL = "Skip to content";
@@ -69,14 +70,39 @@ export function holdsOwnMain(
   prepared: PreparedDocument | null | undefined,
   definitions?: DefinitionsById
 ): boolean {
+  return ownMainOf(document, prepared, definitions) !== undefined;
+}
+
+/**
+ * The id the skip link targets on a page whose own blocks draw its `main`
+ * ({@link holdsOwnMain}), or `undefined` where they draw none: the id an
+ * author gave that block, which is the one it renders with, else
+ * {@link MAIN_CONTENT_ID}, which the block then takes.
+ */
+export function ownMainTarget(
+  document: BlockDocument,
+  prepared: PreparedDocument | null | undefined,
+  definitions?: DefinitionsById
+): string | undefined {
+  const main = ownMainOf(document, prepared, definitions);
+  if (main === undefined) return undefined;
+  return renderedDomId(main) ?? MAIN_CONTENT_ID;
+}
+
+/** The first block the page draws whose `as` is `"main"`, if any. */
+function ownMainOf(
+  document: BlockDocument,
+  prepared: PreparedDocument | null | undefined,
+  definitions: DefinitionsById | undefined
+): BlockNode | undefined {
   const trees =
     prepared != null
       ? [prepared.presented.nodes]
       : placedTrees(document.nodes, definitions);
-  let found = false;
+  let found: BlockNode | undefined;
   for (const nodes of trees) {
     walkNodes(nodes, node => {
-      if (node.props.as === "main") found = true;
+      if (found === undefined && node.props.as === "main") found = node;
     });
   }
   return found;
@@ -117,8 +143,8 @@ const SKIP_LINK_CSS = [
   ".nx-skip-link:focus,.nx-skip-link:focus-visible{position:fixed;left:0.5rem;top:0.5rem;z-index:2147483647;padding:0.5rem 1rem;background:Canvas;color:LinkText}",
 ].join("");
 
-/** The skip link, first of what the page draws. */
-function skipLink(words: string): ReactElement {
+/** The skip link to `target`, first of what the page draws. */
+function skipLink(words: string, target: string): ReactElement {
   return createElement(
     Fragment,
     { key: "skip-link" },
@@ -127,11 +153,7 @@ function skipLink(words: string): ReactElement {
       { href: "nx-skip-link", precedence: "default" },
       SKIP_LINK_CSS
     ),
-    createElement(
-      "a",
-      { className: "nx-skip-link", href: `#${MAIN_CONTENT_ID}` },
-      words
-    )
+    createElement("a", { className: "nx-skip-link", href: `#${target}` }, words)
   );
 }
 
@@ -140,10 +162,11 @@ export interface MainLandmark {
   /** The words the skip link says. */
   readonly skipLinkWords: string;
   /**
-   * Whether the content is drawn inside the `<main>`: true unless the page's
-   * own blocks draw it, when the skip link points at theirs.
+   * Where the page's own blocks draw its `main`, that main's id
+   * ({@link ownMainTarget}): the skip link points at it, and no second
+   * `<main>` is drawn around the content.
    */
-  readonly wrap?: boolean;
+  readonly ownMainId?: string;
 }
 
 /**
@@ -157,9 +180,11 @@ export function withMainLandmark(
   main: MainLandmark | undefined
 ): ReactElement[] {
   if (main === undefined) return [...parts];
-  if (main.wrap === false) return [skipLink(main.skipLinkWords), ...parts];
+  if (main.ownMainId !== undefined) {
+    return [skipLink(main.skipLinkWords, main.ownMainId), ...parts];
+  }
   return [
-    skipLink(main.skipLinkWords),
+    skipLink(main.skipLinkWords, MAIN_CONTENT_ID),
     ...parts.map((part, index) =>
       index === contentIndex
         ? createElement(

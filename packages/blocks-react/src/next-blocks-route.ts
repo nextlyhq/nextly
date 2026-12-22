@@ -102,8 +102,7 @@ import {
 } from "./next-readers";
 import { metadataValuesOf, derivePageSeo } from "./next-seo";
 import {
-  MAIN_CONTENT_ID,
-  holdsOwnMain,
+  ownMainTarget,
   skipLinkWords,
   withMainLandmark,
   type MainLandmark,
@@ -989,13 +988,14 @@ export function blocksRouteParts(
       // A page whose own blocks draw its `main`, where the route draws the
       // skip link: that `main` takes the link's target id. Handed to the
       // page's content alone, never to the header's or footer's blocks.
-      const ownMain =
-        bound.main === true &&
-        holdsOwnMain(document, page.prepared, definitions);
+      const ownMainId =
+        bound.main === true
+          ? ownMainTarget(document, page.prepared, definitions)
+          : undefined;
       const pageProps: PageRendererElementProps = {
         ...shared,
-        ...(ownMain && shared.context !== undefined
-          ? { context: { ...shared.context, mainLandmarkId: MAIN_CONTENT_ID } }
+        ...(ownMainId !== undefined && shared.context !== undefined
+          ? { context: { ...shared.context, mainLandmarkId: ownMainId } }
           : {}),
         document,
         styles: resolved,
@@ -1037,7 +1037,8 @@ export function blocksRouteParts(
             // The main landmark and skip link where the route asks for
             // them, and the page's own blocks draw no `main` of their own.
             // A page whose own blocks draw a `main` keeps it, and the skip
-            // link points at it (`mainLandmarkId`); no second one is drawn.
+            // link points at its rendered id (`ownMainId`, the author's id
+            // where it has one); no second one is drawn.
             main:
               bound.main === true
                 ? {
@@ -1045,7 +1046,7 @@ export function blocksRouteParts(
                       bound.skipLinkLabel,
                       context.locale
                     ),
-                    wrap: !ownMain,
+                    ...(ownMainId === undefined ? {} : { ownMainId }),
                   }
                 : undefined,
           }),
