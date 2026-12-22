@@ -26,6 +26,7 @@
  *
  * @module domains/schema/builder-save/settle-left-save
  */
+import { existsSync } from "node:fs";
 import { readdir, readFile, rm } from "node:fs/promises";
 import { hostname } from "node:os";
 import { join } from "node:path";
@@ -33,12 +34,15 @@ import { join } from "node:path";
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
 import { NextlyError } from "../../../errors/nextly-error";
-import { parseUiSchema } from "../../../schemas/_zod/ui-schema";
+import {
+  parseUiSchema,
+  type UiSchemaEntity,
+} from "../../../schemas/_zod/ui-schema";
 import type { AddressKind } from "../../../shared/address-rule";
-import { retargetName } from "../../field-groups/migration/manifest";
 import { resolveRegistryTableName } from "../../field-groups/storage/resolve-storage-names";
 import { unresolvedAttempts } from "../events/migration-state";
 import { SchemaEventsRepository } from "../events/schema-events-repository";
+import { checksumOf } from "../migrate/applied-checksums";
 import {
   recordAlreadyApplied,
   snapshotsEquivalent,
@@ -47,34 +51,64 @@ import { blankMigrationsWrittenFrom } from "../migrate/history-line";
 import { splitSqlStatements } from "../migrate/split-sql";
 import { parseSqlSections } from "../migrate/sql-sections";
 import { tablesChangedIn } from "../migrate/statement-targets";
-import { parseEntityHeaders } from "../migrate-create/entity-headers";
-import { formatTimestamp } from "../migrate-create/format-file";
 import {
-  EMPTY_SNAPSHOT,
   parseSnapshotFile,
   snapshotPathOf,
 } from "../migrate-create/snapshot-io";
 import { assertWriterHold } from "../migrate-create/writer-hold";
-import { introspectLiveSnapshot } from "../pipeline/diff/introspect-live";
 import type { NextlySchemaSnapshot } from "../pipeline/diff/types";
-import { collectionOwnTables } from "../services/field-column-descriptor";
-import { uiToMinimal } from "../ui-schema/merge";
+import { loadUiSchema } from "../ui-schema/loader";
 
 import {
+  type BuilderSaveSetup,
+  checkSaveHistory,
+  type CollectionSaveDeps,
   companionDriftItems,
-  saveKindOf,
+  fieldsNotServed,
+  judgeLeftStop,
+  liveTables,
+  type ServedComparison,
+  restoreAside,
+  setAside,
+  type LeftStop,
   settleRemovedFileAttempts,
   writeAtomically,
 } from "./collection-save";
+import {
+  baseName,
+  changedTables,
+  definedEntity,
+  definedIn,
+  entityTables,
+  everyHasSnapshot,
+  filesOfSave,
+  namesEntity,
+  newestSnapshotOf,
+  only,
+  rawEntity,
+  readIfPresent,
+  relatedTables,
+  snapshotNamed,
+  touches,
+} from "./left-save-files";
 import {
   clearSettledSave,
   readSavesInProgress,
   removeStaleMarkers,
   type LeftSave,
 } from "./save-in-progress";
+import {
+  translationsLeftOver,
+  type LeftOverColumn,
+} from "./translations-left-over";
 
-/** How a left save was settled. */
-export type SettledOutcome = "none" | "all" | "pending" | "left";
+export { saveFilesPresent } from "./left-save-files";
+
+/**
+ * How a settle left a save: none of it landed, all of it, its later files still to run, part of it
+ * written for in the stopped file's place (`settleLeftStop`), or left as it was.
+ */
+export type SettledOutcome = "none" | "all" | "pending" | "partial" | "left";
 
 /** One left save, and how it was settled. */
 export interface SettledSave {
@@ -131,6 +165,18 @@ export interface SettleDeps {
    */
   byFiles?: boolean;
   /**
+   * Leave a save stopped inside its file on MySQL as it stands, rather than judge it from the
+   * tables and write the file for what applied (`judgeLeftStop`): `nextly migrate`'s settle in
+   * production, where a deployed folder is not written under a running server. Its record stays,
+   * and the run refuses over it, naming the save.
+   */
+  stopsLeft?: boolean;
+  /**
+   * Keep a stopped file set aside, not removed, once the file for what of it applied is recorded
+   * (`judgeLeftStop`): `nextly migrate`'s settle, which removes no migration file.
+   */
+  keepsStoppedAside?: boolean;
+  /**
    * The registry row's write for an entity whose save landed whole: its fields and whether it is
    * translated, as the saved definition holds them. Answers whether the row now stands as the save
    * left it: brought up or already so, or removed for a delete. False where there is no row to
@@ -148,6 +194,8 @@ export interface SettleDeps {
 export interface SavedEntity {
   fields: unknown[];
   localized?: boolean;
+  /** Draft/Published, where the definition says; a field group has none. */
+  status?: boolean;
   tableName?: string;
 }
 
@@ -162,7 +210,12 @@ export async function settleLeftSaves(
   // A database that has no meta table yet (a project's first start) holds no record.
   if (!(await deps.adapter.tableExists("nextly_meta"))) return settled;
   const here = hostname();
-  for (const row of await readSavesInProgress(deps.adapter)) {
+  const rows = await readSavesInProgress(deps.adapter);
+  for (const row of rows) {
+    // Before each record's first write, exempting only that record's own attempts: a record an
+    // earlier turn left with its attempt unresolved refuses the next one's settle, nothing of it
+    // written, rather than being passed over.
+    await checkHistoryOver(deps, row, here);
     const one = await settleRow(deps, row, here);
     if (one !== undefined) settled.push(one);
   }
@@ -177,6 +230,105 @@ export async function settleLeftSaves(
     );
   }
   return settled;
+}
+
+/**
+ * The migration history's checks, before the first write a settle makes (D30): an applied file
+ * edited, an applied migration missing from the folder, or an unresolved attempt refuses the settle
+ * with the check's own message, nothing written, so every record stays and the save is not settled
+ * on a history those checks cannot vouch for. Asked only where a record of this host is to be
+ * settled; an unresolved attempt at those records' own files is the stop the settle resolves, and
+ * is not refused (`checkSaveHistory`'s `settling`). Asked of one record at a time
+ * (`checkHistoryOver`), so only the attempt being resolved is let through.
+ */
+async function checkHistoryBeforeSettling(
+  deps: SettleDeps,
+  rows: Awaited<ReturnType<typeof readSavesInProgress>>,
+  here: string
+): Promise<void> {
+  const settling = new Set<string>();
+  let any = false;
+  for (const row of rows) {
+    if (!("record" in row) || row.record.host !== here) continue;
+    if (deps.only !== undefined && !deps.only.has(row.record.id)) continue;
+    any = true;
+    const { files } = await filesOfSave(deps, row.record);
+    for (const file of [...(row.record.files ?? []), ...files]) {
+      settling.add(file);
+    }
+  }
+  if (!any) return;
+  await checkSaveHistory(
+    {
+      adapter: deps.adapter,
+      migrationsDir: deps.migrationsDir,
+      logger: { ...deps.logger, error: message => deps.logger.warn(message) },
+    },
+    { settling, command: "The settle of a Builder save left part-way" }
+  );
+}
+
+/**
+ * The history's checks over the one record `row`, with a file an earlier settle of it set aside and
+ * then stopped put back first, so the checks read the file the ledger's attempt is at. Where they
+ * refuse, it is set aside again: a refused settle leaves the folder as it found it.
+ */
+async function checkHistoryOver(
+  deps: SettleDeps,
+  row: Awaited<ReturnType<typeof readSavesInProgress>>[number],
+  here: string
+): Promise<void> {
+  const restored =
+    "record" in row && row.record.host === here
+      ? await restoreSetAside(deps, row.record)
+      : [];
+  try {
+    await checkHistoryBeforeSettling(deps, [row], here);
+  } catch (error) {
+    // The refusal is what is said, whatever becomes of the move: a file left in the folder stands
+    // as the stop left it, its record and its unresolved attempt refusing every run of it.
+    for (const filename of restored) {
+      await setAside(deps, filename).catch((asideError: unknown) =>
+        deps.logger.warn(
+          `${filename}, put back for its Builder save to be settled, could not be set aside again: ${
+            asideError instanceof Error
+              ? asideError.message
+              : String(asideError)
+          }`
+        )
+      );
+    }
+    throw error;
+  }
+}
+
+/**
+ * Puts back the files a settle set aside (`setAside`) and then stopped, before writing anything in
+ * their place: every file the record names is set aside and none written since, as a replacement's
+ * names join the record as each is written. The settle then judges them as the stop left them.
+ * Where a replacement is named already, nothing moves: putting the stopped file back beside it would
+ * leave a file no ledger row records, for `nextly migrate` to run. Nothing moves either for a
+ * record this settle leaves as it stands (`only`, one made outside development, production's).
+ * Answers the files put back.
+ */
+async function restoreSetAside(
+  deps: SettleDeps,
+  record: LeftSave
+): Promise<string[]> {
+  const judged =
+    record.applies === true &&
+    deps.stopsLeft !== true &&
+    (deps.only === undefined || deps.only.has(record.id));
+  const named = judged ? (record.files ?? []) : [];
+  const path = (filename: string) => join(deps.migrationsDir, filename);
+  const aside = named.filter(
+    filename =>
+      !existsSync(path(filename)) && existsSync(`${path(filename)}.stopped`)
+  );
+  if (aside.length === 0 || aside.length !== named.length) return [];
+  await assertWriterHold(deps.migrationsDir);
+  for (const filename of aside) await restoreAside(deps, filename);
+  return aside;
 }
 
 /**
@@ -370,18 +522,290 @@ async function settledOutcome(
   }
   const judged = await judge(deps, repo, record, files);
   if (judged === "left") {
-    // A MySQL save stopped inside a file: what landed is settled from the live tables by the
-    // step for a stopped save, which this one does not run yet. The record stays, refusing.
-    deps.logger.warn(
-      `A Builder save of the ${described(record)} stopped part-way through a migration file, with part of it applied. It is not settled here yet; its record stays.`
-    );
-    return "left";
+    return settleStopOrLeave(deps, repo, record, files, notes, kept);
   }
   if (judged === "none") return settleNone(deps, repo, record, files, notes);
+  const over =
+    judged === "all" ? await leftOnTranslations(deps, repo, record, files) : [];
+  if (over.length > 0) return leaveOver(deps, record, over, notes);
   // "all" or "pending": the saved definition stands, which its files are written from.
   notes.push(...(await keepSavedDefinition(deps, record)));
   if (judged === "pending") return settlePending(deps, record);
   return settleAll(deps, repo, record, files, notes, kept);
+}
+
+/**
+ * What a save whose files all applied left on its translations table (`translationsLeftOver`): none
+ * where a later migration of the entity has applied since, whose columns they may be.
+ */
+async function leftOnTranslations(
+  deps: SettleDeps,
+  repo: SchemaEventsRepository,
+  record: LeftSave,
+  files: readonly string[]
+): Promise<LeftOverColumn[]> {
+  const target = await newestSnapshotOf(deps, files);
+  if (target === undefined) return [];
+  const over = await translationsLeftOver(
+    deps.adapter,
+    await snapshotNamed(deps, record.startedFrom ?? null),
+    target,
+    record.renamed ?? []
+  );
+  if (over.length === 0) return [];
+  return (await movedPast(deps, repo, record, files)) ? [] : over;
+}
+
+/** Leaves a save over what it left on its translations table, its record kept and each column named. */
+function leaveOver(
+  deps: SettleDeps,
+  record: LeftSave,
+  over: readonly LeftOverColumn[],
+  notes: string[]
+): "left" {
+  const named = over.map(each => `${each.column} holds ${each.holds}`);
+  deps.logger.warn(
+    `A Builder save of the ${described(record)} applied its migration files and stopped before its translations table was brought in step: ${named.join("; ")}. It is not settled; its record stays. Once no such column is left, the next development start settles it.`
+  );
+  notes.push(...named);
+  return "left";
+}
+
+/**
+ * A save the judgement leaves part-way: one stopped inside its file on MySQL is judged from the live
+ * tables, as a save that stops while its process lives is, and settled to it (`leftStopOf`);
+ * anything else stays, its record kept.
+ */
+async function settleStopOrLeave(
+  deps: SettleDeps,
+  repo: SchemaEventsRepository,
+  record: LeftSave,
+  files: readonly string[],
+  notes: string[],
+  kept: AllFacts
+): Promise<SettledOutcome> {
+  const stop = await leftStopOf(deps, repo, record, files);
+  if (stop !== undefined) {
+    return settleLeftStop(deps, repo, record, files, notes, kept, stop);
+  }
+  deps.logger.warn(
+    `A Builder save of the ${described(record)} stopped part-way through a migration file, with part of it applied, and what applied cannot be judged from its tables. It is not settled; its record stays.`
+  );
+  return "left";
+}
+
+/**
+ * The judgement of a save stopped inside its one migration file on MySQL, which keeps each schema
+ * statement it ran: undefined where it is not such a stop, or cannot be judged from its tables.
+ * Not judged: a save whose files carry statements of their own, or whose record does not say
+ * (`LeftSave.ownStatements`), since rows it changed stay whatever the tables' shape reads as, so it
+ * is never settled as none of it; a save a later step joined; one whose file is recorded already.
+ */
+async function leftStopOf(
+  deps: SettleDeps,
+  repo: SchemaEventsRepository,
+  record: LeftSave,
+  files: readonly string[]
+): Promise<LeftStop | undefined> {
+  const [file] = files;
+  if (file === undefined || !stopJudgedHere(deps, record, files)) {
+    return undefined;
+  }
+  const ledger = await ledgerOf(repo, files);
+  if (ledger.recorded.length > 0 || ledger.started.length === 0) {
+    return undefined;
+  }
+  const previous = definedEntity(
+    record.definitionBefore,
+    record.kind,
+    record.slug
+  );
+  const entity = definedEntity(
+    record.definitionAfter,
+    record.kind,
+    record.slug
+  );
+  if (previous === null || entity === null) return undefined;
+  const writer = await writerDepsOf(deps);
+  if (writer === undefined) return undefined;
+  return judgeLeftStop(writer, {
+    kind: record.kind,
+    slug: record.slug,
+    previous,
+    entity,
+    renamed: record.renamed,
+    file,
+    keepAside: deps.keepsStoppedAside === true,
+  });
+}
+
+/**
+ * What of the entity a save the process left part-way stands over its tables do not hold as its
+ * registry row declares it (`fieldsNotServed`): for the writes and reads Nextly makes while the save
+ * stands unsettled (`left-save-fields`). The row's fields, Draft/Published switch and translation
+ * switch are laid over the entity's other settings as the definition holds them (the record's own
+ * definition where the file no longer names it): the running tables are built from the row, not
+ * from a definition the save may have written ahead of it. Undefined where that cannot be read, or
+ * the app registered no Builder setup: the caller then holds every field. Read with the app's
+ * Builder setup, on demand, as the settle reads it.
+ */
+export async function fieldsNotServedOf(
+  adapter: DrizzleAdapter,
+  record: LeftSave,
+  registry: { fields: readonly unknown[]; status: boolean; localized: boolean }
+): Promise<ServedComparison | undefined> {
+  const { container } = await import("../../../di/container");
+  if (!container.has("builderSaveSetup")) return undefined;
+  const setup = container.get<BuilderSaveSetup>("builderSaveSetup");
+  const writer = await writerDepsOf({
+    adapter,
+    projectRoot: setup.projectRoot,
+    migrationsDir: setup.migrationsDir,
+    logger: { info: () => undefined, warn: () => undefined },
+    writeRegistry: () => Promise.resolve(false),
+  });
+  if (writer === undefined) return undefined;
+  const defined =
+    definedIn(
+      await loadUiSchema({
+        projectRoot: setup.projectRoot,
+        uiSchemaFile: setup.config.db.uiSchemaFile,
+      }),
+      record
+    ) ??
+    definedEntity(record.definitionAfter, record.kind, record.slug) ??
+    definedEntity(record.definitionBefore, record.kind, record.slug);
+  if (defined === null) return undefined;
+  return fieldsNotServed(writer, {
+    kind: record.kind,
+    slug: record.slug,
+    registered: {
+      ...defined,
+      fields: registry.fields as UiSchemaEntity["fields"],
+      status: registry.status,
+      localized: registry.localized,
+    },
+  });
+}
+
+/**
+ * Whether this settle judges a stop inside a file from the tables: on MySQL, where `stopsLeft` does
+ * not leave it, for a save of one step and one file whose record says its files carry no statements
+ * of their own.
+ */
+function stopJudgedHere(
+  deps: SettleDeps,
+  record: LeftSave,
+  files: readonly string[]
+): boolean {
+  return (
+    deps.stopsLeft !== true &&
+    deps.adapter.getCapabilities().dialect === "mysql" &&
+    record.ownStatements === false &&
+    record.stepFrom === undefined &&
+    files.length === 1
+  );
+}
+
+/**
+ * Settle a save stopped inside its file on MySQL as its judgement found it (`leftStopOf`), its
+ * stopped attempt cleared: none of it, its file and snapshot removed and the definition put back
+ * (`settleNone`); all of it, its file recorded applied and the registry row brought up
+ * (`settleAll`); or part of it, a file written for exactly what applied in the stopped one's place,
+ * recorded applied, with the definition and the registry row brought to that shape, the record
+ * cleared, and each change named applied or not. A definition edited since the stop is left as it
+ * is, and named.
+ */
+async function settleLeftStop(
+  deps: SettleDeps,
+  repo: SchemaEventsRepository,
+  record: LeftSave,
+  files: readonly string[],
+  notes: string[],
+  kept: AllFacts,
+  stop: LeftStop
+): Promise<SettledOutcome> {
+  notes.push(...stoppedChanges(stop.report));
+  if (stop.kind === "none") return settleNone(deps, repo, record, files, notes);
+  if (stop.kind === "all") {
+    for (const filename of files) {
+      await settleRemovedFileAttempts(deps.adapter, repo, filename);
+    }
+    notes.push(...(await keepSavedDefinition(deps, record)));
+    return settleAll(deps, repo, record, files, notes, kept);
+  }
+  const definition = await definitionAgainstRecord(deps, record);
+  const keepDefinition = definition !== "saved";
+  if (keepDefinition) {
+    notes.push(
+      `The definition ${record.definitionFile} was changed since the save stopped, so it is left as it is: it differs from what the database now holds, which the next \`migrate:create\` plans`
+    );
+  }
+  await stop.settle(record, {
+    keepDefinition,
+    writeRow: async applied => {
+      const written = await deps.writeRegistry({
+        kind: record.kind,
+        slug: record.slug,
+        saved: {
+          fields: applied.fields,
+          ...(applied.localized === undefined
+            ? {}
+            : { localized: applied.localized }),
+        },
+      });
+      // A stop inside an update's file always has a row: one missing undoes the settle.
+      if (!written) {
+        throw NextlyError.internal({
+          logContext: {
+            reason: "left-stop-without-registry-row",
+            slug: record.slug,
+          },
+        });
+      }
+    },
+  });
+  await clearSettledSave(deps.adapter, deps.projectRoot, record);
+  deps.logger.info(
+    `Settled a Builder save of the ${described(record)} that stopped part-way through its migration file: ${stoppedChanges(stop.report).join("; ")}.`
+  );
+  return "partial";
+}
+
+/** Each change a stopped save asked for, named applied or not. */
+function stoppedChanges(report: LeftStop["report"]): string[] {
+  const named = (c: LeftStop["report"][number]) =>
+    c.change === "rename"
+      ? `${c.from ?? c.field} renamed to ${c.field}`
+      : c.field;
+  const applied = report.filter(c => c.applied).map(named);
+  const not = report.filter(c => !c.applied).map(named);
+  return [
+    `applied: ${applied.length === 0 ? "nothing" : applied.join(", ")}`,
+    `not applied: ${not.length === 0 ? "nothing" : not.join(", ")}`,
+  ];
+}
+
+/**
+ * The writer's dependencies for a settle that writes a stopped save's file (`judgeLeftStop`): the
+ * app's Builder setup, over this settle's database, folder and project root. Undefined where the
+ * app registered no writer.
+ */
+async function writerDepsOf(
+  deps: SettleDeps
+): Promise<CollectionSaveDeps | undefined> {
+  // Loaded on demand: a settle that writes no file never needs the container.
+  const { container } = await import("../../../di/container");
+  if (!container.has("builderSaveSetup")) return undefined;
+  const setup = container.get<BuilderSaveSetup>("builderSaveSetup");
+  return {
+    ...setup,
+    adapter: deps.adapter,
+    projectRoot: deps.projectRoot,
+    migrationsDir: deps.migrationsDir,
+    logger: { ...deps.logger, error: message => deps.logger.warn(message) },
+    applies: true,
+  };
 }
 
 /**
@@ -469,13 +893,19 @@ async function appliedOf(
 async function removeSaveFiles(
   deps: SettleDeps,
   repo: SchemaEventsRepository,
-  files: readonly string[]
+  files: readonly string[],
+  /** Set each file aside (`setAside`) rather than remove it: a settle that removes no file. */
+  keepAside = false
 ): Promise<void> {
   // Still the folder's writer, where the settle holds it (`nextly migrate`, a Builder save): one
   // that stalled past its hold's lease removes nothing beneath the writer that took the folder.
   await assertWriterHold(deps.migrationsDir);
   for (const filename of files) {
     await settleRemovedFileAttempts(deps.adapter, repo, filename);
+    if (keepAside) {
+      await setAside(deps, filename);
+      continue;
+    }
     await rm(join(deps.migrationsDir, filename), { force: true });
     await rm(
       snapshotPathOf(join(deps.migrationsDir, "meta"), baseName(filename)),
@@ -525,11 +955,12 @@ async function settleNone(
     notes.push(`${applied.join(", ")} is recorded applied`);
     return "left";
   }
-  await removeSaveFiles(deps, repo, files);
+  // `nextly migrate`'s settle removes no migration file: the stopped one is set aside instead.
+  await removeSaveFiles(deps, repo, files, deps.keepsStoppedAside === true);
   notes.push(...(await putDefinitionBack(deps, record, definition)));
   await clearSettledSave(deps.adapter, deps.projectRoot, record);
   deps.logger.info(
-    `Settled a Builder save of the ${described(record)} that stopped before any of it applied: its files are removed and the definition put back.`
+    `Settled a Builder save of the ${described(record)} that stopped before any of it applied: its files are ${deps.keepsStoppedAside === true ? "set aside" : "removed"} and the definition put back.`
   );
   return "none";
 }
@@ -637,7 +1068,16 @@ async function settleAll(
 ): Promise<SettledOutcome> {
   for (const filename of files) {
     if (!(await repo.isFileApplied(filename))) {
-      await recordAlreadyApplied({ filename }, repo);
+      // With the checksum `nextly migrate` checks an applied file by, as the save's own record of
+      // it would carry: a file edited after it was settled is then refused as edited.
+      const content = await readFile(
+        join(deps.migrationsDir, filename),
+        "utf-8"
+      );
+      await recordAlreadyApplied(
+        { filename, sha256: checksumOf(content) },
+        repo
+      );
     }
   }
   // A file applied after the save's last one: the schema has moved past this save (another
@@ -883,14 +1323,13 @@ async function whereTablesStand(
       ...entityTables(record),
     ]),
   ];
-  const live =
-    tables.length === 0
-      ? { tables: [] }
-      : await introspectLiveSnapshot(
-          deps.adapter.getDrizzle(),
-          deps.adapter.getCapabilities().dialect,
-          tables
-        );
+  // As the save reads them, without what another owner built there (`liveTables`), but for what the
+  // history itself describes: neither end describes another owner's index, say, which the tables
+  // hold all the same. A record of those that cannot be read leaves the save as it is.
+  const live = await liveTables(deps, tables, {
+    describedIn: target === undefined ? [before] : [before, target],
+    subject: `The Builder save of the ${described(record)}, left part-way,`,
+  });
   // A table stands where a snapshot says only with its translations table as the snapshot has it:
   // there with the translated columns it records, or absent from an untranslated table. A save
   // whose main statements committed and whose translations table did not follow (not made, or not
@@ -918,165 +1357,6 @@ async function whereTablesStand(
   };
 }
 
-/**
- * The save's files: those its record names, and any the folder holds that it wrote after the
- * record last learned a name. Such a file has no ledger row, is named for a moment at or after the
- * save started, and either names the entity in its header or changes one of its tables (a delete's
- * file cannot name an entity the definition no longer holds).
- */
-async function filesOfSave(
-  deps: SettleDeps,
-  record: LeftSave
-): Promise<{ files: string[]; unclear: string[] }> {
-  const named = new Set(record.files ?? []);
-  const unclear: string[] = [];
-  const present = await sqlFilesIn(deps.migrationsDir);
-  const isOfSave = laterFileOfSave(deps, record);
-  for (const name of present) {
-    if (named.has(name)) continue;
-    const verdict = await isOfSave(name);
-    if (verdict === "save") named.add(name);
-    else if (verdict === "unclear") unclear.push(name);
-  }
-  // Only the files still there: one a settle already removed is not judged again.
-  return {
-    files: [...named].filter(n => present.includes(n)).sort(),
-    unclear,
-  };
-}
-
-/** The migration files in `dir`, in name order; none where it is absent. */
-async function sqlFilesIn(dir: string): Promise<string[]> {
-  try {
-    return (await readdir(dir)).filter(n => n.endsWith(".sql")).sort();
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
-    throw error;
-  }
-}
-
-/**
- * Whether a file the record does not name is the save's all the same ("save"): written after the
- * record last learned a name, with no ledger row, named for a moment at or after the save started,
- * and naming the entity or changing its tables. One that has the first three and neither of the
- * last ("unclear") cannot be told; any other file is not the save's ("other").
- */
-function laterFileOfSave(
-  deps: SettleDeps,
-  record: LeftSave
-): (name: string) => Promise<"save" | "unclear" | "other"> {
-  const dialect = deps.adapter.getCapabilities().dialect;
-  const repo = new SchemaEventsRepository(deps.adapter.getDrizzle(), dialect);
-  const window = nameWindow(record);
-  const tables = relatedTables(record);
-  return async name => {
-    if (window === undefined) return "other";
-    const stamp = name.slice(0, window.from.length);
-    if (stamp < window.from || stamp > window.to) return "other";
-    if (await repo.isFileApplied(name)) return "other";
-    const content = await readFile(join(deps.migrationsDir, name), "utf-8");
-    return namesEntity(content, record) || touches(content, tables, dialect)
-      ? "save"
-      : "unclear";
-  };
-}
-
-/**
- * Whether a file's header names the record's entity as one it changes. Only a scoped header says
- * that (`scoped`): a legacy file's header lists the whole configuration, and names every entity.
- */
-function namesEntity(content: string, record: LeftSave): boolean {
-  const headers = parseEntityHeaders(content);
-  if (!headers.scoped) return false;
-  const list =
-    record.kind === "collection"
-      ? headers.collections
-      : record.kind === "single"
-        ? headers.singles
-        : headers.components;
-  return list.includes(record.slug);
-}
-
-/** Whether a file's UP changes one of `tables` (`relatedTables`), each matched by its whole name. */
-function touches(
-  content: string,
-  tables: readonly string[],
-  dialect: ReturnType<DrizzleAdapter["getCapabilities"]>["dialect"]
-): boolean {
-  if (tables.length === 0) return false;
-  const { upSql } = parseSqlSections(content);
-  return splitSqlStatements(upSql, dialect).some(statement =>
-    (tablesChangedIn(statement, dialect) ?? []).some(changed =>
-      tables.includes(changed)
-    )
-  );
-}
-
-/**
- * Every table the entity owns, from the definition before the save and after it, by whole name:
- * its main table, its translations table and its junction tables (`collectionOwnTables`). Another
- * entity's table that only begins with this one's name (`dc_posts_archive` beside `dc_posts`) is
- * not among them.
- */
-function relatedTables(record: LeftSave): string[] {
-  const { prefix } = saveKindOf(record.kind);
-  const tables = new Set<string>();
-  for (const text of [record.definitionAfter, record.definitionBefore]) {
-    const entity = rawEntity(text ?? null, record.kind, record.slug);
-    if (entity === null) continue;
-    try {
-      const minimal = uiToMinimal(entity as never, prefix);
-      for (const main of definedTables(
-        record.kind,
-        record.slug,
-        minimal.tableName
-      )) {
-        for (const table of collectionOwnTables(main, minimal.fields)) {
-          tables.add(table.toLowerCase());
-        }
-      }
-    } catch {
-      // An entity the merge cannot read names no table; the header test still applies.
-    }
-  }
-  return [...tables];
-}
-
-/**
- * The main tables a definition can name: a field group's under either naming, since a save's
- * record does not say which the site is on, and only one of them is there. The current name is the
- * storage migration's own (`retargetName`): a table it moves, and only that one, so a name it
- * keeps has no second spelling here.
- */
-function definedTables(
-  kind: AddressKind,
-  slug: string,
-  derived: string
-): string[] {
-  if (kind !== "fieldGroup") return [derived];
-  const current = retargetName({ slug, tableName: derived });
-  return current === null ? [derived] : [derived, current];
-}
-
-/** The entity's main table, from the definition before the save or after it. */
-function entityTables(record: LeftSave): string[] {
-  const { prefix } = saveKindOf(record.kind);
-  for (const text of [record.definitionAfter, record.definitionBefore]) {
-    const entity = rawEntity(text ?? null, record.kind, record.slug);
-    if (entity === null) continue;
-    try {
-      return definedTables(
-        record.kind,
-        record.slug,
-        uiToMinimal(entity as never, prefix).tableName
-      );
-    } catch {
-      // An entity the merge cannot read names no table; the header test still applies.
-    }
-  }
-  return [];
-}
-
 /** Whether a definition's text reads as a definition. */
 function definitionReads(text: string): boolean {
   try {
@@ -1084,31 +1364,6 @@ function definitionReads(text: string): boolean {
   } catch {
     return false;
   }
-}
-
-/** The entity of `kind` `slug` in a definition's text, as written; null where absent. */
-function rawEntity(
-  text: string | null,
-  kind: AddressKind,
-  slug: string
-): Record<string, unknown> | null {
-  if (text === null) return null;
-  let json: unknown;
-  try {
-    json = JSON.parse(text);
-  } catch {
-    return null;
-  }
-  const parsed = parseUiSchema(json);
-  if (!parsed.success) return null;
-  const list = (parsed.data as Record<string, unknown>)[
-    saveKindOf(kind).manifest
-  ];
-  if (!Array.isArray(list)) return null;
-  const found = list.find(
-    (e: unknown) => (e as { slug?: unknown }).slug === slug
-  );
-  return (found as Record<string, unknown> | undefined) ?? null;
 }
 
 /**
@@ -1128,6 +1383,9 @@ function savedEntity(
     fields: Array.isArray(entity.fields) ? entity.fields : [],
     ...(typeof entity.localized === "boolean"
       ? { localized: entity.localized }
+      : {}),
+    ...(kind !== "fieldGroup" && typeof entity.status === "boolean"
+      ? { status: entity.status }
       : {}),
   };
 }
@@ -1190,113 +1448,6 @@ async function keepSavedDefinition(
   const note = `${record.definitionFile} is not the definition the save of the ${described(record)} wrote, so it is left as it is; its migration files are written from the saved one`;
   deps.logger.warn(`${note}.`);
   return [note];
-}
-
-async function readIfPresent(path: string): Promise<string | undefined> {
-  try {
-    return await readFile(path, "utf-8");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-    throw error;
-  }
-}
-
-/** The snapshot of the file named `name` (its base name), or the empty one where there is none. */
-async function snapshotNamed(
-  deps: SettleDeps,
-  name: string | null
-): Promise<NextlySchemaSnapshot> {
-  if (name === null) return EMPTY_SNAPSHOT;
-  const path = join(deps.migrationsDir, "meta", name);
-  return parseSnapshotFile(await readFile(path, "utf-8"), name).snapshot;
-}
-
-/** The snapshot of the newest of `files` that has one; undefined where none does. */
-async function newestSnapshotOf(
-  deps: SettleDeps,
-  files: readonly string[]
-): Promise<NextlySchemaSnapshot | undefined> {
-  for (const filename of [...files].reverse()) {
-    const path = snapshotPathOf(
-      join(deps.migrationsDir, "meta"),
-      baseName(filename)
-    );
-    const text = await readIfPresent(path);
-    if (text !== undefined) return parseSnapshotFile(text, path).snapshot;
-  }
-  return undefined;
-}
-
-async function everyHasSnapshot(
-  deps: SettleDeps,
-  files: readonly string[]
-): Promise<boolean> {
-  for (const filename of files) {
-    const path = snapshotPathOf(
-      join(deps.migrationsDir, "meta"),
-      baseName(filename)
-    );
-    if ((await readIfPresent(path)) === undefined) return false;
-  }
-  return true;
-}
-
-/** The tables one snapshot holds differently from the other, or holds and the other does not. */
-function changedTables(
-  a: NextlySchemaSnapshot,
-  b: NextlySchemaSnapshot
-): string[] {
-  const names = new Set([
-    ...a.tables.map(t => t.name),
-    ...b.tables.map(t => t.name),
-  ]);
-  return [...names].filter(
-    name => !snapshotsEquivalent(only(a, [name]), only(b, [name]))
-  );
-}
-
-function only(
-  snapshot: NextlySchemaSnapshot,
-  tables: readonly string[]
-): NextlySchemaSnapshot {
-  return {
-    ...snapshot,
-    tables: snapshot.tables.filter(t => tables.includes(t.name)),
-  };
-}
-
-function baseName(filename: string): string {
-  return filename.replace(/\.sql$/, "");
-}
-
-/**
- * The moments a file of the save can be named for (`formatTimestamp`), first and last. A record
- * that keeps the moment the save's files are named for (`filesAt`) allows a second either side of
- * it: a file that must run before the save's main one (a translation turned off) is named a few
- * milliseconds before it, the files after it a few after. One that does not, written before that
- * moment was kept, allows from a second before the save started to five minutes after: the time a
- * save takes to reach its files. A file named outside these is another writer's, even where it
- * names the entity.
- */
-function nameWindow(
-  record: LeftSave
-): { from: string; to: string } | undefined {
-  const filesAt =
-    record.filesAt === undefined
-      ? undefined
-      : new Date(record.filesAt).getTime();
-  const startedAt = new Date(record.startedAt).getTime();
-  if (filesAt !== undefined && !Number.isNaN(filesAt)) {
-    return {
-      from: formatTimestamp(new Date(filesAt - 1000)),
-      to: formatTimestamp(new Date(filesAt + 1000)),
-    };
-  }
-  if (Number.isNaN(startedAt)) return undefined;
-  return {
-    from: formatTimestamp(new Date(startedAt - 1000)),
-    to: formatTimestamp(new Date(startedAt + 5 * 60 * 1000)),
-  };
 }
 
 function kindName(kind: AddressKind): string {

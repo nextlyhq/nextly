@@ -9,6 +9,8 @@ A migration that runs outside a transaction failed part-way, now or in its newes
 
 A migration marked `-- nextly:no-transaction` runs statement by statement, so a failure part-way leaves the statements before it applied. `nextly migrate` stops on such a failure, and refuses to run that migration again, or to record it as applied, while its newest attempt is one. The Why line names the failing statement and how many before it stayed applied.
 
+A migration that runs in a transaction can end here on MySQL, which commits the transaction when a schema statement starts. Where statements before it changed rows, those changes stay applied whatever fails next, so the failure says how many statements stayed applied instead of that the migration was rolled back.
+
 A Schema Builder save on MySQL can end here too. MySQL commits each schema statement as it runs, so a save that stops part-way through a change it cannot settle on its own, such as turning Draft/Published on for a collection, keeps the columns it already added. The save keeps its migration file unrecorded, and the next save of that collection is refused until the attempt is resolved as below.
 
 `nextly repair-columns` stops on such an attempt too, with exit code 1 and nothing converted, its dry run included: what the attempt changed is in no snapshot, and a conversion would undo it. While another run holds the schema lock, a dry run names that run instead ([`NEXTLY_MIGRATE_LOCK_BUSY`](/docs/cli/errors/nextly-migrate-lock-busy)), as the attempt may be its own, and `--apply` waits for the lock.
