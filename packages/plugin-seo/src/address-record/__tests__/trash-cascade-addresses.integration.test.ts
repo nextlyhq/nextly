@@ -129,6 +129,37 @@ async function create(
 }
 
 /** The record's address rows, as `locale|path` → `collection:id`. */
+/**
+ * Whether a transaction in this test's database is waiting for a lock another
+ * one holds, asked on a connection of its own: the sign that a write has
+ * reached a row an open transaction holds and waits behind it.
+ */
+async function aTransactionWaits(
+  t: TestNextly,
+  dialect: TestDialect
+): Promise<boolean> {
+  const sql =
+    dialect === "mysql"
+      ? "SELECT COUNT(*) AS waiting FROM information_schema.innodb_trx trx JOIN information_schema.processlist p ON p.id = trx.trx_mysql_thread_id WHERE trx.trx_state = 'LOCK WAIT' AND p.db = DATABASE()"
+      : "SELECT COUNT(*) AS waiting FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()";
+  const [row] = await t.adapter.executeQuery<{ waiting: number | string }>(sql);
+  return Number(row?.waiting ?? 0) > 0;
+}
+
+/** {@link aTransactionWaits}, asked until it is so or `ms` have passed. */
+async function untilATransactionWaits(
+  t: TestNextly,
+  dialect: TestDialect,
+  ms = 15_000
+): Promise<boolean> {
+  const until = Date.now() + ms;
+  while (Date.now() < until) {
+    if (await aTransactionWaits(t, dialect)) return true;
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  return false;
+}
+
 async function recorded() {
   const seo = keptSeoContext();
   if (seo === undefined) throw new Error("the SEO plugin never started");
@@ -200,9 +231,12 @@ describe.each(getConfiguredTestDialects())(
         const { author, link } = await deletedAuthorWithLink(t);
         await forget(ctx, link);
         // The save's own handler runs after the address phase (on '*') has
-        // written its claim, and holds the save's transaction open on a gate,
-        // so the restore reaches its re-claim while that claim is written
-        // but not committed: the overlap is forced, not left to timing.
+        // written its claim, and holds the save's transaction open on a gate.
+        // The save is let go only once the restore is seen waiting behind
+        // that claim, so the restore has reached its re-claim while the claim
+        // is written but not committed: the overlap is observed, not timed.
+        // A restore that judged only committed claims, without waiting for
+        // the open one, would never wait, and both would commit.
         let open = () => {};
         const gate = new Promise<void>(resolve => {
           open = resolve;
@@ -224,13 +258,11 @@ describe.each(getConfiguredTestDialects())(
         const save = settle(create(t, SHORTS, { title: "Racer", handle: "x" }));
         await holding;
         const restore = settle(t.nextly.trash.restore({ id: author }));
-        // Long enough for the restore to reach its re-claim and wait behind
-        // the save's claim; the outcome below does not depend on it being
-        // longer.
-        await new Promise(resolve => setTimeout(resolve, 500));
+        const waited = await untilATransactionWaits(t, dialect);
         open();
         const [saved, restored] = await Promise.all([save, restore]);
 
+        expect(waited).toBe(true);
         expect(saved.ok).toBe(true);
         expect(restored.ok ? "restored" : restored.reason).toMatchObject({
           code: "DUPLICATE",
