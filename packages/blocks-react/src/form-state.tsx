@@ -380,7 +380,25 @@ function keepHeightForSent(
   if (new URL(location, window.location.href).hash !== `#form-${stem}-sent`) {
     return;
   }
-  form.style.minHeight = `${String(form.getBoundingClientRect().height)}px`;
+  form.style.minHeight = `${String(layoutHeightOf(form))}px`;
+}
+
+/**
+ * `form`'s own height, as `min-height` reads a value for it: its layout
+ * height (`offsetHeight`, which no transform on it or an ancestor scales),
+ * less its padding and border where its `box-sizing` makes `min-height`
+ * size the content box alone.
+ */
+function layoutHeightOf(form: HTMLFormElement): number {
+  const style = window.getComputedStyle(form);
+  if (style.boxSizing === "border-box") return form.offsetHeight;
+  const edges = [
+    style.paddingTop,
+    style.paddingBottom,
+    style.borderTopWidth,
+    style.borderBottomWidth,
+  ].reduce((sum, value) => sum + (Number.parseFloat(value) || 0), 0);
+  return Math.max(form.offsetHeight - edges, 0);
 }
 
 /** Whether going to `location` moves within this document: its fragment alone differs. */
