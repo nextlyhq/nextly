@@ -45,11 +45,11 @@ function enterKeyButton(
   if (!key.savingAllowed) return null;
   if (key.source === "environment" && !hasSaved) return null;
   if (key.askAgain) {
-    return { text: "Enter key", label: `Enter ${name}’s key again` };
+    return { text: "Enter key", label: `Enter key for ${name} again` };
   }
   return hasSaved
-    ? { text: "Replace key", label: `Replace ${name}’s saved key` }
-    : { text: "Save key here", label: `Save a key for ${name} here` };
+    ? { text: "Replace key", label: `Replace key for ${name}` }
+    : { text: "Save key here", label: `Save key here for ${name}` };
 }
 
 /** The lines about a key beside its source: the server's wins, or saving is off. */
@@ -102,7 +102,7 @@ function KeyActions({
           type="button"
           variant="outline"
           size="sm"
-          aria-label={`Remove ${name}’s saved key`}
+          aria-label={`Remove saved key for ${name}`}
           onClick={() => onRemoveKey(provider)}
         >
           Remove saved key

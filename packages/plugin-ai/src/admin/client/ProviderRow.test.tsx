@@ -95,10 +95,10 @@ describe("a provider's key line", () => {
       "Saved here ••••ending in 3f9a · added by Ada Lovelace, 12 Nov"
     );
     fireEvent.click(
-      screen.getByRole("button", { name: "Replace OpenAI’s saved key" })
+      screen.getByRole("button", { name: "Replace key for OpenAI" })
     );
     fireEvent.click(
-      screen.getByRole("button", { name: "Remove OpenAI’s saved key" })
+      screen.getByRole("button", { name: "Remove saved key for OpenAI" })
     );
     expect(onEnterKey).toHaveBeenCalledTimes(1);
     expect(onRemoveKey).toHaveBeenCalledTimes(1);
@@ -116,7 +116,7 @@ describe("a provider's key line", () => {
       "can’t be read: the site secret has changed. Enter the key again."
     );
     expect(
-      screen.getByRole("button", { name: "Enter OpenAI’s key again" })
+      screen.getByRole("button", { name: "Enter key for OpenAI again" })
     ).toBeTruthy();
   });
 
@@ -126,7 +126,7 @@ describe("a provider's key line", () => {
       "Key on the server: OPENAI_API_KEY isn’t set yet. Set it where the site is deployed, then restart."
     );
     expect(
-      screen.getByRole("button", { name: "Save a key for OpenAI here" })
+      screen.getByRole("button", { name: "Save key here for OpenAI" })
     ).toBeTruthy();
   });
 
@@ -151,7 +151,7 @@ describe("a provider's key line", () => {
       screen.getByText(/isn’t used: saving keys is turned off/)
     ).toBeTruthy();
     expect(
-      screen.getByRole("button", { name: "Remove OpenAI’s saved key" })
+      screen.getByRole("button", { name: "Remove saved key for OpenAI" })
     ).toBeTruthy();
   });
 

@@ -168,7 +168,7 @@ function UnusedKeys({
             type="button"
             variant="outline"
             size="sm"
-            aria-label={`Remove the key saved for ${unused.provider}`}
+            aria-label={`Remove saved key for ${unused.provider}`}
             onClick={() => onRemove(unused.provider)}
           >
             Remove saved key

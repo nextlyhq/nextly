@@ -164,7 +164,7 @@ describe("the Models page", () => {
     });
     renderIn("light", <AIModelsPage />);
     fireEvent.click(
-      screen.getByRole("button", { name: "Replace Anthropic’s saved key" })
+      screen.getByRole("button", { name: "Replace key for Anthropic" })
     );
     fireEvent.change(screen.getByLabelText("API key"), {
       target: { value: "sk-ant-next-1a2b" },
@@ -183,7 +183,7 @@ describe("the Models page", () => {
     write.mockResolvedValue({ message: "The saved key is removed.", item: {} });
     renderIn("light", <AIModelsPage />);
     fireEvent.click(
-      screen.getByRole("button", { name: "Remove Anthropic’s saved key" })
+      screen.getByRole("button", { name: "Remove saved key for Anthropic" })
     );
     const dialog = screen.getByRole("dialog", {
       name: "Remove Anthropic’s saved key?",
@@ -253,7 +253,7 @@ describe("the Models page", () => {
       "isn’t used: mistral isn’t in nextly.config.ts."
     );
     fireEvent.click(
-      screen.getByRole("button", { name: "Remove the key saved for mistral" })
+      screen.getByRole("button", { name: "Remove saved key for mistral" })
     );
     await waitFor(() =>
       expect(write).toHaveBeenCalledWith({
@@ -330,7 +330,7 @@ describe("the Models page", () => {
     write.mockRejectedValueOnce(new Error("The key couldn’t be removed."));
     renderIn("light", <AIModelsPage />);
     fireEvent.click(
-      screen.getByRole("button", { name: "Remove the key saved for mistral" })
+      screen.getByRole("button", { name: "Remove saved key for mistral" })
     );
     expect((await screen.findByRole("alert")).textContent).toContain(
       "The key couldn’t be removed."
@@ -399,6 +399,42 @@ describe("the Models page", () => {
         },
       })
     );
+  });
+
+  it("names every button with the words it shows, for speech input (WCAG 2.5.3)", () => {
+    read.mockImplementation(
+      ({ path }) =>
+        ({
+          data:
+            path === "/settings"
+              ? {
+                  ...STATUS,
+                  unusedKeys: [
+                    {
+                      provider: "mistral",
+                      lastFour: "9a1c",
+                      setAt: "2026-11-01T00:00:00.000Z",
+                    },
+                  ],
+                }
+              : path === "/admin-view/models"
+                ? VIEW
+                : { people: {} },
+          pending: false,
+          error: null,
+          refetch,
+          fetching: false,
+        }) as ReturnType<typeof usePluginRoute>
+    );
+    renderIn("light", <AIModelsPage />);
+    const labelled = screen
+      .getAllByRole("button")
+      .filter(button => button.hasAttribute("aria-label"));
+    expect(labelled.length).toBeGreaterThan(3);
+    for (const button of labelled) {
+      const shown = (button.textContent ?? "").trim().toLowerCase();
+      expect(button.getAttribute("aria-label")?.toLowerCase()).toContain(shown);
+    }
   });
 
   it("opens the Add provider guide, which adds nothing itself", () => {
