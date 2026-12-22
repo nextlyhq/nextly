@@ -51,7 +51,7 @@ export interface SiteSheetInput {
   fonts?: readonly FontFaceDef[];
   /**
    * The font faces reach the page from a linked stylesheet of their own
-   * (`SiteSheetArtifact.fonts`), so the sheet leaves its `@font-face` rules
+   * (the compiled sheet's `fonts`), so the sheet leaves its `@font-face` rules
    * out. Its tokens, classes and block defaults are unchanged. Where a face
    * names its file relative to the page, every face stays in the sheet.
    *
