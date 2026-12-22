@@ -18,6 +18,10 @@
 
 import type { FieldConfig } from "../../collections/fields/types";
 import { IMMUTABLE_SYSTEM_FIELDS_ANY_ENTITY } from "../../lib/immutable-system-fields";
+import {
+  isBooleanFieldType,
+  readStoredBoolean,
+} from "../../shared/lib/normalize-stored-value";
 import { fieldGroupSlugList } from "../field-groups/storage/field-group-field-type";
 import {
   currentFieldGroupTypeKey,
@@ -40,6 +44,21 @@ import { isFieldLocalized } from "../i18n/classify-fields";
  * field, describing every complete restore as partial.
  */
 const IMMUTABLE_FIELDS = IMMUTABLE_SYSTEM_FIELDS_ANY_ENTITY;
+
+/**
+ * A stored value as the update it is resubmitted through takes it.
+ *
+ * A checkbox is stored as 1 or 0 on SQLite, and a version captured from the
+ * stored row keeps that, where the update wants true or false and refused the
+ * whole restore over it. Read by the field's declared type, as every other
+ * stored boolean is read: only the encodings of true and false become a
+ * boolean, and anything else (null included) is passed on for the update's
+ * own validation to judge.
+ */
+function restoredValue(field: FieldConfig, value: unknown): unknown {
+  if (!isBooleanFieldType(field.type)) return value;
+  return readStoredBoolean(value) ?? value;
+}
 
 /**
  * A component's own schema, as the payload filter needs to see it.
@@ -507,7 +526,7 @@ function pruneContainerValue(
     out[key] =
       allowedHere !== null && !fieldNamesMultipleComponents(field)
         ? withoutTypeMarker(kept)
-        : kept;
+        : restoredValue(field, kept);
   }
 
   // 🔴 The discriminator is stamped ONCE, from the value the reader already resolved, under the
@@ -834,7 +853,7 @@ export function buildRestorePayload(
       continue;
     }
 
-    payload[key] = value;
+    payload[key] = restoredValue(field, value);
   }
 
   return { payload, droppedFields };
