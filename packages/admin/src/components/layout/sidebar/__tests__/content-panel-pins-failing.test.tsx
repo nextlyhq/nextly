@@ -1,14 +1,15 @@
 /**
- * The Content panel keeps working when the person's pins cannot be read: the
- * real rows are drawn, never placeholders, each still offering Pin, and the
- * pins read is sent a bounded number of times however often the panel is
- * drawn again.
+ * The Content panel keeps working when the person's pins and recent items
+ * cannot be read, as when the server is out of reach: the real rows are
+ * drawn, never placeholders, each still offering Pin, and the pins read is
+ * sent a bounded number of times however often the panel is drawn again.
  *
- * Every row reads the pins (through `useSidebarPins`), and rows mount each
- * time the panel draws them. A query that failed is asked again whenever a
- * new reader of it mounts, unless told not to, so a failed pins read would be
- * sent again with every redraw, and the panel would never settle. The
- * sidebar's list hooks are the REAL ones here, as in
+ * Every row reads the pins (through `useSidebarPins`). A query that failed
+ * is asked again whenever a new reader of it mounts, unless told not to, and
+ * with the recent read failing as well, each row mounting sent the pins read
+ * again and the panel never settled on its rows: it drew placeholders
+ * without end. With the recent items answered the panel settles either way,
+ * so both reads fail here. The sidebar's list hooks are the REAL ones, as in
  * `content-panel-internal-types.test.tsx`; only the reads are stood in.
  */
 import { TooltipProvider } from "@nextlyhq/ui";
@@ -37,7 +38,7 @@ const fixtures = vi.hoisted(() => ({
 
 const fetchContentMenu = vi.hoisted(() => vi.fn());
 
-/** The person's reads, as a server whose pins read fails answers them. */
+/** The person's reads: the pins and the recent items fail, the rest answer. */
 const api = vi.hoisted(() => ({
   pinsReads: 0,
   get: (path: string): Promise<unknown> => {
@@ -45,7 +46,9 @@ const api = vi.hoisted(() => ({
       api.pinsReads += 1;
       return Promise.reject(new Error("the pins could not be read"));
     }
-    if (path.startsWith("/me/recent")) return Promise.resolve({ items: [] });
+    if (path.startsWith("/me/recent")) {
+      return Promise.reject(new Error("the recent items could not be read"));
+    }
     if (path.startsWith("/me/preferences")) {
       return Promise.resolve({
         contentFolds: [],
@@ -179,7 +182,7 @@ beforeEach(() => {
 
 afterEach(cleanup);
 
-describe("the Content panel, when the pins cannot be read", () => {
+describe("the Content panel, when the pins and the recent items cannot be read", () => {
   it("draws its real rows, each offering Pin, and sends the pins read a bounded number of times across redraws", async () => {
     const client = newClient();
     const panel = () => (
