@@ -127,6 +127,11 @@ describe("the rules of a page-only run on staging", () => {
       kind: "refuse",
       error: { code: "APPROVALS_NOT_AVAILABLE" },
     });
+    // Never the page's own refusal, which sends the caller to a staging site where a page-only
+    // run waits for the page all the same.
+    expect(answer.kind === "refuse" && answer.error.next).not.toContain(
+      "staging"
+    );
   });
 
   it("keep the policy's own refusal while AI access is Off, even for an approved plan", async () => {

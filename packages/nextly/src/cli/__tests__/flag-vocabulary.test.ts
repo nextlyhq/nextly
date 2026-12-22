@@ -200,6 +200,7 @@ const PREVIEWS = [
   "users:clear-plaintext-passwords",
 ];
 const READS = [
+  "api-keys",
   "approvals",
   "approvals get",
   "approvals list",

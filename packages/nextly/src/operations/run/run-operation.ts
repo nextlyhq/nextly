@@ -399,7 +399,9 @@ function readOnlyForPlan<C extends OperationContext>(context: C): C {
           apiKeys: Object.freeze<OperationApiKeysContext>({
             grants: shape => apiKeys.grants(shape),
             agentMarkStored: () => apiKeys.agentMarkStored(),
-            make: refusedInPlan("plan-made-an-api-key"),
+            // Refused as a rejected promise, as the call it stands in for answers.
+            make: () =>
+              Promise.resolve().then(refusedInPlan("plan-made-an-api-key")),
           }),
         }),
     ...(runs === undefined
