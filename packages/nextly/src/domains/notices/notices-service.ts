@@ -191,6 +191,19 @@ export interface RecordNoticeInput<TData> {
    * @experimental
    */
   onRepeat?: "replace" | "keep" | "reopen";
+  /**
+   * Whether a changed repeat must leave the standing notice as it is, judged
+   * against that notice's snapshot: for a writer whose snapshots are read
+   * from a store that only grows, where two passes can overlap and the one
+   * that read it earlier can finish last. Asked inside the compare-and-swap,
+   * against the row as read on each attempt, so a newer write landing
+   * between the read and the update is judged in turn. A stored snapshot the
+   * kind's schema no longer reads, or a predicate that throws, keeps nothing.
+   * Absent: every changed repeat replaces, as `onRepeat` says.
+   *
+   * @experimental
+   */
+  keepStanding?: (standing: TData) => boolean;
 }
 
 /** One alert for everyone its kind's audience reaches. @experimental */
@@ -561,7 +574,11 @@ export class NoticesService {
       writer,
       stored.id,
       { data, groupKey, updatedAt: now, critical: row.critical },
-      { kind: input.kind, reopen: input.onRepeat === "reopen" }
+      {
+        kind: input.kind,
+        reopen: input.onRepeat === "reopen",
+        keepStanding: input.keepStanding,
+      }
     );
     const replaced = reportedAt !== null;
     // A repeat that reported it anew, unread and open again, is new to the
@@ -1375,7 +1392,11 @@ export class NoticesService {
       updatedAt: Date;
       critical: boolean;
     },
-    repeat: { kind: NoticeKind<TData>; reopen: boolean }
+    repeat: {
+      kind: NoticeKind<TData>;
+      reopen: boolean;
+      keepStanding: ((standing: TData) => boolean) | undefined;
+    }
   ): Promise<Date | null> {
     for (let attempt = 0; attempt < REPLACE_ATTEMPTS; attempt += 1) {
       const [current] = await writer.select<{
@@ -1388,6 +1409,9 @@ export class NoticesService {
         limit: 1,
       });
       if (current === undefined) return null;
+      // Judged on the row as read this attempt: the update below asks that
+      // it is still so, and reads and judges it again when it is not.
+      if (keepsStanding(repeat, current.data)) return null;
       const how = repeatOf(current, next.data, repeat);
       if (how === "unchanged") return null;
       const quiet = how === "quiet";
@@ -2073,6 +2097,31 @@ function writtenAfter(now: Date, replaced: unknown): Date {
   const before = dateOf(replaced);
   if (before === null || before.getTime() < now.getTime()) return now;
   return new Date(before.getTime() + 1);
+}
+
+/**
+ * Whether the writer's `keepStanding` keeps the notice standing, read through
+ * the kind's schema. A snapshot the schema no longer reads, or a predicate
+ * that throws, keeps nothing: the repeat then replaces as it would without
+ * one, and the record never fails over the question.
+ */
+function keepsStanding<TData>(
+  repeat: {
+    kind: NoticeKind<TData>;
+    keepStanding?: ((standing: TData) => boolean) | undefined;
+  },
+  stored: unknown
+): boolean {
+  if (repeat.keepStanding === undefined) return false;
+  const read = repeat.kind.data.safeParse(
+    typeof stored === "string" ? storedObject(stored) : stored
+  );
+  if (!read.success) return false;
+  try {
+    return repeat.keepStanding(read.data);
+  } catch {
+    return false;
+  }
 }
 
 function sameSnapshot(stored: unknown, next: unknown): boolean {

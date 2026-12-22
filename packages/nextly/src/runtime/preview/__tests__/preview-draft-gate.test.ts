@@ -69,9 +69,17 @@ const noCookies = async () => ({ get: () => undefined });
 // passes nothing and lets every value default. These tests pin all three, which
 // is what keeps them independent of the container.
 function gate(
-  cookies: NonNullable<Parameters<typeof previewDraftGate>[0]>["cookies"]
+  cookies: NonNullable<Parameters<typeof previewDraftGate>[0]>["cookies"],
+  redirectTo: NonNullable<
+    Parameters<typeof previewDraftGate>[0]
+  >["redirectTo"] = async () => "/about"
 ) {
-  return previewDraftGate({ secret: SECRET, generation: GENERATION, cookies });
+  return previewDraftGate({
+    secret: SECRET,
+    generation: GENERATION,
+    cookies,
+    redirectTo,
+  });
 }
 
 describe("previewDraftGate", () => {
@@ -108,6 +116,62 @@ describe("previewDraftGate", () => {
     // grants whichever row the route resolves — which need not be the entry the
     // token was minted for.
     expect(grant).toEqual(expect.objectContaining({ entryId: "entry-1" }));
+  });
+
+  it.each([
+    ["a site-relative path as it is", "/blog/hello", "/blog/hello"],
+    [
+      "the path of an absolute address",
+      "https://site.test/blog/hello?x=1",
+      "/blog/hello",
+    ],
+    [
+      "a path without its query or fragment",
+      "/blog/hello?ref=mail#top",
+      "/blog/hello",
+    ],
+  ])(
+    "says where the link's document is served, from the redirect's own answer: %s",
+    async (_how, target, at) => {
+      const cookies = await cookiesFor({
+        collection: "posts",
+        entryId: "entry-1",
+      });
+      const redirectTo = vi.fn(async () => target);
+
+      const grant = await gate(
+        cookies,
+        redirectTo
+      )({
+        collection: "posts",
+        slug: "blog/hello",
+      });
+
+      expect(grant).toEqual(
+        expect.objectContaining({ entryId: "entry-1", at })
+      );
+      expect(redirectTo).toHaveBeenCalledWith(
+        expect.objectContaining({ collection: "posts", entryId: "entry-1" })
+      );
+    }
+  );
+
+  it("grants the entry without a path where it is served cannot be told", async () => {
+    const cookies = await cookiesFor({
+      collection: "posts",
+      entryId: "entry-1",
+    });
+
+    const grant = await gate(
+      cookies,
+      async () => null
+    )({
+      collection: "posts",
+      slug: "blog/hello",
+    });
+
+    expect(grant).toEqual(expect.objectContaining({ entryId: "entry-1" }));
+    expect(grant).not.toHaveProperty("at");
   });
 
   it("refuses a collection the token does not name", async () => {

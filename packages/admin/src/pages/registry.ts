@@ -1,5 +1,6 @@
 import { startMediaFirstPage } from "../components/features/media-library/media-first-page";
 import { WORKFLOW_SETTINGS_READ } from "../components/features/settings/workflows/workflow-permissions";
+import { asksSchemaChange } from "../components/guards/BuilderGuard";
 import { settingsPanelSlugs } from "../components/layout/sidebar/lib/settings-nav";
 import {
   EMAIL_DELIVERIES_READ_PERMISSION,
@@ -98,6 +99,7 @@ const DashboardPage = lazyRoute(() => import("./dashboard/index"));
 const AccountPage = lazyRoute(() => import("./dashboard/account/index"));
 const CliSignInPage = lazyRoute(() => import("./cli-sign-in/index"));
 const CliSignInCodePage = lazyRoute(() => import("./cli-sign-in/code"));
+const ApprovalPage = lazyRoute(() => import("./approvals/[id]"));
 const InboxPage = lazyRoute(() => import("./dashboard/inbox/index"));
 // Media's first page is asked for beside its code, rather than after it
 // arrives and the screen mounts.
@@ -267,7 +269,17 @@ interface RouteConfigBase {
  */
 export type RouteConfig =
   | (RouteConfigBase & { type: "public" })
-  | (RouteConfigBase & { type: "private"; section: RouteSection });
+  | (RouteConfigBase & {
+      type: "private";
+      section: RouteSection;
+      /**
+       * `solo` draws the screen on its own, signed in but outside the
+       * admin's frame: no sidebars and no top bar, the screen drawing its
+       * own. For a page a person reaches from a link to answer one thing,
+       * such as the approval page, which must read well on a phone.
+       */
+      frame?: "solo";
+    });
 
 /**
  * The page that answers each public route.
@@ -377,6 +389,18 @@ export const routeConfig: Record<string, RouteConfig> = {
     type: "private",
     section: NO_RAIL_SECTION,
   },
+  // Approving or refusing what an agent asked (experimental). Signed in, so a
+  // signed-out visitor signs in and returns here; no permission of its own,
+  // since the server shows a request only to the person it is for, and
+  // refuses an approval they may no longer give. Drawn on its own, as a page
+  // opened from a link on a phone; on no rail item.
+  [ROUTES.APPROVAL]: {
+    component: ApprovalPage,
+    screenName: "Approve a request",
+    type: "private",
+    section: NO_RAIL_SECTION,
+    frame: "solo",
+  },
   // Every admin user's own Inbox, so no permission gates it: the server
   // answers only with the person's own items, of kinds they may see. No rail
   // section: it is reached from the Inbox button, which is no rail entry.
@@ -473,22 +497,24 @@ export const routeConfig: Record<string, RouteConfig> = {
   // Builder — Collections (schema management).
   // /admin/collections/*). Old routes below redirect.
   // ============================================================
+  // The schema builder's screens open only for a reader the server lets change
+  // the schema (`asksSchemaChange`), inside the builder switch's own guard.
   [ROUTES.BUILDER_COLLECTIONS]: {
-    component: CollectionsPage,
+    component: asksSchemaChange(CollectionsPage),
     screenName: BUILDER_COLLECTIONS_NAME,
     type: "private",
     requiresBuilder: true,
     section: builderSection("collections"),
   },
   [ROUTES.BUILDER_COLLECTIONS_NEW]: {
-    component: CollectionBuilderPage,
+    component: asksSchemaChange(CollectionBuilderPage),
     screenName: BUILDER_COLLECTIONS_NAME,
     type: "private",
     requiresBuilder: true,
     section: builderSection("collections"),
   },
   [ROUTES.BUILDER_COLLECTIONS_EDIT]: {
-    component: CollectionBuilderEditPage,
+    component: asksSchemaChange(CollectionBuilderEditPage),
     screenName: BUILDER_COLLECTIONS_NAME,
     type: "private",
     requiresBuilder: true,
@@ -617,21 +643,21 @@ export const routeConfig: Record<string, RouteConfig> = {
   // Single CONTENT urls (/admin/singles/[slug]) stay where they are.
   // ============================================================
   [ROUTES.BUILDER_SINGLES]: {
-    component: SinglesPage,
+    component: asksSchemaChange(SinglesPage),
     screenName: BUILDER_SINGLES_NAME,
     type: "private",
     requiresBuilder: true,
     section: builderSection("singles"),
   },
   [ROUTES.BUILDER_SINGLES_NEW]: {
-    component: SingleBuilderPage,
+    component: asksSchemaChange(SingleBuilderPage),
     screenName: BUILDER_SINGLES_NAME,
     type: "private",
     requiresBuilder: true,
     section: builderSection("singles"),
   },
   [ROUTES.BUILDER_SINGLES_EDIT]: {
-    component: SingleBuilderEditPage,
+    component: asksSchemaChange(SingleBuilderEditPage),
     screenName: BUILDER_SINGLES_NAME,
     type: "private",
     requiresBuilder: true,
@@ -671,21 +697,21 @@ export const routeConfig: Record<string, RouteConfig> = {
   // /admin/builder/field-groups/*. Field groups have no content surface.
   // ============================================================
   [ROUTES.BUILDER_FIELD_GROUPS]: {
-    component: FieldGroupsPage,
+    component: asksSchemaChange(FieldGroupsPage),
     screenName: BUILDER_FIELD_GROUPS_NAME,
     type: "private",
     requiresBuilder: true,
     section: builderSection("collections"),
   },
   [ROUTES.BUILDER_FIELD_GROUPS_NEW]: {
-    component: FieldGroupBuilderPage,
+    component: asksSchemaChange(FieldGroupBuilderPage),
     screenName: BUILDER_FIELD_GROUPS_NAME,
     type: "private",
     requiresBuilder: true,
     section: builderSection("collections"),
   },
   [ROUTES.BUILDER_FIELD_GROUPS_EDIT]: {
-    component: FieldGroupBuilderEditPage,
+    component: asksSchemaChange(FieldGroupBuilderEditPage),
     screenName: BUILDER_FIELD_GROUPS_NAME,
     type: "private",
     requiresBuilder: true,
@@ -695,7 +721,7 @@ export const routeConfig: Record<string, RouteConfig> = {
   // where the builder runs; its page opens for super admins alone, as the
   // journal's read answers only them.
   [ROUTES.BUILDER_SCHEMA_CHANGES]: {
-    component: SchemaChangesPage,
+    component: asksSchemaChange(SchemaChangesPage),
     screenName: "Schema changes",
     type: "private",
     requiresBuilder: true,

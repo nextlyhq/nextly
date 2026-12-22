@@ -4,6 +4,7 @@
  */
 
 import {
+  requireAllPermissions,
   requireAuthentication,
   createJsonErrorResponse,
   isErrorResponse,
@@ -20,6 +21,12 @@ import {
   respondData,
   respondMutation,
 } from "../../api/response-shapes";
+import {
+  localizedCollections,
+  localizedSingles,
+  translatableIn,
+} from "../../api/translations";
+import { COLLECTION_DEFINITION_PERMISSIONS } from "../../auth/collection-definition-policy";
 import { requireListRead } from "../../auth/list-read-gates";
 import { container } from "../../di/container";
 import { SYSTEM_WRITE_POLICY } from "../../domains/auth/system-write-policy";
@@ -492,7 +499,63 @@ export async function handleAdminMetaWorkspaceRequest(
   workspace.workflowEntities = [
     ...(await readableAttachedEntities(caller)),
   ].sort();
+  // Whether this reader may change the schema, asked by the very check the definition routes
+  // make (every permission a definition change needs, `COLLECTION_DEFINITION_PERMISSIONS`), so
+  // the admin offers the Builders exactly where the server would let them be used.
+  workspace.mayChangeSchema = !isErrorResponse(
+    await requireAllPermissions(req, COLLECTION_DEFINITION_PERMISSIONS)
+  );
+  workspace.translatableEntities = await translatableEntitiesOf(
+    read,
+    workspace.locales as SiteLanguages | undefined
+  );
   return withSessionCacheHeaders(respondAdminMeta(workspace));
+}
+
+/** The site's languages as this answer gives them to the admin (`workspace.locales`). */
+interface SiteLanguages {
+  defaultLocale?: string;
+  locales?: ReadonlyArray<{ code: string }>;
+}
+
+/**
+ * The collections and Singles with translated fields that this reader may translate into at
+ * least one language, by slug: the Translations page's own list of what has translated fields
+ * (`localizedCollections`, `localizedSingles`), each asked, one target language at a time,
+ * through `translatableIn`, the decision the worklist's read shares: read and update allowed in
+ * the same language.
+ *
+ * The targets are the ones the Translations page offers: the site's languages in this answer
+ * (`workspace.locales`), but the default. An entity stops being asked once one language allows
+ * it. A site with one language, or with nothing translated, asks nothing at all. What cannot be
+ * decided for an entity counts as refused there (`translatableIn`), and never fails this answer,
+ * which the admin shell needs.
+ */
+async function translatableEntitiesOf(
+  read: Awaited<ReturnType<typeof readCaller>>,
+  languages: SiteLanguages | undefined
+): Promise<string[]> {
+  const targets = (languages?.locales ?? [])
+    .map(locale => locale.code)
+    .filter(code => code !== languages?.defaultLocale);
+  if (targets.length === 0) return [];
+  const remaining = new Map<string, "collection" | "single">([
+    ...(await localizedCollections()).map(
+      collection => [collection.slug, "collection"] as const
+    ),
+    ...(await localizedSingles()).map(
+      single => [single.slug, "single"] as const
+    ),
+  ]);
+  const translatable: string[] = [];
+  for (const target of targets) {
+    if (remaining.size === 0) break;
+    for (const slug of await translatableIn(read, target, remaining)) {
+      translatable.push(slug);
+      remaining.delete(slug);
+    }
+  }
+  return translatable.sort();
 }
 
 /**
