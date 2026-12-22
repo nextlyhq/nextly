@@ -1610,7 +1610,7 @@ describe.each(getConfiguredTestDialects())(
       if (dialect === "sqlite") {
         expect(ran.code, ran.said).toBe(1);
         expect(ran.said).toContain(INDEX);
-        expect(ran.said).toContain("does not drop the index first");
+        expect(ran.said).toContain("nothing drops the index before the column");
         // A refusal the CLI names, not an error it did not expect.
         expect(ran.said).toContain("FOREIGN_ELEMENT_REMOVED");
         // Nothing ran, the earlier file included.

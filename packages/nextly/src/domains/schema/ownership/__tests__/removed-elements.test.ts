@@ -23,6 +23,7 @@ import type {
 } from "../dependent-elements";
 import {
   indexesGoingWithRemoval,
+  indexesLeftStanding,
   refuseRemovingOthersElements,
   withIndexesGoingWith,
   type GoingWithColumn,
@@ -710,5 +711,41 @@ describe("an index of a plugin no longer in the configuration, on a column the a
       undefined,
       undefined,
     ]);
+  });
+});
+
+describe("indexesLeftStanding: a SQLite run that drops a going index's column", () => {
+  const going: GoingWithColumn[] = [
+    {
+      table: TABLE,
+      name: "idx_code",
+      plugin: PLUGIN.id,
+      columns: ["code"],
+      unique: false,
+    },
+  ];
+  const dropColumn = `ALTER TABLE "${TABLE}" DROP COLUMN "code"`;
+  const dropIndex = 'DROP INDEX IF EXISTS "idx_code"';
+  const standing = (
+    statements: string[],
+    earlier: string[] = [],
+    dialect: "sqlite" | "postgresql" = "sqlite"
+  ) =>
+    indexesLeftStanding({ dialect, earlier, statements, going }).map(
+      index => index.name
+    );
+
+  it("leaves none where the index is dropped before its column, in the file or an earlier one", () => {
+    expect(standing([dropIndex, dropColumn])).toEqual([]);
+    expect(standing([dropColumn], [dropIndex])).toEqual([]);
+  });
+
+  it("leaves the index where its drop comes after its column's, or nowhere", () => {
+    expect(standing([dropColumn, dropIndex])).toEqual(["idx_code"]);
+    expect(standing([dropColumn])).toEqual(["idx_code"]);
+  });
+
+  it("leaves none on PostgreSQL, which drops the index with its column", () => {
+    expect(standing([dropColumn], [], "postgresql")).toEqual([]);
   });
 });
