@@ -5,8 +5,12 @@ import type React from "react";
 
 // From its own module: the shared barrel brings every shared component, forms and all, into each
 // settings page that only shows a trail.
-import { Breadcrumbs } from "@admin/components/shared/breadcrumbs";
+import {
+  Breadcrumbs,
+  type BreadcrumbItem,
+} from "@admin/components/shared/breadcrumbs";
 import { ROUTES } from "@admin/constants/routes";
+import { contentTrail } from "@admin/lib/navigation/content-trail";
 
 interface SettingsLayoutProps {
   /** The page's name, rendered as its `h1`. */
@@ -25,6 +29,26 @@ interface SettingsLayoutProps {
   parentCrumb?: { label: string; href: string };
   actions?: React.ReactNode;
   children: React.ReactNode;
+}
+
+/**
+ * A settings page's trail, by the one trail model: Settings, the page's
+ * parent where it has one, then the page; the settings root is Settings alone.
+ */
+function settingsTrailItems(
+  crumb: string | undefined,
+  parentCrumb: { label: string; href: string } | undefined
+): BreadcrumbItem[] {
+  const trail = contentTrail(
+    {
+      kind: "settings",
+      settingsHref: ROUTES.SETTINGS,
+      ...(parentCrumb ? { parent: parentCrumb } : {}),
+      ...(crumb ? { current: crumb } : {}),
+    },
+    undefined
+  );
+  return [...trail.steps.map(step => ({ ...step })), { label: trail.current }];
 }
 
 /**
@@ -63,16 +87,7 @@ export function SettingsLayout({
         description={description}
         actions={actions}
         breadcrumbs={
-          <Breadcrumbs
-            items={[
-              { label: "Dashboard", href: ROUTES.DASHBOARD, isDashboard: true },
-              { label: "Settings", href: ROUTES.SETTINGS },
-              ...(parentCrumb
-                ? [{ label: parentCrumb.label, href: parentCrumb.href }]
-                : []),
-              ...(crumb ? [{ label: crumb }] : []),
-            ]}
-          />
+          <Breadcrumbs items={settingsTrailItems(crumb, parentCrumb)} />
         }
       />
 

@@ -31,10 +31,6 @@
 
 When the database could not answer for a moment, a page drawn just then was kept and served to everyone without its header, menu and footer. A render Next.js keeps for later visitors (a build, or a page drawn again once due) now fails in production instead, so Next.js keeps serving the page's last good version, and a build stops rather than shipping pages without them.
 
-<!-- NOT PROVEN YET: keep the next paragraph, without this line, only if the production run shows how a page never drawn before renders now. -->
-
-A page that was never drawn before, or whose address is new, has no good version yet: its visitor gets an error page for that moment, where they got a page without its header and footer.
-
 A page drawn anew on every visit keeps nothing for anyone else, so it is still drawn while the database is away: its content, without the header and footer, and the server log says why.
 
 A list whose rows come from a named query is treated the same way. Whatever makes its query fail (its time running out, a read failing, its own code throwing, inputs it refuses, too many reads, rows it can't show), a render kept for later visitors fails and names the query, the list and the page. A build no longer ships the list's empty state in place of its rows. A query that reads fine but has nothing visitors may see still shows the empty state, and so does a page drawn on every visit, or in development, with the message an author sees.

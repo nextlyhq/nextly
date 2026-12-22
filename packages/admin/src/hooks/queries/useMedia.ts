@@ -38,6 +38,7 @@ import {
 import { useCallback } from "react";
 
 import { toast } from "@admin/components/ui/toaster";
+import { useBranding } from "@admin/context/providers/BrandingProvider";
 import type { BulkResponse, PerItemError } from "@admin/lib/api/response-types";
 import {
   bulkDeleteMedia,
@@ -605,6 +606,9 @@ export function useUploadMedia(options?: {
 > {
   const queryClient = useQueryClient();
   const shouldInvalidate = !options?.disableAutoInvalidate;
+  // The largest file the server says an upload can send, for a too-large
+  // refusal to name.
+  const limit = useBranding().uploads?.maxFileSize;
 
   return useMutation<
     Media,
@@ -616,7 +620,7 @@ export function useUploadMedia(options?: {
     }
   >({
     mutationFn: async ({ file, onProgress, folderId }) => {
-      return await uploadMedia(file, onProgress, folderId);
+      return await uploadMedia(file, onProgress, folderId, limit);
     },
     onSuccess: async () => {
       if (shouldInvalidate) {

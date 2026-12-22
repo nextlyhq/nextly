@@ -81,7 +81,7 @@ Each role needs a model that can do its work:
 | `embedding` | turn text into vectors            |
 | `image`     | make images                       |
 
-The package ships a dated list of each provider's models, read from the provider's own documentation, and proposes a model for each role when a provider is set up. You can change any proposal before saving. A model the list knows can't do a role's work (an image-making model for `vision`, a chat model for `embedding`) is refused with the reason, in the config at start and in the AI settings when saved. A model the list doesn't know is allowed and shown as untested: nothing has tested it yet.
+The package ships a dated list of each provider's models, read from the provider's own documentation, and proposes a model for each role when a provider is set up. You can change any proposal before saving. A model the list knows can't do a role's work (an image-making model for `vision`, a chat model for `embedding`) is refused with the reason, in the config at start and in the AI settings when saved. A model the list doesn't know is allowed and shown as untested until [Test my key](/docs/ai/test) passes it.
 
 | `kind`              | Proposed (list read 14 December 2026)                                                                                                                                                |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -157,6 +157,7 @@ Each route asks for "Manage AI settings", and answers under `/admin/api/plugins/
 | `DELETE /roles/:role`    | clears a role's model set in the AI settings                                                                                                                       |
 | `GET /never-send`        | the [never-send list](/docs/ai/runs#what-is-never-sent): fields of your collections never sent to a model                                                          |
 | `PUT /never-send`        | replaces the never-send list, sent as `{ "fields": [{ "collection": "...", "field": "..." }] }`                                                                    |
+| `POST /test`             | [Test my key](/docs/ai/test): checks each provider's key and each role's model, and answers `{ message, report }`                                                  |
 
 The usage ledger, monthly budgets and model prices have routes of their own, under the same prefix: [AI usage, budgets and prices](/docs/ai/usage).
 

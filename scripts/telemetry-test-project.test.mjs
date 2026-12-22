@@ -101,7 +101,7 @@ const LAUNCHERS = {
 const NOT_LAUNCHERS = {
   "scripts/check-agent-contract.mjs": "names create-nextly-app's templates; runs git only",
   "scripts/check-comment-convention.mjs": "reads files under apps/playground; runs git only",
-  "scripts/check-docs-claims.mjs": "mentions create-nextly-app in a comment; runs git only",
+  "scripts/check-docs-claims/links.mjs": "mentions create-nextly-app in a comment; runs git only",
   "scripts/check-skills-installer.mjs": "runs the agent-skills installer, not a Nextly CLI",
   "scripts/gate-scope.mjs": "classifies changed paths under apps/playground; runs git only",
 };
