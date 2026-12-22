@@ -91,6 +91,63 @@ describe("writing a key into the env file", () => {
     );
   });
 
+  it("writes nothing into a file holding a value over several lines, and gives the line to add", () => {
+    const text =
+      'CERT="-----BEGIN-----\nOPENAI_API_KEY=\n-----END-----"\nA=1\n';
+    writeFileSync(join(root, ".env"), text);
+    const error = (() => {
+      try {
+        writeKeyLine(root, "OPENAI_API_KEY", FAKE_KEY, noGit);
+      } catch (thrown) {
+        return thrown;
+      }
+      return undefined;
+    })();
+    expect((error as CliError).code).toBe("AI_SETUP_ENV_FILE_UNSAFE");
+    expect((error as CliError).next).toContain("OPENAI_API_KEY=<your key>");
+    expect((error as CliError).next).toContain(".env");
+    expect(readFileSync(join(root, ".env"), "utf8")).toBe(text);
+  });
+
+  it("writes the .env.test.local the loader reads in test mode, never the .env.local it doesn't", () => {
+    writeFileSync(join(root, ".env.local"), "");
+    writeFileSync(join(root, ".env.test.local"), "");
+    const written = writeKeyLine(
+      root,
+      "OPENAI_API_KEY",
+      FAKE_KEY,
+      noGit,
+      undefined,
+      [".env.test.local", ".env"],
+      "test"
+    );
+    expect(written.file).toBe(".env.test.local");
+    expect(readFileSync(join(root, ".env.local"), "utf8")).toBe("");
+  });
+
+  it("writes nothing in test mode with no .env.test.local, and gives the line and file to add it to", () => {
+    writeFileSync(join(root, ".env.local"), "");
+    const error = (() => {
+      try {
+        writeKeyLine(
+          root,
+          "OPENAI_API_KEY",
+          FAKE_KEY,
+          noGit,
+          undefined,
+          [".env"],
+          "test"
+        );
+      } catch (thrown) {
+        return thrown;
+      }
+      return undefined;
+    })();
+    expect((error as CliError).code).toBe("AI_SETUP_ENV_FILE_UNSAFE");
+    expect((error as CliError).next).toContain(".env.test.local");
+    expect(readFileSync(join(root, ".env.local"), "utf8")).toBe("");
+  });
+
   it("adds to a CRLF file with CRLF", () => {
     writeFileSync(join(root, ".env"), "A=1\r\n");
     writeKeyLine(root, "OPENAI_API_KEY", FAKE_KEY, noGit);

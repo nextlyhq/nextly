@@ -70,7 +70,7 @@ import type { OperationRunOutcome } from "../../operations/run/request";
 import { createContext, type CommandContext } from "../context";
 import type { SiteRunAnswer } from "../door-client/site-run";
 import { runTargetOf } from "../door-client/target";
-import { environmentFilesRead } from "../environment";
+import { environmentFilesRead, environmentMode } from "../environment";
 import { CliError, printCliError } from "../errors";
 import {
   aiSetupAnswerNeeded,
@@ -277,6 +277,8 @@ export interface SetupDeps {
    * key's variable is the one written.
    */
   envFiles(): readonly string[];
+  /** The mode the run's environment loader read for (`.env.local` isn't read in test mode). */
+  envMode(): string | undefined;
 }
 
 /** The add's problem as this command's own error, its code kept where it is one of the CLI's. */
@@ -382,7 +384,8 @@ async function settleKey(
         given,
         file => deps.gitKeeps(file),
         undefined,
-        deps.envFiles()
+        deps.envFiles(),
+        deps.envMode()
       );
       // This process's environment too, so the site started here, and Test
       // my key, read the key just written, as the next start reads the file.
@@ -1276,6 +1279,7 @@ function realDeps(
       ),
     gitKeeps: file => gitKeepsIn(root, file),
     // The loader's own list, in its own order: one reading of precedence.
+    envMode: () => environmentMode(),
     envFiles: () =>
       environmentFilesRead()
         .map(path => relative(root, path))

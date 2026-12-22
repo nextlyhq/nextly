@@ -337,6 +337,7 @@ function harness(
     },
     gitKeeps: over.gitKeeps ?? (() => null),
     envFiles: () => [],
+    envMode: () => undefined,
   };
   return {
     deps,

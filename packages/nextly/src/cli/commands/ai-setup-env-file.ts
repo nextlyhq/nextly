@@ -29,6 +29,7 @@ import { parse } from "dotenv";
 
 import {
   aiSetupEnvFileUnsafe,
+  aiSetupEnvLineByHand,
   aiSetupEnvValueDiffers,
 } from "../errors/areas/ai";
 
@@ -150,9 +151,10 @@ function renameOver(fs: EnvFileSystem, from: string, to: string): void {
 function fileToWrite(
   root: string,
   variable: string,
-  precedence: readonly string[]
+  precedence: readonly string[],
+  mode: string | undefined
 ): string {
-  const local = localEnvFile(root);
+  const local = destinationFor(root, variable, precedence, mode);
   const at = precedence.indexOf(local);
   // Read before the local file: those listed ahead of it, or, where it isn't
   // listed (a `.env` not yet made, the last in precedence), every one.
@@ -160,11 +162,60 @@ function fileToWrite(
   const shadowing = above.find(name => {
     const path = join(root, name);
     if (!existsSync(path)) return false;
-    return readFileSync(path, "utf8")
-      .split(/\r?\n/)
-      .some(line => lineFor(variable).test(line));
+    const text = readFileSync(path, "utf8");
+    refuseUncertain(text, name, variable);
+    return text.split(/\r?\n/).some(line => lineFor(variable).test(line));
   });
   return shadowing ?? local;
+}
+
+/**
+ * The local file the run's mode reads: `.env.local` where there is one, else
+ * `.env`; in test mode, where Next.js reads no `.env.local`, the
+ * `.env.test.local` the loader read, or none, and the line is left to add
+ * by hand.
+ */
+function destinationFor(
+  root: string,
+  variable: string,
+  precedence: readonly string[],
+  mode: string | undefined
+): string {
+  if (mode !== "test") return localEnvFile(root);
+  const testLocal = ".env.test.local";
+  if (precedence.includes(testLocal)) return testLocal;
+  throw aiSetupEnvLineByHand(
+    testLocal,
+    variable,
+    "in test mode Next.js reads no .env.local, and there is no .env.test.local to fill"
+  );
+}
+
+/**
+ * Whether `text` holds a quoted value that runs over more than one line: a
+ * line opening a quote it doesn't close. Its lines can't be told apart from
+ * assignments by reading them one at a time.
+ */
+function hasMultilineValue(text: string): boolean {
+  return text.split(/\r?\n/).some(line => {
+    const opened = /^\s*(?:export\s+)?[A-Za-z_][\w.-]*\s*=\s*(["'`])(.*)$/.exec(
+      line
+    );
+    if (opened === null) return false;
+    const [, quote, rest] = opened;
+    return !(rest ?? "").includes(quote ?? "");
+  });
+}
+
+/** Refuses an edit of `file` that isn't certain: a value over several lines. */
+function refuseUncertain(text: string, file: string, variable: string): void {
+  if (hasMultilineValue(text)) {
+    throw aiSetupEnvLineByHand(
+      file,
+      variable,
+      "a value in it runs over several lines, so its lines can't be told apart with certainty"
+    );
+  }
 }
 
 /**
@@ -181,12 +232,14 @@ export function writeKeyLine(
   key: string,
   gitKeeps: GitKeeps,
   fs: EnvFileSystem = NODE_FILE_SYSTEM,
-  precedence: readonly string[] = []
+  precedence: readonly string[] = [],
+  envMode?: string
 ): KeyWritten {
-  const file = fileToWrite(root, variable, precedence);
+  const file = fileToWrite(root, variable, precedence, envMode);
   checkEnvFile(root, file, gitKeeps);
   const path = join(root, file);
   const before = existsSync(path) ? readFileSync(path, "utf8") : "";
+  refuseUncertain(before, file, variable);
   // The file's own line ending, kept: a Windows file stays CRLF.
   const eol = before.includes("\r\n") ? "\r\n" : "\n";
   const lines = before.split(/\r?\n/);

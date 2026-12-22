@@ -372,6 +372,22 @@ export function aiSetupEnvFileUnsafe(file: string, reason: string): CliError {
   });
 }
 
+/**
+ * An env file setup can't edit with certainty: nothing is written, and the
+ * line to add by hand is given, with the file, never the key.
+ */
+export function aiSetupEnvLineByHand(
+  file: string,
+  variable: string,
+  reason: string
+): CliError {
+  return new CliError("AI_SETUP_ENV_FILE_UNSAFE", {
+    what: `${SETUP} won't write a key into ${file}: ${reason}. Nothing was written.`,
+    why: "Setup writes an env file only where the edit is certain; anything else is left for a person to do, so no line is changed by mistake.",
+    next: `Add the line ${variable}=<your key> to ${file} yourself (or set ${variable} in your shell's environment), then run \`nextly ai setup\` again.`,
+  });
+}
+
 /** A key variable that already holds another value, naming the file and the variable alone. */
 export function aiSetupEnvValueDiffers(
   file: string,
