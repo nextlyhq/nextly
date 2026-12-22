@@ -76,6 +76,13 @@ describeEachDialectAndStorage(
             localized: true,
             fields: [
               text({ name: "words" }),
+              // Set when a card is made and never changed after: what tells a held save that judges
+              // a new card as the stored one it displaced from one judging it as new.
+              text({
+                name: "stamp",
+                localized: false,
+                access: { update: () => false },
+              }),
               // Rows of its own, which a new card may bring without ids too.
               repeater({ name: "bullets", fields: [text({ name: "line" })] }),
             ],
@@ -95,7 +102,7 @@ describeEachDialectAndStorage(
         ],
         collections: [defineCollection({ slug: "rowless_pages", ...shape })],
         // A Single of its own for each case, so no case starts from another's held change.
-        singles: [1, 2, 3, 4, 5, 6].map(n =>
+        singles: [1, 2, 3, 4, 5, 6, 7].map(n =>
           defineSingle({ slug: `rowless_home_${n}`, ...shape })
         ),
         localization: { locales: ["en", "de"], defaultLocale: "en" },
@@ -171,6 +178,45 @@ describeEachDialectAndStorage(
           ]);
         });
       }
+    }
+
+    // Judged by the field rules, a held save's new card is new: one put before the stored card
+    // keeps the stamp it was made with, and the stored card keeps its own. Judged before it has its
+    // id, the new card would stand where the stored one stood and take its stamp.
+    for (const kind of ["entry", "Single"] as const) {
+      it(`${kind}: a new card without an id, put first, is judged as new by the field rules`, async () => {
+        const content = {
+          title: "one",
+          cards: [{ words: "first", stamp: "kept" }],
+          status: "published",
+        };
+        let path = "singles/rowless_home_7";
+        if (kind === "Single") {
+          await by.ok(by.save(path, "en", content));
+        } else {
+          const created = await by.ok(
+            by.send(
+              "POST",
+              "collections/rowless_pages/entries?locale=en&fallback-locale=none",
+              { ...content, slug: `stamped-${++made}` }
+            )
+          );
+          path = `collections/rowless_pages/entries/${String(created.id)}`;
+        }
+        const stored = (await by.read(path, "en", "&draft=1")).cards as Doc[];
+        await by.ok(
+          by.save(path, "en", {
+            cards: [{ words: "new", stamp: "fresh" }, ...stored],
+          })
+        );
+        await by.ok(by.publish(path, { locales: ["en"], shared: true }));
+        const cards = (await by.read(path, "en")).cards as Doc[];
+        expect(wordsOf(cards)).toEqual(["new", "first"]);
+        expect(cards.map(card => card.stamp ?? null)).toEqual([
+          "fresh",
+          "kept",
+        ]);
+      });
     }
 
     // Each case on an entry and on a Single of its own (3 to 6).
