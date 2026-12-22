@@ -221,7 +221,7 @@ afterEach(() => {
 describe.each(["entry", "Single"] as const)(
   "a %s's field groups across two saves, before the page reads it again",
   (kind: Kind) => {
-    it("shows every field group after a save, and a list changed again keeps its other instance", async () => {
+    it("shows every field group from a save's answer, a new instance with the id it was given, and a list changed again keeps them", async () => {
       const user = userEvent.setup();
       render(
         kind === "entry" ? (
@@ -232,30 +232,46 @@ describe.each(["entry", "Single"] as const)(
       );
       await waitFor(() => expect(inputsNamed("words")).toHaveLength(3));
 
+      // A new instance added to the list, which only the save's answer gives an id.
       const teaser = inputsNamed("teaser")[0]!;
       await user.clear(teaser);
       await user.type(teaser, "t1");
+      await user.click(
+        screen.getAllByRole("button", { name: /^add/i }).at(-1)!
+      );
+      await waitFor(() => expect(inputsNamed("words")).toHaveLength(4));
+      await user.type(inputsNamed("words").at(-1)!, "three words");
       await save(user);
+      expect(writes[0]!.cards).toHaveLength(3);
+      expect((writes[0]!.cards as { id?: string }[])[2]!.id).toBeUndefined();
 
       // Every field group as the answer stored it, none emptied.
       expect(valuesOf("words")).toEqual([
         "card words",
         "one words",
         "two words",
+        "three words",
       ]);
-      expect(valuesOf("more")).toEqual(["card more", "one more", "two more"]);
+      expect(valuesOf("more")).toEqual([
+        "card more",
+        "one more",
+        "two more",
+        "",
+      ]);
 
-      const last = inputsNamed("words").at(-1)!;
-      await user.clear(last);
-      await user.type(last, "changed");
+      const second = inputsNamed("words")[2]!;
+      await user.clear(second);
+      await user.type(second, "changed");
       await save(user);
 
-      // The second save sent every instance with its id, so nothing is stored anew.
+      // The second save sent every instance with its id, the new one's taken from the answer,
+      // so nothing is stored anew.
       expect(writes[1]).toMatchObject({
         card: { id: "c1", words: "card words", more: "card more" },
         cards: [
           { id: "i1", words: "one words", more: "one more" },
           { id: "i2", words: "changed", more: "two more" },
+          { id: "new-1", words: "three words", more: "" },
         ],
       });
       expect(stored.card).toEqual({
@@ -266,6 +282,7 @@ describe.each(["entry", "Single"] as const)(
       expect(stored.cards).toEqual([
         { id: "i1", words: "one words", more: "one more" },
         { id: "i2", words: "changed", more: "two more" },
+        { id: "new-1", words: "three words", more: "" },
       ]);
     });
   }
