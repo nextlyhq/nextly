@@ -250,17 +250,22 @@ export function approvedRunApprovals(
  * nothing, may be shown its plan; a run is held as an approval request on
  * the site, holding the operation, the input as sent and the plan, and
  * answered with the request. Only a CLI credential's run is held: a key's
- * never reaches the page, and is refused naming it should one.
+ * never reaches the page, and is refused naming it should one. Nor is the
+ * run of an operation that takes a secret input (a provider's key): the
+ * request would keep the secret in the site's records until it is decided,
+ * so such a run is refused naming the page instead, and nothing is kept.
  */
 function holdAtPage(
   caller: CommandDoorCaller,
   input: unknown,
   environment: PolicyEnvironment,
   origin: string,
-  approvals: () => ApprovalRequests
+  approvals: () => ApprovalRequests,
+  takesSecret: boolean
 ): OnPage {
   return async (question, answer) => {
     if (question.dryRun) return { kind: "run" };
+    if (takesSecret) return null;
     if (caller.kind !== "cli" || question.heldPlan === null) return null;
     const { credential } = caller;
     const request = await approvals().hold({
@@ -474,7 +479,14 @@ export async function runAtCommandDoor(
         environment,
         deps.approvals === undefined
           ? null
-          : holdAtPage(caller, call.input, environment, origin, deps.approvals)
+          : holdAtPage(
+              caller,
+              call.input,
+              environment,
+              origin,
+              deps.approvals,
+              (op.secretInputs ?? []).length > 0
+            )
       ),
       activity: actor.activity,
       site: actor.site,

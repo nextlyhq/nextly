@@ -31,6 +31,9 @@
       "export": "ai",
       "call": true
     },
+    "provides": [
+      "ai"
+    ],
     "access": {
       "outbound": [
         "api.openai.com",

@@ -395,6 +395,11 @@ export const PLUGIN_PACKAGE_DECLARATION_SCHEMA = z
     sendsEmail: SENDS_EMAIL.optional(),
     // Optional, so it keeps format 1: a declaration without it is read as before.
     admin: ADMIN.optional(),
+    // The capabilities the plugin provides (`provides` on its definition),
+    // read from the package before anything of it runs: `nextly ai setup`
+    // finds the installed plugin that provides "ai" by it, with no site
+    // started. Optional, so it keeps format 1.
+    provides: uniqueList(z.string().regex(NAME)).optional(),
   })
   .strict();
 

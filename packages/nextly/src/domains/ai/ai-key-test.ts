@@ -116,8 +116,12 @@ function testUnavailable(): NextlyError {
   });
 }
 
-/** The started provider's service: the status has already found it and checked its shape. */
-function startedAIProvider(): AIProvider | undefined {
+/**
+ * The started provider's service: the status has already found it and
+ * checked its shape. Shared with the settings summary, which asks the same
+ * provider.
+ */
+export function startedAIProvider(): AIProvider | undefined {
   const plugin = capabilityProvider(AI_CAPABILITY);
   if (plugin === undefined) return undefined;
   return buildPluginServicesNamespace()[plugin]?.[AI_SERVICE] as

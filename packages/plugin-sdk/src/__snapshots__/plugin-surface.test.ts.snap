@@ -677,6 +677,7 @@ exports[`plugin-sdk public export surface > \`.\` (index) surface is unchanged 1
   "AITaskPerson (type)",
   "AITaskResultTarget (type)",
   "AITaskShape (type)",
+  "AI_SETTINGS_SUMMARY_SCHEMA (value)",
   "Action (type)",
   "AddressHolder (type)",
   "AddressableField (type)",
