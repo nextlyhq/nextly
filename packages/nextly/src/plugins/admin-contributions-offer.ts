@@ -349,18 +349,37 @@ function permissionsAsked(
 
 /**
  * @experimental Every permission an enabled plugin's contribution asks, as
- * {@link permissionsAsked} resolves them, for the reader's verdicts to be
- * taken on all of them at once.
+ * {@link permissionsAsked} resolves them, and every permission an enabled
+ * plugin's Settings page needs, as written (one slug, or a list of which any
+ * one is enough), for the reader's verdicts to be taken on all of them at
+ * once. A gate left out here has no verdict, which the reader's `holds`
+ * reads as refused: a page whose permission was never asked about would be
+ * withheld from everyone, a super admin included.
  */
 export function contributionGates(
   plugins: readonly PluginDefinition[]
-): string[] {
+): Array<string | readonly string[]> {
   const byName = new Map(plugins.map(p => [p.name, p]));
-  return contributedAdminContributions(plugins).contributions.flatMap(c =>
+  const contributed = contributedAdminContributions(
+    plugins
+  ).contributions.flatMap(c =>
     permissionsAsked(c, byName.get(c.plugin)).filter(
       p => p !== UNCOMPUTABLE_PERMISSION
     )
   );
+  return [...contributed, ...settingsPageGates(plugins)];
+}
+
+/** The permissions the Settings pages of the enabled plugins need, as written. */
+function settingsPageGates(
+  plugins: readonly PluginDefinition[]
+): Array<string | readonly string[]> {
+  return plugins
+    .filter(plugin => plugin.enabled !== false)
+    .flatMap(plugin => plugin.contributes?.admin?.settingsPages ?? [])
+    .flatMap(page =>
+      page.requiredPermission === undefined ? [] : [page.requiredPermission]
+    );
 }
 
 /** One ordered list as the reader receives it. */
