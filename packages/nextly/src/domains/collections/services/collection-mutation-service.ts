@@ -65,7 +65,6 @@ import type { FieldConfig } from "../../../collections/fields/types";
 // PR 4 migration: switched from mapDbErrorToServiceError to NextlyError.
 import { toDbError } from "../../../database/errors";
 import { lockingReads } from "../../../database/locking-reads";
-import { asksOnTransaction } from "../../../shared/lib/read-transaction-scope";
 import {
   asNotMigrated,
   collectionNotMigrated,
@@ -210,6 +209,7 @@ import {
   stripPasswordFieldValues,
   stripServerOnlyColumns,
 } from "../../../shared/lib/password-fields";
+import { asksOnTransaction } from "../../../shared/lib/read-transaction-scope";
 import {
   assignRepeaterRowIds,
   reachesRepeaterField,
@@ -1736,6 +1736,7 @@ export class GoingLiveRelationsBatch {
     if (!this.entryIds.includes(entryId)) {
       return (await load.components([entryId], language)).get(entryId) ?? {};
     }
+    // `undefined` is the default resolution, a language of its own here.
     const key = language === undefined ? "" : `:${language}`;
     let components = this.components.get(key);
     if (components === undefined) {
@@ -1746,34 +1747,25 @@ export class GoingLiveRelationsBatch {
   }
 
   /**
-   * One document's stored relations, its components in `language`, through
-   * `load`. The two reads are awaited in turn, one statement at a time on the
-   * connection they run on.
+   * One document's stored relations, its components in `language` through `readComponents`, and
+   * its many-to-many ids, which this reader alone loads, once for the batch. The two reads are
+   * awaited in turn, one statement at a time on the connection they run on.
    */
   async read(
     entryId: string,
     language: string | undefined,
     load: StoredRelationsLoad
   ): Promise<StoredRelations> {
+    const components = await this.readComponents(entryId, language, load);
     if (!this.entryIds.includes(entryId)) {
-      const components = await load.components([entryId], language);
-      const manyToMany = await load.manyToMany([entryId]);
       return {
-        components: components.get(entryId) ?? {},
-        manyToMany: manyToMany.get(entryId) ?? {},
+        components,
+        manyToMany: (await load.manyToMany([entryId])).get(entryId) ?? {},
       };
     }
-    // `undefined` is the default resolution, a language of its own here.
-    const key = language === undefined ? "" : `:${language}`;
-    let components = this.components.get(key);
-    if (components === undefined) {
-      components = load.components(this.entryIds, language);
-      this.components.set(key, components);
-    }
-    const ofDocument = (await components).get(entryId) ?? {};
     this.manyToMany ??= load.manyToMany(this.entryIds);
     return {
-      components: ofDocument,
+      components,
       manyToMany: (await this.manyToMany).get(entryId) ?? {},
     };
   }
