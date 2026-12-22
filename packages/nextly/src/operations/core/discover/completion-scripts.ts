@@ -17,9 +17,10 @@
  * The bash script keeps to what bash 3.2 has (macOS's bash): no `mapfile`, no associative arrays.
  * It splits the line into words itself, as the shell would and without evaluating any of it, so a
  * quoted or escaped value (`--cwd "/tmp/my project"`) stays one word. bash replaces only the part
- * of a word after its last `:` or `=` (both in its default `COMP_WORDBREAKS`), so each answer is
- * trimmed to that part, which keeps `migrate:status` and `--mode=production` whole. The other
- * shells hand the script their own parsed words.
+ * of a word after its last unquoted `:` or `=` (both in its default `COMP_WORDBREAKS`), or after
+ * an unclosed quote, inside which it splits nothing; the splitter finds that part as readline
+ * does and each answer is cut to it, which keeps `migrate:status`, `--mode=production` and
+ * `"migrate:status"` whole. The other shells hand the script their own parsed words.
  *
  * @module operations/core/discover/completion-scripts
  * @experimental
@@ -140,8 +141,11 @@ function bashScript(ask: string): string[] {
     "  # words, '...' and \"...\" keep their blanks, and a backslash keeps the character after it. A",
     "  # control operator outside quotes (&&, ||, ;, |, |&, &, or a subshell's opening paren) starts a",
     "  # new command, so only the words of the last command count; `>&` stays a redirection. Sets the",
-    "  # caller's typed (that command's words before the last) and current (the last, maybe empty).",
-    '  local line="$1" word="" quote="" started="" char prev="" i=0',
+    "  # caller's typed (that command's words before the last), current (the last, maybe empty), and",
+    "  # prefix: the part of current that bash keeps when it completes, as readline finds it. That",
+    "  # part ends at the last unquoted COMP_WORDBREAKS character (`:` and `=` among them), or where",
+    "  # an unclosed quote opens, since bash splits nothing inside quotes.",
+    '  local line="$1" word="" quote="" started="" char prev="" cut="" i=0',
     "  typed=()",
     '  while [ "$i" -lt "${#line}" ]; do',
     '    char="${line:$i:1}"',
@@ -168,6 +172,7 @@ function bashScript(ask: string): string[] {
     '            word=""',
     '            started=""',
     "          fi",
+    '          cut=""',
     "          ;;",
     "        '&' | '|' | ';' | '(')",
     "          if [ \"$char\" = '&' ] && { [ \"$prev\" = '>' ] || [ \"$prev\" = '<' ]; }; then",
@@ -177,29 +182,30 @@ function bashScript(ask: string): string[] {
     "            typed=()",
     '            word=""',
     '            started=""',
+    '            cut=""',
     "          fi",
     "          ;;",
-    '        "\'" | \'"\') quote="$char"; started=1 ;;',
+    '        "\'" | \'"\') quote="$char"; started=1; cut="$word" ;;',
     "        '\\') i=$((i + 1)); word=\"$word${line:$i:1}\"; started=1 ;;",
-    '        *) word="$word$char"; started=1 ;;',
+    "        *)",
+    '          word="$word$char"',
+    "          started=1",
+    '          case "$COMP_WORDBREAKS" in *"$char"*) cut="$word" ;; esac',
+    "          ;;",
     "      esac",
     "    fi",
     '    prev="$char"',
     "    i=$((i + 1))",
     "  done",
     '  current="$word"',
+    '  prefix="$cut"',
     "}",
     "",
     "_nextly_completion() {",
-    '  local current="" rest prefix answer',
+    '  local current="" prefix="" answer',
     "  local -a typed",
     '  _nextly_words "${COMP_LINE:0:COMP_POINT}"',
-    "  # bash replaces only the part of the word after its last ':' or '=', where COMP_WORDBREAKS",
-    "  # holds them, so each answer is trimmed to that part.",
-    '  rest="$current"',
-    '  case "$COMP_WORDBREAKS" in *:*) rest="${rest##*:}" ;; esac',
-    '  case "$COMP_WORDBREAKS" in *=*) rest="${rest##*=}" ;; esac',
-    '  prefix="${current%"$rest"}"',
+    "  # Each answer is a whole word; bash replaces only what follows prefix, so that is cut off.",
     "  COMPREPLY=()",
     "  while IFS= read -r answer; do",
     '    [ -n "$answer" ] && COMPREPLY+=("${answer#"$prefix"}")',

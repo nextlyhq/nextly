@@ -306,6 +306,18 @@ describe.skipIf(!installed("bash"))(
     );
 
     it(
+      "completes a quoted word whole, since bash splits nothing inside quotes",
+      () => {
+        // Inside a quote bash replaces what follows the quote, `:` and `=` included, so the answer
+        // is the whole word; bash then closes the quote (`"migrate:status"`).
+        expect(bashCompletes('nextly "migrate:st')).toEqual(["migrate:status"]);
+        expect(bashCompletes("nextly 'migrate:st")).toEqual(["migrate:status"]);
+        expect(bashCompletes('nextly --mode="p')).toEqual(["production"]);
+      },
+      NEXTLY_RUN_TIMEOUT * 3
+    );
+
+    it(
       "completes a flag's value written with = to the part bash replaces",
       () => {
         // bash splits at `=` too, and replaces only `p`: the line reads `--mode=production`
