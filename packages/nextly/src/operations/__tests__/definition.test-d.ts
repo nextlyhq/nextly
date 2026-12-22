@@ -57,6 +57,7 @@ expectTypeOf<OptionalKeys<OperationDefinition>>().toEqualTypeOf<
   | "personOnly"
   | "content"
   | "positional"
+  | "retiredFlags"
   | "plan"
   | "text"
 >();

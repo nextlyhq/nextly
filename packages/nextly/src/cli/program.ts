@@ -17,6 +17,7 @@ import {
   setNonInteractive,
 } from "../domains/schema/migrate/can-prompt";
 import { CORE_OPERATIONS } from "../operations/core";
+import { provideUpgradeCommandLine } from "../operations/core/upgrade";
 import type { OperationDefinition } from "../operations/definition";
 import { getCoreVersion } from "../plugins/core-version";
 
@@ -55,6 +56,7 @@ import { registerPruneCommand } from "./commands/prune.command";
 import { registerRepairColumnsCommand } from "./commands/repair-columns.command";
 import { registerSetupTokenCommand } from "./commands/setup-token.command";
 import { registerTrashCommand } from "./commands/trash.command";
+import { loadUpgradeCommandLine } from "./commands/upgrade-command-line";
 import { createUsersCommand } from "./commands/users-create.command";
 import { registerWebhooksPruneCommand } from "./commands/webhooks-prune.command";
 import { registerWhoamiCommand } from "./commands/whoami.command";
@@ -188,6 +190,9 @@ ${pc.bold("Documentation:")}
   // Then a command for each operation on the list, run through the one run path as the person
   // the command line acts as. The runner loads only when a built command runs.
   const operations = options.operations ?? CORE_OPERATIONS;
+  // `nextly upgrade` is handed its package work here, which a running site's build, reading core's
+  // list too, must never reach.
+  provideUpgradeCommandLine(loadUpgradeCommandLine);
   addOperationCommands(program, operations, () =>
     import("../operations/run/cli").then(runner =>
       runner.operationCommandRunner(operations)

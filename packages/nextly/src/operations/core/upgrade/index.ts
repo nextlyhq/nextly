@@ -22,11 +22,9 @@
  */
 import { z } from "zod";
 
-import type { GlobalOptions } from "../../../cli/context";
-import { createContext } from "../../../cli/context";
-import { dryRunLines, type DryRunPlan } from "../../../cli/dry-run";
-import { announceStart } from "../../../cli/environment";
-import { programBuiltFromList } from "../../../cli/render/build";
+import type { upgradePackages } from "../../../cli/commands/upgrade-packages/upgrade-packages";
+import type { DryRunPlan } from "../../../cli/dry-run";
+import { NextlyError } from "../../../errors/nextly-error";
 import { defineOperation, type OperationDefinition } from "../../definition";
 
 /** Why the upgrade needs no permission: it changes only the project's own files. */
@@ -74,21 +72,44 @@ type UpgradeInput = z.output<typeof INPUT>;
 const projectDir = (): string => process.cwd();
 
 /**
- * The logger the run's lines go through, made from the program's own options, so `--quiet`,
- * `--verbose` and `--no-color` read as on every command.
+ * What the upgrade runs with, from the command line: the package work, the line it starts with,
+ * the dry run's wording for its plan, and the logger its lines go through.
+ *
+ * @experimental
  */
-function runLogger() {
-  return createContext(programBuiltFromList()?.opts<GlobalOptions>() ?? {})
-    .logger;
+export interface UpgradeCommandLine {
+  upgradePackages: typeof upgradePackages;
+  announceStart: (line: string) => void;
+  planSteps: (report: DryRunPlan) => string[];
+  logger: () => { info: (line: string) => void };
 }
 
 /**
- * The plan's steps, as the dry run has always worded them: each package's move, the refusal a real
- * run would make, or that nothing would change, and what the dry run notes. The closing line that
- * nothing was changed is the command line's own, printed above the plan.
+ * How the upgrade loads what it runs with: handed over by the command line's program, never
+ * imported here, since a running site's build reads core's list too and must reach none of it.
  */
-function planSteps(report: DryRunPlan): string[] {
-  return dryRunLines(report).slice(0, -1);
+let loadCommandLine: (() => Promise<UpgradeCommandLine>) | undefined;
+
+/**
+ * Hands the upgrade what it runs with. The command line's program calls it as it is made.
+ *
+ * @experimental
+ */
+export function provideUpgradeCommandLine(
+  load: () => Promise<UpgradeCommandLine>
+): void {
+  loadCommandLine = load;
+}
+
+/** What the upgrade runs with, or the failure of a run made where no command line handed it. */
+async function commandLine(): Promise<UpgradeCommandLine> {
+  if (loadCommandLine === undefined) {
+    // Only the command line's program hands it, and only the command line runs it.
+    throw NextlyError.internal({
+      logContext: { operation: "upgrade", reason: "no-command-line" },
+    });
+  }
+  return loadCommandLine();
 }
 
 /** What a run that found the project's report empty answers: nothing could be read to move. */
@@ -149,10 +170,8 @@ const upgradeOperation = defineOperation({
   // The dry run's own reading of the project and the registry, which changes nothing; a refusal a
   // real run would make is a step here, and the real run ends with it.
   plan: async (_context, input: UpgradeInput) => {
+    const { upgradePackages, announceStart, planSteps } = await commandLine();
     announceStart("Starting the upgrade...");
-    const { upgradePackages } = await import(
-      "../../../cli/commands/upgrade-packages/upgrade-packages"
-    );
     let report: DryRunPlan = NOTHING_READ;
     await upgradePackages({
       projectDir: projectDir(),
@@ -166,9 +185,7 @@ const upgradeOperation = defineOperation({
     return { steps: planSteps(report), triggers: [], target: {} };
   },
   run: async (_context, input: UpgradeInput) => {
-    const { upgradePackages } = await import(
-      "../../../cli/commands/upgrade-packages/upgrade-packages"
-    );
+    const { upgradePackages, logger: runLogger } = await commandLine();
     const logger = runLogger();
     const result = await upgradePackages({
       projectDir: projectDir(),
