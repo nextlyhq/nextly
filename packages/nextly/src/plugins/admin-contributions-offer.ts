@@ -41,6 +41,7 @@ import {
   servedCollectionSlug,
   servedSingleSlug,
 } from "./served-collection-slug";
+import { settingsPageGate } from "./settings-pages-offer";
 
 /** @experimental Who is reading, as the offer asks it. */
 export interface ContributionAudience {
@@ -350,15 +351,15 @@ function permissionsAsked(
 /**
  * @experimental Every permission an enabled plugin's contribution asks, as
  * {@link permissionsAsked} resolves them, and every permission an enabled
- * plugin's Settings page needs, as written (one slug, or a list of which any
- * one is enough), for the reader's verdicts to be taken on all of them at
- * once. A gate left out here has no verdict, which the reader's `holds`
- * reads as refused: a page whose permission was never asked about would be
- * withheld from everyone, a super admin included.
+ * plugin's Settings page needs, in the gate's form (`settingsPageGate`),
+ * for the reader's verdicts to be taken on all of them at once. A gate left
+ * out here has no verdict, which the reader's `holds` reads as refused: a
+ * page whose permission was never asked about would be withheld from
+ * everyone, a super admin included.
  */
 export function contributionGates(
   plugins: readonly PluginDefinition[]
-): Array<string | readonly string[]> {
+): Array<string | { anyOf: readonly string[] }> {
   const byName = new Map(plugins.map(p => [p.name, p]));
   const contributed = contributedAdminContributions(
     plugins
@@ -370,15 +371,17 @@ export function contributionGates(
   return [...contributed, ...settingsPageGates(plugins)];
 }
 
-/** The permissions the Settings pages of the enabled plugins need, as written. */
+/** The permissions the Settings pages of the enabled plugins need, as gates. */
 function settingsPageGates(
   plugins: readonly PluginDefinition[]
-): Array<string | readonly string[]> {
+): Array<string | { anyOf: readonly string[] }> {
   return plugins
     .filter(plugin => plugin.enabled !== false)
     .flatMap(plugin => plugin.contributes?.admin?.settingsPages ?? [])
     .flatMap(page =>
-      page.requiredPermission === undefined ? [] : [page.requiredPermission]
+      page.requiredPermission === undefined
+        ? []
+        : [settingsPageGate(page.requiredPermission)]
     );
 }
 

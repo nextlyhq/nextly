@@ -24,6 +24,7 @@ import {
   publishConfiguredExtensions,
 } from "../extended-types";
 import type { PluginDefinition } from "../plugin-context";
+import { requiredPermissionSlugs } from "../../domains/widgets/gate";
 
 const SUPPORT: PluginDefinition = {
   name: "@acme/support",
@@ -576,9 +577,17 @@ describe("contributionGates", () => {
   }
 
   it("asks the permissions an enabled plugin's Settings pages need, so the reader's verdicts hold them", () => {
-    expect(contributionGates([hosting("@acme/ai", true)])).toEqual([
+    const gates = contributionGates([hosting("@acme/ai", true)]);
+    // A list of which any one is enough is asked as the gate's own any-of
+    // form: the verdicts are taken on the slugs the gate reads from it.
+    expect(gates).toEqual([
       "manage-ai-settings",
-      ["manage-ai-settings", "read-ai-usage"],
+      { anyOf: ["manage-ai-settings", "read-ai-usage"] },
+    ]);
+    expect(gates.flatMap(gate => requiredPermissionSlugs(gate) ?? [])).toEqual([
+      "manage-ai-settings",
+      "manage-ai-settings",
+      "read-ai-usage",
     ]);
   });
 
