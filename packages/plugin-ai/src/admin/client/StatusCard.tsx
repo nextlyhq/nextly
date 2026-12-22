@@ -76,6 +76,15 @@ export function statusWords(
 ): { title: string; meta: string; tone: "ok" | "problem" | "quiet" } {
   const summary = `${count(facts.providers)} provider${facts.providers === 1 ? "" : "s"} · ${facts.rolesWithModel} of 5 roles have a model`;
   const failedLine = test?.checks.find(check => check.result === "failed");
+  // A check refused by a used-up budget never reached the provider, so the
+  // key isn't the thing to fix.
+  if (failedLine?.code === "AI_BUDGET_USED_UP") {
+    return {
+      tone: "problem",
+      title: "AI isn’t working: a budget is used up",
+      meta: "Test my key counts against the budgets too. Raise the budget in Settings › AI › Usage, then test again.",
+    };
+  }
   if (failedLine) {
     const failures = tally(test?.checks ?? []).failed;
     return {

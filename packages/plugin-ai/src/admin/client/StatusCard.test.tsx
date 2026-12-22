@@ -132,6 +132,23 @@ describe("what the status says", () => {
     });
   });
 
+  it("says a used-up budget, not the key, when that is why a check failed", () => {
+    const refused = [
+      check({
+        result: "failed",
+        code: "AI_BUDGET_USED_UP",
+        message: "The budget is used up.",
+        ms: null,
+        costMicroUsd: null,
+      }),
+    ];
+    expect(statusWords(FACTS, { checks: refused, at: AT }, nameOf)).toEqual({
+      tone: "problem",
+      title: "AI isn’t working: a budget is used up",
+      meta: "Test my key counts against the budgets too. Raise the budget in Settings › AI › Usage, then test again.",
+    });
+  });
+
   it("says which variable to set while a provider has no key anywhere", () => {
     expect(
       statusWords({ ...FACTS, waitingFor: "OPENAI_API_KEY" }, null, nameOf).meta

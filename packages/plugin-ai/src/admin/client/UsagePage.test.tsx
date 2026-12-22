@@ -210,14 +210,25 @@ describe("the budget notice", () => {
     });
   });
 
-  it("says the budget is used up, that runs are refused, and that Test my key still runs", () => {
+  it("says the budget is used up, that runs are refused, and that Test my key is refused with them", () => {
     expect(budgetNotice(use([80, 100], 20_000_000), "2026-11")?.text).toBe(
-      "November’s site budget is used up: $20.00 of $20.00. AI runs are refused until 1 December, or until the budget is raised. Test my key still runs."
+      "November’s site budget is used up: $20.00 of $20.00. AI runs are refused until 1 December, or until the budget is raised. Test my key counts against the budget too, so it’s refused until then."
     );
   });
 });
 
 describe("the Usage page", () => {
+  it("never says Test my key runs past a used-up budget: it is checked against the budgets too", () => {
+    answers({});
+    renderIn("light", <AIUsagePage />);
+    expect(screen.queryByText(/Test my key (always|still) runs/)).toBeNull();
+    expect(
+      screen.getByText(
+        /At 100%, AI runs stop until the 1st, Test my key among them\./
+      )
+    ).toBeTruthy();
+  });
+
   it("sums the month, meters the site budget and shows no notice under 80%", () => {
     answers({});
     renderIn("light", <AIUsagePage />);

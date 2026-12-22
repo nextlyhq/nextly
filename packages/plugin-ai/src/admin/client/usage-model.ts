@@ -51,7 +51,7 @@ export function budgetNotice(
   if (use.marksReached.includes(100)) {
     return {
       mark: 100,
-      text: `${name}’s site budget is used up: ${used}. AI runs are refused until ${reopens}, or until the budget is raised. Test my key still runs.`,
+      text: `${name}’s site budget is used up: ${used}. AI runs are refused until ${reopens}, or until the budget is raised. Test my key counts against the budget too, so it’s refused until then.`,
     };
   }
   if (use.marksReached.includes(80)) {

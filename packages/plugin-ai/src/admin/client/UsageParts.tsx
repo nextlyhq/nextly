@@ -315,7 +315,7 @@ export function BudgetsSection({
       </Panel>
       <p className="text-sm text-muted-foreground">
         You get a notice at 80% and at 100%, here and in the Inbox. At 100%, AI
-        runs stop until the 1st. Test my key always runs.
+        runs stop until the 1st, Test my key among them.
       </p>
     </>
   );
