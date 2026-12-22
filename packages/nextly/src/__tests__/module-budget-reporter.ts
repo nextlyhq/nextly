@@ -240,13 +240,21 @@ export const JUDGED_PROJECT = "nextly (isolated)";
  * pin, and none gained an import of its own: the bundle gained the recent
  * items table, and the two widget tests the recent items module too. CI had
  * already counted the first and third heavy at the last pin.
- * The heavy-file pin rose to 184 when two runs on the same code measured 181
- * and a tail mean of 1,736, which the tail's pin holds within its margin. Three
- * files crossed the line: the widget cards (1,008 modules), the notices' email
- * timing parity (1,009) and the user field name check (1,001). None gained an
- * import of its own; each reaches the trash's modules on a chain it already
- * held, and the trash gained the modules that keep and restore what a cascade
- * deletes with an entry (8, 8 and 1 of those counts).
+ * It rose to 182 when the one instance of several field groups
+ * (`field-groups/one-instance.ts`), the text an earlier restore left
+ * (`versions/left-over-text.ts`) and the refusal of a value that is no
+ * instance (`shared/lib/not-an-instance.ts`), which the drafts and the shared
+ * structures load, pushed one more file over the line: the user field-name
+ * check. No new edge reaches the registry or a dialect bundle. Measured 180
+ * heavy files at most, under its pin.
+ * The heavy-file pin rose to 184 when two runs measured 181 before the rise
+ * to 182 above, and a tail mean of 1,736, which the tail's pin holds within its
+ * margin. Three files crossed the line, one of them the same field-name check:
+ * the widget cards (1,008 modules), the notices' email timing parity (1,009)
+ * and the user field-name check (1,001). None gained an import of its own;
+ * each reaches the trash's modules on a chain it already held, and the trash
+ * gained the modules that keep and restore what a cascade deletes with an
+ * entry (8, 8 and 1 of those counts).
  * Each
  * pin is the higher measurement plus its margin, at
  * most the lower measurement plus it, so it holds on both. A run that

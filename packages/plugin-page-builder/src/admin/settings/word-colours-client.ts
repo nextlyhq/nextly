@@ -37,7 +37,7 @@ const askAgainOnSave = new Set<() => void>();
  * them follows at once.
  */
 export function useMayUseCustomWordColours(): boolean {
-  const { data, refetch } = useBuilderRoute<PatternCapabilityResponse>({
+  const { data, error, refetch } = useBuilderRoute<PatternCapabilityResponse>({
     plugin: PAGE_BUILDER_PLUGIN_NAME,
     path: CAPABILITY_ROUTE_PATH,
     staleTime: 0,
@@ -53,7 +53,9 @@ export function useMayUseCustomWordColours(): boolean {
       askAgainOnSave.delete(ask);
     };
   }, []);
-  return data?.mayUseCustomWordColours === true;
+  // A failed read keeps its last answer, which can be a yes the switch has
+  // since taken back: no until a read succeeds again.
+  return error === null && data?.mayUseCustomWordColours === true;
 }
 
 /** What is saved, for Settings: no data for those who may not manage the site. */

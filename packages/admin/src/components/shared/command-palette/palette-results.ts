@@ -53,7 +53,10 @@ export interface PaletteSources {
   creatable: readonly ApiCollection[];
   hasPermission: (slug: string) => boolean;
   plugins: PluginMetadata[] | undefined;
-  /** Whether the site shows the Builders (`admin.branding.showBuilder`). */
+  /**
+   * Whether the Builders are for this reader: the site shows the builder, and
+   * the server lets the reader change the schema (`mayUseBuilders`).
+   */
   showBuilder: boolean;
 }
 
@@ -101,7 +104,7 @@ export interface PaletteResults {
 
 /**
  * The Builders pages, as the Builders panel lists them. Who may see them is
- * the panel's rule too: shown unless the site turns the builder off.
+ * the rail's rule too: the builder on, and a reader who may change the schema.
  */
 const BUILDER_PAGES: readonly { id: string; label: string; href: string }[] = [
   { id: "collections", label: "Collections", href: ROUTES.BUILDER_COLLECTIONS },

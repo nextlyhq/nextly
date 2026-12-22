@@ -47,7 +47,6 @@ import {
 import { useCollection } from "@admin/hooks/queries/useCollections";
 import { useCan } from "@admin/hooks/useCan";
 import { useDefaultLanguageAsksTranslationStatus } from "@admin/hooks/useCanRequest";
-import { useCollectionTrailRoot } from "@admin/hooks/useCollectionTrailRoot";
 import { useDashboardUser } from "@admin/hooks/useDashboardUser";
 import { useEntryListShortcuts } from "@admin/hooks/useKeyboardShortcuts";
 import { useLocalization } from "@admin/hooks/useLocalization";
@@ -57,7 +56,7 @@ import type { ListResponse } from "@admin/lib/api/response-types";
 import { labelInSentence } from "@admin/lib/collection-label";
 import { revsFor } from "@admin/lib/document-version";
 import { navigateTo } from "@admin/lib/navigation";
-import { trailStartSteps } from "@admin/lib/navigation/collection-trail-root";
+import { useContentTrail } from "@admin/lib/navigation/content-trail";
 import {
   useDocumentAddress,
   useRowWaysIn,
@@ -642,10 +641,6 @@ export function EntryList({ collectionSlug }: EntryListProps): JSX.Element {
   );
   const showsApiButton = listColumns.isColumnVisible(API_BUTTON_OPTION);
 
-  // Where the list's trail starts: the plugin whose own menu entry holds the
-  // collection, else the dashboard.
-  const trailRoot = useCollectionTrailRoot(collectionSlug);
-
   // ---------------------------------------------------------------------------
   // Query Presets
   // ---------------------------------------------------------------------------
@@ -654,6 +649,13 @@ export function EntryList({ collectionSlug }: EntryListProps): JSX.Element {
     () => getCollectionLabels(collection, collectionSlug),
     [collection, collectionSlug]
   );
+  // Where the list sits, by the one trail model: Content and its group, or
+  // the plugin whose own menu entry holds the collection.
+  const listTrail = useContentTrail({
+    kind: "list",
+    collection: collectionSlug,
+    plural: labels.plural,
+  });
 
   const entries = useMemo(
     () => entriesResponse?.items ?? [],
@@ -1016,12 +1018,8 @@ export function EntryList({ collectionSlug }: EntryListProps): JSX.Element {
       <div className="mb-6 empty:hidden">
         <Breadcrumbs
           items={[
-            ...trailStartSteps(trailRoot, labels.plural, {
-              label: "Dashboard",
-              href: ROUTES.DASHBOARD,
-              isDashboard: true,
-            }),
-            { label: labels.plural },
+            ...listTrail.steps.map(step => ({ ...step })),
+            { label: listTrail.current },
           ]}
         />
       </div>

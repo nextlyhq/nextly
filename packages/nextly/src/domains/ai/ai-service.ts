@@ -64,6 +64,7 @@ import {
 } from "./ai-contract";
 // How a run started, kept in a file of its own: attribution only, never
 // authority, decided in that one place.
+import { askedOfRun, type AIRunFreshness } from "./run-asked";
 import { runAttribution, type RunAttribution } from "./run-attribution";
 
 /**
@@ -174,6 +175,7 @@ type AICallerRefusal =
   | "key-expired"
   | "key-changed"
   | "account-inactive"
+  | "ai-access-off"
   | "standing-unreadable";
 
 /** A key's refusal by authentication, as a run records it. */
@@ -186,6 +188,8 @@ const KEY_REFUSAL: Readonly<
   unknown: "key-revoked",
   expired: "key-expired",
   "creator-inactive": "account-inactive",
+  // A key marked as an agent's, while AI access is Off.
+  "ai-access-off": "ai-access-off",
 };
 
 /** The same values, each counted once, in any order. */
@@ -289,7 +293,7 @@ export interface AITaskName {
 }
 
 /** What a run or a stream is asked to do. */
-export interface AIRunArgs {
+export interface AIRunArgs extends AIRunFreshness {
   task: AITaskName;
   input: unknown;
   target?: AIRunTarget | null;
@@ -841,9 +845,7 @@ function providerRequest(
     target: args.target ?? null,
     personId: asked === null ? null : String(asked.person.id),
     agent: args.agent ?? null,
-    // Derived by core at admission, never the caller's claim as given.
-    startedBy: admitted.attribution.startedBy,
-    jobId: admitted.attribution.jobId,
+    ...askedOfRun(args, admitted.attribution),
     ...(shapes === undefined
       ? {}
       : { declaration: shapes.providerDeclaration }),

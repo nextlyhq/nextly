@@ -1062,7 +1062,7 @@ function ServedBySite({
               href={address}
               target="_blank"
               rel="noreferrer"
-              className="break-words font-medium text-primary underline underline-offset-2"
+              className="break-words font-medium text-foreground underline underline-offset-2"
             >
               {address}
             </a>

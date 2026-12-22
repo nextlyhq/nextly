@@ -23,6 +23,11 @@ function runError(code: string, publicMessage: string): NextlyError {
   });
 }
 
+/** A key test's failed check under `code`, as the command reads it. */
+function checkFailed(code: string, publicMessage: string): NextlyError {
+  return new NextlyError({ code, publicMessage });
+}
+
 export const AI_CASES = {
   AI_TARGET_NOT_FOUND: () =>
     runError(
@@ -104,5 +109,64 @@ export const AI_CASES = {
         reason: "ai-provider-answer-unreadable",
         issues: [{ path: ["alt"], message: "expected string" }],
       },
+    }),
+  // A key test's failed checks, each as `nextly ai test` reads one: the
+  // check's code and its message, as `@nextlyhq/plugin-ai`'s key test words
+  // it (`packages/plugin-ai/src/test-my-key/failure.ts`).
+  AI_KEY_REFUSED: () =>
+    checkFailed("AI_KEY_REFUSED", "The key was refused. Check OPENAI_API_KEY."),
+  AI_KEY_MISSING: () =>
+    checkFailed(
+      "AI_KEY_MISSING",
+      'No key is set for "openai". Set OPENAI_API_KEY where the site runs, or save one in Settings › AI.'
+    ),
+  AI_KEY_UNREADABLE: () =>
+    checkFailed(
+      "AI_KEY_UNREADABLE",
+      'The stored key for "openai" can\'t be read since the site secret changed. Enter it again in Settings › AI.'
+    ),
+  AI_MODEL_UNKNOWN: () =>
+    checkFailed(
+      "AI_MODEL_UNKNOWN",
+      '"openai" doesn\'t know the model "gpt-6.2-sool" the "writer" role names. Check the model\'s name in Settings › AI or in ai({ roles }).'
+    ),
+  AI_MODEL_NO_ACCESS: () =>
+    checkFailed(
+      "AI_MODEL_NO_ACCESS",
+      'The key for "openai" may not use the model "gpt-6.2-sol". Give it access in the provider\'s account, or choose another model for the "writer" role.'
+    ),
+  AI_RATE_LIMITED: () =>
+    checkFailed(
+      "AI_RATE_LIMITED",
+      '"openai" is limiting requests from this key. Wait a minute and test again, or check the account\'s limits.'
+    ),
+  AI_PROVIDER_QUOTA_USED_UP: () =>
+    checkFailed(
+      "AI_PROVIDER_QUOTA_USED_UP",
+      "The provider says the account has no credit left. Check its billing."
+    ),
+  AI_STRUCTURED_OUTPUT_UNSUPPORTED: () =>
+    checkFailed(
+      "AI_STRUCTURED_OUTPUT_UNSUPPORTED",
+      'The model "llama3.2" didn\'t answer in the shape asked. The "fast" role needs structured output: choose a model that supports it.'
+    ),
+  AI_VISION_UNSUPPORTED: () =>
+    checkFailed(
+      "AI_VISION_UNSUPPORTED",
+      'The model "llama3.2" didn\'t name the colour of the tiny image it was sent, so it may not see images. The "vision" role needs a model that takes images in: choose one in Settings › AI or in ai({ roles }).'
+    ),
+  // As core's key test refuses a site with no AI and an AI package too old
+  // to test keys (`domains/ai/ai-key-test.ts`).
+  AI_NOT_CONFIGURED: () =>
+    NextlyError.serviceUnavailable({
+      publicMessage:
+        "AI isn't set up on this site, so there are no keys to test.",
+      logContext: { reason: "ai-no-ai-package" },
+    }),
+  AI_KEY_TEST_UNAVAILABLE: () =>
+    NextlyError.serviceUnavailable({
+      publicMessage:
+        "This version of the AI package can't test keys. Upgrade it and Nextly together.",
+      logContext: { reason: "ai-key-test-unavailable" },
     }),
 } satisfies ErrorCases;

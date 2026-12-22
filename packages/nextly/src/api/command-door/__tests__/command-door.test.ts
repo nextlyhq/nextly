@@ -216,6 +216,7 @@ async function doorAt(
     roles: [],
     keyHoldsSuperAdmin: false,
     apiKeyId: "k1",
+    forAgent: false,
   };
   let started = 0;
   let siteStateReads = 0;
