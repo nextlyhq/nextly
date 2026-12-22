@@ -569,6 +569,29 @@ describe("a lost hand-over", () => {
     });
   });
 
+  it("says the same where the key was made and a failure after it ended the run with another code", () => {
+    // The item's run is saved as done, so the key was made; the request then
+    // failed (its save after the run, say) under a code of its own.
+    const view = request({
+      ...interrupted,
+      errorCode: "DATABASE_BUSY",
+      result: [{ operation: "api-keys.request", status: "done", exitCode: 0 }],
+      operations: [
+        {
+          operation: "api-keys.request",
+          command: ["api-keys", "request"],
+          level: "critical",
+          steps: null,
+          summary: null,
+          handsOver: true,
+        },
+      ],
+    });
+    const words = resultOf(view, TIMES);
+    expect(words?.title).toBe("The key may have been made");
+    expect(words?.lines[0]).toContain("check API keys and revoke it");
+  });
+
   it("keeps a request that hands nothing over to its own words (control)", () => {
     const words = resultOf(request(interrupted), TIMES);
     expect(words?.title).toBe("The site stopped before it finished");

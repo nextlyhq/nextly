@@ -353,15 +353,33 @@ export const HAND_OVER_WORDS = Object.freeze({
 });
 
 /**
+ * Whether a run that ended failed went on past the item that hands a key
+ * over: that item's run is saved as done, so its key was made, and the page
+ * never showed it, whatever stopped the request after.
+ */
+function handOverRanOn(view: ApprovalPageView): boolean {
+  const handing = new Set(
+    view.operations
+      .filter(operation => operation.handsOver === true)
+      .map(operation => operation.operation)
+  );
+  return (view.result ?? []).some(
+    item =>
+      handing.has(item.operation) &&
+      (item.status === "done" || item.status === "started")
+  );
+}
+
+/**
  * The words for a request whose run failed: a key's hand-over the site lost,
- * where the request hands a key over and its run was interrupted, or else
- * how far the run got.
+ * where the request hands a key over and its run was interrupted or went on
+ * past the item that made the key, or else how far the run got.
  */
 function failedOrLostResult(
   view: ApprovalPageView,
   times: ApprovalTimes
 ): ApprovalResult {
-  return handsOver(view) && interrupted(view)
+  return handsOver(view) && (interrupted(view) || handOverRanOn(view))
     ? lostHandOverResult(view, times)
     : failedResult(view, times);
 }
