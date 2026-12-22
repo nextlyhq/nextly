@@ -33,6 +33,7 @@ import {
   getRBACService,
   readAccessCaller,
 } from "../../auth/entity-read-access";
+import { getService } from "../../di/service-access";
 import { Nextly } from "../../direct-api/nextly";
 import {
   AGENT_KEY_AGENT,
@@ -51,6 +52,8 @@ import {
   type OperationRunCredential,
 } from "../../operations/run/activity";
 import type { RunCaller, SiteHandles } from "../../operations/run/request";
+import type { PluginDefinition } from "../../plugins/plugin-context";
+import { pluginOperationSources } from "../../plugins/plugin-operations";
 import { isSuperAdminOrRefuse } from "../../services/lib/permissions";
 
 import type { CommandDoorCaller } from "./authenticate";
@@ -251,20 +254,35 @@ export function siteActorFor(
   };
 }
 
-let assembled: Promise<OperationList> | undefined;
+/** What the list reads of the configuration a site started with: its plugins. */
+interface SitePlugins {
+  readonly plugins?: readonly PluginDefinition[];
+}
+
+/** Each started site's list, by the configuration it started with. */
+const assembled = new WeakMap<SitePlugins, Promise<OperationList>>();
 
 /**
- * The site's operation list, assembled once per process: core's operations.
- * A list that failed to assemble is assembled again on the next call.
+ * The site's operation list: core's operations, then those of each plugin the site started with
+ * and has not turned off, from their declarations. Assembled once for each configuration the site
+ * starts with, so a plugin turned off or removed leaves the list at the next start, and a list
+ * that failed to assemble is assembled again on the next call.
  *
+ * @param config - The configuration the running site started with, unless given.
  * @experimental
  */
-export function siteOperationList(): Promise<OperationList> {
-  assembled ??= assembleOperationList({ core: CORE_OPERATIONS }).catch(
-    (error: unknown) => {
-      assembled = undefined;
-      throw error;
-    }
-  );
-  return assembled;
+export function siteOperationList(
+  config: SitePlugins = getService("config")
+): Promise<OperationList> {
+  const known = assembled.get(config);
+  if (known !== undefined) return known;
+  const list = assembleOperationList({
+    core: CORE_OPERATIONS,
+    plugins: pluginOperationSources(config.plugins ?? []),
+  }).catch((error: unknown) => {
+    assembled.delete(config);
+    throw error;
+  });
+  assembled.set(config, list);
+  return list;
 }
