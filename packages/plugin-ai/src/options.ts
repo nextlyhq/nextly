@@ -1,5 +1,9 @@
 import { NextlyError } from "@nextlyhq/plugin-sdk";
-import { AI_MODEL_ROLES, type AIModelRole } from "nextly/ai-contract";
+import {
+  AI_KEY_VARIABLE_PATTERN,
+  AI_MODEL_ROLES,
+  type AIModelRole,
+} from "nextly/ai-contract";
 import { z } from "zod";
 
 import { checkRoleModel } from "./roles/models";
@@ -39,7 +43,8 @@ const PROVIDER_ID = z
  */
 const ENV_NAME = z
   .string()
-  .regex(/^[A-Z_][A-Z0-9_]*$/, "an environment variable's name");
+  // Core's one rule for the name, which core's status reads it with too.
+  .regex(AI_KEY_VARIABLE_PATTERN, "an environment variable's name");
 
 /**
  * Variables holding the site's own secrets. A provider handed one as its key

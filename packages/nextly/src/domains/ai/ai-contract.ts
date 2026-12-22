@@ -526,6 +526,15 @@ export const AI_KEY_SOURCES = [
   "none",
 ] as const;
 
+/**
+ * @experimental The name of an environment variable a provider's key may be
+ * read from: upper-case letters, digits and underscores, not starting with a
+ * digit. The one rule for it: the AI package checks its config's
+ * `apiKeyEnv` with it, and core reads the settings summary's `variable`
+ * with it, so every name the config takes, the summary takes too.
+ */
+export const AI_KEY_VARIABLE_PATTERN = /^[A-Z_][A-Z0-9_]*$/;
+
 /** @experimental One of {@link AI_KEY_SOURCES}. */
 export type AIKeySource = (typeof AI_KEY_SOURCES)[number];
 

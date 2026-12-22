@@ -130,6 +130,21 @@ describe("the AI settings summary on a status", () => {
     expect(answered).not.toHaveProperty("settings");
   });
 
+  it("reads every variable name the provider's config takes: a leading underscore, a long name", async () => {
+    for (const variable of ["_OPENAI_KEY", `OPENAI_${"K".repeat(150)}`]) {
+      const named = {
+        ...SUMMARY,
+        providers: [{ ...SUMMARY.providers[0], variable }],
+      };
+      const provider = stubProvider(named);
+      const status = await statusOf(provider, ["manage-ai-settings"]);
+      const answered = await withAISettings(status, {
+        provider: () => provider,
+      });
+      expect(answered.settings?.providers[0]?.variable).toBe(variable);
+    }
+  });
+
   it("refuses a summary that carries part of a key, naming where, never what", async () => {
     const leaky = {
       ...SUMMARY,

@@ -19,6 +19,7 @@ import { NextlyError } from "../../errors/nextly-error";
 
 import {
   AI_KEY_SOURCES,
+  AI_KEY_VARIABLE_PATTERN,
   AI_MODEL_ROLES,
   type AIProvider,
   type AISettingsSummary,
@@ -56,10 +57,9 @@ export const AI_SETTINGS_SUMMARY_SCHEMA = z.strictObject({
         id: NAME,
         kind: NAME,
         key: z.enum(AI_KEY_SOURCES),
-        variable: z
-          .string()
-          .regex(/^[A-Z][A-Z0-9_]{0,99}$/)
-          .nullable(),
+        // The AI package's own rule for the name, so every name its config
+        // takes is read here too.
+        variable: z.string().regex(AI_KEY_VARIABLE_PATTERN).nullable(),
         proposed: z.partialRecord(z.enum(AI_MODEL_ROLES), NAME),
       })
     )
