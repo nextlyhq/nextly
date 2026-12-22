@@ -15,10 +15,10 @@
  * anything is removed, rather than keeping only part of it; so is one whose entries' required
  * relations name each other, which no restore could put back in any order (`putBackOrder`).
  *
- * Each collection the walk reaches is asked whether the caller may delete its entries the first
- * time entries of it not reached yet are found, before any of them is read, the deleted entry's
+ * Each time the walk finds entries not reached yet, the caller is asked whether they may delete
+ * them, before any of them is read, each judged in the languages it holds, the deleted entry's
  * own collection too: the delete was judged for the one entry it names. One they may not delete
- * refuses the whole delete, naming none, so no later refusal names it either.
+ * refuses the whole delete, naming none, and no later refusal names a collection to a person.
  *
  * @module domains/trash/capture-deleted-with
  */
@@ -125,40 +125,27 @@ type CaptureContext = Pick<
 > & {
   dialect: SupportedDialect;
   /**
-   * Whether the caller may delete entries of `collection`, asked of each
-   * collection, the deleted entry's own included, the first time the walk
-   * finds entries of it not reached yet, before any of them is read: one it
-   * may not delete
-   * refuses the whole delete, naming none (`requireGroupGranted`). Left out
-   * for trusted code, which is not asked.
+   * Whether the caller may delete `entryIds` of `collection`, asked each time
+   * the walk finds entries of a collection not reached yet, the deleted
+   * entry's own collection included, before any of them is read: each is
+   * judged in the languages it holds itself. One it may not delete refuses
+   * the whole delete, naming none (`requireGroupGranted`). Left out for
+   * trusted code, which is not asked.
    */
-  mayDeleteWith?: (collection: string) => Promise<boolean>;
-  /**
-   * Whether the caller may read deleted entries of `collection`: a refusal
-   * met after the caller was found to hold every delete names only the
-   * collections it may read. Left out for trusted code, shown everything.
-   */
-  mayReadWith?: (collection: string) => Promise<boolean>;
+  mayDeleteWith?: (
+    collection: string,
+    entryIds: readonly string[]
+  ) => Promise<boolean>;
 };
 
-/** Of `collections`, once each, those a refusal may name to the caller. */
-async function namesShown(
-  context: CaptureContext,
-  collections: readonly string[]
-): Promise<string[]> {
-  const shown: string[] = [];
-  for (const slug of new Set(collections)) {
-    if (await nameShown(context, slug)) shown.push(slug);
-  }
-  return shown;
-}
-
-/** Whether a refusal may name `collection` to the caller ({@link CaptureContext.mayReadWith}). */
-async function nameShown(
-  context: CaptureContext,
-  collection: string
-): Promise<boolean> {
-  return context.mayReadWith === undefined || context.mayReadWith(collection);
+/**
+ * Whether a refusal met past the delete permissions may name collections:
+ * to trusted code, which is not asked, yes; to a person, never, as no group
+ * refusal does, and the log keeps them. Decided without a read, which on the
+ * delete's open transaction could wait for a connection the delete holds.
+ */
+function namesCollections(context: CaptureContext): boolean {
+  return context.mayDeleteWith === undefined;
 }
 
 /**
@@ -284,8 +271,6 @@ interface Walk {
   /** The cached reads of each entry kept, to drop once the delete commits. */
   revalidation: (RevalidationIntent | undefined)[];
   seen: Set<string>;
-  /** The collections the caller may delete, each found so once. */
-  granted: Set<string>;
 }
 
 /** What a delete takes with the entry: each entry kept, and the cached reads to drop. */
@@ -399,11 +384,6 @@ export async function captureDeletedWith(
     nodes: [],
     revalidation: [],
     seen: new Set([seenKeyOf(root.tableName, root.entryId)]),
-    // Not even the entry's own collection: the delete was judged for the one
-    // entry it names, and a rule may allow that one and not the others of
-    // its collection (one that answers a filter, such as "your own entries"),
-    // so other entries of it the delete takes are asked about as any are.
-    granted: new Set(),
   };
   let collections: Map<string, CollectionAtTable> | undefined;
   for (let level: Reached[] = [root]; level.length > 0; walk.depth += 1) {
@@ -442,7 +422,7 @@ export async function captureDeletedWith(
     throw requireEachOther(
       root,
       placed.cycle,
-      await namesShown(context, placed.cycle)
+      namesCollections(context) ? [...new Set(placed.cycle)] : []
     );
   }
   return {
@@ -473,11 +453,16 @@ async function takeChildren(
     at.parent,
     readBound(walk)
   );
-  // Asked only where it takes an entry not reached yet: one reached already
-  // is the deleted entry itself, judged by the delete, or one of a
-  // collection asked about when it was first taken.
-  if (found.some(entryId => !walk.seen.has(seenKeyOf(at.key.table, entryId)))) {
-    await requireMayDelete(walk, context, at.child.slug);
+  // Asked of the entries not reached yet: one reached already is the deleted
+  // entry itself, judged by the delete, or one asked about when first found.
+  // Not even the entry's own collection is taken as granted: the delete was
+  // judged for the one entry it names, and a rule may allow that one and not
+  // the others of its collection ("your own entries").
+  const fresh = found.filter(
+    entryId => !walk.seen.has(seenKeyOf(at.key.table, entryId))
+  );
+  if (fresh.length > 0) {
+    await requireMayDelete(walk, context, at.child.slug, fresh);
   }
   for (const entryId of found) {
     if (!reach(walk, at.key.table, entryId)) continue;
@@ -485,11 +470,7 @@ async function takeChildren(
     // Found and locked, so the cascade deletes it; a row the trash cannot
     // read is never deleted for good in its place.
     if (member === undefined) {
-      throw notReadable(
-        walk.root,
-        at.child.slug,
-        await nameShown(context, at.child.slug)
-      );
+      throw notReadable(walk.root, at.child.slug, namesCollections(context));
     }
     walk.members.push(member);
     walk.nodes.push({
@@ -511,27 +492,28 @@ async function takeChildren(
 }
 
 /**
- * Refuses the delete, before any entry of `collection` is read, where the
- * caller may not delete that collection's entries (`context.mayDeleteWith`);
- * each collection asked once.
+ * Refuses the delete, before any of `entryIds` is read, where the caller may
+ * not delete them (`context.mayDeleteWith`), naming no collection.
  */
 async function requireMayDelete(
   walk: Walk,
   context: CaptureContext,
-  collection: string
+  collection: string,
+  entryIds: readonly string[]
 ): Promise<void> {
   const { mayDeleteWith } = context;
-  if (mayDeleteWith === undefined || walk.granted.has(collection)) return;
-  await requireGroupGranted("delete", [collection], mayDeleteWith, {
-    table: walk.root.tableName,
-    entryId: walk.root.entryId,
-  });
-  walk.granted.add(collection);
+  if (mayDeleteWith === undefined) return;
+  await requireGroupGranted(
+    "delete",
+    [collection],
+    slug => mayDeleteWith(slug, entryIds),
+    { table: walk.root.tableName, entryId: walk.root.entryId }
+  );
 }
 
 /**
  * The refusal of a delete that would take an entry the trash cannot read,
- * naming its collection only where the caller may read it (`named`).
+ * naming its collection only where `named` ({@link namesCollections}).
  */
 function notReadable(
   root: Reached,
@@ -551,7 +533,7 @@ function notReadable(
 
 /**
  * The refusal of a delete whose entries' required relations name each other,
- * naming of their collections only `shown`, those the caller may read.
+ * naming of their collections only `shown` ({@link namesCollections}).
  */
 function requireEachOther(
   root: Reached,

@@ -92,7 +92,12 @@ const tx = {
   ],
 };
 
-function captureRoot(mayDeleteWith?: (collection: string) => Promise<boolean>) {
+function captureRoot(
+  mayDeleteWith?: (
+    collection: string,
+    entryIds: readonly string[]
+  ) => Promise<boolean>
+) {
   return captureDeletedWith(
     tx as never,
     tx as never,
@@ -204,6 +209,18 @@ describe("asking whether the caller may delete what a delete takes", () => {
     });
 
     expect(asked).toEqual([]);
+  });
+
+  it("hands the question the entries it found, so each is judged in the languages it holds", async () => {
+    pointing = 3;
+    const asked: [string, readonly string[]][] = [];
+
+    await captureRoot(async (collection, entryIds) => {
+      asked.push([collection, entryIds]);
+      return true;
+    });
+
+    expect(asked).toEqual([["kids", ["kid-0", "kid-1", "kid-2"]]]);
   });
 
   it("asks nothing where the delete takes no other entry", async () => {

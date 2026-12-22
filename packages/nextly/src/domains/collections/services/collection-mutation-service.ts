@@ -449,7 +449,6 @@ import {
   noteTrashedEntryDeletion,
   withdrawTrashCopy,
 } from "../../trash/move-to-trash";
-import { mayReadDeletedOf } from "../../trash/deleted-read";
 import { assembleDocument } from "../../versions/assemble-document";
 import { captureInTx } from "../../versions/capture-in-tx";
 import {
@@ -1088,6 +1087,9 @@ interface DeleteEntryWriteParams {
  * Who deletes, as the entries a delete takes with the one asked are judged:
  * each of their collections asked of the delete gate as this caller.
  */
+/** Stands for an entry holding no language: its delete is asked once, in the operation's languages. */
+const NO_LANGUAGE = "";
+
 type MemberDeleteCaller = Pick<
   DeleteEntryWriteParams,
   "user" | "overrideAccess" | "authenticatedScope"
@@ -3059,17 +3061,10 @@ export class CollectionMutationService extends BaseService {
         ? (args.collection as { id?: unknown }).id
         : undefined;
     const { deleteBy } = args;
-    // The languages the delete of this entry is asked in, read once and only
-    // where the walk asks about another collection, so the entries it takes
-    // are asked about in the same languages.
-    let rootLanguages: Promise<string[] | undefined> | undefined;
-    const languagesOfRoot = () =>
-      (rootLanguages ??= this.languagesToDelete({
-        collectionName: args.collectionName,
-        entryId: args.entryId,
-        fields: args.fields,
-        tx,
-      }));
+    // The languages each collection's entries were found allowed in, for this
+    // delete: each is asked once per collection, however many of its entries
+    // the walk finds.
+    const allowed = new Map<string, Set<string>>();
     const moved = await moveEntryToTrash(
       tx,
       this.adapter,
@@ -3087,16 +3082,14 @@ export class CollectionMutationService extends BaseService {
         ...(deleteBy.overrideAccess === true
           ? {}
           : {
-              mayDeleteWith: async (collection: string) =>
-                this.mayDeleteEntriesOf(
-                  tx,
-                  collection,
-                  deleteBy,
-                  await languagesOfRoot()
-                ),
-              // And a refusal names only the collections it may read, as
-              // the trash shows them.
-              mayReadWith: mayReadDeletedOf(deleteBy),
+              mayDeleteWith: (
+                collection: string,
+                entryIds: readonly string[]
+              ) =>
+                this.mayDeleteEntriesOf(tx, collection, deleteBy, {
+                  entryIds,
+                  allowed,
+                }),
             }),
       },
       this.logger
@@ -3110,25 +3103,59 @@ export class CollectionMutationService extends BaseService {
   }
 
   /**
-   * Whether `caller` may delete the entries of `collection` that a delete
+   * Whether `caller` may delete `entryIds` of `collection`, entries a delete
    * takes with the entry it was asked for: asked of the gate a delete of one
    * of them asks (`checkCollectionWrite`), on the delete's own transaction,
    * and always of the caller itself, since a route that authorized the
    * delete judged the entry's own collection, not this one. Allowed only
    * outright: a rule that allows only the entries its filter matches is not
    * matched against the entries taken, so it allows none of them. Asked in
-   * each of `languages`, the ones the delete itself was asked in, each time
-   * told that one, as a rule may answer each language otherwise; allowed only
-   * where every one allows. Refused where those languages could not be read,
-   * as the delete itself is.
+   * each language those entries hold, each time told that one, as the delete
+   * of each would be (`languagesToDeleteEach`), and only in the languages not
+   * found allowed for that collection yet (`allowed`, kept for the delete);
+   * allowed only where every one allows. Refused where those languages could
+   * not be read, as a delete of them would be.
    */
   private async mayDeleteEntriesOf(
     tx: TransactionContext,
     collection: string,
     caller: MemberDeleteCaller,
-    languages: readonly string[] | undefined
+    asked: {
+      entryIds: readonly string[];
+      allowed: Map<string, Set<string>>;
+    }
   ): Promise<boolean> {
+    const held = asked.allowed.get(collection) ?? new Set<string>();
+    const languages = await this.memberLanguagesToAsk(
+      tx,
+      collection,
+      asked.entryIds,
+      held
+    );
     if (languages === undefined) return false;
+    const named = languages.filter(language => language !== NO_LANGUAGE);
+    const refused =
+      (named.length > 0 &&
+        (await this.memberDeleteRefusedIn(tx, collection, caller, named))) ||
+      (languages.includes(NO_LANGUAGE) &&
+        (await this.memberDeleteRefusedIn(tx, collection, caller, [])));
+    if (refused) return false;
+    for (const language of languages) held.add(language);
+    asked.allowed.set(collection, held);
+    return true;
+  }
+
+  /**
+   * Whether the gate refuses a delete of `collection`'s entries in any of
+   * `languages`, each time told that one (once, in the operation's languages,
+   * where there are none): an allow limited by a filter counts as a refusal.
+   */
+  private async memberDeleteRefusedIn(
+    tx: TransactionContext,
+    collection: string,
+    caller: MemberDeleteCaller,
+    languages: readonly string[]
+  ): Promise<boolean> {
     const refused = await askEachLanguage(languages, async () => {
       const asked = await this.accessService.checkCollectionWrite({
         collectionName: collection,
@@ -3139,7 +3166,41 @@ export class CollectionMutationService extends BaseService {
       });
       return asked.denied === null && asked.filter === undefined ? null : true;
     });
-    return refused === undefined;
+    return refused !== undefined;
+  }
+
+  /**
+   * The languages `entryIds` of `collection` hold, as a delete of each would
+   * be asked in (`languagesToDeleteEach`), less those already in `held`;
+   * `NO_LANGUAGE` stands for an entry holding none. Undefined where they
+   * cannot be read yet.
+   */
+  private async memberLanguagesToAsk(
+    tx: TransactionContext,
+    collection: string,
+    entryIds: readonly string[],
+    held: ReadonlySet<string>
+  ): Promise<string[] | undefined> {
+    const meta = await this.collectionService.getCollection(
+      collection,
+      tx.getDrizzle()
+    );
+    const each = await this.languagesToDeleteEach({
+      collectionName: collection,
+      entryIds,
+      fields: (meta.schemaDefinition?.fields ||
+        meta.fields ||
+        []) as FieldConfig[],
+      tx,
+    });
+    if (each === undefined) return undefined;
+    const wanted = new Set<string>();
+    for (const entryId of entryIds) {
+      const languages = each.get(entryId) ?? [];
+      if (languages.length === 0) wanted.add(NO_LANGUAGE);
+      for (const language of languages) wanted.add(language);
+    }
+    return [...wanted].filter(language => !held.has(language));
   }
 
   /**

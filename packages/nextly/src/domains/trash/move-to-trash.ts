@@ -88,32 +88,15 @@ export interface MoveEntryToTrashInput {
   /** When it was deleted; now unless a test fixes the clock. */
   now?: Date;
   /**
-   * Whether the caller may delete entries of `collection`, asked of each
-   * other collection the delete takes entries of: one it may not delete is
-   * refused before anything is written (`captureDeletedWith`). Left out
-   * for trusted code, which is not asked.
+   * Whether the caller may delete `entryIds` of `collection`, each in the
+   * languages it holds, asked of the entries the delete takes as they are
+   * found: one it may not delete is refused before anything is written
+   * (`captureDeletedWith`). Left out for trusted code, which is not asked.
    */
-  mayDeleteWith?: (collection: string) => Promise<boolean>;
-  /**
-   * Whether the caller may read deleted entries of `collection`, asked before
-   * a refusal of the delete names a collection it reaches: one it may not
-   * read is not named. Left out for trusted code, shown everything.
-   */
-  mayReadWith?: (collection: string) => Promise<boolean>;
-}
-
-/** The caller's checks the walk asks as it goes: those given, none for trusted code. */
-function callerChecks(
-  input: Pick<MoveEntryToTrashInput, "mayDeleteWith" | "mayReadWith">
-): Pick<MoveEntryToTrashInput, "mayDeleteWith" | "mayReadWith"> {
-  return {
-    ...(input.mayDeleteWith === undefined
-      ? {}
-      : { mayDeleteWith: input.mayDeleteWith }),
-    ...(input.mayReadWith === undefined
-      ? {}
-      : { mayReadWith: input.mayReadWith }),
-  };
+  mayDeleteWith?: (
+    collection: string,
+    entryIds: readonly string[]
+  ) => Promise<boolean>;
 }
 
 /** Whether the entry went to the trash, and its record's id when it did. */
@@ -301,7 +284,9 @@ export async function moveEntryToTrash(
       dialect: db.getCapabilities().dialect,
       // Each other collection it reaches is asked as it is found, before any
       // of its entries is read or named.
-      ...callerChecks(input),
+      ...(input.mayDeleteWith === undefined
+        ? {}
+        : { mayDeleteWith: input.mayDeleteWith }),
     }
   );
   // Every other entry whose reference to the entry, or to one deleted with
