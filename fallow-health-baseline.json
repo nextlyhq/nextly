@@ -3945,6 +3945,22 @@
         "count": 2
       }
     },
+    "packages/plugin-form-builder/src/plugin/notifications.ts": {
+      "complexity_moderate": {
+        "count": 2
+      }
+    },
+    "packages/plugin-form-builder/src/plugin/submission-write.ts": {
+      "complexity_high": {
+        "count": 1
+      },
+      "crap_high": {
+        "count": 3
+      },
+      "crap_moderate": {
+        "count": 1
+      }
+    },
     "packages/plugin-form-builder/src/utils/evaluate-conditions.ts": {
       "complexity_high": {
         "count": 1
