@@ -35,7 +35,7 @@ const filled = (
 ) =>
   withNewRowDefaults({
     document,
-    stored,
+    stored: () => Promise.resolve(stored),
     fields: documentFields,
     fieldGroupFields,
   });
@@ -86,6 +86,26 @@ describe("withNewRowDefaults", () => {
       cards: [{ id: "c", words: "changed" }],
     };
     expect(await filled(document, stored)).toEqual(document);
+  });
+
+  it("reads nothing stored where no field group declares a default", async () => {
+    let reads = 0;
+    const document = { lead: { _componentType: "panel", words: "new" } };
+    const answer = await withNewRowDefaults({
+      document,
+      stored: () => {
+        reads += 1;
+        return Promise.resolve({});
+      },
+      fields: fields({
+        name: "lead",
+        type: "component",
+        components: ["panel"],
+      }),
+      fieldGroupFields: new Map([["panel", fieldGroupFields.get("panel")!]]),
+    });
+    expect(answer).toBe(document);
+    expect(reads).toBe(0);
   });
 
   it("leaves the document it is given as it was", async () => {

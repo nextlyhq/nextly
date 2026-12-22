@@ -603,6 +603,20 @@ describe("one instance of several component types, live in a list", () => {
     ).toEqual({ ...structure, title: null });
   });
 
+  it("reads every instance as before for a reader with no live document to hand", async () => {
+    const keys = await keysOf();
+    const another = { id: "i2", _componentType: "hero", size: 3 };
+    expect(
+      leadOf(
+        combinedDraft(
+          {},
+          { shared: row({ lead: another }) },
+          { keys, live: {} }
+        )
+      )
+    ).toEqual({ ...another, title: null });
+  });
+
   it("changes neither part where a save sends the instance the list holds", async () => {
     const changed = async (after: unknown) =>
       partsWritten({
