@@ -281,13 +281,13 @@ async function openFor(
     databaseUrl: database.databaseUrl,
   };
   if (!readOnly) {
-    return await createCliAdapter(connection);
+    return (await createCliAdapter(connection)) as unknown as DrizzleAdapter;
   }
   const opened = await openDryRunAdapter(connection);
   if ("missing" in opened) {
     throw connectionFailure(database.dialect, opened.missing);
   }
-  return opened;
+  return opened as unknown as DrizzleAdapter;
 }
 
 /**

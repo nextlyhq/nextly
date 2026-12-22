@@ -123,11 +123,12 @@ async function stepOver(row: ApprovalRequestRow) {
   const saveResults = vi
     .spyOn(requests, "saveResults")
     .mockResolvedValue(false);
-  const standingOf = vi.fn(() => Promise.resolve([]));
+  // The caller's credential is never found, so a step that reads it ends the request as gone.
+  const find = vi.fn(() => Promise.resolve([]));
   const callerFor = vi.fn(unreachable);
   const deps: ApprovedRunDeps = {
     requests,
-    credentials: { find: standingOf, standingOf },
+    credentials: { find, standingOf: () => Promise.resolve(null) },
     operations: () => assembleOperationList({ core: [star, keyRequest] }),
     callerFor,
     now: () => NOW,
@@ -142,7 +143,7 @@ async function stepOver(row: ApprovalRequestRow) {
     stepDeadline: new Date(NOW + 60_000),
     now: new Date(NOW),
   });
-  return { outcome, finish, saveResults, callerFor, standingOf };
+  return { outcome, finish, saveResults, callerFor, find };
 }
 
 afterEach(() => {
@@ -162,7 +163,7 @@ describe("a data run's step", () => {
     });
     expect(step.outcome.finished).toBeDefined();
     expect(step.saveResults).not.toHaveBeenCalled();
-    expect(step.standingOf).not.toHaveBeenCalled();
+    expect(step.find).not.toHaveBeenCalled();
     expect(step.callerFor).not.toHaveBeenCalled();
   });
 
@@ -179,7 +180,7 @@ describe("a data run's step", () => {
   it("goes on to read the caller for an ordinary item (control)", async () => {
     const step = await stepOver(running([itemOf("posts.star")]));
 
-    expect(step.standingOf).toHaveBeenCalled();
+    expect(step.find).toHaveBeenCalled();
     expect(step.finish).not.toHaveBeenCalledWith(
       ID,
       expect.objectContaining({ errorCode: APPROVAL_PAGE_ONLY_IN_DATA_RUN })

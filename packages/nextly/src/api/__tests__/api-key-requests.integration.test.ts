@@ -61,7 +61,6 @@ import {
 } from "../../domains/agent-access/approvals/approval-run-kind";
 import type { ApprovedRunDeps } from "../../domains/agent-access/approvals/run-approved";
 import type { ApprovalItem } from "../../domains/agent-access/approvals/types";
-import type { PolicyEnvironment } from "../../domains/agent-access/policy/policy";
 import type { AIAccessLevel } from "../../domains/ai/ai-contract";
 import { forgetAILock, recordAILock } from "../../domains/ai/ai-switch";
 import { securityRows } from "../../domains/audit/__tests__/security-rows-fixture";
@@ -72,6 +71,7 @@ import { DataRuns } from "../../domains/data/runs/data-runs";
 import { RunKindRegistry } from "../../domains/data/runs/run-kinds";
 import { createCommandDoorLimits } from "../../domains/limits/command-door-limits";
 import { createMemoryLimitStore } from "../../domains/limits/memory-limit-store";
+import type { SiteEnvironment } from "../../domains/environments/environments";
 import { MetaService } from "../../domains/meta/services/meta-service";
 import {
   getNextlyLogger,
@@ -148,7 +148,7 @@ for (const dialect of getConfiguredTestDialects()) {
     let requests: ApprovalRequests;
     let deps: ApprovedRunDeps;
     let list: OperationList;
-    let environment: PolicyEnvironment = "staging";
+    let environment: SiteEnvironment = "staging";
     let door: (req: Request, params: readonly string[]) => Promise<Response>;
     let page: ReturnType<typeof createApprovalPageHandlers>;
     const tokens: Record<string, string> = {};
