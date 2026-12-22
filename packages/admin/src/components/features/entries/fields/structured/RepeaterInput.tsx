@@ -320,6 +320,8 @@ export function RepeaterInput<TFieldValues extends FieldValues = FieldValues>({
 
   return (
     <Card
+      /* Names the card a structured field draws, for whatever needs to find it. */
+      data-field-card=""
       className={cn(
         // `overflow-clip` rounds the corners as `overflow-hidden` did but makes no scroll container,
         // so a sticky part inside (the rich-text toolbar) follows the page's scrolling. `flow-root`

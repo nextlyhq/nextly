@@ -346,6 +346,8 @@ export function ComponentRow<TFieldValues extends FieldValues = FieldValues>({
     <Card
       ref={setNodeRef}
       style={style}
+      /* Names the card a structured field draws, for whatever needs to find it. */
+      data-field-card=""
       className={cn(
         // The collapsible header tints itself edge to edge, so without clipping
         // that fill paints square across the card's rounded top corners at any

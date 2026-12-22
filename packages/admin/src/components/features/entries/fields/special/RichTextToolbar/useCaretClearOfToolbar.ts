@@ -24,9 +24,10 @@ const GAP = 8;
 
 /**
  * The element that scrolls the toolbar's area: the nearest one above it set to scroll and able
- * to, else the nearest set to scroll, else the page.
+ * to, else the nearest set to scroll, else the page. Exported for the selection toolbar, which
+ * stays within what this area shows.
  */
-function scrollerOf(element: HTMLElement): HTMLElement {
+export function scrollerOf(element: HTMLElement): HTMLElement {
   let settable: HTMLElement | undefined;
   for (let at = element.parentElement; at; at = at.parentElement) {
     const overflow = getComputedStyle(at).overflowY;
@@ -70,14 +71,21 @@ export function useCaretClearOfToolbar(
         COMMAND_PRIORITY_LOW
       )
     );
-    // A toolbar that wraps onto more rows as the window narrows is measured again.
+    // A toolbar that wraps onto more rows, as the window narrows or its contents change, is
+    // measured again while the text has the focus: its own size is watched, and the window's.
     const remeasure = () => {
       if (padded) pad();
     };
     window.addEventListener("resize", remeasure);
+    const watched =
+      typeof ResizeObserver === "function"
+        ? new ResizeObserver(remeasure)
+        : undefined;
+    if (toolbarRef.current) watched?.observe(toolbarRef.current);
     return () => {
       unregister();
       window.removeEventListener("resize", remeasure);
+      watched?.disconnect();
       release();
     };
   }, [editor, toolbarRef]);

@@ -9,7 +9,12 @@
  *
  * @module components/entries/fields/special/RichTextToolbar/RichTextToolbar.in-reach.test
  */
-import { TooltipProvider } from "@nextlyhq/ui";
+import {
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  TooltipProvider,
+} from "@nextlyhq/ui";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   act,
@@ -82,25 +87,44 @@ const HELLO = {
   },
 };
 
-function Harness({ features }: { features?: string[] }) {
+function Harness({
+  features,
+  inDialog,
+}: {
+  features?: string[];
+  /** Drawn in a dialog, as a relationship's quick edit draws a related entry's fields. */
+  inDialog?: boolean;
+}) {
   const field = {
     type: "richText",
     name: "body",
     ...(features ? { features } : {}),
   } as unknown as RichTextFieldConfig;
   const form = useForm<{ body: unknown }>({ defaultValues: { body: HELLO } });
+  const input = (
+    <RichTextInput name="body" field={field} control={form.control} />
+  );
   return (
     <QueryClientProvider client={queryClient}>
       <TooltipProvider>
-        <RichTextInput name="body" field={field} control={form.control} />
+        {inDialog ? (
+          <Dialog defaultOpen>
+            <DialogContent>
+              <DialogTitle>Edit the related entry</DialogTitle>
+              {input}
+            </DialogContent>
+          </Dialog>
+        ) : (
+          input
+        )}
       </TooltipProvider>
     </QueryClientProvider>
   );
 }
 
 /** The editable surface and the editor Lexical keeps on it. */
-async function mount(features?: string[]) {
-  render(<Harness features={features} />);
+async function mount(features?: string[], inDialog?: boolean) {
+  render(<Harness features={features} inDialog={inDialog} />);
   const surface = await waitFor(() => {
     const found = document.querySelector<HTMLElement>(
       '[contenteditable="true"]'
@@ -258,6 +282,42 @@ describe("the toolbar beside selected text", () => {
     expect(document.activeElement).toBe(surface);
   });
 
+  it("closes alone on Escape inside a dialog, which stays open", async () => {
+    const { surface, editor } = await mount(undefined, true);
+    act(() => surface.focus());
+    await select(editor, 0, 5);
+    await waitFor(() => expect(selectionToolbar()).not.toBeNull());
+
+    fireEvent.keyDown(surface, { key: "Escape", code: "Escape" });
+
+    await waitFor(() => expect(selectionToolbar()).toBeNull());
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    // CONTROL: with the toolbar closed, Escape reaches the dialog, which closes.
+    fireEvent.keyDown(surface, { key: "Escape", code: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("closes alone on Escape pressed in it inside a dialog, and gives the focus back", async () => {
+    const { surface, editor } = await mount(undefined, true);
+    act(() => surface.focus());
+    await select(editor, 0, 5);
+    await waitFor(() => expect(selectionToolbar()).not.toBeNull());
+    fireEvent.keyDown(surface, { key: "F10", code: "F10", altKey: true });
+    const toolbar = selectionToolbar()!;
+    await waitFor(() =>
+      expect(toolbar.contains(document.activeElement)).toBe(true)
+    );
+
+    fireEvent.keyDown(document.activeElement!, {
+      key: "Escape",
+      code: "Escape",
+    });
+
+    await waitFor(() => expect(selectionToolbar()).toBeNull());
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    expect(document.activeElement).toBe(surface);
+  });
+
   it("closes when the focus leaves it for another field, and leaves the focus there", async () => {
     const { surface, editor } = await mount();
     const other = document.createElement("input");
@@ -322,7 +382,9 @@ describe("where the toolbar beside the selection sits", () => {
     /** Where the toolbar stuck above the text ends, on screen; above the field by default. */
     stuckToolbarBottom = 60,
     /** Where the end being moved sits, measured by a caret put there; the selection's by default. */
-    focus?: { top: number; bottom: number; left: number }
+    focus?: { top: number; bottom: number; left: number },
+    /** The scrolling area the field is shown in, on screen; the page by default. */
+    port?: { top: number; bottom: number }
   ) {
     const box = (r: {
       top: number;
@@ -340,8 +402,16 @@ describe("where the toolbar beside the selection sits", () => {
     const frame = vi
       .spyOn(HTMLElement.prototype, "getBoundingClientRect")
       .mockImplementation(function (this: HTMLElement) {
-        return this.getAttribute("aria-label") === "Text formatting"
-          ? box({ top: 0, bottom: stuckToolbarBottom, left: 0, width: 400 })
+        if (this.getAttribute("aria-label") === "Text formatting") {
+          return box({
+            top: 0,
+            bottom: stuckToolbarBottom,
+            left: 0,
+            width: 400,
+          });
+        }
+        return port && this.dataset.testid === "scrollport"
+          ? box({ ...port, left: 0, width: 400 })
           : box({ top: 100, bottom: 500, left: 0, width: 400 });
       });
     const original = Range.prototype.getBoundingClientRect;
@@ -369,10 +439,11 @@ describe("where the toolbar beside the selection sits", () => {
   async function placed(
     selection: { top: number; bottom: number; left: number },
     stuckToolbarBottom?: number,
-    focus?: { top: number; bottom: number; left: number }
+    focus?: { top: number; bottom: number; left: number },
+    port?: { top: number; bottom: number }
   ) {
-    measured(selection, stuckToolbarBottom, focus);
-    const { surface, editor } = await mount();
+    measured(selection, stuckToolbarBottom, focus, port);
+    const { surface, editor } = port ? await mountInPort() : await mount();
     act(() => surface.focus());
     await select(editor, 0, 5);
     const toolbar = await waitFor(() => {
@@ -383,6 +454,27 @@ describe("where the toolbar beside the selection sits", () => {
     // Measured again once it is drawn and has its size.
     act(() => window.dispatchEvent(new Event("resize")));
     return toolbar.style;
+  }
+
+  /** The field in a scrolling area of its own, as a dialog's body scrolls. */
+  async function mountInPort() {
+    render(
+      <div data-testid="scrollport" style={{ overflowY: "auto" }}>
+        <Harness />
+      </div>
+    );
+    const surface = await waitFor(() => {
+      const found = document.querySelector<HTMLElement>(
+        '[contenteditable="true"]'
+      );
+      if (!found) throw new Error("the editor has not mounted");
+      return found;
+    });
+    const editor = (surface as unknown as { __lexicalEditor: LexicalEditor })
+      .__lexicalEditor;
+    await waitFor(() => expect(surface.textContent).toContain("Hello world"));
+    surface.tabIndex = 0;
+    return { surface, editor };
   }
 
   it("stays within the field near its right edge", async () => {
@@ -406,6 +498,29 @@ describe("where the toolbar beside the selection sits", () => {
     const style = await placed({ top: 230, bottom: 250, left: 40 }, 200);
 
     expect(style.top).toBe("158px");
+  });
+
+  it("stays within the scrolling area the field is shown in, not the whole window", async () => {
+    // The area shows 100 to 300 px of the field. Below the selection would end at 338 px, inside
+    // the window but past the area: it sits at the area's edge nearest the end being moved.
+    const style = await placed(
+      { top: 110, bottom: 290, left: 40 },
+      60,
+      { top: 280, bottom: 290, left: 40 },
+      { top: 100, bottom: 300 }
+    );
+
+    // 300 - 40 - 8 = 252 px on screen, 152 px into the field.
+    expect(style.top).toBe("152px");
+  });
+
+  it("is never placed over the toolbar stuck above the text, even below the selection", async () => {
+    // The selection is under the stuck toolbar, which ends 200 px down: below it would start at
+    // 148 px, still under that toolbar, so it sits just below the toolbar instead.
+    const style = await placed({ top: 120, bottom: 140, left: 40 }, 200);
+
+    // 200 + 8 = 208 px on screen, 108 px into the field.
+    expect(style.top).toBe("108px");
   });
 
   // A selection running past both edges of what is seen (all of a long text, scrolled to its
@@ -461,7 +576,7 @@ describe("the caret kept clear of the toolbar", () => {
     });
     await waitFor(() => expect(surface.textContent).toContain("Hello world"));
     surface.tabIndex = 0;
-    return { scroller: screen.getByTestId("scroller"), surface };
+    return { scroller: screen.getByTestId("scroller"), surface, height };
   }
 
   it("pads its scrolling area's top past the toolbar while the text has the focus", async () => {
@@ -472,6 +587,32 @@ describe("the caret kept clear of the toolbar", () => {
 
     // The editor keeps a caret it scrolls into view out of this padding, below the toolbar.
     await waitFor(() => expect(scroller.style.scrollPaddingTop).toBe("83px"));
+  });
+
+  it("pads again as the toolbar grows while the text has the focus", async () => {
+    // jsdom has no ResizeObserver: one is put in that hands back what it watches.
+    const watchers: Array<() => void> = [];
+    const original = globalThis.ResizeObserver;
+    globalThis.ResizeObserver = class {
+      constructor(private readonly callback: () => void) {}
+      observe() {
+        watchers.push(this.callback);
+      }
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver;
+    restore.push(() => {
+      globalThis.ResizeObserver = original;
+    });
+    const { scroller, surface, height } = await inScroller();
+    act(() => surface.focus());
+    await waitFor(() => expect(scroller.style.scrollPaddingTop).toBe("83px"));
+
+    // The toolbar wraps onto a second row: 110px tall.
+    height.mockReturnValue(110);
+    act(() => watchers.forEach(watcher => watcher()));
+
+    expect(scroller.style.scrollPaddingTop).toBe("118px");
   });
 
   it("gives the area its own padding back when the text loses the focus", async () => {

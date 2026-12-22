@@ -14,6 +14,7 @@
  * @module components/entries/fields/special/RichTextToolbar/SelectionToolbar
  */
 import { $isCodeNode } from "@lexical/code-core";
+import { DismissableLayer } from "@radix-ui/react-dismissable-layer";
 import {
   $getSelection,
   $isRangeSelection,
@@ -49,6 +50,7 @@ import {
 } from "@admin/components/icons";
 
 import { ToolbarButton } from "./ToolbarButton";
+import { scrollerOf } from "./useCaretClearOfToolbar";
 
 export interface SelectionToolbarProps {
   editor: LexicalEditor;
@@ -100,17 +102,28 @@ function selectionPlace(
   if (!range || typeof range.getBoundingClientRect !== "function") return null;
   const box = range.getBoundingClientRect();
   const frame = anchor.getBoundingClientRect();
-  // The highest edge a toolbar above the selection would be seen below, on screen, and the lowest
-  // a toolbar below it would be seen above.
-  const visibleTop = Math.max(frame.top, ceiling, 0);
-  const visibleBottom = Math.min(frame.bottom, window.innerHeight);
+  // What is seen of the field: within its scrolling area (a dialog's own, or the page), below the
+  // toolbar stuck above the text, and on screen. A toolbar above the selection must start below
+  // the top of it, and one below the selection must start below that top too (a selection under
+  // the stuck toolbar would otherwise put it there) and end above its bottom.
+  const port = scrollerOf(anchor);
+  const shown =
+    port === document.documentElement
+      ? { top: 0, bottom: window.innerHeight }
+      : port.getBoundingClientRect();
+  const visibleTop = Math.max(frame.top, ceiling, shown.top, 0);
+  const visibleBottom = Math.min(
+    frame.bottom,
+    shown.bottom,
+    window.innerHeight
+  );
   const above = box.top - toolbar.height - GAP;
   const below = box.bottom + GAP;
   const room = Math.max(0, frame.width - toolbar.width);
   const top =
     above >= visibleTop
       ? above
-      : below + toolbar.height <= visibleBottom
+      : below >= visibleTop && below + toolbar.height <= visibleBottom
         ? below
         : nearestVisibleEdge(
             focusTop(box.bottom),
@@ -265,11 +278,10 @@ function useSelectionToolbarState(
   useEffect(() => {
     const closeShown = () =>
       setClosedFor(editor.getEditorState().read(selectedRange));
-    const escape = () => {
-      if (!openRef.current) return false;
-      closeShown();
-      return true;
-    };
+    // The editor's own Escape takes the focus out of the text. While the toolbar is open, Escape
+    // is the toolbar's (its layer closes it, before the text hears the key), so the editor's is
+    // passed over and the text keeps the focus.
+    const escape = () => openRef.current;
     const moveIn = (event: globalThis.KeyboardEvent) => {
       if (!openRef.current || !event.altKey || event.key !== "F10")
         return false;
@@ -365,6 +377,22 @@ export function SelectionToolbar(
     toolbarRef,
     setActive
   );
+  // Escape closes the toolbar alone: from the text the focus stays there, and from the toolbar it
+  // goes back to the text. The toolbar is a dismissable layer, as Radix's dialogs are, so of the
+  // layers up only the newest hears Escape: a dialog around the field (a relationship's quick
+  // edit) stays open with its edits, and the shell's own Escape stands down for a key taken. From
+  // the toolbar a button's tooltip may be the newest layer, so its own keys close it too
+  // (`onKeyDown`).
+  const onEscapeKeyDown = (event: globalThis.KeyboardEvent) => {
+    event.preventDefault();
+    const target = event.target;
+    const inToolbar =
+      target instanceof Node && Boolean(toolbarRef.current?.contains(target));
+    if (!inToolbar) close(false);
+  };
+  // A press or a focus elsewhere is the text's and the toolbar's own business (`onBlur`): the
+  // layer dismisses nothing for it.
+  const keepOpen = (event: Event) => event.preventDefault();
   const place = useSelectionPlace(
     open,
     anchor,
@@ -403,30 +431,37 @@ export function SelectionToolbar(
   };
 
   return createPortal(
-    <div
-      ref={toolbarRef}
-      role="toolbar"
-      aria-label="Format the selected text"
-      aria-orientation="horizontal"
-      className="absolute z-30 flex items-center gap-0.5 rounded-md border border-border bg-background p-1 shadow-md"
-      style={{ top: place.top, left: place.left }}
-      onKeyDown={onKeyDown}
-      onBlur={onBlur}
+    <DismissableLayer
+      asChild
+      onEscapeKeyDown={onEscapeKeyDown}
+      onPointerDownOutside={keepOpen}
+      onFocusOutside={keepOpen}
     >
-      {items.map((item, index) => (
-        <ToolbarButton
-          key={item.feature}
-          onClick={item.act}
-          onMouseDown={keepFocus}
-          tabIndex={index === stop ? 0 : -1}
-          isActive={item.on}
-          tooltip={item.label}
-          shortcut={item.shortcut}
-        >
-          {item.icon}
-        </ToolbarButton>
-      ))}
-    </div>,
+      <div
+        ref={toolbarRef}
+        role="toolbar"
+        aria-label="Format the selected text"
+        aria-orientation="horizontal"
+        className="absolute z-30 flex items-center gap-0.5 rounded-md border border-border bg-background p-1 shadow-md"
+        style={{ top: place.top, left: place.left }}
+        onKeyDown={onKeyDown}
+        onBlur={onBlur}
+      >
+        {items.map((item, index) => (
+          <ToolbarButton
+            key={item.feature}
+            onClick={item.act}
+            onMouseDown={keepFocus}
+            tabIndex={index === stop ? 0 : -1}
+            isActive={item.on}
+            tooltip={item.label}
+            shortcut={item.shortcut}
+          >
+            {item.icon}
+          </ToolbarButton>
+        ))}
+      </div>
+    </DismissableLayer>,
     anchor
   );
 }

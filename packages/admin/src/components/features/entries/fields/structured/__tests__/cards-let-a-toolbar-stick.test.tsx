@@ -43,23 +43,25 @@ function Form({
 
 const text = { type: "text", name: "words", label: "Words" } as never;
 
-/** The cards drawn, by the corner clipping every card has, and the fields drawn inside them. */
+/** The cards drawn, by the attribute every card carries, and the fields drawn inside them. */
 function drawn(container: HTMLElement): { cards: number; fields: number } {
   return {
-    cards: container.querySelectorAll('[class~="overflow-clip"]').length,
+    cards: container.querySelectorAll("[data-field-card]").length,
     fields: Array.from(container.querySelectorAll("label")).filter(
       label => label.textContent?.trim() === "Words"
     ).length,
   };
 }
 
-/** The elements clipped without the formatting context that keeps margins inside them. */
+/** The cards that clip their corners without the formatting context that keeps margins inside. */
 function clippedWithoutContext(container: HTMLElement): string[] {
-  return Array.from(container.querySelectorAll<HTMLElement>("[class]"))
+  return Array.from(
+    container.querySelectorAll<HTMLElement>("[data-field-card]")
+  )
     .map(element => element.getAttribute("class") ?? "")
     .filter(
       name =>
-        /(^|\s)overflow-clip(\s|$)/.test(name) &&
+        !/(^|\s)overflow-clip(\s|$)/.test(name) ||
         !/(^|\s)flow-root(\s|$)/.test(name)
     );
 }
