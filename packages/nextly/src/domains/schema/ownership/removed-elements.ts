@@ -839,10 +839,28 @@ function standsAfter(
 }
 
 /**
- * Whether `statement` drops or creates an index named `name` (`DROP INDEX [IF EXISTS] n`,
- * `CREATE [UNIQUE] INDEX [IF NOT EXISTS] n`), read with the one statement tokenizer
- * (`statementTokens`), which skips comments and reads quoted names as the server does; undefined
- * for any other statement.
+ * The forms of statement that drop or create an index by name, each as its leading words, the
+ * longer of two alike first: the index's name follows them.
+ */
+const INDEX_FORMS: readonly {
+  act: "drop" | "create";
+  words: readonly string[];
+}[] = [
+  { act: "drop", words: ["DROP", "INDEX", "IF", "EXISTS"] },
+  { act: "drop", words: ["DROP", "INDEX"] },
+  {
+    act: "create",
+    words: ["CREATE", "UNIQUE", "INDEX", "IF", "NOT", "EXISTS"],
+  },
+  { act: "create", words: ["CREATE", "UNIQUE", "INDEX"] },
+  { act: "create", words: ["CREATE", "INDEX", "IF", "NOT", "EXISTS"] },
+  { act: "create", words: ["CREATE", "INDEX"] },
+];
+
+/**
+ * Whether `statement` drops or creates an index named `name` (`INDEX_FORMS`), read with the one
+ * statement tokenizer (`statementTokens`), which skips comments and reads quoted names as the
+ * server does; undefined for any other statement.
  */
 function indexStatement(
   statement: string,
@@ -852,40 +870,32 @@ function indexStatement(
   const tokens = statementTokens(statement, dialect).filter(
     token => token !== ";"
   );
-  const word = (at: number) => {
-    const token = tokens[at];
-    return typeof token === "string" ? token.toUpperCase() : undefined;
-  };
-  let at: number;
-  let act: "drop" | "create";
-  if (word(0) === "DROP" && word(1) === "INDEX") {
-    act = "drop";
-    at = word(2) === "IF" && word(3) === "EXISTS" ? 4 : 2;
-  } else if (word(0) === "CREATE") {
-    act = "create";
-    at = word(1) === "UNIQUE" ? 2 : 1;
-    if (word(at) !== "INDEX") return undefined;
-    at += 1;
-    if (
-      word(at) === "IF" &&
-      word(at + 1) === "NOT" &&
-      word(at + 2) === "EXISTS"
-    ) {
-      at += 3;
-    }
-  } else {
-    return undefined;
-  }
-  // A schema-qualified name: the part after the dot.
-  if (tokens[at + 1] === ".") at += 2;
+  const form = INDEX_FORMS.find(each =>
+    each.words.every((word, at) => wordAt(tokens, at) === word)
+  );
+  if (form === undefined) return undefined;
+  return nameAt(tokens, form.words.length)?.toUpperCase() === name.toUpperCase()
+    ? form.act
+    : undefined;
+}
+
+/** The word at `at`, upper-cased; undefined where the token there is quoted or absent. */
+function wordAt(
+  tokens: ReturnType<typeof statementTokens>,
+  at: number
+): string | undefined {
   const token = tokens[at];
-  const written =
-    typeof token === "string"
-      ? token
-      : token?.kind === "name"
-        ? token.name
-        : undefined;
-  return written?.toUpperCase() === name.toUpperCase() ? act : undefined;
+  return typeof token === "string" ? token.toUpperCase() : undefined;
+}
+
+/** The name at `at`, the part after the dot of a schema-qualified one; undefined where none is. */
+function nameAt(
+  tokens: ReturnType<typeof statementTokens>,
+  at: number
+): string | undefined {
+  const token = tokens[tokens[at + 1] === "." ? at + 2 : at];
+  if (typeof token === "string") return token;
+  return token?.kind === "name" ? token.name : undefined;
 }
 
 /**
