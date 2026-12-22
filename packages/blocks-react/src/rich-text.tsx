@@ -466,6 +466,21 @@ function TableCellView({
  * lookup makes "which types does this renderer know" answerable by reading one
  * list, where a chain of `if`s hides it in control flow.
  */
+
+/** The class of a table's scroll region, and the key its rule is written once by. */
+const TABLE_REGION_CLASS = "nextly-rich-text-table";
+const TABLE_REGION_STYLE_KEY = "nextly-rich-text-table";
+
+/**
+ * What a table's scroll region is called to a screen reader. A rich-text
+ * table holds no caption to name it by, so every one is called this; one
+ * constant, so a translation has one place to change.
+ */
+const TABLE_REGION_NAME = "Table";
+
+/** The region scrolls a wide table sideways, and shows a visible focus ring. */
+const TABLE_REGION_CSS = `.${TABLE_REGION_CLASS}{overflow-x:auto;max-width:100%}.${TABLE_REGION_CLASS}:focus-visible{outline:2px solid currentColor;outline-offset:2px}`;
+
 const NODE_VIEWS: Readonly<
   Record<string, (node: RichTextNode, draw: DrawSettings) => ReactNode>
 > = {
@@ -509,10 +524,29 @@ const NODE_VIEWS: Readonly<
   ),
   // `tbody` rather than bare rows: a browser inserts one anyway, and a React
   // tree that omits it does not match the DOM that results.
+  //
+  // Inside a scroll region: a table wider than a narrow screen scrolls
+  // sideways within it rather than widening the page, and a keyboard user can
+  // scroll only what takes focus (Safari moves none into a scroll box of its
+  // own accord), so the region is focusable, always, and named as the
+  // landmark a focusable region is. The rule that scrolls it and shows its
+  // focus is one for every table, written once a page.
   table: (node, draw) => (
-    <table>
-      <tbody>{children(draw.parts(node).inside, draw)}</tbody>
-    </table>
+    <>
+      <style href={TABLE_REGION_STYLE_KEY} precedence="default">
+        {TABLE_REGION_CSS}
+      </style>
+      <div
+        className={TABLE_REGION_CLASS}
+        role="region"
+        tabIndex={0}
+        aria-label={TABLE_REGION_NAME}
+      >
+        <table>
+          <tbody>{children(draw.parts(node).inside, draw)}</tbody>
+        </table>
+      </div>
+    </>
   ),
   tablecell: (node, draw) => <TableCellView node={node} draw={draw} />,
   "code-highlight": node => <CodeTokenView node={node} />,

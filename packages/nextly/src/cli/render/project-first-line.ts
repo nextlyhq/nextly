@@ -23,6 +23,20 @@ const OWN_ANSWERS: Readonly<Record<string, RegExp>> = {
   // The script's own first line: zsh's must be `#compdef`, the others name their shell.
   completion:
     /(#compdef nextly|# nextly completion for (bash|fish|PowerShell))/,
+  // The table's first column name (`--fields` may lead with any of them), the count when a page
+  // holds none, or an empty list's sentence.
+  "plugins.list":
+    /((name|version|enabled|collections|routes|permissions)\b|\d+ (of \d+|shown)\.|No plugins registered\.)/,
+  // The plugin's name, alone on the line, or the refusal of a name no plugin has.
+  "plugins.info": /([@a-z0-9][\w@/.-]*$|✗ Plugin ".*" not found\.)/,
+  // A plugin's line (short name · package · tier), what a search left out or found nothing of, or
+  // the closing line when nothing else is said.
+  "plugins.search":
+    /(\S+ · \S+ · (Official|Labs|Community)\b|No Official or Labs plugin matches|\d+ plugins? that (doesn't|don't) fit|Plugins made by other people)/,
+  // A saved site's name and address, or that none is saved.
+  "sites.list": /(No site is saved in |\S+ {2,}\S+)/,
+  // The removal, or the refusal of a name no saved site has (a dry run's too).
+  "sites.remove": /(Removed ".*" |✗ This project saves no site as )/,
   "telemetry.status": /Telemetry is (on|off)\b/,
   "telemetry.enable": /Telemetry enabled\./,
   "telemetry.disable": /Telemetry disabled\./,

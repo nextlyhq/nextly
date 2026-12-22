@@ -359,9 +359,17 @@ function describedFields(
     name: check.field,
     label: "Bot check",
     kind: "hidden",
+    // The script draws the widget and its notice in the empty element the
+    // page leaves after this field, never beside it: a node added anywhere
+    // else in the form, before the page hydrates, makes hydration fail.
+    scriptRoom: true,
     provider: {
       "forms-bot-check": String(check.provider),
       "forms-site-key": String(check.siteKey),
+      // What the script tells the visitor when the check can't finish, in
+      // the page's language: nothing is held without a word.
+      "forms-bot-check-failed": words.botCheckFailed,
+      "forms-bot-check-retry": words.botCheckRetry,
     },
   });
   return { fields, script: true };

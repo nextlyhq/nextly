@@ -98,15 +98,16 @@ export const COMMAND_KINDS: Readonly<Record<string, CommandKind>> = {
   "permissions:cleanup": "super-admin",
   plugins: "setup",
   "plugins add": "setup",
-  "plugins info": "setup",
   "plugins install": "setup",
-  "plugins list": "setup",
   "plugins uninstall": "setup",
   // Moves an added plugin to a newer version through the same steps as `plugins add`.
   "plugins update": "setup",
   prune: "super-admin",
   "repair-columns": "setup",
   "setup-token": "setup",
+  // `setup-token` under its new name, and the group that leads to it.
+  setup: "setup",
+  "setup token": "setup",
   // A group that only leads to its commands, each of which works on the site's deleted entries
   // as the person, held to what REST would let them see, restore and empty.
   trash: "setup",

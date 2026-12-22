@@ -13,6 +13,7 @@ import type { ReactNode } from "react";
 
 import type { PageForms } from "./forms-context";
 import type { ImageCopies, ImageSlot } from "./image-slot";
+import type { LinkComponent } from "./link-element";
 import type { PageOutline } from "./outline";
 
 export type {
@@ -764,6 +765,32 @@ export interface PageContext {
    * @experimental
    */
   entryCollection?: string;
+  /**
+   * The id the route's skip link points at, where the route draws one
+   * (`main: true`): a Section or Container drawn as the page's own `<main>`
+   * takes it, so the link still reaches the content.
+   *
+   * @experimental
+   */
+  mainLandmarkId?: string;
+  /**
+   * The page's own address where no entry names it: a page written in code,
+   * drawn inside the site frame with its `path`. A menu marks the link to it
+   * as the current page by it, by the same rule it marks an entry's
+   * (`markOf`).
+   *
+   * @experimental
+   */
+  pageAddress?: string;
+  /**
+   * The component a block draws a link to another page of the site with, so
+   * following it moves without a full reload (`link-element`). Set by the
+   * `/next` routes when the site turns on `links: "soft"`; absent, every
+   * block draws a plain `<a>`, as in the standalone renderer and the canvas.
+   *
+   * @experimental
+   */
+  link?: LinkComponent;
   /** The locale being rendered, when the host is localized. */
   locale?: string;
   /**
