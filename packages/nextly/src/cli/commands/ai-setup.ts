@@ -846,44 +846,19 @@ async function settleLiveKey(
   held: string[]
 ): Promise<SettledKey> {
   const variable = provider.variable;
-  if (variable === null) {
-    return kept({ variable, source: "not-needed", file: null, change: null });
-  }
-  if (provider.key === "environment") {
-    deps.asker.say(`${variable} is set on the server.`);
-    return kept({ variable, source: "environment", file: null, change: null });
-  }
-  if (provider.key === "stored") {
-    deps.asker.say(
-      `A key for ${provider.id} is saved in the site's AI settings.`
+  const already = liveKeyInPlace(provider, deps.asker);
+  if (already !== undefined || variable === null) {
+    return kept(
+      already ?? { variable, source: "not-needed", file: null, change: null }
     );
-    return kept({ variable, source: "stored", file: null, change: null });
   }
   const none = kept({ variable, source: "none", file: null, change: null });
   if (!summary.storedKeys) return none;
-  let key: string | undefined;
-  if (options.keyStdin === true && options.dryRun !== true) {
-    key = deps.readStdin().replace(/\r?\n$/, "");
-  } else if ((deps.env[AI_KEY_INPUT_VARIABLE] ?? "") !== "") {
-    key = deps.env[AI_KEY_INPUT_VARIABLE];
-  } else if (deps.asker.canAsk && options.dryRun !== true) {
-    const where = await deps.asker.select(
-      `Where is the key for ${provider.id}?`,
-      [ON_THE_SERVER, SAVED_HERE]
-    );
-    if (where === SAVED_HERE) {
-      key = (
-        await deps.asker.secret(`Paste your ${provider.kind} key (hidden)`)
-      ).trim();
-    }
-  }
+  const key = await liveKeyGiven(provider, options, deps);
   if (key === undefined || key === "") return none;
   if (!KEY_SHAPE.test(key)) throw aiSetupKeyShape(variable);
-  if (options.dryRun === true) {
-    // A dry run sends no key: the plan would name the provider alone.
-    return none;
-  }
-  const given = key;
+  // A dry run sends no key: the plan would name the provider alone.
+  if (options.dryRun === true) return none;
   // Sent only once every other answer is settled, so a run refused for one
   // sends nothing.
   return {
@@ -892,7 +867,7 @@ async function settleLiveKey(
       noteHeld(
         await deps.site.run(
           AI_SETTINGS_OPERATIONS.saveKey,
-          { provider: provider.id, key: given } satisfies AISaveKeyInput,
+          { provider: provider.id, key } satisfies AISaveKeyInput,
           false
         ),
         held
@@ -900,6 +875,53 @@ async function settleLiveKey(
       return { variable, source: "stored", file: null, change: "saved" };
     },
   };
+}
+
+/**
+ * The live site's key where it is already in place, said to the person: set on the server, or
+ * saved in the site's AI settings; undefined where none is, or the kind needs none.
+ */
+function liveKeyInPlace(
+  provider: AISettingsSummary["providers"][number],
+  asker: SetupAsker
+): AISetupReport["key"] | undefined {
+  const variable = provider.variable;
+  if (variable === null) return undefined;
+  if (provider.key === "environment") {
+    asker.say(`${variable} is set on the server.`);
+    return { variable, source: "environment", file: null, change: null };
+  }
+  if (provider.key === "stored") {
+    asker.say(`A key for ${provider.id} is saved in the site's AI settings.`);
+    return { variable, source: "stored", file: null, change: null };
+  }
+  return undefined;
+}
+
+/**
+ * The key given for a live site: standard input (never read on a dry run), the key input
+ * variable, or, at a terminal, the hidden prompt where the person says it is to be saved here.
+ */
+async function liveKeyGiven(
+  provider: AISettingsSummary["providers"][number],
+  options: AISetupOptions,
+  deps: LiveSetupDeps
+): Promise<string | undefined> {
+  if (options.keyStdin === true && options.dryRun !== true) {
+    return deps.readStdin().replace(/\r?\n$/, "");
+  }
+  if ((deps.env[AI_KEY_INPUT_VARIABLE] ?? "") !== "") {
+    return deps.env[AI_KEY_INPUT_VARIABLE];
+  }
+  if (!deps.asker.canAsk || options.dryRun === true) return undefined;
+  const where = await deps.asker.select(
+    `Where is the key for ${provider.id}?`,
+    [ON_THE_SERVER, SAVED_HERE]
+  );
+  if (where !== SAVED_HERE) return undefined;
+  return (
+    await deps.asker.secret(`Paste your ${provider.kind} key (hidden)`)
+  ).trim();
 }
 
 /** A run the site held for a person's approval, noted with where to approve it. */
@@ -1012,76 +1034,123 @@ export async function setUpOnLiveSite(
 
 /** The lines a person reads for a report, made from the report alone: never a key. */
 function setupLines(report: AISetupReport): string[] {
-  const lines: string[] = [];
-  if (report.dryRun) lines.push("Dry run: nothing was changed.");
-  if (report.site !== undefined) lines.push(`Site: ${report.site}`);
-  if (report.package.added) lines.push(`Added ${THE_AI_PLUGIN}.`);
-  if (report.provider !== null) lines.push(`Provider: ${report.provider.id}`);
-  const key = report.key;
-  if (key.variable !== null) {
-    const where =
-      key.source === "environment"
-        ? "from the environment"
-        : key.source === "stored"
-          ? "saved in the AI settings"
-          : key.source === "env-file"
-            ? key.change === "unchanged"
-              ? `already in ${key.file}`
-              : `written to ${key.file}`
-            : "not set yet";
-    lines.push(`Key: ${key.variable}, ${where}`);
-  }
-  if (report.roles.length > 0) {
-    lines.push("Roles");
-    for (const role of report.roles) {
+  const lines = [
+    ...headLines(report),
+    ...keyLines(report.key),
+    ...roleLines(report),
+    budgetLine(report.budget),
+    ...(report.test?.checks ?? []).flatMap(checkLines),
+    ...nextStepLines(report),
+  ];
+  return lines.map(printable);
+}
+
+/** The lines a report opens with: a dry run, the site, the plugin added, the provider. */
+function headLines(report: AISetupReport): string[] {
+  return [
+    ...(report.dryRun ? ["Dry run: nothing was changed."] : []),
+    ...(report.site === undefined ? [] : [`Site: ${report.site}`]),
+    ...(report.package.added ? [`Added ${THE_AI_PLUGIN}.`] : []),
+    ...(report.provider === null ? [] : [`Provider: ${report.provider.id}`]),
+  ];
+}
+
+/** Where a key is, in words, by where it comes from; an env file's is worded apart. */
+const KEY_WHERE: Readonly<
+  Record<Exclude<AISetupReport["key"]["source"], "env-file">, string>
+> = {
+  environment: "from the environment",
+  stored: "saved in the AI settings",
+  none: "not set yet",
+  "not-needed": "not set yet",
+};
+
+/** The key's line, for a kind that needs one: its variable and where it is. */
+function keyLines(key: AISetupReport["key"]): string[] {
+  if (key.variable === null) return [];
+  const where =
+    key.source !== "env-file"
+      ? KEY_WHERE[key.source]
+      : key.change === "unchanged"
+        ? `already in ${key.file}`
+        : `written to ${key.file}`;
+  return [`Key: ${key.variable}, ${where}`];
+}
+
+/** What became of a role's model, in words; a set one "would be set" on a dry run. */
+const ROLE_HOW: Readonly<Record<SetupRole["change"], string>> = {
+  set: "set",
+  pending: "waiting for approval",
+  kept: "kept",
+  config: "set in config",
+  none: "",
+};
+
+/** The roles, one line each: the model, and what became of it. */
+function roleLines(report: AISetupReport): string[] {
+  if (report.roles.length === 0) return [];
+  return [
+    "Roles",
+    ...report.roles.map(role => {
       const what =
         role.model === null
           ? "no model"
           : `${role.provider ?? ""} · ${role.model}`;
       const how =
-        role.change === "set"
-          ? report.dryRun
-            ? "would be set"
-            : "set"
-          : role.change === "pending"
-            ? "waiting for approval"
-            : role.change === "kept"
-              ? "kept"
-              : role.change === "config"
-                ? "set in config"
-                : "";
-      lines.push(
-        `  ${role.role.padEnd(10)} ${what}${how === "" ? "" : `  (${how})`}`
-      );
-    }
+        role.change === "set" && report.dryRun
+          ? "would be set"
+          : ROLE_HOW[role.change];
+      return `  ${role.role.padEnd(10)} ${what}${how === "" ? "" : `  (${how})`}`;
+    }),
+  ];
+}
+
+/** What became of the budget, in words, after its amount. */
+const BUDGET_HOW: Readonly<Record<AISetupReport["budget"]["change"], string>> =
+  {
+    set: "",
+    pending: " (waiting for approval)",
+    kept: " (kept)",
+    none: "",
+  };
+
+/** The site budget's line. */
+function budgetLine(budget: AISetupReport["budget"]): string {
+  const amount =
+    budget.siteUsd === null ? "none" : `$${budget.siteUsd} a month`;
+  return `Site budget: ${amount}${BUDGET_HOW[budget.change]}`;
+}
+
+/** The mark a check's result is shown with; any other result is shown as "-". */
+const CHECK_MARK: Readonly<Record<string, string>> = {
+  passed: "✓",
+  failed: "✗",
+};
+
+/** One check of Test my key: its mark, what it checked and its message; a failure's code and docs. */
+function checkLines(check: AIKeyTestReport["checks"][number]): string[] {
+  const subject =
+    check.kind === "provider"
+      ? `${check.provider} key`
+      : `${check.role ?? ""}${check.fallback ? " (fallback)" : ""} · ${check.provider} · ${check.model ?? ""}`;
+  const lines = [
+    `${CHECK_MARK[check.result] ?? "-"} ${subject}: ${check.message}`,
+  ];
+  if (check.result === "failed" && check.code !== null) {
+    lines.push(
+      `  ${check.code}${check.docs === null ? "" : ` · ${check.docs}`}`
+    );
   }
-  lines.push(
-    `Site budget: ${report.budget.siteUsd === null ? "none" : `$${report.budget.siteUsd} a month`}${report.budget.change === "kept" ? " (kept)" : report.budget.change === "pending" ? " (waiting for approval)" : ""}`
-  );
-  if (report.test !== null) {
-    for (const check of report.test.checks) {
-      const subject =
-        check.kind === "provider"
-          ? `${check.provider} key`
-          : `${check.role ?? ""}${check.fallback ? " (fallback)" : ""} · ${check.provider} · ${check.model ?? ""}`;
-      lines.push(
-        `${check.result === "passed" ? "✓" : check.result === "failed" ? "✗" : "-"} ${subject}: ${check.message}`
-      );
-      if (check.result === "failed" && check.code !== null) {
-        lines.push(
-          `  ${check.code}${check.docs === null ? "" : ` · ${check.docs}`}`
-        );
-      }
-    }
-  }
-  // The config step first, with its lines right under it.
+  return lines;
+}
+
+/** The next steps; the config step first, with its lines right under it. */
+function nextStepLines(report: AISetupReport): string[] {
   const [first, ...rest] = report.nextSteps;
-  if (report.addToConfig !== null && first !== undefined) {
-    lines.push(first, ...report.addToConfig.map(line => `  ${line}`), ...rest);
-  } else {
-    lines.push(...report.nextSteps);
+  if (report.addToConfig === null || first === undefined) {
+    return [...report.nextSteps];
   }
-  return lines.map(printable);
+  return [first, ...report.addToConfig.map(line => `  ${line}`), ...rest];
 }
 
 // ─── The command ────────────────────────────────────────────────────────────
