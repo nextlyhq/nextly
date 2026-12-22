@@ -388,42 +388,15 @@ describe("where the toolbar beside the selection sits", () => {
 });
 
 describe("the caret kept clear of the toolbar", () => {
-  // jsdom measures nothing: the toolbar is stuck from 56px to 131px down the screen, and the caret
-  // is put where each case says.
+  // jsdom lays nothing out: the toolbar is given its height, 75px, where it sticks at the top.
   const restore: (() => void)[] = [];
-  function measured(caret: { top: number; bottom: number }) {
-    const box = (r: { top: number; bottom: number }) =>
-      ({
-        ...r,
-        left: 0,
-        right: 400,
-        width: 400,
-        height: r.bottom - r.top,
-        x: 0,
-        y: r.top,
-      }) as DOMRect;
-    const rect = vi
-      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
-      .mockImplementation(function (this: HTMLElement) {
-        return this.getAttribute("aria-label") === "Text formatting"
-          ? box({ top: 56, bottom: 131 })
-          : box({ top: 0, bottom: 0 });
-      });
-    const bounds = Range.prototype.getBoundingClientRect;
-    const rects = Range.prototype.getClientRects;
-    Range.prototype.getBoundingClientRect = () => box(caret);
-    Range.prototype.getClientRects = () =>
-      [box(caret)] as unknown as DOMRectList;
-    restore.push(() => {
-      rect.mockRestore();
-      Range.prototype.getBoundingClientRect = bounds;
-      Range.prototype.getClientRects = rects;
-    });
-  }
   afterEach(() => restore.splice(0).forEach(undo => undo()));
 
-  async function caretAt(caret: { top: number; bottom: number }) {
-    measured(caret);
+  async function inScroller() {
+    const height = vi
+      .spyOn(HTMLElement.prototype, "offsetHeight", "get")
+      .mockReturnValue(75);
+    restore.push(() => height.mockRestore());
     render(
       <div
         data-testid="scroller"
@@ -432,9 +405,6 @@ describe("the caret kept clear of the toolbar", () => {
         <Harness />
       </div>
     );
-    const scroller = screen.getByTestId("scroller");
-    const scrolled = vi.fn();
-    scroller.scrollBy = scrolled as never;
     const surface = await waitFor(() => {
       const found = document.querySelector<HTMLElement>(
         '[contenteditable="true"]'
@@ -442,24 +412,31 @@ describe("the caret kept clear of the toolbar", () => {
       if (!found) throw new Error("the editor has not mounted");
       return found;
     });
-    const editor = (surface as unknown as { __lexicalEditor: LexicalEditor })
-      .__lexicalEditor;
     await waitFor(() => expect(surface.textContent).toContain("Hello world"));
     surface.tabIndex = 0;
-    act(() => surface.focus());
-    await select(editor, 3);
-    return scrolled;
+    return { scroller: screen.getByTestId("scroller"), surface };
   }
 
-  it("scrolls the text down from under the toolbar when the caret moves beneath it", async () => {
-    // The caret at 106px is under the toolbar, which ends at 131px: the text moves down past it.
-    const scrolled = await caretAt({ top: 106, bottom: 124 });
-    await waitFor(() => expect(scrolled).toHaveBeenCalledWith({ top: -33 }));
+  it("pads its scrolling area's top past the toolbar while the text has the focus", async () => {
+    const { scroller, surface } = await inScroller();
+    expect(scroller.style.scrollPaddingTop).toBe("");
+
+    act(() => surface.focus());
+
+    // The editor keeps a caret it scrolls into view out of this padding, below the toolbar.
+    await waitFor(() => expect(scroller.style.scrollPaddingTop).toBe("83px"));
   });
 
-  it("leaves the text where it is when the caret is clear of the toolbar", async () => {
-    const scrolled = await caretAt({ top: 300, bottom: 318 });
-    await act(() => new Promise<void>(done => setTimeout(done, 50)));
-    expect(scrolled).not.toHaveBeenCalled();
+  it("gives the area its own padding back when the text loses the focus", async () => {
+    const { scroller, surface } = await inScroller();
+    const other = document.createElement("input");
+    document.body.append(other);
+    act(() => surface.focus());
+    await waitFor(() => expect(scroller.style.scrollPaddingTop).toBe("83px"));
+
+    act(() => other.focus());
+
+    await waitFor(() => expect(scroller.style.scrollPaddingTop).toBe(""));
+    other.remove();
   });
 });
