@@ -77,7 +77,11 @@ import {
   mediaResolver,
   type MediaReadCache,
 } from "./next-media";
-import { namedQueryHostFor, namedListPages } from "./next-named-queries";
+import {
+  namedQueryHostFor,
+  namedListPages,
+  type NamedQueryFailedRuns,
+} from "./next-named-queries";
 import {
   type SiteStylesInput,
   isSiteStylesProvider,
@@ -423,6 +427,11 @@ export interface FrameDrawing {
   readonly main: MainLandmark | undefined;
   /** The page's own address, so a menu marks its link as the current page. */
   readonly path?: string;
+  /**
+   * What a failed run of a named query in the header or footer does, read
+   * after the frame's own catch has returned (`NamedQueryFailedRuns`).
+   */
+  readonly failedRuns?: NamedQueryFailedRuns;
 }
 
 /**
@@ -860,6 +869,7 @@ export function blocksRouteParts(
           window: listWindow,
           budget,
           context,
+          failedRuns: frame?.failedRuns,
         }),
         // The page of its list this address draws, and where the others are.
         forms: forms?.page,

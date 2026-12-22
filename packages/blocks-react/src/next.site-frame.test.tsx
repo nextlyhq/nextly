@@ -12,6 +12,7 @@ import { createRequire } from "node:module";
 import {
   DOCUMENT_FORMAT_VERSION,
   defineBlock,
+  defineNamedQuery,
   type AnyBlockDefinition,
   type BlockDocument,
 } from "@nextlyhq/blocks-engine";
@@ -88,7 +89,7 @@ vi.mock("./next-forms", async importActual => {
 
 const { createBlocksPage, createSiteFrame } = await import("./next");
 const { SITE_FORMS_SERVICE } = await import("./resolver");
-const { resetFrameWarnings } = await import("./next-site-frame");
+const { resetFrameWarnings } = await import("./next-frame-warnings");
 const { nextlyTags, requireNextlyOnceStarted } = await import("nextly/runtime");
 
 const SETTINGS = "page-builder-settings";
@@ -146,6 +147,22 @@ const COMPONENTS: Record<string, unknown> = {
           { id: "account", label: "Account", href: "/account" },
           { id: "shop", label: "Shop", href: "/shop" },
         ],
+      },
+    },
+  ]),
+  // A header with a list whose rows come from a named query.
+  "query-header": definition([
+    {
+      id: "ql",
+      type: "core/collection-loop",
+      version: 1,
+      props: {
+        namedQuery: { name: "promotions.current", params: {} },
+        limit: 3,
+      },
+      slots: {
+        children: [heading("qi", "A promotion")],
+        empty: [heading("qe", "No promotions now")],
       },
     },
   ]),
@@ -653,6 +670,62 @@ describe("the site frame while Nextly is unavailable", () => {
     expect(
       warn.mock.calls.filter(call => String(call[0]).includes("[site frame]"))
     ).toHaveLength(2);
+  });
+
+  describe("a list in the header whose named query fails while the page is kept", () => {
+    const failing = defineNamedQuery({
+      name: "promotions.current",
+      label: "Current promotions",
+      reads: { collections: ["promotions"] },
+      rows: { key: "id", fields: [{ name: "id", type: "text" }] },
+      run: () => Promise.reject(new Error("connection lost")),
+    });
+    const pages = () =>
+      PAGES(siteReader("query-header"), {
+        timeZone: "UTC",
+        namedQueries: {
+          definitionOf: (name: string) =>
+            name === failing.name ? failing : undefined,
+        },
+      });
+    /** The frame drawn in a render Next.js keeps, streamed as a server streams it. */
+    const keptRender = (props: Record<string, unknown>) =>
+      workUnitAsyncStorage.run({ type: "prerender" }, async () => {
+        const { SiteFrame } = createSiteFrame(pages() as never);
+        const element = await SiteFrame({
+          children: <p id="coded">Coded page</p>,
+          ...props,
+        });
+        // What the render failed with, said after it settles: a throw from
+        // `onError` itself would leave the stream unsettled.
+        const failures: unknown[] = [];
+        const stream = await renderToReadableStream(element as ReactElement, {
+          onError(error) {
+            failures.push(error);
+          },
+        });
+        await stream.allReady;
+        const html = await new Response(stream).text();
+        if (failures.length > 0) throw failures[0];
+        return html;
+      });
+
+    it("still draws the page, the list drawing its empty state, by default", async () => {
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      vi.stubEnv("NODE_ENV", "production");
+      const html = await keptRender({});
+      expect(html).toContain("Coded page");
+      expect(html).toContain("No promotions now");
+      expect(html).not.toContain("A promotion<");
+    });
+
+    it("fails the kept render with keep-last-good, as a page route's list does", async () => {
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      vi.stubEnv("NODE_ENV", "production");
+      await expect(
+        keptRender({ whenUnavailable: "keep-last-good" })
+      ).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
+    });
   });
 
   it("says so at most once a minute, however many pages fail", async () => {

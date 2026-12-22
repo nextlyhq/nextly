@@ -48,6 +48,8 @@ import {
 
 import { COMPONENT_TAG_COLLECTION } from "./component-source";
 import { blocksRouteParts } from "./next-blocks-route";
+import { warnAtMostEvery } from "./next-frame-warnings";
+import type { NamedQueryFailedRuns } from "./next-named-queries";
 import type { BlocksPageConfig } from "./next-page-config";
 import { readerFor } from "./next-readers";
 import {
@@ -155,6 +157,7 @@ export function createSiteFrame(config: BlocksPageConfig): {
           children: props.children,
           parts,
           main,
+          failedRuns: failedRunsOf(props.whenUnavailable),
           ...(props.path === undefined ? {} : { path: props.path }),
         }
       );
@@ -267,29 +270,19 @@ async function publishedComponentId(
   return typeof id === "string" ? id : null;
 }
 
-/** How often each line may be said: once a minute, not once a process. */
-const WARN_EVERY_MS = 60_000;
-
-/** When each line was last said. */
-const said = new Map<string, number>();
-
 /**
- * Say `line`, at most once every {@link WARN_EVERY_MS} for `key`. Timed by
- * the monotonic clock: a prerender under Cache Components refuses a read of
- * the current time (`Date.now()`), and a log line must never fail the render
- * it reports on.
+ * What a failed named query in the header or footer does, read after the
+ * frame's own catch has returned: the same rule as the frame's own reads.
+ * Under `"keep-last-good"` while the site serves, a kept render fails, as a
+ * page route's does; otherwise, `next build` included, the list draws its
+ * empty state.
  */
-function warnAtMostEvery(key: string, line: string): void {
-  const now = performance.now();
-  const last = said.get(key);
-  if (last !== undefined && now - last < WARN_EVERY_MS) return;
-  said.set(key, now);
-  console.warn(line);
-}
-
-/** Forget what was said, so each test starts afresh. @internal */
-export function resetFrameWarnings(): void {
-  said.clear();
+function failedRunsOf(
+  whenUnavailable: SiteFrameProps["whenUnavailable"]
+): NamedQueryFailedRuns {
+  return whenUnavailable === "keep-last-good" && !buildingPages()
+    ? "fail-kept-render"
+    : "draw-empty";
 }
 
 /** A failure's own words for the log, never its stack. */

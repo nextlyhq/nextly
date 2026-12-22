@@ -127,7 +127,8 @@ async function readIn(
   type: string,
   definition: NamedQueryDefinition,
   asked: Asked = {},
-  fieldsOf?: NamedQueryHost["fieldsOf"]
+  fieldsOf?: NamedQueryHost["fieldsOf"],
+  failedRuns?: "fail-kept-render" | "draw-empty"
 ) {
   vi.spyOn(console, "warn").mockImplementation(() => {});
   const budget = createQueryBudget(asked.reads ?? 50);
@@ -150,6 +151,7 @@ async function readIn(
     window: undefined,
     budget,
     context: { collection: "pages", slug: "offers" } as never,
+    failedRuns,
   });
   return await workUnitAsyncStorage.run(
     { type },
@@ -227,6 +229,47 @@ describe("a published page's named query that fails", () => {
       vi.stubEnv("NODE_ENV", "development");
       const outcome = await readIn("prerender", definition, asked);
       expect(outcome.failure?.code).toBe(code);
+    }
+  );
+});
+
+// The site frame's header and footer: a page written in code is never taken down by a list.
+describe("a named query that fails in the header or footer around a page written in code", () => {
+  it.each(FAILURES)(
+    "draws the empty state in a production render kept for later visitors: %s",
+    async (code, definition, asked) => {
+      vi.stubEnv("NODE_ENV", "production");
+      const outcome = await readIn(
+        "prerender",
+        definition,
+        asked,
+        undefined,
+        "draw-empty"
+      );
+      expect(outcome).toMatchObject({ items: [], failed: true });
+      expect(outcome.failure?.code).toBe(code);
+    }
+  );
+});
+
+// Next.js's own control flow, thrown by a query's run, is no failure of the query.
+describe("a named query whose run meets Next.js's own control flow", () => {
+  it.each([["fail-kept-render"], ["draw-empty"]] as const)(
+    "leaves it to Next.js, whatever a failed run does (%s)",
+    async failedRuns => {
+      vi.stubEnv("NODE_ENV", "production");
+      const bailOut = Object.assign(new Error("Dynamic server usage"), {
+        digest: "DYNAMIC_SERVER_USAGE",
+      });
+      await expect(
+        readIn(
+          "prerender",
+          promotions(() => Promise.reject(bailOut)),
+          {},
+          undefined,
+          failedRuns
+        )
+      ).rejects.toBe(bailOut);
     }
   );
 });
