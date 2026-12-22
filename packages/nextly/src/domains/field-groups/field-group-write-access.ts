@@ -1292,9 +1292,9 @@ function standingOf(
   const parent = outer === undefined ? "" : seen.identity.get(outer);
   const match = matchedStored(existing, parent, reached);
   if (match) seen.identity.set(instance, match.key);
-  // An instance put in place of a field's one stored instance, of another field group too, is that
-  // field's one instance, judged by its update rules: as a create, a value its update rule keeps
-  // from this writer could be put there by replacing the instance, and back.
+  // An instance put in place of a field's one stored instance, of another field group too, stands
+  // in for it: judged by its update rules as well as its create rules, or a value its update rule
+  // keeps from this writer could be put there by replacing the instance, and back.
   const replacesTheOne =
     reached.alone &&
     parent !== undefined &&
@@ -1303,10 +1303,12 @@ function standingOf(
   const newRow = existing !== undefined && match === undefined;
   if (newRow) seen.created.add(instance);
   if (newRow && replacesTheOne) seen.replaced.add(instance);
+  // Put in place of the stored instance, a new row judged by its create rules and, as the stored
+  // one is, by its update rules too: one rule for the instance and what it holds inline.
   return {
-    isNew: newRow && !replacesTheOne,
+    isNew: newRow,
     storedId: match?.id,
-    asUpdateToo: false,
+    asUpdateToo: newRow && replacesTheOne,
   };
 }
 

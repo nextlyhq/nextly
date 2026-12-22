@@ -3214,9 +3214,9 @@ export class FieldGroupMutationService extends BaseService {
     slug: string | undefined,
     storedId: string | undefined,
     /**
-     * The field rules' operation, where it is not `mode`'s: an instance put in place of a
-     * field's one stored instance is judged by the update rules, while it is still the new row
-     * `mode` says, which takes its defaults.
+     * An operation the field rules are asked about besides `mode`'s: an instance put in place of
+     * a field's one stored instance is the new row `mode` says, which takes its defaults, and is
+     * judged by the update rules too, as the stored one's values are.
      */
     rulesMode: "create" | "update" = mode
   ): Promise<ReadonlySet<string>> {
@@ -3226,13 +3226,22 @@ export class FieldGroupMutationService extends BaseService {
       (mode === "update" && typeof instance.id === "string"
         ? instance.id
         : undefined);
-    const restoredHashes = await this.applyInstanceWriteRules(
-      instance,
-      rulesMode,
-      slug,
-      ruleId,
-      componentFields
-    );
+    // Each operation asked: `mode`'s, and `rulesMode`'s where it is another.
+    const judge = async (): Promise<ReadonlySet<string>> => {
+      const kept = new Set<string>();
+      for (const operation of new Set([mode, rulesMode])) {
+        const hashes = await this.applyInstanceWriteRules(
+          instance,
+          operation,
+          slug,
+          ruleId,
+          componentFields
+        );
+        for (const hash of hashes) kept.add(hash);
+      }
+      return kept;
+    };
+    const restoredHashes = await judge();
     // A new instance takes its declared defaults before validation, as a new
     // entry does, so a required child with a default is not refused on an
     // instance the caller could not have completed. An existing instance is
@@ -3247,13 +3256,7 @@ export class FieldGroupMutationService extends BaseService {
       );
       // Judged again: a default is a value like any other, so a field the
       // writer may not create does not take one, as an entry's does not.
-      await this.applyInstanceWriteRules(
-        instance,
-        rulesMode,
-        slug,
-        ruleId,
-        componentFields
-      );
+      await judge();
       // A default can bring in a field group of its own, held inline in a
       // group or repeater here, after the parent write judged the inline
       // ones: judged now, by that field group's own rules.
