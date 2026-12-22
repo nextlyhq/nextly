@@ -5,7 +5,8 @@
  * Settings gives it, under the one trail Settings › its group › its page; on a
  * phone the navigation menu lists it as the panel does. An address in Settings
  * that no plugin of this site hosts says a plugin is missing, and the panel
- * never links there.
+ * never links there. And the AI plugin's own page, Settings › AI › Models,
+ * opens for a reader who may manage AI settings.
  *
  * What a unit test cannot see: the panel and trail as the shell draws them
  * from the server's answers, and the page drawn by the plugin's registered
@@ -97,4 +98,22 @@ test("an address in Settings no plugin of this site hosts says a plugin is missi
   await expect(
     subSidebar(page).locator('a[href^="/admin/settings/no-such-plugin"]')
   ).toHaveCount(0);
+});
+
+test("Settings › AI › Models opens for a reader who may manage AI settings", async ({
+  page,
+}) => {
+  // The seeded user is a super admin, so holds "Manage AI settings".
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await gotoAdmin(page, "/settings");
+  await waitForShellAnswers(page);
+
+  const link = subSidebar(page).getByRole("link", { name: "Models" });
+  await expect(link).toBeVisible({ timeout: 30_000 });
+  await link.click();
+  await expect(page).toHaveURL(/\/admin\/settings\/ai\/models$/);
+  await expect(
+    page.getByRole("heading", { level: 1, name: "AI models" })
+  ).toBeVisible();
+  await expect(barTrail(page).getByText("AI", { exact: true })).toBeVisible();
 });
