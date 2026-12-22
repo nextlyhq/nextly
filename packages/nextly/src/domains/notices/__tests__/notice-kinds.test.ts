@@ -9,6 +9,7 @@ import { z } from "zod";
 
 import { RELEASE_OVERDUE_NOTICE } from "../../releases/release-overdue-notice";
 import { RELEASE_STOPPED_NOTICE } from "../../releases/release-stopped-notice";
+import { SCHEMA_CHANGED_NOTICE } from "../../schema/journal/schema-change-notice";
 import { WORKFLOW_NOTICE_KINDS } from "../../workflows/workflow-notices";
 import { SCHEDULED_WORK_NOTICE } from "../scheduled-work-notice";
 import { WEBHOOK_DISABLED_NOTICE } from "../webhook-disabled-notice";
@@ -232,6 +233,7 @@ describe("a kind's declared intent", () => {
     [RELEASE_OVERDUE_NOTICE, "operational", true],
     [WEBHOOK_DISABLED_NOTICE, "operational", false],
     [SCHEDULED_WORK_NOTICE, "operational", true],
+    [SCHEMA_CHANGED_NOTICE, "activity", false],
     ...WORKFLOW_NOTICE_KINDS.map(
       each =>
         [each, "activity", false] as [NoticeKind<unknown>, string, boolean]

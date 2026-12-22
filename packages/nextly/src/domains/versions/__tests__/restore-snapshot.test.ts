@@ -49,6 +49,30 @@ describe("buildRestorePayload", () => {
     expect(payload).toEqual({ title: "Hello", body: { root: {} } });
   });
 
+  it.each([["checkbox"], ["boolean"]])(
+    "reads a stored %s as true or false, and leaves any other value to validation",
+    type => {
+      const booleanFields = [
+        { name: "locked", type },
+        { name: "shown", type },
+        { name: "odd", type },
+        { name: "box", type: "group", fields: [{ name: "flag", type }] },
+      ] as FieldConfig[];
+
+      const { payload } = buildRestorePayload(
+        { locked: 1, shown: "0", odd: "yes", box: { flag: 1 } },
+        booleanFields
+      );
+
+      expect(payload).toEqual({
+        locked: true,
+        shown: false,
+        odd: "yes",
+        box: { flag: true },
+      });
+    }
+  );
+
   it("does not report the first-publication marker as a dropped field", () => {
     // A versioned status-enabled document's snapshot carries the marker. It is a system column,
     // not a user field, so restoring must neither write it back nor count it as lost — a complete

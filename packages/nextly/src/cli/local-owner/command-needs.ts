@@ -102,6 +102,9 @@ export const COMMAND_NEEDS: Readonly<
 > = {
   // Plugins' durable event deliveries are background work: reported and abandoned by whoever
   // manages it in the admin.
+  // Judged by core's own key test, as the AI settings' Test my key judges it: "Manage AI
+  // settings", spelled by the package that provides AI, never by core.
+  "ai test": () => [],
   "events abandon": () => [BACKGROUND_WORK],
   "events report": () => [BACKGROUND_WORK],
   "i18n:restore": restoreNeeds,

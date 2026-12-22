@@ -10,6 +10,7 @@ import {
   type NextlyErrorCode,
 } from "./error-codes";
 import type {
+  ApprovalBlockedPublicData,
   JobActionRefusalPublicData,
   NotMigratedPublicData,
   ProtocolVersionPublicData,
@@ -185,7 +186,10 @@ export class NextlyError extends Error {
     // useDefineForClassFields (ES2022 default) resets values set by super(),
     // so we cast to bypass the readonly modifier and assign after super().
     (this as { cause?: Error }).cause = opts.cause;
-    this.timestamp = new Date();
+    // The time from the monotonic clock: Next.js reads `new Date()` during a prerender as the
+    // page using the current time, and fails the render naming that rather than this error.
+    // `performance` is the clock it leaves for such bookkeeping.
+    this.timestamp = new Date(performance.timeOrigin + performance.now());
     this.statusCode = NextlyError.resolveStatusCode(opts);
 
     // Maintain proper stack trace in V8 environments.
@@ -638,11 +642,39 @@ export class NextlyError extends Error {
       | "UNKNOWN_CALLER"
       | "SAFETY_COPY_NOT_AVAILABLE";
     message: string;
+    /**
+     * Why the approval page can't take an approval now, for a refusal the
+     * page answers: the page says what changed from it, not from the words.
+     */
+    publicData?: ApprovalBlockedPublicData;
   }): NextlyError {
     return new NextlyError({
       code: opts.code,
       publicMessage: opts.message,
+      publicData: opts.publicData,
       logContext: { reason: "approval-policy-refusal" },
+    });
+  }
+
+  /**
+   * An approval refused on the approval page because the person no longer
+   * holds a permission the request needs. Forbidden, with its own sentence:
+   * the person is told why they can't approve and that a refusal still goes
+   * through, since the request still waits. The sentence names no permission
+   * (the person reads the request's own words beside it); which one is held
+   * no longer goes to the log through `logContext`.
+   *
+   * @experimental
+   */
+  static approvalPermissionNotHeld(opts?: {
+    logContext?: Record<string, unknown>;
+  }): NextlyError {
+    return new NextlyError({
+      code: "FORBIDDEN",
+      publicMessage:
+        "You no longer have permission for what this request asks, so it can't be approved. You can still refuse it.",
+      publicData: { approvalBlocked: "permission" },
+      logContext: opts?.logContext,
     });
   }
 

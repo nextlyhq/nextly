@@ -23,6 +23,7 @@ import {
 import type { BlockHostPolicy, PageContext } from "./context";
 import { anchorsWithin, contextBeforeOutline } from "./outline";
 import { BlockPlaceholder } from "./placeholder";
+import { passRenderFailure } from "./render-failure";
 import { describeThrown, normalizeRenderable } from "./renderable";
 
 /**
@@ -403,6 +404,8 @@ export function AsyncBlockOutput({
   identity: EditorIdentity;
 }): ReactNode {
   const settled = use(settledOf(pending));
+  // A host's answer that the page must not be drawn now is the page's, not this block's.
+  if (!settled.ok) passRenderFailure(settled.error);
   if (settled.ok) {
     return checkedOutput(
       settled.value,

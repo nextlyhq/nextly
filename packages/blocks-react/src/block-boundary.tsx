@@ -35,6 +35,7 @@ import { BlockPlaceholder } from "./placeholder";
 // a block carrying a stored `unresolvedComponent` key and this boundary drew a
 // placeholder over it, so one document had two readings.
 import { isUnresolvedInstance } from "./prepare-document";
+import { passRenderFailure } from "./render-failure";
 import { describeThrown, isThenable } from "./renderable";
 import type { BlockResolver } from "./resolver";
 
@@ -237,7 +238,9 @@ export {
  * the block itself returned and React renders later, which is past the point
  * this function can observe. Awaiting the block's own work covers the ordinary
  * shape of a data-driven block; a block that defers work into a nested async
- * component needs the route's `error.tsx`.
+ * component needs the route's `error.tsx`. **What passes:** an error its host
+ * marked to fail the whole render (`failingTheRender`), such as a list in a
+ * page kept for later visitors whose rows could not be read.
  */
 export function BlockBoundary({
   node: stored,
@@ -430,6 +433,8 @@ export function BlockBoundary({
       })
     );
   } catch (error) {
+    // A host's answer that the page must not be drawn now is the page's, not this block's.
+    passRenderFailure(error);
     return (
       <BlockPlaceholder
         reason="render-error"

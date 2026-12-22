@@ -41,6 +41,10 @@ const OWN: Record<string, string[]> = {
   whoami: [
     "2 acts as no one: no administrator yet, the chosen person can no longer act, or the database is not on this machine",
   ],
+  "ai test": [
+    "2 a check failed: a key, a model or a budget, each named with what to do",
+    "2 refused on a database on this machine: no administrator yet, or the person it acts as can no longer act or may not do this",
+  ],
   ...Object.fromEntries(
     [
       "events abandon",
@@ -141,6 +145,7 @@ const OWN: Record<string, string[]> = {
  */
 const MAY_CONNECT = new Set([
   "add",
+  "ai test",
   "build",
   "db:sync",
   "events abandon",

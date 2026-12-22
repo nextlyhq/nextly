@@ -5,7 +5,12 @@
  * room for it or its model had no price to estimate it with, the provider
  * refused it, took too long, couldn't be reached or failed, the model's
  * answer wasn't in the task's shape, or the task keeps its result somewhere
- * the site can't write yet.
+ * the site can't write yet. And the codes of a key test's failed checks
+ * (`nextly ai test`, and Test my key in the AI settings): a key refused,
+ * missing or no longer readable, a model unknown or out of reach, a rate
+ * limit, an account with no credit, a model with no structured output, a
+ * vision model that didn't see the image; and
+ * why the test couldn't run at all.
  *
  * The AI package's run pipeline throws each as a `NextlyError` under the
  * same code, so a run started from the admin, an agent or the command line
@@ -42,6 +47,115 @@ function from(code: string, why: string, next: string, reason?: string) {
 }
 
 export const AI_CODES = defineCodes({
+  AI_KEY_REFUSED: {
+    cause:
+      "A key test found an AI provider refusing its key: the key is revoked, mistyped, or not one the provider accepts.",
+    from: from(
+      "AI_KEY_REFUSED",
+      "The provider answered the key test's request by refusing its key (a 401, or its own code for a bad key). Every request with that key would be refused the same way, so no AI task can use the provider until the key is fixed.",
+      "Set a working key in the variable the message names, where the site runs, or enter it again in Settings › AI, then test again with `nextly ai test`."
+    ),
+  },
+  AI_KEY_MISSING: {
+    cause:
+      "A key test found no key for an AI provider that needs one: its variable isn't set where the site runs, and no key is saved in the AI settings.",
+    from: from(
+      "AI_KEY_MISSING",
+      "Each provider's key is read from its environment variable first, then from a key saved in the AI settings. Neither holds one, so nothing could be sent to the provider.",
+      "Set the variable the message names where the site runs, or save a key in Settings › AI, then test again with `nextly ai test`."
+    ),
+  },
+  AI_KEY_UNREADABLE: {
+    cause:
+      "A key test found a key saved in the AI settings that can no longer be opened, because the site's secret changed since it was saved.",
+    from: from(
+      "AI_KEY_UNREADABLE",
+      "A saved key is sealed under the site's secret, `NEXTLY_SECRET`. Sealed under another secret, it can't be opened, so nothing could be sent to the provider. The key itself is unharmed at the provider.",
+      "Enter the key again in Settings › AI, or put the previous secret in `NEXTLY_SECRET_PREVIOUS` so the key opens and is sealed again, then test again with `nextly ai test`."
+    ),
+  },
+  AI_MODEL_UNKNOWN: {
+    cause:
+      "A key test found an AI provider that doesn't know the model a role names: the name is mistyped, or the model was retired.",
+    from: from(
+      "AI_MODEL_UNKNOWN",
+      "The provider took the key and answered that it has no model of that name (a 404, or its own code for an unknown model). Every task on the role would fail the same way.",
+      "Check the model's name for the role in Settings › AI or in `ai({ roles })`, then test again with `nextly ai test`."
+    ),
+  },
+  AI_MODEL_NO_ACCESS: {
+    cause:
+      "A key test found that an AI provider's key may not use the model a role names, though the provider accepts the key.",
+    from: from(
+      "AI_MODEL_NO_ACCESS",
+      "The provider took the key and answered that it has no access to that model (a 403, or its own code for a permission refused). Some models need an account tier, a region or a request for access first.",
+      "Give the key access to the model in the provider's account, or choose another model for the role in Settings › AI, then test again with `nextly ai test`."
+    ),
+  },
+  AI_RATE_LIMITED: {
+    cause:
+      "A key test found an AI provider limiting the requests its key may make, so the check wasn't answered.",
+    from: from(
+      "AI_RATE_LIMITED",
+      "The provider answered that the key has made too many requests for now (a 429, or its own code for a rate limit). The limit frees itself after a while; the key and the model may be fine.",
+      "Wait a minute and test again with `nextly ai test`, or check the account's limits with the provider."
+    ),
+  },
+  AI_PROVIDER_QUOTA_USED_UP: {
+    cause:
+      "A key test found an AI provider saying the account behind its key has no credit left, so the check wasn't answered.",
+    from: from(
+      "AI_PROVIDER_QUOTA_USED_UP",
+      "The provider answered that the account has used its credit or quota (OpenAI's `insufficient_quota`, for example). Unlike a rate limit, waiting doesn't free it: the account needs paying for or its limit raising.",
+      "Check the account's billing with the provider, then test again with `nextly ai test`."
+    ),
+  },
+  AI_STRUCTURED_OUTPUT_UNSUPPORTED: {
+    cause:
+      "A key test found that the model a role names didn't answer in the shape asked: it doesn't do structured output, which the fast and writer roles need.",
+    from: from(
+      "AI_STRUCTURED_OUTPUT_UNSUPPORTED",
+      "The fast and writer roles' tasks answer in a fixed shape, and the key test asked the model for a tiny one. The model answered with something else, or the provider refused to ask for a shape, so a task on the role would fail the same way.",
+      "Choose a model for the role that supports structured output in Settings › AI or in `ai({ roles })`, then test again with `nextly ai test`."
+    ),
+  },
+  AI_VISION_UNSUPPORTED: {
+    cause:
+      "A key test found that the model the vision role names didn't name the colour of a tiny image it was sent: it doesn't take images in, or ignored the image.",
+    from: from(
+      "AI_VISION_UNSUPPORTED",
+      "The vision role's tasks show a model an image and read what it says of it, so the key test sends the model a tiny one-colour image and asks its colour. An answer that doesn't name the colour, a refusal or another colour, is one from a model that didn't see the image, so a task on the role would describe an image it never saw.",
+      "Choose a model for the vision role that takes images in, in Settings › AI or in `ai({ roles })`, then test again with `nextly ai test`."
+    ),
+  },
+  AI_NOT_CONFIGURED: {
+    cause:
+      "`nextly ai test` ran on a site with no AI: no package provides it, or AI is turned off for the site.",
+    from: [
+      ...from(
+        "SERVICE_UNAVAILABLE",
+        "AI is added to a site by a package that provides it, `@nextlyhq/plugin-ai`, listed in the plugins of its Nextly config. This site lists none, so there is nothing to test.",
+        "Add it with `nextly plugins add @nextlyhq/plugin-ai`, then run `nextly ai test` again.",
+        "ai-no-ai-package"
+      ),
+      ...from(
+        "SERVICE_UNAVAILABLE",
+        'AI is turned off by `NEXTLY_AI=off` where the site runs, or by `ai: "off"` in its Nextly config, so nothing is sent to a provider, a key test included.',
+        'Remove `NEXTLY_AI=off` or `ai: "off"` to turn AI on, then run `nextly ai test` again.',
+        "ai-turned-off"
+      ),
+    ],
+  },
+  AI_KEY_TEST_UNAVAILABLE: {
+    cause:
+      "`nextly ai test` ran with an AI package older than the key test, which can't test keys.",
+    from: from(
+      "SERVICE_UNAVAILABLE",
+      "Nextly asks the package that provides AI to test its keys, and a package from before the key test has no way to.",
+      "Upgrade `@nextlyhq/plugin-ai` and Nextly together to the same version, then run `nextly ai test` again.",
+      "ai-key-test-unavailable"
+    ),
+  },
   AI_TASK_NOT_DESCRIBED: {
     cause:
       "The AI package was handed a run without its task's description (instructions, shapes and fields), which a Nextly older than the package doesn't give, so nothing was sent to a model.",
