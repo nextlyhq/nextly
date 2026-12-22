@@ -81,6 +81,7 @@ describe("the local owner rule's classification", () => {
       "init",
       "users:create-admin",
       "setup-token",
+      "setup token",
     ]) {
       expect(kindOf(name), name).toBe("setup");
     }

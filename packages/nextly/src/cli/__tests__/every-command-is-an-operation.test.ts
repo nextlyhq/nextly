@@ -68,6 +68,7 @@ const REGISTERED_BY_HAND: readonly string[] = [
   "plugins update",
   "prune",
   "repair-columns",
+  "setup token",
   "setup-token",
   "sync",
   // Judged per collection by the trash, which needs a permission named from the collection each

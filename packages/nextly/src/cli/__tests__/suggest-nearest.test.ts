@@ -61,6 +61,19 @@ const program = createProgram();
 const paths = commandPaths(program);
 
 /**
+ * The commands a misspelling may be suggested for: those shown in their parent's help. An old
+ * name is hidden from help and never suggested, so its misspelling suggests the command shown.
+ */
+const shownPaths = paths.filter(path => {
+  const parent =
+    path.length === 1 ? program : commandAt(program, path.slice(0, -1));
+  return parent
+    .createHelp()
+    .visibleCommands(parent)
+    .includes(commandAt(program, path));
+});
+
+/**
  * The names a refusal of the unknown command `typed` suggests, in order: the one of
  * `(Did you mean <name>?)`, or each of `(Did you mean one of <a>, <b>?)`. None where the refusal
  * names no command typed so.
@@ -159,7 +172,7 @@ describe("a misspelt flag", () => {
 });
 
 describe("a misspelt command", () => {
-  it.each(paths.map(path => [path.join(" "), path] as const))(
+  it.each(shownPaths.map(path => [path.join(" "), path] as const))(
     "nextly %s, misspelt: refused, exit 1, the command suggested",
     async (_name, path) => {
       const name = path.at(-1) ?? "";
@@ -179,7 +192,7 @@ describe("a misspelt command asked for its help", () => {
   // name the program does not define printed its parent's help, exit 0: the
   // reader saw the program's or the group's help and no word that the
   // command they asked about is missing.
-  it.each(paths.map(path => [path.join(" "), path] as const))(
+  it.each(shownPaths.map(path => [path.join(" "), path] as const))(
     "nextly %s, misspelt, --help: refused, exit 1, the command suggested",
     async (_name, path) => {
       const name = path.at(-1) ?? "";
