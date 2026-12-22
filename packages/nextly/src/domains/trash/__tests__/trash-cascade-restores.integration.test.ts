@@ -1725,6 +1725,43 @@ describe.each(getConfiguredTestDialects())(
       );
     });
 
+    it("records an entry an emptying removes with its group under its collection's slug, renamed since the delete", async () => {
+      const t = await boot(dialect);
+      const { author, book } = await authorWithBook(t);
+      await t.nextly.delete({ collection: AUTHORS, id: author });
+      // Renamed as the Schema Builder renames it; the rename moves the
+      // collection's activity rows to the new slug, so the emptying's row for
+      // the book joins them there.
+      await new DynamicCollectionRegistryService(
+        t.adapter,
+        SILENT
+      ).updateCollectionMetadata(BOOKS, { slug: RENAMED });
+      const before = new Set(
+        (await t.adapter.select<{ id: unknown }>("activity_log")).map(row =>
+          String(row.id)
+        )
+      );
+
+      await t.nextly.trash.empty({ collection: AUTHORS });
+
+      const written = (
+        await t.adapter.select<{
+          id: unknown;
+          collection: unknown;
+          entryId: unknown;
+        }>("activity_log")
+      )
+        .filter(row => !before.has(String(row.id)))
+        .map(row => [row.collection, String(row.entryId)])
+        .sort();
+      expect(written).toEqual(
+        [
+          [AUTHORS, author],
+          [RENAMED, book],
+        ].sort()
+      );
+    });
+
     it("removes only the records the emptying judged, leaving one trashed while it ran", async () => {
       const t = await boot(dialect);
       const { author } = await authorWithBook(t);

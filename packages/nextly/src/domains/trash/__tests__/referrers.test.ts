@@ -58,4 +58,43 @@ describe("referrerIntents", () => {
       expect(tags.has(`nextly:${NOTES}:id:${id}:de`)).toBe(true);
     }
   });
+
+  it("tags the entry holding a field group by its id as its row stores it, where the group row spells it otherwise", async () => {
+    // MySQL compares ids without case, so a group row may point at its owner
+    // in another spelling; a cached read is keyed by the stored id.
+    const reader = {
+      select: (table: string) =>
+        Promise.resolve(
+          table === "fg_meta"
+            ? [{ _parent_table: "dc_authors", _parent_id: "AUTHOR-1" }]
+            : table === "dc_authors"
+              ? [{ id: "author-1" }]
+              : []
+        ),
+    } as unknown as RowReader;
+    const incoming = [
+      {
+        kind: "column",
+        table: "fg_meta",
+        column: "book",
+        ids: ["group-row-1"],
+        source: { kind: "fieldGroup", slug: "meta", field: "book" },
+      },
+    ] as unknown as KeptIncoming[];
+
+    const intents = await referrerIntents(reader, incoming, {
+      owners: () =>
+        Promise.resolve(
+          new Map([["dc_authors", { kind: "collection", slug: "authors" }]])
+        ),
+      slugOf: source => Promise.resolve(source.slug),
+      revalidateOf: () => Promise.resolve(undefined),
+      languageTableOf: () => Promise.resolve(undefined),
+      tableExists: () => Promise.resolve(true),
+    });
+
+    const tags = new Set(intents.flatMap(intent => intent.tags));
+    expect(tags.has("nextly:authors:id:author-1")).toBe(true);
+    expect(tags.has("nextly:authors:id:AUTHOR-1")).toBe(false);
+  });
 });

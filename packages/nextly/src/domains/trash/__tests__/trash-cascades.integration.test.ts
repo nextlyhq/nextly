@@ -25,6 +25,7 @@ import { perLanguageStorageSuite } from "../../../__tests__/storage-layout";
 import type { ServiceContainer } from "../../../services";
 import { getDialectTables } from "../../../database/index";
 import type { CollectionsHandler } from "../../../services/collections-handler";
+import type { CollectionService } from "../../collections/services/collection-service";
 import { dispatchCollections } from "../../../dispatcher/handlers/collection-dispatcher";
 import { DASHBOARD_PINS_TABLE } from "../../../schemas/dashboard-pins/table-name";
 import {
@@ -299,6 +300,24 @@ describe.each(getConfiguredTestDialects())(
         );
 
       expect(deleted.successful).toBe(1);
+      expect(await stillThere(t, DRAFTS, draft)).toBe(false);
+      expect(await releaseState(t, releaseId)).toBe("blocked");
+    });
+
+    it("stops a release holding an entry a delete in a caller's transaction took with it", async () => {
+      const t = await boot(dialect);
+      const author = await make(t, AUTHORS, { name: "Ada" });
+      const { draft, releaseId } = await draftInDueRelease(t, author);
+      const collections = t.getService(
+        "collectionService"
+      ) as CollectionService;
+
+      await collections.withTransaction(tx =>
+        collections.deleteEntryInTransaction(tx, AUTHORS, author, {
+          overrideAccess: true,
+        })
+      );
+
       expect(await stillThere(t, DRAFTS, draft)).toBe(false);
       expect(await releaseState(t, releaseId)).toBe("blocked");
     });
