@@ -559,6 +559,7 @@ import {
   storePartDrafts,
   translatedWhenSharedChanged,
   withPendingChange,
+  withRowIds,
 } from "../../versions/part-drafts";
 import {
   judgeSharedValues,
@@ -18869,11 +18870,11 @@ export class CollectionMutationService extends BaseService {
     // shape. `patchedDocument` overlaid the current patch onto the live
     // relations and REPLACED a single component whole, so a partial
     // patch is captured here (touched keys only) and merged onto the
-    const { draftDocument, replaces } = await this.buildAccumulatedDraft(
-      tx,
-      ctx,
-      existingDraft
-    );
+    const { draftDocument: accumulated, replaces } =
+      await this.buildAccumulatedDraft(tx, ctx, existingDraft);
+    // Kept by part, each field-group list instance the save holds is named by an id before the
+    // save is recorded, answered or split, so its text is kept by that id in every copy.
+    const draftDocument = parts ? withRowIds(accumulated, fields) : accumulated;
     this.keepPendingOverDenied(ctx, existingDraft, draftDocument);
     // A held edit may not change a field an update filter that judged it
     // names, or the entry could leave the filter once the edit is put live.
