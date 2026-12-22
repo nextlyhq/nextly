@@ -433,6 +433,15 @@ export interface OperationContext {
    * @experimental
    */
   readonly approvals?: OperationApprovalsContext;
+  /**
+   * The configuration file the run was pointed at (`--config`), for project
+   * work on the person's machine: an operation that reads the project's
+   * configuration loads this file rather than the one its folder's search
+   * finds. Left out where none was named, and for every other run.
+   *
+   * @experimental
+   */
+  readonly configPath?: string;
 }
 
 /**

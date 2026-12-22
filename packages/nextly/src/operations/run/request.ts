@@ -65,6 +65,11 @@ export interface OperationRunRequest {
    * plan's fingerprint differs, the run changes nothing.
    */
   readonly boundTo?: { readonly planId: string; readonly fingerprint: string };
+  /**
+   * The configuration file the caller named (`--config`), handed to project
+   * work only (`OperationContext.configPath`).
+   */
+  readonly configPath?: string;
 }
 
 /**
