@@ -149,6 +149,45 @@ export function mayRunWithoutPermission(
   );
 }
 
+/**
+ * The only operations that may declare the `cleanup` permission, by ID: core's own retention
+ * passes, which remove records past their use and may run wherever the database settings reach. A
+ * frozen array, so nothing that imports it can widen it. Checked when the list is assembled, and
+ * again when one runs (`run/access.ts`).
+ *
+ * @experimental
+ */
+export const CLEANUP_OPERATIONS: readonly string[] = Object.freeze([
+  "webhooks.prune",
+]);
+
+/**
+ * The doors a clean-up may run on: the person's machine (whatever database its settings reach),
+ * and the deploy door, kept for a pipeline's clean-up once that door is reachable.
+ *
+ * @experimental
+ */
+export const CLEANUP_DOORS: readonly Door[] = Object.freeze([
+  "local",
+  "deploy",
+] as const);
+
+/**
+ * Whether `op` may declare the `cleanup` permission: a core operation the fixed set names. The one
+ * answer both the list's check and the run path ask.
+ *
+ * @experimental
+ */
+export function mayClean(
+  op: Pick<OperationDefinition, "id" | "source">
+): boolean {
+  return (
+    op.source?.kind === "core" &&
+    typeof op.id === "string" &&
+    CLEANUP_OPERATIONS.includes(op.id)
+  );
+}
+
 /** The longest permission name the permissions table stores. */
 const MAX_PERMISSION_NAME_LENGTH = 100;
 
@@ -579,12 +618,42 @@ function isJudgedOtherwise(
   return typeof kind === "string" && Object.hasOwn(JUDGED_OTHERWISE, kind);
 }
 
+/**
+ * A clean-up: one of core's fixed set, naming the stored permission a person is held to and why it
+ * may run as no one elsewhere, on the doors a clean-up may use.
+ */
+function cleanupProblems(
+  op: OperationDefinition,
+  permission: Partial<{ name: unknown; reason: unknown }>
+): string[] {
+  const problems = permissionNameProblems(permission.name);
+  if (!isNonEmptyText(permission.reason)) {
+    problems.push("it is a clean-up (cleanup) but gives no reason");
+  }
+  if (!mayClean(op)) {
+    problems.push(
+      `it is a clean-up (cleanup), which only core's fixed set of clean-ups (${CLEANUP_OPERATIONS.join(", ")}) may be`
+    );
+  }
+  const doors: readonly unknown[] = Array.isArray(op.doors) ? op.doors : [];
+  const outside = doors.filter(
+    door => !(CLEANUP_DOORS as readonly unknown[]).includes(door)
+  );
+  if (outside.length > 0) {
+    problems.push(
+      `a clean-up runs only on ${CLEANUP_DOORS.join(" and ")}, not ${outside.map(door => (typeof door === "string" ? door : quoted(door))).join(", ")}`
+    );
+  }
+  return problems;
+}
+
 /** The permission it needs, or why it needs none and where that is safe. */
 const permissionProblems: DefinitionCheck = op => {
   const permission: Partial<{ kind: unknown; name: unknown; reason: unknown }> =
     op.permission ?? {};
   if (permission.kind === "permission")
     return permissionNameProblems(permission.name);
+  if (permission.kind === "cleanup") return cleanupProblems(op, permission);
   if (
     permission.kind !== "project" &&
     permission.kind !== "maintenance" &&
@@ -640,8 +709,22 @@ const handlerProblems: DefinitionCheck = op => {
   ) {
     problems.push("it may write but has no plan()");
   }
-  return problems;
+  return problems.concat(switchedOffProblems(op));
 };
+
+/** Its answer for a switched-off configuration: a function, and only a clean-up's. */
+function switchedOffProblems(op: OperationDefinition): string[] {
+  if (op.switchedOff === undefined) return [];
+  if (typeof op.switchedOff !== "function") {
+    return [`its switchedOff is ${quoted(op.switchedOff)}, not a function`];
+  }
+  if (op.permission?.kind !== "cleanup") {
+    return [
+      "it says when its configuration switches it off (switchedOff), which only a clean-up (cleanup) may",
+    ];
+  }
+  return [];
+}
 
 /** Whether it runs in the background. */
 const longProblems: DefinitionCheck = op =>

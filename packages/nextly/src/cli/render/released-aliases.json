@@ -1,1 +1,6 @@
-{}
+{
+  "webhooks:prune": {
+    "operation": "webhooks.prune",
+    "removableFrom": "0.0.2-beta.0"
+  }
+}

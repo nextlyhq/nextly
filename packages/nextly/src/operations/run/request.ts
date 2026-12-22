@@ -11,6 +11,7 @@ import type { ApprovalRequests } from "../../domains/agent-access/approvals/appr
 import type {
   Door,
   OperationAccess,
+  OperationCleanupContext,
   OperationPlan,
   OperationSite,
   RunPerson,
@@ -109,6 +110,15 @@ export interface OperationRunDependencies {
    * @experimental
    */
   readonly approvals?: OperationApprovalsDependency;
+  /**
+   * The database a door opened for a clean-up, with the configuration it
+   * loaded: what an operation whose access is `cleanup` is handed, in place
+   * of the site. Left out by every door that opens none for one, where such
+   * an operation can't run.
+   *
+   * @experimental
+   */
+  readonly cleanup?: OperationCleanupContext;
 }
 
 /**
@@ -135,7 +145,7 @@ export interface OperationApprovalsDependency {
  */
 export interface SiteHandles {
   forAccess(
-    access: Exclude<OperationAccess, { kind: "project" }>
+    access: Exclude<OperationAccess, { kind: "project" | "cleanup" }>
   ): OperationSite;
 }
 

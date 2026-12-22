@@ -59,6 +59,7 @@ expectTypeOf<OptionalKeys<OperationDefinition>>().toEqualTypeOf<
   | "positional"
   | "plan"
   | "text"
+  | "switchedOff"
 >();
 
 // Each effect is required too.

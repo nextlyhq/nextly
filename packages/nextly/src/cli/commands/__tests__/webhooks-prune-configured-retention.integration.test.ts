@@ -1,5 +1,5 @@
 /**
- * `nextly webhooks:prune` keeps to the webhook retention the app's
+ * `nextly webhooks prune` keeps to the webhook retention the app's
  * configuration sets, on every dialect: run as a shell runs it, against a
  * project whose `nextly.config.ts` exports `defineConfig(...)` as every app's
  * does, with nothing about the configuration mocked.
@@ -36,7 +36,7 @@ import { account, makeSuperAdmin } from "../../__tests__/helpers/local-people";
 const DAY = 24 * 60 * 60 * 1000;
 
 describe.each(getConfiguredTestDialects())(
-  "webhooks:prune with the configured retention (%s)",
+  "webhooks prune with the configured retention (%s)",
   (dialect: TestDialect) => {
     let project: string | undefined;
     let instance: TestNextly | undefined;
@@ -150,7 +150,7 @@ describe.each(getConfiguredTestDialects())(
 
     /** A pass that deletes, consented to, as a cron would run it. */
     const prune = (cwd: string) =>
-      runNextly(["webhooks:prune", "--accept-data-loss"], cwd, {
+      runNextly(["webhooks", "prune", "--accept-data-loss"], cwd, {
         NODE_ENV: undefined,
         NEXTLY_ACCEPT_DATA_LOSS: undefined,
         NEXTLY_SECRET: randomBytes(32).toString("hex"),
@@ -209,6 +209,61 @@ describe.each(getConfiguredTestDialects())(
         );
         expect(await idsIn(t, "nextly_webhook_deliveries")).toEqual([
           keptDelivery,
+        ]);
+      },
+      2 * NEXTLY_RUN_TIMEOUT
+    );
+
+    it(
+      "records each pass as one system row, its rows counted per table, naming the person it acted as",
+      async () => {
+        const t = await setUp("{}");
+        // Past the default windows: one webhook event, one audit event, one delivery.
+        const recent = await eventAged(t, 0, "webhook");
+        await deliveryEnded(t, recent, 20);
+        await eventAged(t, 60, "webhook");
+        await eventAged(t, 200, "audit");
+        const before = new Set(
+          (await t.adapter.select<{ id: string }>("activity_log", {})).map(
+            row => String(row.id)
+          )
+        );
+
+        const run = await prune(project!);
+        expect(run.status, run.stdout + run.stderr).toBe(0);
+
+        const rows = (
+          await t.adapter.select<Record<string, unknown>>("activity_log", {})
+        ).filter(row => !before.has(String(row.id)));
+        const facts = (row: Record<string, unknown>) => {
+          const value = row.metadata;
+          return (
+            typeof value === "string" ? JSON.parse(value) : value
+          ) as Record<string, unknown>;
+        };
+        expect(
+          rows.map(row => ({
+            actorType: row.actorType,
+            userId: row.userId,
+            action: row.action,
+            collection: row.collection,
+            run: facts(row).run,
+            outcome: facts(row).outcome,
+            collections: facts(row).collections,
+          }))
+        ).toEqual([
+          {
+            actorType: "user",
+            userId: "retention-admin",
+            action: "run",
+            collection: "system-runs",
+            run: "webhook-prune",
+            outcome: "finished",
+            collections: {
+              nextly_events: { deleted: 2 },
+              nextly_webhook_deliveries: { deleted: 1 },
+            },
+          },
         ]);
       },
       2 * NEXTLY_RUN_TIMEOUT

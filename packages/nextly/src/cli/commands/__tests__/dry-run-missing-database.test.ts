@@ -24,12 +24,7 @@ afterEach(() => {
 });
 
 describe("a dry run against a SQLite file that is not there", () => {
-  it.each([
-    ["migrate"],
-    ["migrate:down"],
-    ["migrate:baseline"],
-    ["webhooks:prune"],
-  ])(
+  it.each([["migrate"], ["migrate:down"], ["migrate:baseline"]])(
     "%s --dry-run names it and makes nothing",
     async command => {
       const project = mkdtempSync(join(tmpdir(), "nextly-dry-missing-db-"));

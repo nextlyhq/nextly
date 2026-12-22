@@ -57,7 +57,6 @@ const OWN: Record<string, string[]> = {
       "trash empty",
       "trash list",
       "trash restore",
-      "webhooks:prune",
       "workflow:move-stranded",
       "workflow:stranded",
     ].map(name => [
@@ -181,7 +180,6 @@ const MAY_CONNECT = new Set([
   "users create-admin",
   "users:clear-plaintext-passwords",
   "users:create-admin",
-  "webhooks:prune",
   "whoami",
   "workflow:move-stranded",
   "workflow:stranded",

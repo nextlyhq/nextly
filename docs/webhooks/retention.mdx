@@ -8,7 +8,7 @@ Nextly records outbound webhook activity in two high-churn tables:
 - **`nextly_events`.** The event ledger (the outbox). A content change writes a row here **only when recording is active**: an enabled webhook endpoint exists, or the `webhooks.audit` seam is on. An install with no enabled endpoint and audit off records nothing, so the table does not grow.
 - **`nextly_webhook_deliveries`.** **One row per (endpoint, event)**, carrying the retry state. Each retry is appended to that row's in-row attempt log, not added as a new row, so more matching endpoints add rows while retries enlarge existing ones.
 
-When recording is active these tables fill continuously and are pruned automatically. This page explains the retention policy, the manual `nextly webhooks:prune` command, and how to keep the underlying tables from bloating on Postgres and SQLite.
+When recording is active these tables fill continuously and are pruned automatically. This page explains the retention policy, the manual `nextly webhooks prune` command, and how to keep the underlying tables from bloating on Postgres and SQLite.
 
 ## How retention works
 
@@ -48,7 +48,7 @@ export default defineConfig({
 | `eventsMaxAgeMs`      | 30 days | Age after which a fanned-out `webhook`-class event is prunable. `false` keeps events forever.                                                                                 |
 | `auditEventsMaxAgeMs` | 90 days | Age for `audit`-class events. `false` keeps them forever. Raised to `eventsMaxAgeMs` if that is longer — see the note below.                                                  |
 | `deliveriesMaxAgeMs`  | 7 days  | Age after which a `delivered`/`failed` delivery row is prunable. `false` keeps them forever.                                                                                  |
-| `intervalMs`          | 1 hour  | Minimum gap between **automatic** retention passes (the opportunistic and drain-driven ones). Does not affect `nextly webhooks:prune`, which always runs a pass when invoked. |
+| `intervalMs`          | 1 hour  | Minimum gap between **automatic** retention passes (the opportunistic and drain-driven ones). Does not affect `nextly webhooks prune`, which always runs a pass when invoked. |
 | `batchSize`           | 500     | Rows deleted per batch (capped at 900).                                                                                                                                       |
 | `maxBatchesPerRun`    | 20      | Batches per pass, so one write never triggers an unbounded delete.                                                                                                            |
 
@@ -60,35 +60,41 @@ The audit seam is **off** unless you enable it, so an install that has not turne
 
 **If you already run with `webhooks.audit` enabled,** note that those events previously fell under `eventsMaxAgeMs`, because nothing wrote the audit class. They now fall under `auditEventsMaxAgeMs` — at the defaults, 90 days instead of 30 — which retains roughly three times as many event rows. That is the point of the class, but it is a storage change worth planning for; lower `auditEventsMaxAgeMs` if you want the shorter window back.
 
-Set `webhooks.retention: false` to disable pruning entirely. Both the automatic passes **and** `nextly webhooks:prune` then do nothing, so the tables grow until you either re-enable retention or clean them up at the database level yourself.
+Set `webhooks.retention: false` to disable pruning entirely. Both the automatic passes **and** `nextly webhooks prune` then do nothing, so the tables grow until you either re-enable retention or clean them up at the database level yourself.
 
-## Pruning by hand: `nextly webhooks:prune`
+## Pruning by hand: `nextly webhooks prune`
 
-`nextly webhooks:prune` runs one retention pass immediately.
+`nextly webhooks prune` runs one retention pass immediately.
 
 ```bash
-nextly webhooks:prune            # run one retention pass now
-nextly webhooks:prune --dry-run  # report what a pass would remove, delete nothing
+nextly webhooks prune            # run one retention pass now
+nextly webhooks prune --dry-run  # report what a pass would remove, delete nothing
 ```
 
 Pruning deletes rows, so it takes the data-loss consent: `--accept-data-loss`, or `NEXTLY_ACCEPT_DATA_LOSS=1`. At a terminal, without either, it asks before deleting.
 
-The command reports how many webhook events, audit events, and terminal delivery rows it removed. If a batch bound stops the pass before it finishes, it says so — run it again to continue. It reads the same `webhooks.retention` policy as the automatic passes, and does nothing when retention is disabled.
+The command reports how many webhook events, audit events, and terminal delivery rows it removed, and the cut-off of each: it removes only rows older than that. If a batch bound stops the pass before it finishes, it says so — run it again to continue. It reads the same `webhooks.retention` policy as the automatic passes, and does nothing when retention is disabled. With `--json` it writes that record as one JSON document.
 
-**`webhooks:prune` is cleanup, not delivery.** It does not fan out or deliver anything. Its behaviour splits on whether an enabled endpoint exists:
+Each pass that runs is recorded as one row in the Activity log, with the rows it removed counted per table.
 
-- **With an enabled endpoint,** an event that was never fanned out is **kept**. It may still be delivered, so prune only reclaims already-fanned-out events plus terminal (`delivered`/`failed`) deliveries. You still need the **drain running** to fan out and deliver; `webhooks:prune` supplements it with scheduled cleanup, it does not replace it.
-- **With no enabled endpoint** (an audit-only install, `webhooks.audit` on), there is nothing to deliver to, so aged un-fanned events are reclaimable and `webhooks:prune` is all you need to keep the ledger bounded.
+It runs wherever your database settings reach, a production database included, so a scheduled run on the server works. On a database on your own machine it acts as the person the command line acts as (`nextly whoami`), who needs the `update-webhooks` permission. On a database elsewhere there is no one to act as, so it runs as no one and its Activity log row names no person.
+
+The command was called `nextly webhooks:prune` before. That name still works, prints the new name on standard error, and may stop working from the first beta release.
+
+**`webhooks prune` is cleanup, not delivery.** It does not fan out or deliver anything. Its behaviour splits on whether an enabled endpoint exists:
+
+- **With an enabled endpoint,** an event that was never fanned out is **kept**. It may still be delivered, so prune only reclaims already-fanned-out events plus terminal (`delivered`/`failed`) deliveries. You still need the **drain running** to fan out and deliver; `webhooks prune` supplements it with scheduled cleanup, it does not replace it.
+- **With no enabled endpoint** (an audit-only install, `webhooks.audit` on), there is nothing to deliver to, so aged un-fanned events are reclaimable and `webhooks prune` is all you need to keep the ledger bounded.
 
 A daily cron is a good baseline where you want scheduled cleanup:
 
 ```bash
-0 3 * * *  cd /path/to/app && nextly webhooks:prune --accept-data-loss
+0 3 * * *  cd /path/to/app && nextly webhooks prune --accept-data-loss
 ```
 
 A cron run has nobody to ask. In this release such a run still deletes without the consent and prints a notice; from the next release it needs `--accept-data-loss` (or `NEXTLY_ACCEPT_DATA_LOSS=1`), so give it now.
 
-Global flags inherited from the root `nextly` command apply: `--config <path>`, `--cwd <path>`, `--verbose`, `-q/--quiet`, `--non-interactive`. Note that `--cwd` selects where the config is discovered, but `nextly` loads `.env` and reads `DATABASE_URL` from the directory you actually run it in — so invoke `webhooks:prune` from the app directory, or export the database environment yourself, when using `--cwd`.
+Global flags inherited from the root `nextly` command apply: `--config <path>`, `--verbose`, `-q/--quiet`, `--non-interactive`. Run it from the app directory: `nextly` loads `.env` and reads `DATABASE_URL` from the directory you run it in, so a `--cwd` naming another folder stops it before anything is read, rather than pair that folder's configuration with this folder's database.
 
 ## Keeping the tables small
 

@@ -348,33 +348,6 @@ describe.each(getConfiguredTestDialects())(
       expect(refused.printed).toContain("super-admin role");
     });
 
-    it("holds webhooks:prune to the grant the admin's drain asks: update-webhooks", async () => {
-      const n = await boot(dialect);
-      await account(n, "ada", "Ada", minute(1));
-      await makeSuperAdmin(n, "ada");
-      await account(n, "ed", "Ed", minute(2));
-      await giveRole(
-        n,
-        "ed",
-        await role(n, "webhook-remover", [["delete", "webhooks"]])
-      );
-      await choose("ed");
-
-      const refused = await gate(n, ["webhooks:prune"]);
-      expect(refused.code).toBe(2);
-      expect(refused.printed).toContain("it needs `update-webhooks`");
-
-      await giveRole(
-        n,
-        "ed",
-        await role(n, "webhook-keeper", [["update", "webhooks"]])
-      );
-      expect(await gate(n, ["webhooks:prune"])).toMatchObject({
-        code: 0,
-        person: "ed@example.test",
-      });
-    });
-
     it("refuses media reindex-usage at its first connection, before it boots the services, without update-media", async () => {
       const n = await boot(dialect);
       await account(n, "ada", "Ada", minute(1));

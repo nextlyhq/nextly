@@ -156,6 +156,8 @@ describe("the policy's purity", () => {
       "door",
       "databaseStamp",
       "productionDatabase",
+      // Whether the run is a clean-up, which the production stamp asks no leave of.
+      "cleanup",
       "environment",
       "aiAccess",
       "locked",

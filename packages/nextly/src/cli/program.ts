@@ -57,7 +57,6 @@ import { registerSetupTokenCommand } from "./commands/setup-token.command";
 import { registerTrashCommand } from "./commands/trash.command";
 import { registerUpgradeCommand } from "./commands/upgrade.command";
 import { createUsersCommand } from "./commands/users-create.command";
-import { registerWebhooksPruneCommand } from "./commands/webhooks-prune.command";
 import { registerWhoamiCommand } from "./commands/whoami.command";
 import { registerWorkflowStrandedCommands } from "./commands/workflow-stranded.command";
 import { createContext, type CommandContext } from "./context";
@@ -298,7 +297,6 @@ function registerCommands(program: Command): void {
   registerMigrateResolveCommand(program); // Plan C3 — recovery command
   registerPruneCommand(program); // P2b — drop orphaned plugin/code schema (D14)
   registerRepairColumnsCommand(program, createContext); // report columns whose type or nullability differs from their field
-  registerWebhooksPruneCommand(program); // manual webhook-queue retention pass
   registerEventsCommand(program); // report and abandon plugins' durable event deliveries
   registerTrashCommand(program); // list, restore and empty deleted entries (experimental)
   // Tests the site's AI keys as the local owner (experimental).

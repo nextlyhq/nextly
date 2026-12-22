@@ -62,6 +62,12 @@ const RENAME_TABLE: readonly {
     becomes: `plugins ${verb}`,
     operation: `plugins.${verb}`,
   })),
+  // Renamed as it moved onto the list; the old name runs the same operation, hidden.
+  {
+    today: "webhooks:prune",
+    becomes: "webhooks prune",
+    operation: "webhooks.prune",
+  },
 ];
 
 /** The command `words` names under `program`, by name only, never by an alias. */

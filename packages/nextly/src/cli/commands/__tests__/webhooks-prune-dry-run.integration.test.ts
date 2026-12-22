@@ -1,5 +1,5 @@
 /**
- * `nextly webhooks:prune --dry-run` opens the database read-only and changes
+ * `nextly webhooks prune --dry-run` opens the database read-only and changes
  * nothing in it, on every dialect: run as a shell runs it against a migrated
  * database, it exits 0 with what a pass would remove, and every table and the
  * webhook queue's rows are as they were.
@@ -36,7 +36,7 @@ export default {
 `;
 
 describe.each(getConfiguredTestDialects())(
-  "webhooks:prune --dry-run (%s)",
+  "webhooks prune --dry-run (%s)",
   (dialect: TestDialect) => {
     let project: string;
     let instance: TestNextly | undefined;
@@ -111,7 +111,7 @@ describe.each(getConfiguredTestDialects())(
         }
         const before = await state();
 
-        const dry = await nextly(["webhooks:prune", "--dry-run"]);
+        const dry = await nextly(["webhooks", "prune", "--dry-run"]);
         expect(dry.status, dry.stdout + dry.stderr).toBe(0);
         expect(dry.stdout).toMatch(/Would remove \d+ webhook event/);
         expect(await state()).toEqual(before);

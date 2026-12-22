@@ -22,6 +22,11 @@
  * (`own-approval-requests`) run as the person, and are handed only the requests of the sign-in the
  * door resolved, so no permission decides which requests are theirs.
  *
+ * A clean-up (`cleanup`, core's fixed set of retention passes) holds a person to the stored
+ * permission it names, exactly as `permission` does. On a database that is not on the person's
+ * machine the command line has no one to hold to it, and asks as no one: the clean-up then runs as
+ * no one, its own dry run and data-loss consent the guard.
+ *
  * Both exceptions are core's fixed set by operation ID
  * (`OPERATIONS_WITHOUT_PERMISSION`). Every other operation needs a person,
  * and a stored permission unless it is a plugin's read of its own data. The
@@ -50,6 +55,8 @@ import type { ListedOperation } from "../list";
 import { longOperationOf, type FollowedRuns } from "../long/runs";
 import {
   DOORS_WITHOUT_PERMISSION,
+  CLEANUP_DOORS,
+  mayClean,
   mayFollowBackgroundRuns,
   mayReadOwnApprovalRequests,
   mayRunWithoutPermission,
@@ -132,18 +139,15 @@ export async function accessFor(
       if (caller.kind !== "person") {
         return refused(operationNeedsPerson(op.command));
       }
-      if (!(await caller.holds(permission.name))) {
-        return refused(
-          actingPersonNotPermitted(caller.person.name, op.command.join(" "), [
-            permission.name,
-          ])
-        );
-      }
+      const unheld = await notHeld(op, caller, permission.name);
+      if (unheld !== undefined) return unheld;
       return {
         kind: "allowed",
         access: { kind: "person", person: caller.person },
       };
     }
+    case "cleanup":
+      return cleanupAccess(op, door, caller, permission);
     case "background-run":
       return backgroundRunAccess(op, caller, subject);
     case "own-approval-requests":
@@ -186,6 +190,22 @@ export async function accessFor(
       // never trusted, should one reach here another way.
       return refused(operationNeedsPerson(op.command));
   }
+}
+
+/**
+ * The refusal of a person who does not hold the stored permission `name`, or undefined where they
+ * hold it: the one way a stored permission is asked here, for an operation that names one and for
+ * a clean-up alike.
+ */
+async function notHeld(
+  op: Accessed,
+  caller: Extract<RunCaller, { kind: "person" }>,
+  name: string
+): Promise<AccessAnswer | undefined> {
+  if (await caller.holds(name)) return undefined;
+  return refused(
+    actingPersonNotPermitted(caller.person.name, op.command.join(" "), [name])
+  );
 }
 
 /**
@@ -329,4 +349,43 @@ async function maintenanceAccess(
       by: caller.kind === "deployment" ? "deployment" : null,
     },
   };
+}
+
+/**
+ * A clean-up's access, core's fixed set alone, on the doors a clean-up may use: a person held to
+ * the stored permission it names, as `permission` is; no one only where the door paired no one
+ * with it (on the person's machine, a database the command line holds no one to).
+ */
+async function cleanupAccess(
+  op: Accessed,
+  door: Door,
+  caller: RunCaller,
+  permission: Extract<Accessed["permission"], { kind: "cleanup" }>
+): Promise<AccessAnswer> {
+  if (!mayClean(op)) {
+    return refused(operationNotTrusted(op.command, "cleanup"));
+  }
+  if (!CLEANUP_DOORS.includes(door)) {
+    return refused(operationDoorRefused(op.command, door, CLEANUP_DOORS));
+  }
+  if (caller.kind === "person") {
+    const unheld = await notHeld(op, caller, permission.name);
+    if (unheld !== undefined) return unheld;
+    return {
+      kind: "allowed",
+      access: {
+        kind: "cleanup",
+        reason: permission.reason,
+        by: caller.person,
+      },
+    };
+  }
+  if (caller.kind === "none") {
+    return {
+      kind: "allowed",
+      access: { kind: "cleanup", reason: permission.reason, by: null },
+    };
+  }
+  // The deployment holds no stored permission, and no clean-up runs in a deploy yet.
+  return refused(operationNeedsPerson(op.command));
 }

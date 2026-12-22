@@ -348,3 +348,73 @@ describe("the question asked before the site starts", () => {
     }
   });
 });
+
+describe("a clean-up on a database stamped production", () => {
+  // A retention pass, as the run path asks about one: its access is `cleanup`.
+  const CLEANUP = { cleanup: true } as const;
+
+  it.each(["production", "unreadable"] as const)(
+    "runs a clean-up that removes data for good on a database stamped %s, without the leave: its own consent guards it",
+    stamp => {
+      expect(
+        decide(
+          onThisMachine(stamp, "change", DESTROYS, {
+            ...CLEANUP,
+            plan: { items: 3, removesForGood: true },
+          })
+        )
+      ).toEqual(RUN);
+    }
+  );
+
+  it("still refuses the same run when it is not a clean-up (control)", () => {
+    expect(
+      decide(
+        onThisMachine("production", "change", DESTROYS, {
+          plan: { items: 3, removesForGood: true },
+        })
+      )
+    ).toMatchObject(REFUSED);
+    expect(
+      decide(
+        onThisMachine("production", "change", DESTROYS, {
+          cleanup: false,
+          plan: { items: 3, removesForGood: true },
+        })
+      )
+    ).toMatchObject(REFUSED);
+  });
+
+  it("offers no leave to a clean-up's command, and keeps it on another destroying command (control)", () => {
+    const destroying = {
+      doors: ["local"] as const,
+      level: "change" as const,
+      effects: DESTROYS,
+    };
+    expect(
+      mayRefuseForProductionStamp({
+        ...destroying,
+        permission: { kind: "cleanup" },
+      })
+    ).toBe(false);
+    expect(
+      mayRefuseForProductionStamp({
+        ...destroying,
+        permission: { kind: "permission" },
+      })
+    ).toBe(true);
+  });
+
+  it("asks nothing of a clean-up through any other door (the stamp is the local door's question)", () => {
+    // Through the site's command door the stamp is never asked, clean-up or not.
+    const input = onThisMachine("production", "change", DESTROYS, CLEANUP);
+    expect(decide({ ...input, door: "site", caller: "cli-sign-in" })).toEqual(
+      decide({
+        ...input,
+        door: "site",
+        caller: "cli-sign-in",
+        cleanup: false,
+      })
+    );
+  });
+});

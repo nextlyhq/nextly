@@ -205,10 +205,17 @@ function exitCodesOf(own: ListedOperation["exitCodes"]) {
  * @experimental
  */
 export function operationEntry(op: ListedOperation): CommandEntry {
+  // A clean-up names the permission a person is held to, and why it may run as no one elsewhere.
   const permission =
     op.permission.kind === "permission"
       ? { kind: "permission", name: op.permission.name }
-      : { kind: op.permission.kind, reason: op.permission.reason };
+      : op.permission.kind === "cleanup"
+        ? {
+            kind: "cleanup",
+            name: op.permission.name,
+            reason: op.permission.reason,
+          }
+        : { kind: op.permission.kind, reason: op.permission.reason };
   return {
     kind: "operation",
     id: op.id,

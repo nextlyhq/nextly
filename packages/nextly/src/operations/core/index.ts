@@ -18,6 +18,7 @@ import { JOBS_OPERATIONS } from "./jobs";
 import { PLUGINS_OPERATIONS } from "./plugins";
 import { SITES_OPERATIONS } from "./sites";
 import { TELEMETRY_OPERATIONS } from "./telemetry";
+import { WEBHOOKS_OPERATIONS } from "./webhooks";
 
 export const CORE_OPERATIONS: readonly OperationDefinition[] = [
   ...DISCOVER_OPERATIONS,
@@ -26,4 +27,5 @@ export const CORE_OPERATIONS: readonly OperationDefinition[] = [
   ...SITES_OPERATIONS,
   ...TELEMETRY_OPERATIONS,
   ...PLUGINS_OPERATIONS,
+  ...WEBHOOKS_OPERATIONS,
 ];

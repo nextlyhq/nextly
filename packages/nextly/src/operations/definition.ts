@@ -12,9 +12,12 @@
  * @module operations/definition
  * @experimental
  */
+import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
+
 import type { Nextly } from "../direct-api/nextly";
 import type { JsonValue } from "../direct-api/types/jobs";
 import type { ApprovalRequestView } from "../domains/agent-access/approvals/request-view";
+import type { SanitizedNextlyConfig } from "../shared/types/config";
 
 import type { OperationRunsContext } from "./long/runs";
 import type {
@@ -104,11 +107,26 @@ export interface OperationEffects {
  *   refused. Only core's `approvals.` operations may declare it.
  *   Experimental: its name and what it hands may change.
  *
+ * - `cleanup`: removes records that are past their use (a retention pass),
+ *   wherever the database settings reach. A person is held to the stored
+ *   permission it names, as `permission` is; on a database that is not on
+ *   the person's machine there is no one to hold to it, and it runs as no
+ *   one, guarded by its own dry run and data-loss consent. Only core's fixed
+ *   set of clean-ups may declare it. Experimental.
+ *
  * The kinds without a fixed permission each carry the reason, so a reader of
  * the list sees why no one permission is checked.
  */
 export type OperationPermission =
   | { readonly kind: "permission"; readonly name: string }
+  /** @experimental */
+  | {
+      readonly kind: "cleanup";
+      /** The stored permission a person must hold, spelled as stored (`update-webhooks`). */
+      readonly name: string;
+      /** Why it may run as no one on a database elsewhere. */
+      readonly reason: string;
+    }
   | {
       readonly kind:
         | "project"
@@ -226,6 +244,9 @@ export interface RunPerson {
  *   deploy, with access checks off; `by` says who asked for it (the person,
  *   the deployment, or no one while the database has no administrator yet).
  * - `project`: only files in the project; no site data at all.
+ * - `cleanup`: a clean-up, handed the database the door opened and nothing
+ *   else of the site; `by` is the person it was held to, or null on a
+ *   database that is not on the person's machine, where it runs as no one.
  *
  * @experimental
  */
@@ -236,7 +257,12 @@ export type OperationAccess =
       readonly reason: string;
       readonly by: RunPerson | "deployment" | null;
     }
-  | { readonly kind: "project"; readonly reason: string };
+  | { readonly kind: "project"; readonly reason: string }
+  | {
+      readonly kind: "cleanup";
+      readonly reason: string;
+      readonly by: RunPerson | null;
+    };
 
 /**
  * Something a run would set off beyond its own change, which a plan lists so
@@ -404,6 +430,19 @@ export interface OperationApprovalsContext {
 }
 
 /**
+ * What a clean-up's own code is given in place of the site: the database the
+ * door opened, with the system tables' names resolved, and the project's
+ * configuration it loaded. A plan is handed a view of the database that only
+ * reads.
+ *
+ * @experimental
+ */
+export interface OperationCleanupContext {
+  readonly database: DrizzleAdapter;
+  readonly config: SanitizedNextlyConfig;
+}
+
+/**
  * What an operation's own code is given: the door the run came through, how
  * it may reach the site's data, and the handle to reach it with.
  *
@@ -442,6 +481,14 @@ export interface OperationContext {
    * @experimental
    */
   readonly configPath?: string;
+  /**
+   * The database and configuration a clean-up works on: given only to an
+   * operation whose access is `cleanup`, by a door that opened the database
+   * for it. No such operation is given the site (`site` is null).
+   *
+   * @experimental
+   */
+  readonly cleanup?: OperationCleanupContext;
 }
 
 /**
@@ -513,6 +560,19 @@ export interface OperationDefinition<
    * operation counts as one that writes, since starting it records a run.
    */
   readonly long: Long;
+  /**
+   * For a clean-up only (`cleanup` permission): its result when the project's
+   * configuration switches it off (a retention policy set to `false`),
+   * answered from the configuration alone, before any database is named or
+   * opened; undefined while it is on. Left out, a clean-up always opens the
+   * database.
+   *
+   * @experimental
+   */
+  readonly switchedOff?: (
+    this: void,
+    config: SanitizedNextlyConfig
+  ) => SchemaOutput<Out> | undefined;
   /**
    * Set on an operation that can print a secret, such as a setup token: its command takes
    * `--reveal` and prints the secret only when given it. Left out on every other operation, whose

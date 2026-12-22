@@ -5,7 +5,8 @@
  * - `--data <json>`: the input as one JSON object;
  * - a field flag for each top-level field whose value is a string, a number or a yes/no, read
  *   from the JSON Schema the input schema publishes (Standard JSON Schema): `--title Spring`,
- *   `--count 3`, `--featured`. A field whose flag another flag of the command, or of the program,
+ *   `--count 3`, `--featured`. A field that takes either a yes or a text takes a flag whose value
+ *   may be left out: `--accept-data-loss` alone is yes, `--accept-data-loss=posts` the text. A field whose flag another flag of the command, or of the program,
  *   already answers to is given through `--data` (or that flag, for the shared ones below).
  *
  * The shared flags that are input (`--fields`, `--limit`, `--after`, `--all`, `--locale`,
@@ -30,8 +31,11 @@ export const INPUT_FLAG_HELP = Object.freeze({
   field: (name: string): string => `Set "${name}" in the input`,
 });
 
-/** The kinds of value a field flag takes. */
-type FieldKind = "string" | "number" | "boolean";
+/**
+ * The kinds of value a field flag takes. `optional-string` is a yes or a text: the flag alone is
+ * yes, and a value after it is the text.
+ */
+type FieldKind = "string" | "number" | "boolean" | "optional-string";
 
 /** What a command knows of its operation's input, from the schema's JSON Schema. */
 type InputShape =
@@ -122,9 +126,30 @@ function inputJsonSchema(schema: unknown): Record<string, unknown> | undefined {
   return publishedJsonSchema(schema, "input");
 }
 
+/**
+ * Whether `field` takes exactly a yes or a text: its `type` lists the two (`["boolean", "string"]`,
+ * as Zod publishes a union of the two), or `anyOf` holds one of each.
+ */
+function isSwitchOrText(field: Record<string, unknown>): boolean {
+  if (Array.isArray(field.type)) {
+    return (
+      field.type.length === 2 &&
+      field.type.includes("boolean") &&
+      field.type.includes("string")
+    );
+  }
+  const options = field.anyOf;
+  if (!Array.isArray(options) || options.length !== 2) return false;
+  const types = options.map(option =>
+    isRecord(option) && Object.keys(option).length === 1 ? option.type : null
+  );
+  return types.includes("boolean") && types.includes("string");
+}
+
 /** The kind of value a field flag for `field` takes, or undefined where no flag carries it. */
 function fieldKind(field: unknown): FieldKind | undefined {
   if (!isRecord(field)) return undefined;
+  if (isSwitchOrText(field)) return "optional-string";
   switch (field.type) {
     case "string":
       return "string";
@@ -205,8 +230,21 @@ function numberValue(value: string): number {
 }
 
 /** The option for the field `name`'s flag, typed as its kind of value. */
-function fieldOption(flag: string, name: string, kind: FieldKind): Option {
+function fieldOption(
+  flag: string,
+  name: string,
+  kind: FieldKind,
+  description: string | undefined
+): Option {
   if (kind === "boolean") return new Option(flag, INPUT_FLAG_HELP.field(name));
+  // What the flag alone means and what a value after it means differ, so it says both in the
+  // field's own words where its schema gives them.
+  if (kind === "optional-string") {
+    return new Option(
+      `${flag} [value]`,
+      description ?? INPUT_FLAG_HELP.field(name)
+    );
+  }
   const option = new Option(`${flag} <value>`, INPUT_FLAG_HELP.field(name));
   if (kind === "number") option.argParser(numberValue);
   return option;
@@ -219,7 +257,8 @@ function fieldOption(flag: string, name: string, kind: FieldKind): Option {
 function addFieldFlags(
   command: Command,
   shape: Extract<InputShape, { kind: "object" }>,
-  words: ReadonlySet<string>
+  words: ReadonlySet<string>,
+  descriptions: ReadonlyMap<string, string>
 ): Map<string, string> {
   const fieldFlags = new Map<string, string>();
   const taken = flagsTaken(command);
@@ -228,7 +267,7 @@ function addFieldFlags(
     if (words.has(name)) continue;
     const flag = flagFor(name);
     if (kind === undefined || flag === undefined || taken.has(flag)) continue;
-    const option = fieldOption(flag, name, kind);
+    const option = fieldOption(flag, name, kind, descriptions.get(name));
     command.addOption(option);
     taken.add(flag);
     fieldFlags.set(name, option.attributeName());
@@ -247,10 +286,11 @@ export function addInputFlags(
 ): void {
   if (operation.input === undefined) return;
   const shape = inputShapeOf(operation.input);
+  const descriptions = fieldDescriptions(operation.input);
   const positional = addPositionalArguments(
     command,
     operation.positional ?? [],
-    fieldDescriptions(operation.input),
+    descriptions,
     shape
   );
   const noFields =
@@ -258,7 +298,7 @@ export function addInputFlags(
   if (!noFields) command.option("--data <json>", INPUT_FLAG_HELP.data);
   const fieldFlags =
     shape.kind === "object" && !noFields
-      ? addFieldFlags(command, shape, new Set(positional))
+      ? addFieldFlags(command, shape, new Set(positional), descriptions)
       : new Map<string, string>();
   inputOfCommand.set(command, { shape, fieldFlags, positional });
 }

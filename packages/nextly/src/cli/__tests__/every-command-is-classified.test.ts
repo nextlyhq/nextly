@@ -66,7 +66,6 @@ describe("the local owner rule's classification", () => {
         "trash empty",
         "trash list",
         "trash restore",
-        "webhooks:prune",
         "workflow:move-stranded",
         "workflow:stranded",
       ].sort()
