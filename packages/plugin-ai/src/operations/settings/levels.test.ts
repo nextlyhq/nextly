@@ -78,3 +78,49 @@ describe("the AI settings' operations", () => {
     }
   });
 });
+
+describe("the settings summary operation's published output", () => {
+  /** A summary as the plugin answers it, every field filled. */
+  const SUMMARY = {
+    providers: [
+      {
+        id: "openai",
+        kind: "openai",
+        key: "environment",
+        variable: "OPENAI_API_KEY",
+        proposed: { fast: "gpt-6-luna" },
+      },
+    ],
+    kinds: [
+      {
+        kind: "openai",
+        keyOnly: true,
+        configLines: ['ai({ providers: [{ kind: "openai" }] }),'],
+      },
+    ],
+    roles: {
+      fast: null,
+      writer: null,
+      vision: null,
+      embedding: null,
+      image: null,
+    },
+    storedKeys: true,
+    budgets: [],
+    month: "2026-12",
+    spentMicroUsd: 0,
+  };
+
+  it("describes every field a summary carries, kinds included, as core reads it", async () => {
+    const show = contributed().find(op => op.id === "ai.settings");
+    if (show === undefined) throw new Error("not contributed");
+    const json = show.output["~standard"].jsonSchema?.output({
+      target: "draft-2020-12",
+    }) as { properties?: Record<string, unknown> } | undefined;
+    expect(Object.keys(json?.properties ?? {}).sort()).toEqual(
+      Object.keys(SUMMARY).sort()
+    );
+    const checked = await show.output["~standard"].validate(SUMMARY);
+    expect(checked.issues).toBeUndefined();
+  });
+});

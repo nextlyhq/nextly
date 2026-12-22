@@ -1,4 +1,5 @@
 import {
+  AI_SETTINGS_SUMMARY_SCHEMA,
   defineOperation,
   NextlyError,
   type OperationDefinition,
@@ -78,40 +79,6 @@ const MODEL = z.string().min(1).max(200);
 const ROLE = z.enum(AI_MODEL_ROLES);
 
 const TARGET = z.object({ provider: z.string(), model: z.string() });
-
-const SUMMARY = z.object({
-  providers: z.array(
-    z.object({
-      id: z.string(),
-      kind: z.string(),
-      key: z.enum(["environment", "stored", "stored-unreadable", "none"]),
-      variable: z.string().nullable(),
-      proposed: z.partialRecord(ROLE, z.string()),
-    })
-  ),
-  roles: z.record(
-    ROLE,
-    z
-      .object({
-        provider: z.string(),
-        model: z.string(),
-        setIn: z.enum(["config", "settings"]),
-        fallback: TARGET.nullable(),
-      })
-      .nullable()
-  ),
-  storedKeys: z.boolean(),
-  budgets: z.array(
-    z.object({
-      scope: z.enum(["site", "per-person", "task"]),
-      task: z.object({ owner: z.string(), name: z.string() }).nullable(),
-      limitMicroUsd: z.number(),
-      usedMicroUsd: z.number().nullable(),
-    })
-  ),
-  month: z.string(),
-  spentMicroUsd: z.number(),
-});
 
 /** A dollar amount as `--site-usd 20` takes it, or `none` for no budget. */
 const USD_OR_NONE = z
@@ -213,7 +180,8 @@ export function settingsOperations(runtime: AIRuntime): OperationDefinition[] {
     description:
       "Shows each AI provider and where its key comes from (the server's environment, saved here, or nowhere; never the key, nor any part of it), the model proposed and set for each role, whether keys may be saved here, the monthly budgets and this month's estimated spend. Reads the config and the site's records: it calls no AI provider and spends nothing.",
     input: z.object({}),
-    output: SUMMARY,
+    // The summary schema core reads it with: one shape, published as is.
+    output: AI_SETTINGS_SUMMARY_SCHEMA,
     level: "read",
     effects: READS,
     doors: [...DOORS],

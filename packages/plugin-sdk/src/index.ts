@@ -294,6 +294,16 @@ export { resolvedCollectionView } from "nextly";
 export { PLUGIN_CATEGORIES, isPluginCategory, pluginAdminSlug } from "nextly";
 
 /**
+ * The AI settings summary's schema: the one shape Nextly reads the summary
+ * of the plugin that provides AI with, for that plugin to declare as its
+ * settings operation's output, so the two never drift apart.
+ *
+ * @experimental Intended to be stable once the AI contract is; until then
+ *   its fields may change.
+ */
+export { AI_SETTINGS_SUMMARY_SCHEMA } from "nextly";
+
+/**
  * A plugin package's declaration: what the plugin needs, said in the `nextly`
  * key of its package.json so it can be read before any of its code runs.
  * `PluginPackageDeclaration` is its type and
