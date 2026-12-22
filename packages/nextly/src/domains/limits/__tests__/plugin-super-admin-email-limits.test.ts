@@ -104,6 +104,47 @@ describe("how often a plugin may email the owners", () => {
     expect(others).toEqual(["admitted", "admitted", "admitted", "admitted"]);
   });
 
+  it("admits a dedupe key once, refusing the second by it alone and spending no allowance", async () => {
+    const { limits } = setup();
+    expect(
+      (await limits.reserve("@acme/ai", "changed", 3, "generation-7")).status
+    ).toBe("admitted");
+    const again = await limits.reserve(
+      "@acme/ai",
+      "changed",
+      3,
+      "generation-7"
+    );
+    expect(again.status).toBe("refused");
+    expect(again.status === "refused" && again.refusedBy).toEqual(["dedupe"]);
+    // Two of the event's 3 are left: the refused one counted nothing.
+    expect(
+      (await limits.reserve("@acme/ai", "changed", 3, "generation-8")).status
+    ).toBe("admitted");
+    expect(
+      (await limits.reserve("@acme/ai", "changed", 3, "generation-9")).status
+    ).toBe("admitted");
+    // Another plugin's key of the same text is its own.
+    expect(
+      (await limits.reserve("@acme/other", "changed", 3, "generation-7")).status
+    ).toBe("admitted");
+  });
+
+  it("frees a dedupe key on release, so a send that never went can be tried again", async () => {
+    const { limits } = setup();
+    const first = await limits.reserve(
+      "@acme/ai",
+      "changed",
+      3,
+      "generation-7"
+    );
+    if (first.status !== "admitted") throw new Error("not admitted");
+    await limits.release(first.reservation);
+    expect(
+      (await limits.reserve("@acme/ai", "changed", 3, "generation-7")).status
+    ).toBe("admitted");
+  });
+
   it("gives the count back on release, so the next email is admitted", async () => {
     const { limits } = setup();
     const first = await limits.reserve("@acme/ai", "changed", 1);

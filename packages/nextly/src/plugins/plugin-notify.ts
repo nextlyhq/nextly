@@ -139,8 +139,8 @@ function siteSuperAdminEmailDeps(
       });
       return rows.length > 0;
     },
-    reserve: async (plugin, event, perDay) =>
-      (await limits()).reserve(plugin, event, perDay),
+    reserve: async (plugin, event, perDay, dedupeKey) =>
+      (await limits()).reserve(plugin, event, perDay, dedupeKey),
     release: async reservation => (await limits()).release(reservation),
     storeShared,
     transaction: work => adapter().transaction(work),

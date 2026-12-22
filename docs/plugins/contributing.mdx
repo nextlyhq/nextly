@@ -85,12 +85,14 @@ Core sends it, and enforces each of these rules itself:
 - **Owners only.** Every active super admin with an address gets one copy. Your plugin never sees
   an address; the result says only how many.
 - **Limited.** At most `perDay` (1 to 3) of an event, and 5 across all your events, in any 24
-  hours. A `dedupeKey` already sent for the event is skipped and costs nothing.
+  hours. A `dedupeKey` already sent for the event is skipped and costs nothing, even when two
+  calls with it arrive at once; a key is held for at least 30 days.
 - **Recorded.** Each email writes one row to the Activity log that only owners can read. It names
   your plugin, the event and how many owners, never the subject or the body.
 - **Plain text, prefixed.** The subject reads `[Your plugin's label] Your subject`, one line of at
   most 100 characters, and a footer names your package. A label containing "Nextly" outside the
-  `@nextlyhq/` scope is replaced by the package name. A body with HTML in it is refused.
+  `@nextlyhq/` scope, or one holding a link, is replaced by the package name. A body with HTML in it
+  is refused.
 - **No links but core's own.** A URL, `www.`, an email address or a host name other than the
   site's own is refused (file names such as `nextly.config.ts` are fine). Pass `adminPath`, a
   path under `/admin/`, and core adds the one link, on the site's own address.

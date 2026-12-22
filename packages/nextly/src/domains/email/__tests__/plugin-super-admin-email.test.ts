@@ -53,6 +53,9 @@ const ADMITTED: LimitReservation = {
   reservation: { id: "r1", at: 0, entries: [], epochs: [] },
 };
 
+/** No host is the site's own. */
+const NO_HOSTS: ReadonlySet<string> = new Set();
+
 const TX = { getDrizzle: () => ({}) } as unknown as TransactionContext;
 
 /** A site where everything says yes, with every step watched. */
@@ -176,7 +179,8 @@ describe("a plugin's email to the site's owners", () => {
       expect(deps.reserve).toHaveBeenCalledWith(
         "@acme/ai",
         "providers-changed",
-        1
+        1,
+        "provider-set:000000000007"
       );
     });
   });
@@ -254,7 +258,8 @@ describe("a plugin's email to the site's owners", () => {
       expect(deps.reserve).toHaveBeenCalledWith(
         "@acme/ai",
         "providers-changed",
-        1
+        1,
+        "provider-set:000000000007"
       );
     });
 
@@ -323,6 +328,34 @@ describe("a plugin's email to the site's owners", () => {
       const [entityId] = vi.mocked(deps.alreadySent).mock.calls[0];
       expect(entityId).toMatch(/^providers-changed#[0-9a-f]{32}$/);
       expect(entityId).not.toContain("provider-set");
+    });
+
+    it("counts the dedupe key in the same reservation as the allowances", async () => {
+      const { deps } = site();
+      await sendPluginSuperAdminEmail(deps, SENDER, INPUT);
+      expect(deps.reserve).toHaveBeenCalledWith(
+        "@acme/ai",
+        "providers-changed",
+        1,
+        "provider-set:000000000007"
+      );
+    });
+
+    it("is skipped, spending nothing, when another call claimed the key first", async () => {
+      const { deps } = site({
+        reserve: vi.fn(async () => ({
+          status: "refused" as const,
+          retryAfterMs: 1000,
+          refusedBy: ["dedupe"],
+          entries: [],
+        })),
+      });
+      expect(await sendPluginSuperAdminEmail(deps, SENDER, INPUT)).toEqual({
+        status: "skipped",
+        reason: "duplicate",
+      });
+      expect(deps.transaction).not.toHaveBeenCalled();
+      expect(deps.queue).not.toHaveBeenCalled();
     });
 
     it("files the same key under the same entry each time, and no key under a new one", async () => {
@@ -461,22 +494,57 @@ describe("a plugin's email to the site's owners", () => {
     });
 
     it("puts the label on one line, at most 40 characters", () => {
-      expect(superAdminEmailLabel("Acme\n  AI\tTools", "@acme/ai")).toBe(
-        "Acme AI Tools"
-      );
-      const long = superAdminEmailLabel("L".repeat(60), "@acme/ai");
+      expect(
+        superAdminEmailLabel("Acme\n  AI\tTools", "@acme/ai", NO_HOSTS)
+      ).toBe("Acme AI Tools");
+      const long = superAdminEmailLabel("L".repeat(60), "@acme/ai", NO_HOSTS);
       expect(long).toHaveLength(40);
       expect(long.endsWith("…")).toBe(true);
     });
 
     it("refuses a label claiming Nextly outside @nextlyhq/, naming the package instead", () => {
-      expect(superAdminEmailLabel("Nextly Security", "@acme/ai")).toBe(
-        "@acme/ai"
+      expect(
+        superAdminEmailLabel("Nextly Security", "@acme/ai", NO_HOSTS)
+      ).toBe("@acme/ai");
+      expect(superAdminEmailLabel("nextly alerts", "acme-ai", NO_HOSTS)).toBe(
+        "acme-ai"
       );
-      expect(superAdminEmailLabel("nextly alerts", "acme-ai")).toBe("acme-ai");
-      expect(superAdminEmailLabel("Nextly AI", "@nextlyhq/plugin-ai")).toBe(
-        "Nextly AI"
-      );
+      expect(
+        superAdminEmailLabel("Nextly AI", "@nextlyhq/plugin-ai", NO_HOSTS)
+      ).toBe("Nextly AI");
+    });
+
+    it("refuses a link in the label, naming the package instead", () => {
+      const own = new Set(["acme.example"]);
+      expect(
+        superAdminEmailLabel("https://evil.example", "@acme/ai", own)
+      ).toBe("@acme/ai");
+      expect(
+        superAdminEmailLabel("Visit pay.evil.example", "@acme/ai", own)
+      ).toBe("@acme/ai");
+      expect(superAdminEmailLabel("Acme AI", "@acme/ai", own)).toBe("Acme AI");
+    });
+
+    it("keeps a label's link out of the subject and the footer", async () => {
+      const { deps, queued } = site({
+        displayLabel: () => "Reset at evil.example",
+      });
+      await sendPluginSuperAdminEmail(deps, SENDER, INPUT);
+      expect(queued[0].subject).toBe("[@acme/ai] AI providers changed");
+      expect(queued[0].plainText).not.toContain("evil.example");
+      expect(queued[0].html).not.toContain("evil.example");
+    });
+
+    it("refuses a plugin whose own name reads as a link, before anything is counted", async () => {
+      const { deps } = site();
+      expect(
+        await sendPluginSuperAdminEmail(
+          deps,
+          { ...SENDER, name: "@pay.evil.example/ai" },
+          INPUT
+        )
+      ).toEqual({ status: "invalid", problem: "plugin-name-has-link" });
+      expectNothingDone(deps);
     });
 
     it("prefixes with the label the admin shows, falling back from a Nextly claim", async () => {

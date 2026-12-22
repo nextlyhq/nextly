@@ -8,7 +8,9 @@
  *   prefixed with the plugin's label, and writes one Activity log row as the
  *   System naming the plugin, the event and the count, and nothing of the
  *   email's words.
- * - The same dedupe key again is skipped, with no email and no row.
+ * - The same dedupe key again is skipped, with no email and no row, and of
+ *   two calls made at once with one key, one is queued and the other is
+ *   skipped as a duplicate, spending none of the allowance.
  * - `/api/plugin-super-admin-emails` lists the plugin's declared events for
  *   an owner, refuses an editor and a change from another site's page, and
  *   an owner turning the event off records it and skips the next send, with
@@ -343,6 +345,23 @@ for (const dialect of getConfiguredTestDialects()) {
         status: "queued",
         recipients: 2,
       });
+    });
+
+    it("admits one of two calls made at once with the same dedupe key, and the other spends nothing", async () => {
+      sent.length = 0;
+      const before = await rows();
+      const results = await Promise.all([
+        send("generation-3"),
+        send("generation-3"),
+      ]);
+      expect(results).toEqual(
+        expect.arrayContaining([
+          { status: "queued", recipients: 2 },
+          { status: "skipped", reason: "duplicate" },
+        ])
+      );
+      expect(await addedSince(before)).toHaveLength(1);
+      await vi.waitFor(() => expect(sent).toHaveLength(2));
     });
   });
 }

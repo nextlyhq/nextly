@@ -5,6 +5,8 @@
  * - **Per event:** the `perDay` a plugin declares for the event, 1 to 3, in
  *   a rolling 24 hours.
  * - **Per plugin:** 5 in a rolling 24 hours, across all of its events.
+ * - **Per dedupe key:** once in 30 days for one plugin's event, so two calls
+ *   with the same key at once admit one, and the other spends nothing.
  *
  * Both are reserved in one update of the site's limit store, so on the
  * database store every instance counts the same budget, decided atomically.
@@ -28,6 +30,9 @@ import {
 
 const DAY = 24 * 60 * 60 * 1000;
 
+/** How long a dedupe key is held: the longest window the store keeps. */
+const DEDUPE_WINDOW_MS = 30 * DAY;
+
 /** The most emails one plugin sends the owners in 24 hours, over all its events. */
 export const SUPER_ADMIN_EMAILS_PER_PLUGIN_PER_DAY = 5;
 
@@ -41,6 +46,14 @@ export type SuperAdminEmailsPerDay = 1 | 2 | 3;
 function eventRule(perDay: SuperAdminEmailsPerDay): string {
   return `event-${perDay}`;
 }
+
+/**
+ * The rule a dedupe key is claimed under. A reservation it refuses is a
+ * duplicate, not a call over its allowance.
+ *
+ * @experimental
+ */
+export const DEDUPE_RULE = "dedupe";
 
 /** The rules, by name. */
 const RULES: ReadonlyMap<string, LimitRule> = new Map<string, LimitRule>([
@@ -58,6 +71,10 @@ const RULES: ReadonlyMap<string, LimitRule> = new Map<string, LimitRule>([
       windows: [{ max: SUPER_ADMIN_EMAILS_PER_PLUGIN_PER_DAY, perMs: DAY }],
     },
   ],
+  [
+    DEDUPE_RULE,
+    { type: "window", windows: [{ max: 1, perMs: DEDUPE_WINDOW_MS }] },
+  ],
 ]);
 
 /** What separates a plugin's name from its event in a key: neither holds it. */
@@ -67,13 +84,15 @@ const KEY_SEPARATOR = "\u241f";
 export interface PluginSuperAdminEmailLimits {
   /**
    * Count one email of `event` by the plugin booted as `plugin`, against the
-   * event's allowance and the plugin's: admitted only when both have room,
-   * and counted on both then. Throws inside an open transaction.
+   * event's allowance and the plugin's, and claim `dedupeKey` where given:
+   * admitted only when every one has room, and counted on every one then,
+   * in one update. Throws inside an open transaction.
    */
   reserve(
     plugin: string,
     event: string,
-    perDay: SuperAdminEmailsPerDay
+    perDay: SuperAdminEmailsPerDay,
+    dedupeKey?: string
   ): Promise<LimitReservation>;
   /** Give back an admitted reservation, for an email that was never queued. */
   release(reservation: AdmittedReservation): Promise<LimitOutcome>;
@@ -96,7 +115,7 @@ export function createPluginSuperAdminEmailLimits(
     keyUse: "nextly plugin super-admin email keys",
   });
   return {
-    reserve: (plugin, event, perDay) =>
+    reserve: (plugin, event, perDay, dedupeKey) =>
       limiter.reserve([
         {
           rule: eventRule(perDay),
@@ -106,6 +125,17 @@ export function createPluginSuperAdminEmailLimits(
           count: "unanimous",
         },
         { rule: "plugin", key: plugin, count: "unanimous" },
+        // Claimed with the allowances, atomically: of two calls with one key,
+        // the store admits one, and the other is refused by this rule alone.
+        ...(dedupeKey === undefined
+          ? []
+          : [
+              {
+                rule: DEDUPE_RULE,
+                key: `${plugin}${KEY_SEPARATOR}${event}${KEY_SEPARATOR}${dedupeKey}`,
+                count: "unanimous" as const,
+              },
+            ]),
       ]),
     release: reservation => limiter.release(reservation),
     get shared() {

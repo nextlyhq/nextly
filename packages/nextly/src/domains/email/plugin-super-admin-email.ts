@@ -41,7 +41,10 @@ import type {
   AdmittedReservation,
   LimitReservation,
 } from "../limits/plugin-limiter";
-import type { SuperAdminEmailsPerDay } from "../limits/plugin-super-admin-email-limits";
+import {
+  DEDUPE_RULE,
+  type SuperAdminEmailsPerDay,
+} from "../limits/plugin-super-admin-email-limits";
 
 import { escapeHtml } from "./services/template-engine";
 
@@ -122,6 +125,7 @@ export type SuperAdminEmailProblem =
   | "body-has-link"
   | "bad-admin-path"
   | "bad-dedupe-key"
+  | "plugin-name-has-link"
   | "in-transaction";
 
 /** @experimental What `ctx.notify.superAdmins` came to. It never throws. */
@@ -315,7 +319,8 @@ function dedupeKeyProblem(key: unknown): boolean {
  */
 export function superAdminEmailLabel(
   displayLabel: string,
-  packageName: string
+  packageName: string,
+  ownHosts: ReadonlySet<string>
 ): string {
   const oneLine = (value: string) =>
     value
@@ -327,8 +332,11 @@ export function superAdminEmailLabel(
       .replace(/\s+/g, " ")
       .trim();
   let label = oneLine(displayLabel);
+  // A label is the plugin's own words too, so the link rule holds for it as
+  // for the subject and body.
   if (
     label === "" ||
+    hasLink(label, ownHosts) ||
     (/nextly/i.test(label) && !packageName.startsWith("@nextlyhq/"))
   ) {
     label = oneLine(packageName);
@@ -441,11 +449,15 @@ export interface PluginSuperAdminEmailDeps {
   owners(): Promise<Array<{ id: string; email: string }>>;
   /** Whether an email was filed under `entityId` already. */
   alreadySent(entityId: string): Promise<boolean>;
-  /** Count one email against the event's and the plugin's allowances. */
+  /**
+   * Count one email against the event's and the plugin's allowances, and
+   * claim its dedupe key, in one update.
+   */
   reserve(
     plugin: string,
     event: string,
-    perDay: SuperAdminEmailsPerDay
+    perDay: SuperAdminEmailsPerDay,
+    dedupeKey?: string
   ): Promise<LimitReservation>;
   /** Give a reservation back. */
   release(reservation: AdmittedReservation): Promise<unknown>;
@@ -553,6 +565,8 @@ type OutcomeLine = (
 interface CheckedCall {
   event: string;
   declaration: SuperAdminEmailDeclaration;
+  /** The label the subject is prefixed with, the link rule applied. */
+  label: string;
   subject: string;
   body: string;
 }
@@ -574,13 +588,28 @@ function checkedCall(
     return { problem: "undeclared-event" };
   }
   const ownHosts = deps.ownHosts();
+  // The footer names the plugin by the name it booted under, which is its
+  // own choice: one that reads as a link is refused like a body that holds
+  // one.
+  if (hasLink(sender.name, ownHosts))
+    return { problem: "plugin-name-has-link" };
   const subject = checkedSubject(input.subject, ownHosts);
   if ("problem" in subject) return subject;
   const body = checkedBody(input.body, ownHosts);
   if ("problem" in body) return body;
   if (dedupeKeyProblem(input.dedupeKey)) return { problem: "bad-dedupe-key" };
   if (adminPathProblem(input.adminPath)) return { problem: "bad-admin-path" };
-  return { event, declaration, subject: subject.subject, body: body.body };
+  return {
+    event,
+    declaration,
+    label: superAdminEmailLabel(
+      deps.displayLabel(sender.name),
+      sender.name,
+      ownHosts
+    ),
+    subject: subject.subject,
+    body: body.body,
+  };
 }
 
 /**
@@ -641,6 +670,31 @@ async function queueAll(
   }
 }
 
+/**
+ * What a reservation that was not admitted comes to, with its log level: a
+ * call refused by its dedupe key alone lost to another with the same key, so
+ * it is a duplicate, not over its allowance; any other refusal is the limit;
+ * a store that did not answer is unavailable.
+ */
+function notAdmitted(
+  reservation: Exclude<LimitReservation, { status: "admitted" }>
+): ["debug" | "warn", SuperAdminEmailResult] {
+  if (reservation.status === "unavailable") {
+    return ["warn", { status: "unavailable" }];
+  }
+  if (reservation.refusedBy.includes(DEDUPE_RULE)) {
+    return ["debug", { status: "skipped", reason: "duplicate" }];
+  }
+  return [
+    "warn",
+    {
+      status: "refused",
+      reason: "rate-limited",
+      retryAfterMs: reservation.retryAfterMs,
+    },
+  ];
+}
+
 /** The steps, in order, for `sendPluginSuperAdminEmail`. */
 async function send(
   deps: PluginSuperAdminEmailDeps,
@@ -665,27 +719,18 @@ async function send(
   }
   // The site as the email names it, read before anything is counted.
   const site = await deps.site();
-  // 9. The count, failing closed.
+  // 9. The count and the dedupe key's claim, in one update, failing closed.
   const reservation = await deps.reserve(
     sender.name,
     call.event,
-    call.declaration.perDay ?? 1
+    call.declaration.perDay ?? 1,
+    input.dedupeKey
   );
-  if (reservation.status === "refused") {
-    return line("warn", {
-      status: "refused",
-      reason: "rate-limited",
-      retryAfterMs: reservation.retryAfterMs,
-    });
-  }
-  if (reservation.status === "unavailable") {
-    return line("warn", { status: "unavailable" });
+  if (reservation.status !== "admitted") {
+    return line(...notAdmitted(reservation));
   }
   // 10. The row and the emails, in one transaction.
-  const label = superAdminEmailLabel(
-    deps.displayLabel(sender.name),
-    sender.name
-  );
+  const { label } = call;
   const message = superAdminEmailMessage({
     label,
     packageName: sender.name,
