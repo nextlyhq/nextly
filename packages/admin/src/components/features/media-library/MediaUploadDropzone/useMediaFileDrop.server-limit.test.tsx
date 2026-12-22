@@ -99,4 +99,13 @@ describe("the dropzone's size limit", () => {
       "File is too large (max 2 MB)",
     ]);
   });
+
+  it("refuses every file where the server leaves no room for one", async () => {
+    workspace.uploads = { maxFileSize: 0 };
+
+    const { dropped, limit } = await choose(1);
+
+    expect(limit.maxSize).toBe(0);
+    expect(dropped.accepted).toEqual([]);
+  });
 });

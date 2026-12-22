@@ -198,6 +198,45 @@ describe("an upload too large for the server or its host", () => {
     }
   });
 
+  it("names no number for an SVG the server finds too large: its own cap may be smaller", async () => {
+    answer = {
+      status: 400,
+      responseText: JSON.stringify({
+        error: {
+          code: "VALIDATION_ERROR",
+          message: "Validation failed.",
+          data: {
+            errors: [
+              {
+                path: "file",
+                code: "SIZE_EXCEEDED",
+                message: "This file is too large.",
+              },
+            ],
+          },
+        },
+      }),
+    };
+    const svg = new File(["<svg/>"], "logo.svg", { type: "image/svg+xml" });
+
+    await expect(
+      uploadMedia(svg, undefined, undefined, 4 * MB)
+    ).rejects.toThrow(/^File is too large$/);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(answer.responseText, {
+            status: 400,
+            headers: { "Content-Type": "application/json" },
+          })
+      )
+    );
+    await expect(replaceMediaFile("m1", svg, 4 * MB)).rejects.toThrow(
+      /^File is too large$/
+    );
+  });
+
   it("says it without a number where the limit isn't known", async () => {
     answer = { status: 413, responseText: "Request Entity Too Large" };
 

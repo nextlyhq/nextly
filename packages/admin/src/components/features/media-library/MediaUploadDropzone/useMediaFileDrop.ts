@@ -179,13 +179,17 @@ export function useMediaFileDrop({
   };
 }
 
-/** The smaller of two limits, either of which may be unknown or unset (0). */
+/**
+ * The smaller of a field's own limit, where it sets one (0 sets none), and the
+ * server's, where known. The server's is kept even at 0: a host's body limit
+ * that leaves no room beside the form's other parts takes no file at all.
+ */
 function smallestLimit(
-  a: number | undefined,
-  b: number | undefined
+  field: number | undefined,
+  server: number | undefined
 ): number | undefined {
-  const known = [a, b].filter(
-    (limit): limit is number => limit !== undefined && limit > 0
+  const known = [field && field > 0 ? field : undefined, server].filter(
+    (limit): limit is number => limit !== undefined
   );
   return known.length === 0 ? undefined : Math.min(...known);
 }

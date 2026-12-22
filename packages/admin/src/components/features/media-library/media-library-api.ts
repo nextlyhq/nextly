@@ -203,7 +203,7 @@ export async function replaceMediaFile(
     `/${encodeURIComponent(mediaId)}/replace`,
     { method: "POST", body: form }
   ).catch((error: unknown) => {
-    throw withFileReason(error, limit);
+    throw withFileReason(error, limit, file);
   });
   return body.item;
 }
