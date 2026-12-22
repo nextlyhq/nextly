@@ -211,6 +211,7 @@ function harness(
   const adds: string[] = [];
   let tests = 0;
   let sites = 0;
+  const starts: string[] = [];
   let depth = 0;
   const childOptions: AISetupOptions = { yes: true };
   const env = over.env ?? {};
@@ -280,8 +281,9 @@ function harness(
       );
       return child;
     },
-    onSite: async (_dryRun, work) => {
+    onSite: async (planOnly, work) => {
       sites += 1;
+      starts.push(planOnly ? "plan-only" : "full");
       if (over.noDatabase === true) {
         throw new Error("the site was started, and it has no database");
       }
@@ -336,7 +338,15 @@ function harness(
     gitKeeps: over.gitKeeps ?? (() => null),
     envFiles: () => [],
   };
-  return { deps, runs, adds, tests: () => tests, sites: () => sites, env };
+  return {
+    deps,
+    runs,
+    adds,
+    tests: () => tests,
+    sites: () => sites,
+    starts,
+    env,
+  };
 }
 
 /** The project's files and what each holds. */
@@ -809,6 +819,31 @@ describe("nextly ai setup on a site", () => {
     expect(outcome.result?.roles.slice(0, 2)).toEqual([
       { role: "fast", provider: "openai", model: "cfg", change: "config" },
       { role: "writer", provider: "openai", model: "saved", change: "kept" },
+    ]);
+  });
+
+  it("checks the person on a start that changes nothing, and never starts the site in full for one refused", async () => {
+    const { asker } = scripted({}, false);
+    const h = harness(asker, { manage: false });
+    await refusalOf(runSetup({ yes: true }, h.deps));
+    // A full start syncs code-first changes and follows workflows up: a
+    // refused run must not reach one.
+    expect(h.starts).toEqual(["plan-only"]);
+  });
+
+  it("starts the site in full only for the writes, once every check and plan passed", async () => {
+    const h = harness(scripted({}, false).asker, {
+      env: { OPENAI_API_KEY: FAKE_KEY },
+    });
+    await runSetup({ yes: true, test: false }, h.deps);
+    expect(h.starts).toEqual(["plan-only", "full"]);
+    expect(
+      h.runs.map(run => `${run.dryRun ? "plan" : "run"} ${run.operation}`)
+    ).toEqual([
+      "plan ai.roles.set",
+      "plan ai.roles.set",
+      "run ai.roles.set",
+      "run ai.roles.set",
     ]);
   });
 

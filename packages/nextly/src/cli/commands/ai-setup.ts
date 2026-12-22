@@ -459,7 +459,10 @@ async function setUpOnSite(
   deps: SetupDeps
 ): Promise<AISetupReport | "no-ai-plugin"> {
   const dryRun = options.dryRun === true;
-  return deps.onSite(dryRun, async site => {
+  // Every check and answer first, on a start that changes nothing (the
+  // schema as stored, no sync, no follow-ups): a refused or unauthorized
+  // run leaves the project as it was.
+  const checked = await deps.onSite(true, async site => {
     const status = await site.status();
     if (!status.configured) {
       if (status.reason === "turned-off") throw aiSetupTurnedOff();
@@ -489,47 +492,54 @@ async function setUpOnSite(
     for (const change of changes) {
       settled(await site.run(change.operation, change.input, true));
     }
-    // Every answer settled and every change planned: only now is anything
-    // written.
-    const key = (await settledKey.write?.()) ?? settledKey.key;
-    if (!dryRun) {
-      for (const change of changes) {
-        settled(await site.run(change.operation, change.input, false));
-      }
-    }
-    const runTest = !dryRun && options.test !== false && key.source !== "none";
-    const test = runTest ? await site.test() : null;
-    const nextSteps = [
-      ...(key.source === "none" && key.variable !== null
-        ? [
-            dryRun
-              ? `The key for ${key.variable} would be read from the environment, standard input (--key-stdin) or a hidden prompt, and written to ${key.file ?? ".env"}.`
-              : `Set ${key.variable} in ${localEnvFile(deps.root)} or your environment, then run \`nextly ai test\`.`,
-          ]
-        : []),
-      ...(key.variable !== null
-        ? [
-            `For a deploy, set ${key.variable} in your host's environment settings, never in a committed file.`,
-          ]
-        : []),
-      ...(!runTest && !dryRun && key.source !== "none"
-        ? ["Run `nextly ai test` to test the key and each role's model."]
-        : []),
-      "Check AI anytime with `nextly ai status`.",
-    ];
-    return {
-      target: "local",
-      dryRun,
-      package: { added: false, plan: null },
-      provider: { id: provider.id, kind: provider.kind },
-      key,
-      roles,
-      budget: { offered: true, ...budget },
-      test,
-      addToConfig: null,
-      nextSteps,
-    };
+    return { provider, settledKey, roles, budget, changes };
   });
+  if (checked === "no-ai-plugin" || "target" in checked) return checked;
+  const { provider, settledKey, roles, budget, changes } = checked;
+  // Every answer settled and every change planned: only now is anything
+  // written.
+  const key = (await settledKey.write?.()) ?? settledKey.key;
+  const runTest = !dryRun && options.test !== false && key.source !== "none";
+  // The writes, and Test my key, on a full start: only after every check.
+  const test =
+    dryRun || (changes.length === 0 && !runTest)
+      ? null
+      : await deps.onSite(false, async site => {
+          for (const change of changes) {
+            settled(await site.run(change.operation, change.input, false));
+          }
+          return runTest ? site.test() : null;
+        });
+  const nextSteps = [
+    ...(key.source === "none" && key.variable !== null
+      ? [
+          dryRun
+            ? `The key for ${key.variable} would be read from the environment, standard input (--key-stdin) or a hidden prompt, and written to ${key.file ?? ".env"}.`
+            : `Set ${key.variable} in ${localEnvFile(deps.root)} or your environment, then run \`nextly ai test\`.`,
+        ]
+      : []),
+    ...(key.variable !== null
+      ? [
+          `For a deploy, set ${key.variable} in your host's environment settings, never in a committed file.`,
+        ]
+      : []),
+    ...(!runTest && !dryRun && key.source !== "none"
+      ? ["Run `nextly ai test` to test the key and each role's model."]
+      : []),
+    "Check AI anytime with `nextly ai status`.",
+  ];
+  return {
+    target: "local",
+    dryRun,
+    package: { added: false, plan: null },
+    provider: { id: provider.id, kind: provider.kind },
+    key,
+    roles,
+    budget: { offered: true, ...budget },
+    test,
+    addToConfig: null,
+    nextSteps,
+  };
 }
 
 /**
