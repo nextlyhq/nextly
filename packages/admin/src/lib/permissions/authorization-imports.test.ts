@@ -10,7 +10,15 @@
  *
  * @module lib/permissions/authorization-imports.test
  */
-import { existsSync, readFileSync, statSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -135,5 +143,36 @@ describe("the permission checks' imports", () => {
     // The control: the walk reads past the file itself.
     expect(reached).toContain("constants/routes.ts");
     expect(reached.filter(file => file.startsWith("pages/"))).toEqual([]);
+  });
+
+  it("follows a dynamic import to a page, however its address is written", () => {
+    // The guard's other half: a regression that stopped following `import()` would leave the
+    // case above passing. The fixture is written outside the source, so nothing imports it and
+    // no build or audit reads it; its `@admin/` addresses resolve into the source all the same.
+    const folder = mkdtempSync(path.join(tmpdir(), "authorization-imports-"));
+    try {
+      const entry = path.join(folder, "dynamic-imports.ts");
+      writeFileSync(
+        entry,
+        [
+          'export const plain = () => import("@admin/pages/(auth)/login");',
+          'export const escaped = () => import("@admin/\\u0070ages/(auth)/register");',
+          "export const template = () => import(`@admin/pages/(auth)/setup`);",
+        ].join("\n"),
+        { flag: "wx" }
+      );
+      const reached = [...reachableFrom(entry)].map(file =>
+        path.relative(SRC, file).split(path.sep).join("/")
+      );
+      expect(reached).toEqual(
+        expect.arrayContaining([
+          "pages/(auth)/login.tsx",
+          "pages/(auth)/register.tsx",
+          "pages/(auth)/setup.tsx",
+        ])
+      );
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
   });
 });
