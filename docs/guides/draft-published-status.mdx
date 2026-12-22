@@ -189,6 +189,8 @@ const current = await nextly.findByID({
   collection: "pages",
   id: page.id,
   locale: "*",
+  // Every state, so a draft main row with live translations is read too.
+  status: "all",
   user,
 });
 
