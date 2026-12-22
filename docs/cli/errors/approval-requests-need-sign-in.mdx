@@ -9,10 +9,13 @@ The command reads or withdraws the approval requests of a command-line sign-in a
 
 A run on a live site that needs a person's approval waits there as an approval request, kept under the command-line sign-in it was made through and the agent passes made from that sign-in. `nextly approvals list`, `get` and `reject` read and take back only those requests, through the site's command door. An API key makes no approval request, so it has none to read, and the call is refused with exit code 2 rather than answered with an empty list.
 
+`nextly api-keys request` is refused under the same code when it comes with an API key, an agent's or not: it asks for a key through an approval request, which only a command-line sign-in or one of its agent passes makes, and an API key never makes another key. It is refused before anything is planned or asked for.
+
 ## Fix
 
 - Sign in to the site with `nextly login <url>`, then run it with `--site <name>`.
 - An agent working for you can run it with the agent pass made from your sign-in: it reads the same requests.
+- For `nextly api-keys request`, ask with an agent pass, or make the key yourself in the admin, under API keys.
 
 ## Example
 
