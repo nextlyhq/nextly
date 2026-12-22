@@ -250,6 +250,27 @@ describe("the first step", () => {
     search.remove();
   });
 
+  it("takes focus from that search typed in and put back exactly as it was", async () => {
+    // The one case the rule cannot tell apart: what the search holds is read,
+    // not each key, so a word typed and deleted again before the collections
+    // arrive leaves it as it was, and focus goes on to the picker.
+    let answer = (_collections: readonly LoopCollection[]): void => {};
+    const listing = new Promise<readonly LoopCollection[]>(resolve => {
+      answer = resolve;
+    });
+    const search = document.createElement("input");
+    search.value = "collection list";
+    document.body.append(search);
+    search.focus();
+    mount({ listing });
+    search.value = "collection listx";
+    search.value = "collection list";
+    answer([POSTS, AUTHORS]);
+    await settled();
+    expect(document.activeElement?.textContent).toBe("Authors");
+    search.remove();
+  });
+
   it("still takes focus from the control it was opened from", async () => {
     let answer = (_collections: readonly LoopCollection[]): void => {};
     const listing = new Promise<readonly LoopCollection[]>(resolve => {
