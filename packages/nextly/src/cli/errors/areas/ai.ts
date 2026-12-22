@@ -373,6 +373,18 @@ export function aiSetupEnvFileUnsafe(file: string, reason: string): CliError {
 }
 
 /**
+ * An env file git already tracks: ignoring it now doesn't stop git keeping
+ * it, so the way out is different.
+ */
+export function aiSetupEnvFileTracked(file: string): CliError {
+  return new CliError("AI_SETUP_ENV_FILE_UNSAFE", {
+    what: `${SETUP} won't write a key into ${file}: git tracks it. Nothing was written.`,
+    why: "A key in a file git keeps is a key in the repository's history, pushed wherever it goes. Adding a tracked file to .gitignore doesn't stop git keeping it.",
+    next: `Stop git tracking it (\`git rm --cached ${file}\`, which keeps the file on disk) and add it to .gitignore, or set the key in your shell's environment, then run \`nextly ai setup\` again.`,
+  });
+}
+
+/**
  * An env file setup can't edit with certainty: nothing is written, and the
  * line to add by hand is given, with the file, never the key.
  */

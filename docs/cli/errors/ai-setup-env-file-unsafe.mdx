@@ -11,7 +11,8 @@ description: "`nextly ai setup` would have written a key into an environment fil
 
 ## Fix
 
-- Add the file to `.gitignore`, or create `.env.local`, which Next.js reads first.
+- If git doesn't ignore the file, add it to `.gitignore`, or create `.env.local`, which Next.js reads first.
+- If git already tracks the file, adding it to `.gitignore` isn't enough: stop git tracking it with `git rm --cached <file>` (the file stays on disk), then add it to `.gitignore`.
 - Or set the key in your shell's environment instead.
 - Run `nextly ai setup` again.
 

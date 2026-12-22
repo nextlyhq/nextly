@@ -28,6 +28,7 @@ import { dirname, isAbsolute, join, relative } from "node:path";
 import { parse } from "dotenv";
 
 import {
+  aiSetupEnvFileTracked,
   aiSetupEnvFileUnsafe,
   aiSetupEnvLineByHand,
   aiSetupEnvValueDiffers,
@@ -88,7 +89,7 @@ function checkEnvFile(root: string, file: string, gitKeeps: GitKeeps): void {
     }
   }
   const kept = gitKeeps(file);
-  if (kept === "tracked") throw aiSetupEnvFileUnsafe(file, "git tracks it");
+  if (kept === "tracked") throw aiSetupEnvFileTracked(file);
   if (kept === "not-ignored") {
     throw aiSetupEnvFileUnsafe(file, "git doesn't ignore it");
   }

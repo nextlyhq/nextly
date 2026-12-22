@@ -722,6 +722,15 @@ describe("nextly ai setup and the key", () => {
     expect(h.runs.filter(run => !run.dryRun)).toEqual([]);
   });
 
+  it("tells how to stop git tracking a tracked env file, which ignoring alone doesn't", async () => {
+    const h = harness(nobody(), { stdin: FAKE_KEY, gitKeeps: () => "tracked" });
+    const error = await refusalOf(
+      runSetup({ keyStdin: true, yes: true }, h.deps)
+    );
+    expect(error.code).toBe("AI_SETUP_ENV_FILE_UNSAFE");
+    expect(error.next).toContain("git rm --cached .env");
+  });
+
   it("refuses a file git tracks or doesn't ignore, writing nothing", async () => {
     for (const kept of ["tracked", "not-ignored"] as const) {
       const h = harness(nobody(), { stdin: FAKE_KEY, gitKeeps: () => kept });
