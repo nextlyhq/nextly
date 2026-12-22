@@ -64,8 +64,18 @@ export interface InstructionsSite {
   readonly self: PluginContext["self"];
 }
 
-/** The most rows one read of the instructions takes: every row a site has, in practice. */
-const READ_LIMIT = 1_000;
+/**
+ * The rows one page of a read asks for. Core caps a page at its own limit
+ * whatever is asked, so a read follows the pages it answers until the last,
+ * never trusting one page to be the whole list.
+ */
+const PAGE_SIZE = 500;
+
+/**
+ * The most pages one read follows: far past any site's instructions (one per
+ * field of every collection), a bound only against a page that never ends.
+ */
+const MAX_PAGES = 1_000;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -174,19 +184,37 @@ export function instructionsStore(site: InstructionsSite): InstructionsStore {
   const collections = site.services.collections;
   const slug = slugOf(site);
 
-  const readKeys = async (keys: readonly string[]) => {
-    if (keys.length === 0) return [];
-    const found = await collections.listEntries(
-      slug,
-      {
-        where: { partKey: { in: [...keys] } },
-        depth: 0,
-        pagination: { limit: keys.length, page: 1 },
-      },
-      { as: "system" }
+  /**
+   * Every row `where` matches (every row, without one), ordered by key,
+   * page by page until core says there are no more. The one way the store
+   * lists rows, so no read stops at a page's limit.
+   */
+  const listRows = async (where?: Record<string, unknown>) => {
+    const rows: StoredInstruction[] = [];
+    for (let page = 1; page <= MAX_PAGES; page += 1) {
+      const found = await collections.listEntries(
+        slug,
+        {
+          ...(where === undefined ? {} : { where }),
+          depth: 0,
+          // By the unique key, so pages neither skip nor repeat a row.
+          sort: { field: "partKey", direction: "asc" },
+          pagination: { limit: PAGE_SIZE, page },
+        },
+        { as: "system" }
+      );
+      rows.push(...found.data.flatMap(entry => rowOf(entry) ?? []));
+      if (!found.pagination.hasMore || found.data.length === 0) break;
+    }
+    // Ordered here too: a database's collation may order keys its own way,
+    // and every dialect answers the same list.
+    return rows.sort((a, b) =>
+      a.partKey < b.partKey ? -1 : a.partKey > b.partKey ? 1 : 0
     );
-    return found.data.flatMap(entry => rowOf(entry) ?? []);
   };
+
+  const readKeys = async (keys: readonly string[]) =>
+    keys.length === 0 ? [] : listRows({ partKey: { in: [...keys] } });
 
   const rowAt = async (key: string) => (await readKeys([key]))[0];
 
@@ -198,24 +226,7 @@ export function instructionsStore(site: InstructionsSite): InstructionsStore {
   });
 
   return {
-    readAll: async () => {
-      const found = await collections.listEntries(
-        slug,
-        {
-          depth: 0,
-          sort: { field: "partKey", direction: "asc" },
-          pagination: { limit: READ_LIMIT, page: 1 },
-        },
-        { as: "system" }
-      );
-      // Ordered here too: a database's collation may order keys its own
-      // way, and every dialect answers the same list.
-      return found.data
-        .flatMap(entry => rowOf(entry) ?? [])
-        .sort((a, b) =>
-          a.partKey < b.partKey ? -1 : a.partKey > b.partKey ? 1 : 0
-        );
-    },
+    readAll: () => listRows(),
     readKeys,
     save: async (values, by) => {
       const write = async (row: StoredInstruction | undefined) => {

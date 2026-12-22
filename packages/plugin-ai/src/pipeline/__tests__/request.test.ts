@@ -68,6 +68,8 @@ function ownerSite(): PluginContext {
       data: OWNER_ROWS.filter(row =>
         (query.where?.partKey?.in ?? []).includes(row.partKey)
       ),
+      // One page holds them all.
+      pagination: { hasMore: false },
     });
   return {
     services: { collections: { listEntries } },
