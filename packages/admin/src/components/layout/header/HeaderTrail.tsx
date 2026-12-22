@@ -32,6 +32,8 @@ import { cn } from "@admin/lib/utils";
 
 import { useMountRegistry } from "../lib/mount-registry";
 
+import { UNFOLDED_BAR_ONLY } from "./bar-fold";
+
 /**
  * One step of the trail above the page on screen: a link to its page, or its
  * name alone where it opens nothing for the reader.
@@ -454,7 +456,11 @@ export function BarTrail({
   const shownRow = compact ? "inline-flex" : NARROW_SHOWN_ROW;
   const backStep = compact ? BACK_STEP_COMPACT : BACK_STEP_WIDE;
   return (
-    <nav aria-label="Breadcrumb" className="min-w-0">
+    // Never drawn past its own box: what the trail cannot fit is cut at its
+    // edge rather than drawn over what sits beside it in the bar (a
+    // document's language, its status). Sideways only, so a focused step's
+    // ring above and below it still shows.
+    <nav aria-label="Breadcrumb" className="min-w-0 overflow-x-clip">
       <ol className="flex min-w-0 items-center gap-1.5 text-[13px] text-muted-foreground">
         {steps.map((step, index) => {
           const isBack = index === back.index;
@@ -466,7 +472,12 @@ export function BarTrail({
                 // The way back's size (`backStep`); the outer steps are short
                 // and keep theirs.
                 isBack ? backStep : outerStepClass(step),
-                !isBack && narrow.hidden
+                !isBack && narrow.hidden,
+                // Where the bar folds for a document's controls, the trail has
+                // under a third of the room: the steps before the way back
+                // step aside, so the way back and the page's name have the
+                // room to show, cut short with their whole text a tooltip.
+                !isBack && back.index !== -1 && UNFOLDED_BAR_ONLY
               )}
             >
               <TrailStep

@@ -64,6 +64,13 @@ const COULD_NOT_STORE = /could not store/i;
 const DIALECTS = getConfiguredTestDialects().filter(
   (dialect): dialect is "postgresql" | "mysql" => dialect !== "sqlite"
 );
+// PostgreSQL and MySQL only: SQLite has no logins. A run configured with neither still reports the
+// case, skipped, rather than a file with no suite in it, which Vitest fails.
+if (DIALECTS.length === 0) {
+  describe("a Single with no document, read on a read-only login", () => {
+    it.skip("needs PostgreSQL or MySQL", () => undefined);
+  });
+}
 
 describe.each(DIALECTS)(
   "a Single with no document, read on a read-only login (%s)",

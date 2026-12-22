@@ -1,0 +1,26 @@
+---
+title: AI_SETUP_ENV_FILE_UNSAFE
+description: "`nextly ai setup` would have written a key into an environment file that git tracks or doesn't ignore, or that is a link out of the project, so nothing was written."
+---
+
+## Cause
+
+`nextly ai setup` would have written a key into an environment file that git tracks or doesn't ignore, or that is a link out of the project, so nothing was written.
+
+`nextly ai setup` writes the key into the environment file Next.js reads the variable from: `.env.local` where there is one, else `.env`; a file read ahead of it that already has a line for the variable (such as `.env.development.local`); or, in test mode, `.env.test.local`. It refuses a file git tracks or doesn't ignore, since a key in a file git keeps is a key in the repository's history, and a link that leads out of the project.
+
+## Fix
+
+- If git doesn't ignore the file, add it to `.gitignore`, or create `.env.local`, which Next.js reads first.
+- If git already tracks the file, adding it to `.gitignore` isn't enough: stop git tracking it with `git rm --cached <file>` (the file stays on disk), then add it to `.gitignore`.
+- Or set the key in your shell's environment instead.
+- Run `nextly ai setup` again.
+
+## Example
+
+```text
+✗ `nextly ai setup` won't write a key into .env: git doesn't ignore it. Nothing was written.
+  Why:  A key in a file git keeps is a key in the repository's history, pushed wherever it goes; a link out of the project writes somewhere the project doesn't own.
+  Next: Add .env to .gitignore (or create .env.local, which Next.js reads first and which is ignored by default), or set the key in your shell's environment, then run `nextly ai setup` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-setup-env-file-unsafe  (AI_SETUP_ENV_FILE_UNSAFE)
+```

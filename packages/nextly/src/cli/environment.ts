@@ -235,6 +235,16 @@ export function environmentFilesRead(): string[] {
 }
 
 /**
+ * The mode this run's environment files were read for, which decides which
+ * of them the loader reads (`.env.local` not in test mode); `undefined`
+ * when no environment was loaded, as in a test that calls a command
+ * directly.
+ */
+export function environmentMode(): CliMode | undefined {
+  return current?.mode;
+}
+
+/**
  * The folder this run's environment files were read from, which is where its
  * database settings came from; `undefined` when no environment was loaded, as
  * in a test that calls a command directly.

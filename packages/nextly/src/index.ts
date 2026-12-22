@@ -785,6 +785,10 @@ export {
   type AdminPlaces,
   type CoreAdminPlaceId,
 } from "./plugins";
+// The AI settings summary's schema, the one shape core reads a provider's
+// summary with and the AI plugin's settings operation publishes as its
+// output. @experimental while the AI contract settles.
+export { AI_SETTINGS_SUMMARY_SCHEMA } from "./domains/ai/ai-settings-summary";
 // The site's own origin while a request is handled, for a plugin judging
 // what the request writes. @experimental while the address rule settles.
 export { currentSiteOrigin } from "./shared/lib/get-base-url";
