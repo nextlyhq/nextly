@@ -22,6 +22,8 @@
  *
  * @module plugins/validate-settings-pages
  */
+import type { NextlyError } from "../errors/nextly-error";
+
 import type { PluginDefinition } from "./plugin-context";
 import { pluginSettingsPageAddress } from "./plugin-slug";
 import { resolutionError } from "./resolution-error";
@@ -38,63 +40,96 @@ function isText(value: unknown): value is string {
   return typeof value === "string" && value.trim() !== "";
 }
 
+/** Why one declared group cannot stand: its refusal's reason and wording. */
+interface GroupProblem {
+  reason: string;
+  /** What follows `Plugin "<name>" ` in the refusal. */
+  text: string;
+}
+
+/** The refusal of a group whose id is not one URL segment. */
+function malformedIdProblem(id: unknown): GroupProblem {
+  return {
+    reason: "settings-group-id-invalid",
+    text:
+      `declares a settings group whose id (${JSON.stringify(id)}) is not ` +
+      `lower-case letters, digits and single dashes starting with a ` +
+      `letter, as "ai".`,
+  };
+}
+
+/**
+ * A problem with a group whose id is well formed: an address core's own
+ * Settings pages use, no label, an `after` that is no id, or a repeat.
+ */
+function groupProblem(
+  group: { label?: unknown; after?: unknown },
+  id: string,
+  declared: ReadonlySet<string>
+): GroupProblem | undefined {
+  if (CORE_SETTINGS_SEGMENTS.includes(id)) {
+    return {
+      reason: "settings-group-id-taken",
+      text:
+        `declares settings group "${id}", which the admin's own Settings ` +
+        `pages use at /admin/settings/${id}. Choose another id.`,
+    };
+  }
+  if (!isText(group.label)) {
+    return {
+      reason: "settings-group-label-missing",
+      text: `declares settings group "${id}" with no label.`,
+    };
+  }
+  if (group.after !== undefined && !isText(group.after)) {
+    return {
+      reason: "settings-group-after-invalid",
+      text: `declares settings group "${id}" whose "after" is not a group id.`,
+    };
+  }
+  if (declared.has(id)) {
+    return {
+      reason: "settings-group-duplicate",
+      text: `declares settings group "${id}" twice.`,
+    };
+  }
+  return undefined;
+}
+
+/** One group's refusal, naming the plugin and the group as declared. */
+function groupRefusal(
+  plugin: PluginDefinition,
+  problem: GroupProblem,
+  id: unknown
+): NextlyError {
+  return resolutionError(
+    problem.reason,
+    `Plugin "${plugin.name}" ${problem.text}`,
+    { plugin: plugin.name, group: id }
+  );
+}
+
 /** The ids of the groups one plugin declares, refusing a malformed one. */
 function declaredGroups(plugin: PluginDefinition): Set<string> {
   const ids = new Set<string>();
   for (const group of plugin.contributes?.admin?.settingsGroups ?? []) {
     const id: unknown = group.id;
     if (typeof id !== "string" || !SEGMENT.test(id)) {
-      throw resolutionError(
-        "settings-group-id-invalid",
-        `Plugin "${plugin.name}" declares a settings group whose id ` +
-          `(${JSON.stringify(id)}) is not lower-case letters, digits and ` +
-          `single dashes starting with a letter, as "ai".`,
-        { plugin: plugin.name, group: id }
-      );
+      throw groupRefusal(plugin, malformedIdProblem(id), id);
     }
-    if (CORE_SETTINGS_SEGMENTS.includes(id)) {
-      throw resolutionError(
-        "settings-group-id-taken",
-        `Plugin "${plugin.name}" declares settings group "${id}", which the ` +
-          `admin's own Settings pages use at /admin/settings/${id}. Choose ` +
-          `another id.`,
-        { plugin: plugin.name, group: id }
-      );
-    }
-    if (!isText(group.label)) {
-      throw resolutionError(
-        "settings-group-label-missing",
-        `Plugin "${plugin.name}" declares settings group "${id}" with no label.`,
-        { plugin: plugin.name, group: id }
-      );
-    }
-    const after: unknown = group.after;
-    if (after !== undefined && !isText(after)) {
-      throw resolutionError(
-        "settings-group-after-invalid",
-        `Plugin "${plugin.name}" declares settings group "${id}" whose ` +
-          `"after" is not a group id.`,
-        { plugin: plugin.name, group: id }
-      );
-    }
-    if (ids.has(id)) {
-      throw resolutionError(
-        "settings-group-duplicate",
-        `Plugin "${plugin.name}" declares settings group "${id}" twice.`,
-        { plugin: plugin.name, group: id }
-      );
-    }
+    const problem = groupProblem(group, id, ids);
+    if (problem !== undefined) throw groupRefusal(plugin, problem, id);
     ids.add(id);
   }
   return ids;
 }
 
-/** Why a page cannot be hosted, or undefined where it can. */
-function pageProblem(
-  page: Record<string, unknown>,
+/** Why a page's group or path cannot hold it, or undefined where they can. */
+function pageAddressProblem(
+  group: unknown,
+  path: unknown,
   groups: ReadonlySet<string>
 ): string | undefined {
-  const { group, path, label, component, icon, order } = page;
   if (typeof group !== "string" || !groups.has(group)) {
     return (
       `names group ${JSON.stringify(group)}, which it does not declare in ` +
@@ -107,17 +142,32 @@ function pageProblem(
       `digits and single dashes starting with a letter, as "models"`
     );
   }
+  return undefined;
+}
+
+/** Why a page's label, component, icon or order is unusable, if one is. */
+function pageFieldsProblem(page: Record<string, unknown>): string | undefined {
+  const { label, component, icon, order } = page;
   if (!isText(label)) return "has no label";
   if (!isText(component)) return "names no component";
-  if (icon !== undefined && !isText(icon))
+  if (icon !== undefined && !isText(icon)) {
     return "has an icon that is not a name";
-  if (
-    order !== undefined &&
-    !(typeof order === "number" && Number.isFinite(order))
-  ) {
+  }
+  const isNumber = typeof order === "number" && Number.isFinite(order);
+  if (order !== undefined && !isNumber) {
     return "has an order that is not a number";
   }
   return undefined;
+}
+
+/** Why a page cannot be hosted, or undefined where it can. */
+function pageProblem(
+  page: Record<string, unknown>,
+  groups: ReadonlySet<string>
+): string | undefined {
+  return (
+    pageAddressProblem(page.group, page.path, groups) ?? pageFieldsProblem(page)
+  );
 }
 
 export function validatePluginSettingsPages(

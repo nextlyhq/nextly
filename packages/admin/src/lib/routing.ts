@@ -22,6 +22,7 @@ import { hostedSettingsGroupOf } from "./plugins/hosted-settings";
 import {
   arePluginPagesKnown,
   settingsGroupStanding,
+  type SettingsGroupStanding,
   isPluginPageAddress,
   matchPluginPage,
   type RegisteredPluginPage,
@@ -335,19 +336,31 @@ function unregisteredHostedSettingsRoute(
   if (!arePluginPagesKnown()) {
     return { ...base, Component: () => React.createElement(PluginPageHold) };
   }
-  const standing = settingsGroupStanding(group);
+  const screen = screenForGroup(group, settingsGroupStanding(group));
+  return screen === undefined ? undefined : { ...base, ...screen };
+}
+
+/**
+ * What an address under a Settings group that no page of it matched draws,
+ * by the group's standing: no access where pages are withheld from the
+ * reader, nothing (not found) under a hosted or core group, and otherwise the
+ * page saying a plugin is needed, naming it where it is installed but off.
+ */
+function screenForGroup(
+  group: string,
+  standing: SettingsGroupStanding | undefined
+): Pick<RouteResult, "Component" | "screenName"> | undefined {
   if (standing?.kind === "withheld") {
     return {
-      ...base,
       Component: () => React.createElement(NoAccessPage),
       screenName: NO_ACCESS_SCREEN,
     };
   }
-  if (standing?.kind === "hosted" || standing?.kind === "core")
+  if (standing?.kind === "hosted" || standing?.kind === "core") {
     return undefined;
+  }
   const disabledPlugin = standing?.kind === "disabled" ? standing.plugin : null;
   return {
-    ...base,
     Component: () =>
       React.createElement(PluginSettingsMissingPage, { group, disabledPlugin }),
     screenName: PLUGIN_SETTINGS_MISSING_SCREEN,
