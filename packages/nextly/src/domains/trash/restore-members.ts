@@ -341,6 +341,25 @@ export interface MemberPutBackContext {
   held: HeldRelations;
   /** How the database compares ids ({@link idFolding}). */
   fold: IdFold;
+  /** The members' collections the caller may not read ({@link membersUnread}), never named. */
+  unread: ReadonlySet<string>;
+}
+
+/** What a field of an entry the deletion took is labelled under, where its collection is not named. */
+const DELETED_WITH_LABEL = "deletedWith";
+
+/**
+ * How a restore's answer names a field of an entry the deletion took: under
+ * its collection's slug where the caller may read that collection, and under
+ * `deletedWith` where it may not, so no answer names a collection the caller
+ * may not read.
+ */
+export function memberFieldLabel(
+  slug: string,
+  unread: ReadonlySet<string>
+): (field: string) => string {
+  const under = unread.has(slug) ? DELETED_WITH_LABEL : slug;
+  return field => `${under}.${field}`;
 }
 
 /**
@@ -368,6 +387,8 @@ export interface EntryPutBack {
 type PutBackStep = EntryPutBack & {
   ownTable: string | undefined;
   label: (field: string) => string;
+  /** Whether a refusal may name its collection: the caller may read it. */
+  named: boolean;
 };
 
 /** `member` as a step of the put-back. */
@@ -386,7 +407,8 @@ function memberStep(
       targetKey(member.slug, member.kept.entryId, context.fold)
     ),
     ownTable: member.kept.tableName,
-    label: field => `${member.slug}.${field}`,
+    label: memberFieldLabel(member.slug, context.unread),
+    named: !context.unread.has(member.slug),
   };
 }
 
@@ -456,7 +478,11 @@ async function putBackKept(
 /** The refusal of a restore whose entry, or one deleted with it, was saved again while it ran. */
 function savedMeanwhile(step: PutBackStep): NextlyError {
   return NextlyError.conflict({
-    message: `An entry was saved in "${step.slug}" under the id "${step.id}", or with a unique value it holds, while it was being restored, so nothing was restored. Restore it again to see what is in the way.`,
+    // An entry of a collection the caller may not read is not named, nor is
+    // its id; the log keeps both.
+    message: step.named
+      ? `An entry was saved in "${step.slug}" under the id "${step.id}", or with a unique value it holds, while it was being restored, so nothing was restored. Restore it again to see what is in the way.`
+      : "An entry was saved under the id of an entry deleted together with this one, or with a unique value it holds, while they were being restored, so nothing was restored. Restore it again to see what is in the way.",
     logContext: {
       entryId: step.id,
       collection: step.slug,
@@ -486,6 +512,8 @@ async function putBackRows(
           ...entry,
           ownTable: entry.stored.tables[0]?.table,
           label: field => field,
+          // The collection the caller asked to restore from.
+          named: true,
         },
       },
       key: targetKey(entry.slug, entry.id, context.fold),
@@ -532,8 +560,9 @@ async function putBackRows(
  *    taken for one an editor removed;
  * 4. every reference kept in a JSON list whose target is gone since, put back
  *    as it was and counted.
- * Answers the fields emptied, a member's under its collection, and how many
- * links or references could not be put back.
+ * Answers the fields emptied, a member's under its collection where the
+ * caller may read it ({@link memberFieldLabel}), and how many links or
+ * references could not be put back.
  */
 export async function putBackMembers(
   tx: TransactionContext,

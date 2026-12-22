@@ -449,6 +449,7 @@ import {
   noteTrashedEntryDeletion,
   withdrawTrashCopy,
 } from "../../trash/move-to-trash";
+import { mayReadDeletedOf } from "../../trash/deleted-read";
 import { assembleDocument } from "../../versions/assemble-document";
 import { captureInTx } from "../../versions/capture-in-tx";
 import {
@@ -3058,6 +3059,17 @@ export class CollectionMutationService extends BaseService {
         ? (args.collection as { id?: unknown }).id
         : undefined;
     const { deleteBy } = args;
+    // The languages the delete of this entry is asked in, read once and only
+    // where the walk asks about another collection, so the entries it takes
+    // are asked about in the same languages.
+    let rootLanguages: Promise<string[] | undefined> | undefined;
+    const languagesOfRoot = () =>
+      (rootLanguages ??= this.languagesToDelete({
+        collectionName: args.collectionName,
+        entryId: args.entryId,
+        fields: args.fields,
+        tx,
+      }));
     const moved = await moveEntryToTrash(
       tx,
       this.adapter,
@@ -3075,8 +3087,16 @@ export class CollectionMutationService extends BaseService {
         ...(deleteBy.overrideAccess === true
           ? {}
           : {
-              mayDeleteWith: (collection: string) =>
-                this.mayDeleteEntriesOf(tx, collection, deleteBy),
+              mayDeleteWith: async (collection: string) =>
+                this.mayDeleteEntriesOf(
+                  tx,
+                  collection,
+                  deleteBy,
+                  await languagesOfRoot()
+                ),
+              // And a refusal names only the collections it may read, as
+              // the trash shows them.
+              mayReadWith: mayReadDeletedOf(deleteBy),
             }),
       },
       this.logger
@@ -3096,21 +3116,30 @@ export class CollectionMutationService extends BaseService {
    * and always of the caller itself, since a route that authorized the
    * delete judged the entry's own collection, not this one. Allowed only
    * outright: a rule that allows only the entries its filter matches is not
-   * matched against the entries taken, so it allows none of them.
+   * matched against the entries taken, so it allows none of them. Asked in
+   * each of `languages`, the ones the delete itself was asked in, each time
+   * told that one, as a rule may answer each language otherwise; allowed only
+   * where every one allows. Refused where those languages could not be read,
+   * as the delete itself is.
    */
   private async mayDeleteEntriesOf(
     tx: TransactionContext,
     collection: string,
-    caller: MemberDeleteCaller
+    caller: MemberDeleteCaller,
+    languages: readonly string[] | undefined
   ): Promise<boolean> {
-    const asked = await this.accessService.checkCollectionWrite({
-      collectionName: collection,
-      operation: "delete",
-      user: caller.user,
-      authenticatedScope: caller.authenticatedScope,
-      executor: tx.getDrizzle(),
+    if (languages === undefined) return false;
+    const refused = await askEachLanguage(languages, async () => {
+      const asked = await this.accessService.checkCollectionWrite({
+        collectionName: collection,
+        operation: "delete",
+        user: caller.user,
+        authenticatedScope: caller.authenticatedScope,
+        executor: tx.getDrizzle(),
+      });
+      return asked.denied === null && asked.filter === undefined ? null : true;
     });
-    return asked.denied === null && asked.filter === undefined;
+    return refused === undefined;
   }
 
   /**

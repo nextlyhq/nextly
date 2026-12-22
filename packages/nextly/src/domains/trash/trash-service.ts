@@ -19,11 +19,7 @@ import type { WhereClause } from "@nextlyhq/adapter-drizzle/types";
 import { z } from "zod";
 
 import type { AuthenticatedScope } from "../../auth/authenticated-scope";
-import {
-  callerHoldsPermission,
-  readAccessCaller,
-  type ReadAccessCaller,
-} from "../../auth/entity-read-access";
+import { callerHoldsPermission } from "../../auth/entity-read-access";
 import { actorForWrite, type RequestActor } from "../../auth/request-actor";
 import { getService } from "../../di/service-access";
 import { NextlyError } from "../../errors";
@@ -77,7 +73,9 @@ import {
   TRASH_EMPTY_ACTION,
   TRASH_RESTORE_ACTION,
 } from "./trash-actions";
+import { deletedReaderOf, mayReadDeletedOf } from "./deleted-read";
 import { requireGroupGranted } from "./group-permission";
+import { ID_CHUNK, idChunks } from "./id-chunks";
 import {
   deletedWithOf,
   collectionsHoldingItem,
@@ -181,15 +179,17 @@ function positionOfCursor(cursor: string): TrashPosition {
 const DEFAULT_PAGE_SIZE = 25;
 const MAX_PAGE_SIZE = 100;
 
-/** The caller as an entity-level decision reads it. */
-function readerOf(caller: TrashCaller): ReadAccessCaller {
-  return readAccessCaller({
-    // An anonymous caller is refused by every decision below.
-    user: caller.user ?? { id: "" },
-    ...(caller.authenticatedScope === undefined
-      ? {}
-      : { authenticatedScope: caller.authenticatedScope }),
-  });
+/**
+ * Whether the caller may read deleted entries of a collection, asked as a
+ * listing asks it, of each collection of what a deletion took: a restore and
+ * its preview never name one the caller may not read, nor answer a value of
+ * it. None for trusted code, which is shown everything.
+ */
+function deletedReadOf(caller: TrashCaller): {
+  mayReadDeleted?: (slug: string) => Promise<boolean>;
+} {
+  const mayReadDeleted = mayReadDeletedOf(caller);
+  return mayReadDeleted === undefined ? {} : { mayReadDeleted };
 }
 
 /** Who acts, as the history records them. */
@@ -225,7 +225,7 @@ async function visibleCollections(
   if (caller.overrideAccess === true) {
     return named === undefined ? undefined : [named];
   }
-  const reader = readerOf(caller);
+  const reader = deletedReaderOf(caller);
   const readable = (await readableSlugAllowlist(reader, "collection")) ?? [];
   const asked =
     named === undefined ? readable : readable.filter(s => s === named);
@@ -253,7 +253,7 @@ async function standingOn(
   if (await heldByAnother(action, slug)) return "another";
   return (await callerHoldsPermission(
     permissionSlug(action, slug),
-    readerOf(caller)
+    deletedReaderOf(caller)
   ))
     ? "held"
     : "lacking";
@@ -1081,7 +1081,7 @@ export async function describeRestoreFor(
 ): Promise<TrashListItem> {
   const record = await restorableRecordFor(caller, ref);
   await restorePreflight(
-    { adapter: adapter(), collectionOf, fieldGroups },
+    { adapter: adapter(), collectionOf, fieldGroups, ...deletedReadOf(caller) },
     record.id
   );
   const [answered] = await labelsAnswered(caller, [record]);
@@ -1121,17 +1121,7 @@ export async function restoreFor(
       collectionOf,
       fieldGroups,
       entityFieldsOf: source => sources.fieldsOf(source),
-      // Asked as a listing asks it, of each collection of what the deletion
-      // took: a value of one the caller may not read is never answered.
-      ...(caller.overrideAccess === true
-        ? {}
-        : {
-            mayReadDeleted: (slug: string) =>
-              mayReadDeletedDocument(
-                { kind: "collection", slug },
-                readerOf(caller)
-              ),
-          }),
+      ...deletedReadOf(caller),
       // Each release changed records it as the person, or key, who restored.
       withdrawFromReleases: (tx, entry) =>
         releases.withdrawFromOpenReleasesOn(
@@ -1300,10 +1290,34 @@ async function emptyPlanFor(
 const RECORDS_PAGE = 100;
 
 /**
+ * Every record `selection` takes, newest first, then by id, as the list
+ * orders them. A selection naming more ids than one statement binds
+ * (`ID_CHUNK`) is read in parts of that many, each in its own pages, as the
+ * removal itself goes, so no read passes a driver's limit on bound values.
+ */
+async function recordsOf(selection: TrashSelection): Promise<TrashListItem[]> {
+  const { ids } = selection;
+  if (ids === undefined || ids.length <= ID_CHUNK) {
+    return recordsPaged(selection);
+  }
+  const records: TrashListItem[] = [];
+  for (const part of idChunks([...new Set(ids)])) {
+    records.push(...(await recordsPaged({ ...selection, ids: part })));
+  }
+  return records.sort(
+    (a, b) =>
+      b.trashedAt.getTime() - a.trashedAt.getTime() ||
+      (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+  );
+}
+
+/**
  * Every record `selection` takes, newest first, page after page by the
  * list's own order, so no record is read twice.
  */
-async function recordsOf(selection: TrashSelection): Promise<TrashListItem[]> {
+async function recordsPaged(
+  selection: TrashSelection
+): Promise<TrashListItem[]> {
   const records: TrashListItem[] = [];
   for (let after: TrashPosition | undefined; ; ) {
     const { items } = await listTrash(adapter(), selection, {
@@ -1352,20 +1366,13 @@ async function deletedWithShown(
 > {
   const now = await collectionsNowOf([...deletedWith.values()].flat());
   const readable = new Map<string, boolean>();
+  const ask = mayReadDeletedOf(caller);
   const mayRead = async (slug: string | undefined): Promise<boolean> => {
     // Trusted code is told of every entry, one of a collection gone since
     // too.
-    if (caller.overrideAccess === true) return true;
+    if (ask === undefined) return true;
     if (slug === undefined) return false;
-    if (!readable.has(slug)) {
-      readable.set(
-        slug,
-        await mayReadDeletedDocument(
-          { kind: "collection", slug },
-          readerOf(caller)
-        )
-      );
-    }
+    if (!readable.has(slug)) readable.set(slug, await ask(slug));
     return readable.get(slug) === true;
   };
   const shown = new Map<

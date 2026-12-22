@@ -76,6 +76,7 @@ import {
 } from "./restore-json-relations";
 import {
   HeldRelations,
+  memberFieldLabel,
   membersUnread,
   memberRecord,
   membersOf,
@@ -715,7 +716,11 @@ function refusePublishedWithPendingEdits(
   stored: Pick<TrashedEntry, "tables">,
   collection: RestoreCollection,
   pending: boolean,
-  refused: { trashId: string; member?: { collection: string; id: string } }
+  refused: {
+    trashId: string;
+    /** The entry the deletion took, where it is one; `named` where the caller may read its collection. */
+    member?: { collection: string; id: string; named: boolean };
+  }
 ): void {
   if (!collection.lifecycle || !pending) return;
   const companion = `${collection.tableName}${STORAGE_FORMAT.companionSuffix}`;
@@ -732,10 +737,12 @@ function refusePublishedWithPendingEdits(
     message:
       member === undefined
         ? "This entry was published and has unpublished edits. Restoring it is not available yet; it stays in the trash."
-        : `An entry of "${member.collection}" deleted together with this one was published and has unpublished edits. Restoring them is not available yet; they stay in the trash.`,
+        : `An entry ${member.named ? `of "${member.collection}" ` : ""}deleted together with this one was published and has unpublished edits. Restoring them is not available yet; they stay in the trash.`,
     logContext: {
       trashId: refused.trashId,
-      ...(member === undefined ? {} : { member: member.id }),
+      ...(member === undefined
+        ? {}
+        : { member: member.id, memberCollection: member.collection }),
       reason: "published-with-pending-edits",
     },
   });
@@ -1190,7 +1197,7 @@ async function membersConflicts(
   record: TrashRecord,
   members: readonly RestoreMember[],
   groups: readonly RestoreFieldGroup[],
-  at: { dialect: SupportedDialect; valuesHidden: ReadonlySet<string> }
+  at: { dialect: SupportedDialect; unread: ReadonlySet<string> }
 ): Promise<TrashConflict[]> {
   const found: TrashConflict[] = [];
   for (const member of members) {
@@ -1199,10 +1206,15 @@ async function membersConflicts(
       (await idsPresent(tx, member.collection.tableName, [kept.entryId])).size
     ) {
       throw NextlyError.conflict({
-        message: `An entry with the id "${kept.entryId}" is in "${member.slug}" already, and this entry was deleted together with it, so they cannot be restored.`,
+        // Neither the collection nor the id is named where the caller may
+        // not read the collection; the log keeps both.
+        message: at.unread.has(member.slug)
+          ? "An entry deleted together with this one has its id taken again, so they cannot be restored."
+          : `An entry with the id "${kept.entryId}" is in "${member.slug}" already, and this entry was deleted together with it, so they cannot be restored.`,
         logContext: {
           trashId: record.id,
           member: kept.entryId,
+          memberCollection: member.slug,
           reason: "restore-member-id-taken",
         },
       });
@@ -1214,7 +1226,8 @@ async function membersConflicts(
       groups,
       at.dialect
     );
-    const hidden = at.valuesHidden.has(member.slug);
+    const hidden = at.unread.has(member.slug);
+    const label = memberFieldLabel(member.slug, at.unread);
     found.push(
       ...conflictsAnswered(
         member.slug,
@@ -1223,7 +1236,7 @@ async function membersConflicts(
         member.sensitive
       ).map(({ value, ...conflict }) => ({
         ...conflict,
-        field: `${member.slug}.${conflict.field}`,
+        field: label(conflict.field),
         // A value of a collection the caller may not read is never shown.
         ...(hidden || value === undefined ? {} : { value }),
       }))
@@ -1239,6 +1252,11 @@ export interface RestorePreflight {
   groups: readonly RestoreFieldGroup[];
   /** The entries its deletion took with it, each with its collection as it is now. */
   members: readonly RestoreMember[];
+  /**
+   * The collections of those entries the caller may not read: no answer or
+   * refusal names them, nor shows a value of theirs ({@link membersUnread}).
+   */
+  unread: ReadonlySet<string>;
 }
 
 /**
@@ -1253,7 +1271,10 @@ export interface RestorePreflight {
  * which writes nothing then.
  */
 export async function restorePreflight(
-  deps: Pick<RestoreDeps, "adapter" | "collectionOf" | "fieldGroups">,
+  deps: Pick<
+    RestoreDeps,
+    "adapter" | "collectionOf" | "fieldGroups" | "mayReadDeleted"
+  >,
   trashId: string
 ): Promise<RestorePreflight> {
   // Read on the pool, before the transaction, with the collections it names:
@@ -1296,6 +1317,7 @@ export async function restorePreflight(
   refuseGroupRowsPlacedElsewhere(first, collection, groups, trashId);
   await refuseTablesGoneSince(deps, first.stored);
   const members = await membersOf(deps.collectionOf, first, groups, trashId);
+  const unread = await membersUnread(deps, members);
   // Each entry the deletion took with it is refused as the entry's own is,
   // before the restore's transaction, so a preview answers the same.
   for (const member of members) {
@@ -1310,10 +1332,17 @@ export async function restorePreflight(
       member.kept.stored,
       member.collection,
       member.kept.stored.pendingEdits === true,
-      { trashId, member: { collection: member.slug, id: member.kept.entryId } }
+      {
+        trashId,
+        member: {
+          collection: member.slug,
+          id: member.kept.entryId,
+          named: !unread.has(member.slug),
+        },
+      }
     );
   }
-  return { record: first, collection, groups, members };
+  return { record: first, collection, groups, members, unread };
 }
 
 /**
@@ -1347,6 +1376,7 @@ export async function restoreTrashedEntry(
     collection,
     groups,
     members,
+    unread,
   } = await restorePreflight(deps, input.trashId);
   // The fields the restore's event is stripped by, with every field group's
   // own as it is now, as any write's event is: a value in a group made hidden
@@ -1392,7 +1422,6 @@ export async function restoreTrashedEntry(
     );
   }
   const restoring = restoringOf(first, members);
-  const valuesHidden = await membersUnread(deps, members);
   return deps.adapter.transaction(async tx => {
     // Locked and read again: a restore or an emptying that committed since
     // the read above leaves nothing to restore.
@@ -1426,7 +1455,7 @@ export async function restoreTrashedEntry(
       groups,
       {
         dialect: deps.adapter.getCapabilities().dialect,
-        valuesHidden,
+        unread,
       }
     );
     if (conflicts.length > 0 || memberConflicts.length > 0) {
@@ -1482,6 +1511,7 @@ export async function restoreTrashedEntry(
         restoring,
         held,
         fold,
+        unread,
       },
       {
         slug: record.scopeSlug,
