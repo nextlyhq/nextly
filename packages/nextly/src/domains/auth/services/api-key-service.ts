@@ -65,6 +65,7 @@ import { toDbError } from "../../../database/errors";
 import { isMissingColumnError } from "../../../database/missing-column";
 import { getService } from "../../../di";
 import { NextlyError } from "../../../errors/nextly-error";
+import { AGENT_KEY_MUST_END } from "../../../schemas/_zod/api-keys";
 import { permissionSlug } from "../../../schemas/_zod/rbac";
 import type { apiKeys as apiKeysMysql } from "../../../schemas/api-keys/mysql";
 import type { apiKeys as apiKeysPg } from "../../../schemas/api-keys/postgres";
@@ -361,6 +362,46 @@ export interface UpdateApiKeyInput {
   description?: string | null;
   /** Mark the key as an agent's, or take the mark off. Omit to keep it. */
   forAgent?: boolean;
+  /**
+   * Never changes the key's duration, which is fixed once it is made. Read only
+   * so that "unlimited" for a key that is, or is being marked as, an agent's is
+   * refused rather than dropped in silence.
+   *
+   * @experimental
+   */
+  expiresIn?: ExpiresIn;
+}
+
+/**
+ * The refusal of an edit of `existing` that would leave an agent's key that
+ * never ends, or null where it doesn't: marking a key that never ends as an
+ * agent's, asking an agent's key (or one being marked) never to end, or both.
+ * An agent's key that already never ends, from before the rule, is not made to
+ * change: an edit that asks neither (a rename, or the mark sent unchanged) goes
+ * through, so its owner can still fix it by unmarking it.
+ *
+ * @internal Exported for its unit test; `updateApiKey` is its one caller.
+ */
+export function agentKeyNeverEnding(
+  existing: Pick<ApiKeyMeta, "forAgent" | "expiresAt">,
+  input: UpdateApiKeyInput
+): NextlyError | null {
+  const marking = input.forAgent === true && existing.forAgent !== true;
+  const agentAfter = input.forAgent ?? existing.forAgent === true;
+  const askedNeverToEnd = input.expiresIn === "unlimited";
+  const refused =
+    (marking && existing.expiresAt === null) || (askedNeverToEnd && agentAfter);
+  if (!refused) return null;
+  return NextlyError.validation({
+    errors: [
+      {
+        path: askedNeverToEnd ? "expiresIn" : "forAgent",
+        code: "custom",
+        message: AGENT_KEY_MUST_END,
+      },
+    ],
+    logContext: { reason: "agent-key-never-ending" },
+  });
 }
 
 /**
@@ -1116,6 +1157,8 @@ export class ApiKeyService extends BaseService {
    * @returns Updated key metadata
    *
    * @throws NextlyError(NOT_FOUND) if key doesn't exist or is not owned by userId
+   * @throws NextlyError(VALIDATION_ERROR) if the change would leave an agent's
+   *   key that never ends (`agentKeyNeverEnding`)
    */
   async updateApiKey(
     id: string,
@@ -1130,6 +1173,9 @@ export class ApiKeyService extends BaseService {
       throw NextlyError.notFound({ logContext: { keyId: id, userId } });
     }
     const existing = read.meta;
+    // A precondition, before anything is written.
+    const neverEnding = agentKeyNeverEnding(existing, input);
+    if (neverEnding !== null) throw neverEnding;
 
     const now = new Date();
     const updateData: Record<string, unknown> = { updatedAt: now };
@@ -1840,7 +1886,6 @@ export class ApiKeyService extends BaseService {
    */
   // Reached through the key service a run's door hands an operation
   // (`api/command-door/api-keys-for-run`).
-  // fallow-ignore-next-line unused-class-member
   async agentMarkStored(): Promise<boolean> {
     let stored = true;
     await this.readWithAgentMark(async mark => {

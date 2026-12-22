@@ -19,6 +19,13 @@ export const ExpiresInSchema = z.enum(["7d", "30d", "90d", "unlimited"], {
 });
 
 /**
+ * Why a key for an agent that would never end is refused, wherever it is
+ * asked for: made (POST) or edited (PATCH). An agent's key always ends.
+ */
+export const AGENT_KEY_MUST_END =
+  "A key for an agent must end: choose 7d, 30d or 90d, not unlimited";
+
+/**
  * Validates the request body for POST /api/api-keys.
  *
  * Refinement rules:
@@ -70,8 +77,7 @@ export const CreateApiKeySchema = z
     if (data.forAgent === true && data.expiresIn === "unlimited") {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        message:
-          "A key for an agent must end: choose 7d, 30d or 90d, not unlimited",
+        message: AGENT_KEY_MUST_END,
         path: ["expiresIn"],
       });
     }
@@ -82,7 +88,9 @@ export const CreateApiKeySchema = z
  *
  * Only the name, the description and the agent mark may be updated. Token
  * type, role, and duration are immutable — revoke and recreate to change
- * them.
+ * them. `expiresIn` is read only so that asking an agent's key never to end
+ * is refused (`AGENT_KEY_MUST_END`) rather than dropped in silence; it never
+ * changes a key's duration.
  */
 export const UpdateApiKeySchema = z.object({
   /** Updated human-readable label. Omit to leave unchanged. */
@@ -102,6 +110,11 @@ export const UpdateApiKeySchema = z.object({
    * Omit to leave it as it is.
    */
   forAgent: z.boolean().optional(),
+  /**
+   * Never changes the key's duration. "unlimited" for a key that is or is
+   * being marked as an agent's is refused; any other value changes nothing.
+   */
+  expiresIn: ExpiresInSchema.optional(),
 });
 
 export type ApiKeyTokenTypeEnum = z.infer<typeof ApiKeyTokenTypeSchema>;

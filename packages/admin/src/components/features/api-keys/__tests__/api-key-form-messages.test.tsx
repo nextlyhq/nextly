@@ -132,4 +132,46 @@ describe("EditApiKeyForm", () => {
     await waitFor(() => expect(onSubmit).toHaveBeenCalled());
     expect(onSubmit.mock.calls[0]?.[0]).toMatchObject({ name: "Mobile" });
   });
+
+  it("says a key that never ends can't be an agent's, and saves nothing", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn();
+    // `key` never ends (expiresAt null) and isn't an agent's.
+    render(
+      <EditApiKeyForm apiKey={key} isPending={false} onSubmit={onSubmit} />
+    );
+
+    await user.click(screen.getByRole("switch"));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(
+      await screen.findByText(
+        "A key for an agent must end: choose 7d, 30d or 90d, not unlimited"
+      )
+    ).toBeInTheDocument();
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it("still renames an agent's key that already never ends, its mark unsent (control)", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn();
+    render(
+      <EditApiKeyForm
+        apiKey={{ ...key, forAgent: true }}
+        isPending={false}
+        onSubmit={onSubmit}
+      />
+    );
+
+    const name = screen.getByPlaceholderText("e.g. Frontend App Key");
+    await user.clear(name);
+    await user.type(name, "Old agent key");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(onSubmit.mock.calls[0]?.[0]).toEqual({
+      name: "Old agent key",
+      description: "",
+    });
+  });
 });

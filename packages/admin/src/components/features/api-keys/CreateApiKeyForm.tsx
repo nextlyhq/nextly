@@ -46,7 +46,7 @@ import { useRoles } from "@admin/hooks/queries/useRoles";
 import { z } from "@admin/lib/forms/form-zod";
 import { assignableRoles } from "@admin/lib/roles/assignable";
 
-import { AgentKeyField } from "./AgentKeyField";
+import { AGENT_KEY_MUST_END, AgentKeyField } from "./AgentKeyField";
 import { KeySummary } from "./KeySummary";
 
 // ============================================================
@@ -103,8 +103,7 @@ const createApiKeySchema: z.ZodMiniObject<{
       if (data.forAgent && data.expiresIn === "unlimited") {
         ctx.addIssue({
           code: "custom",
-          message:
-            "A key for an agent must end: choose 7d, 30d or 90d, not unlimited",
+          message: AGENT_KEY_MUST_END,
           path: ["expiresIn"],
         });
       }

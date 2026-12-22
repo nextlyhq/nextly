@@ -18,6 +18,7 @@
  * @experimental
  */
 import { getService } from "../../di";
+import type { ApiKeyService } from "../../domains/auth/services/api-key-service";
 import type { SecurityActor } from "../../domains/auth/services/security-actor";
 import type {
   OperationApiKeysContext,
@@ -77,13 +78,17 @@ export function apiKeysForRun(
 ): OperationApiKeysContext | undefined {
   if (!KEY_MAKING_CREDENTIALS.has(credential.kind)) return undefined;
   // Read when asked, so a call that never makes a key never reaches the service.
-  const service = () => getService("apiKeyService");
+  // Named as the service's own class, so its members are seen as used here.
+  const service = (): ApiKeyService => getService("apiKeyService");
   return Object.freeze<OperationApiKeysContext>({
     async grants(shape: OperationApiKeyShape) {
       const grants = await service().previewApiKeyGrants(userId, shape);
       return [...new Set(grants.map(grant => grant.slug))].sort();
     },
-    agentMarkStored: () => service().agentMarkStored(),
+    agentMarkStored: () => {
+      const keys: ApiKeyService = service();
+      return keys.agentMarkStored();
+    },
     // The one place a key is made for a run: owned by the person, marked as
     // an agent's, and recorded as made by the person for the agent that asked.
     async make(key: OperationApiKeyToMake): Promise<OperationMadeApiKey> {
