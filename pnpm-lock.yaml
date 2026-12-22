@@ -392,6 +392,9 @@ importers:
       '@nextlyhq/builder':
         specifier: workspace:*
         version: link:../../packages/builder
+      '@nextlyhq/plugin-ai':
+        specifier: workspace:^
+        version: link:../../packages/plugin-ai
       '@nextlyhq/plugin-form-builder':
         specifier: workspace:^
         version: link:../../packages/plugin-form-builder
