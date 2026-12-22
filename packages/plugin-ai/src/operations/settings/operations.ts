@@ -130,6 +130,7 @@ const ROLE_RESULT = z.object({
       provider: z.string(),
       model: z.string(),
       setIn: z.enum(["config", "settings"]),
+      fallback: TARGET.nullable(),
     })
     .nullable(),
 });
@@ -153,9 +154,17 @@ async function roleNow(
 ) {
   const summary = await settingsSummary(runtime, settingsSiteOf(runtime));
   const now = summary.roles[role];
+  // The fallback with the rest: a plan's target holds every value the
+  // change depends on, so a request waiting for approval goes out of date
+  // when only the fallback changed.
   return now === null
     ? null
-    : { provider: now.provider, model: now.model, setIn: now.setIn };
+    : {
+        provider: now.provider,
+        model: now.model,
+        setIn: now.setIn,
+        fallback: now.fallback,
+      };
 }
 
 /** A provider's key source now, never the key. */

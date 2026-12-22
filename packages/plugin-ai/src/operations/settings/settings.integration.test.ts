@@ -181,5 +181,33 @@ describe.each(getConfiguredTestDialects())(
       });
       expect(JSON.stringify(read)).not.toContain(SAVED_KEY.slice(-8));
     });
+
+    it("puts the role's fallback in a role change's plan, so a waiting approval goes out of date when only the fallback changed", async () => {
+      const op = operationsOf(plugin).get("ai.roles.set");
+      if (op?.plan === undefined) throw new Error("no plan");
+      const input = { role: "writer", provider: "openai", model: "gpt-4.1" };
+      const planOf = async () =>
+        op.plan?.(
+          {
+            door: "local",
+            access: { kind: "person", person: { id: ownerId, name: "Owner" } },
+            site: null,
+          },
+          input
+        );
+      await runAsOwner("ai.roles.set", input);
+      const before = await planOf();
+      await runAsOwner("ai.roles.set", {
+        ...input,
+        fallback: { provider: "anthropic", model: "claude-3-5-haiku-latest" },
+      });
+      const after = await planOf();
+      expect(before?.target).not.toEqual(after?.target);
+      expect(after?.target).toMatchObject({
+        now: {
+          fallback: { provider: "anthropic", model: "claude-3-5-haiku-latest" },
+        },
+      });
+    });
   }
 );
