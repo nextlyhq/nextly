@@ -13,7 +13,7 @@ The pages come from the package's admin entry, `@nextlyhq/plugin-ai/admin`, whic
 
 **Settings › AI › Models** shows whether AI works on the site, the providers it calls and their keys, and the model for each role.
 
-- **Test my key** runs the checks [Test my key](/docs/ai/test) describes and lists each one: passed, failed or not tested, with the model, how long it took and what it cost, the plain-words reason for a failure, its error code and a link to what to do. A failed check opens the results by itself.
+- **Test my key** runs the checks [Test my key](/docs/ai/test) describes and lists each one: passed, failed or not tested, with the model, how long it took and what it cost, the plain-words reason for a failure, its error code and a link to what to do. A failed check opens the results by itself. The status says AI is working only once a check has passed: with no role given a model, nothing can be tested.
 - **Providers and keys** lists the providers in `nextly.config.ts`. Each row says where the provider's key comes from — "Key on the server: `OPENAI_API_KEY`", or "Saved here ••••3f9a" with who saved it — and never the key itself. It names the roles that use the provider and shows each warning that applies to it:
   - a free-tier Google or Mistral key lets the provider use what you send to improve its models;
   - Vercel AI Gateway, with your own key, falls back to Vercel's keys unless that is turned off in Vercel;
@@ -21,6 +21,7 @@ The pages come from the package's admin entry, `@nextlyhq/plugin-ai/admin`, whic
   - an address that isn't HTTPS and isn't on this machine receives content unencrypted.
 
   Where saving keys is allowed (`storedKeys`, on by default), you can save a provider's key here, encrypted under the site's secret, or replace it. **Remove saved key** removes only the key saved here; the provider stays in the config. A key saved for a provider the config no longer names is listed so it can be removed.
+
 - **Models for each role** shows the model serving Fast, Writer, Vision, Embedding and Image, and its fallback where one is set. A role set in `nextly.config.ts` is marked "Set in config" and changed there. Others are changed here, from the package's dated list or any model by name; a model the list doesn't know is shown as Untested until Test my key passes.
 
 ### Adding a provider
@@ -28,7 +29,7 @@ The pages come from the package's admin entry, `@nextlyhq/plugin-ai/admin`, whic
 Providers are named in `nextly.config.ts`, so where content is sent is reviewed with your site's code. **Add provider** is a guide: pick a provider, read its warnings, choose where its key lives, and copy the line to add, for example:
 
 ```ts
-ai({ providers: [{ kind: "mistral" }] })
+ai({ providers: [{ kind: "mistral" }] });
 ```
 
 Once the site restarts with it, the provider shows under Providers and keys, where you can save its key if it isn't set on the server.
@@ -40,8 +41,8 @@ Once the site restarts with it, the provider shows under Providers and keys, whe
 - At 80% and 100% of this month's site budget, a notice at the top says so, with a way to change or raise the budget.
 - The month's estimated cost and runs, and a meter of the site budget.
 - **Monthly budgets**: the site budget, and behind "Budgets for each person and task", the limit for each person and for each task.
-- **Where it went**: the month's cost by task, person, model or provider, with a total. Choose an earlier month, or download the month as CSV.
-- **How costs are estimated**: the price of each model your providers offer, from the package's list or your own, which you can set, change or remove.
+- **Where it went**: the month's cost by task, person, model or provider, with a total. Choose an earlier month, or download the month as CSV. A grouping with more than 500 lines shows the first 500 and says so; the CSV has every line.
+- **How costs are estimated**: the price of each model your providers offer, from the package's list (the price in effect today, the one runs are estimated with) or your own, which you can set, change or remove. A model a role uses that the list doesn't price, such as a local one, is listed too, so you can give it a price.
 
 ## What is recorded
 
