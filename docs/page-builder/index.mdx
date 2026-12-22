@@ -438,7 +438,9 @@ Only links to your own pages move this way. These stay plain links:
 - a link inside rich text (a paragraph's or a heading's inline links).
 
 If your app has a `basePath`, a path that already starts with it is handed to Next.js
-without it, since Next.js adds it to every link itself.
+without it, since Next.js adds it to every link itself. An app that lists
+`@nextlyhq/blocks-react` in its own `serverExternalPackages` doesn't pass its `basePath` to
+the package, so there, write links without the `basePath`.
 
 `linkPrefetch` chooses how a soft link prefetches: `"auto"` (the default, Next.js's own),
 `"intent"` (only once a visitor points at the link or moves focus to it) or `false`. A page
