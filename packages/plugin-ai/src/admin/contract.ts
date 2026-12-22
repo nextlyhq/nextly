@@ -34,7 +34,7 @@ export const AI_SETTINGS_GROUP = {
 export const MODELS_PAGE = {
   path: "models",
   label: "Models",
-  icon: "Cpu",
+  icon: "Bot",
   order: 10,
   component: "@nextlyhq/plugin-ai/admin#AIModelsPage",
 } as const;
@@ -43,7 +43,7 @@ export const MODELS_PAGE = {
 export const USAGE_PAGE = {
   path: "usage",
   label: "Usage",
-  icon: "ChartColumn",
+  icon: "Wallet",
   order: 20,
   component: "@nextlyhq/plugin-ai/admin#AIUsagePage",
 } as const;
