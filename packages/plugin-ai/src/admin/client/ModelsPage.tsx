@@ -237,6 +237,22 @@ function ProvidersSection({
   );
 }
 
+/**
+ * Removing a key saved for a provider the config no longer names. No dialog
+ * asks for it, so a refusal is kept for its row to show rather than lost.
+ */
+function useUnusedKeyRemoval(
+  removeKey: (provider: string) => Promise<string | null>
+) {
+  const [refused, setRefused] = useState<UnusedRefusal | null>(null);
+  const remove = async (provider: string) => {
+    setRefused(null);
+    const text = await removeKey(provider);
+    if (text !== null) setRefused({ provider, text });
+  };
+  return { refused, remove };
+}
+
 /** The page's writes, each to the route that owns its part. */
 function useModelsWrites(
   refetch: () => void,
@@ -372,7 +388,20 @@ function ModelsDialogs({
   );
 }
 
-export function AIModelsPage(): JSX.Element {
+/** A provider's name as the pages show it, or its id where the config doesn't name it. */
+function providerNameIn(status: SettingsStatus | null, id: string): string {
+  const provider = status?.providers.find(each => each.id === id);
+  return provider === undefined ? id : providerName(id, provider.kind);
+}
+
+/** The key dialog for a configured provider, or none for an id the config doesn't name. */
+function keyDialogFor(status: SettingsStatus, id: string): OpenDialog {
+  const provider = status.providers.find(each => each.id === id);
+  return provider === undefined ? null : { kind: "key", provider };
+}
+
+/** The page's reads: the settings, the providers' view, and who saved each key. */
+function useModelsReads() {
   const settings = usePluginRoute<SettingsStatus>({
     plugin: AI_PACKAGE,
     path: AI_ROUTES.settings,
@@ -390,24 +419,17 @@ export function AIModelsPage(): JSX.Element {
     path: `${AI_ROUTES.people}?ids=${savers.map(encodeURIComponent).join(",")}`,
     enabled: savers.length > 0,
   });
+  return { settings, view, status, people };
+}
+
+export function AIModelsPage(): JSX.Element {
+  const { settings, view, status, people } = useModelsReads();
   const [test, setTest] = useState<FinishedTest | null>(null);
   const [dialog, setDialog] = useState<OpenDialog>(null);
   const focus = useFocusReturn();
-  const nameOf = (id: string): string => {
-    const provider = status?.providers.find(each => each.id === id);
-    return provider === undefined ? id : providerName(id, provider.kind);
-  };
+  const nameOf = (id: string): string => providerNameIn(status, id);
   const writes = useModelsWrites(settings.refetch, () => setTest(null), nameOf);
-  const [unusedRefused, setUnusedRefused] = useState<UnusedRefusal | null>(
-    null
-  );
-  // No dialog asks for an unused key's removal, so its refusal is shown on
-  // its row rather than lost.
-  const removeUnused = async (provider: string) => {
-    setUnusedRefused(null);
-    const refused = await writes.removeKey(provider);
-    if (refused !== null) setUnusedRefused({ provider, text: refused });
-  };
+  const unused = useUnusedKeyRemoval(writes.removeKey);
   const open = (next: OpenDialog) => {
     focus.remember();
     setDialog(next);
@@ -435,10 +457,7 @@ export function AIModelsPage(): JSX.Element {
               runTest={writes.runTest}
               test={test}
               onTested={setTest}
-              onEnterKeyAgain={id => {
-                const provider = status.providers.find(each => each.id === id);
-                if (provider) open({ kind: "key", provider });
-              }}
+              onEnterKeyAgain={id => open(keyDialogFor(status, id))}
             />
             <Section id="ai-providers" title="Providers and keys">
               {view.error ? (
@@ -449,8 +468,8 @@ export function AIModelsPage(): JSX.Element {
                 view={view.data}
                 people={people.data?.people ?? {}}
                 open={open}
-                unusedRefused={unusedRefused}
-                onRemoveUnused={provider => void removeUnused(provider)}
+                unusedRefused={unused.refused}
+                onRemoveUnused={provider => void unused.remove(provider)}
               />
             </Section>
             <Section id="ai-roles" title="Models for each role">
