@@ -50,7 +50,7 @@ Keep `lockWaitMs` longer than `idleMs`. Then a save queued behind a stopped one 
 
 - Name only what changes. A limit you leave out keeps the site's value.
 - `0` turns a limit off for that work. On PostgreSQL that also lifts a timeout set on the database role. On MySQL, `lockWaitMs: 0` leaves the connection's own setting.
-- Called inside a transaction that is already open, such as from an in-transaction hook, it holds that transaction to what you name from then until it ends.
+- Called inside a transaction that is already open, such as from an in-transaction hook, it holds that transaction to what you name from then until it ends. That holds for a tighter bound too: named inside a save's transaction, even by work the save starts without waiting for it, it applies to that save for the rest of it.
 - What you name wins over the site's values and over the request's. A call inside another `withTransactionBounds` replaces only what it names.
 
 Both forms below use the same function. It is experimental.

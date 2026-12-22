@@ -1729,6 +1729,9 @@ export abstract class DrizzleAdapter {
         drizzle: framed,
         rollback: () => connection.rollback(),
         release: dirty => connection.release(dirty),
+        ...(connection.failureOf === undefined
+          ? {}
+          : { failureOf: connection.failureOf.bind(connection) }),
         // `dirty`: no ROLLBACK could be confirmed on the connection.
         afterRelease: dirty =>
           this.runHeldEffects(

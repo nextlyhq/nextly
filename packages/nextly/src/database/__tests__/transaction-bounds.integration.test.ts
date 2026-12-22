@@ -43,6 +43,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { sql } from "drizzle-orm";
 
+import { withErrorHandler } from "../../api/with-error-handler";
 import { defineCollection, text } from "../../config";
 import { saveHoldScope } from "../../domains/schema/builder-save/save-hold";
 import { assertSaveHoldKept } from "../../domains/schema/pipeline/save-hold-check";
@@ -609,18 +610,68 @@ describe("transactions through REST and the Direct API keep the site's bounds (p
     expect(
       boundsSent(await statementsDuring(() => service.run(async () => 1)))
     ).toEqual([]);
-    // And one left frozen there is ended by the database.
-    const frozen = withTransactionBoundsDefault(() =>
-      service.run(async tx => {
-        const execute = (tx as { execute(q: unknown): Promise<unknown> })
-          .execute;
-        await execute.call(tx, sql.raw("SELECT 1"));
-        await sleep(IDLE_MS * 2);
-        await execute.call(tx, sql.raw("SELECT 1"));
-        return "committed";
-      })
-    );
-    expect((await settledWithin(frozen, 20_000)).outcome).toBe("rejected");
+  }, 60_000);
+
+  // A pinned transaction (a service on the core base) left frozen in a
+  // request: the database ends it at the idle bound, the process stays up,
+  // its client is destroyed rather than pooled again, the request is told
+  // the save was cancelled, and the next request goes through.
+  it("ends a frozen transaction of a core service at the idle bound, destroys its client and answers the request as cancelled", async () => {
+    const { t } = await boot();
+    const adapter = t.getService("adapter") as unknown as DrizzleAdapter & {
+      getPoolStats(): { total: number; idle: number; active: number } | null;
+    };
+    const service = new ProbeService(adapter, {
+      info: () => undefined,
+      warn: () => undefined,
+      error: () => undefined,
+      debug: () => undefined,
+    } as never);
+    // The client the frozen transaction runs on, as node-postgres sends its
+    // bounds on it.
+    let frozenClient: { _ending?: boolean } | undefined;
+    const sent = vi.spyOn(pg.Client.prototype, "query");
+    let failure: unknown;
+    const route = withErrorHandler(async (_request: Request) => {
+      await withTransactionBoundsDefault(() =>
+        service.run(async tx => {
+          const execute = (tx as { execute(q: unknown): Promise<unknown> })
+            .execute;
+          await execute.call(tx, sql.raw("SELECT 1"));
+          frozenClient = sent.mock.contexts.find((_, index) =>
+            String(sent.mock.calls[index]?.[0]).startsWith(
+              "SET LOCAL idle_in_transaction_session_timeout"
+            )
+          ) as { _ending?: boolean } | undefined;
+          await sleep(IDLE_MS * 2);
+          await execute.call(tx, sql.raw("SELECT 1"));
+        })
+      ).catch((error: unknown) => {
+        failure = error;
+        throw error;
+      });
+      return new Response("saved");
+    });
+    let response: Response;
+    try {
+      response = await route(new Request("http://localhost/api/frozen"));
+    } finally {
+      sent.mockRestore();
+    }
+    // The server's own error, not node-postgres's "not queryable" one.
+    expect(failure).toMatchObject({ code: "25P03" });
+    expect(response.status).toBe(503);
+    expect(
+      ((await response.json()) as { error: { code: string } }).error.code
+    ).toBe("SERVICE_UNAVAILABLE");
+    // Its client destroyed, not handed out again, and none left checked out.
+    expect(frozenClient?._ending).toBe(true);
+    const stats = adapter.getPoolStats();
+    expect(stats?.active).toBe(0);
+    // The next request goes through.
+    await expect(
+      withTransactionBoundsDefault(() => service.run(async () => "next"))
+    ).resolves.toBe("next");
   }, 60_000);
 
   // The opt-out the docs give an in-transaction hook, entered inside the

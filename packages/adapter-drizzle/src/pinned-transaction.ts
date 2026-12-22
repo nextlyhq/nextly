@@ -48,6 +48,13 @@ export interface PinnedConnection {
    * rejects.
    */
   afterRelease?(dirty: boolean): Promise<void>;
+  /**
+   * The error a failed transaction reports, given the one it failed with:
+   * the server's own where it ended the connection's session part way (an
+   * idle bound), which names why where every later statement only says the
+   * connection is gone. Absent, the error it failed with.
+   */
+  failureOf?(error: unknown): unknown;
 }
 
 /**
@@ -101,7 +108,9 @@ export function pinTransactions<D extends DrizzleTransactor>(
       connection.release(dirty);
     }
     await connection.afterRelease?.(dirty);
-    if ("error" in outcome) throw outcome.error;
+    if ("error" in outcome) {
+      throw connection.failureOf?.(outcome.error) ?? outcome.error;
+    }
     return outcome.value;
   };
   // An own property over the prototype's method, on this handle alone.
