@@ -23617,6 +23617,27 @@ export class CollectionMutationService extends BaseService {
   }
 
   /**
+   * Whether the companion table `companionTableName` is there to read:
+   * remembered, or looked for. Inside a transaction this flow holds open on
+   * the adapter, it is looked for on that transaction's own connection
+   * (`isCompanionReady` probes the catalogue there), so a collection no read
+   * has reached yet is still answered. A transaction from elsewhere cannot
+   * be left to look: `undefined`, not known.
+   */
+  private async companionReadyFor(
+    companionTableName: string,
+    tx: TransactionContext | undefined
+  ): Promise<boolean | undefined> {
+    if (
+      cachedCompanionReadiness(this.adapter, companionTableName) === "ready"
+    ) {
+      return true;
+    }
+    if (tx && !asksOnTransaction(this.adapter)) return undefined;
+    return isCompanionReady(this.adapter, companionTableName);
+  }
+
+  /**
    * The languages each of `entryIds` holds a translation row in, keyed by
    * id: none where the collection keeps no companion or its table is not
    * there, and `undefined`, not known, where inside a transaction the
@@ -23636,23 +23657,12 @@ export class CollectionMutationService extends BaseService {
     );
     const held = new Map<string, string[]>();
     if (!companion) return held;
-    if (
-      cachedCompanionReadiness(this.adapter, companion.companionTableName) !==
-      "ready"
-    ) {
-      // Inside a transaction this flow holds open on the adapter, the table is
-      // looked for on that transaction's own connection (`isCompanionReady`
-      // probes the catalogue there), so a collection no read has reached yet
-      // is still answered. A transaction from elsewhere cannot be left to
-      // look, so there the languages are not known. A companion table that is
-      // not there holds no row in any language.
-      if (tx && !asksOnTransaction(this.adapter)) return undefined;
-      if (
-        !(await isCompanionReady(this.adapter, companion.companionTableName))
-      ) {
-        return held;
-      }
-    }
+    const ready = await this.companionReadyFor(
+      companion.companionTableName,
+      tx
+    );
+    if (ready === undefined) return undefined;
+    if (!ready) return held;
     if (entryIds.length === 0) return held;
     const table = companion.table as Record<string, unknown>;
     const db = (tx?.getDrizzle() ?? this.db) as Parameters<
