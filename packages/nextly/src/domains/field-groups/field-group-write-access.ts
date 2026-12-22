@@ -105,9 +105,15 @@ export async function keepDeniedAtStoredOnUpdate(params: {
 }): Promise<{
   storedPaths: ReadonlySet<string>;
   storedValues: ReadonlyMap<string, unknown>;
+  /**
+   * The ids of the stored field-group instances, at any depth, this pass put back in place of a
+   * removal it refused: a held change holds those as it held them (`keepDeniedFieldGroupsInDraft`).
+   */
+  putBack: ReadonlySet<string>;
 }> {
+  const putBack = new Set<string>();
   if (params.access.overrideAccess) {
-    return { storedPaths: new Set(), storedValues: new Map() };
+    return { storedPaths: new Set(), storedValues: new Map(), putBack };
   }
   if (anyFieldGroupHasAccessRule("update")) {
     const fieldGroupFields = await resolveFieldGroupFields(
@@ -118,6 +124,7 @@ export async function keepDeniedAtStoredOnUpdate(params: {
     await keepProtectedStoredInstances({
       data: params.data,
       stored: params.stored,
+      putBack,
       fields: params.fields,
       fieldGroupFields,
       access: withGrants(params.access, params.executor),
@@ -156,7 +163,7 @@ export async function keepDeniedAtStoredOnUpdate(params: {
   // In place: the caller holds this object, and so may what it was handed to.
   for (const key of Object.keys(params.data)) delete params.data[key];
   Object.assign(params.data, kept);
-  return { storedPaths, storedValues };
+  return { storedPaths, storedValues, putBack };
 }
 
 /**
@@ -696,6 +703,11 @@ export async function keepDeniedFieldGroupsInDraft(params: {
    * what the live rows hold there.
    */
   storedIn?: StoredFieldGroupsInLanguages;
+  /**
+   * The stored instances, by id, the update's own pass put back in place of a removal it refused
+   * (`keepDeniedAtStoredOnUpdate`): held as the held change holds them, not as the live ones.
+   */
+  putBack?: ReadonlySet<string>;
 }): Promise<void> {
   if (params.access.overrideAccess) return;
   if (
@@ -720,6 +732,15 @@ export async function keepDeniedFieldGroupsInDraft(params: {
     params.fieldGroupFields
   );
   const update = pick(params.draft);
+  if (params.putBack !== undefined && params.putBack.size > 0) {
+    heldWherePutBack(update, {
+      putBack: params.putBack,
+      live,
+      held: stored,
+      fields: params.fields,
+      fieldGroupFields: params.fieldGroupFields,
+    });
+  }
   // A draft that clears a field group, or drops a stored instance from a
   // list, removes it as an ordinary update would, and no save judges an
   // instance it is not sent: without this the removal is simply held, and a
@@ -807,6 +828,8 @@ async function keepProtectedStoredInstances(params: {
    * the values the rules keep are judged against what it replaces. Absent, as stored.
    */
   heldIn?: Record<string, unknown>;
+  /** Where the id of each stored instance put back, at any depth, is recorded. */
+  putBack?: Set<string>;
   fields: readonly FieldConfig[];
   fieldGroupFields: FieldGroupFieldsBySlug;
   access: FieldGroupWriteAccess;
@@ -832,7 +855,8 @@ async function keepProtectedStoredInstances(params: {
         )
       : await keptInstanceList(name, sent, storedRows, slugOf, params);
     if (kept !== undefined) {
-      params.data[name] = asHeld(kept, params.heldIn?.[name], storedRows, {
+      params.data[name] = putBackAsHeld(kept, storedRows, params, {
+        name,
         holdsOne,
         slugOf,
       });
@@ -852,6 +876,28 @@ async function keepProtectedStoredInstances(params: {
       }
     );
   }
+}
+
+/**
+ * `kept`, the value a removal keeps, recorded in `params.putBack` by the id of each stored
+ * instance it puts back, and as the held change holds them (`asHeld`).
+ */
+function putBackAsHeld(
+  kept: unknown,
+  storedRows: readonly Record<string, unknown>[],
+  params: { heldIn?: Record<string, unknown>; putBack?: Set<string> },
+  field: {
+    name: string;
+    holdsOne: boolean;
+    slugOf: (row: Record<string, unknown>) => string | undefined;
+  }
+): unknown {
+  for (const row of rowsOf(kept)) {
+    if (storedRows.includes(row) && typeof row.id === "string") {
+      params.putBack?.add(row.id);
+    }
+  }
+  return asHeld(kept, params.heldIn?.[field.name], storedRows, field);
 }
 
 /**
@@ -880,6 +926,63 @@ function asHeld(
     return kept.map(row => (isRecord(row) ? held(row) : row));
   }
   return isRecord(kept) ? held(kept) : kept;
+}
+
+/**
+ * `update` with each stored instance the update's own pass put back (`putBack`), at any depth, as
+ * the held change holds it instead of as live: that pass judges a removal against the live row,
+ * before the draft exists, so it puts back the live instance and would undo what the held change
+ * had already edited in it. What it holds in tables of its own is walked with its live and held
+ * selves, so an instance put back inside one the writer kept is held too.
+ */
+function heldWherePutBack(
+  update: Record<string, unknown>,
+  documents: {
+    putBack: ReadonlySet<string>;
+    live: Record<string, unknown>;
+    held: Record<string, unknown>;
+    fields: readonly FieldConfig[];
+    fieldGroupFields: FieldGroupFieldsBySlug;
+  }
+): void {
+  for (const field of directFieldGroupFields(documents.fields)) {
+    const name = nameOf(field);
+    if (name === undefined || !Object.hasOwn(update, name)) continue;
+    const { single, many } = extractFieldGroupReferences(field);
+    const slugOf = (row: Record<string, unknown>) =>
+      many !== undefined ? readFieldGroupType(row) : single;
+    const shape = {
+      holdsOne: (field as { repeatable?: unknown }).repeatable !== true,
+      slugOf,
+    };
+    const liveRows = rowsOf(documents.live[name]);
+    const heldRows = rowsOf(documents.held[name]);
+    const asHeldRow = (row: Record<string, unknown>) => {
+      const held = heldMatchOf(row, heldRows, shape);
+      const putBack =
+        typeof row.id === "string" && documents.putBack.has(row.id);
+      const out = putBack && held !== undefined ? { ...held, id: row.id } : row;
+      const live = liveRows.find(stored => stored.id === row.id);
+      const slug = slugOf(out);
+      const inner =
+        slug === undefined ? undefined : documents.fieldGroupFields.get(slug);
+      if (live !== undefined && inner !== undefined) {
+        heldWherePutBack(out, {
+          ...documents,
+          live,
+          held: held ?? {},
+          fields: inner,
+        });
+      }
+      return out;
+    };
+    const value = update[name];
+    update[name] = Array.isArray(value)
+      ? value.map(row => (isRecord(row) ? asHeldRow(row) : row))
+      : isRecord(value)
+        ? asHeldRow(value)
+        : value;
+  }
 }
 
 /**
