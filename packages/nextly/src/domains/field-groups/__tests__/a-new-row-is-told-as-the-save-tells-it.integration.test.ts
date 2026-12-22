@@ -58,6 +58,12 @@ const documentFields = [
   fieldGroup({ name: "one", component: "tile" }),
   fieldGroup({ name: "several", components: ["tile", "slab"] }),
   fieldGroup({ name: "list", component: "tile", repeatable: true }),
+  // A list of rows of several kinds.
+  fieldGroup({
+    name: "blocks",
+    components: ["tile", "slab"],
+    repeatable: true,
+  }),
 ];
 
 type Path = readonly (string | number)[];
@@ -148,6 +154,45 @@ const cases: {
     is: "new",
   },
   {
+    name: "a block under its stored id",
+    sends: s => ({
+      blocks: [
+        { id: at(s, ["blocks", 0, "id"]), _componentType: "tile", words: "w" },
+      ],
+    }),
+    mark: ["blocks", 0, "mark"],
+    is: "stored",
+  },
+  {
+    name: "a block of another kind beside a stored one",
+    sends: s => ({
+      blocks: [
+        at(s, ["blocks", 0]),
+        { id: randomUUID(), _componentType: "slab", words: "w" },
+      ],
+    }),
+    mark: ["blocks", 1, "mark"],
+    is: "new",
+  },
+  {
+    name: "a block without an id beside a stored one",
+    sends: s => ({
+      blocks: [at(s, ["blocks", 0]), { _componentType: "tile", words: "w" }],
+    }),
+    mark: ["blocks", 1, "mark"],
+    is: "new",
+  },
+  {
+    name: "a block of another kind under the stored id",
+    sends: s => ({
+      blocks: [
+        { id: at(s, ["blocks", 0, "id"]), _componentType: "slab", words: "w" },
+      ],
+    }),
+    mark: ["blocks", 0, "mark"],
+    is: "new",
+  },
+  {
     name: "a nested instance under a stored one, without an id",
     sends: s => ({
       one: { id: at(s, ["one", "id"]), nested: { words: "w" } },
@@ -201,6 +246,7 @@ describeEachDialect("a new row is told as the save tells it", dialect => {
         one: { ...storedOne, nested: storedOne },
         several: { _componentType: "tile", ...storedOne },
         list: [storedOne],
+        blocks: [{ _componentType: "tile", ...storedOne }],
       })
     );
     const path = `collections/rows_pages/entries/${String(created.id)}`;

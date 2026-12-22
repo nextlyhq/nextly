@@ -24,6 +24,7 @@ import {
   defineFieldGroup,
   defineSingle,
   fieldGroup,
+  relationship,
   text,
 } from "../../../config";
 import {
@@ -79,6 +80,21 @@ describeEachDialect("a held new instance goes live", dialect => {
             slug: "plain_pages",
             ...shape,
             localized: false,
+          }),
+          defineCollection({ slug: "tags", fields: [text({ name: "title" })] }),
+          // A required many-to-many field beside the field group.
+          defineCollection({
+            slug: "tagged_pages",
+            ...shape,
+            fields: [
+              ...shape.fields,
+              relationship({
+                name: "tags",
+                relationTo: "tags",
+                hasMany: true,
+                required: true,
+              }),
+            ],
           }),
         ],
         singles: [defineSingle({ slug: "held_home", ...shape })],
@@ -140,9 +156,10 @@ describeEachDialect("a held new instance goes live", dialect => {
         : by.publish(path, { locales: ["en"], shared: true });
     };
 
-    const ways = perLanguageStorage
-      ? (["saved published", "parts published"] as const)
-      : (["saved published"] as const);
+    // Published by saving it published. Publishing chosen parts judges the shared part's change on
+    // its own, without its language's text, and refuses a new translated instance whatever values
+    // it was given, its default or not: apart from defaults, and left to its own change.
+    const ways = ["saved published"] as const;
 
     describe.each(ways)("an entry's change, %s", how => {
       // A new instance's translatable values are per language: the save fills its defaults in the
@@ -288,59 +305,155 @@ describeEachDialect("a held new instance goes live", dialect => {
       expect(readiness.hard).toEqual([]);
     });
 
-    if (perLanguageStorage) {
-      it("goes live on a Single too, its parts published", async () => {
-        const path = await single({});
+    // Two documents going live together share one read of their stored relations. The defaults'
+    // own read of the instances must not leave the other relations read as empty for the next.
+    it.each(["a release's readiness", "a publish of both at once"])(
+      "goes live in %s beside a document whose change leaves a required link as stored",
+      async how => {
+        const tag = await by.ok(
+          by.send("POST", "collections/tags/entries", { title: "t" })
+        );
+        const tags = [String(tag.id)];
+        const pageWith = async () => {
+          const created = await by.ok(
+            by.send(
+              "POST",
+              "collections/tagged_pages/entries?locale=en&fallback-locale=none",
+              { title: "one", status: "published", lead: null, tags }
+            )
+          );
+          return String(created.id);
+        };
+        const first = await pageWith();
+        const second = await pageWith();
+        const lead = { _componentType: "card", words: "new" };
+        // The first change names every relation field; the second leaves its tags as stored.
         await by.ok(
-          by.save(path, "en", {
-            lead: { _componentType: "card", words: "new" },
-            cards: [{ id: randomUUID(), words: "row" }],
+          by.save(`collections/tagged_pages/entries/${first}`, "en", {
+            lead,
+            cards: [],
+            tags,
           })
         );
-        const answer = await by.publish(path, {
-          locales: ["en"],
-          shared: true,
+        await by.ok(
+          by.save(`collections/tagged_pages/entries/${second}`, "en", { lead })
+        );
+        if (how === "a publish of both at once") {
+          const answer = await by.send(
+            "POST",
+            "collections/tagged_pages/entries/bulk-update?locale=en",
+            {
+              ids: [first, second],
+              data: { status: "published", _overwrite: true },
+            }
+          );
+          expect(answer.status, JSON.stringify(answer.json)).toBeLessThan(300);
+          expect(JSON.stringify(answer.json)).not.toMatch(/required/);
+          const live = await by.read(
+            `collections/tagged_pages/entries/${second}`,
+            "en"
+          );
+          expect(one(live.lead)).toMatchObject({ kind: "plain" });
+          expect((live.tags as unknown[]).length).toBe(1);
+          return;
+        }
+        const release = await t.nextly.releases.create({ title: "Two" });
+        for (const entryId of [first, second]) {
+          await t.nextly.releases.addMember({
+            releaseId: release.id,
+            locale: null,
+            userId: MAKER,
+            scopeKind: "collection",
+            scopeSlug: "tagged_pages",
+            entryId,
+            action: "publish",
+          });
+        }
+        const readiness = await t.nextly.releases.readiness({
+          releaseId: release.id,
         });
-        expect(answer.status, JSON.stringify(answer.json)).toBeLessThan(300);
-        const live = await by.read(path, "en");
-        expect(one(live.lead)).toMatchObject({ words: "new", kind: "plain" });
-        expect(one(live.cards)).toMatchObject({ words: "row", kind: "plain" });
-      });
-    }
+        expect(readiness.hard).toEqual([]);
+      }
+    );
 
-    // The shared part published on its own carries the new instance and no language's text: the
-    // instance goes live complete, its translated default in the default language, as a direct
-    // save writes it, and a language published after it goes live over it. (An entry's shared part
-    // published alone puts no new instance live at all, whatever it holds; that is apart from
-    // defaults, and left to its own change.)
-    describe.each(perLanguageStorage ? ["a Single"] : [])(
+    // The shared part published on its own carries a new instance's structure and no language's
+    // text, which stays held in its language: the instance goes live without it, each text empty.
+    // A required text with a default is then empty too, and refused as before; published with its
+    // language, it goes live with its default.
+    describe.each(perLanguageStorage ? ["an entry", "a Single"] : [])(
       "the shared part of %s published alone",
       what => {
-        it("puts the new instance live with its default, and a language after it", async () => {
-          const path =
-            what === "an entry"
-              ? await entry({ lead: null })
-              : await single({});
+        const documentOf = () =>
+          what === "an entry" ? entry({ lead: null }) : single({});
+
+        it("puts the new instance live and keeps its text held in its language", async () => {
+          const path = await documentOf();
           await by.ok(
             by.save(path, "en", {
-              lead: { _componentType: "card", words: "new" },
+              lead: { _componentType: "panel", words: "p" },
             })
           );
           const shared = await by.publish(path, { locales: [], shared: true });
           expect(shared.status, JSON.stringify(shared.json)).toBeLessThan(300);
           expect(one((await by.read(path, "en")).lead)).toMatchObject({
-            _componentType: "card",
-            kind: "plain",
+            _componentType: "panel",
+          });
+          expect(
+            one((await by.read(path, "en", "&draft=1")).lead)
+          ).toMatchObject({
+            _componentType: "panel",
+            words: "p",
           });
           const english = await by.publish(path, { locales: ["en"] });
           expect(english.status, JSON.stringify(english.json)).toBeLessThan(
             300
           );
           expect(one((await by.read(path, "en")).lead)).toMatchObject({
-            words: "new",
-            kind: "plain",
+            words: "p",
           });
         });
+
+        // An entry's publish judges the instance as it goes live. A Single's shared part puts it live
+        // without its text, as before.
+        it.skipIf(what === "a Single")(
+          "refuses a required text it leaves empty, keeps the change, and puts it live with its language",
+          async () => {
+            const path = await documentOf();
+            await by.ok(
+              by.save(path, "en", {
+                lead: { _componentType: "card", words: "new" },
+                cards: [{ id: randomUUID(), words: "row" }],
+              })
+            );
+            const shared = await by.publish(path, {
+              locales: [],
+              shared: true,
+            });
+            expect(shared.status).toBe(400);
+            expect(JSON.stringify(shared.json)).toMatch(/kind/);
+            expect(
+              one((await by.read(path, "en", "&draft=1")).lead)
+            ).toMatchObject({
+              _componentType: "card",
+              words: "new",
+            });
+            const both = await by.send(
+              "PATCH",
+              `${path}?locale=en&fallback-locale=none`,
+              { status: "published", _overwrite: true }
+            );
+            expect(both.status, JSON.stringify(both.json)).toBeLessThan(300);
+            const live = await by.read(path, "en");
+            expect(one(live.lead)).toMatchObject({
+              words: "new",
+              kind: "plain",
+            });
+            expect(one(live.cards)).toMatchObject({
+              words: "row",
+              kind: "plain",
+            });
+          }
+        );
       }
     );
 

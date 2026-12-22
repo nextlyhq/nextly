@@ -540,22 +540,25 @@ describe("one instance of several component types, live in a list", () => {
     expect(leadOf(combinedDraft({}, { shared }, { keys, live }))).toEqual(
       hero("Hola")
     );
-    // With none live it is a new row: its text, which no language holds, is left unset (its save
-    // fills a default there), never the other language's.
-    const fresh = leadOf(
-      combinedDraft({}, { shared }, { keys, live: { lead: [] } })
-    ) as Record<string, unknown>;
-    expect(fresh).toMatchObject({ _componentType: "hero" });
-    expect(fresh).not.toHaveProperty("title");
+    expect(
+      leadOf(combinedDraft({}, { shared }, { keys, live: { lead: [] } }))
+    ).toMatchObject({ _componentType: "hero", title: null });
   });
 
   // A new row's text no part holds is unset, not `null`: `null` is a value set empty, and its save
   // fills a default only where a value is unset, as for a change kept whole.
-  it("leaves a new instance's text no part holds unset, and a stored one's as before", async () => {
+  // A new row's text no part holds is unset where a language's text is laid on it, not `null`:
+  // `null` is a value set empty, and its save fills a default only where a value is unset, as for
+  // a change kept whole. The shared part on its own lays no language's text, and its new rows read
+  // `null` as before: a row holding nothing but its kind would read as no row.
+  it("leaves a new instance's text no part holds unset under a language's text, and null otherwise", async () => {
     const keys = await keysOf();
     const live = { lead: [hero("Hola")] };
     const another = { id: "i2", _componentType: "hero", size: 3 };
-    const fresh = (language?: Record<string, unknown>) =>
+    const combined = (
+      language: Record<string, unknown> | undefined,
+      liveNow: Record<string, unknown> = live
+    ) =>
       leadOf(
         combinedDraft(
           {},
@@ -563,26 +566,20 @@ describe("one instance of several component types, live in a list", () => {
             shared: row({ lead: another }),
             ...(language ? { language: row({ lead: language }) } : {}),
           },
-          { keys, live }
+          { keys, live: liveNow }
         )
       );
-    // Put in place of the live one, and with none live.
-    expect(fresh()).toEqual(another);
-    expect(
-      leadOf(
-        combinedDraft(
-          {},
-          { shared: row({ lead: another }) },
-          {
-            keys,
-            live: { lead: [] },
-          }
-        )
-      )
-    ).toEqual(another);
+    // Put in place of the live one, and with none live, under a language's text.
+    expect(combined({ size: 3 })).toEqual(another);
+    expect(combined({ size: 3 }, { lead: [] })).toEqual(another);
     // What a language holds is laid on it, a text it sets empty included.
-    expect(fresh({ title: "Nuevo" })).toEqual({ ...another, title: "Nuevo" });
-    expect(fresh({ title: "" })).toEqual({ ...another, title: null });
+    expect(combined({ title: "Nuevo" })).toEqual({
+      ...another,
+      title: "Nuevo",
+    });
+    expect(combined({ title: "" })).toEqual({ ...another, title: null });
+    // The shared part on its own: `null`, as before.
+    expect(combined(undefined)).toEqual({ ...another, title: null });
     // The stored instance: its live text, or `null` where it has none, as before.
     expect(
       leadOf(
