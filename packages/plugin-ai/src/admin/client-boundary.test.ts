@@ -26,6 +26,9 @@ const ALLOWED_PACKAGES = new Set([
 const ALLOWED_OWN = new Set([
   path.join(HERE, "contract.ts"),
   path.join(HERE, "..", "providers", "address-warnings.ts"),
+  // The price list's one rule for which dated period is in effect, shared
+  // with billing so the page shows the price a run is estimated with.
+  path.join(HERE, "..", "budgets", "price-period.ts"),
 ]);
 
 /** Each specifier a module brings in at run time: imports and re-exports that aren't of types alone. */

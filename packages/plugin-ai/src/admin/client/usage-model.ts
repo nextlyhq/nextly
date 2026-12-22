@@ -6,6 +6,7 @@
  *
  * @module admin/client/usage-model
  */
+import { periodOn } from "../../budgets/price-period";
 import {
   AI_PACKAGE,
   type BudgetsAnswer,
@@ -14,6 +15,7 @@ import {
   type PriceOverrideView,
   type PricesAnswer,
   type SettingsProvider,
+  type SettingsStatus,
   type UsageLine,
 } from "../contract";
 
@@ -174,7 +176,7 @@ export function budgetTasks(
 export interface PriceRow {
   readonly provider: string;
   readonly model: string;
-  /** The listed price in effect last, where the list names the model. */
+  /** The listed price in effect today, as billing reads it, where the list names the model. */
   readonly listed: ListedPricePeriod | undefined;
   /** The owner's own price, where one is set. */
   readonly own: PriceOverrideView | undefined;
@@ -182,21 +184,25 @@ export interface PriceRow {
 
 /**
  * The price table: each configured provider's listed models with the owner's
- * price where set, then the owner's prices for models the list lacks.
+ * price where set, then the owner's prices for models the list lacks, then
+ * the models a role runs on (its fallback's too) that neither prices, so the
+ * first price of a model the list doesn't know can be set.
  */
 export function priceRows(
   providers: readonly Pick<SettingsProvider, "id" | "kind">[],
-  prices: PricesAnswer | undefined
+  prices: PricesAnswer | undefined,
+  roles?: SettingsStatus["roles"]
 ): PriceRow[] {
   const overrides = prices?.overrides ?? [];
   const ownFor = (provider: string, model: string) =>
     overrides.find(each => each.provider === provider && each.model === model);
-  return providers.flatMap(provider => {
+  const today = new Date().toISOString().slice(0, 10);
+  const priced = providers.flatMap(provider => {
     const models = prices?.list[provider.kind]?.models ?? {};
     const listed = Object.entries(models).map(([model, periods]) => ({
       provider: provider.id,
       model,
-      listed: periods.at(-1),
+      listed: periodOn(periods, today) ?? undefined,
       own: ownFor(provider.id, model),
     }));
     const unlisted = overrides
@@ -212,4 +218,34 @@ export function priceRows(
       }));
     return [...listed, ...unlisted];
   });
+  return [...priced, ...unpricedRoleModels(providers, priced, roles)];
+}
+
+/** The models the roles run on, of configured providers, that no row prices yet. */
+function unpricedRoleModels(
+  providers: readonly Pick<SettingsProvider, "id">[],
+  priced: readonly PriceRow[],
+  roles: SettingsStatus["roles"] | undefined
+): PriceRow[] {
+  const known = new Set(providers.map(provider => provider.id));
+  const seen = new Set(
+    priced.map(row => JSON.stringify([row.provider, row.model]))
+  );
+  const rows: PriceRow[] = [];
+  for (const role of Object.values(roles ?? {})) {
+    if (role === null || role === undefined) continue;
+    for (const target of [role, role.fallback]) {
+      if (target === undefined || !known.has(target.provider)) continue;
+      const key = JSON.stringify([target.provider, target.model]);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      rows.push({
+        provider: target.provider,
+        model: target.model,
+        listed: undefined,
+        own: undefined,
+      });
+    }
+  }
+  return rows;
 }

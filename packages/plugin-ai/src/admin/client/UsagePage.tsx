@@ -190,6 +190,7 @@ function useUsageReads(month: string, by: GroupBy, pricesWanted: boolean) {
     { enabled: personIds.length > 0 }
   );
   const providers = settings.data?.providers ?? [];
+  const roles = settings.data?.roles;
   const nameOf = (id: string): string => {
     const provider = providers.find(each => each.id === id);
     return provider === undefined ? id : providerName(id, provider.kind);
@@ -204,6 +205,7 @@ function useUsageReads(month: string, by: GroupBy, pricesWanted: boolean) {
     lines,
     more,
     providers,
+    roles,
     nameOf,
   };
 }
@@ -364,7 +366,7 @@ export function AIUsagePage(): JSX.Element {
           <PricesSection
             open={showPrices}
             onToggle={() => setShowPrices(value => !value)}
-            rows={priceRows(providers, prices.data)}
+            rows={priceRows(providers, prices.data, reads.roles)}
             error={
               prices.error
                 ? apiErrorMessage(prices.error, "The prices couldn’t be read.")
