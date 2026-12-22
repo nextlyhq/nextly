@@ -134,18 +134,25 @@ describe("GET /admin-view/models", () => {
     const byKind = Object.fromEntries(kinds.map(kind => [kind.kind, kind]));
     expect(byKind.openai).toEqual({
       kind: "openai",
-      keyVariables: ["OPENAI_API_KEY"],
+      keySets: [{ variables: ["OPENAI_API_KEY"] }],
       warnings: [],
     });
     expect(byKind.mistral?.warnings).toEqual(["free-tier-may-train"]);
     expect(byKind.gateway?.warnings).toEqual([
       "gateway-falls-back-to-vercel-keys",
     ]);
-    expect(byKind.azure?.keyVariables).toEqual(["AZURE_API_KEY"]);
-    expect(byKind.bedrock?.keyVariables).toContain("AWS_ACCESS_KEY_ID");
+    expect(byKind.azure?.keySets).toEqual([{ variables: ["AZURE_API_KEY"] }]);
+    // Bedrock's are alternatives: its API key alone, or the whole IAM set.
+    expect(byKind.bedrock?.keySets).toEqual([
+      { variables: ["AWS_BEARER_TOKEN_BEDROCK"] },
+      {
+        variables: ["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"],
+        temporary: "AWS_SESSION_TOKEN",
+      },
+    ]);
     expect(byKind["openai-compatible"]).toEqual({
       kind: "openai-compatible",
-      keyVariables: [],
+      keySets: [],
       warnings: [],
     });
   });

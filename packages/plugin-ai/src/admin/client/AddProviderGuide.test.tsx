@@ -14,30 +14,44 @@ import type { ProviderKindGuide } from "../contract";
 import { AddProviderGuide } from "./AddProviderGuide";
 
 const KINDS: ProviderKindGuide[] = [
-  { kind: "openai", keyVariables: ["OPENAI_API_KEY"], warnings: [] },
-  { kind: "anthropic", keyVariables: ["ANTHROPIC_API_KEY"], warnings: [] },
+  {
+    kind: "openai",
+    keySets: [{ variables: ["OPENAI_API_KEY"] }],
+    warnings: [],
+  },
+  {
+    kind: "anthropic",
+    keySets: [{ variables: ["ANTHROPIC_API_KEY"] }],
+    warnings: [],
+  },
   {
     kind: "google",
-    keyVariables: ["GOOGLE_GENERATIVE_AI_API_KEY"],
+    keySets: [{ variables: ["GOOGLE_GENERATIVE_AI_API_KEY"] }],
     warnings: ["free-tier-may-train"],
   },
   {
     kind: "mistral",
-    keyVariables: ["MISTRAL_API_KEY"],
+    keySets: [{ variables: ["MISTRAL_API_KEY"] }],
     warnings: ["free-tier-may-train"],
   },
-  { kind: "azure", keyVariables: ["AZURE_API_KEY"], warnings: [] },
+  { kind: "azure", keySets: [{ variables: ["AZURE_API_KEY"] }], warnings: [] },
   {
     kind: "bedrock",
-    keyVariables: ["AWS_BEARER_TOKEN_BEDROCK", "AWS_ACCESS_KEY_ID"],
+    keySets: [
+      { variables: ["AWS_BEARER_TOKEN_BEDROCK"] },
+      {
+        variables: ["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"],
+        temporary: "AWS_SESSION_TOKEN",
+      },
+    ],
     warnings: [],
   },
   {
     kind: "gateway",
-    keyVariables: ["AI_GATEWAY_API_KEY"],
+    keySets: [{ variables: ["AI_GATEWAY_API_KEY"] }],
     warnings: ["gateway-falls-back-to-vercel-keys"],
   },
-  { kind: "openai-compatible", keyVariables: [], warnings: [] },
+  { kind: "openai-compatible", keySets: [], warnings: [] },
 ];
 
 function guide(
@@ -160,13 +174,13 @@ describe("the Add provider guide", () => {
     expect(screen.getByRole("alert").textContent).toContain("NEXTLY_SECRET");
   });
 
-  it("names both of a provider's variables where it reads two", () => {
+  it("names a provider's alternative credentials apart, each set whole", () => {
     guide();
     pick("bedrock");
     expect(
       screen.getByRole("group", { name: "Where is the key?" }).textContent
     ).toContain(
-      "Set AWS_BEARER_TOKEN_BEDROCK and AWS_ACCESS_KEY_ID where the site is deployed"
+      "Set AWS_BEARER_TOKEN_BEDROCK, or AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY (and AWS_SESSION_TOKEN for temporary credentials), where the site is deployed"
     );
   });
 });

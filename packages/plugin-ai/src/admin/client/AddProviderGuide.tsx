@@ -24,7 +24,7 @@ import { useId, useState, type JSX } from "react";
 
 import type { AIProviderKind } from "../../options";
 import { addressWarnings } from "../../providers/address-warnings";
-import type { ProviderKindGuide } from "../contract";
+import type { KeyVariableSet, ProviderKindGuide } from "../contract";
 
 import { Refusal, WarningLine } from "./parts";
 import { configLine, KIND_NAMES, KIND_ORDER, warningWords } from "./words";
@@ -59,6 +59,36 @@ function Variables({ names }: { names: readonly string[] }): JSX.Element {
         <span key={name}>
           {index === 0 ? "" : index === names.length - 1 ? " and " : ", "}
           <Code>{name}</Code>
+        </span>
+      ))}
+    </>
+  );
+}
+
+/**
+ * A kind's credential variables: each set named whole, the sets as
+ * alternatives ("A, or B and C"), and where `temporary` is asked for, the
+ * variable temporary credentials also need.
+ */
+function KeySets({
+  sets,
+  temporary,
+}: {
+  sets: readonly KeyVariableSet[];
+  temporary: boolean;
+}): JSX.Element {
+  return (
+    <>
+      {sets.map((set, index) => (
+        <span key={set.variables.join(" ")}>
+          {index === 0 ? "" : ", or "}
+          <Variables names={set.variables} />
+          {temporary && set.temporary !== undefined ? (
+            <>
+              {" "}
+              (and <Code>{set.temporary}</Code> for temporary credentials)
+            </>
+          ) : null}
         </span>
       ))}
     </>
@@ -100,17 +130,19 @@ function GuideField({
 
 /** How a key on the server is set, for the kind picked. */
 function ServerKeyWords({
-  variables,
+  sets,
   compatible,
 }: {
-  variables: readonly string[];
+  sets: readonly KeyVariableSet[];
   compatible: boolean;
 }): JSX.Element {
-  if (variables.length > 0) {
+  if (sets.length > 0) {
     return (
       <>
-        Set <Variables names={variables} /> where the site is deployed, then
-        restart the site.
+        Set <KeySets sets={sets} temporary />
+        {/* Alternatives are a list, closed with a comma. */}
+        {sets.length > 1 ? "," : ""} where the site is deployed, then restart
+        the site.
       </>
     );
   }
@@ -128,10 +160,10 @@ function ServerKeyWords({
 /** How a key saved here works, or why saving here is off. */
 function SavedKeyWords({
   storedKeys,
-  variables,
+  sets,
 }: {
   storedKeys: boolean;
-  variables: readonly string[];
+  sets: readonly KeyVariableSet[];
 }): JSX.Element {
   if (!storedKeys) {
     return (
@@ -146,11 +178,11 @@ function SavedKeyWords({
       For hosts where you can’t set environment variables. Once the provider is
       in nextly.config.ts and the site has restarted, save its key in Providers
       and keys.
-      {variables.length > 0 ? (
+      {sets.length > 0 ? (
         <>
           {" "}
-          If the server also has <Variables names={variables} />, the server’s
-          key is used.
+          If the server also has <KeySets sets={sets} temporary={false} />, the
+          server’s key is used.
         </>
       ) : null}
     </>
@@ -198,12 +230,12 @@ function WhereChoice({
 
 /** "Where is the key?": on the server, or saved here once the provider is configured. */
 function KeyWhere({
-  variables,
+  sets,
   compatible,
   storedKeys,
   secretPresent,
 }: {
-  variables: readonly string[];
+  sets: readonly KeyVariableSet[];
   compatible: boolean;
   storedKeys: boolean;
   secretPresent: boolean;
@@ -222,7 +254,7 @@ function KeyWhere({
         title="On the server (recommended)"
         onChoose={() => setWhere("server")}
       >
-        <ServerKeyWords variables={variables} compatible={compatible} />
+        <ServerKeyWords sets={sets} compatible={compatible} />
       </WhereChoice>
       <WhereChoice
         value="saved"
@@ -231,7 +263,7 @@ function KeyWhere({
         title="Saved here, encrypted"
         onChoose={() => setWhere("saved")}
       >
-        <SavedKeyWords storedKeys={storedKeys} variables={variables} />
+        <SavedKeyWords storedKeys={storedKeys} sets={sets} />
       </WhereChoice>
       {saved && !secretPresent ? (
         <Refusal>
@@ -350,7 +382,7 @@ export function AddProviderGuide({
             </WarningLine>
           ))}
           <KeyWhere
-            variables={guide?.keyVariables ?? []}
+            sets={guide?.keySets ?? []}
             compatible={compatible}
             storedKeys={storedKeys}
             secretPresent={secretPresent}

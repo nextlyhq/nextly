@@ -122,10 +122,23 @@ export interface ModelsViewProvider {
 }
 
 /** One kind of provider as the Add provider guide shows it. */
+/**
+ * Variables a provider's credentials are read from, all needed together; a
+ * kind may take any one of several such sets.
+ */
+export interface KeyVariableSet {
+  readonly variables: readonly string[];
+  /** Also needed with temporary credentials. */
+  readonly temporary?: string;
+}
+
 export interface ProviderKindGuide {
   readonly kind: AIProviderKind;
-  /** The variables its key is read from by default; none for a kind that names none. */
-  readonly keyVariables: readonly string[];
+  /**
+   * The sets of variables its credentials are read from by default, any one
+   * set being enough; none for a kind that names none.
+   */
+  readonly keySets: readonly KeyVariableSet[];
   /** The warnings that apply to the kind wherever it is called. */
   readonly warnings: readonly AIProviderWarning[];
 }

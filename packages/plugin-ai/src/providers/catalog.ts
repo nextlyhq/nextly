@@ -168,6 +168,22 @@ export function keyVariable(provider: ResolvedProvider): string | null {
 }
 
 /**
+ * How Amazon Bedrock's credentials can be given, as alternatives: a Bedrock
+ * API key alone, or an AWS access key with its secret (and a session token
+ * with temporary credentials). Each name is one of the list above.
+ */
+export const BEDROCK_KEY_SETS: readonly {
+  readonly variables: readonly string[];
+  readonly temporary?: string;
+}[] = [
+  { variables: ["AWS_BEARER_TOKEN_BEDROCK"] },
+  {
+    variables: ["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"],
+    temporary: "AWS_SESSION_TOKEN",
+  },
+];
+
+/**
  * The variables that give Amazon Bedrock its credentials when set: a Bedrock
  * API key, or the AWS key it signs with. Read from the same list the
  * package's declaration is.

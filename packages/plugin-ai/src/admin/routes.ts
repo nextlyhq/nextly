@@ -15,7 +15,7 @@ import {
   type ResolvedProvider,
 } from "../options";
 import {
-  BEDROCK_CREDENTIAL_VARIABLES,
+  BEDROCK_KEY_SETS,
   keyVariable,
   providerAddress,
 } from "../providers/catalog";
@@ -93,17 +93,20 @@ function usualProvider(kind: AIProviderKind): ResolvedProvider | null {
 /** One kind as the Add provider guide shows it. */
 function kindGuide(kind: AIProviderKind): ProviderKindGuide {
   const usual = usualProvider(kind);
-  const named =
-    kind === "bedrock"
-      ? [...BEDROCK_CREDENTIAL_VARIABLES]
-      : kind === "azure"
-        ? [keyVariable({ kind, id: kind, resourceName: "resource" })]
-        : usual === null
-          ? []
-          : [keyVariable(usual)];
+  const variable =
+    kind === "azure"
+      ? keyVariable({ kind, id: kind, resourceName: "resource" })
+      : usual === null
+        ? null
+        : keyVariable(usual);
   return {
     kind,
-    keyVariables: named.filter((name): name is string => name !== null),
+    keySets:
+      kind === "bedrock"
+        ? BEDROCK_KEY_SETS
+        : variable === null
+          ? []
+          : [{ variables: [variable] }],
     warnings: usual === null ? [] : providerWarnings(usual),
   };
 }
