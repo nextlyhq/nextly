@@ -4,7 +4,16 @@ import {
   type OperationDefinition,
   type OperationEffects,
 } from "@nextlyhq/plugin-sdk";
-import { AI_MODEL_ROLES } from "nextly/ai-contract";
+import {
+  AI_KEY_INPUT_VARIABLE,
+  AI_MODEL_ROLES,
+  AI_SETTINGS_OPERATIONS,
+  type AIClearRoleInput,
+  type AIRemoveKeyInput,
+  type AISaveKeyInput,
+  type AISetBudgetsInput,
+  type AISetRoleInput,
+} from "nextly/ai-contract";
 import { z } from "zod";
 
 import { microToUsd, usdToMicro } from "../../budgets/money";
@@ -17,12 +26,6 @@ import type { AIRuntime } from "../../runtime";
 
 import { settingsSiteOf } from "./started";
 import { settingsSummary } from "./summary";
-
-/**
- * The environment variable a command line reads `ai.keys.save`'s key from, beside
- * `--key-stdin`: a key is never a flag or a `--data` key.
- */
-export const KEY_INPUT_VARIABLE = "NEXTLY_AI_KEY";
 
 /** Every settings operation asks for "Manage AI settings", as the settings' routes do. */
 const MANAGE = { kind: "permission", name: MANAGE_AI_SETTINGS } as const;
@@ -185,7 +188,7 @@ function usdOf(micro: number | null): string | null {
  */
 export function settingsOperations(runtime: AIRuntime): OperationDefinition[] {
   const show = defineOperation({
-    id: "ai.settings",
+    id: AI_SETTINGS_OPERATIONS.show,
     version: 1,
     command: ["ai", "settings"],
     aliases: [],
@@ -208,19 +211,20 @@ export function settingsOperations(runtime: AIRuntime): OperationDefinition[] {
   });
 
   const setRole = defineOperation({
-    id: "ai.roles.set",
+    id: AI_SETTINGS_OPERATIONS.setRole,
     version: 1,
     command: ["ai", "roles", "set"],
     aliases: [],
     summary: "Set the model a role uses",
     description:
       'Saves the model an AI role uses, on a configured provider, with an optional fallback on another provider (in --data: {"fallback":{"provider":"...","model":"..."}}). Refused for a role the config sets, a provider the config doesn\'t name, or a model the dated list knows can\'t serve the role. A fallback sends content to a second provider when the first fails. Sends nothing to a provider.',
+    // The contract's shape, which core sends.
     input: z.object({
       role: ROLE,
       provider: PROVIDER_ID,
       model: MODEL,
       fallback: z.object({ provider: PROVIDER_ID, model: MODEL }).optional(),
-    }),
+    }) satisfies z.ZodType<AISetRoleInput>,
     output: ROLE_RESULT,
     level: "change",
     effects: SETS,
@@ -263,14 +267,14 @@ export function settingsOperations(runtime: AIRuntime): OperationDefinition[] {
   });
 
   const clearRole = defineOperation({
-    id: "ai.roles.clear",
+    id: AI_SETTINGS_OPERATIONS.clearRole,
     version: 1,
     command: ["ai", "roles", "clear"],
     aliases: [],
     summary: "Clear the model saved for a role",
     description:
       "Removes the model saved for an AI role in the AI settings, so no model serves it until one is set again. Refused for a role the config sets. Sends nothing to a provider.",
-    input: z.object({ role: ROLE }),
+    input: z.object({ role: ROLE }) satisfies z.ZodType<AIClearRoleInput>,
     output: ROLE_RESULT,
     level: "change",
     effects: CLEARS,
@@ -298,7 +302,7 @@ export function settingsOperations(runtime: AIRuntime): OperationDefinition[] {
   });
 
   const setBudgets = defineOperation({
-    id: "ai.budgets.set",
+    id: AI_SETTINGS_OPERATIONS.setBudgets,
     version: 1,
     command: ["ai", "budgets", "set"],
     aliases: [],
@@ -314,7 +318,7 @@ export function settingsOperations(runtime: AIRuntime): OperationDefinition[] {
         input =>
           input.siteUsd !== undefined || input.perPersonUsd !== undefined,
         { message: "give siteUsd, perPersonUsd or both" }
-      ),
+      ) satisfies z.ZodType<AISetBudgetsInput>,
     output: BUDGETS_RESULT,
     level: "change",
     effects: SETS,
@@ -389,16 +393,16 @@ export function settingsOperations(runtime: AIRuntime): OperationDefinition[] {
   });
 
   const saveKey = defineOperation({
-    id: "ai.keys.save",
+    id: AI_SETTINGS_OPERATIONS.saveKey,
     version: 1,
     command: ["ai", "keys", "save"],
     aliases: [],
     summary: "Save a provider's key here, sealed",
-    description: `Saves an AI provider's key in the AI settings, sealed under the site's secret. The key is never a flag or a --data key: give it on standard input with --key-stdin, or in ${KEY_INPUT_VARIABLE}. A key on the server (the provider's environment variable) is recommended and wins over a saved one. Refused when the config sets storedKeys: false, or the site has no NEXTLY_SECRET. Answers where the key comes from now, never any part of it. Sends nothing to a provider.`,
+    description: `Saves an AI provider's key in the AI settings, sealed under the site's secret. The key is never a flag or a --data key: give it on standard input with --key-stdin, or in ${AI_KEY_INPUT_VARIABLE}. A key on the server (the provider's environment variable) is recommended and wins over a saved one. Refused when the config sets storedKeys: false, or the site has no NEXTLY_SECRET. Answers where the key comes from now, never any part of it. Sends nothing to a provider.`,
     input: z.object({
       provider: PROVIDER_ID,
       key: z.string().min(1).max(1_000),
-    }),
+    }) satisfies z.ZodType<AISaveKeyInput>,
     output: KEY_RESULT,
     level: "change",
     effects: SETS,
@@ -406,7 +410,7 @@ export function settingsOperations(runtime: AIRuntime): OperationDefinition[] {
     permission: MANAGE,
     dryRun: true,
     long: false,
-    secretInputs: [{ field: "key", env: KEY_INPUT_VARIABLE }],
+    secretInputs: [{ field: "key", env: AI_KEY_INPUT_VARIABLE }],
     examples: [
       {
         summary: "Save OpenAI's key, read from standard input",
@@ -437,14 +441,16 @@ export function settingsOperations(runtime: AIRuntime): OperationDefinition[] {
   });
 
   const removeKey = defineOperation({
-    id: "ai.keys.remove",
+    id: AI_SETTINGS_OPERATIONS.removeKey,
     version: 1,
     command: ["ai", "keys", "remove"],
     aliases: [],
     summary: "Remove a provider's saved key",
     description:
       "Removes the key saved here for an AI provider; a key on the server stays. Answers where the key comes from now. Sends nothing to a provider.",
-    input: z.object({ provider: PROVIDER_ID }),
+    input: z.object({
+      provider: PROVIDER_ID,
+    }) satisfies z.ZodType<AIRemoveKeyInput>,
     output: KEY_RESULT,
     level: "change",
     effects: CLEARS,
@@ -486,5 +492,5 @@ export function settingsOperations(runtime: AIRuntime): OperationDefinition[] {
  * levels test holds them to it.
  */
 export const SENDS_TO_ANOTHER_PROVIDER: readonly string[] = Object.freeze([
-  "ai.roles.set",
+  AI_SETTINGS_OPERATIONS.setRole,
 ]);

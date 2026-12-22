@@ -2,6 +2,7 @@ import {
   AI_MODEL_ROLES,
   type AIModelRole,
   type AISettingsBudget,
+  type AISettingsProviderKind,
   type AISettingsRole,
   type AISettingsSummary,
 } from "nextly/ai-contract";
@@ -10,12 +11,48 @@ import { budgetStatuses, budgetsInMonth } from "../../budgets/status";
 import { budgetsToReplace } from "../../budgets/store";
 import { monthOf } from "../../ledger/month";
 import { monthSpends } from "../../ledger/spend";
+import { AI_PROVIDER_KINDS, type AIProviderKind } from "../../options";
 import { proposedModels } from "../../roles/models";
 import { resolveRoles } from "../../roles/resolve";
 import { readTestedModels } from "../../roles/tested";
 import type { AIRuntime } from "../../runtime";
 
 import type { SettingsSite } from "./started";
+
+/** The package's import line, as a config names it. */
+const IMPORT_LINE = 'import { ai } from "@nextlyhq/plugin-ai";';
+
+/**
+ * What each kind of provider needs in the config beyond its kind: nothing
+ * for the kinds a key alone sets up, else its address or account, shown as
+ * a placeholder to fill in.
+ */
+const NEEDS: Readonly<Record<AIProviderKind, string>> = {
+  openai: "",
+  anthropic: "",
+  google: "",
+  mistral: "",
+  gateway: "",
+  azure: ', resourceName: "<your-resource>"',
+  bedrock: ', region: "<aws-region>"',
+  "openai-compatible": ', id: "local", baseURL: "http://localhost:11434/v1"',
+};
+
+/**
+ * Each kind of provider the package can be configured with, as setup offers
+ * it: whether a key alone sets it up, and the lines that name it in the
+ * config, which setup prints for the person to add.
+ */
+function kindsOf(): AISettingsProviderKind[] {
+  return AI_PROVIDER_KINDS.map(kind => ({
+    kind,
+    keyOnly: NEEDS[kind] === "",
+    configLines: [
+      IMPORT_LINE,
+      `ai({ providers: [{ kind: "${kind}"${NEEDS[kind]} }] }),`,
+    ],
+  }));
+}
 
 /**
  * Each role's model as the summary shows it: provider, model, where it was
@@ -117,6 +154,7 @@ export async function settingsSummary(
         proposed: proposedModels(provider.kind),
       };
     }),
+    kinds: kindsOf(),
     roles: await rolesOf(runtime, site),
     storedKeys: runtime.options.storedKeys,
     budgets: await budgetsOf(site, month),
