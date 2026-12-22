@@ -44,6 +44,7 @@ import { perLanguageStorageSuite } from "../../../../__tests__/storage-layout";
 import { runDbSync } from "../../../../cli/commands/db-sync";
 import { runMigrate } from "../../../../cli/commands/migrate";
 import { runMigrateCreate } from "../../../../cli/commands/migrate-create";
+import { runMigrateDown } from "../../../../cli/commands/migrate-down";
 import type { CommandContext } from "../../../../cli/program";
 import type { mergeSetupResultIntoConfig as MergeSetupResultIntoConfig } from "../../../../cli/utils/config-loader";
 import { createLogger } from "../../../../cli/utils/logger";
@@ -616,6 +617,17 @@ describe.each(getConfiguredTestDialects())(
           },
           context
         )
+      );
+      return { code, said: said.join("\n") };
+    }
+
+    /** `nextly migrate:down` with `config`: its exit code and what it said. */
+    async function migrateDown(config: unknown) {
+      state.config = config;
+      tick();
+      const { context, said } = command();
+      const code = await run(said, () =>
+        runMigrateDown({ cwd: state.dir, ...CONSENT }, context)
       );
       return { code, said: said.join("\n") };
     }
@@ -1658,6 +1670,68 @@ describe.each(getConfiguredTestDialects())(
       const after = await shapeOf(url, TABLE);
       expect(after.columns).not.toContain("code");
       expect(after.indexes).not.toContain(DECLARED_INDEX);
+    });
+
+    it("nextly migrate applies, rolls back and applies again a file dropping a removed plugin's index its history does not record with its field", async () => {
+      _resetPerLanguageStorage();
+      const url = await emptyDatabase();
+      use(url);
+      wentThrough(await migrateCreate("add_posts", shaped({})));
+      wentThrough(await migrate(shaped({})));
+      // A development push made the plugin's index on `code`, recorded as the plugin's.
+      await buildIndex(url);
+      const removed = shaped({ without: ["code"], departed: true });
+      wentThrough(await migrateCreate("remove_code", removed));
+      const indexRows = async () =>
+        (await pluginRows(url)).filter(row => row.elementName === INDEX);
+
+      // UP: the column and the index go, and so does the index's row.
+      wentThrough(await migrate(removed));
+      let shape = await shapeOf(url, TABLE);
+      expect(shape.columns).not.toContain("code");
+      expect(shape.indexes).not.toContain(INDEX);
+      expect(await indexRows()).toEqual([]);
+
+      // DOWN: the column comes back, and the file makes the index again; no row names it.
+      wentThrough(await migrateDown(removed));
+      shape = await shapeOf(url, TABLE);
+      expect(shape.columns).toContain("code");
+      expect(shape.indexes).toContain(INDEX);
+      expect(await indexRows()).toEqual([]);
+
+      // UP again: the file drops the index it made again, and the column, as the first time.
+      wentThrough(await migrate(removed));
+      shape = await shapeOf(url, TABLE);
+      expect(shape.columns).not.toContain("code");
+      expect(shape.indexes).not.toContain(INDEX);
+      expect(await indexRows()).toEqual([]);
+    });
+
+    it("migrate:create refuses changing the type of a field a removed plugin's index stands on, the column staying, writing nothing", async () => {
+      // The earlier layout, where a text field's column is on the collection's own table.
+      setPerLanguageStorage(false);
+      const url = await emptyDatabase();
+      use(url);
+      wentThrough(await migrateCreate("add_posts", shaped({}, text)));
+      await applied(url, true, await migrate(shaped({}, text)));
+      // A development push made the plugin's index on `code`, which the history does not record.
+      const table = await buildIndex(url);
+      expect(table).toBe(TABLE);
+      const before = await shapeOf(url, TABLE);
+      const written = files();
+
+      // `code` becomes a number: its text values may not all convert, and the column stays.
+      const created = await migrateCreate(
+        "retype_code",
+        shaped({ departed: true })
+      );
+
+      expect(created.code, created.said).not.toBe(undefined);
+      expect(created.said).toContain(INDEX);
+      expect(created.said).not.toContain("also removes the index");
+      expect(files()).toEqual(written);
+      expect(await shapeOf(url, TABLE)).toEqual(before);
+      _resetPerLanguageStorage();
     });
 
     it("migrate:create turns translation on where it moves a field's column a removed plugin's index stands on, dropping the index first", async () => {

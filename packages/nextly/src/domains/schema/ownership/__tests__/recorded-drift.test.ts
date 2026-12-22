@@ -334,6 +334,27 @@ describe("withoutRecordedPluginElements, for an index that goes with the column 
     }
   );
 
+  it("leaves it out with no owner row too, as after the file's DOWN made it again, and keeps an unowned index a statement written by hand drops", () => {
+    const unowned = (statements: string[]) =>
+      (
+        withoutRecordedPluginElements({
+          live: snapshot(live()),
+          rows: [],
+          before: snapshot(before),
+          target: snapshot(target),
+          statements,
+          dialect: "sqlite",
+        }).tables[0]?.indexes ?? []
+      ).map(index => index.name);
+    expect(unowned(dropped("sqlite"))).toEqual([]);
+    expect(
+      unowned([
+        'DROP INDEX "plugin_title_idx"',
+        'ALTER TABLE "dc_posts" DROP COLUMN "title"',
+      ])
+    ).toEqual(["plugin_title_idx"]);
+  });
+
   it("keeps it where a statement written by hand names it", () => {
     expect(
       judged("postgresql", [

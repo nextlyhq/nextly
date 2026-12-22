@@ -101,7 +101,16 @@ function sources(live: {
   };
 }
 
+/** Columns the change drops outright. */
 const columns = (...names: string[]): Deletion[] =>
+  names.map(column => ({
+    kind: "column",
+    table: TABLE,
+    column,
+    dropped: true,
+  }));
+/** Columns whose values a type change rewrites, the columns staying. */
+const converted = (...names: string[]): Deletion[] =>
   names.map(column => ({ kind: "column", table: TABLE, column }));
 
 /** What the check refused with, or undefined where it let the change through. */
@@ -557,6 +566,21 @@ describe("an index of a plugin no longer in the configuration, on a column the a
     }
   });
 
+  it("is refused where its column only changes type, staying on the table", async () => {
+    const result = await goingOrRefused(
+      converted("code"),
+      sources({
+        configured: [],
+        recorded: [recordedIndex],
+        indexColumns: { idx_code: ["code"] },
+        uniqueIndexes: ["idx_code"],
+      })
+    );
+
+    expect(result).toBeInstanceOf(NextlyError);
+    expect((result as NextlyError).publicMessage).toContain('index "idx_code"');
+  });
+
   it("is refused where it stands on several columns, even where the change removes all of them", async () => {
     const result = await goingOrRefused(
       columns("code", "note"),
@@ -743,6 +767,17 @@ describe("indexesLeftStanding: a SQLite run that drops a going index's column", 
   it("leaves the index where its drop comes after its column's, or nowhere", () => {
     expect(standing([dropColumn, dropIndex])).toEqual(["idx_code"]);
     expect(standing([dropColumn])).toEqual(["idx_code"]);
+  });
+
+  it("reads drops and creates in order: an index dropped and made again stands, one made and then dropped does not", () => {
+    const createIndex = `CREATE INDEX "idx_code" ON "${TABLE}" ("code")`;
+    expect(standing([dropColumn], [dropIndex, createIndex])).toEqual([
+      "idx_code",
+    ]);
+    expect(standing([dropColumn], [createIndex, dropIndex])).toEqual([]);
+    expect(standing([dropIndex, createIndex, dropColumn])).toEqual([
+      "idx_code",
+    ]);
   });
 
   it("leaves none on PostgreSQL, which drops the index with its column", () => {
