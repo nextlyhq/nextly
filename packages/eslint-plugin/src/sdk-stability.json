@@ -971,6 +971,7 @@
     "settings",
     "site",
     "startMode",
+    "startPurpose",
     "webhooks"
   ]
 }
