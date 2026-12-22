@@ -31,12 +31,19 @@ const ORIGIN = "http://localhost";
 const CSRF = "c".repeat(64);
 const FORMS = "forms";
 
-/** What each preset's rule gives it on a collection, by action. */
+/**
+ * What each preset's rule gives it on a collection, by action, as core's
+ * presets state it (`ROLE_PRESETS` in nextly's `auth/role-presets.ts`, which
+ * a plugin cannot import). The trash's `restore` and `empty` go with `delete`:
+ * an author neither brings a deleted entry back nor removes one for good.
+ */
 const RULES: Record<string, (action: string) => boolean> = {
   admin: () => true,
   editor: () => true,
   author: action =>
-    !["delete", "publish", "unpublish", "manage"].includes(action),
+    !["delete", "publish", "unpublish", "manage", "restore", "empty"].includes(
+      action
+    ),
   viewer: action => action === "read",
 };
 
