@@ -13,6 +13,18 @@ export {
 } from "./options";
 export type { AIProviderWarning } from "./providers/warnings";
 export { AI_PLUGIN_NAME } from "./name";
+/**
+ * @experimental The owner's instructions: the collection they are kept in,
+ * and the limits a screen counts against as the owner types, with the same
+ * count the server holds them to.
+ */
+export { AI_INSTRUCTIONS_SLUG } from "./instructions/collection";
+export {
+  AI_INSTRUCTION_MAX_LENGTH,
+  AI_PROTECTED_TERM_MAX_LENGTH,
+  AI_PROTECTED_TERMS_MAX_LENGTH,
+  characterCount as aiInstructionCharacterCount,
+} from "./instructions/limits";
 
 /**
  * @experimental Adds AI to a site: one entry in the Nextly config's `plugins`.

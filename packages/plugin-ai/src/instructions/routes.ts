@@ -1,0 +1,360 @@
+/**
+ * The owner's instructions over the plugin's routes: the only way a person
+ * reads or changes them, since the collection answers no one through the
+ * generic API.
+ *
+ * - Reading (the instructions and a part's history) asks for "Use AI" or
+ *   "Manage AI settings": a person who runs AI tasks may see what every run
+ *   is told.
+ * - Changing asks for "Manage AI settings", in the route itself. A change is
+ *   checked before anything is stored, written as the system with the
+ *   person as the version's author, and one activity-log row says who
+ *   changed which part, never the text.
+ */
+import {
+  NextlyError,
+  respondDoc,
+  respondList,
+  respondMutation,
+  type PluginAuditKindDeclaration,
+  type PluginRoute,
+  type PluginRouteContext,
+} from "@nextlyhq/plugin-sdk";
+import { z } from "zod";
+
+import { changeBy, jsonBody, MANAGE_AI_SETTINGS } from "../keys/routes";
+import { AI_PERMISSION_REFS } from "../permissions";
+import { siteOf } from "../pipeline/site";
+
+import {
+  AI_INSTRUCTION_MAX_LENGTH,
+  AI_PROTECTED_TERM_MAX_LENGTH,
+  AI_PROTECTED_TERMS_MAX_LENGTH,
+} from "./limits";
+import {
+  BRAND_VOICE_KEY,
+  instructionKey,
+  PROTECTED_TERMS_KEY,
+  protectedTerms,
+  storedText,
+  parseTarget,
+  textProblem,
+  type InstructionKind,
+  type InstructionTarget,
+} from "./rules";
+import {
+  brandVoiceRow,
+  instructionRow,
+  instructionsStore,
+  protectedTermsRow,
+} from "./store";
+
+/**
+ * The activity-log kind a change writes: who changed which part (the brand
+ * voice, the protected terms or an instruction), whether it was saved or
+ * removed, and through which door. Never the text, which the instructions'
+ * own history keeps.
+ */
+export const INSTRUCTIONS_AUDIT_KIND: PluginAuditKindDeclaration = {
+  kind: "nextlyhq-plugin-ai.instructions-changed",
+  type: "settings",
+  label: "AI instructions changed",
+  metadataKeys: ["part", "change", "via"],
+};
+
+/** Answers no shared cache may keep: they hold the owner's own text. */
+const PRIVATE = { headers: { "Cache-Control": "private, no-store" } };
+
+const BRAND_VOICE_BODY = z.strictObject({ text: z.unknown() });
+const TERMS_BODY = z.strictObject({ terms: z.unknown() });
+const ITEM_BODY = z.strictObject({
+  collection: z.unknown(),
+  field: z.unknown().optional(),
+  text: z.unknown(),
+});
+
+/** A refusal of what was sent, in the words a person reads. */
+function refused(message: string, reason: string): NextlyError {
+  return NextlyError.invalidInput({
+    message,
+    logContext: { reason: `ai-instructions-${reason}` },
+  });
+}
+
+/**
+ * Refuses a caller who may neither use AI nor manage its settings. Every
+ * AI permission is a plugin one, checked through the caller as the route's
+ * own permission check would.
+ */
+async function requireReader(ctx: PluginRouteContext): Promise<void> {
+  const caller = ctx.caller;
+  if (ctx.user === null || caller === null) throw NextlyError.authRequired();
+  const { use, manage } = AI_PERMISSION_REFS;
+  if (
+    (await caller.can(use.action, use.resource)) ||
+    (await caller.can(manage.action, manage.resource))
+  ) {
+    return;
+  }
+  throw NextlyError.forbidden({
+    logContext: { reason: "ai-instructions-read-refused" },
+  });
+}
+
+/**
+ * An instruction's target as sent (a missing or empty field is the whole
+ * collection or Single), refused unless both names are well formed.
+ */
+function wellFormedTarget(sent: {
+  collection: unknown;
+  field: unknown;
+}): InstructionTarget {
+  const parsed = parseTarget(sent);
+  if (parsed.problem !== null) throw refused(parsed.problem, "target-invalid");
+  return parsed.target;
+}
+
+/**
+ * An instruction's target from what was sent, refused unless the site has
+ * the collection or Single, and the field where it names one the site lists.
+ */
+async function targetOf(
+  ctx: PluginRouteContext,
+  sent: { collection: unknown; field: unknown }
+): Promise<InstructionTarget> {
+  const target = wellFormedTarget(sent);
+  const facts = await siteOf(ctx).collectionFacts(target.collection);
+  if (facts.kind === "none") {
+    throw refused(
+      `The site has no collection or Single named ${JSON.stringify(target.collection)}.`,
+      "target-unknown"
+    );
+  }
+  if (
+    target.field !== null &&
+    facts.fieldNames !== null &&
+    !facts.fieldNames.has(target.field.toLowerCase())
+  ) {
+    throw refused(
+      `${JSON.stringify(target.collection)} has no field named ${JSON.stringify(target.field)}.`,
+      "field-unknown"
+    );
+  }
+  return target;
+}
+
+/** The target a query names, as `?collection=posts&field=title`. */
+function queryTarget(req: Request): { collection: unknown; field: unknown } {
+  const query = new URL(req.url).searchParams;
+  return {
+    collection: query.get("collection") ?? undefined,
+    field: query.get("field") ?? undefined,
+  };
+}
+
+/** One row written to the activity log for a change that changed something. */
+async function audit(
+  ctx: PluginRouteContext,
+  req: Request,
+  part: InstructionKind,
+  change: "saved" | "removed"
+): Promise<void> {
+  const by = changeBy(ctx, req);
+  await ctx.audit?.write({
+    kind: INSTRUCTIONS_AUDIT_KIND.kind,
+    actorUserId: by.actorUserId,
+    ...(by.request === undefined ? {} : { request: by.request }),
+    metadata: { part, change, via: by.via },
+  });
+}
+
+/** The instructions as the screen reads them: every part, and the limits. */
+async function readInstructions(ctx: PluginRouteContext) {
+  const rows = await instructionsStore(ctx).readAll();
+  const at = (key: string) => rows.find(row => row.partKey === key);
+  return {
+    brandVoice: at(BRAND_VOICE_KEY)?.text ?? "",
+    protectedTerms: at(PROTECTED_TERMS_KEY)?.terms ?? [],
+    instructions: rows
+      .filter(row => row.kind === "instruction" && row.contentType !== null)
+      .map(row => ({
+        collection: row.contentType,
+        field: row.field === "" ? null : row.field,
+        text: row.text ?? "",
+      })),
+    limits: {
+      maxLength: AI_INSTRUCTION_MAX_LENGTH,
+      termMaxLength: AI_PROTECTED_TERM_MAX_LENGTH,
+      termsMaxLength: AI_PROTECTED_TERMS_MAX_LENGTH,
+    },
+  };
+}
+
+/**
+ * The key a history or version read names: one part, by `?part=` and, for
+ * an instruction, its target.
+ */
+function historyKey(req: Request): string {
+  const query = new URL(req.url).searchParams;
+  const part = query.get("part");
+  if (part === "brand-voice") return BRAND_VOICE_KEY;
+  if (part === "protected-terms") return PROTECTED_TERMS_KEY;
+  if (part === "instruction") {
+    return instructionKey(wellFormedTarget(queryTarget(req)));
+  }
+  throw refused(
+    "Say which part's history to read: brand-voice, protected-terms or instruction.",
+    "history-part-invalid"
+  );
+}
+
+/** The routes of the owner's instructions. */
+export function instructionsRoutes(): PluginRoute[] {
+  return [
+    {
+      method: "GET",
+      path: "/instructions",
+      checksAccess: true,
+      handler: async (_req, ctx) => {
+        await requireReader(ctx);
+        return respondDoc(await readInstructions(ctx), PRIVATE);
+      },
+    },
+    {
+      method: "GET",
+      path: "/instructions/history",
+      checksAccess: true,
+      handler: async (req, ctx) => {
+        await requireReader(ctx);
+        const versions = await instructionsStore(ctx).history(historyKey(req));
+        return respondList(
+          [...versions],
+          {
+            total: versions.length,
+            page: 1,
+            limit: Math.max(versions.length, 1),
+            totalPages: 1,
+            hasNext: false,
+            hasPrev: false,
+          },
+          PRIVATE
+        );
+      },
+    },
+    {
+      method: "GET",
+      path: "/instructions/version",
+      checksAccess: true,
+      handler: async (req, ctx) => {
+        await requireReader(ctx);
+        const versionNo = Number(new URL(req.url).searchParams.get("version"));
+        if (!Number.isInteger(versionNo) || versionNo < 1) {
+          throw refused(
+            "Say which version to read, by its number.",
+            "version-invalid"
+          );
+        }
+        const version = await instructionsStore(ctx).version(
+          historyKey(req),
+          versionNo
+        );
+        if (version === null) {
+          throw NextlyError.notFound({
+            logContext: { reason: "ai-instructions-version-not-found" },
+          });
+        }
+        return respondDoc(version, PRIVATE);
+      },
+    },
+    {
+      method: "PUT",
+      path: "/instructions/brand-voice",
+      requiredPermission: MANAGE_AI_SETTINGS,
+      handler: async (req, ctx) => {
+        const body = BRAND_VOICE_BODY.safeParse(await jsonBody(req));
+        const text = body.success ? body.data.text : undefined;
+        const problem = textProblem("brand-voice", text);
+        if (problem !== null) throw refused(problem, "brand-voice-invalid");
+        const saved = await instructionsStore(ctx).save(
+          brandVoiceRow(storedText(String(text))),
+          ctx.user
+        );
+        if (saved.changed) await audit(ctx, req, "brand-voice", "saved");
+        return respondMutation("The brand voice is saved.", {
+          brandVoice: saved.row.text ?? "",
+        });
+      },
+    },
+    {
+      method: "PUT",
+      path: "/instructions/protected-terms",
+      requiredPermission: MANAGE_AI_SETTINGS,
+      handler: async (req, ctx) => {
+        const body = TERMS_BODY.safeParse(await jsonBody(req));
+        const checked = protectedTerms(
+          body.success ? body.data.terms : undefined
+        );
+        if (checked.problem !== null) {
+          throw refused(checked.problem, "terms-invalid");
+        }
+        const saved = await instructionsStore(ctx).save(
+          protectedTermsRow(checked.terms),
+          ctx.user
+        );
+        if (saved.changed) await audit(ctx, req, "protected-terms", "saved");
+        return respondMutation("The protected terms are saved.", {
+          protectedTerms: saved.row.terms ?? [],
+        });
+      },
+    },
+    {
+      method: "PUT",
+      path: "/instructions/item",
+      requiredPermission: MANAGE_AI_SETTINGS,
+      handler: async (req, ctx) => {
+        const body = ITEM_BODY.safeParse(await jsonBody(req));
+        if (!body.success) {
+          throw refused(
+            "Send the instruction's collection, its field if it is for one, and its text.",
+            "item-body-invalid"
+          );
+        }
+        const problem = textProblem("instruction", body.data.text);
+        if (problem !== null) throw refused(problem, "instruction-invalid");
+        const target = await targetOf(ctx, {
+          collection: body.data.collection,
+          field: body.data.field,
+        });
+        const saved = await instructionsStore(ctx).save(
+          instructionRow(target, storedText(String(body.data.text))),
+          ctx.user
+        );
+        if (saved.changed) await audit(ctx, req, "instruction", "saved");
+        return respondMutation("The instruction is saved.", {
+          collection: target.collection,
+          field: target.field,
+          text: saved.row.text ?? "",
+        });
+      },
+    },
+    {
+      method: "DELETE",
+      path: "/instructions/item",
+      requiredPermission: MANAGE_AI_SETTINGS,
+      handler: async (req, ctx) => {
+        const target = wellFormedTarget(queryTarget(req));
+        const removed = await instructionsStore(ctx).remove(
+          instructionKey(target),
+          ctx.user
+        );
+        if (removed) await audit(ctx, req, "instruction", "removed");
+        return respondMutation(
+          removed
+            ? "The instruction is removed."
+            : "There was no such instruction.",
+          { collection: target.collection, field: target.field, removed }
+        );
+      },
+    },
+  ];
+}
