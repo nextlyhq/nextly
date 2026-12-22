@@ -29,6 +29,23 @@ export const AI_PROVIDER_KINDS = [
 export type AIProviderKind = (typeof AI_PROVIDER_KINDS)[number];
 
 /**
+ * @experimental The kinds named by their kind alone, a key being all they need: the ones
+ * `ai({ provider })` takes. Azure, Bedrock and an OpenAI-compatible service
+ * also need an address or a name, so they are listed in `providers`.
+ */
+export type AIShorthandProviderKind = Extract<
+  AIProviderKind,
+  "openai" | "anthropic" | "google" | "mistral" | "gateway"
+>;
+
+// The same kinds as a list, for the options' schema; typed by the union
+// above, so a kind the union doesn't have fails the type check here.
+const SHORTHAND_PROVIDER_KINDS: readonly [
+  AIShorthandProviderKind,
+  ...AIShorthandProviderKind[],
+] = ["openai", "anthropic", "google", "mistral", "gateway"];
+
+/**
  * A provider's id is how a role names it, so it reads as a word: lowercase
  * letters, digits and dashes, starting with a letter.
  */
@@ -175,7 +192,7 @@ interface ProviderCommon {
 /** @experimental One provider the site may call, as `ai({ providers })` takes it. */
 export type AIProviderOptions =
   | (ProviderCommon & {
-      kind: "openai" | "anthropic" | "google" | "mistral" | "gateway";
+      kind: AIShorthandProviderKind;
       /** Where to call it, when not the kind's usual address. */
       baseURL?: string;
     })
@@ -303,6 +320,19 @@ const ROLE_MODEL = z.strictObject({
 // writing one out and leaving it bare reads as a mistake, not a choice.
 const OPTIONS = z
   .strictObject({
+    // One plain value is all an install option can write, so this is how
+    // `nextly plugins add @nextlyhq/plugin-ai --option provider=openai` names
+    // a provider; a kind that needs more than its name is pointed at
+    // `providers`, where it can say the rest.
+    provider: z
+      .enum(SHORTHAND_PROVIDER_KINDS, {
+        error: issue =>
+          typeof issue.input === "string" &&
+          (AI_PROVIDER_KINDS as readonly string[]).includes(issue.input)
+            ? `${issue.input} needs more than its kind; name it as providers: [{ kind: "${issue.input}", ... }] instead`
+            : `provider takes one of ${SHORTHAND_PROVIDER_KINDS.join(", ")}`,
+      })
+      .optional(),
     providers: z
       .array(PROVIDER)
       .min(
@@ -335,6 +365,14 @@ export interface AIRoleModel extends AIModelTarget {
 
 /** @experimental What `ai(...)` takes in the config's `plugins` list. */
 export interface AIOptions {
+  /**
+   * One provider named by its kind alone, with its key read from the kind's
+   * usual variable: `provider: "openai"` reads as
+   * `providers: [{ kind: "openai" }]`. It is what
+   * `nextly plugins add @nextlyhq/plugin-ai --option provider=openai` writes.
+   * Give `provider` or `providers`, not both.
+   */
+  provider?: AIShorthandProviderKind;
   /**
    * The providers the site may call; requests go to these and nowhere else.
    * Left out, the plugin is added but not set up: the site starts, AI is off
@@ -390,7 +428,21 @@ export function resolveOptions(options: unknown): ResolvedOptions {
       },
     });
   }
-  const providers = (parsed.data?.providers ?? []).map(provider => ({
+  const shorthand = parsed.data?.provider;
+  if (shorthand !== undefined && parsed.data?.providers !== undefined) {
+    throw invalid(
+      "ai-provider-and-providers",
+      `give provider or providers, not both: provider: "${shorthand}" is a short way to write providers: [{ kind: "${shorthand}" }]`,
+      { provider: shorthand }
+    );
+  }
+  // The shorthand becomes the list it stands for here, the one place, so
+  // everything past this reads providers alone.
+  const listed: AIProviderOptions[] =
+    shorthand === undefined
+      ? (parsed.data?.providers ?? [])
+      : [{ kind: shorthand }];
+  const providers = listed.map(provider => ({
     ...provider,
     id: provider.id ?? provider.kind,
   }));
