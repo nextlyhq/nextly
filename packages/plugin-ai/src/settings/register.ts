@@ -25,9 +25,7 @@ export const registerSettings: FolderRegister = (builder, runtime) => {
     const notice = async () =>
       noticeProviderChanges(seenSetStore(ctx.db), runtime.options, {
         record: change => recordChange(ctx, change),
-        // No email yet: core offers a plugin no way to reach the site's
-        // owners, so a change is recorded in the activity log alone.
-        notify: () => Promise.resolve(),
+        notify: emailNotSentYet,
       });
     void notice().catch((error: unknown) => {
       ctx.logger.warn(
@@ -48,4 +46,14 @@ async function recordChange(
     actorUserId: null,
     metadata: providerChangeMetadata(change),
   });
+}
+
+/**
+ * The email step, deliberately a no-op: nothing is sent. Core gives a plugin
+ * no way yet to list the site's super admins, so a change is recorded in the
+ * activity log alone. When core offers that, this is the one place to send
+ * the email (in production only, to super admins, naming providers and kinds).
+ */
+function emailNotSentYet(): Promise<void> {
+  return Promise.resolve();
 }
