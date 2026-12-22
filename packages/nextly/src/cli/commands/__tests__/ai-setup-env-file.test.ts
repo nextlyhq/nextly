@@ -46,6 +46,21 @@ describe("writing a key into the env file", () => {
     );
   });
 
+  it.each([
+    ["an empty value with a comment", "OPENAI_API_KEY= # paste key here"],
+    ["an empty quoted value with a comment", 'OPENAI_API_KEY="" # comment'],
+  ])(
+    "reads %s as empty, as plugins add's parser does, and fills it",
+    (_case, line) => {
+      writeFileSync(join(root, ".env"), `A=1\n${line}\n`);
+      const written = writeKeyLine(root, "OPENAI_API_KEY", FAKE_KEY, noGit);
+      expect(written.change).toBe("filled");
+      expect(readFileSync(join(root, ".env"), "utf8")).toBe(
+        `A=1\nOPENAI_API_KEY=${FAKE_KEY}\n`
+      );
+    }
+  );
+
   it("adds to a CRLF file with CRLF", () => {
     writeFileSync(join(root, ".env"), "A=1\r\n");
     writeKeyLine(root, "OPENAI_API_KEY", FAKE_KEY, noGit);

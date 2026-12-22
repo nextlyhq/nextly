@@ -25,6 +25,8 @@ import {
 } from "node:fs";
 import { dirname, isAbsolute, join, relative } from "node:path";
 
+import { parse } from "dotenv";
+
 import {
   aiSetupEnvFileUnsafe,
   aiSetupEnvValueDiffers,
@@ -49,12 +51,13 @@ function lineFor(variable: string): RegExp {
   return new RegExp(`^\\s*(?:export\\s+)?${variable}\\s*=(.*)$`);
 }
 
-/** A value as an env file holds it: unquoted, with a trailing comment dropped. */
-function valueOf(raw: string): string {
-  const text = raw.trim();
-  const quoted = /^(['"])(.*)\1$/.exec(text);
-  if (quoted) return quoted[2] ?? "";
-  return text.replace(/\s+#.*$/, "").trim();
+/**
+ * The value `line` gives `variable`, read by the same parser `nextly plugins
+ * add` reads env files with (dotenv's), so `NAME= # paste here` and
+ * `NAME="" # note` read as empty here as they do there.
+ */
+function valueOf(line: string, variable: string): string {
+  return parse(line)[variable] ?? "";
 }
 
 /** What writing the key did to the env file. */
@@ -191,7 +194,7 @@ export function writeKeyLine(
   let after: string;
   let change: KeyWritten["change"];
   if (at >= 0) {
-    const value = valueOf(lineFor(variable).exec(lines[at] ?? "")?.[1] ?? "");
+    const value = valueOf(lines[at] ?? "", variable);
     if (value === key) return { file, change: "unchanged" };
     if (value !== "") throw aiSetupEnvValueDiffers(file, variable);
     lines[at] = `${variable}=${key}`;
