@@ -83,9 +83,16 @@ function registerHostedSettings(
   plugins: PluginMetadata[] | undefined
 ): string[] {
   const hosted = hostedSettings(plugins, SETTINGS_NAV);
-  registerPluginSettingsPages(hosted);
+  registerPluginSettingsPages(
+    hosted,
+    SETTINGS_NAV.map(group => group.id)
+  );
   return [
     ...hosted.groups.map(group => JSON.stringify(["settings-group", group.id])),
+    ...hosted.withheld.map(id => JSON.stringify(["settings-withheld", id])),
+    ...hosted.disabled.map(each =>
+      JSON.stringify(["settings-disabled", each.group, each.plugin])
+    ),
     ...hosted.pages.map(page =>
       JSON.stringify([
         page.href,

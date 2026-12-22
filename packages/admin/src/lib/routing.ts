@@ -1,5 +1,6 @@
 import React from "react";
 
+import { NoAccessPage } from "@admin/components/shared/no-access-page";
 import { NotFoundPage } from "@admin/components/shared/not-found-page";
 import { PluginPageHold } from "@admin/components/shared/plugin-page-hold";
 import { PluginPageHost } from "@admin/components/shared/plugin-page-host";
@@ -20,7 +21,7 @@ import { routedDocumentView } from "./plugins/document-view-registry";
 import { hostedSettingsGroupOf } from "./plugins/hosted-settings";
 import {
   arePluginPagesKnown,
-  isHostedSettingsGroup,
+  settingsGroupStanding,
   isPluginPageAddress,
   matchPluginPage,
   type RegisteredPluginPage,
@@ -300,16 +301,24 @@ function pluginPageRoute(
   };
 }
 
+/** What the browser tab calls a page the reader may not open. */
+const NO_ACCESS_SCREEN = "No Access";
+
 /**
  * The route of an address shaped as a page hosted in Settings
  * (`/admin/settings/<group>/<path>`) that no registered page answers:
  *
  * - before plugin pages are known, a hold, as a plugin page's address has,
  *   lighting Settings, which it is in whichever plugin hosts it;
- * - once known, under a group no installed plugin hosts, the page saying it
- *   needs a plugin that isn't installed, naming it where it can: an address
- *   reached by a link from somewhere else, never from the menu;
- * - under a group an installed plugin hosts, nothing here: it is not found.
+ * - once known, under a group holding pages withheld from the reader, the
+ *   no-access page, since the reader isn't told which addresses those are;
+ * - under a group a plugin hosts, or one of core's own menu groups, nothing
+ *   here: it is not found;
+ * - under a group only a disabled plugin declares, the page saying it needs
+ *   that plugin, which is disabled;
+ * - under a group no installed plugin hosts, the page saying it needs a
+ *   plugin that isn't installed, naming it where it can: an address reached
+ *   by a link from somewhere else, never from the menu.
  */
 function unregisteredHostedSettingsRoute(
   pathname: string,
@@ -326,10 +335,21 @@ function unregisteredHostedSettingsRoute(
   if (!arePluginPagesKnown()) {
     return { ...base, Component: () => React.createElement(PluginPageHold) };
   }
-  if (isHostedSettingsGroup(group)) return undefined;
+  const standing = settingsGroupStanding(group);
+  if (standing?.kind === "withheld") {
+    return {
+      ...base,
+      Component: () => React.createElement(NoAccessPage),
+      screenName: NO_ACCESS_SCREEN,
+    };
+  }
+  if (standing?.kind === "hosted" || standing?.kind === "core")
+    return undefined;
+  const disabledPlugin = standing?.kind === "disabled" ? standing.plugin : null;
   return {
     ...base,
-    Component: () => React.createElement(PluginSettingsMissingPage, { group }),
+    Component: () =>
+      React.createElement(PluginSettingsMissingPage, { group, disabledPlugin }),
     screenName: PLUGIN_SETTINGS_MISSING_SCREEN,
   };
 }

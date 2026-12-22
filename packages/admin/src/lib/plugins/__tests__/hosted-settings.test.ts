@@ -7,11 +7,11 @@ import { describe, expect, it } from "vitest";
 
 import type { PluginMetadata } from "@admin/types/branding";
 
-import {
-  CORE_SETTINGS_SEGMENTS,
-  hostedSettings,
-  hostedSettingsGroupOf,
-} from "../hosted-settings";
+import { CORE_SETTINGS_SEGMENTS } from "nextly/config";
+
+import { ROUTES } from "@admin/constants/routes";
+
+import { hostedSettings, hostedSettingsGroupOf } from "../hosted-settings";
 
 const CORE = [
   { id: "site", label: "Site" },
@@ -118,7 +118,12 @@ describe("hostedSettings", () => {
       ],
       CORE
     );
-    expect(hosted).toEqual({ groups: [], pages: [] });
+    expect(hosted).toEqual({
+      groups: [],
+      pages: [],
+      withheld: [],
+      disabled: [],
+    });
   });
 
   it("leaves out a page in a group its own plugin does not declare, though another does", () => {
@@ -157,24 +162,60 @@ describe("hostedSettings", () => {
   });
 
   it("hosts nothing before admin-meta answers", () => {
-    expect(hostedSettings(undefined, CORE)).toEqual({ groups: [], pages: [] });
+    expect(hostedSettings(undefined, CORE)).toEqual({
+      groups: [],
+      pages: [],
+      withheld: [],
+      disabled: [],
+    });
   });
 });
 
 describe("the addresses core's own Settings pages use", () => {
-  it("are read off the route table, and are no group a plugin may host", () => {
-    for (const segment of [
-      "email",
-      "api-keys",
-      "webhooks",
-      "workflows",
-      "activity-log",
-    ]) {
-      expect(CORE_SETTINGS_SEGMENTS.has(segment)).toBe(true);
-    }
-    for (const segment of ["ai", "tools", "site", "people", "developers"]) {
-      expect(CORE_SETTINGS_SEGMENTS.has(segment)).toBe(false);
-    }
+  it("are core's one list, which holds every Settings address in the admin's route table", () => {
+    const used = new Set(
+      Object.values(ROUTES)
+        .filter(route => route.startsWith("/admin/settings/"))
+        .map(route => route.slice("/admin/settings/".length).split("/")[0])
+    );
+    expect(used.size).toBeGreaterThan(5);
+    expect(
+      [...used].filter(segment => !CORE_SETTINGS_SEGMENTS.includes(segment))
+    ).toEqual([]);
+  });
+});
+
+describe("the groups a reader can't open, and a disabled plugin's", () => {
+  it("names the groups holding pages withheld from the reader, and a disabled plugin's groups with its name", () => {
+    const hosted = hostedSettings(
+      [
+        {
+          ...plugin("@acme/x", [], []),
+          settingsGroupIds: ["tools"],
+          settingsGroupsWithheld: ["tools"],
+        },
+        {
+          ...plugin(
+            "@acme/off",
+            [{ id: "extras", label: "Extras" }],
+            [page("extras", "one")]
+          ),
+          enabled: false,
+          settingsGroupIds: ["extras"],
+          appearance: { label: "Acme Off" },
+        },
+        {
+          ...plugin("@acme/mail", [], []),
+          enabled: false,
+          settingsGroupIds: ["email"],
+        },
+      ],
+      CORE
+    );
+    expect(hosted.withheld).toEqual(["tools"]);
+    // A disabled plugin hosts no page, and a group under a core address is no group.
+    expect(hosted.pages).toEqual([]);
+    expect(hosted.disabled).toEqual([{ group: "extras", plugin: "Acme Off" }]);
   });
 });
 

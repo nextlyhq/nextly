@@ -1947,12 +1947,17 @@ contributes: {
 The app refuses to start on a group `id` or page `path` that is not lower-case letters,
 digits and single dashes starting with a letter, a group with no label or declared twice
 by one plugin, a page in a group its own plugin does not declare, and two pages, yours or
-another plugin's, at one address. A group under an address core's own Settings pages use,
-such as `email`, is not hosted.
+another plugin's, at one address, and a group whose `id` is an address core's own Settings
+pages use, such as `email` or `webhooks` (`CORE_SETTINGS_SEGMENTS` from `nextly/config`).
+
+A reader is sent only the pages whose `requiredPermission` they hold: a page they may not
+open is not in what the admin receives, so its label, address and permission are never told
+to them, and an address of one answers with "no access".
 
 An address under a group no installed plugin hosts opens a page saying "This page needs a
 plugin that isn't installed on this site", naming the plugin where the admin's plugin
-catalogue knows which one it is. No menu links to it: it is reached by an old bookmark or a
+catalogue knows which one it is. Under a group only a disabled plugin declares, it says the
+page needs that plugin, which is disabled, by name. No menu links to it: it is reached by an old bookmark or a
 link from somewhere else.
 
 ## Host overrides

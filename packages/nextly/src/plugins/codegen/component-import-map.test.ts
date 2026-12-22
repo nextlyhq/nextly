@@ -890,6 +890,8 @@ const KEYS_WITHOUT_COMPONENTS = new Set([
   "menu",
   // A Settings group is a heading: an id, a label and a place.
   "settingsGroups",
+  "settingsGroupIds",
+  "settingsGroupsWithheld",
 ]);
 
 interface ExposedPaths {

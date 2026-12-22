@@ -361,7 +361,7 @@ function gateSlugs(gate: SettingsNavGate): readonly string[] {
  * page opens for.
  */
 export function settingsNavWithHosted(
-  hosted: HostedSettings,
+  hosted: Pick<HostedSettings, "groups" | "pages">,
   nav: readonly SettingsNavGroup[] = SETTINGS_NAV
 ): SettingsNavGroup[] {
   const coreIds = new Set(nav.map(group => group.id));
@@ -417,7 +417,7 @@ export function settingsNavWithHosted(
  * as it is for core's destinations.
  */
 export function canOpenHostedSettings(
-  hosted: HostedSettings,
+  hosted: Pick<HostedSettings, "groups" | "pages">,
   access: SettingsNavAccess
 ): boolean {
   return (

@@ -211,9 +211,21 @@ export interface PluginAdminMeta {
   /**
    * @experimental The pages the plugin hosts in the admin's Settings, each
    * with the fields the admin draws it from — present only for an enabled
-   * plugin that declares any.
+   * plugin that declares any, and, as a reader is sent them, only the pages
+   * that reader may open (`offerSettingsPages`).
    */
   settingsPages?: PluginSettingsPage[];
+  /**
+   * @experimental The ids of the Settings groups the plugin declares, enabled
+   * or not, so the admin can say an address under one belongs to a plugin
+   * that is turned off rather than one that isn't installed.
+   */
+  settingsGroupIds?: string[];
+  /**
+   * @experimental The ids of the plugin's Settings groups holding pages this
+   * reader may not open, set as a reader is sent the meta.
+   */
+  settingsGroupsWithheld?: string[];
   /**
    * Settings UI — present only for enabled plugins. `permission` is the one a
    * change to the plugin's settings needs, which the settings page asks for:
@@ -638,6 +650,10 @@ export function buildPluginAdminMeta(
     }
 
     const admin = plugin.contributes?.admin;
+    // Every group's id, enabled or not: the admin tells a disabled plugin's
+    // address from that of one that isn't installed.
+    const groupIds = (admin?.settingsGroups ?? []).map(group => group.id);
+    if (groupIds.length > 0) meta.settingsGroupIds = groupIds;
     if (isEnabled && admin) {
       // Checked against what the plugin registers and owns. What is left out
       // is left out in silence: this runs on every request, and start-up has

@@ -2,8 +2,9 @@
  * Boot-check of the groups and pages plugins host in the admin's Settings
  * (`contributes.admin.settingsGroups` and `settingsPages`). Throws fail-fast
  * on:
- * - a group whose `id` is not an address segment, whose `label` is empty, or
- *   that one plugin declares twice;
+ * - a group whose `id` is not an address segment, is one the admin's own
+ *   Settings pages use (`CORE_SETTINGS_SEGMENTS`), whose `label` is empty,
+ *   or that one plugin declares twice;
  * - a page naming a group its own plugin does not declare, or whose `path`,
  *   `label` or `component` cannot be drawn;
  * - two pages, of one plugin or of two, at one address.
@@ -24,6 +25,7 @@
 import type { PluginDefinition } from "./plugin-context";
 import { pluginSettingsPageAddress } from "./plugin-slug";
 import { resolutionError } from "./resolution-error";
+import { CORE_SETTINGS_SEGMENTS } from "./settings-segments";
 
 /**
  * A group's id and a page's path: lower-case letters and digits in runs
@@ -47,6 +49,15 @@ function declaredGroups(plugin: PluginDefinition): Set<string> {
         `Plugin "${plugin.name}" declares a settings group whose id ` +
           `(${JSON.stringify(id)}) is not lower-case letters, digits and ` +
           `single dashes starting with a letter, as "ai".`,
+        { plugin: plugin.name, group: id }
+      );
+    }
+    if (CORE_SETTINGS_SEGMENTS.includes(id)) {
+      throw resolutionError(
+        "settings-group-id-taken",
+        `Plugin "${plugin.name}" declares settings group "${id}", which the ` +
+          `admin's own Settings pages use at /admin/settings/${id}. Choose ` +
+          `another id.`,
         { plugin: plugin.name, group: id }
       );
     }

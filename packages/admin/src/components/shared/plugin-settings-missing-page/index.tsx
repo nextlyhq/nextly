@@ -25,27 +25,59 @@ export function pluginHostingSettingsGroup(
 export interface PluginSettingsMissingPageProps {
   /** The Settings group the address names. */
   group: string;
+  /** The disabled plugin that declares the group, by name, where one does. */
+  disabledPlugin?: string | null;
   /** Where plugins are described; the admin's own catalogue by default. */
   catalogue?: readonly RegistryPlugin[];
 }
 
 /**
- * Shown at an address of a page a plugin hosts in Settings when no installed
+ * Shown at an address of a page a plugin hosts in Settings when no enabled
  * plugin hosts that page's group: a link followed from the docs, an old
  * bookmark, or another site's admin. It is reached by its address only; no
- * menu offers it.
+ * menu offers it. Where a disabled plugin declares the group, it says that
+ * plugin is turned off, by name.
  *
  * It names the plugin where the catalogue knows which one hosts the group,
  * and otherwise says only that a plugin is missing, rather than guessing. It
  * names nothing about the site beyond the address the reader already has, so
  * any signed-in reader may be shown it.
  */
+/** The words of the page: for a disabled plugin, or one that isn't installed. */
+function useMissingWords(
+  group: string,
+  disabledPlugin: string | null,
+  catalogue: readonly RegistryPlugin[] | undefined
+): { label: string; title: string; description: string } {
+  const t = useT();
+  if (disabledPlugin !== null) {
+    return {
+      label: t("nextly.status.pluginDisabled.label"),
+      title: t("nextly.status.pluginDisabled.title"),
+      description: t("nextly.status.pluginDisabled.description", {
+        plugin: disabledPlugin,
+      }),
+    };
+  }
+  const plugin = pluginHostingSettingsGroup(group, catalogue);
+  return {
+    label: t("nextly.status.pluginMissing.label"),
+    title: t("nextly.status.pluginMissing.title"),
+    description:
+      plugin === undefined
+        ? t("nextly.status.pluginMissing.description")
+        : t("nextly.status.pluginMissing.descriptionNamed", {
+            plugin: plugin.name,
+          }),
+  };
+}
+
 export function PluginSettingsMissingPage({
   group,
+  disabledPlugin = null,
   catalogue,
 }: PluginSettingsMissingPageProps): JSX.Element {
-  const t = useT();
-  const plugin = pluginHostingSettingsGroup(group, catalogue);
+  const words = useMissingWords(group, disabledPlugin, catalogue);
   return (
     <StatusPage
       visual={
@@ -55,15 +87,9 @@ export function PluginSettingsMissingPage({
           <Package className="h-9 w-9" aria-hidden="true" />
         </div>
       }
-      label={t("nextly.status.pluginMissing.label")}
-      title={t("nextly.status.pluginMissing.title")}
-      description={
-        plugin === undefined
-          ? t("nextly.status.pluginMissing.description")
-          : t("nextly.status.pluginMissing.descriptionNamed", {
-              plugin: plugin.name,
-            })
-      }
+      label={words.label}
+      title={words.title}
+      description={words.description}
     />
   );
 }
