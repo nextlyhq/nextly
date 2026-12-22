@@ -233,7 +233,9 @@ export function BudgetDialog({
   onClose,
 }: BudgetDialogProps): JSX.Element {
   const [amount, setAmount] = useState(startingAmount(kind, current));
-  const [chosen, setChosen] = useState(task ?? tasks[0] ?? null);
+  const [chosen, setChosen] = useState<BudgetTask | null>(
+    task ?? tasks[0] ?? null
+  );
   const save = useSave(onClose);
   const forTask = kind === "task" ? chosen : null;
   const blocked = !isAmount(amount) || (kind === "task" && chosen === null);

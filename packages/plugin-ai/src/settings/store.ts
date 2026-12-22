@@ -31,7 +31,13 @@ function isSeenSet(value: unknown): value is SeenSet {
  */
 export function seenSetStore(db: PluginContext["db"]): SeenSetStore {
   const table = db.table(settings);
-  const inRange = and(gte(table.key, FIRST), lt(table.key, PAST_LAST));
+  // The generations' keys from the first up to `end`, not including it. `and`
+  // of two conditions is never empty; the fallback only satisfies its type.
+  const keysBefore = (end: string) => {
+    const from = gte(table.key, FIRST);
+    return and(from, lt(table.key, end)) ?? from;
+  };
+  const inRange = keysBefore(PAST_LAST);
   return {
     latest: async () => {
       const row = await db
@@ -57,11 +63,7 @@ export function seenSetStore(db: PluginContext["db"]): SeenSetStore {
       }
     },
     prune: async generation => {
-      await db
-        .delete(settings)
-        .where(
-          and(gte(table.key, FIRST), lt(table.key, generationKey(generation)))
-        );
+      await db.delete(settings).where(keysBefore(generationKey(generation)));
     },
   };
 }
