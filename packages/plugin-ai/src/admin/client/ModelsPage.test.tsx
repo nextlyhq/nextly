@@ -642,6 +642,29 @@ describe("the Models page", () => {
     );
   });
 
+  it("opens no role draft while the settings are read again, so none starts from the old model", () => {
+    read.mockImplementation(
+      ({ path }) =>
+        ({
+          data:
+            path === "/settings"
+              ? STATUS
+              : path === "/admin-view/models"
+                ? VIEW
+                : { people: {} },
+          pending: false,
+          error: null,
+          refetch,
+          fetching: path === "/settings",
+        }) as ReturnType<typeof usePluginRoute>
+    );
+    renderIn("light", <AIModelsPage />);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Change the model for Writer" })
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
   it("opens the Add provider guide, which adds nothing itself", () => {
     renderIn("light", <AIModelsPage />);
     fireEvent.click(screen.getByRole("button", { name: "Add provider" }));

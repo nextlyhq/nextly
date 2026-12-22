@@ -321,6 +321,7 @@ function useModelsWrites(
 /** The dialog open on the page, drawn from what the page read. */
 function ModelsDialogs({
   dialog,
+  settingsFresh,
   status,
   view,
   writes,
@@ -333,9 +334,15 @@ function ModelsDialogs({
   writes: ReturnType<typeof useModelsWrites>;
   nameOf: (provider: string) => string;
   close: () => void;
+  /** Whether the settings in hand are a finished, successful read. */
+  settingsFresh: boolean;
 }): JSX.Element | null {
   const secretPresent = view?.secretPresent ?? true;
   if (dialog === null) return null;
+  // A role draft starts from the mapping in hand and keeps what is chosen,
+  // so it opens only once the settings are freshly read: during the read
+  // after a save, the mapping in hand is the old one.
+  if (dialog.kind === "role" && !settingsFresh) return null;
   if (dialog.kind === "key") {
     const { provider } = dialog;
     return (
@@ -496,6 +503,7 @@ export function AIModelsPage(): JSX.Element {
             </Section>
             <ModelsDialogs
               dialog={dialog}
+              settingsFresh={!settings.fetching && settings.error === null}
               status={status}
               view={view.data}
               writes={writes}
