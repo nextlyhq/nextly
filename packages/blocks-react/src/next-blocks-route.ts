@@ -106,6 +106,7 @@ import {
   skipLinkWords,
   withMainLandmark,
   type MainLandmark,
+  type SkipLinkLabel,
 } from "./page-landmarks";
 import {
   effectiveLimits,
@@ -985,18 +986,15 @@ export function blocksRouteParts(
           ? {}
           : { bindings, onBindingIssues: bindingIssueLog(context) }),
       };
-      // A page whose own blocks draw its `main`, where the route draws the
-      // skip link: that `main` takes the link's target id. Handed to the
-      // page's content alone, never to the header's or footer's blocks.
-      const ownMainId =
-        bound.main === true
-          ? ownMainTarget(document, page.prepared, definitions)
-          : undefined;
+      const main = routeMainLandmark(bound, context.locale, () =>
+        ownMainTarget(document, page.prepared, definitions)
+      );
       const pageProps: PageRendererElementProps = {
         ...shared,
-        ...(ownMainId !== undefined && shared.context !== undefined
-          ? { context: { ...shared.context, mainLandmarkId: ownMainId } }
-          : {}),
+        // A page whose own blocks draw its `main`, where the route draws the
+        // skip link: that `main` takes the link's target id. Handed to the
+        // page's content alone, never to the header's or footer's blocks.
+        ...withMainLandmarkId(shared.context, main?.ownMainId),
         document,
         styles: resolved,
         // Spread conditionally: a page holding no instance resolves to an
@@ -1034,21 +1032,7 @@ export function blocksRouteParts(
             siteStyles,
             regionDefinitions,
             formsFor: forms?.region,
-            // The main landmark and skip link where the route asks for
-            // them, and the page's own blocks draw no `main` of their own.
-            // A page whose own blocks draw a `main` keeps it, and the skip
-            // link points at its rendered id (`ownMainId`, the author's id
-            // where it has one); no second one is drawn.
-            main:
-              bound.main === true
-                ? {
-                    skipLinkWords: skipLinkWords(
-                      bound.skipLinkLabel,
-                      context.locale
-                    ),
-                    ...(ownMainId === undefined ? {} : { ownMainId }),
-                  }
-                : undefined,
+            main,
           }),
           context.structuredData
         ),
@@ -1056,6 +1040,35 @@ export function blocksRouteParts(
       );
     }
   }
+}
+
+/**
+ * The route's main landmark and skip link, where it asks for them. A page
+ * whose own blocks draw a `main` (`ownMainIdOf`, `ownMainTarget`) keeps
+ * it, and the skip link points at its rendered id, the author's where it has
+ * one; no second one is drawn.
+ */
+function routeMainLandmark(
+  bound: { readonly main?: boolean; readonly skipLinkLabel?: SkipLinkLabel },
+  locale: string | undefined,
+  ownMainIdOf: () => string | undefined
+): MainLandmark | undefined {
+  if (bound.main !== true) return undefined;
+  // Asked only where the route draws the landmark: a walk of the page.
+  const ownMainId = ownMainIdOf();
+  return {
+    skipLinkWords: skipLinkWords(bound.skipLinkLabel, locale),
+    ...(ownMainId === undefined ? {} : { ownMainId }),
+  };
+}
+
+/** The page's context with its own main's target id, where it has one. */
+function withMainLandmarkId(
+  context: PageContext | undefined,
+  ownMainId: string | undefined
+): { context?: PageContext } {
+  if (ownMainId === undefined || context === undefined) return {};
+  return { context: { ...context, mainLandmarkId: ownMainId } };
 }
 
 /** What one page is drawn from, an entry's or the site frame's. */
