@@ -143,6 +143,17 @@ const AI_PLUGIN_TO_ADD = AI_CAPABILITY;
  */
 const AFTER_ADD_VARIABLE = "NEXTLY_AI_SETUP_AFTER_ADD";
 
+/**
+ * What the run after an add is given beside this process's environment:
+ * the mark that it never adds again, and no saved site. This run works on
+ * this machine's project, so the continuation does too: a `NEXTLY_SITE`
+ * the project's env file set (which names no site, as the docs say) would
+ * otherwise reach it as if the shell had set it, and send it to a live site.
+ */
+export function afterAddEnvironment(): Readonly<Record<string, string>> {
+  return { [AFTER_ADD_VARIABLE]: "1", NEXTLY_SITE: "" };
+}
+
 /** The AI plugin, in what a person reads, where the add's plan names no package. */
 const THE_AI_PLUGIN = "the AI plugin";
 
@@ -1198,8 +1209,7 @@ function realDeps(
         ...(key === undefined ? [] : ["--key-stdin"]),
       ];
       const { inItsOwnProcess } = await import("./plugins-update/own-process");
-      // Marked as the run after an add, which never adds again.
-      const afterAdd = { [AFTER_ADD_VARIABLE]: "1" };
+      const afterAdd = afterAddEnvironment();
       if (mode === "text" && key === undefined) {
         // It shares the terminal, to ask there, and writes its own report.
         const run = await inItsOwnProcess<AISetupReport>(args, false, {

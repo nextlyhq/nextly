@@ -38,6 +38,7 @@ import { NextlyError } from "../../../errors/nextly-error";
 import { CliError } from "../../errors";
 import { createLogger } from "../../utils/logger";
 import {
+  afterAddEnvironment,
   installedProviderOf,
   runAISetupCommand,
   runSetup,
@@ -1028,5 +1029,22 @@ describe("finding the installed plugin that provides AI, from the packages alone
   it("finds none where no installed manifest says so", async () => {
     installed("@acme/plugin-ai", DECLARED);
     expect(await installedProviderOf(root, "ai")).toBe(false);
+  });
+});
+
+describe("the run after an add", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("stays on this machine though the project's env file named a saved site", async () => {
+    const { Command } = await import("commander");
+    const { runTargetOf } = await import("../../door-client/target");
+    // This run read NEXTLY_SITE=live from the project's .env; the run after
+    // the add is started with this process's environment and its own.
+    vi.stubEnv("NEXTLY_SITE", "live");
+    const child = { ...process.env, ...afterAddEnvironment() };
+    vi.stubEnv("NEXTLY_SITE", child.NEXTLY_SITE ?? "");
+    expect(runTargetOf(new Command("setup"))).toEqual({ kind: "local" });
   });
 });
