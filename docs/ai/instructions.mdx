@@ -37,7 +37,7 @@ Each saved part (the brand voice, the protected terms, and each instruction) kee
 - All of them together in one run's request: at most **16,000 characters**. A run whose instructions come to more is refused, naming the task, before anything is sent.
 - Each protected term: at most **100 characters**, on one line; the terms together: at most **2,000 characters**. A term can't be listed twice, in any case.
 
-Characters are counted as a person reads them: an emoji is one. A save over a limit is refused, and nothing is stored, with a message saying by how much it is over, such as "Brand voice can be at most 2,000 characters. Shorten it by 1." The limits and the count are exported from the package (`AI_INSTRUCTION_MAX_LENGTH`, `AI_PROTECTED_TERM_MAX_LENGTH`, `AI_PROTECTED_TERMS_MAX_LENGTH` and `aiInstructionCharacterCount`) for a screen that counts as you type.
+Characters are counted in Unicode code points: an emoji such as 😀 is one, where JavaScript's `length` gives two, and a joined emoji such as 👨‍👩‍👧‍👦 is seven, one for each person and each joiner between them. A save over a limit is refused, and nothing is stored, with a message saying by how much it is over, such as "Brand voice can be at most 2,000 characters. Shorten it by 1." The limits and the count are exported from the package (`AI_INSTRUCTION_MAX_LENGTH`, `AI_PROTECTED_TERM_MAX_LENGTH`, `AI_PROTECTED_TERMS_MAX_LENGTH` and `aiInstructionCharacterCount`) for a screen that counts as you type.
 
 ## The instructions routes
 

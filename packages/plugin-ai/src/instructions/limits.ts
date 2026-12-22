@@ -22,10 +22,10 @@ export const AI_PROTECTED_TERMS_MAX_LENGTH = 2_000;
 export const AI_INSTRUCTIONS_PER_RUN_MAX_LENGTH = 16_000;
 
 /**
- * A text's length as the limits count it: in Unicode code points, so an
- * emoji or a character outside the Basic Multilingual Plane counts as one,
- * as a person reading it would count it, and not as the two UTF-16 units
- * JavaScript's `length` gives.
+ * A text's length as the limits count it: in Unicode code points. An emoji
+ * or another character outside the Basic Multilingual Plane counts as one,
+ * not as the two UTF-16 units JavaScript's `length` gives; a joined emoji
+ * counts each of its parts and joiners, as `👨‍👩‍👧‍👦` counts seven.
  */
 export function characterCount(text: string): number {
   let count = 0;
