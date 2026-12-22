@@ -59,6 +59,9 @@
       "keys",
       "spend"
     ],
+    "collections": [
+      "ai-instructions"
+    ],
     "env": [
       {
         "name": "OPENAI_API_KEY",
