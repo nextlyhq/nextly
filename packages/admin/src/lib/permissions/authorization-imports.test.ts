@@ -38,7 +38,7 @@ function resolveIn(from: string, specifier: string): string | null {
 /** The specifiers of a file's value imports, re-exports and dynamic imports. */
 function valueImportsOf(file: string): string[] {
   const code = readFileSync(file, "utf8");
-  const { module } = parseSync(file, code);
+  const { module, program } = parseSync(file, code);
   const found: string[] = [];
   for (const declaration of module.staticImports) {
     // A bare import, or one naming any value, is followed; one of types alone is not.
@@ -56,15 +56,46 @@ function valueImportsOf(file: string): string[] {
       }
     }
   }
-  for (const dynamic of module.dynamicImports) {
-    const literal = code.slice(
-      dynamic.moduleRequest.start,
-      dynamic.moduleRequest.end
-    );
-    // Only a written-out address is followed; a computed one names no file to read.
-    const quoted = /^(["'`])([^"'`]+)\1$/.exec(literal);
-    if (quoted !== null) found.push(quoted[2]);
-  }
+  // A dynamic import's address as the parser decoded it, so one written with escapes resolves as
+  // the build would read it. Only a written-out address is followed; a computed one names no file.
+  if (module.dynamicImports.length > 0)
+    found.push(...dynamicAddressesIn(program));
+  return found;
+}
+
+/** A node of the parsed tree, as far as its type and children are read here. */
+type Node = { type?: unknown; [key: string]: unknown };
+
+/** The written-out addresses of every `import()` in a parsed tree, decoded. */
+function dynamicAddressesIn(root: unknown): string[] {
+  const found: string[] = [];
+  const visit = (value: unknown): void => {
+    if (Array.isArray(value)) {
+      for (const item of value) visit(item);
+      return;
+    }
+    if (typeof value !== "object" || value === null) return;
+    const node = value as Node;
+    if (node.type === "ImportExpression") {
+      const source = node.source as Node | undefined;
+      if (source?.type === "Literal" && typeof source.value === "string") {
+        found.push(source.value);
+      } else if (
+        source?.type === "TemplateLiteral" &&
+        Array.isArray(source.expressions) &&
+        source.expressions.length === 0 &&
+        Array.isArray(source.quasis)
+      ) {
+        const cooked = (source.quasis[0] as { value?: { cooked?: unknown } })
+          ?.value?.cooked;
+        if (typeof cooked === "string") found.push(cooked);
+      }
+    }
+    for (const key of Object.keys(node)) {
+      if (key !== "type") visit(node[key]);
+    }
+  };
+  visit(root);
   return found;
 }
 
@@ -89,7 +120,9 @@ describe("the permission checks' imports", () => {
   it("reach no page module", () => {
     const reached = [
       ...reachableFrom(path.join(SRC, "lib/permissions/authorization.ts")),
-    ].map(file => path.relative(SRC, file));
+    ]
+      // In the same spelling on every system: `path.relative` separates by `\` on Windows.
+      .map(file => path.relative(SRC, file).split(path.sep).join("/"));
     // The control: the walk reads past the file itself.
     expect(reached).toContain("constants/routes.ts");
     expect(reached.filter(file => file.startsWith("pages/"))).toEqual([]);
