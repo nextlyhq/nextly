@@ -21,6 +21,10 @@ export type DbErrorKind =
   // SQLite database file another process holds. The statement or transaction
   // that waited never ran; work committed before it stays committed.
   | "busy"
+  // The database ended a transaction left idle past its bound
+  // (`idle_in_transaction_session_timeout`, PostgreSQL's 25P03): the work
+  // holding it stopped going on, so nothing of the transaction was kept.
+  | "transaction-ended"
   | "timeout"
   | "connection-lost"
   | "unique-violation"
@@ -293,6 +297,12 @@ function mapPostgresCodeToKind(code?: string): DbErrorKind {
   if (c === "40P01") return "deadlock";
   if (c === "40001") return "serialization-failure";
   if (c === "57014") return "timeout"; // query_canceled (often statement_timeout)
+  // lock_not_available: a statement waited for a lock past `lock_timeout`
+  // and never ran. Busy, as a request that waited for a connection is: the
+  // holder was working, and trying again shortly is the remedy.
+  if (c === "55P03") return "busy";
+  // idle_in_transaction_session_timeout ended the session.
+  if (c === "25P03") return "transaction-ended";
   if (c === "23505") return "unique-violation";
   if (c === "23503") return "fk-violation";
   if (c === "23502") return "not-null-violation";
@@ -345,7 +355,8 @@ function mapMySqlCodeToKind(code?: string): DbErrorKind {
   const c = code.toUpperCase();
   // Numeric variants sometimes come through as strings
   if (c === "1213" || c === "ER_LOCK_DEADLOCK") return "deadlock";
-  if (c === "1205" || c === "ER_LOCK_WAIT_TIMEOUT") return "timeout";
+  // innodb_lock_wait_timeout ran out: busy, as PostgreSQL's 55P03 is read.
+  if (c === "1205" || c === "ER_LOCK_WAIT_TIMEOUT") return "busy";
   if (MYSQL_DUPLICATES.has(c)) return "unique-violation";
   if (c === "23000") return "constraint"; // Integrity constraint violation (generic SQLSTATE)
   if (c === "1064" || c === "ER_PARSE_ERROR") return "syntax";

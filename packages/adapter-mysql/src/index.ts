@@ -71,6 +71,7 @@ import {
   type AdapterLogger,
   type PoolConfig,
   type SslConfig,
+  type TransactionBounds,
 } from "@nextlyhq/adapter-drizzle/types";
 import {
   acceptsForShare,
@@ -944,6 +945,9 @@ export class MySqlAdapter extends DrizzleAdapter {
     const pool = this.ensurePool();
     // A checkout, taken from the pool like `executeQuery`'s queries are.
     this.notePoolAccess();
+    // Read before the checkout, in the calling flow (`withTransactionBounds`):
+    // MySQL keeps its lock-wait bound; it has no idle bound to keep.
+    const bounds = this.transactionBounds();
     const connection = await pool.getConnection();
     // Set when the ROLLBACK failed (`returnTransactionConnection`).
     let rollbackFailed = false;
@@ -956,7 +960,8 @@ export class MySqlAdapter extends DrizzleAdapter {
         context: this.createTransactionContext(connection),
         join: this.joinSteps(connection),
         openedAt,
-        begin: () => this.beginTransaction(connection, options, restore),
+        begin: () =>
+          this.beginTransaction(connection, options, restore, bounds),
         commit: async () => {
           await connection.query("COMMIT");
         },
@@ -1313,7 +1318,8 @@ export class MySqlAdapter extends DrizzleAdapter {
   private async beginTransaction(
     connection: PoolConnection,
     options: TransactionOptions | undefined,
-    changed: NonNullable<SessionRestore>
+    changed: NonNullable<SessionRestore>,
+    bounds?: TransactionBounds
   ): Promise<void> {
     // Set isolation level if specified (must be done before BEGIN)
     if (options?.isolationLevel) {
@@ -1337,8 +1343,11 @@ export class MySqlAdapter extends DrizzleAdapter {
     // Begin the transaction
     await connection.query("START TRANSACTION");
 
-    // Set lock wait timeout if specified
-    if (options?.timeoutMs) {
+    // Set lock wait timeout if specified: the transaction's own, else the
+    // scope's lock-wait bound (`withTransactionBounds`), put back the same way
+    // once the transaction ends, so a pooled connection never keeps it.
+    const lockWaitMs = options?.timeoutMs ?? bounds?.lockWaitMs;
+    if (lockWaitMs) {
       // Read first, so the session's own value can be put back once the
       // transaction has ended (`SessionRestore`).
       const [rows] = await connection.query<RowDataPacket[]>(
@@ -1346,7 +1355,7 @@ export class MySqlAdapter extends DrizzleAdapter {
       );
       const previous = Number(rows[0]?.timeout);
       // MySQL uses seconds for lock_wait_timeout
-      const timeoutSeconds = Math.ceil(options.timeoutMs / 1000);
+      const timeoutSeconds = Math.ceil(lockWaitMs / 1000);
       await connection.query(
         `SET SESSION innodb_lock_wait_timeout = ${timeoutSeconds}`
       );

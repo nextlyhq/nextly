@@ -374,12 +374,14 @@ export interface CreateTestNextlyOptions {
    * Absent, the defaults (`./ui-schema.json`, `./migrations`).
    */
   db?: {
-    migrationsDir: string;
-    uiSchemaFile: string;
+    migrationsDir?: string;
+    uiSchemaFile?: string;
     /** Apply pending migrations at a production start, as `db.runMigrationsOnBoot` does. */
     runMigrationsOnBoot?: boolean;
     /** The app's schema hooks, as `db.schema.extend` declares them. */
     schema?: { extend?: SchemaHook[] };
+    /** What transactions through REST and the Direct API are held to (`db.transactionBounds`). */
+    transactionBounds?: { idleMs?: number; lockWaitMs?: number };
   };
   /**
    * The configuration's `experimental.perLanguageStorage`, which chooses no layout any longer:

@@ -73,6 +73,14 @@ const DB_ERROR_MAPPING = {
     publicMessage: genericPublicMessage("DATABASE_BUSY"),
     publicData: { retryAfterSeconds: DATABASE_BUSY_RETRY_AFTER_SECONDS },
   },
+  // Ended by the database's idle bound, so the work rolled back whole; the
+  // detail (which bound, how long) stays in the log.
+  "transaction-ended": {
+    code: "SERVICE_UNAVAILABLE",
+    statusCode: NEXTLY_ERROR_STATUS.SERVICE_UNAVAILABLE,
+    publicMessage:
+      "This save took too long and was cancelled. Nothing was saved. Try again.",
+  },
   timeout: {
     code: "DATABASE_ERROR",
     statusCode: 500,

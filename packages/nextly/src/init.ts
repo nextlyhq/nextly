@@ -45,6 +45,7 @@ import {
   isServicesRegistered,
   registrationInFlight,
 } from "./di/service-access";
+import { refuseStartWaitInsideTransaction } from "./di/start-wait-guard";
 import { installLegacyFieldGroupsNamespaceGuard } from "./direct-api/legacy-field-groups-namespace";
 import { requireNextly as getDirectAPI } from "./direct-api/nextly";
 import type { RegistryReadAdapter } from "./domains/field-groups/services/field-group-stored-tables";
@@ -801,6 +802,11 @@ export function registerNextlyStart(start: () => Promise<Nextly>): void {
  * @public
  */
 export async function getCachedNextly(): Promise<Nextly> {
+  // About to wait for a start that has not finished: never from inside an
+  // open transaction, which would sit idle holding its locks meanwhile.
+  if (!globalForInit.__nextly_cachedInstance) {
+    refuseStartWaitInsideTransaction("getCachedNextly()");
+  }
   let instance: Nextly | undefined;
   try {
     instance = await startedOrStarting();
