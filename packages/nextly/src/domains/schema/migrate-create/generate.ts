@@ -229,6 +229,11 @@ import {
   type ReadInRun,
   type RemovedEntity,
 } from "./planned-deletions";
+import {
+  pluginOwnersOf,
+  withDepartedPluginParts,
+  type PluginOwnersInput,
+} from "./plugin-owners";
 import type { RenameDecision } from "./prompt-renames";
 import {
   scopedSettingsChanges,
@@ -1111,31 +1116,43 @@ export async function planRun(requested: GenerateArgs) {
   //    The app stream's extension tables are folded into BOTH sides, since a
   //    table the app contributes to is compared over its owner's current
   //    declaration rather than over the copy the last snapshot froze.
-  const unscoped = appStreamSnapshots({
-    previous: previous?.data.snapshot ?? EMPTY_SNAPSHOT,
-    previousContributions: previous?.data.contributions ?? {},
-    desired: withTablesAsTheyStand(
-      // Read beside the tables the last migration left: a field group's discriminator is the column
-      // its table was recorded with, which its name alone cannot say.
-      buildDesiredSnapshotFromConfig(
-        // A container keeping one structure has its main column nullable however it is declared
-        // (`buildDesiredTableFromFields`), so one leaving whole translation is added to rows that
-        // get their structure from the data step after the migrations, in every run.
-        args.collections,
-        args.singles,
-        args.components,
-        args.dialect,
-        previous?.data.snapshot,
-        // Held-back fields were kept above, and released where asked (`withKeptScopeFieldsOf`).
-        { keepHeldBack: false }
+  // What each plugin added to entity and core tables, as the history records it (`plugin-owners.ts`).
+  const ownersInput: PluginOwnersInput = {
+    previousOwners: previous?.data.owners,
+    tables: args.appStream,
+  };
+  // And what a plugin no longer configured added there is kept as recorded, on both the desired
+  // side and the snapshot written, so no migration drops it and no check reads it as a change.
+  const unscoped = withDepartedPluginParts(
+    appStreamSnapshots({
+      previous: previous?.data.snapshot ?? EMPTY_SNAPSHOT,
+      previousContributions: previous?.data.contributions ?? {},
+      desired: withTablesAsTheyStand(
+        // Read beside the tables the last migration left: a field group's discriminator is the column
+        // its table was recorded with, which its name alone cannot say.
+        buildDesiredSnapshotFromConfig(
+          // A container keeping one structure has its main column nullable however it is declared
+          // (`buildDesiredTableFromFields`), so one leaving whole translation is added to rows that
+          // get their structure from the data step after the migrations, in every run.
+          args.collections,
+          args.singles,
+          args.components,
+          args.dialect,
+          previous?.data.snapshot,
+          // Held-back fields were kept above, and released where asked (`withKeptScopeFieldsOf`).
+          { keepHeldBack: false }
+        ),
+        // Each departed plugin's entity as recorded, then the caller's tables as they stand.
+        recordedTablesOf(args)
       ),
-      // Each departed plugin's entity as recorded, then the caller's tables as they stand.
-      recordedTablesOf(args)
-    ),
-    tables: args.appStream ?? NO_APP_STREAM_TABLES,
-  });
+      tables: args.appStream ?? NO_APP_STREAM_TABLES,
+    }),
+    ownersInput
+  );
   // Scoped, every table outside the scope stays as the latest snapshot has it.
   const stream = streamInScope(args.scope, unscoped, previous?.data ?? null);
+  // Which plugin added each element of the tables the snapshot this run writes holds.
+  const pluginOwners = pluginOwnersOf(stream.written, ownersInput);
   const existingKeys =
     args.dialect === "sqlite" ? args.foreignKeysOfExistingTables : undefined;
   const previousSnapshot = withKeysOfExistingTables(
@@ -1359,6 +1376,7 @@ export async function planRun(requested: GenerateArgs) {
     changesBeyondTables,
     movesValues: movesValues(args),
     fieldGroupNaming,
+    pluginOwners,
   };
 }
 
@@ -1400,6 +1418,7 @@ export async function generateMigration(
     changedPermissions,
     changesBeyondTables,
     fieldGroupNaming,
+    pluginOwners,
   } = planned;
 
   // Not the per-language unique indexes: a snapshot from before the record has none of them, so
@@ -1420,6 +1439,7 @@ export async function generateMigration(
     // next ordinary file still moves those columns.
     written: withoutUnrecordedCollations(written, previousSnapshot),
     contributions: stream.contributions,
+    owners: pluginOwners,
     entities: settingsRecord,
     permissions: permissionRecord,
     metaDir,
@@ -2020,6 +2040,7 @@ export async function generateMigration(
     sqlContent,
     written,
     contributions: stream.contributions,
+    owners: pluginOwners,
     entities: settingsRecord,
     permissions: permissionRecord,
     fieldGroupNaming,
@@ -2492,6 +2513,8 @@ async function transitionSnapshot(
       record.contributions ?? {},
       groupTables
     ),
+    // Keyed by table as the contributions are, so renamed with them.
+    owners: contributionsUnderCurrentNames(record.owners ?? {}, groupTables),
     fieldGroupNaming: "current",
     sqlContent: formatFieldGroupTransitionFile(
       args.name,
@@ -2536,6 +2559,7 @@ async function transitionFromHistory(
     ...record,
     written: history.snapshot,
     contributions: history.contributions ?? {},
+    owners: history.owners ?? {},
     entities: history.entities,
     permissions: history.permissions,
     fieldGroupNaming: "current",
@@ -2559,6 +2583,8 @@ interface MigrationPair {
   sqlContent: string;
   written: NextlySchemaSnapshot;
   contributions: Parameters<typeof prepareSnapshot>[4];
+  /** Which plugin added each element of an entity's or a core table (`SnapshotFile.owners`). */
+  owners?: Parameters<typeof prepareSnapshot>[9];
   entities: Parameters<typeof prepareSnapshot>[5];
   permissions: Parameters<typeof prepareSnapshot>[6];
   metaDir: string;
@@ -2634,7 +2660,8 @@ async function writeMigrationPair(
               pair.entities,
               pair.permissions,
               await lineFrom(args.migrationsDir, pair.startedFrom),
-              pair.fieldGroupNaming
+              pair.fieldGroupNaming,
+              pair.owners
             ),
           ...(pair.companions ?? []),
         ]);
