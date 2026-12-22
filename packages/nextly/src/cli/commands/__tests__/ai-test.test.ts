@@ -221,7 +221,6 @@ describe("nextly ai test --json", () => {
     const leaky = () =>
       Promise.reject(
         NextlyError.internal({
-          logMessage: `the provider echoed ${KEY}`,
           logContext: { reason: "ai-key-test-report-unreadable", key: KEY },
         })
       );
