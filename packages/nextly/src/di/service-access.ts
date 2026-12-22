@@ -8,6 +8,7 @@
  */
 import { container } from "./container";
 import type { ServiceMap } from "./register";
+import { refuseStartWaitInsideTransaction } from "./start-wait-guard";
 
 /**
  * The flag `registerServices()` sets once registration has finished and
@@ -51,6 +52,8 @@ const waiting = globalThis as unknown as {
  */
 export function whenServicesRegistered(): Promise<void> {
   if (isServicesRegistered()) return Promise.resolve();
+  // About to wait for the start: never from inside an open transaction.
+  refuseStartWaitInsideTransaction("whenServicesRegistered()");
   return new Promise(resolve => {
     (waiting.__nextly_registeredWaiters ??= []).push(resolve);
   });

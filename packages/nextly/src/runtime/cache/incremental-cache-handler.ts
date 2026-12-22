@@ -20,6 +20,10 @@ import {
 } from "./build-output";
 import { holdFailedRecord, retryFailedRecordsAtRead } from "./record-retry";
 import { resumeDataTags } from "./resume-data-tags";
+import {
+  noteProfileExpiredAtOnce,
+  type TagExpiryDurations,
+} from "./revalidate-profile";
 import { markIncrementalHandlerInUse } from "./shared-handlers";
 import {
   expireTags,
@@ -379,8 +383,15 @@ export default class NextlyIncrementalCacheHandler {
     return Promise.resolve();
   }
 
-  async revalidateTag(tags: string | string[]): Promise<void> {
+  // Every expiry is immediate, whatever profile Next.js passes: the ledger
+  // keeps one expiry time per tag, so a stale-while-revalidate window cannot
+  // reach other instances. A profile asking for one is said once per process.
+  async revalidateTag(
+    tags: string | string[],
+    durations?: TagExpiryDurations
+  ): Promise<void> {
     const expired = Array.isArray(tags) ? tags : [tags];
+    noteProfileExpiredAtOnce(expired, durations);
     // A refused record is retried, by the next flush and by a timer. No table
     // is not: every request would expire the tags again, and until the
     // migration runs no instance shares expiries to miss.
