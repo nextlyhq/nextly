@@ -1,9 +1,13 @@
 // @vitest-environment jsdom
 /**
  * The soft link that prefetches on intent: `next/link` with its own prefetch
- * off, asking the router for the page once a visitor points at the link or
- * moves focus to it, and only once.
+ * off, asking the router for the page whenever a visitor points at the link
+ * or moves focus to it; the router keeps what it fetched while it is fresh.
  */
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -40,13 +44,12 @@ describe("a soft link that prefetches on intent", () => {
     expect(router.prefetch).not.toHaveBeenCalled();
   });
 
-  it("asks for the page once a visitor points at it, and only once", () => {
+  it("asks for the page whenever a visitor points at it, so a link left on screen stays fresh", () => {
     const { container } = render(<IntentLink href="/about">About</IntentLink>);
     const link = container.querySelector("a") as HTMLAnchorElement;
     fireEvent.pointerEnter(link);
     fireEvent.pointerEnter(link);
-    fireEvent.focus(link);
-    expect(router.prefetch).toHaveBeenCalledTimes(1);
+    expect(router.prefetch).toHaveBeenCalledTimes(2);
     expect(router.prefetch).toHaveBeenCalledWith("/about");
   });
 
@@ -60,5 +63,21 @@ describe("a soft link that prefetches on intent", () => {
     fireEvent.focus(container.querySelector("a") as HTMLAnchorElement);
     expect(router.prefetch).toHaveBeenCalledWith("/contact");
     expect(onFocus).toHaveBeenCalledTimes(1);
+  });
+});
+
+// Every site choosing intent prefetching draws this entry: without its
+// directive a host would run the router hook on the server, and fail.
+describe("the published soft-link entry", () => {
+  it("starts with the client directive", () => {
+    const built = join(
+      dirname(fileURLToPath(import.meta.url)),
+      "..",
+      "dist",
+      "soft-link.mjs"
+    );
+    expect(readFileSync(built, "utf8").trimStart()).toMatch(
+      /^["']use client["'];/
+    );
   });
 });

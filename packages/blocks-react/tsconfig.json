@@ -13,7 +13,8 @@
     // from source so a type check needs no build of this package first.
     "paths": {
       "@nextlyhq/blocks-react/form-state": ["./src/form-state.tsx"],
-      "@nextlyhq/blocks-react/form-send": ["./src/form-send.ts"]
+      "@nextlyhq/blocks-react/form-send": ["./src/form-send.ts"],
+      "@nextlyhq/blocks-react/soft-link": ["./src/soft-link.tsx"]
     }
   },
   "include": ["src/**/*"],
