@@ -59,6 +59,8 @@ import { ReleasesRepository } from "../releases/releases-repository";
 import { expandComponentFields } from "../webhooks/expand-component-fields";
 import { sensitiveFieldPaths } from "../webhooks/sensitive-fields";
 
+import { collectionOf, collectionsNowOf } from "./collections-now";
+import { endMemberLives } from "./end-member-lives";
 import { keptValueAnswerable } from "./field-read-rule";
 import { TRASH_LABEL_FIELDS } from "./move-to-trash";
 import { referrerIntents } from "./referrers";
@@ -84,6 +86,7 @@ import {
   listTrash,
   readTrashRecord,
   removeFromTrash,
+  type CollectionNow,
   type DeletedWithEntry,
   type TrashListItem,
   type TrashPosition,
@@ -304,26 +307,15 @@ async function holdsForGroup(
 }
 
 /**
- * The collection each of `members` is in now, by the registry id it kept
- * (a rename since is followed), each looked up once however many of its
- * entries there are; undefined for one gone since.
+ * The slugs those of `now` still there have now, each once per entry: a
+ * collection gone since has none.
  */
-async function collectionsNowOf(
-  members: readonly DeletedWithEntry[]
-): Promise<Map<DeletedWithEntry, string | undefined>> {
-  const found = new Map<string, string | undefined>();
-  const now = new Map<DeletedWithEntry, string | undefined>();
-  for (const member of members) {
-    const key = `${member.collectionId ?? ""}\u0000${member.collection}`;
-    if (!found.has(key)) {
-      found.set(
-        key,
-        (await collectionOf(member.collection, member.collectionId))?.slug
-      );
-    }
-    now.set(member, found.get(key));
-  }
-  return now;
+function slugsOf(
+  now: ReadonlyMap<DeletedWithEntry, CollectionNow | undefined>
+): string[] {
+  return [...now.values()].flatMap(collection =>
+    collection === undefined ? [] : [collection.slug]
+  );
 }
 
 /**
@@ -451,31 +443,6 @@ export async function listTrashFor(
     ...(read.length > limit && last !== undefined
       ? { nextBefore: trashCursorOf(last) }
       : {}),
-  };
-}
-
-/**
- * The collection as a restore reads it now, with its slug now: by its
- * registry `id` where one is given, so a rename since the delete still finds
- * it, and by `slug` otherwise; undefined where gone.
- */
-async function collectionOf(
-  slug: string,
-  id?: string
-): Promise<(RestoreCollection & { slug: string }) | undefined> {
-  const registry = getService("collectionRegistryService");
-  const record =
-    id === undefined
-      ? await registry.getCollectionBySlug(slug)
-      : ((await registry.getAllCollections()).find(found => found.id === id) ??
-        null);
-  if (record === null) return undefined;
-  return {
-    slug: record.slug,
-    tableName: collectionTableName(record, record.slug),
-    fields: record.fields ?? [],
-    lifecycle: record.status === true,
-    id: record.id,
   };
 }
 
@@ -1059,9 +1026,7 @@ async function requireGroupRestorable(
   const now = await collectionsNowOf(members);
   await requireGroupGranted(
     "restore",
-    [...now.values()].filter(
-      (slug): slug is string => slug !== undefined && slug !== record.scopeSlug
-    ),
+    slugsOf(now).filter(slug => slug !== record.scopeSlug),
     slug => holdsForGroup(caller, RESTORE_ACTION, slug),
     { collection: record.scopeSlug }
   );
@@ -1214,7 +1179,8 @@ export interface EmptyTrashQuery {
  * Each entry removed, and each entry its deletion took with it, is recorded
  * in the activity log as a delete by the caller, in the transaction that
  * removed it (`recordEmptied`), so a refused emptying, or one that removed
- * nothing, records nothing.
+ * nothing, records nothing. Each entry a removed record's deletion took has
+ * its history ended there too, as the caller's (`endMemberLives`).
  */
 export async function emptyTrashFor(
   caller: TrashCaller,
@@ -1223,8 +1189,21 @@ export async function emptyTrashFor(
   const plan = await emptyPlanFor(caller, query);
   const actor = actorOf(caller);
   const removed = await removeFromTrash(adapter(), plan.selection, {
-    record: (tx, batch) =>
-      recordEmptied(tx, batch, actor, plan.deletedWith, plan.slugsNow),
+    record: async (tx, batch) => {
+      await recordEmptied(
+        tx,
+        batch,
+        actor,
+        plan.deletedWith,
+        plan.collectionsNow
+      );
+      // Each entry a removed record's deletion took goes for good with it
+      // now: its history ends here, as the emptying's, on this transaction.
+      await endMemberLives(tx, adapter(), batch, plan, {
+        actor,
+        personName: caller.user?.name ?? null,
+      });
+    },
   });
   // The removal has committed: a failure judging the labels never turns it
   // into an error its caller could not retry. Each label it could not judge
@@ -1244,8 +1223,8 @@ interface EmptyPlan {
   records: TrashListItem[];
   /** What each record's deletion took with it, by record id. */
   deletedWith: Map<string, DeletedWithEntry[]>;
-  /** The slug each of those entries' collections has now; none where it is gone. */
-  slugsNow: ReadonlyMap<DeletedWithEntry, string | undefined>;
+  /** The collection each of those entries is in now; none where it is gone. */
+  collectionsNow: ReadonlyMap<DeletedWithEntry, CollectionNow | undefined>;
 }
 
 /**
@@ -1281,14 +1260,12 @@ async function emptyPlanFor(
     const asked = new Set(collections);
     await requireGroupGranted(
       "empty",
-      [...now.values()].filter(
-        (slug): slug is string => slug !== undefined && !asked.has(slug)
-      ),
+      slugsOf(now).filter(slug => !asked.has(slug)),
       slug => holdsForGroup(caller, EMPTY_ACTION, slug),
       { collection: query.collection ?? null, records: ids.length }
     );
   }
-  return { selection: { ids }, records, deletedWith, slugsNow: now };
+  return { selection: { ids }, records, deletedWith, collectionsNow: now };
 }
 
 /** The most records one read of `recordsOf` takes. */
@@ -1387,7 +1364,7 @@ async function deletedWithShown(
   for (const [id, members] of deletedWith) {
     let count = 0;
     for (const member of members) {
-      if (await mayRead(now.get(member))) count += 1;
+      if (await mayRead(now.get(member)?.slug)) count += 1;
     }
     shown.set(id, {
       ...(count > 0 ? { deletedWith: count } : {}),
