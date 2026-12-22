@@ -3,7 +3,8 @@
  * container: an element with `overflow` hidden, auto or scroll becomes the scrolling box a sticky
  * child sticks to, so a rich-text toolbar inside such a card would scroll away with the page
  * instead of staying below the document's bar. The cards clip their rounded corners with
- * `overflow-clip`, which makes none.
+ * `overflow-clip`, which makes none, and keep the formatting context `overflow-hidden` gave them
+ * with `flow-root`, so their fields' margins and floats sit as before.
  *
  * Read from the class names the cards are drawn with, since jsdom computes no styles.
  */
@@ -42,6 +43,17 @@ function Form({
 
 const text = { type: "text", name: "words", label: "Words" } as never;
 
+/** The elements clipped without the formatting context that keeps margins inside them. */
+function clippedWithoutContext(container: HTMLElement): string[] {
+  return Array.from(container.querySelectorAll<HTMLElement>("[class]"))
+    .map(element => element.getAttribute("class") ?? "")
+    .filter(
+      name =>
+        /(^|\s)overflow-clip(\s|$)/.test(name) &&
+        !/(^|\s)flow-root(\s|$)/.test(name)
+    );
+}
+
 /** The elements drawn with a class that would make them a scroll container. */
 function scrollContainers(container: HTMLElement): string[] {
   return Array.from(container.querySelectorAll<HTMLElement>("[class]"))
@@ -64,6 +76,7 @@ describe("the cards around fields make no scroll container", () => {
     );
 
     expect(scrollContainers(container)).toEqual([]);
+    expect(clippedWithoutContext(container)).toEqual([]);
   });
 
   it("a repeater and its rows", () => {
@@ -86,6 +99,7 @@ describe("the cards around fields make no scroll container", () => {
     );
 
     expect(scrollContainers(container)).toEqual([]);
+    expect(clippedWithoutContext(container)).toEqual([]);
   });
 
   it("a field group, alone and as a list", () => {
@@ -115,5 +129,6 @@ describe("the cards around fields make no scroll container", () => {
     );
 
     expect(scrollContainers(container)).toEqual([]);
+    expect(clippedWithoutContext(container)).toEqual([]);
   });
 });

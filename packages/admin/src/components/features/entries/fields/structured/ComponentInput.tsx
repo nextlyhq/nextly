@@ -329,8 +329,9 @@ function SingleComponentCard({
     <div
       className={cn(
         // `overflow-clip` rounds the corners as `overflow-hidden` did but makes no scroll container,
-        // so a sticky part inside (the rich-text toolbar) follows the page's scrolling.
-        "border border-border dark:border-border shadow-none rounded-md overflow-clip",
+        // so a sticky part inside (the rich-text toolbar) follows the page's scrolling. `flow-root`
+        // keeps the formatting context `overflow-hidden` gave, so margins and floats sit as before.
+        "border border-border dark:border-border shadow-none rounded-md overflow-clip flow-root",
         field.admin?.className
       )}
     >

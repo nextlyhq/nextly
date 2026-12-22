@@ -322,8 +322,9 @@ export function RepeaterInput<TFieldValues extends FieldValues = FieldValues>({
     <Card
       className={cn(
         // `overflow-clip` rounds the corners as `overflow-hidden` did but makes no scroll container,
-        // so a sticky part inside (the rich-text toolbar) follows the page's scrolling.
-        "shadow-none border border-border dark:border-border overflow-clip",
+        // so a sticky part inside (the rich-text toolbar) follows the page's scrolling. `flow-root`
+        // keeps the formatting context `overflow-hidden` gave, so margins and floats sit as before.
+        "shadow-none border border-border dark:border-border overflow-clip flow-root",
         className
       )}
     >
