@@ -122,8 +122,19 @@ describe.each(getConfiguredTestDialects())(
           .join("\n");
         // The table, with the column that holds one row per part, unique.
         expect(sql).toContain(TABLE);
-        expect(sql).toMatch(/part_key/);
-        expect(sql.toLowerCase()).toContain("unique");
+        // Unique as a column constraint or as an index on the column alone,
+        // in this table's statements, not merely somewhere in the file.
+        const statements = sql
+          .split(";")
+          .filter(statement => statement.includes(TABLE));
+        expect(
+          statements.some(statement =>
+            /"?part_key"?[^,]*\bunique\b|unique[^;(]*\([^)]*"?part_key"?[^)]*\)/i.test(
+              statement
+            )
+          ),
+          statements.join(";\n")
+        ).toBe(true);
 
         await nextly("migrate");
         const opened = await openAdapter(database);
