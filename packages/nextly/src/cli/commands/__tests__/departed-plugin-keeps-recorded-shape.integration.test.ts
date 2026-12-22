@@ -379,14 +379,15 @@ for (const dialect of getConfiguredTestDialects()) {
           loaded.config = configOf(false, fields, appHook);
           const files = migrationFiles();
           await migrateCreate(`later_${index}`, { acceptDataLoss: true });
-          // A file was written for the change, and it takes nothing of the plugin's.
+          // A file was written for the change, and it names nothing of the plugin's: its column, as a
+          // whole word (the app's collection is `krs_notes`).
           const added = migrationFiles().filter(name => !files.includes(name));
           expect(added.length, `run ${index}`).toBeGreaterThan(0);
           for (const name of added) {
             expect(
               readFileSync(join(dir, "migrations", name), "utf8"),
               `run ${index}: ${name}`
-            ).not.toContain(USER_COLUMN);
+            ).not.toMatch(new RegExp(`\\b${USER_COLUMN}\\b`));
           }
           await migrateCheck();
           await migrate();
