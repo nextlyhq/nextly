@@ -122,4 +122,52 @@ describe("a held removal its guarded value refuses", () => {
       { id: "b", words: "first b" },
     ]);
   });
+
+  // In a list, a stored row the update's own pass put back is held as the held change holds it
+  // where the change holds that row by its id; a row the change holds without an id is a new row,
+  // so the stored one stays as live.
+  it.each([
+    [
+      "holds it by its id",
+      { id: "a", words: "edited a", shut: "kept a" },
+      "edited a",
+    ],
+    ["holds a row without an id", { words: "new", shut: "theirs" }, "first a"],
+  ])(
+    "puts back a list's stored row where the change %s",
+    async (_how, heldRow, words) => {
+      registerFieldFunctions("fieldGroup", "quote", [
+        { name: "shut", access: { update: () => false } },
+      ] as never);
+      const listFields = [
+        {
+          name: "rows",
+          type: "component",
+          component: "quote",
+          repeatable: true,
+        },
+      ] as unknown as FieldConfig[];
+      const a = { id: "a", words: "first a", shut: "kept a" };
+      // The update's pass put the live row back where the writer dropped it.
+      const draft: Record<string, unknown> = { rows: [a] };
+      await keepDeniedFieldGroupsInDraft({
+        draft,
+        replaces: { rows: [heldRow] },
+        live: { rows: [a] },
+        putBack: new Set(["a"]),
+        names: ["rows"],
+        fields: listFields,
+        fieldGroupFields: new Map([["quote", quoteFields]]),
+        access: {
+          overrideAccess: false,
+          user: { id: "u1" },
+          grants: () => Promise.resolve({ permissions: [], roles: [] }),
+        } as never,
+      });
+      const rows = draft.rows as Record<string, unknown>[];
+      expect(rows.map(row => ({ id: row.id, words: row.words }))).toEqual([
+        { id: "a", words },
+      ]);
+    }
+  );
 });

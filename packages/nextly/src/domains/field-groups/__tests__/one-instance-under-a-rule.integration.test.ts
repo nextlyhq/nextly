@@ -641,6 +641,117 @@ describeEachDialect("one instance under an update rule", dialect => {
         }
       );
 
+      // A removal its guarded value refuses keeps the instance as the held change holds it: what
+      // the change already edited in the instance stays, and only the guarded value is the live one.
+      it("keeps the held change's edits where its removal is refused", async () => {
+        const { by, at, path, ok, save, shown, live } = await boot(
+          kind,
+          "a field inside",
+          perLanguageStorage
+        );
+        await ok(save("refused", { words: "edited" }));
+        expect(await shown("en", true)).toEqual(
+          live("en", { words: "edited" })
+        );
+        await ok(
+          by.refused.send("PATCH", at(path, "en"), {
+            lead: null,
+            _overwrite: true,
+          })
+        );
+        expect(await shown("en", true)).toEqual(
+          live("en", { words: "edited" })
+        );
+      });
+
+      // The held change's edits stay through what follows: the guarded value sent back changed, and
+      // a publish, by somebody allowed or by the refused person themselves.
+      it.each(["allowed", "refused"] as const)(
+        "keeps the held change's edits through a publish by the %s person",
+        async publisher => {
+          const { by, at, path, ok, save, publish, shown, live } = await boot(
+            kind,
+            "a field inside",
+            perLanguageStorage
+          );
+          await ok(save("refused", { words: "edited" }));
+          await ok(
+            by.refused.send("PATCH", at(path, "en"), {
+              lead: null,
+              _overwrite: true,
+            })
+          );
+          // Sent back, changed where its rule refuses: still the held value.
+          await ok(save("refused", { shut: "Fake" }));
+          expect(await shown("en", true)).toEqual(
+            live("en", { words: "edited" })
+          );
+          await ok(publish(publisher));
+          expect(await shown()).toEqual(live("en", { words: "edited" }));
+        }
+      );
+
+      // A field group stored in its own table inside the instance is kept the same way: cleared, its
+      // guarded value keeps it, as the held change holds it.
+      it("keeps the held change's edits to a nested field group whose removal is refused", async () => {
+        const { by, at, path, ok } = await boot(
+          kind,
+          "a field inside",
+          perLanguageStorage
+        );
+        const readSeal = async (waiting: boolean) => {
+          const { lead } = await ok(
+            by.allowed.send("GET", at(path, "en", waiting ? "&draft=1" : ""))
+          );
+          const { label, sealed } = (one(one(lead)?.seal) ?? {}) as Doc;
+          return { label: label ?? null, sealed: sealed ?? null };
+        };
+        const card = async (person: "allowed" | "refused", seal: unknown) => {
+          const { lead } = await ok(
+            by[person].send("GET", at(path, "en", "&draft=1"))
+          );
+          const { id } = one(lead) ?? {};
+          return ok(
+            by[person].send("PATCH", at(path, "en"), {
+              lead: {
+                id,
+                _componentType: "card",
+                words: "a card",
+                kind: "plain",
+                seal,
+              },
+              ...(person === "allowed" ? published : {}),
+              _overwrite: true,
+            })
+          );
+        };
+        // A card whose nested badge holds a sealed value, live.
+        await ok(
+          by.allowed.send("PATCH", at(path, "en"), {
+            lead: {
+              id: randomUUID(),
+              _componentType: "card",
+              words: "a card",
+              kind: "plain",
+              seal: { label: "first", sealed: "kept" },
+            },
+            ...published,
+            _overwrite: true,
+          })
+        );
+        const { lead } = await ok(
+          by.refused.send("GET", at(path, "en", "&draft=1"))
+        );
+        const seal = one(one(lead)?.seal) as Doc;
+        // The refused person edits the badge in a held change, then clears it.
+        await card("refused", { ...seal, label: "edited" });
+        await card("refused", null);
+        expect(await readSeal(true)).toEqual({
+          label: "edited",
+          sealed: "kept",
+        });
+      });
+
       it("stays empty where somebody who may change it emptied it", async () => {
         const { ok, save, publish, shown, live } = await boot(
           kind,

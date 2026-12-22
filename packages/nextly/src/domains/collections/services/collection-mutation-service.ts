@@ -2278,6 +2278,8 @@ interface WorkingDraftWriteContext {
     paths: ReadonlySet<string>;
     values: ReadonlyMap<string, unknown>;
     sent: Record<string, unknown>;
+    /** See `keepDeniedAtStoredOnUpdate`'s `putBack`. */
+    putBack: ReadonlySet<string>;
   };
   collectionHasStatus: boolean;
   /** The entry's own table, whose version counter a held edit moves. */
@@ -5165,6 +5167,8 @@ export class CollectionMutationService extends BaseService {
   }): Promise<{
     storedPaths: ReadonlySet<string>;
     storedValues: ReadonlyMap<string, unknown>;
+    /** See `keepDeniedAtStoredOnUpdate`'s `putBack`. */
+    putBack: ReadonlySet<string>;
   }> {
     // One resolver for the entry's rules and the field groups', read on the
     // write's own connection: inside a transaction, the pool's would wait on
@@ -18779,6 +18783,9 @@ export class CollectionMutationService extends BaseService {
       // What a stored instance holds in each language, read on the write's
       // own transaction: a held draft writes no translation, so another
       // language's values are the live rows'.
+      // The instances the update's own pass put back in place of a removal it refused: held as the
+      // change held them, not as the live ones.
+      ...(ctx.keptAtStored ? { putBack: ctx.keptAtStored.putBack } : {}),
       storedIn: this.storedFieldGroupsInLanguages({
         stored: { id: params.entryId },
         tableName: collectionTableName(ctx.collection, params.collectionName),
@@ -20365,7 +20372,7 @@ export class CollectionMutationService extends BaseService {
       }
       // Judged once however often the update is made: what it took out or kept
       // is in the data kept after it, below.
-      const { storedPaths, storedValues } = await tries.once(
+      const { storedPaths, storedValues, putBack } = await tries.once(
         "fieldAccess",
         () =>
           fieldAccessPass(
@@ -22487,6 +22494,7 @@ export class CollectionMutationService extends BaseService {
                     paths: storedPaths,
                     values: storedValues,
                     sent: sentBeforeRules,
+                    putBack,
                   },
                   collectionHasStatus,
                   tableName,
@@ -28693,8 +28701,8 @@ export class CollectionMutationService extends BaseService {
         tx,
         overrideAccess: params.overrideAccess,
       });
-      const { storedPaths, storedValues } = await this.keepDeniedFieldsAtStored(
-        {
+      const { storedPaths, storedValues, putBack } =
+        await this.keepDeniedFieldsAtStored({
           data: finalData,
           storedId: String(existingEntry.id),
           collectionName: params.collectionName,
@@ -28705,8 +28713,7 @@ export class CollectionMutationService extends BaseService {
           // Still inside the caller-owned transaction.
           executor: tx.getDrizzle(),
           tx,
-        }
-      );
+        });
 
       // Field-level beforeValidate hooks transform values ahead of the
       // validation gate (functions resolved via the field-level registry).
@@ -29586,6 +29593,7 @@ export class CollectionMutationService extends BaseService {
             paths: storedPaths,
             values: storedValues,
             sent: sentBeforeRules,
+            putBack,
           },
           tableName,
           collectionHasStatus:
