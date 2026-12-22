@@ -3,7 +3,8 @@
  *
  * - kept as content with history: each save of the brand voice, the
  *   protected terms or an instruction is a version of its own, by the
- *   person who saved it, and a save that changes nothing adds none;
+ *   person who saved it, and a save that changes nothing adds no version
+ *   and no activity-log row;
  * - read by holders of "Use AI" or "Manage AI settings", changed only by
  *   holders of "Manage AI settings": a person who may use AI, an Editor,
  *   and a person holding every one of the collection's own permissions
@@ -188,6 +189,36 @@ describe.each(getConfiguredTestDialects())(
         expect(whole.map(v => [v.text, v.savedBy])).toEqual([
           ["Posts are read on phones.", t.owner.id],
         ]);
+
+        // One activity-log row per change that changed something: three for
+        // the brand voice, none for the save that changed nothing, and never
+        // the text itself.
+        const logged = (
+          await t.site.adapter.executeQuery<{
+            kind: string;
+            metadata: unknown;
+          }>("SELECT * FROM audit_log")
+        ).filter(row => row.kind === "nextlyhq-plugin-ai.instructions-changed");
+        const changes = logged.map(
+          row =>
+            (typeof row.metadata === "string"
+              ? JSON.parse(row.metadata)
+              : row.metadata) as Record<string, unknown>
+        );
+        expect(
+          changes.filter(change => change["part"] === "brand-voice")
+        ).toEqual(
+          Array.from({ length: 3 }, () => ({
+            part: "brand-voice",
+            change: "saved",
+            via: "settings",
+          }))
+        );
+        expect(
+          changes.filter(change => change["part"] === "instruction")
+        ).toHaveLength(3);
+        expect(JSON.stringify(logged)).not.toContain("voice.");
+        expect(JSON.stringify(logged)).not.toContain("Harbor Roast");
 
         // One row per part: one brand voice, one list, one per target.
         expect((await rows(t)).map(row => row["partKey"]).sort()).toEqual([
