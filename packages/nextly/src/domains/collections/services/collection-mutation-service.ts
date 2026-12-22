@@ -236,7 +236,7 @@ import {
 } from "../../content-events/write-event";
 import { dashboardPinsPresent } from "../../dashboard/dashboard-pins";
 import { transactionTableProbe } from "../../dashboard/table-presence";
-import { holdWrite } from "../../data/held-effects/held-writes";
+import { holdWrite, mergeIntents } from "../../data/held-effects/held-writes";
 import {
   droppedLanguages,
   droppedLanguageValues,
@@ -304,6 +304,7 @@ import {
   mayHideInside,
   reachesFieldGroup,
   unreadBy,
+  withNewRowDefaults,
   withStoredFieldGroups,
 } from "../../field-groups/field-group-write-access";
 import {
@@ -444,6 +445,7 @@ import {
   withTranslation,
   type StoredTranslation,
 } from "../../i18n/stored-translation";
+import { releaseTakenAddresses } from "../../public-addresses/trash-address-calls";
 import { stopReleasesHolding } from "../../releases/early-stop";
 import { poolCanSpareOne } from "../../schema/busy-table/watch-connection";
 import { liveColumnNames } from "../../schema/pipeline/diff/introspect-live";
@@ -458,6 +460,8 @@ import {
 } from "../../singles/services/live-shared-single";
 import {
   moveEntryToTrash,
+  sweepTaken,
+  type TakenEntry,
   noteTrashedEntryDeletion,
   withdrawTrashCopy,
 } from "../../trash/move-to-trash";
@@ -555,6 +559,7 @@ import {
   storePartDrafts,
   translatedWhenSharedChanged,
   withPendingChange,
+  withRowIds,
 } from "../../versions/part-drafts";
 import {
   judgeSharedValues,
@@ -731,6 +736,7 @@ import {
   refuseOnEarlierSnapshot,
   type WhenHeld,
 } from "./entry-write-hold";
+import { languageSetKey, languageSetsToAsk } from "./language-sets";
 import { publishCallerOf, publishGate, type PublishPart } from "./publish-gate";
 import { type PartsState, publishValueIssues } from "./publish-parts";
 import { requiresEveryLanguage } from "./require-every-language";
@@ -1101,6 +1107,15 @@ interface DeleteEntryWriteParams {
   actor?: RequestActor;
 }
 
+/**
+ * Who deletes, as the entries a delete takes with the one asked are judged:
+ * each of their collections asked of the delete gate as this caller.
+ */
+type MemberDeleteCaller = Pick<
+  DeleteEntryWriteParams,
+  "user" | "overrideAccess" | "authenticatedScope"
+>;
+
 /** The only things that differ between the two delete entry points. */
 /**
  * A batch's delete gate, asked once before its transaction opened, where its
@@ -1131,11 +1146,6 @@ export interface DeleteRowLanguages {
   readonly bySet: ReadonlyMap<string, ReadonlyMap<string, DeleteGateAnswer>>;
   /** The answer for an entry holding no row in any language, asked once. */
   readonly once: DeleteGateAnswer;
-}
-
-/** One key for a set of languages, whatever order they were read in. */
-function languageSetKey(languages: readonly string[]): string {
-  return [...languages].sort().join(",");
 }
 
 interface DeleteEntryWriteOptions {
@@ -1715,22 +1725,17 @@ export class GoingLiveRelationsBatch {
   }
 
   /**
-   * One document's stored relations, its components in `language`, through
-   * `load`. The two reads are awaited in turn, one statement at a time on the
-   * connection they run on.
+   * One document's stored components in `language` alone, through `load`, shared with the batch
+   * as `read` shares them; its many-to-many ids are left to `read`, so a reader wanting only the
+   * components never fills the batch's many-to-many read with what it did not ask for.
    */
-  async read(
+  async readComponents(
     entryId: string,
     language: string | undefined,
-    load: StoredRelationsLoad
-  ): Promise<StoredRelations> {
+    load: Pick<StoredRelationsLoad, "components">
+  ): Promise<Record<string, unknown>> {
     if (!this.entryIds.includes(entryId)) {
-      const components = await load.components([entryId], language);
-      const manyToMany = await load.manyToMany([entryId]);
-      return {
-        components: components.get(entryId) ?? {},
-        manyToMany: manyToMany.get(entryId) ?? {},
-      };
+      return (await load.components([entryId], language)).get(entryId) ?? {};
     }
     // `undefined` is the default resolution, a language of its own here.
     const key = language === undefined ? "" : `:${language}`;
@@ -1739,10 +1744,29 @@ export class GoingLiveRelationsBatch {
       components = load.components(this.entryIds, language);
       this.components.set(key, components);
     }
-    const ofDocument = (await components).get(entryId) ?? {};
+    return (await components).get(entryId) ?? {};
+  }
+
+  /**
+   * One document's stored relations, its components in `language` through `readComponents`, and
+   * its many-to-many ids, which this reader alone loads, once for the batch. The two reads are
+   * awaited in turn, one statement at a time on the connection they run on.
+   */
+  async read(
+    entryId: string,
+    language: string | undefined,
+    load: StoredRelationsLoad
+  ): Promise<StoredRelations> {
+    const components = await this.readComponents(entryId, language, load);
+    if (!this.entryIds.includes(entryId)) {
+      return {
+        components,
+        manyToMany: (await load.manyToMany([entryId])).get(entryId) ?? {},
+      };
+    }
     this.manyToMany ??= load.manyToMany(this.entryIds);
     return {
-      components: ofDocument,
+      components,
       manyToMany: (await this.manyToMany).get(entryId) ?? {},
     };
   }
@@ -2255,6 +2279,8 @@ interface WorkingDraftWriteContext {
     paths: ReadonlySet<string>;
     values: ReadonlyMap<string, unknown>;
     sent: Record<string, unknown>;
+    /** See `keepDeniedAtStoredOnUpdate`'s `putBack`. */
+    putBack: ReadonlySet<string>;
   };
   collectionHasStatus: boolean;
   /** The entry's own table, whose version counter a held edit moves. */
@@ -3027,12 +3053,31 @@ export class CollectionMutationService extends BaseService {
       actorName: string | null;
       /** The collection's registry row, whose id the trash record keeps. */
       collection: unknown;
+      /**
+       * Who deletes: the entries the delete takes with this one are deleted
+       * only where they may delete each of their collections too.
+       */
+      deleteBy: MemberDeleteCaller;
+      /**
+       * Handed what the delete takes with this one: their cached reads, to drop
+       * with its own once it commits, and the entries, to take out of their
+       * workflow once its own row is gone.
+       */
+      takenAlong?: (taken: {
+        revalidation: RevalidationIntent | undefined;
+        entries: TakenEntry[];
+      }) => void;
     }
   ): Promise<string | undefined> {
     const registryId =
       typeof args.collection === "object" && args.collection !== null
         ? (args.collection as { id?: unknown }).id
         : undefined;
+    const { deleteBy } = args;
+    // The sets of languages each collection's entries were found allowed in,
+    // for this delete, by `languageSetKey`: each set is asked once per
+    // collection, however many of its entries the walk finds.
+    const allowed = new Map<string, Set<string>>();
     const moved = await moveEntryToTrash(
       tx,
       this.adapter,
@@ -3046,10 +3091,126 @@ export class CollectionMutationService extends BaseService {
         actor: args.actor,
         actorName: args.actorName,
         ...(typeof registryId === "string" ? { collectionId: registryId } : {}),
+        // Trusted code is not asked, as it is not of the entry itself.
+        ...(deleteBy.overrideAccess === true
+          ? {}
+          : {
+              mayDeleteWith: (
+                collection: string,
+                entryIds: readonly string[]
+              ) =>
+                this.mayDeleteEntriesOf(tx, collection, deleteBy, {
+                  entryIds,
+                  allowed,
+                }),
+            }),
       },
       this.logger
     );
-    return moved.trashed ? moved.trashId : undefined;
+    if (!moved.trashed) return undefined;
+    args.takenAlong?.({
+      revalidation: moved.deletedWithRevalidation,
+      entries: moved.taken,
+    });
+    return moved.trashId;
+  }
+
+  /**
+   * Whether `caller` may delete `entryIds` of `collection`, entries a delete
+   * takes with the entry it was asked for: asked of the gate a delete of one
+   * of them asks (`checkCollectionWrite`), on the delete's own transaction,
+   * and always of the caller itself, since a route that authorized the
+   * delete judged the entry's own collection, not this one. Allowed only
+   * outright: a rule that allows only the entries its filter matches is not
+   * matched against the entries taken, so it allows none of them. Asked for
+   * each set of languages those entries hold, in each language of it, each
+   * time told that one and the whole set, as the delete of such an entry is
+   * asked (`languagesToDeleteEach`, `deleteBatchGate`); once, in the
+   * operation's languages, for an entry holding none. A set already found
+   * allowed for that collection in this delete is not asked again
+   * (`allowed`, kept by `languageSetKey`): an answer for one set never
+   * stands for another, since a rule may judge the set itself. Allowed only
+   * where every answer allows.
+   */
+  private async mayDeleteEntriesOf(
+    tx: TransactionContext,
+    collection: string,
+    caller: MemberDeleteCaller,
+    asked: {
+      entryIds: readonly string[];
+      allowed: Map<string, Set<string>>;
+    }
+  ): Promise<boolean> {
+    const held = asked.allowed.get(collection) ?? new Set<string>();
+    const sets = await this.memberLanguageSetsToAsk(
+      tx,
+      collection,
+      asked.entryIds,
+      held
+    );
+    for (const languages of sets) {
+      if (await this.memberDeleteRefusedIn(tx, collection, caller, languages)) {
+        return false;
+      }
+    }
+    for (const languages of sets) held.add(languageSetKey(languages));
+    asked.allowed.set(collection, held);
+    return true;
+  }
+
+  /**
+   * Whether the gate refuses a delete of `collection`'s entries holding
+   * exactly `languages`, in any of them, each time told that one and the
+   * whole set (once, in the operation's languages, where there are none): an
+   * allow limited by a filter counts as a refusal.
+   */
+  private async memberDeleteRefusedIn(
+    tx: TransactionContext,
+    collection: string,
+    caller: MemberDeleteCaller,
+    languages: readonly string[]
+  ): Promise<boolean> {
+    const refused = await askEachLanguage(languages, async () => {
+      const asked = await this.accessService.checkCollectionWrite({
+        collectionName: collection,
+        operation: "delete",
+        user: caller.user,
+        authenticatedScope: caller.authenticatedScope,
+        executor: tx.getDrizzle(),
+      });
+      return asked.denied === null && asked.filter === undefined ? null : true;
+    });
+    return refused !== undefined;
+  }
+
+  /**
+   * The distinct sets of languages `entryIds` of `collection` hold, as a
+   * delete of each would be asked in (`languagesToDeleteEach`), less the sets
+   * already in `held` (by `languageSetKey`); an entry holding none gives the
+   * empty set.
+   */
+  private async memberLanguageSetsToAsk(
+    tx: TransactionContext,
+    collection: string,
+    entryIds: readonly string[],
+    held: ReadonlySet<string>
+  ): Promise<string[][]> {
+    const meta = await this.collectionService.getCollection(
+      collection,
+      tx.getDrizzle()
+    );
+    const each = await this.languagesToDeleteEach({
+      collectionName: collection,
+      entryIds,
+      fields: (meta.schemaDefinition?.fields ||
+        meta.fields ||
+        []) as FieldConfig[],
+      // Through the current-read view the capture and the delete use: on
+      // MySQL a plain read answers from the transaction's snapshot and would
+      // miss a translation committed since, which the cascade still deletes.
+      tx: lockingReads(tx, this.dialect),
+    });
+    return languageSetsToAsk(each, entryIds, held);
   }
 
   /**
@@ -5007,6 +5168,8 @@ export class CollectionMutationService extends BaseService {
   }): Promise<{
     storedPaths: ReadonlySet<string>;
     storedValues: ReadonlyMap<string, unknown>;
+    /** See `keepDeniedAtStoredOnUpdate`'s `putBack`. */
+    putBack: ReadonlySet<string>;
   }> {
     // One resolver for the entry's rules and the field groups', read on the
     // write's own connection: inside a transaction, the pool's would wait on
@@ -6537,7 +6700,13 @@ export class CollectionMutationService extends BaseService {
   private async promotedDocumentIssues(
     args: Pick<
       GoingLiveArgs,
-      "collectionName" | "entryId" | "locale" | "fields" | "user" | "reader"
+      | "collectionName"
+      | "entryId"
+      | "tableName"
+      | "locale"
+      | "fields"
+      | "user"
+      | "reader"
     > & {
       /** The companion already resolved for a batch; read when absent. */
       companion?: CompanionSchema | null;
@@ -6548,7 +6717,8 @@ export class CollectionMutationService extends BaseService {
     merged: Record<string, unknown>
   ): Promise<ValidationIssue[]> {
     return this.entryIssues({
-      data: merged,
+      // With the defaults each new field-group row takes as the promotion's save writes it.
+      data: await this.withNewInstanceDefaults(args, merged),
       fields: args.fields,
       collectionName: args.collectionName,
       mode: "update",
@@ -6567,6 +6737,63 @@ export class CollectionMutationService extends BaseService {
       goesLive: true,
       ...(args.batch === undefined ? {} : { batch: args.batch }),
       ...(args.tx === undefined ? {} : { tx: args.tx }),
+    });
+  }
+
+  /**
+   * `merged` as a promotion's save writes it: each field-group instance it puts in a row of its
+   * own for the first time takes its field group's defaults there, as any new instance does. Going
+   * live, a top-level instance is judged as its row stores it, so without them a required field
+   * with a default refused an instance the save would complete. One already stored is left as it
+   * is kept: told apart against the instances the entry holds now, by the save's own rule.
+   */
+  private async withNewInstanceDefaults(
+    args: Pick<
+      GoingLiveArgs,
+      "collectionName" | "entryId" | "tableName" | "fields"
+    > & {
+      tx: TransactionContext | undefined;
+      batch?: GoingLiveRelationsBatch;
+    },
+    merged: Record<string, unknown>
+  ): Promise<Record<string, unknown>> {
+    const fieldGroups = this.fieldGroupDataService;
+    const fields = args.fields as unknown as FieldConfig[];
+    if (fieldGroups === undefined || !fields.some(isFieldGroupField)) {
+      return merged;
+    }
+    const executor = args.tx?.getDrizzle();
+    return withNewRowDefaults({
+      document: merged,
+      // Read with the batch's own components, where it goes live with others, and never its
+      // many-to-many read. Ids are the same in every language.
+      stored: () =>
+        relationsBatchFor({
+          entryId: args.entryId,
+          onTransaction: args.tx !== undefined,
+          shared: args.batch,
+        }).readComponents(args.entryId, undefined, {
+          components: (entryIds, language) =>
+            readStoredComponents({
+              collectionName: args.collectionName,
+              parentTable: args.tableName,
+              fields: args.fields,
+              ...(executor === undefined ? {} : { executor }),
+              fieldGroups,
+              entryIds,
+              language,
+            }),
+        }),
+      fields,
+      // Definitions too through the batch's own reads off a transaction, as the rest of the check
+      // reads them; under a row lock, on the lock's transaction.
+      fieldGroupFields: await resolveComponentFieldMap(fields, slug => {
+        const read = async () =>
+          (await fieldGroups.getComponentFields(slug, executor)) ?? null;
+        return args.batch === undefined || args.tx !== undefined
+          ? read()
+          : args.batch.componentFields(slug, read);
+      }),
     });
   }
 
@@ -12271,6 +12498,7 @@ export class CollectionMutationService extends BaseService {
           {
             collectionName: args.collectionName,
             entryId: args.entryId,
+            tableName: args.tableName,
             locale,
             user: args.caller.user,
             // Told only the issues on fields the caller may read.
@@ -18540,6 +18768,8 @@ export class CollectionMutationService extends BaseService {
     await keepDeniedFieldGroupsInDraft({
       draft: draftDocument,
       replaces,
+      // What the publish writes over, which tells a stored instance from a new one.
+      live: await this.liveDocumentOf(tx, ctx),
       // The field groups the save wrote, and the containers it wrote whole,
       // which can hold field groups inline.
       names: [
@@ -18554,6 +18784,9 @@ export class CollectionMutationService extends BaseService {
       // What a stored instance holds in each language, read on the write's
       // own transaction: a held draft writes no translation, so another
       // language's values are the live rows'.
+      // The instances the update's own pass put back in place of a removal it refused: held as the
+      // change held them, not as the live ones.
+      ...(ctx.keptAtStored ? { putBack: ctx.keptAtStored.putBack } : {}),
       storedIn: this.storedFieldGroupsInLanguages({
         stored: { id: params.entryId },
         tableName: collectionTableName(ctx.collection, params.collectionName),
@@ -18641,11 +18874,11 @@ export class CollectionMutationService extends BaseService {
     // shape. `patchedDocument` overlaid the current patch onto the live
     // relations and REPLACED a single component whole, so a partial
     // patch is captured here (touched keys only) and merged onto the
-    const { draftDocument, replaces } = await this.buildAccumulatedDraft(
-      tx,
-      ctx,
-      existingDraft
-    );
+    const { draftDocument: accumulated, replaces } =
+      await this.buildAccumulatedDraft(tx, ctx, existingDraft);
+    // Kept by part, each field-group list instance the save holds is named by an id before the
+    // save is recorded, answered or split, so its text is kept by that id in every copy.
+    const draftDocument = parts ? withRowIds(accumulated, fields) : accumulated;
     this.keepPendingOverDenied(ctx, existingDraft, draftDocument);
     // A held edit may not change a field an update filter that judged it
     // names, or the entry could leave the filter once the edit is put live.
@@ -20140,7 +20373,7 @@ export class CollectionMutationService extends BaseService {
       }
       // Judged once however often the update is made: what it took out or kept
       // is in the data kept after it, below.
-      const { storedPaths, storedValues } = await tries.once(
+      const { storedPaths, storedValues, putBack } = await tries.once(
         "fieldAccess",
         () =>
           fieldAccessPass(
@@ -22262,6 +22495,7 @@ export class CollectionMutationService extends BaseService {
                     paths: storedPaths,
                     values: storedValues,
                     sent: sentBeforeRules,
+                    putBack,
                   },
                   collectionHasStatus,
                   tableName,
@@ -23326,22 +23560,20 @@ export class CollectionMutationService extends BaseService {
    * language yet, so each configured language is asked: that refuses where
    * any of them is refused, which can only refuse more than the entry's own
    * languages would. None for an entry holding no row in any language, as
-   * for a collection that keeps none, whose rule is asked once. `undefined`
-   * where the rows cannot be read yet, which refuses the delete rather than
-   * guess. Read on `tx` where one is given.
+   * for a collection that keeps none, whose rule is asked once. Read on `tx`
+   * where one is given.
    */
   private async languagesToDeleteEach(args: {
     collectionName: string;
     entryIds: readonly string[];
     fields: readonly { type: string; name?: string }[];
     tx?: TransactionContext;
-  }): Promise<Map<string, string[]> | undefined> {
+  }): Promise<Map<string, string[]>> {
     const held = await this.languagesWithRows(
       args.collectionName,
       args.entryIds,
       args.tx
     );
-    if (held === undefined) return undefined;
     const configured =
       this.localization?.locales.map(locale => locale.code) ?? [];
     // A delete removes each language's held edit and recovery point too,
@@ -23436,12 +23668,12 @@ export class CollectionMutationService extends BaseService {
     entryId: string;
     fields: readonly { type: string; name?: string }[];
     tx?: TransactionContext;
-  }): Promise<string[] | undefined> {
+  }): Promise<string[]> {
     const each = await this.languagesToDeleteEach({
       ...args,
       entryIds: [args.entryId],
     });
-    return each?.get(args.entryId);
+    return each.get(args.entryId) ?? [];
   }
 
   /**
@@ -23524,11 +23756,6 @@ export class CollectionMutationService extends BaseService {
     // The companion is read for the entry's languages, so it is ready first.
     await this.warmLocalizedReadiness(args.entry.collectionName);
     const languages = await this.languagesToDelete(args.entry);
-    if (languages === undefined) {
-      return {
-        refusal: this.languagesUnknownRefusal(args.entry.collectionName),
-      };
-    }
     const filters: FilteredWriteCheck[] = [];
     const denied = await this.deleteRefusalInEachLanguage(filters, {
       schema: args.schema,
@@ -23555,9 +23782,6 @@ export class CollectionMutationService extends BaseService {
     asked: readonly string[]
   ): Promise<CollectionServiceResult | null> {
     const locked = await this.languagesToDelete({ ...entry, tx });
-    if (locked === undefined) {
-      return this.languagesUnknownRefusal(entry.collectionName);
-    }
     const unasked = unaskedLanguages(asked, locked);
     const lost = unaskedLanguages(locked, asked);
     if (unasked.length === 0 && lost.length === 0) return null;
@@ -23568,31 +23792,35 @@ export class CollectionMutationService extends BaseService {
     );
   }
 
+
   /**
-   * The refusal of a delete whose entry's languages cannot be read yet: the
-   * companion is not resolved, so which languages the delete removes, and so
-   * which rules it owes, is not known.
+   * Whether the companion table `companionTableName` is there to read:
+   * remembered, or looked for. Inside a transaction it is looked for in the
+   * catalogue on that transaction's own connection (`tableExistsThrough`), so
+   * a collection no read has reached yet is still answered there. Asking the
+   * adapter instead would send the lookup to the pool even while this flow
+   * holds the transaction open: on another connection, and on a pool of one,
+   * waiting for the very connection the transaction holds. The answer found
+   * on a transaction is not remembered, since that transaction may yet roll
+   * back the table it sees.
    */
-  private languagesUnknownRefusal(
-    collectionName: string
-  ): CollectionServiceResult {
-    return errorToServiceResult(
-      NextlyError.conflict({
-        reason: "state",
-        message: companionNotReadyMessage("collection"),
-        logContext: { cause: "delete-languages-unknown", collectionName },
-      }),
-      { defaultMessage: "Failed to delete entry" },
-      this.dialect
-    );
+  private async companionReadyFor(
+    companionTableName: string,
+    tx: TransactionContext | undefined
+  ): Promise<boolean> {
+    if (
+      cachedCompanionReadiness(this.adapter, companionTableName) === "ready"
+    ) {
+      return true;
+    }
+    if (tx) return this.adapter.tableExistsThrough(tx, companionTableName);
+    return isCompanionReady(this.adapter, companionTableName);
   }
 
   /**
    * The languages each of `entryIds` holds a translation row in, keyed by
    * id: none where the collection keeps no companion or its table is not
-   * there, and `undefined`, not known, where inside a transaction the
-   * companion is not yet known to be ready, as no read of it is made before
-   * it is. The locale alone is read, which every companion has,
+   * there. The locale alone is read, which every companion has,
    * whether or not it keeps a status per language. One query for all of
    * them, read on `tx` where one is given.
    */
@@ -23600,27 +23828,18 @@ export class CollectionMutationService extends BaseService {
     collectionName: string,
     entryIds: readonly string[],
     tx?: TransactionContext
-  ): Promise<Map<string, string[]> | undefined> {
+  ): Promise<Map<string, string[]>> {
     const companion = await this.fileManager.loadCompanionSchema(
       collectionName,
       tx?.getDrizzle()
     );
     const held = new Map<string, string[]>();
     if (!companion) return held;
-    if (
-      cachedCompanionReadiness(this.adapter, companion.companionTableName) !==
-      "ready"
-    ) {
-      // Inside a transaction the table cannot be looked for without leaving
-      // it, so the languages are not known. Outside one, a companion table
-      // that is not there holds no row in any language.
-      if (tx) return undefined;
-      if (
-        !(await isCompanionReady(this.adapter, companion.companionTableName))
-      ) {
-        return held;
-      }
-    }
+    const ready = await this.companionReadyFor(
+      companion.companionTableName,
+      tx
+    );
+    if (!ready) return held;
     if (entryIds.length === 0) return held;
     const table = companion.table as Record<string, unknown>;
     const db = (tx?.getDrizzle() ?? this.db) as Parameters<
@@ -23711,8 +23930,8 @@ export class CollectionMutationService extends BaseService {
       ((collection as { localized?: boolean }).localized === true ||
         (await this.reachesLocalizedFieldGroup(fields, tx)));
     if (!keepsLanguages) return this.accessService.checkCollectionWrite(gate);
-    // Read on the pool only before a transaction is open; inside one the
-    // companion is read as already resolved.
+    // Warmed on the pool only before a transaction is open; inside one the
+    // companion table is looked for on that transaction's own connection.
     if (!tx) await this.warmLocalizedReadiness(gate.collectionName);
     const each = await this.languagesToDeleteEach({
       collectionName: gate.collectionName,
@@ -23720,13 +23939,6 @@ export class CollectionMutationService extends BaseService {
       fields,
       tx,
     });
-    if (each === undefined) {
-      // The caller's own refusal first: one who may not delete is told so,
-      // not how the collection's translation table stands.
-      const plain = await this.accessService.checkCollectionWrite(gate);
-      if (plain.denied) return plain;
-      return { denied: this.languagesUnknownRefusal(gate.collectionName) };
-    }
     const bySet = new Map<string, Map<string, DeleteGateAnswer>>();
     for (const languages of each.values()) {
       const key = languageSetKey(languages);
@@ -23788,9 +24000,6 @@ export class CollectionMutationService extends BaseService {
       fields: args.fields,
       tx,
     });
-    if (held === undefined) {
-      return this.languagesUnknownRefusal(args.accessParams.collectionName);
-    }
     // An entry holding no row in any language is judged as a delete of one
     // is: by the gate asked once, in the operation's languages.
     if (held.length === 0) {
@@ -25058,6 +25267,10 @@ export class CollectionMutationService extends BaseService {
       // pre-transaction fetch, so a slug changed by a racing update or a
       // beforeDelete hook still busts the correct tag.
       let deletedSlugForRevalidation: string | undefined;
+      // The cached reads of the entries a relation deletes with this one, and
+      // the entries, taken out of their workflow once this row is gone.
+      let takenAlongRevalidation: RevalidationIntent | undefined;
+      let takenAlongEntries: TakenEntry[] = [];
       // Every locale's slug for a localized collection, read on the pool BEFORE
       // the transaction opens (like webhookFields above). Reading it inside the
       // transaction would either poison the transaction on error, or, on
@@ -25185,6 +25398,11 @@ export class CollectionMutationService extends BaseService {
             actor: actorForWrite(params.actor, params.user),
             actorName: params.user?.name ?? null,
             collection,
+            deleteBy: params,
+            takenAlong: taken => {
+              takenAlongRevalidation = taken.revalidation;
+              takenAlongEntries = taken.entries;
+            },
           });
 
           if (this.fieldGroupDataService) {
@@ -25251,6 +25469,16 @@ export class CollectionMutationService extends BaseService {
             scopeSlug: params.collectionName,
             entryId: params.entryId,
           });
+          // And each entry a relation deleted with it, swept the same way,
+          // its translation records by this delete's own teardown.
+          await sweepTaken(tx, takenAlongEntries, tables, (collection, id) =>
+            this.forgetTranslationRecords(tx, collection, id)
+          );
+          // And every public address they held: the database deleted them
+          // without a save of theirs, so no participant let their claims go.
+          // Before the entry's own in-transaction phase, so its handlers see
+          // a record without them.
+          await releaseTakenAddresses(tx, takenAlongEntries);
           // And the record of where its translated values came from, in every
           // language and part.
           await this.forgetTranslationRecords(
@@ -25334,24 +25562,31 @@ export class CollectionMutationService extends BaseService {
       }
 
       const deleted = entry;
-      await this.recheckReleasesHolding(params.collectionName, [
-        params.entryId,
-      ]);
+      // With the entry, every entry a relation deleted with it.
+      await this.recheckReleasesHolding(
+        params.collectionName,
+        [params.entryId],
+        takenAlongEntries
+      );
 
       // The tags this delete invalidates: the collection tag and the removed
       // entry's id/slug tags (in its locale), so lists and any cached read of
-      // the entry clear. The id tag survives the row's removal.
-      revalidationIntent = buildEntryRevalidationIntent(
-        params.collectionName,
-        readRevalidateConfig(collection),
-        {
-          id: params.entryId,
-          slug: deletedSlugForRevalidation,
-          locale: deletedLocaleForRevalidation,
-          localizedSlugs: deletedLocalizedSlugsForRevalidation,
-          unpublished: leftUnpublished,
-        }
-      );
+      // the entry clear. The id tag survives the row's removal. With them,
+      // those of every entry a relation deleted with it.
+      revalidationIntent = mergeIntents([
+        buildEntryRevalidationIntent(
+          params.collectionName,
+          readRevalidateConfig(collection),
+          {
+            id: params.entryId,
+            slug: deletedSlugForRevalidation,
+            locale: deletedLocaleForRevalidation,
+            localizedSlugs: deletedLocalizedSlugsForRevalidation,
+            unpublished: leftUnpublished,
+          }
+        ),
+        takenAlongRevalidation,
+      ]);
 
       // After the removal is durable: inside an enclosing SQLite transaction,
       // once it commits, and never for a deletion it rolls back.
@@ -27990,18 +28225,28 @@ export class CollectionMutationService extends BaseService {
    */
   recheckReleasesHolding(
     collectionName: string,
-    entryIds: readonly string[]
+    entryIds: readonly string[],
+    /**
+     * The entries a delete took with it through a relation, each in its own
+     * collection: gone with the entry, so a release holding one has the same
+     * hard problem as one holding the entry.
+     */
+    takenAlong: readonly { collection: string; entryId: string }[] = []
   ): Promise<void> {
-    if (entryIds.length === 0) return Promise.resolve();
-    return this.afterCommit(() =>
-      stopReleasesHolding({
-        documents: entryIds.map(entryId => ({
-          scopeKind: "collection",
-          scopeSlug: collectionName,
-          entryId,
-        })),
-      })
-    );
+    const documents = [
+      ...entryIds.map(entryId => ({
+        scopeKind: "collection" as const,
+        scopeSlug: collectionName,
+        entryId,
+      })),
+      ...takenAlong.map(taken => ({
+        scopeKind: "collection" as const,
+        scopeSlug: taken.collection,
+        entryId: taken.entryId,
+      })),
+    ];
+    if (documents.length === 0) return Promise.resolve();
+    return this.afterCommit(() => stopReleasesHolding({ documents }));
   }
 
   /** A row as its collection's in-process events hand it to their listeners. */
@@ -28462,8 +28707,8 @@ export class CollectionMutationService extends BaseService {
         tx,
         overrideAccess: params.overrideAccess,
       });
-      const { storedPaths, storedValues } = await this.keepDeniedFieldsAtStored(
-        {
+      const { storedPaths, storedValues, putBack } =
+        await this.keepDeniedFieldsAtStored({
           data: finalData,
           storedId: String(existingEntry.id),
           collectionName: params.collectionName,
@@ -28474,8 +28719,7 @@ export class CollectionMutationService extends BaseService {
           // Still inside the caller-owned transaction.
           executor: tx.getDrizzle(),
           tx,
-        }
-      );
+        });
 
       // Field-level beforeValidate hooks transform values ahead of the
       // validation gate (functions resolved via the field-level registry).
@@ -29355,6 +29599,7 @@ export class CollectionMutationService extends BaseService {
             paths: storedPaths,
             values: storedValues,
             sent: sentBeforeRules,
+            putBack,
           },
           tableName,
           collectionHasStatus:
@@ -30121,6 +30366,9 @@ export class CollectionMutationService extends BaseService {
     // The tags this delete invalidates; the batch caller collects it per item and
     // flushes them together after the shared transaction commits.
     let revalidationIntent: RevalidationIntent | undefined;
+    // The entries a relation deleted with this one, set beside the intent: the
+    // batch caller rechecks the releases holding them after it commits.
+    let takenAlong: { collection: string; entryId: string }[] | undefined;
     // The registry row this write read, kept for the catch: a failed statement
     // can leave the transaction unable to read it again (PostgreSQL aborts it).
     let writeRow: Record<string, unknown> | undefined;
@@ -30310,6 +30558,8 @@ export class CollectionMutationService extends BaseService {
       // Every row the entry stores is copied to the trash before the removal
       // below, which then goes on as before. Kept for the catch: a soft
       // failure before the row is removed withdraws the copy.
+      let takenAlongRevalidation: RevalidationIntent | undefined;
+      let takenAlongEntries: TakenEntry[] = [];
       const trashed = await this.moveDeletedEntryToTrash(tx, {
         collectionName: params.collectionName,
         tableName,
@@ -30320,6 +30570,11 @@ export class CollectionMutationService extends BaseService {
         actor: actorForWrite(params.actor, params.user),
         actorName: params.user?.name ?? null,
         collection,
+        deleteBy: params,
+        takenAlong: taken => {
+          takenAlongRevalidation = taken.revalidation;
+          takenAlongEntries = taken.entries;
+        },
       });
       trashedCopy = trashed;
 
@@ -30371,26 +30626,27 @@ export class CollectionMutationService extends BaseService {
       // through it: on its own connection, never the pool, which on a pool of
       // one waits for the connection this transaction holds. A catalogue read,
       // it cannot fail the way a statement against a missing table would.
+      const documentTables = {
+        dashboardPinsPresent: await dashboardPinsPresent(
+          this.adapter,
+          undefined,
+          transactionTableProbe(this.adapter, tx)
+        ),
+        mediaUsagePresent: await mediaUsageTablePresent(
+          this.adapter,
+          undefined,
+          transactionTableProbe(this.adapter, tx)
+        ),
+        recentItemsPresent: await recentItemsPresent(
+          this.adapter,
+          undefined,
+          transactionTableProbe(this.adapter, tx)
+        ),
+      };
       await sweepDeletedDocument(
         tx,
         { scopeKind: "collection", scopeSlug: params.collectionName, entryId },
-        {
-          dashboardPinsPresent: await dashboardPinsPresent(
-            this.adapter,
-            undefined,
-            transactionTableProbe(this.adapter, tx)
-          ),
-          mediaUsagePresent: await mediaUsageTablePresent(
-            this.adapter,
-            undefined,
-            transactionTableProbe(this.adapter, tx)
-          ),
-          recentItemsPresent: await recentItemsPresent(
-            this.adapter,
-            undefined,
-            transactionTableProbe(this.adapter, tx)
-          ),
-        }
+        documentTables
       );
       // Its review state goes too; see the single-delete path.
       await removeDeletedDocumentReviewStates(tx, {
@@ -30398,6 +30654,16 @@ export class CollectionMutationService extends BaseService {
         scopeSlug: params.collectionName,
         entryId,
       });
+      // Each entry a relation deleted with it; see the single-delete path.
+      await sweepTaken(
+        tx,
+        takenAlongEntries,
+        documentTables,
+        (collection, id) => this.forgetTranslationRecords(tx, collection, id)
+      );
+      // And their public addresses; see the single-delete path. A failure
+      // stops the batch: its shared transaction cannot undo one entry alone.
+      await releaseTakenAddresses(tx, takenAlongEntries);
       // Where its translated values came from; see the single-delete path.
       await this.forgetTranslationRecords(tx, params.collectionName, entryId);
 
@@ -30460,16 +30726,26 @@ export class CollectionMutationService extends BaseService {
       // The tags this delete invalidates, collected by the batch caller and
       // flushed once the shared transaction commits. Slug read from the assembled
       // document so a user-localized slug (in companion rows) still busts.
-      revalidationIntent = buildEntryRevalidationIntent(
-        params.collectionName,
-        readRevalidateConfig(collection),
-        {
-          id: entryId,
-          slug: readStringField(deletedDocument, "slug"),
-          locale: deletedLocale,
-          unpublished: wasUnpublished,
-        }
-      );
+      revalidationIntent = mergeIntents([
+        buildEntryRevalidationIntent(
+          params.collectionName,
+          readRevalidateConfig(collection),
+          {
+            id: entryId,
+            slug: readStringField(deletedDocument, "slug"),
+            locale: deletedLocale,
+            unpublished: wasUnpublished,
+          }
+        ),
+        // And those of every entry a relation deleted with it.
+        takenAlongRevalidation,
+      ]);
+      // And the entries themselves, for the batch to recheck the releases
+      // holding them once its transaction commits.
+      takenAlong = takenAlongEntries.map(taken => ({
+        collection: taken.collection,
+        entryId: taken.entryId,
+      }));
 
       // Execute afterDelete hooks (unless skipped)
       if (options.runHooks) {
@@ -30517,6 +30793,7 @@ export class CollectionMutationService extends BaseService {
         data: { deleted: true },
         eventRecorded,
         revalidationIntent,
+        takenAlong,
       };
     } catch (caught: unknown) {
       // Only a failure in the delete→event window propagates (to roll back an
@@ -30551,6 +30828,7 @@ export class CollectionMutationService extends BaseService {
         ...errorEnvelopeFields(error),
         eventRecorded,
         revalidationIntent,
+        takenAlong,
       };
     }
   }

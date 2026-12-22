@@ -665,7 +665,9 @@ export type {
  *   the plugin declared (`contributes.schema`) and its dependencies' tables;
  *   `PluginTransaction` — the handle `ctx.db.transaction` passes its work;
  *   `PluginTransactionBounds` — what `ctx.db.withTransactionBounds` bounds
- *   each transaction by;
+ *   each transaction by, in place of the site's `db.transactionBounds`
+ *   (0 turns one off; intended to be stable, experimental until the
+ *   site-wide bounds have served a release);
  *   `PluginInsert` — what `ctx.db.insert` takes for a table;
  *   `PluginRawDatabase` — `ctx.db.raw`, the Drizzle fluent builder and a
  *   transaction, with no ownership check, or the live instance for a plugin
@@ -1500,6 +1502,24 @@ export type {
   PluginMenuItemFields,
   PluginPanelGroup,
 } from "nextly";
+
+/**
+ * @experimental Groups and pages a plugin hosts in the admin's Settings
+ * (`contributes.admin.settingsGroups` and `settingsPages`):
+ *
+ * - `PluginSettingsGroup` `{ id, label, after? }` is a heading in the
+ *   Settings menu and the segment of its pages' addresses. Groups are joined
+ *   by `id`: pages naming a group core's menu already has are listed after
+ *   core's own, and a group two plugins declare is headed by the first.
+ * - `PluginSettingsPage` `{ group, path, label, component, icon?, order?,
+ *   requiredPermission? }` is a page at `/admin/settings/<group>/<path>`,
+ *   listed in the menu, drawn in the trail and the Settings panel as core's
+ *   settings pages are. Its menu item and its route share one permission.
+ *
+ * Startup refuses a malformed group or page, a page in a group its own
+ * plugin does not declare, and two pages at one address. See `STABILITY.md`.
+ */
+export type { PluginSettingsGroup, PluginSettingsPage } from "nextly";
 
 /**
  * @experimental Where a plugin's own item goes (`contributes.admin.header`):

@@ -875,6 +875,146 @@ describe("keepDeniedAtStored keeps what the writer may not read", () => {
     return Promise.resolve();
   };
 
+  // A field's one instance arrives in either shape, as a read gives it or by itself: the value it
+  // hides is kept wherever the update sends the instance in the other shape.
+  it.each([
+    ["by itself, stored in a list of one", "list", "one"],
+    ["in a list of one, stored by itself", "one", "list"],
+  ])(
+    "keeps a hidden field of an inline instance the update sends %s",
+    async (_how, storedAs, sentAs) => {
+      const quote = (more: Record<string, unknown>) => ({
+        [currentFieldGroupTypeKey]: "quote",
+        id: "q1",
+        ...more,
+      });
+      const shaped = (shape: string, value: Record<string, unknown>) =>
+        shape === "list" ? [value] : value;
+      const stored = {
+        meta: { lead: shaped(storedAs, quote({ words: "a", secret: "s" })) },
+      };
+      // The read rules hide the instance's `secret` from this writer, in either shape.
+      const hidesSecret = (document: Record<string, unknown>) => {
+        const lead = (document.meta as { lead?: unknown } | undefined)?.lead;
+        const instance = (Array.isArray(lead) ? lead[0] : lead) as
+          | Record<string, unknown>
+          | undefined;
+        if (instance) delete instance.secret;
+        return Promise.resolve();
+      };
+      const kept = await saved(
+        { meta: { lead: shaped(sentAs, quote({ words: "b" })) } },
+        stored,
+        hidesSecret
+      );
+      const lead = (kept.meta as { lead: unknown }).lead;
+      expect(Array.isArray(lead) ? lead[0] : lead).toEqual(
+        quote({ words: "b", secret: "s" })
+      );
+    }
+  );
+
+  // An instance under another id is another instance, in either shape: what the stored one hides
+  // is its own, and none of it is put on the instance that replaces it.
+  it.each([
+    ["by itself, stored in a list of one", "list", "one"],
+    ["in a list of one, stored by itself", "one", "list"],
+    ["by itself, stored by itself", "one", "one"],
+  ])(
+    "puts no hidden field on another instance the update sends %s",
+    async (_how, storedAs, sentAs) => {
+      const quote = (id: string, more: Record<string, unknown>) => ({
+        [currentFieldGroupTypeKey]: "quote",
+        id,
+        ...more,
+      });
+      const shaped = (shape: string, value: Record<string, unknown>) =>
+        shape === "list" ? [value] : value;
+      const stored = {
+        meta: {
+          lead: shaped(storedAs, quote("q1", { words: "a", secret: "s" })),
+        },
+      };
+      const hidesSecret = (document: Record<string, unknown>) => {
+        const lead = (document.meta as { lead?: unknown } | undefined)?.lead;
+        const instance = (Array.isArray(lead) ? lead[0] : lead) as
+          | Record<string, unknown>
+          | undefined;
+        if (instance) delete instance.secret;
+        return Promise.resolve();
+      };
+      const kept = await saved(
+        { meta: { lead: shaped(sentAs, quote("q2", { words: "new" })) } },
+        stored,
+        hidesSecret
+      );
+      const lead = (kept.meta as { lead: unknown }).lead;
+      expect(Array.isArray(lead) ? lead[0] : lead).toEqual(
+        quote("q2", { words: "new" })
+      );
+    }
+  );
+
+  // A read rule reads the stored document as a read serves it: one that looks into a sibling
+  // instance in its list still hides what it hides when the update sends that instance by itself.
+  it("keeps a value a rule hides by a sibling instance read in its stored shape", async () => {
+    const quote = {
+      [currentFieldGroupTypeKey]: "quote",
+      id: "q1",
+      audience: "private",
+    };
+    const stored = { meta: { lead: [quote], secret: "s" } };
+    const hidesWhenPrivate = (document: Record<string, unknown>) => {
+      const meta = document.meta as Record<string, unknown> | undefined;
+      const lead = meta?.lead as Record<string, unknown>[] | undefined;
+      if (meta && lead?.[0]?.audience === "private") delete meta.secret;
+      return Promise.resolve();
+    };
+    const kept = await saved(
+      { meta: { lead: quote } },
+      stored,
+      hidesWhenPrivate
+    );
+    expect((kept.meta as Record<string, unknown>).secret).toBe("s");
+  });
+
+  // The document as the update leaves it carries the update's own change, whichever shape the
+  // update sends the instance in: a value hidden only once that change is made is still kept.
+  it.each([
+    ["by itself over a list of one", "list", "one"],
+    ["in a list of one over the instance by itself", "one", "list"],
+  ])(
+    "keeps a value the update's own change to a sibling instance hides, sent %s",
+    async (_how, storedAs, sentAs) => {
+      const quote = (audience: string) => ({
+        [currentFieldGroupTypeKey]: "quote",
+        id: "q1",
+        audience,
+      });
+      const shaped = (shape: string, value: Record<string, unknown>) =>
+        shape === "list" ? [value] : value;
+      const stored = {
+        meta: { lead: shaped(storedAs, quote("public")), secret: "s" },
+      };
+      // The rule reads the sibling in whichever shape the document holds it.
+      const hidesWhenPrivate = (document: Record<string, unknown>) => {
+        const meta = document.meta as Record<string, unknown> | undefined;
+        const lead = meta?.lead;
+        const one = (Array.isArray(lead) ? lead[0] : lead) as
+          | Record<string, unknown>
+          | undefined;
+        if (meta && one?.audience === "private") delete meta.secret;
+        return Promise.resolve();
+      };
+      const kept = await saved(
+        { meta: { lead: shaped(sentAs, quote("private")) } },
+        stored,
+        hidesWhenPrivate
+      );
+      expect((kept.meta as Record<string, unknown>).secret).toBe("s");
+    }
+  );
+
   it("keeps a hidden field the update leaves out of a group, and one it sends as sent", async () => {
     const stored = { meta: { note: "n", secret: "s" } };
     const hidden = denies("meta.secret");

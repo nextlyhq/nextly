@@ -99,6 +99,7 @@ const DashboardPage = lazyRoute(() => import("./dashboard/index"));
 const AccountPage = lazyRoute(() => import("./dashboard/account/index"));
 const CliSignInPage = lazyRoute(() => import("./cli-sign-in/index"));
 const CliSignInCodePage = lazyRoute(() => import("./cli-sign-in/code"));
+const ApprovalPage = lazyRoute(() => import("./approvals/[id]"));
 const InboxPage = lazyRoute(() => import("./dashboard/inbox/index"));
 // Media's first page is asked for beside its code, rather than after it
 // arrives and the screen mounts.
@@ -268,7 +269,17 @@ interface RouteConfigBase {
  */
 export type RouteConfig =
   | (RouteConfigBase & { type: "public" })
-  | (RouteConfigBase & { type: "private"; section: RouteSection });
+  | (RouteConfigBase & {
+      type: "private";
+      section: RouteSection;
+      /**
+       * `solo` draws the screen on its own, signed in but outside the
+       * admin's frame: no sidebars and no top bar, the screen drawing its
+       * own. For a page a person reaches from a link to answer one thing,
+       * such as the approval page, which must read well on a phone.
+       */
+      frame?: "solo";
+    });
 
 /**
  * The page that answers each public route.
@@ -377,6 +388,18 @@ export const routeConfig: Record<string, RouteConfig> = {
     screenName: "Sign in a command line",
     type: "private",
     section: NO_RAIL_SECTION,
+  },
+  // Approving or refusing what an agent asked (experimental). Signed in, so a
+  // signed-out visitor signs in and returns here; no permission of its own,
+  // since the server shows a request only to the person it is for, and
+  // refuses an approval they may no longer give. Drawn on its own, as a page
+  // opened from a link on a phone; on no rail item.
+  [ROUTES.APPROVAL]: {
+    component: ApprovalPage,
+    screenName: "Approve a request",
+    type: "private",
+    section: NO_RAIL_SECTION,
+    frame: "solo",
   },
   // Every admin user's own Inbox, so no permission gates it: the server
   // answers only with the person's own items, of kinds they may see. No rail

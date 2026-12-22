@@ -70,6 +70,7 @@ import {
   isSampleContentPath,
   sampleContentNotShipped,
 } from "./database/seeders/sample-content";
+import { withTransactionBoundsDefault } from "./database/transaction-bounds";
 import { container } from "./di/container";
 import { handleEmailDeliveryRequest } from "./dispatcher/handlers/email-dispatcher";
 import {
@@ -1223,8 +1224,12 @@ export function createDynamicHandlers(options?: {
         // One memo of access lookups per request, so every gate, rule and
         // field rule the request reaches asks the database about its caller
         // once rather than each time.
+        // And every transaction it opens held to the request bounds, so a
+        // save whose process stops part way never keeps its locks for good.
         return await runWithAccessMemo(() =>
-          runWithRestLimitGate(gate, handler)
+          withTransactionBoundsDefault(() =>
+            runWithRestLimitGate(gate, handler)
+          )
         );
       } finally {
         flattenedInRequest = currentFlattenedErrors();

@@ -47,6 +47,20 @@ export const DATABASE_CASES = {
         code: "ECONNREFUSED",
       })
     ),
+  // As the MySQL adapter throws it at connect for a MySQL 8 `caching_sha2_password` login over a
+  // plain connection the server has not cached: mysql2's own code, on the cause the adapter wraps.
+  DATABASE_LOGIN_REFUSED_UNENCRYPTED: () =>
+    connectionFailure(
+      "mysql",
+      new Error("Failed to connect to the database", {
+        cause: Object.assign(
+          new Error(
+            "Authentication requires secure connection, or allowPublicKeyRetrieval to be set"
+          ),
+          { code: "PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED" }
+        ),
+      })
+    ),
   // As the SQLite adapter throws it at connect when another connection holds the file: the
   // driver's own code and message, with the adapter's kind for a busy database.
   DATABASE_FILE_BUSY: () =>
