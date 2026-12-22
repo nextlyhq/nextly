@@ -25,6 +25,7 @@ import { pluginOfSource } from "../../dynamic-collections/services/removed-from-
 import { resolveSingleTableName } from "../../singles/services/resolve-single-table-name";
 import { readRegistryEntityRows } from "../migrate/entity-coverage";
 import { pluginEntitySources } from "../migrate/plugin/plugin-collection-sources";
+import type { TableSpec } from "../pipeline/diff/types";
 import {
   resolveCollectionTableName,
   resolveComponentTableName,
@@ -132,10 +133,17 @@ export function withPluginProvenance<T extends EntitiesByKind>(
  * lists, to generate and compare beside the configuration's own. An entity `declared` holds under
  * its kind and slug is the configuration's, and is never carried. `fromDatabase` is asked only
  * where a recorded entity the configuration no longer declares carries no provenance of its own.
+ * Each carried entity takes its table as `tables` records it (`MinimalConfigEntity.recordedTable`).
  */
 export async function departedPluginEntities(args: {
   recorded: EntitySettingsRecord | undefined;
   permissions: PermissionRecord | undefined;
+  /**
+   * The tables the newest snapshot records, which a carried entity's table is described as: the
+   * whole table is the departed plugin's, what its hooks added and its own field types' storage
+   * included. Absent, each is described by its fields alone, as before.
+   */
+  tables?: readonly TableSpec[];
   declared: DeclaredSlugs;
   configured: ReadonlySet<string>;
   fromDatabase?: () => Promise<EntityProvenance | undefined>;
@@ -166,7 +174,7 @@ export async function departedPluginEntities(args: {
     const plugin =
       entry.plugin ?? database?.get(provenanceKey(kind.kind, slug));
     if (plugin === undefined || args.configured.has(plugin)) continue;
-    out[kind.list].push(carried(entry, kind.table, plugin));
+    out[kind.list].push(carried(entry, kind.table, plugin, args.tables));
   }
   return out;
 }
@@ -205,15 +213,22 @@ export async function collectionsCarriedForPlugins(args: {
 
 /**
  * The entity as its record declares it, reduced as the configuration's own are
- * (`toMinimalEntities`), with its record kept whole and naming its plugin.
+ * (`toMinimalEntities`), with its record kept whole and naming its plugin, and its table as
+ * `tables` records it, where they record one of its name.
  */
 function carried(
   entry: RecordedEntitySettings,
   table: (e: { slug: string; dbName?: string }) => string,
-  plugin: string
+  plugin: string,
+  tables: readonly TableSpec[] | undefined
 ): MinimalConfigEntity {
   const [entity] = toMinimalEntities([entry.settings], table);
-  return { ...entity, settings: { ...entry, plugin } };
+  const recordedTable = tables?.find(spec => spec.name === entity.tableName);
+  return {
+    ...entity,
+    settings: { ...entry, plugin },
+    ...(recordedTable === undefined ? {} : { recordedTable }),
+  };
 }
 
 /** `record` with each departed plugin's permissions kept as the newest snapshot records them. */

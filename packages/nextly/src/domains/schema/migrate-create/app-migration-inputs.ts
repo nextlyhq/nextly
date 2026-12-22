@@ -266,9 +266,12 @@ export async function appMigrationInputs(
   // one the newest snapshot records for it is carried forward as recorded, so no migration drops
   // it and no check reads it as a change (`departed-plugin-entities.ts`). Every entity a configured
   // plugin contributes is marked with it, so the snapshot records whose it is.
+  // Each carries its table as that snapshot records it, so what the plugin's hooks and the app's
+  // added there, and its own field types' storage, are described as recorded (`recordedTable`).
   const departed = await departedPluginEntities({
     recorded: latest?.data.entities,
     permissions: latest?.data.permissions,
+    tables: latest?.data.snapshot.tables,
     declared: definitions.merged,
     configured: configuredPluginNames(config.plugins ?? []),
     ...(input.entityProvenance === undefined

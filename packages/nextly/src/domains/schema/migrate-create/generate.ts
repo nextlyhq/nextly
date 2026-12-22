@@ -333,6 +333,15 @@ export interface MinimalConfigEntity {
    * which none carries one writes a snapshot that says nothing about settings.
    */
   settings?: RecordedEntitySettings;
+  /**
+   * The entity's table as the newest migration recorded it, set for an entity a plugin no longer in
+   * the configuration leaves (`departedPluginEntities`). Its declaration says only what its fields
+   * map to, so what the departed plugin's hooks added to the table, what the app's hooks added there,
+   * and the storage of the plugin's own field types, which nothing registers any more, would all
+   * read as removed or retyped. `planRun` describes the table as recorded instead
+   * (`recordedTablesOf`), and what configured hooks contribute is still added on top.
+   */
+  recordedTable?: TableSpec;
 }
 
 export interface GenerateArgs {
@@ -995,6 +1004,31 @@ export interface AddedStatements {
   last: readonly string[];
 }
 
+/**
+ * The tables to describe as the history recorded them: each departed plugin's entity's table
+ * (`MinimalConfigEntity.recordedTable`), where the run still names it as recorded (a field group
+ * moved to other names this run is built from its fields, as before), then the caller's own, which
+ * win for a table both name.
+ */
+function recordedTablesOf(
+  args: Pick<
+    GenerateArgs,
+    "collections" | "singles" | "components" | "tablesAsTheyStand"
+  >
+): TableSpec[] {
+  const recorded = [
+    ...args.collections,
+    ...args.singles,
+    ...args.components,
+  ].flatMap(entity =>
+    entity.recordedTable?.name === entity.tableName
+      ? [entity.recordedTable]
+      : []
+  );
+  // Later wins in `withTablesAsTheyStand`, so the caller's own are last.
+  return [...recorded, ...(args.tablesAsTheyStand ?? [])];
+}
+
 /** `snapshot` with each of `tables` in place of the table of its name. */
 function withTablesAsTheyStand(
   snapshot: NextlySchemaSnapshot,
@@ -1095,7 +1129,8 @@ export async function planRun(requested: GenerateArgs) {
         // Held-back fields were kept above, and released where asked (`withKeptScopeFieldsOf`).
         { keepHeldBack: false }
       ),
-      args.tablesAsTheyStand
+      // Each departed plugin's entity as recorded, then the caller's tables as they stand.
+      recordedTablesOf(args)
     ),
     tables: args.appStream ?? NO_APP_STREAM_TABLES,
   });
