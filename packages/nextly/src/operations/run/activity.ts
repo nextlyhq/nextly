@@ -102,7 +102,7 @@ export interface OperationRunActivity {
  * @experimental
  */
 export interface OperationRunCredential {
-  /** Its kind, a short fact: `cli-sign-in`, `agent-pass` or `api-key`. */
+  /** Its kind, a short fact: `cli-sign-in`, `agent-pass`, `agent-key` or `api-key`. */
   readonly kind: string;
   /** The credential's own id. */
   readonly id: string;

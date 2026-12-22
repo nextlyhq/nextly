@@ -59,7 +59,10 @@ interface Direct {
   };
 }
 
-type Verdict = "active" | ApiKeyRefusalCause;
+// The verdicts the by-id read can give, taken from the service itself, so a
+// verdict it gains (a marked key while AI access is Off) is one this table
+// may name; the raw-key path gives its refusal causes, a subset of these.
+type Verdict = Awaited<ReturnType<ApiKeyService["keyStandingById"]>>["verdict"];
 
 /**
  * Each key the table judges, and the verdict both paths must give it: a
