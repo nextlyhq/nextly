@@ -404,6 +404,97 @@ export interface OperationApprovalsContext {
 }
 
 /**
+ * How long an API key made for a run's person lasts: 7, 30 or 90 days. Never
+ * unlimited, so a key an agent asked for always ends.
+ *
+ * @experimental
+ */
+export type OperationApiKeyExpiry = "7d" | "30d" | "90d";
+
+/**
+ * What an API key made for a run's person may do: the creator's reads, the
+ * creator's every permission, or a role's.
+ *
+ * @experimental
+ */
+export type OperationApiKeyAccess = "read-only" | "full-access" | "role-based";
+
+/**
+ * A key a run would make, as its plan reads what it may do: its access and,
+ * for a role-based key, the role.
+ *
+ * @experimental
+ */
+export interface OperationApiKeyShape {
+  readonly tokenType: OperationApiKeyAccess;
+  readonly roleId: string | null;
+}
+
+/**
+ * An API key a run makes for its person: its shape, its name and
+ * description, and how long it lasts.
+ *
+ * @experimental
+ */
+export interface OperationApiKeyToMake extends OperationApiKeyShape {
+  readonly name: string;
+  readonly description: string | null;
+  readonly expiresIn: OperationApiKeyExpiry;
+}
+
+/**
+ * An API key a run made: what may be shown of it, and `key`, the secret,
+ * which the run hands over (`OperationRunContext.handOver`) and never puts
+ * in its result.
+ *
+ * @experimental
+ */
+export interface OperationMadeApiKey {
+  readonly id: string;
+  readonly name: string;
+  /** The first characters of the key, kept to show it by. */
+  readonly prefix: string;
+  /** When it ends, as an ISO 8601 time. */
+  readonly expiresAt: string | null;
+  readonly key: string;
+}
+
+/**
+ * The API keys of a run's person, as an operation that hands a secret over
+ * (`handsOver`) is given them: held to that person by the door, which made
+ * them from the credential it resolved, never from the input. A key made here
+ * is always the person's own and always marked as an agent's.
+ *
+ * @experimental
+ */
+export interface OperationApiKeysContext {
+  /**
+   * What a key of this shape made now would be able to do, as permission
+   * slugs, sorted. Refused as making it would be: a role-based key with no
+   * role, or a role above the person's own rights.
+   */
+  grants(shape: OperationApiKeyShape): Promise<readonly string[]>;
+  /**
+   * Whether the database stores the agent mark a made key carries; false
+   * where `nextly migrate` has not yet added it.
+   */
+  agentMarkStored(): Promise<boolean>;
+  /** Make the key. Refused while planning, which writes nothing. */
+  make(key: OperationApiKeyToMake): Promise<OperationMadeApiKey>;
+}
+
+/**
+ * A secret a run hands over once, to the person whose approval let it run:
+ * an API key it made. Kept apart from the result, which is stored and shown
+ * to whoever asked.
+ *
+ * @experimental
+ */
+export interface OperationHandOver {
+  readonly key: string;
+}
+
+/**
  * What an operation's own code is given: the door the run came through, how
  * it may reach the site's data, and the handle to reach it with.
  *
@@ -433,6 +524,13 @@ export interface OperationContext {
    * @experimental
    */
   readonly approvals?: OperationApprovalsContext;
+  /**
+   * The person's API keys: given only to an operation that hands a secret
+   * over (`handsOver`), on a door that makes keys.
+   *
+   * @experimental
+   */
+  readonly apiKeys?: OperationApiKeysContext;
 }
 
 /**
@@ -443,6 +541,15 @@ export interface OperationContext {
  */
 export interface OperationRunContext extends OperationContext {
   readonly plan: OperationPlan | null;
+  /**
+   * Hand a secret over to the person whose approval let the run go ahead,
+   * once: given only to an operation that declares `handsOver`. The secret
+   * goes into the outcome's own field, never its result, so the stored
+   * request, the door's answer and `--json` never hold it.
+   *
+   * @experimental
+   */
+  readonly handOver?: (secret: OperationHandOver) => void;
 }
 
 /**
@@ -521,6 +628,23 @@ export interface OperationDefinition<
    * @experimental
    */
   readonly personOnly?: true;
+  /**
+   * Set on an act that runs only once a person approves it on the approval page, on every site,
+   * staging and preview included: a door holds every run of it for the page, and the run path
+   * refuses it unless it is an approved request's run from the page's decision. Site door only,
+   * critical, never long. Left out on every other operation.
+   *
+   * @experimental
+   */
+  readonly pageOnly?: true;
+  /**
+   * Set on a page-only act whose run hands a secret over to the approving person (a new API key):
+   * its run is given `handOver`, and the request holding it holds nothing else. Left out on every
+   * other operation.
+   *
+   * @experimental
+   */
+  readonly handsOver?: true;
   /**
    * Whether it reads or writes a collection's or Single's content: its command takes
    * `--locale <code>`, for one language. Left out on an operation that touches no content.

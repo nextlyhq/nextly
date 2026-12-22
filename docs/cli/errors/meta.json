@@ -184,6 +184,7 @@
     "operation-needs-person",
     "operation-not-trusted",
     "operation-outside-project",
+    "operation-page-only",
     "operation-plan-changed",
     "operation-stopped-at-changed-target",
     "ownership-takeover-refused",

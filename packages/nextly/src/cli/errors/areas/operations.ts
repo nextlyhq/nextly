@@ -140,6 +140,10 @@ export const OPERATION_CODES = defineCodes({
     cause:
       "The operation is one a person must do themselves, such as approving in a workflow, and was asked for with an agent pass or an API key, so it was refused before anything was changed.",
   },
+  OPERATION_PAGE_ONLY: {
+    cause:
+      "The operation runs only once a person approves it on the site's approval page, and was asked to run any other way, so it was refused before anything was changed.",
+  },
   APPROVAL_REQUESTS_NEED_SIGN_IN: {
     cause:
       "The command reads or withdraws the approval requests of a command-line sign-in and its agent passes, and was asked for with neither, such as with an API key, so it was refused before anything was read or changed.",
@@ -296,6 +300,19 @@ export function operationKeptForPerson(command: readonly string[]): CliError {
     what: `Only a person signed in with their own sign-in can run \`${commandLine(command)}\`, never an agent or an API key, whatever the person behind it may do. Nothing was changed.`,
     why: "Some acts are kept for a person: approving or requesting changes in a workflow, publishing without review, making preview links, accepting a translation suggestion and marks in a document's history.",
     next: "Ask the person to do it themselves, in the admin or from their own terminal with no agent running.",
+  });
+}
+
+/**
+ * A run of `command`, an act that runs only once approved on the approval page, asked to run any
+ * other way: straight through a door, or as a step of a long plan's background run. The approval
+ * page's decision is the one way it runs, on every site.
+ */
+export function operationPageOnly(command: readonly string[]): CliError {
+  return new CliError("OPERATION_PAGE_ONLY", {
+    what: `\`${commandLine(command)}\` runs only once a person approves it on the site's approval page, and this run was not that approval's. Nothing was changed.`,
+    why: "Some acts hand control over, such as making an API key, so they wait for the one yes an agent can't give itself: a person's approval on the approval page, on every site, staging and preview included.",
+    next: "Run it through the site's command door with `--site <name>`, so it is held for the approval page, then approve it there.",
   });
 }
 
