@@ -4248,6 +4248,38 @@
       "complexity_moderate": {
         "count": 1
       }
+    },
+    "scripts/check-docs-claims/key-prefix.mjs": {
+      "complexity_critical": {
+        "count": 2
+      },
+      "crap_critical": {
+        "count": 2
+      }
+    },
+    "scripts/check-docs-claims/links.mjs": {
+      "complexity_high": {
+        "count": 1
+      },
+      "complexity_moderate": {
+        "count": 1
+      }
+    },
+    "scripts/check-docs-claims/prose.mjs": {
+      "complexity_moderate": {
+        "count": 1
+      },
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "scripts/check-docs-claims/run.mjs": {
+      "complexity_critical": {
+        "count": 1
+      },
+      "crap_critical": {
+        "count": 1
+      }
     }
   },
   "runtime_coverage_findings": [],
