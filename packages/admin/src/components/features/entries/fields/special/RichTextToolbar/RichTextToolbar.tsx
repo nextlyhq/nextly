@@ -473,6 +473,7 @@ export function RichTextToolbar({
         <SelectionToolbar
           editor={editor}
           anchor={selectionAnchor}
+          ceilingRef={toolbarRef}
           hasFeature={hasFeature}
           formatText={formatText}
           toggleLink={toggleLink}

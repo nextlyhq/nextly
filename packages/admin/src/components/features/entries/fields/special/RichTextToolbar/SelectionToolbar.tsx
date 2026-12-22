@@ -54,6 +54,8 @@ export interface SelectionToolbarProps {
   editor: LexicalEditor;
   /** The element the editable surface sits in, which the toolbar is placed against. */
   anchor: HTMLElement | null;
+  /** The toolbar stuck above the text: this one is never placed under it. */
+  ceilingRef?: RefObject<HTMLElement | null>;
   hasFeature: (feature: string) => boolean;
   formatText: (format: TextFormatType) => void;
   toggleLink: () => void;
@@ -80,13 +82,15 @@ function selectedRange(): string | null {
 }
 
 /**
- * Where the toolbar sits against `anchor`: above the selection, or below it where there is no room
- * above, and moved left as far as it needs to stay within the field, whose cards clip it. None
- * where the browser gives no measure.
+ * Where the toolbar sits against `anchor`: above the selection where it has room there below the
+ * highest it may be seen (`ceiling`, the toolbar stuck above the text, and the top of the screen),
+ * else below the selection; and moved left as far as it needs to stay within the field, whose cards
+ * clip it. None where the browser gives no measure.
  */
 function selectionPlace(
   anchor: HTMLElement,
-  toolbar: { width: number; height: number }
+  toolbar: { width: number; height: number },
+  ceiling: number
 ): { top: number; left: number } | null {
   const range = window.getSelection()?.rangeCount
     ? window.getSelection()!.getRangeAt(0)
@@ -94,10 +98,14 @@ function selectionPlace(
   if (!range || typeof range.getBoundingClientRect !== "function") return null;
   const box = range.getBoundingClientRect();
   const frame = anchor.getBoundingClientRect();
-  const above = box.top - frame.top - toolbar.height - GAP;
+  // The highest edge a toolbar above the selection would be seen below, on screen.
+  const visibleTop = Math.max(frame.top, ceiling, 0);
+  const fitsAbove = box.top - toolbar.height - GAP >= visibleTop;
   const room = Math.max(0, frame.width - toolbar.width);
   return {
-    top: above >= 0 ? above : box.bottom - frame.top + GAP,
+    top: fitsAbove
+      ? box.top - frame.top - toolbar.height - GAP
+      : box.bottom - frame.top + GAP,
     left: Math.min(Math.max(0, box.left - frame.left), room),
   };
 }
@@ -269,16 +277,21 @@ function useSelectionPlace(
   shown: boolean,
   anchor: HTMLElement | null,
   range: string | null,
-  toolbarRef: RefObject<HTMLDivElement | null>
+  toolbarRef: RefObject<HTMLDivElement | null>,
+  ceilingRef: RefObject<HTMLElement | null> | undefined
 ) {
   const [place, setPlace] = useState({ top: 0, left: 0 });
   useLayoutEffect(() => {
     if (!shown || !anchor) return;
     const measure = () => {
-      const next = selectionPlace(anchor, {
-        width: toolbarRef.current?.offsetWidth ?? 0,
-        height: toolbarRef.current?.offsetHeight ?? 0,
-      });
+      const next = selectionPlace(
+        anchor,
+        {
+          width: toolbarRef.current?.offsetWidth ?? 0,
+          height: toolbarRef.current?.offsetHeight ?? 0,
+        },
+        ceilingRef?.current?.getBoundingClientRect().bottom ?? 0
+      );
       if (next) setPlace(next);
     };
     measure();
@@ -288,7 +301,7 @@ function useSelectionPlace(
       window.removeEventListener("resize", measure);
       window.removeEventListener("scroll", measure, true);
     };
-  }, [shown, anchor, range, toolbarRef]);
+  }, [shown, anchor, range, toolbarRef, ceilingRef]);
   return place;
 }
 
@@ -307,7 +320,13 @@ export function SelectionToolbar(
     toolbarRef,
     setActive
   );
-  const place = useSelectionPlace(open, anchor, range, toolbarRef);
+  const place = useSelectionPlace(
+    open,
+    anchor,
+    range,
+    toolbarRef,
+    props.ceilingRef
+  );
   const items = selectionItems(props);
   if (!open || !anchor || items.length === 0) return null;
 

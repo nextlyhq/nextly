@@ -317,7 +317,11 @@ describe("where the toolbar beside the selection sits", () => {
   // jsdom measures nothing: the field, the selection and the toolbar are given sizes here. The
   // field is 400 px wide from the left of its frame at 100 px down; the toolbar 200 by 40.
   const restore: (() => void)[] = [];
-  function measured(selection: { top: number; bottom: number; left: number }) {
+  function measured(
+    selection: { top: number; bottom: number; left: number },
+    /** Where the toolbar stuck above the text ends, on screen; above the field by default. */
+    stuckToolbarBottom = 60
+  ) {
     const box = (r: {
       top: number;
       bottom: number;
@@ -333,7 +337,11 @@ describe("where the toolbar beside the selection sits", () => {
       }) as DOMRect;
     const frame = vi
       .spyOn(HTMLElement.prototype, "getBoundingClientRect")
-      .mockReturnValue(box({ top: 100, bottom: 500, left: 0, width: 400 }));
+      .mockImplementation(function (this: HTMLElement) {
+        return this.getAttribute("aria-label") === "Text formatting"
+          ? box({ top: 0, bottom: stuckToolbarBottom, left: 0, width: 400 })
+          : box({ top: 100, bottom: 500, left: 0, width: 400 });
+      });
     const original = Range.prototype.getBoundingClientRect;
     Range.prototype.getBoundingClientRect = () =>
       box({ ...selection, width: 20 });
@@ -352,12 +360,11 @@ describe("where the toolbar beside the selection sits", () => {
   }
   afterEach(() => restore.splice(0).forEach(undo => undo()));
 
-  async function placed(selection: {
-    top: number;
-    bottom: number;
-    left: number;
-  }) {
-    measured(selection);
+  async function placed(
+    selection: { top: number; bottom: number; left: number },
+    stuckToolbarBottom?: number
+  ) {
+    measured(selection, stuckToolbarBottom);
     const { surface, editor } = await mount();
     act(() => surface.focus());
     await select(editor, 0, 5);
@@ -384,6 +391,14 @@ describe("where the toolbar beside the selection sits", () => {
 
     expect(style.left).toBe("40px");
     expect(style.top).toBe("38px");
+  });
+
+  it("goes below the selection rather than under the toolbar stuck above the text", async () => {
+    // Scrolled: the toolbar stuck above the text ends 200px down, and the selection is just below
+    // it. Above the selection the toolbar would sit under that toolbar, so it goes below.
+    const style = await placed({ top: 230, bottom: 250, left: 40 }, 200);
+
+    expect(style.top).toBe("158px");
   });
 });
 
