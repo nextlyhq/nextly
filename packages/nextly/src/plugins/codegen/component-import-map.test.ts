@@ -888,6 +888,8 @@ const KEYS_WITHOUT_COMPONENTS = new Set([
   "whenEnabled",
   // Menu items carry a route (`to`), never a component.
   "menu",
+  // A Settings group is a heading: an id, a label and a place.
+  "settingsGroups",
 ]);
 
 interface ExposedPaths {
@@ -919,6 +921,7 @@ interface ExposedPaths {
 function exposedComponentPaths(meta: PluginAdminMeta): ExposedPaths {
   const registered = [
     ...(meta.pages ?? []).map(page => page.component),
+    ...(meta.settingsPages ?? []).map(page => page.component),
     meta.settings?.component,
     // Mirrored spellings, both serialized; the map must read whichever the
     // browser is handed.
@@ -941,6 +944,7 @@ function exposedComponentPaths(meta: PluginAdminMeta): ExposedPaths {
     "documentActions",
     "panelSections",
     "pages",
+    "settingsPages",
     "settings",
     "headerSlot",
     "header",
@@ -978,6 +982,15 @@ describe("parity with the admin-meta surface", () => {
           menu: [{ label: "X", to: "/x" }],
           pages: [{ path: "reports", component: "@acme/x/admin#Reports" }],
           settings: { component: "@acme/x/admin#Settings" },
+          settingsGroups: [{ id: "tools", label: "Tools" }],
+          settingsPages: [
+            {
+              group: "tools",
+              path: "keys",
+              label: "Keys",
+              component: "@acme/x/admin#KeysPage",
+            },
+          ],
           header: { slot: "@acme/x/admin#HeaderSlot" },
           schemaBuilderSlot: "@acme/x/admin#SchemaSlot",
           entryFormToolbarSlot: "@acme/x/admin#ToolbarSlot",
@@ -1013,6 +1026,7 @@ describe("parity with the admin-meta surface", () => {
       expect.arrayContaining([
         "@acme/x/admin#Rating",
         "@acme/x/admin#Reports",
+        "@acme/x/admin#KeysPage",
         "@acme/x/admin#Settings",
         "@acme/x/admin#HeaderSlot",
         "@acme/x/admin#SchemaSlot",

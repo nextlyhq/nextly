@@ -1,0 +1,148 @@
+/**
+ * Boot-check of the groups and pages plugins host in the admin's Settings
+ * (`contributes.admin.settingsGroups` and `settingsPages`). Throws fail-fast
+ * on:
+ * - a group whose `id` is not an address segment, whose `label` is empty, or
+ *   that one plugin declares twice;
+ * - a page naming a group its own plugin does not declare, or whose `path`,
+ *   `label` or `component` cannot be drawn;
+ * - two pages, of one plugin or of two, at one address.
+ *
+ * Each of these renders as something that looks legitimate: a page under a
+ * misspelt group is in no menu and opens nowhere a reader would look, and two
+ * pages at one address leave the admin drawing whichever it registered last.
+ * A page's address carries no plugin slug, unlike `/admin/plugins/<slug>/…`,
+ * so two plugins can collide on one without either noticing; registration is
+ * where that is still observable. A page's `requiredPermission` is checked
+ * with every other page's (`validatePluginMenus`).
+ *
+ * A config written in JavaScript can hold anything, so each value is read as
+ * unknown rather than trusted to its type.
+ *
+ * @module plugins/validate-settings-pages
+ */
+import type { PluginDefinition } from "./plugin-context";
+import { pluginSettingsPageAddress } from "./plugin-slug";
+import { resolutionError } from "./resolution-error";
+
+/**
+ * A group's id and a page's path: lower-case letters and digits in runs
+ * joined by single dashes, starting with a letter. One URL segment that needs
+ * no encoding, so the address a page declares is the address it opens at.
+ */
+const SEGMENT = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
+
+function isText(value: unknown): value is string {
+  return typeof value === "string" && value.trim() !== "";
+}
+
+/** The ids of the groups one plugin declares, refusing a malformed one. */
+function declaredGroups(plugin: PluginDefinition): Set<string> {
+  const ids = new Set<string>();
+  for (const group of plugin.contributes?.admin?.settingsGroups ?? []) {
+    const id: unknown = group.id;
+    if (typeof id !== "string" || !SEGMENT.test(id)) {
+      throw resolutionError(
+        "settings-group-id-invalid",
+        `Plugin "${plugin.name}" declares a settings group whose id ` +
+          `(${JSON.stringify(id)}) is not lower-case letters, digits and ` +
+          `single dashes starting with a letter, as "ai".`,
+        { plugin: plugin.name, group: id }
+      );
+    }
+    if (!isText(group.label)) {
+      throw resolutionError(
+        "settings-group-label-missing",
+        `Plugin "${plugin.name}" declares settings group "${id}" with no label.`,
+        { plugin: plugin.name, group: id }
+      );
+    }
+    const after: unknown = group.after;
+    if (after !== undefined && !isText(after)) {
+      throw resolutionError(
+        "settings-group-after-invalid",
+        `Plugin "${plugin.name}" declares settings group "${id}" whose ` +
+          `"after" is not a group id.`,
+        { plugin: plugin.name, group: id }
+      );
+    }
+    if (ids.has(id)) {
+      throw resolutionError(
+        "settings-group-duplicate",
+        `Plugin "${plugin.name}" declares settings group "${id}" twice.`,
+        { plugin: plugin.name, group: id }
+      );
+    }
+    ids.add(id);
+  }
+  return ids;
+}
+
+/** Why a page cannot be hosted, or undefined where it can. */
+function pageProblem(
+  page: Record<string, unknown>,
+  groups: ReadonlySet<string>
+): string | undefined {
+  const { group, path, label, component, icon, order } = page;
+  if (typeof group !== "string" || !groups.has(group)) {
+    return (
+      `names group ${JSON.stringify(group)}, which it does not declare in ` +
+      `settingsGroups. Declare: ${[...groups].join(", ") || "(none)"}`
+    );
+  }
+  if (typeof path !== "string" || !SEGMENT.test(path)) {
+    return (
+      `has a path (${JSON.stringify(path)}) that is not lower-case letters, ` +
+      `digits and single dashes starting with a letter, as "models"`
+    );
+  }
+  if (!isText(label)) return "has no label";
+  if (!isText(component)) return "names no component";
+  if (icon !== undefined && !isText(icon))
+    return "has an icon that is not a name";
+  if (
+    order !== undefined &&
+    !(typeof order === "number" && Number.isFinite(order))
+  ) {
+    return "has an order that is not a number";
+  }
+  return undefined;
+}
+
+export function validatePluginSettingsPages(
+  plugins: readonly PluginDefinition[]
+): void {
+  // Every plugin's, enabled or not: one disabled now can be enabled while the
+  // app runs, and its pages would then collide with the ones already drawn.
+  const owners = new Map<string, string>();
+  for (const plugin of plugins) {
+    const groups = declaredGroups(plugin);
+    for (const page of plugin.contributes?.admin?.settingsPages ?? []) {
+      const fields: Record<string, unknown> = { ...page };
+      const problem = pageProblem(fields, groups);
+      if (problem !== undefined) {
+        throw resolutionError(
+          "settings-page-invalid",
+          `Plugin "${plugin.name}" has a settings page ` +
+            `(${JSON.stringify(fields.path)}) that ${problem}.`,
+          { plugin: plugin.name, page: fields.path }
+        );
+      }
+      const address = pluginSettingsPageAddress(page.group, page.path);
+      const owner = owners.get(address);
+      if (owner !== undefined) {
+        // Both names: neither plugin's author can see the other's
+        // declaration, and the one refused may be the one installed first.
+        throw resolutionError(
+          "settings-page-address-taken",
+          owner === plugin.name
+            ? `Plugin "${owner}" hosts two settings pages at ${address}.`
+            : `Plugins "${owner}" and "${plugin.name}" both host a settings ` +
+                `page at ${address}. Give one of them another path.`,
+          { plugin: plugin.name, other: owner, address }
+        );
+      }
+      owners.set(address, plugin.name);
+    }
+  }
+}

@@ -13,6 +13,8 @@ import type {
   HeaderButtonId,
   PluginAdminContributions,
   PluginAdminPage,
+  PluginSettingsGroup,
+  PluginSettingsPage,
   PluginListFilterDeclaration,
   PluginMenuItem,
   PluginPanelGroup,
@@ -201,6 +203,17 @@ export interface PluginAdminMeta {
   panel?: { groups: PluginPanelGroup[] };
   /** Custom admin pages — present only for enabled plugins. */
   pages?: PluginAdminPage[];
+  /**
+   * @experimental The groups of the admin's Settings menu the plugin hosts
+   * pages in — present only for an enabled plugin that declares any.
+   */
+  settingsGroups?: PluginSettingsGroup[];
+  /**
+   * @experimental The pages the plugin hosts in the admin's Settings, each
+   * with the fields the admin draws it from — present only for an enabled
+   * plugin that declares any.
+   */
+  settingsPages?: PluginSettingsPage[];
   /**
    * Settings UI — present only for enabled plugins. `permission` is the one a
    * change to the plugin's settings needs, which the settings page asks for:
@@ -647,6 +660,28 @@ export function buildPluginAdminMeta(
         meta.pages = admin.pages.map(page => ({
           ...page,
           section: resolvedPagePlace(plugin, page, hostOverride).place,
+        }));
+      }
+      // Copied field by field, as boot checked them, so nothing else a
+      // JavaScript config hung on an entry reaches the public answer.
+      if (admin.settingsGroups && admin.settingsGroups.length > 0) {
+        meta.settingsGroups = admin.settingsGroups.map(group => ({
+          id: group.id,
+          label: group.label,
+          ...(group.after === undefined ? {} : { after: group.after }),
+        }));
+      }
+      if (admin.settingsPages && admin.settingsPages.length > 0) {
+        meta.settingsPages = admin.settingsPages.map(page => ({
+          group: page.group,
+          path: page.path,
+          label: page.label,
+          component: page.component,
+          ...(page.icon === undefined ? {} : { icon: page.icon }),
+          ...(page.order === undefined ? {} : { order: page.order }),
+          ...(page.requiredPermission === undefined
+            ? {}
+            : { requiredPermission: page.requiredPermission }),
         }));
       }
       // With the permission the request gate asks for, from the same function,
