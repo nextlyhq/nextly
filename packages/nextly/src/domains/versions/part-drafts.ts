@@ -25,8 +25,11 @@
  * @module domains/versions/part-drafts
  */
 
+import { randomUUID } from "node:crypto";
+
 import { isServicesRegistered } from "../../di/service-access";
 import { addressableFields } from "../../shared/addressable-fields";
+import { isPlainObject } from "../../shared/lib/plain-copy";
 import { SYSTEM_TEXT_FIELD_NAMES } from "../collections/system-text-fields";
 import {
   instanceHeld,
@@ -44,6 +47,7 @@ import {
   type ComponentFieldsOf,
   overlayOver,
   placesComponent,
+  rowKeys,
   sameShare,
   sameStructure,
   sharedStructureShape,
@@ -557,6 +561,72 @@ function structuredShares(
 }
 
 /**
+ * `document` with an id on every row of its structured lists, at every depth, that names none of
+ * its own (no id, or one an earlier row of its list already carries).
+ *
+ * A held change is split by row id: each row's structure to the shared part, its text to the
+ * language's, keyed by that id (`splitSharedStructure`). A row with no id has no key to keep its
+ * text by, so it stayed whole in the shared part, whose text no reader or publish takes, and went
+ * live empty. Such a row matches no stored one, so the save writes it as a new row
+ * (`rowStanding`): giving it a fresh id here, once, before the parts are split, keeps its text the
+ * language's, paired with its structure in both drafts, as a row the editor sent with its own id.
+ */
+function withRowIds(
+  document: Record<string, unknown>,
+  keys: PartKeys,
+  newId: () => string = randomUUID
+): Record<string, unknown> {
+  let out = document;
+  for (const [name, shape] of keys.structured) {
+    if (!Object.hasOwn(document, name)) continue;
+    const given = rowsGivenIds(document[name], shape, newId);
+    if (given === document[name]) continue;
+    if (out === document) out = { ...document };
+    out[name] = given;
+  }
+  return out;
+}
+
+/** One structured value with its rows given ids, or the value itself where none lacked one. */
+function rowsGivenIds(
+  value: unknown,
+  shape: SharedStructureShape,
+  newId: () => string
+): unknown {
+  if (shape.kind === "group") {
+    return isPlainObject(value) ? innerGivenIds(value, shape, newId) : value;
+  }
+  if (!Array.isArray(value)) return value;
+  const keys = rowKeys(value);
+  let changed = false;
+  const rows = value.map((row, index) => {
+    if (!isPlainObject(row)) return row;
+    const named = keys[index] === undefined ? { ...row, id: newId() } : row;
+    const given = innerGivenIds(named, shape, newId);
+    if (given !== row) changed = true;
+    return given;
+  });
+  return changed ? rows : value;
+}
+
+/** A row's or a group's nested lists with their rows given ids. */
+function innerGivenIds(
+  level: Record<string, unknown>,
+  shape: SharedStructureShape,
+  newId: () => string
+): Record<string, unknown> {
+  let out = level;
+  for (const [name, nested] of Object.entries(shape.inner)) {
+    if (!Object.hasOwn(level, name)) continue;
+    const given = rowsGivenIds(level[name], nested, newId);
+    if (given === level[name]) continue;
+    if (out === level) out = { ...level };
+    out[name] = given;
+  }
+  return out;
+}
+
+/**
  * Store `document`, the whole document after a held save in `locale`, as its
  * two drafts, on the caller's handle: its shared values in the shared draft
  * and its language values in `locale`'s draft. A structured field is split
@@ -584,9 +654,11 @@ export async function storePartDrafts(
 ): Promise<void> {
   const touches = (part: ReadonlySet<string>) =>
     touchesPart(input.touched, part);
+  // Every row named by an id of its own before the document is split, so both parts pair by it.
+  const document = withRowIds(input.document, input.keys);
   const structured = structuredSharesChanged(input.touched, input.keys, {
     before: input.before,
-    after: input.document,
+    after: document,
   });
   // Each row records the part it holds (`draftSlotParts`).
   if (
@@ -595,8 +667,8 @@ export async function storePartDrafts(
     touches(input.keys.shared)
   ) {
     const next = {
-      ...pick(input.document, input.keys.shared),
-      ...structuredShares(input.document, input.keys, "structure"),
+      ...pick(document, input.keys.shared),
+      ...structuredShares(document, input.keys, "structure"),
     };
     const { structured: shapes } = input.keys;
     // Every language's part is read only where the stored shared one still holds text.
@@ -628,8 +700,8 @@ export async function storePartDrafts(
       ref: input.ref,
       locale: input.locale,
       snapshot: {
-        ...pick(input.document, input.keys.language),
-        ...structuredShares(input.document, input.keys, "overlay"),
+        ...pick(document, input.keys.language),
+        ...structuredShares(document, input.keys, "overlay"),
       },
       createdBy: input.createdBy,
       parts: draftSlotParts(input.locale),
