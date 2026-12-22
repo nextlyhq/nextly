@@ -154,18 +154,18 @@ describe("the AI settings summary on a status", () => {
     }
   });
 
-  it("refuses a variable name longer than the config takes, 128 characters", async () => {
+  it("reads a variable name longer than 128 characters, which the config has always taken", async () => {
+    const variable = `OPENAI_${"K".repeat(150)}`;
     const named = {
       ...SUMMARY,
-      providers: [
-        { ...SUMMARY.providers[0], variable: `OPENAI_${"K".repeat(122)}` },
-      ],
+      providers: [{ ...SUMMARY.providers[0], variable }],
     };
     const provider = stubProvider(named);
     const status = await statusOf(provider, ["manage-ai-settings"]);
-    await expect(
-      withAISettings(status, { provider: () => provider })
-    ).rejects.toMatchObject({ code: "INTERNAL_ERROR" });
+    const answered = await withAISettings(status, {
+      provider: () => provider,
+    });
+    expect(answered.settings?.providers[0]?.variable).toBe(variable);
   });
 
   it("refuses a summary that carries part of a key, naming where, never what", async () => {
