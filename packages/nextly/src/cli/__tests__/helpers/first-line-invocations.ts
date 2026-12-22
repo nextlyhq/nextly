@@ -38,6 +38,8 @@ export const FIRST_LINE_ARGUMENTS: Readonly<Record<string, readonly string[]>> =
     // A report over the test's own folder: it changes nothing.
     "codemods run": ["checked-server-calls"],
     commands: [],
+    // A shell's script: it reads nothing, so any shell names it.
+    completion: ["bash"],
     "db:sync": [],
     events: [],
     "events abandon": [],

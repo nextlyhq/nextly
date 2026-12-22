@@ -83,11 +83,15 @@ export const DEFAULT_ACCEPTED_FILE_TYPES: Accept = Object.fromEntries(
 );
 
 /**
- * Default maximum file size. Matches the server's default `limits.fileSize`
- * (10MB) so the client pre-check and the server agree; the server stays
- * authoritative and its per-file errors render on the queue rows either way.
+ * What a file too large to upload is told, with the limit where it is known:
+ * the dropzone's own refusal and a refusal from the server or its host read
+ * alike.
  */
-export const DEFAULT_MAX_FILE_SIZE = 10 * 1024 * 1024; // 10MB in bytes
+export function tooLargeText(maxSize: number | undefined): string {
+  return maxSize === undefined
+    ? "File is too large"
+    : `File is too large (max ${formatFileSize(maxSize)})`;
+}
 
 /**
  * The suffixes one exact type admits, or none for a type nothing here knows —
@@ -174,9 +178,10 @@ function describeAcceptedTypes(accept: Accept): string {
  */
 export function getAcceptDescription(
   acceptString: string | undefined,
-  maxSize: number
+  maxSize: number | undefined
 ): string {
-  const sizeLimit = ` up to ${formatFileSize(maxSize)}`;
+  const sizeLimit =
+    maxSize === undefined ? "" : ` up to ${formatFileSize(maxSize)}`;
 
   if (!acceptString) {
     return `${describeAcceptedTypes(DEFAULT_ACCEPTED_FILE_TYPES)}${sizeLimit}`;
@@ -214,10 +219,13 @@ export function getAcceptDescription(
  * known code gets explicit wording; unknown codes fall through to the
  * library's message rather than hiding it.
  */
-export function describeFileError(error: FileError, maxSize: number): string {
+export function describeFileError(
+  error: FileError,
+  maxSize: number | undefined
+): string {
   switch (error.code) {
     case "file-too-large":
-      return `File is too large (max ${formatFileSize(maxSize)})`;
+      return tooLargeText(maxSize);
     case "file-invalid-type":
       return "File type is not supported";
     case "file-too-small":

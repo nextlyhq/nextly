@@ -632,6 +632,8 @@ describe.each(getConfiguredTestDialects())("provider keys on %s", dialect => {
             },
           ],
         },
+        // Clears the kept answers, of which this site has none.
+        "POST /cache/clear": {},
       };
       // What each POST route needs done before it is asked, so it runs
       // nothing costly: Test my key, over a budget too small for any check,
@@ -658,7 +660,7 @@ describe.each(getConfiguredTestDialects())("provider keys on %s", dialect => {
         ) {
           throw new Error(`${name}: add a case for this method`);
         }
-        if (method === "PUT" && !(name in bodies)) {
+        if ((method === "PUT" || method === "POST") && !(name in bodies)) {
           throw new Error(`${name}: add a body for this route`);
         }
         if (method === "POST" && !(name in before)) {

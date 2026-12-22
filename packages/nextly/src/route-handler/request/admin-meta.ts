@@ -55,6 +55,7 @@ import {
   withheldFieldsOf,
 } from "../../plugins/extension-switch";
 import type { GeneralSettingsService } from "../../services/general-settings/general-settings-service";
+import { uploadLimitFor } from "../../services/upload-validation/upload-limit";
 import { isBuilderEnabled } from "../../shared/builder-access";
 import { consoleLogger } from "../../shared/types";
 import {
@@ -218,6 +219,12 @@ async function buildAdminMeta(
   // the only one the browser can act on: subscribe exactly when the stream it
   // would dial exists.
   workspace.devReload = isDevServerRuntime();
+
+  // The largest file an upload can send, as the server works it out: the
+  // site's `limits.fileSize`, lowered to what the host lets a request carry.
+  // The admin states it and refuses a larger file before sending, so its
+  // number is always this one, never one of its own.
+  workspace.uploads = { maxFileSize: uploadLimitFor(config?.security) };
 
   // The site's languages for the admin (present only when i18n is enabled): the language list as
   // it is now, so a language added in Settings shows without a restart.

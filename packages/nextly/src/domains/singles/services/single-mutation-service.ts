@@ -198,6 +198,11 @@ import type {
 } from "../../data/restore-write/types";
 import { refuseWriteIfRemovedFromCode } from "../../dynamic-collections/services/removed-from-code-writes";
 import {
+  answeredFieldGroups,
+  answerWithFieldGroups,
+  type AnsweredFieldGroups,
+} from "../../field-groups/answered-field-groups";
+import {
   directComponentFields,
   type DirectField,
 } from "../../field-groups/direct-component-fields";
@@ -297,6 +302,15 @@ import {
   type SharedStructureShape,
   splitSharedStructure,
 } from "../../i18n/shared-structure";
+import {
+  answerWithTexts,
+  besideWritten,
+  NO_TRANSLATION,
+  readStoredTranslation,
+  textsBeforeHooks,
+  withTranslation,
+  type StoredTranslation,
+} from "../../i18n/stored-translation";
 import { stopReleasesHolding } from "../../releases/early-stop";
 import { liveColumnNames } from "../../schema/pipeline/diff/introspect-live";
 import {
@@ -1055,10 +1069,10 @@ export class SingleMutationService extends BaseService {
   }
 
   /**
-   * A held save's answer in the shape a read of the pending change gives the
-   * same caller, its field groups included.
+   * A save's answer in the shape a read gives the same caller: without the
+   * fields they may not read, those inside its field groups included.
    */
-  private async shapeHeldAnswer(
+  private async shapeAnswer(
     answer: Record<string, unknown>,
     slug: string,
     fields: FieldConfig[],
@@ -1137,14 +1151,13 @@ export class SingleMutationService extends BaseService {
     companion: CompanionSchema | null,
     writeLocale: string | undefined,
     tx?: { getDrizzle<T = unknown>(): T }
-  ): Promise<Record<string, unknown>> {
-    if (!companion || writeLocale === undefined) return {};
-    const row: Record<string, unknown> = { id };
-    await populateCompanionFields({
+  ): Promise<StoredTranslation> {
+    if (!companion || writeLocale === undefined) return NO_TRANSLATION;
+    return readStoredTranslation({
       db: (tx ?? this.adapter).getDrizzle<
-        Parameters<typeof populateCompanionFields>[0]["db"]
+        Parameters<typeof readStoredTranslation>[0]["db"]
       >(),
-      companionTable: companion.table,
+      companion,
       readiness:
         tx === undefined
           ? await resolveCompanionSchemaReadiness(this.adapter, companion)
@@ -1152,17 +1165,9 @@ export class SingleMutationService extends BaseService {
               this.adapter,
               companion.companionTableName
             ),
-      localizedFields: companion.localizedFields,
-      rows: [row],
-      localeChain: [writeLocale],
+      id,
+      language: writeLocale,
     });
-    // A field the read filled is set on `row`, its value `undefined` where the
-    // language holds none; nothing is set where there was nothing to read.
-    const values: Record<string, unknown> = {};
-    for (const field of companion.localizedFields) {
-      if (field.name in row) values[field.name] = row[field.name];
-    }
-    return values;
   }
 
   private translationsOf(
@@ -3450,7 +3455,8 @@ export class SingleMutationService extends BaseService {
       // for, its translated values included, rather than its own row alone.
       const hookOriginal = {
         ...existingDeserialized,
-        ...(await this.translationIn(existingDoc.id, companion, writeLocale)),
+        ...(await this.translationIn(existingDoc.id, companion, writeLocale))
+          .values,
         // The links its many-to-many fields hold, which neither its row nor
         // its translations have a column for (a translated one reads null
         // there), so a hook comparing old with new sees them as stored.
@@ -3555,6 +3561,15 @@ export class SingleMutationService extends BaseService {
             })) ?? existingDeserialized
           )
         : existingDeserialized;
+      // Without its passwords, as an entry's: one put back here by a rule would
+      // be taken for a new password below, which keeps the stored one itself.
+      if (storedInLanguage !== existingDeserialized) {
+        stripPasswordFieldValues(
+          storedInLanguage,
+          fieldConfigs,
+          await passwordReachOf(fieldConfigs, this.fieldGroupDataService)
+        );
+      }
       // The Single's row alone carries no field-group instance, so what an
       // update removes is read here or judged against nothing: in the write's
       // own language, and in each other one, since a removal removes all.
@@ -4155,6 +4170,11 @@ export class SingleMutationService extends BaseService {
       // durable, and a later save committed in between would be handed to
       // this one's hooks as its own.
       let writtenTranslation: Record<string, unknown> = {};
+      // What the language holds beside what this save wrote, for its answer.
+      let answeredTranslation = NO_TRANSLATION;
+      // What it answers of its field groups, read likewise. Empty for a held
+      // save, whose answer holds them itself.
+      let answeredGroups: AnsweredFieldGroups = {};
       // The pending change a held save stored, as a read of it answers, by the
       // attempt that commits; none for a save written to the live row.
       const held: { answer?: SingleDocument } = {};
@@ -4233,6 +4253,8 @@ export class SingleMutationService extends BaseService {
         // fallow-ignore-next-line complexity
         updatedRows = await transact(async tx => {
           delete held.answer;
+          // The field groups as its history read them, where this attempt keeps one.
+          let groupsForHistory: AnsweredFieldGroups | undefined;
           // The Single's translated fields, a container placing a component read with its
           // component's fields on this transaction (`withComponentShapes`): what its write is
           // split by and its value put back together by below.
@@ -6668,6 +6690,7 @@ export class SingleMutationService extends BaseService {
                   }
                 ),
             });
+            groupsForHistory = components;
             // A component subtree read as the write locale is locale-specific
             // state too, so a component-only translation edit is not mistaken
             // for a shared-field write and left unrestorable.
@@ -7288,26 +7311,51 @@ export class SingleMutationService extends BaseService {
             before: previousDoc ?? undefined,
           });
           // After the in-transaction phase, whose writes go through this `tx`
-          // too, so the after-hooks see what the transaction commits; read
-          // only where there are after-hooks to hand it to. Decoded as the
+          // too, so the after-hooks and the answer have what the transaction
+          // commits; a held save answers with its pending change. Decoded as the
           // document is: a group or other JSON value comes back from the
           // translations table as stored, and laid over the decoded document
           // as such it would reach the hooks and the answer as text.
-          writtenTranslation = this.hookRegistry.hasHooks(
+          const hasAfterHooks = this.hookRegistry.hasHooks(
             "afterUpdate",
             hookCollection
-          )
-            ? this.queryService.deserializeJsonFields(
-                // The language's values alone, decoded as a document's are.
-                (await this.translationIn(
+          );
+          const stored =
+            held.answer && !hasAfterHooks
+              ? NO_TRANSLATION
+              : await this.translationIn(
                   existingDoc.id,
                   companion,
                   writeLocale,
                   tx
-                )) as SingleDocument,
-                fieldConfigs
-              )
-            : {};
+                );
+          const translation = {
+            ...stored,
+            // The language's values alone, decoded as a document's are.
+            values: this.queryService.deserializeJsonFields(
+              stored.values as SingleDocument,
+              fieldConfigs
+            ),
+          };
+          writtenTranslation = hasAfterHooks ? translation.values : {};
+          answeredTranslation = held.answer
+            ? NO_TRANSLATION
+            : besideWritten(translation, companionData);
+          answeredGroups = held.answer
+            ? {}
+            : await answeredFieldGroups({
+                alreadyRead: groupsForHistory,
+                writtenSince:
+                  inTransactionHandlers.length > 0 ||
+                  onWrittenOf(options) !== undefined,
+                fieldGroupDataService: this.fieldGroupDataService,
+                tx,
+                entryId: existingDoc.id,
+                parentTable: singleMeta.tableName,
+                fieldConfigs,
+                locale: snapshotLocale,
+                logContext: { slug },
+              });
 
           // What the gate's verdict started is finished on this transaction, now the save is
           // written and before it commits; a gate that finds what it judged has changed throws,
@@ -7384,6 +7432,14 @@ export class SingleMutationService extends BaseService {
       updatedDoc = this.queryService.deserializeJsonFields(
         updatedDoc,
         fieldConfigs
+      );
+
+      // The containers' text as the save left it in the answer, before the
+      // field hooks and the Single's own hook may reshape it: what a hook
+      // changes there stays its answer.
+      const textsBefore = textsBeforeHooks(
+        updatedDoc,
+        answeredTranslation.inside
       );
 
       // 10.1. Field-level afterChange hooks observe the PERSISTED values —
@@ -7467,7 +7523,12 @@ export class SingleMutationService extends BaseService {
           singleMeta.tableName
         );
       };
-      updatedDoc = await expanded(updatedDoc);
+      updatedDoc = await expanded(
+        withTranslation(
+          updatedDoc,
+          answeredTranslation.values
+        ) as SingleDocument
+      );
 
       // 11. Execute afterChange hooks (afterUpdate equivalent for Singles)
       // Held like the field hooks above. What a hook returns reshapes the
@@ -7505,6 +7566,9 @@ export class SingleMutationService extends BaseService {
           this.queryService.deserializeJsonFields(held.answer, fieldConfigs)
         );
       }
+      answerWithTexts(updatedDoc, answeredTranslation.inside, textsBefore);
+      // Everything that takes values out of the answer comes after this.
+      answerWithFieldGroups(updatedDoc, answeredGroups);
 
       this.logger.info("Single document updated", { slug, id: updatedDoc.id });
 
@@ -7521,18 +7585,7 @@ export class SingleMutationService extends BaseService {
         await passwordReachOf(fieldConfigs, this.fieldGroupDataService)
       );
       stripServerOnlyColumns(updatedDoc, singleMeta.tableName);
-      if (held.answer) {
-        await this.shapeHeldAnswer(updatedDoc, slug, fieldConfigs, options);
-      } else {
-        await applyFieldReadAccess({
-          kind: "single",
-          slug,
-          entry: updatedDoc,
-          user: options.user,
-          overrideAccess: options.overrideAccess && !options.routeAuthorized,
-          visitor: this.fieldRuleVisitor,
-        });
-      }
+      await this.shapeAnswer(updatedDoc, slug, fieldConfigs, options);
 
       setDocumentVersion(updatedDoc, writtenVersion);
 

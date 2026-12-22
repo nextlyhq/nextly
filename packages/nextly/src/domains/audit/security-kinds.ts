@@ -49,13 +49,17 @@ const PREVIEW_SCOPE_FACTS = [
   "locale",
 ] as const;
 
-/** What a row about an API key says: the key by id and name, and its access. */
+/**
+ * What a row about an API key says: the key by id and name, its access, and
+ * whether an admin marked it as an agent's (`forAgent`).
+ */
 const API_KEY_FACTS = [
   "apiKeyId",
   "name",
   "tokenType",
   "roleId",
   "expiresAt",
+  "forAgent",
   "actorApiKeyId",
 ] as const;
 
@@ -164,8 +168,9 @@ export const SECURITY_KINDS = {
   },
   /**
    * An API key was created. Metadata: `apiKeyId`, `name`, `tokenType` (its
-   * access), `roleId` for a role-based key, and `expiresAt` (null for a key
-   * that never expires). Never the key, its hash or its prefix.
+   * access), `roleId` for a role-based key, `expiresAt` (null for a key
+   * that never expires), and `forAgent`, whether it is marked as an agent's.
+   * Never the key, its hash or its prefix.
    */
   "api-key-created": {
     type: "people",
@@ -173,7 +178,7 @@ export const SECURITY_KINDS = {
     facts: API_KEY_FACTS,
   },
   /**
-   * An API key's name or description was changed. The same metadata as
+   * An API key's name, description or agent mark was changed. The same metadata as
    * `api-key-created`, with `name` as it is now and `changed`, the names of
    * the fields the request set. Never a description's text.
    */

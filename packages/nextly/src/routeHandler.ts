@@ -28,6 +28,7 @@ import {
 } from "@nextly/auth/middleware";
 import type { DispatchRequest } from "@nextly/services/dispatcher";
 
+import { getAdminSearch } from "./api/admin-search";
 import { handleCliSignInRequest } from "./api/cli-sign-in-wiring";
 import { serveCommandDoor } from "./api/command-door/route";
 import { handleContentEventsRequest } from "./api/content-events";
@@ -962,6 +963,20 @@ async function handleGet(req: Request, params: string[]): Promise<Response> {
     params[1] === "content-menu"
   ) {
     return withinBuiltInLimit(() => getContentMenu(req));
+  }
+  // The admin's search of entries and Singles by title, for a person's
+  // session only: the handler signs the person in and refuses an API key
+  // itself, so it is matched here, before the gate, as the content menu is.
+  if (
+    params.length === 1 &&
+    params[0] === "admin-search" &&
+    req.method === "GET"
+  ) {
+    // One language list from start to end, as every REST read: the search
+    // reads titles in the site's default language as it is now.
+    return withinBuiltInLimit(() =>
+      withCurrentLanguages(() => getAdminSearch(req))
+    );
   }
   if (params[0] === "admin-meta") {
     return withinBuiltInLimit(() => handleAdminMetaRequest());

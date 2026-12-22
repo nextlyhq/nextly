@@ -369,6 +369,11 @@ export interface AIProviderRunRequest {
    */
   jobId: string | null;
   /**
+   * @experimental The caller asked for a new result rather than a reused
+   * one. Absent, or false, when they didn't. Core only passes it on.
+   */
+  fresh?: boolean;
+  /**
    * @experimental The declaration of the task this run is for. Here, on the
    * run, rather than on {@link AITaskRef}: a ref is also what the task list
    * and the status read, and those have no need of any task's instructions.

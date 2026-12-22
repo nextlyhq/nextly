@@ -449,6 +449,13 @@ export interface RegisterServicesOptions {
    */
   mode?: RegistrationMode;
   /**
+   * Started only to run plugin hooks (`StartPurpose`), by a command that tears the site down
+   * as soon as they return. Left out, the start is for serving, or for `next build` inside one.
+   *
+   * @experimental
+   */
+  forPluginHooks?: boolean;
+  /**
    * Whether the plugins' `onReady` waits for the development start's schema
    * apply (`runBootTimeApplyIfDev`), which the caller runs right after this
    * returns. A start passes `bootApplyEnabled()`: in development the apply
