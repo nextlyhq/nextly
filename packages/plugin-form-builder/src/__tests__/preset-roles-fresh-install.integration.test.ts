@@ -22,6 +22,7 @@ import {
 } from "@nextlyhq/plugin-sdk/testing";
 import { ServiceContainer } from "nextly";
 import { buildClaims, signAccessToken } from "nextly/auth";
+import { presetGrantsContentAction } from "nextly/testing";
 import { createDynamicHandlers } from "nextly/runtime";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -31,21 +32,8 @@ const ORIGIN = "http://localhost";
 const CSRF = "c".repeat(64);
 const FORMS = "forms";
 
-/**
- * What each preset's rule gives it on a collection, by action, as core's
- * presets state it (`ROLE_PRESETS` in nextly's `auth/role-presets.ts`, which
- * a plugin cannot import). The trash's `restore` and `empty` go with `delete`:
- * an author neither brings a deleted entry back nor removes one for good.
- */
-const RULES: Record<string, (action: string) => boolean> = {
-  admin: () => true,
-  editor: () => true,
-  author: action =>
-    !["delete", "publish", "unpublish", "manage", "restore", "empty"].includes(
-      action
-    ),
-  viewer: action => action === "read",
-};
+/** The preset roles, each judged by core's own rule (`presetGrantsContentAction`). */
+const PRESETS = ["admin", "editor", "author", "viewer"] as const;
 
 type Method = "GET" | "PATCH";
 
@@ -166,9 +154,9 @@ describe.each(getConfiguredTestDialects())(
       const stored = (
         await services.permissions.listPermissions({ limit: 100000 })
       ).data.filter(p => p.owner == null && slugs.includes(p.resource));
-      for (const [preset, rule] of Object.entries(RULES)) {
+      for (const preset of PRESETS) {
         const expected = stored
-          .filter(p => rule(p.action))
+          .filter(p => presetGrantsContentAction(preset, p.action))
           .map(p => `${p.action}-${p.resource}`)
           .sort();
         const holds = await heldOn(preset, slugs);
