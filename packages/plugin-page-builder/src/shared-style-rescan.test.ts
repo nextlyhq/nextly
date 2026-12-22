@@ -451,6 +451,93 @@ describe("the stored documents, as the rescan reads them on a real site", () => 
     expect(reads).toEqual(["p1||draft|fallback:undefined"]);
   });
 
+  /**
+   * The Direct API over stored forms keyed `id|locale|form` as {@link directApiOf} answers them,
+   * a list read by ids answering each row's form in the language asked, as the by-id read would,
+   * and every read recorded.
+   */
+  function countingApiOf(
+    listed: Record<string, unknown>[],
+    stored: Record<string, unknown>
+  ) {
+    const { nextly, reads } = directApiOf(listed, stored);
+    const find = async (args: {
+      where?: { id?: { in?: unknown } };
+      locale?: string;
+    }) => {
+      const asked = args.where?.id?.in;
+      if (!Array.isArray(asked)) {
+        reads.push("list");
+        return { items: listed, meta: { hasNext: false } };
+      }
+      reads.push(`list|${args.locale ?? ""}|published`);
+      return {
+        items: asked.map(id => {
+          const key = `${String(id)}|${args.locale ?? ""}|published`;
+          return {
+            id,
+            content: Object.hasOwn(stored, key) ? stored[key] : blocks(),
+          };
+        }),
+        meta: { hasNext: false },
+      };
+    };
+    return { reads, nextly: { ...nextly, find } };
+  }
+
+  /** `count` listed pages, none of whose listed forms uses anything. */
+  const listedPages = (count: number) =>
+    Array.from({ length: count }, (_, at) => ({
+      id: `p${String(at + 1)}`,
+      content: blocks(),
+    }));
+
+  // A page's published forms are read for a whole page of rows at once, a list read per language;
+  // only a working draft, which a list read cannot answer, is read page by page.
+  it("reads a page of rows' other forms in one read per language, plus each page's drafts", async () => {
+    const reads = async (count: number) => {
+      const api = countingApiOf(listedPages(count), {});
+      await storedUsesOf(
+        ["c-card"],
+        storedDocumentsOf(siteOf(["en", "fr"]) as never, api.nextly as never),
+        classes
+      );
+      return api.reads.length;
+    };
+    // The listing, one published read per language, and a draft read per page and language.
+    expect(await reads(5)).toBe(1 + 2 + 5 * 2);
+    expect(await reads(50)).toBe(1 + 2 + 50 * 2);
+  });
+
+  // The control for the batching: every form that holds a use is still found, a working draft's
+  // sidecar and a language's own form included, as each page read on its own finds them.
+  it("finds the same uses in every form as reading each page alone does", async () => {
+    const listed = [
+      { id: "p1", content: blocks("c-card") },
+      ...["p2", "p3", "p4", "p5", "p6"].map(id => ({ id, content: blocks() })),
+    ];
+    const stored = {
+      "p2|fr|published": blocks("c-card"),
+      "p3|en|draft": blocks("c-card"),
+      "p4|fr|draft": blocks("c-card"),
+      "p6|en|published": blocks("c-card"),
+    };
+    const api = countingApiOf(listed, stored);
+    expect(
+      await storedUsesOf(
+        ["c-card"],
+        storedDocumentsOf(siteOf(["en", "fr"]) as never, api.nextly as never),
+        classes
+      )
+    ).toEqual(
+      ["p1", "p2", "p3", "p4", "p6"].map(id => ({
+        kind: "collection",
+        slug: "pages",
+        id,
+      }))
+    );
+  });
+
   it("passes a row none of whose forms holds the style", async () => {
     // The control for the two above: every form is read, and none holds it.
     const { nextly } = directApiOf([{ id: "p1", content: blocks() }], {});
