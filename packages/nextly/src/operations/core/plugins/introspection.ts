@@ -156,10 +156,11 @@ const pluginsListOperation = defineOperation({
   exitCodes: [],
   source: { kind: "core" },
   stability: "experimental",
-  run: async (_context, input) => {
+  run: async (context, input) => {
     // Loaded when it runs, so every other command starts without reading the configuration code.
     const { loadPluginInfos } = await import("../../../cli/commands/plugins");
-    const infos = await loadPluginInfos();
+    // The configuration file `--config` names, where one is named.
+    const infos = await loadPluginInfos({ config: context.configPath });
     const { page, limit, next } = await pageOf(infos, input);
     return {
       items: page.map(info => picked(listItemOf(info), input.fields)),
@@ -329,14 +330,14 @@ const pluginsInfoOperation = defineOperation({
   exitCodes: [],
   source: { kind: "core" },
   stability: "experimental",
-  run: async (_context, input) => {
+  run: async (context, input) => {
     const [{ loadPluginInfos }, { pluginAdminSlug }, { pluginNotFound }] =
       await Promise.all([
         import("../../../cli/commands/plugins"),
         import("../../../plugins/plugin-slug"),
         import("../../../cli/errors/areas/plugins"),
       ]);
-    const infos = await loadPluginInfos();
+    const infos = await loadPluginInfos({ config: context.configPath });
     // By its exact name first, then by its admin slug.
     const info =
       infos.find(each => each.name === input.name) ??

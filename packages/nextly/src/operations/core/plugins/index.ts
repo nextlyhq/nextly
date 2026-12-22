@@ -153,9 +153,10 @@ const pluginsSearchOperation = defineOperation({
   exitCodes: [],
   source: { kind: "core" },
   stability: "experimental",
-  run: async (_context, input) => {
+  run: async (context, input) => {
     // Loaded when it runs, so every other command starts without reading the catalogue; the
-    // site is read by the loading `plugins list` and `info` use.
+    // site is read by the loading `plugins list` and `info` use, from the configuration file
+    // `--config` names where one is named.
     const [
       { loadPluginSiteFacts },
       { PLUGIN_CATALOGUE },
@@ -165,7 +166,7 @@ const pluginsSearchOperation = defineOperation({
       import("../../../plugins/catalogue/catalogue"),
       import("../../../plugins/catalogue/search"),
     ]);
-    const site = await loadPluginSiteFacts();
+    const site = await loadPluginSiteFacts({ config: context.configPath });
     return searchPluginCatalogue(PLUGIN_CATALOGUE, input, site);
   },
   text: result => searchLines(result),
