@@ -44,7 +44,11 @@ import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { detectIsCi } from "@nextlyhq/telemetry/ci";
 import type { Command } from "commander";
 
-import { followsHeldRun, heldLines } from "../../cli/approval-wait";
+import {
+  followsHeldRun,
+  heldLines,
+  operationItemText,
+} from "../../cli/approval-wait";
 import { followHeldRun } from "../../cli/approval-wait/follow-on-site";
 import { withoutControls, type SiteFetch } from "../../cli/commands/login-site";
 import { withBootedPlugins } from "../../cli/commands/plugin-hook-boot";
@@ -277,13 +281,13 @@ async function openFor(
     databaseUrl: database.databaseUrl,
   };
   if (!readOnly) {
-    return (await createCliAdapter(connection)) as unknown as DrizzleAdapter;
+    return await createCliAdapter(connection);
   }
   const opened = await openDryRunAdapter(connection);
   if ("missing" in opened) {
     throw connectionFailure(database.dialect, opened.missing);
   }
-  return opened as unknown as DrizzleAdapter;
+  return opened;
 }
 
 /**
@@ -776,6 +780,7 @@ async function followsHere(
  */
 async function heldEnding(
   command: Command,
+  operation: Pick<OperationDefinition, "id" | "output" | "text">,
   site: ReachedSite,
   answer: SiteRunAnswer,
   deps: SiteDoorDeps
@@ -808,6 +813,9 @@ async function heldEnding(
       write: line => {
         process.stderr.write(`${withoutControls(line)}\n`);
       },
+      // The request holds the one run this command asked for, so its result reads in this
+      // operation's own words, as a run that went ahead here does.
+      itemText: operationItemText(operation),
     }
   );
   return {
@@ -960,7 +968,7 @@ async function savedSiteOutcome(
       deps.fetch
     );
     if (answer.plan !== undefined) keepPlan(answer.plan);
-    const ending = await heldEnding(command, site, answer, deps);
+    const ending = await heldEnding(command, operation, site, answer, deps);
     return {
       exitCode: ending.exitCode,
       result: answer.status === "done" ? (answer.result ?? null) : null,
