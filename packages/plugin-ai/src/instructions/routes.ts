@@ -223,6 +223,25 @@ async function targetOf(
   throw refused(resolved.problem, "field-unknown");
 }
 
+/**
+ * A stored instruction's target from what was sent: the row kept under the
+ * name exactly as sent, where there is one, and otherwise the target as a
+ * save would resolve it. Exact first, so a row kept under a field's earlier
+ * spelling (`instruction:pages:Summary`, the field since declared
+ * `summary`) can still be read and removed. Compared here, not by the
+ * database, which may compare keys without regard to case.
+ */
+async function storedTarget(
+  ctx: PluginRouteContext,
+  sent: { collection: unknown; field: unknown }
+): Promise<InstructionTarget> {
+  const exact = wellFormedTarget(sent);
+  const key = instructionKey(exact);
+  const kept = await instructionsStore(ctx).readKeys([key]);
+  if (kept.some(row => row.partKey === key)) return exact;
+  return targetOf(ctx, sent, "find");
+}
+
 /** The target a query names, as `?collection=posts&field=title`. */
 function queryTarget(req: Request): { collection: unknown; field: unknown } {
   const query = new URL(req.url).searchParams;
@@ -315,7 +334,7 @@ async function historyPart(
     return { key: PROTECTED_TERMS_KEY, kind: "protected-terms", ...none };
   }
   if (part === "instruction") {
-    const target = await targetOf(ctx, queryTarget(req), "find");
+    const target = await storedTarget(ctx, queryTarget(req));
     return { key: instructionKey(target), kind: "instruction", ...target };
   }
   throw refused(
@@ -466,7 +485,7 @@ export function instructionsRoutes(): PluginRoute[] {
       path: "/instructions/item",
       requiredPermission: MANAGE_AI_SETTINGS,
       handler: async (req, ctx) => {
-        const target = await targetOf(ctx, queryTarget(req), "find");
+        const target = await storedTarget(ctx, queryTarget(req));
         const removed = await instructionsStore(ctx).remove(
           instructionKey(target),
           ctx.user

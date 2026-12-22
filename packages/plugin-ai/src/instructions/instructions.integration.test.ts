@@ -648,6 +648,40 @@ describe.each(getConfiguredTestDialects())(
         expect((await rows(t)).map(row => row["partKey"])).not.toContain(
           "instruction:posts:retired"
         );
+        // An instruction kept under a field's earlier spelling (the pages'
+        // field once declared "Summary", now "summary"): read and removed by
+        // the name it was kept under, not turned into the new spelling.
+        await t.site.nextly.create({
+          collection: AI_INSTRUCTIONS_SLUG,
+          data: {
+            partKey: "instruction:pages:Summary",
+            kind: "instruction",
+            contentType: "pages",
+            field: "Summary",
+            text: "A rule kept under an earlier spelling.",
+          },
+          overrideAccess: true,
+        });
+        const earlier = await t.route(
+          "GET",
+          "/instructions/history?part=instruction&collection=pages&field=Summary",
+          manager
+        );
+        expect(earlier.status, earlier.text).toBe(200);
+        expect((earlier.body["items"] as unknown[]).length).toBeGreaterThan(0);
+        const respelled = await t.route(
+          "DELETE",
+          "/instructions/item?collection=pages&field=Summary",
+          manager
+        );
+        expect(respelled.body["item"]).toMatchObject({
+          field: "Summary",
+          removed: true,
+        });
+        expect((await rows(t)).map(row => row["partKey"])).not.toContain(
+          "instruction:pages:Summary"
+        );
+
         // Saving one for a field the site doesn't have is still refused.
         expect((await save("retired", "x")).status).toBe(400);
 
