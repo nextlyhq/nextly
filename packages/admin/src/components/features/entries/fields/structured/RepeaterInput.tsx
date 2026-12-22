@@ -232,7 +232,7 @@ function useRepeaterRows<TFieldValues extends FieldValues>(
       (ownId
         ? defaults
         : {
-            id: freshId(),
+            id: freshId("row"),
             ...defaults,
           }) as TFieldValues[FieldArrayPath<TFieldValues>][number]
     );

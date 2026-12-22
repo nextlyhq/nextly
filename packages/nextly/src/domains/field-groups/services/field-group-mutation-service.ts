@@ -2118,7 +2118,7 @@ export class FieldGroupMutationService extends BaseService {
       } else {
         const row = this.buildInsertRow({
           data: main,
-          id: await this.newInstanceId(tx, tableName, data.id),
+          givenId: data.id,
           componentFields,
           tableName,
           parentId,
@@ -3041,7 +3041,7 @@ export class FieldGroupMutationService extends BaseService {
     } else {
       const row = this.buildInsertRow({
         data: split.main,
-        id: await this.newInstanceId(store, params.tableName, params.givenId),
+        givenId: params.givenId,
         componentFields,
         tableName: params.tableName,
         ...params.parent,
@@ -3068,31 +3068,10 @@ export class FieldGroupMutationService extends BaseService {
     return written;
   }
 
-  /**
-   * The id a new instance is inserted under: the one it was given where the write keeps it
-   * (`keptInstanceId`), and a fresh one otherwise. The shared part alone keeps a held id only
-   * where no row of `tableName` holds it already, such as one copied from another entry's
-   * instance: inserted, it would collide with that row's key.
-   */
-  private async newInstanceId(
-    store: Pick<TransactionContext, "selectOne">,
-    tableName: string,
-    given: unknown
-  ): Promise<string> {
-    const kept = keptInstanceId(given);
-    if (kept === undefined) return crypto.randomUUID();
-    if (writeScope.getStore()?.sharedPartAlone !== true) return kept;
-    const taken = await store.selectOne<{ id: string }>(tableName, {
-      where: this.whereEq("id", kept),
-      columns: ["id"],
-    });
-    return taken ? crypto.randomUUID() : kept;
-  }
-
   private buildInsertRow(params: {
     data: ComponentInstanceData;
-    /** The id to insert under (`newInstanceId`); left out, a fresh one. */
-    id?: string;
+    /** The id the instance was given; kept only by a restore's write (`keptInstanceId`). */
+    givenId?: unknown;
     componentFields: FieldConfig[];
     /** The table the row is inserted into. */
     tableName: string;
@@ -3121,7 +3100,7 @@ export class FieldGroupMutationService extends BaseService {
     );
 
     return {
-      id: params.id ?? crypto.randomUUID(),
+      id: keptInstanceId(params.givenId) ?? crypto.randomUUID(),
       [STORAGE_FORMAT.columns.parentId]: parentId,
       [STORAGE_FORMAT.columns.parentTable]: parentTable,
       [STORAGE_FORMAT.columns.parentField]: fieldName,
