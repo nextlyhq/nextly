@@ -64,8 +64,10 @@ import { getConfiguredTestDialects } from "../../../plugins/test-nextly";
 import { _resetEnvCache } from "../../../shared/lib/env";
 import type { CommandContext } from "../../program";
 import { createLogger } from "../../utils/logger";
+import { runDbSync } from "../db-sync";
 import { openCollectionRegistry } from "../db-sync-registry";
 import { runMigrate } from "../migrate";
+import { runMigrateBaseline } from "../migrate-baseline";
 import { runMigrateCheck } from "../migrate-check";
 import { runMigrateCreate } from "../migrate-create";
 
@@ -133,6 +135,40 @@ const notes = (fields: unknown[] = []) =>
   });
 
 const RATED = { name: "rating", type: RATING };
+
+/**
+ * A plugin with no entity of its own: its hook adds an index and a column to the app's collection,
+ * both of which `db:sync` makes (it leaves core tables to `nextly migrate`).
+ */
+const HOOK_COLUMN_ON_NOTES = "krs_hook_mark";
+const HOOK_ONLY = definePlugin({
+  name: "@test/krs-hook",
+  version: "1.0.0",
+  nextly: ">=0.0.0",
+  contributes: {
+    schema: {
+      extend: [
+        (({ schema }) => {
+          schema.extendTable(NOTES_TABLE, {
+            columns: {
+              [HOOK_COLUMN_ON_NOTES]: col.shortText({ nullable: true }),
+            },
+            indexes: [{ columns: ["code"], name: APP_TABLE_INDEX }],
+          });
+        }) satisfies SchemaHook,
+      ],
+    },
+  },
+});
+
+/** The configuration with `HOOK_ONLY` or without it, on migration files. */
+function hookOnlyConfig(withPlugin: boolean) {
+  const config = defineConfig({
+    collections: [notes()],
+    ...(withPlugin ? { plugins: [HOOK_ONLY] } : {}),
+  });
+  return { ...config, db: { ...config.db, migrationsDir: "./migrations" } };
+}
 
 /** The app's own column on `users`, so the plugin is not the table's only contributor. */
 const appOnUsers: SchemaHook = ({ schema }) => {
@@ -410,6 +446,36 @@ for (const dialect of getConfiguredTestDialects()) {
         ).toBeDefined();
       }, 300_000);
     }
+
+    // A database adopted with `migrate:baseline` starts its history there: that first snapshot
+    // records whose the plugin's parts are, so taking the plugin out before any other migration
+    // keeps them.
+    it("a baseline records whose the plugin's parts are, so taking it out before any other migration keeps them", async () => {
+      loaded.config = hookOnlyConfig(true);
+      await command(() =>
+        runDbSync({ cwd: dir, autoSync: true } as never, context())
+      );
+      mkdirSync(join(dir, "migrations"));
+      await command(() => runMigrateBaseline({ cwd: dir } as never, context()));
+      const before = (await live(NOTES_TABLE)).get(NOTES_TABLE);
+      expect(indexNames(before)).toContain(APP_TABLE_INDEX);
+      expect(columnType(before, HOOK_COLUMN_ON_NOTES)).toBeDefined();
+      const files = migrationFiles();
+      expect(files.length).toBeGreaterThan(0);
+
+      loaded.config = hookOnlyConfig(false);
+      await migrateCreate("without_plugin", { acceptDataLoss: true });
+      // Whatever it writes (the settings the baseline did not record), it names neither part.
+      for (const name of migrationFiles().filter(n => !files.includes(n))) {
+        const sql = readFileSync(join(dir, "migrations", name), "utf8");
+        expect(sql, name).not.toContain(HOOK_COLUMN_ON_NOTES);
+        expect(sql, name).not.toContain(APP_TABLE_INDEX);
+      }
+      await migrate();
+      const after = (await live(NOTES_TABLE)).get(NOTES_TABLE);
+      expect(indexNames(after)).toContain(APP_TABLE_INDEX);
+      expect(columnType(after, HOOK_COLUMN_ON_NOTES)).toBeDefined();
+    }, 300_000);
 
     it("on a history written before the owners record, still reads those parts as removed", async () => {
       await migratedThenTakenOut();

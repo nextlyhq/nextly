@@ -133,17 +133,12 @@ export function withPluginProvenance<T extends EntitiesByKind>(
  * lists, to generate and compare beside the configuration's own. An entity `declared` holds under
  * its kind and slug is the configuration's, and is never carried. `fromDatabase` is asked only
  * where a recorded entity the configuration no longer declares carries no provenance of its own.
- * Each carried entity takes its table as `tables` records it (`MinimalConfigEntity.recordedTable`).
+ * Each carried entity's table is attached as recorded afterwards (`withRecordedTables`), once its
+ * field groups are under the names the site keeps them under.
  */
 export async function departedPluginEntities(args: {
   recorded: EntitySettingsRecord | undefined;
   permissions: PermissionRecord | undefined;
-  /**
-   * The tables the newest snapshot records, which a carried entity's table is described as: the
-   * whole table is the departed plugin's, what its hooks added and its own field types' storage
-   * included. Absent, each is described by its fields alone, as before.
-   */
-  tables?: readonly TableSpec[];
   declared: DeclaredSlugs;
   configured: ReadonlySet<string>;
   fromDatabase?: () => Promise<EntityProvenance | undefined>;
@@ -174,7 +169,7 @@ export async function departedPluginEntities(args: {
     const plugin =
       entry.plugin ?? database?.get(provenanceKey(kind.kind, slug));
     if (plugin === undefined || args.configured.has(plugin)) continue;
-    out[kind.list].push(carried(entry, kind.table, plugin, args.tables));
+    out[kind.list].push(carried(entry, kind.table, plugin));
   }
   return out;
 }
@@ -213,21 +208,43 @@ export async function collectionsCarriedForPlugins(args: {
 
 /**
  * The entity as its record declares it, reduced as the configuration's own are
- * (`toMinimalEntities`), with its record kept whole and naming its plugin, and its table as
- * `tables` records it, where they record one of its name.
+ * (`toMinimalEntities`), with its record kept whole and naming its plugin.
  */
 function carried(
   entry: RecordedEntitySettings,
   table: (e: { slug: string; dbName?: string }) => string,
-  plugin: string,
-  tables: readonly TableSpec[] | undefined
+  plugin: string
 ): MinimalConfigEntity {
   const [entity] = toMinimalEntities([entry.settings], table);
-  const recordedTable = tables?.find(spec => spec.name === entity.tableName);
+  return { ...entity, settings: { ...entry, plugin } };
+}
+
+/**
+ * `entities` with each one's table as `tables` records it (`MinimalConfigEntity.recordedTable`),
+ * where they record one of its name. The whole table is the departed plugin's: what its hooks and
+ * the app's added there, and its own field types' storage, are described as recorded. Asked once
+ * each field group is under the name the site keeps it under (`withFieldGroupTables`), since the
+ * snapshot records the table by that name: a group on the current names is `fg_<slug>` there,
+ * not the `comp_<slug>` its slug derives.
+ */
+export function withRecordedTables<T extends EntitiesByKind>(
+  entities: T,
+  tables: readonly TableSpec[] | undefined
+): T {
+  if (tables === undefined || tables.length === 0) return entities;
+  const byName = new Map(tables.map(spec => [spec.name, spec]));
+  const attach = (list: readonly MinimalConfigEntity[]) =>
+    list.map(entity => {
+      const recordedTable = byName.get(entity.tableName);
+      return recordedTable === undefined
+        ? entity
+        : { ...entity, recordedTable };
+    });
   return {
-    ...entity,
-    settings: { ...entry, plugin },
-    ...(recordedTable === undefined ? {} : { recordedTable }),
+    ...entities,
+    collections: attach(entities.collections),
+    singles: attach(entities.singles),
+    components: attach(entities.components),
   };
 }
 

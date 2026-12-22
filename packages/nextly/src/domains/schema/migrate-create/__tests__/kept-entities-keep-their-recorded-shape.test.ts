@@ -24,8 +24,9 @@ import { join } from "node:path";
 import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { defineCollection, text } from "../../../../config";
+import { defineCollection, defineFieldGroup, text } from "../../../../config";
 import { definePlugin } from "../../../../plugins/plugin-context";
+import { fieldGroupTableNameFor } from "../../../field-groups/services/field-group-storage-names";
 import type { SchemaHook } from "../../extension/draft";
 import { col } from "../../extension/dsl";
 import {
@@ -68,6 +69,16 @@ const TRANSLATED_EVENTS = defineCollection({
   ],
 });
 
+/** The plugin's field group, with a field of the plugin's own type. */
+const CARD = defineFieldGroup({
+  slug: "krs_card",
+  fields: [text({ name: "heading" }), { name: "rate", type: RATING } as never],
+});
+/** Its table on the current field-group names, which a new project's history starts on. */
+const CARD_TABLE = fieldGroupTableNameFor("current", "krs_card");
+/** The column the app's own hook adds to the field group's table, while it is there. */
+const APP_CARD_COLUMN = "krs_app_mark";
+
 /** The plugin: its collection, its field type, and a hook adding to its collection's table. */
 const THE_PLUGIN = definePlugin({
   name: PLUGIN,
@@ -75,6 +86,7 @@ const THE_PLUGIN = definePlugin({
   nextly: ">=0.0.0",
   contributes: {
     collections: [EVENTS],
+    fieldGroups: [CARD],
     fieldTypes: [
       { type: RATING, storage: "json", component: "@test/krs/rating" },
     ],
@@ -95,11 +107,18 @@ const THE_PLUGIN = definePlugin({
 
 /** The app's own hook: an index on the plugin's collection's table, while the table is there. */
 const appHook: SchemaHook = ({ schema }) => {
-  if (schema.getTable(EVENTS_TABLE) === undefined) return;
-  schema.extendTable(EVENTS_TABLE, {
-    // Over two columns, so it is not the plugin's index again: one shape is kept once.
-    indexes: [{ columns: ["venue", "created_at"], name: APP_INDEX }],
-  });
+  if (schema.getTable(EVENTS_TABLE) !== undefined) {
+    schema.extendTable(EVENTS_TABLE, {
+      // Over two columns, so it is not the plugin's index again: one shape is kept once.
+      indexes: [{ columns: ["venue", "created_at"], name: APP_INDEX }],
+    });
+  }
+  // And a column on the plugin's field group's table, while that is there.
+  if (schema.getTable(CARD_TABLE) !== undefined) {
+    schema.extendTable(CARD_TABLE, {
+      columns: { [APP_CARD_COLUMN]: col.shortText({ nullable: true }) },
+    });
+  }
 };
 
 /** The app's own collection, with `fields`. */
@@ -132,6 +151,8 @@ for (const dialect of ["postgresql", "mysql", "sqlite"] as const) {
       noteFields?: unknown[];
       /** The plugin's collection translated (`TRANSLATED_EVENTS`). */
       translated?: boolean;
+      /** The plugin's field group folded in while the plugin is there. */
+      card?: boolean;
     }): Parameters<typeof appMigrationInputs>[0]["config"] {
       return {
         collections: [
@@ -141,7 +162,7 @@ for (const dialect of ["postgresql", "mysql", "sqlite"] as const) {
             : []),
         ],
         singles: [],
-        fieldGroups: [],
+        fieldGroups: options.withPlugin && options.card === true ? [CARD] : [],
         plugins: options.withPlugin ? [THE_PLUGIN] : [],
         localization: undefined,
         db: {
@@ -258,6 +279,30 @@ for (const dialect of ["postgresql", "mysql", "sqlite"] as const) {
             expect.objectContaining({ name: APP_INDEX }),
           ]),
         })
+      );
+      expect(plan.operations).toEqual([]);
+    });
+
+    it("keeps a departed plugin's field group whole on the current names: its own type's column and the app hook's", async () => {
+      registered();
+      await write(configOf({ withPlugin: true, card: true }), "with_plugin");
+      const table = await recorded(CARD_TABLE);
+      expect(table?.columns.map(column => column.name)).toEqual(
+        expect.arrayContaining([APP_CARD_COLUMN, "rate"])
+      );
+      const rate = table?.columns.find(column => column.name === "rate");
+      expect(rate?.type).toMatch(dialect === "sqlite" ? /^text$/ : /json/);
+
+      clearFieldTypes();
+      const plan = await planned(configOf({ withPlugin: false }));
+
+      expect(
+        plan.desiredSnapshot.tables.find(t => t.name === CARD_TABLE)?.columns
+      ).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ name: APP_CARD_COLUMN }),
+          expect.objectContaining({ name: "rate", type: rate?.type }),
+        ])
       );
       expect(plan.operations).toEqual([]);
     });

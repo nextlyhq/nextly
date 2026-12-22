@@ -324,9 +324,6 @@ for (const dialect of ["postgresql", "mysql", "sqlite"] as const) {
     });
 
     // Whether the plugin was the core table's only contributor or the app adds there too, the
-    // kept column stays recorded on the table: an unrelated migration written without the plugin
-    // keeps it, and the plugin added back finds it there rather than adding it a second time.
-    // Whether the plugin was the core table's only contributor or the app adds there too, the
     // kept column stays recorded on the table through every later migration: each one written
     // without the plugin, its snapshot read back by the next, keeps it, and the plugin added back
     // finds it there rather than adding it a second time.
