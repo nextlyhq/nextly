@@ -9,6 +9,7 @@
 import { useBranding } from "@admin/context/providers/BrandingProvider";
 import { useCreatableCollections } from "@admin/hooks/useCreatableCollections";
 import { useCurrentUserPermissions } from "@admin/hooks/useCurrentUserPermissions";
+import { useSettingsNav } from "@admin/hooks/useSettingsNav";
 import {
   useEveryListedCollection,
   useSidebarSingleList,
@@ -17,7 +18,11 @@ import { useDocumentAddress } from "@admin/lib/navigation/useDocumentAddress";
 import { mayUseBuilders } from "@admin/lib/permissions/authorization";
 import type { ApiSingle } from "@admin/types/entities";
 
-import { paletteResults, type PaletteResults } from "./palette-results";
+import {
+  paletteResults,
+  type PaletteResults,
+  type PaletteSources,
+} from "./palette-results";
 
 /**
  * How far the Content panel's lists have got, so the palette never says
@@ -38,6 +43,7 @@ export function usePaletteResults(): PaletteResults & {
 } {
   const { hasPermission } = useCurrentUserPermissions();
   const branding = useBranding();
+  const settingsNav = useSettingsNav();
   // The Content panel's own lists: every collection it lists, past its first
   // page, and every Single.
   const collections = useEveryListedCollection();
@@ -53,7 +59,7 @@ export function usePaletteResults(): PaletteResults & {
       singles.retry();
     },
   };
-  const results = paletteResults({
+  const sources: PaletteSources = {
     collections: collections.items,
     singles: singles.items,
     // Opened by the one rule the Content panel's link follows.
@@ -67,6 +73,8 @@ export function usePaletteResults(): PaletteResults & {
     // land on a page that cannot open. And only for a reader the server lets
     // change the schema (`mayUseBuilders`), as the rail offers them.
     showBuilder: branding.showBuilder === true && mayUseBuilders(branding),
-  });
+  };
+  // The Settings panel's destinations, the pages plugins host there included.
+  const results = paletteResults(sources, settingsNav);
   return { ...results, lists };
 }

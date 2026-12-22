@@ -1504,6 +1504,24 @@ export type {
 } from "nextly";
 
 /**
+ * @experimental Groups and pages a plugin hosts in the admin's Settings
+ * (`contributes.admin.settingsGroups` and `settingsPages`):
+ *
+ * - `PluginSettingsGroup` `{ id, label, after? }` is a heading in the
+ *   Settings menu and the segment of its pages' addresses. Groups are joined
+ *   by `id`: pages naming a group core's menu already has are listed after
+ *   core's own, and a group two plugins declare is headed by the first.
+ * - `PluginSettingsPage` `{ group, path, label, component, icon?, order?,
+ *   requiredPermission? }` is a page at `/admin/settings/<group>/<path>`,
+ *   listed in the menu, drawn in the trail and the Settings panel as core's
+ *   settings pages are. Its menu item and its route share one permission.
+ *
+ * Startup refuses a malformed group or page, a page in a group its own
+ * plugin does not declare, and two pages at one address. See `STABILITY.md`.
+ */
+export type { PluginSettingsGroup, PluginSettingsPage } from "nextly";
+
+/**
  * @experimental Where a plugin's own item goes (`contributes.admin.header`):
  * the top bar's right end (the default), the rail's foot above the Inbox, or
  * the person's menu.

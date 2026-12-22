@@ -770,6 +770,8 @@ export {
   type PluginNavSection,
   type PluginAdminPanel,
   type PluginPanelGroup,
+  type PluginSettingsGroup,
+  type PluginSettingsPage,
   type PluginItemCount,
   type PluginHeaderContributions,
   type PluginHeaderSlotContributions,
