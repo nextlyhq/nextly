@@ -106,6 +106,8 @@ describeEachDialect("one instance under an update rule", dialect => {
               name: "extras",
               fields: [fieldGroup({ name: "badge", component: "badge" })],
             }),
+            // A field group placed directly in the card: stored in a table of its own, under it.
+            fieldGroup({ name: "seal", component: "badge" }),
           ],
         }),
         // Its label is set by whoever may create one: the refused person may change it, not set it.
@@ -420,6 +422,55 @@ describeEachDialect("one instance under an update rule", dialect => {
           expect(one(lead)?._componentType).toBe("card");
           expect(typeof extras).toBe("object");
           expect(extras?.badge?.sealed ?? null).toBeNull();
+        }
+      );
+
+      // A field group stored in a table of its own under a replacement is a new row with it, and is
+      // judged by its update rules too, as what the replacement holds inline is.
+      it.each([false, true])(
+        "keeps a nested field group's value its update rule refuses out of a replacement, drafts: %s",
+        async drafts => {
+          const { by, at, path, ok, publish } = await boot(
+            kind,
+            "a field inside",
+            perLanguageStorage,
+            ["en"],
+            drafts
+          );
+          // A card is live, with no nested badge: nothing of it is kept from the refused person, so
+          // replacing it removes nothing they may not change.
+          await ok(
+            by.allowed.send("PATCH", at(path, "en"), {
+              lead: {
+                id: randomUUID(),
+                _componentType: "card",
+                words: "first card",
+                kind: "plain",
+              },
+              ...(drafts ? published : {}),
+              _overwrite: true,
+            })
+          );
+          await ok(
+            by.refused.send("PATCH", at(path, "en"), {
+              lead: {
+                id: randomUUID(),
+                _componentType: "card",
+                words: "switched",
+                kind: "plain",
+                seal: { sealed: "Fake" },
+              },
+              _overwrite: true,
+            })
+          );
+          if (drafts) await ok(publish("allowed"));
+          const { lead } = await ok(by.allowed.send("GET", at(path, "en")));
+          // The replacement landed, and its nested badge's sealed value is still empty.
+          expect(one(lead)).toMatchObject({
+            _componentType: "card",
+            words: "switched",
+          });
+          expect(one(one(lead)?.seal)?.sealed ?? null).toBeNull();
         }
       );
 
