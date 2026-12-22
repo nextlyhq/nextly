@@ -21,10 +21,9 @@
  * values a row holds is in a judged row). Set NEXTLY_FULL_ACCESS_MATRIX=1 to judge every row on
  * every dialect.
  *
- * Some rows meet bugs apart from the field rules, each named in its matrix's `KNOWN` by what
- * happens instead. A row's half that meets one asserts that behaviour as it is, and fails loudly
- * once the bug is fixed. The access invariant is asserted in every refused half all the same, never
- * marked as failing. How many halves the classifier gives each bug is printed and pinned.
+ * Rows pair by id alone (`pairRowsById`), so a row that only moved is the same row, a row sent
+ * without an id is new, and no stored value moves to another row, on a save, a held change and its
+ * publish, whoever publishes it.
  */
 // Set before the harness boots: signing API keys reads it once.
 process.env.NEXTLY_SECRET =
@@ -119,43 +118,6 @@ interface Seen {
   value: unknown;
 }
 
-/**
- * The bugs some rows meet today, apart from the field rules, by what happens instead. A refused
- * writer's half that meets one asserts that behaviour as it is, and fails loudly once the bug is
- * fixed. The access invariant is never part of it: every refused half asserts it all the same.
- */
-const KNOWN = {
-  movedRowsRefused:
-    "known: the writer's publish pairs held rows with stored ones by position, and refuses rows that only moved",
-  emptyRemovalRefused:
-    "known: the writer's publish refuses removing an instance whose protected fields hold nothing",
-  idlessRowsTakeStoredValues:
-    "known: another person's publish gives held rows sent without ids the stored rows' values, by position",
-} as const;
-type Known = keyof typeof KNOWN;
-
-/**
- * A known bug a half meets, and what it does instead: refuses the publish, naming these
- * instances, or puts these rows live.
- */
-interface Met {
-  known: Known;
-  refusedAt?: readonly string[];
-  lands?: Seen[];
-}
-
-/** How many halves the classifier gives each known bug, per storage setting: pinned. */
-type Pinned = Record<"keptByPart" | "keptWhole", Record<Known, number>>;
-
-/** Where a refusal names the instance of a holder's field: the first, or the one. */
-const instanceAt = (holder: "one kind" | "several kinds" | "list") =>
-  holder === "list"
-    ? "cards[0]"
-    : holder === "several kinds"
-      ? "lead[0]"
-      : "lone";
-const cards = (...at: number[]) => at.map(i => `cards[${String(i)}]`);
-
 // ---------------------------------------------------------------------------------------------
 // Lists
 // ---------------------------------------------------------------------------------------------
@@ -187,70 +149,6 @@ const LIST_AXES: AxisValues<ListRow> = {
   language: LANGUAGES,
 };
 const LIST_AXIS_NAMES = Object.keys(LIST_AXES) as (keyof ListRow)[];
-
-const LIST_CLASSIFIED: Pinned = {
-  keptByPart: {
-    movedRowsRefused: 24,
-    emptyRemovalRefused: 48,
-    idlessRowsTakeStoredValues: 12,
-  },
-  keptWhole: {
-    movedRowsRefused: 24,
-    emptyRemovalRefused: 32,
-    idlessRowsTakeStoredValues: 24,
-  },
-};
-
-/** The known bug the writer's half of a list row meets, if any. */
-function listKnown(
-  row: ListRow,
-  writer: Writer,
-  keptByPart: boolean
-): Met | undefined {
-  if (writer === "allowed") return undefined;
-  const byWriter = row.path === "held, writer publishes";
-  const kept = keepsStored(row.rule);
-  // An entry kept by part pairs its held rows sent without ids with none of the stored ones.
-  const unpaired = keptByPart && row.entity === "entry";
-  if (byWriter && row.ids === "with ids") {
-    if (row.op === "add at front") {
-      return {
-        known: "movedRowsRefused",
-        refusedAt: kept ? cards(0, 1, 2) : cards(0, 2),
-      };
-    }
-    if (row.op === "swap" && kept) {
-      return { known: "movedRowsRefused", refusedAt: cards(0, 1) };
-    }
-  }
-  // A stored row the update rule does not keep, removed by the change.
-  if (byWriter && !kept) {
-    if (row.ids === "without ids" && unpaired) {
-      return { known: "emptyRemovalRefused", refusedAt: cards(0, 1) };
-    }
-    if (row.op === "drop first" || row.op === "drop last") {
-      return { known: "emptyRemovalRefused", refusedAt: cards(1) };
-    }
-  }
-  // The held rows lost the values the create rule refuses; the publish puts the stored rows'
-  // values back on them, the first stored row's on the first held row and so on.
-  if (
-    row.path === "held, maker publishes" &&
-    row.ids === "without ids" &&
-    row.rule === "create" &&
-    !unpaired
-  ) {
-    const stored = ["A", "B"].map(base => valueIn(row.language, base, "en"));
-    return {
-      known: "idlessRowsTakeStoredValues",
-      lands: listSent(row, "").map((seen, at) => ({
-        words: seen.words,
-        value: stored[at] ?? null,
-      })),
-    };
-  }
-  return undefined;
-}
 
 /** The rows the writer sends for the row's change, as words and values, in English. */
 function listSent(row: ListRow, value: string): Seen[] {
@@ -336,49 +234,6 @@ const RESTORE_AXIS_NAMES = Object.keys(RESTORE_AXES) as (keyof RestoreRow)[];
 const restoreExists = (row: RestoreRow) =>
   !(row.holder === "one kind" && row.since === "instance replaced");
 
-const RESTORE_CLASSIFIED: Pinned = {
-  keptByPart: {
-    movedRowsRefused: 0,
-    emptyRemovalRefused: 40,
-    idlessRowsTakeStoredValues: 0,
-  },
-  keptWhole: {
-    movedRowsRefused: 0,
-    emptyRemovalRefused: 40,
-    idlessRowsTakeStoredValues: 0,
-  },
-};
-
-/**
- * The known bug the writer's half of a restore row meets, if any: their publish of a restore that
- * removes the live instance, which the update rule does not keep.
- */
-function restoreKnown(
-  row: RestoreRow,
-  writer: Writer,
-  keptByPart: boolean
-): Met | undefined {
-  if (writer === "allowed" || row.publisher !== "writer publishes") {
-    return undefined;
-  }
-  if (keepsStored(row.rule)) return undefined;
-  if (row.since === "instance added") {
-    return {
-      known: "emptyRemovalRefused",
-      refusedAt: [instanceAt(row.holder)],
-    };
-  }
-  if (row.since === "instance replaced") {
-    // Kept by part, the field of several kinds is named without its index.
-    const at =
-      row.holder === "several kinds" && keptByPart
-        ? "lead"
-        : instanceAt(row.holder);
-    return { known: "emptyRemovalRefused", refusedAt: [at] };
-  }
-  return undefined;
-}
-
 /** The instance each version holds: the older one restored, and the one live since. */
 function versionsOf(row: RestoreRow): { older?: string; live?: string } {
   switch (row.since) {
@@ -448,38 +303,6 @@ const ONLY_AXES: AxisValues<OnlyRow> = {
 };
 const ONLY_AXIS_NAMES = Object.keys(ONLY_AXES) as (keyof OnlyRow)[];
 
-const ONLY_CLASSIFIED: Pinned = {
-  keptByPart: {
-    movedRowsRefused: 0,
-    emptyRemovalRefused: 16,
-    idlessRowsTakeStoredValues: 0,
-  },
-  keptWhole: {
-    movedRowsRefused: 0,
-    emptyRemovalRefused: 16,
-    idlessRowsTakeStoredValues: 0,
-  },
-};
-
-/**
- * The known bug the writer's half meets, if any: their publish of a change that removes the
- * instance, which the update rule does not keep (in English its protected fields hold nothing).
- * A new instance in place of a field's one instance is no removal of it, but a list's is.
- */
-function onlyKnown(row: OnlyRow, writer: Writer): Met | undefined {
-  if (writer === "allowed" || row.path !== "held, writer publishes") {
-    return undefined;
-  }
-  if (keepsStored(row.rule)) return undefined;
-  if (row.arrival === "removal" || row.holder === "list") {
-    return {
-      known: "emptyRemovalRefused",
-      refusedAt: [instanceAt(row.holder)],
-    };
-  }
-  return undefined;
-}
-
 /**
  * Whether the writer's change takes the stored instance away: a removal, or a new instance in its
  * place. A field of one field group updates its one instance in place, under any id.
@@ -489,21 +312,16 @@ const takesStoredAway = (row: OnlyRow) =>
 
 // ---------------------------------------------------------------------------------------------
 
-/** Each matrix's halves, the counts its classifier gives, and whether it judged every row. */
+/** Each matrix's halves, and the pairs of axis values no judged row holds. */
 function halvesOf<Row>(
   every: readonly Row[],
   axes: readonly (keyof Row)[],
-  full: boolean,
-  classify: (row: Row, writer: Writer) => Met | undefined
+  full: boolean
 ) {
   const rows = full ? [...every] : pairwise(every, axes);
   const numbered = rows.map((row, n) => ({ ...row, n }));
   const halves = (["refused", "allowed"] as const).flatMap(writer =>
-    numbered.map(row => ({ row, writer, met: classify(row, writer) }))
-  );
-  const classified = (Object.keys(KNOWN) as Known[]).map(
-    known =>
-      [known, halves.filter(half => half.met?.known === known).length] as const
+    numbered.map(row => ({ row, writer }))
   );
   const coverage = () => {
     const judged = new Set(rows.flatMap(row => pairsOf(row, axes)));
@@ -511,7 +329,7 @@ function halvesOf<Row>(
       .flatMap(row => pairsOf(row, axes))
       .filter(pair => !judged.has(pair));
   };
-  return { rows, halves, classified, coverage };
+  return { rows, halves, coverage };
 }
 
 describeEachDialect(
@@ -524,9 +342,6 @@ describeEachDialect(
       let trusted: Awaited<ReturnType<typeof documentRequests>>;
       const full =
         dialect === "sqlite" || process.env.NEXTLY_FULL_ACCESS_MATRIX === "1";
-      const keptByPart = perLanguageStorage;
-      const pinnedFor = (pinned: Pinned) =>
-        keptByPart ? pinned.keptByPart : pinned.keptWhole;
 
       const shape = {
         localized: true,
@@ -708,53 +523,18 @@ describeEachDialect(
           expect(answer.status, JSON.stringify(answer.json)).toBeLessThan(300);
       };
 
-      /**
-       * That the publish went through, or, where the half meets a known bug that refuses it, that
-       * it was refused as that bug refuses it: every error a refused field, on the instances named.
-       */
-      function answered(
-        answer: { status: number; json: Doc } | undefined,
-        met: Met | undefined
-      ): void {
-        if (!met?.refusedAt) {
-          succeeded(answer);
-          return;
-        }
-        const shown = JSON.stringify(answer?.json);
-        expect(answer?.status, shown).toBe(400);
-        const error = answer?.json.error as Doc | undefined;
-        expect(error?.code, shown).toBe("VALIDATION_ERROR");
-        const errors = ((error?.data as Doc | undefined)?.errors ?? []) as {
-          path: string;
-          code: string;
-        }[];
-        expect([...new Set(errors.map(e => e.code))], shown).toEqual([
-          "FORBIDDEN",
-        ]);
-        const instances = new Set(
-          errors.map(e => e.path.slice(0, e.path.lastIndexOf(".")))
-        );
-        expect([...instances].sort(), shown).toEqual([...met.refusedAt].sort());
-      }
-
       // -----------------------------------------------------------------------------------------
       describe("a list of several instances", () => {
         const every = combinations(LIST_AXES);
-        const { rows, halves, classified, coverage } = halvesOf(
+        const { rows, halves, coverage } = halvesOf(
           every,
           LIST_AXIS_NAMES,
-          full,
-          (row, writer) => listKnown(row, writer, keptByPart)
+          full
         );
 
-        it(`judges ${String(rows.length)} of ${String(every.length)} rows; the classifier gives known bugs: ${classified.map(([k, n]) => `${String(n)} ${k}`).join(", ") || "none"}`, () => {
+        it(`judges ${String(rows.length)} of ${String(every.length)} rows`, () => {
           expect(every.length).toBe(576);
           expect(coverage()).toEqual([]);
-          if (full) {
-            expect(Object.fromEntries(classified)).toEqual(
-              pinnedFor(LIST_CLASSIFIED)
-            );
-          }
         });
 
         const named = (row: ListRow) =>
@@ -762,8 +542,7 @@ describeEachDialect(
 
         async function listLeg(
           { n, ...row }: ListRow & { n: number },
-          writer: Writer,
-          met: Met | undefined
+          writer: Writer
         ) {
           const field = ruleField(row.rule, row.language);
           const translated = row.language === "translated";
@@ -807,7 +586,7 @@ describeEachDialect(
           }[row.op];
           const title = `${writer} ${String(n)}`;
           succeeded(await sent(who, path, { title, cards }, row.path));
-          answered(await published(who, path, row.path), met);
+          succeeded(await published(who, path, row.path));
           const en = await liveIn(path, "en", "cards", field);
           if (writer === "refused") {
             // The access invariant, in every refused half, whatever else it meets: a stored value
@@ -849,45 +628,39 @@ describeEachDialect(
               }
             }
           }
-          if (met?.refusedAt) {
-            // Refused, nothing of the change went live.
-            expect(en).toEqual(before);
-            return;
-          }
           expect(en.title).toBe(title);
           expect(en.seen, JSON.stringify(en)).toEqual(
-            met?.lands ?? listLanded(row, writer, value)
+            listLanded(row, writer, value)
           );
+          if (row.ids === "with ids") {
+            // Stored identities survive: each stored row the change keeps is under its own id.
+            en.seen.forEach((seen, at) => {
+              const stored = ["a", "b"].indexOf(seen.words as string);
+              if (stored !== -1) {
+                expect(en.ids[at], JSON.stringify(en)).toBe(storedIds[stored]);
+              }
+            });
+          }
         }
 
-        for (const { row, writer, met } of halves) {
+        for (const { row, writer } of halves) {
           const name = `${named(row)}, ${writer} writer`;
-          it(
-            met === undefined ? name : `${name}; ${KNOWN[met.known]}`,
-            () => listLeg(row, writer, met),
-            60_000
-          );
+          it(name, () => listLeg(row, writer), 60_000);
         }
       });
 
       // -----------------------------------------------------------------------------------------
       describe("the restore of a version", () => {
         const every = combinations(RESTORE_AXES).filter(restoreExists);
-        const { rows, halves, classified, coverage } = halvesOf(
+        const { rows, halves, coverage } = halvesOf(
           every,
           RESTORE_AXIS_NAMES,
-          full,
-          (row, writer) => restoreKnown(row, writer, keptByPart)
+          full
         );
 
-        it(`judges ${String(rows.length)} of ${String(every.length)} rows; the classifier gives known bugs: ${classified.map(([k, n]) => `${String(n)} ${k}`).join(", ") || "none"}`, () => {
+        it(`judges ${String(rows.length)} of ${String(every.length)} rows`, () => {
           expect(every.length).toBe(352);
           expect(coverage()).toEqual([]);
-          if (full) {
-            expect(Object.fromEntries(classified)).toEqual(
-              pinnedFor(RESTORE_CLASSIFIED)
-            );
-          }
         });
 
         const named = (row: RestoreRow) =>
@@ -895,8 +668,7 @@ describeEachDialect(
 
         async function restoreLeg(
           { n, ...row }: RestoreRow & { n: number },
-          writer: Writer,
-          met: Met | undefined
+          writer: Writer
         ) {
           const field = ruleField(row.rule, row.language);
           const name = fieldOf(row.holder);
@@ -970,7 +742,7 @@ describeEachDialect(
           expect(restored.status, JSON.stringify(restored.json)).toBeLessThan(
             300
           );
-          answered(await published(who, path, row.publisher), met);
+          succeeded(await published(who, path, row.publisher));
           const en = await liveIn(path, "en", name, field);
 
           if (writer === "refused") {
@@ -1010,46 +782,30 @@ describeEachDialect(
               ).toEqual([]);
             }
           }
-
-          if (met?.refusedAt) {
-            // Refused, what was live before the restore stays.
-            expect(en).toEqual(before.en);
-            return;
-          }
           expect(en.title).toBe(first);
           expect(en.seen, JSON.stringify(en)).toEqual(
             restoreLanded(row, writer)
           );
         }
 
-        for (const { row, writer, met } of halves) {
+        for (const { row, writer } of halves) {
           const name = `${named(row)}, ${writer} writer`;
-          it(
-            met === undefined ? name : `${name}; ${KNOWN[met.known]}`,
-            () => restoreLeg(row, writer, met),
-            60_000
-          );
+          it(name, () => restoreLeg(row, writer), 60_000);
         }
       });
 
       // -----------------------------------------------------------------------------------------
       describe("a value set only in another language", () => {
         const every = combinations(ONLY_AXES);
-        const { rows, halves, classified, coverage } = halvesOf(
+        const { rows, halves, coverage } = halvesOf(
           every,
           ONLY_AXIS_NAMES,
-          full,
-          (row, writer) => onlyKnown(row, writer)
+          full
         );
 
-        it(`judges ${String(rows.length)} of ${String(every.length)} rows; the classifier gives known bugs: ${classified.map(([k, n]) => `${String(n)} ${k}`).join(", ") || "none"}`, () => {
+        it(`judges ${String(rows.length)} of ${String(every.length)} rows`, () => {
           expect(every.length).toBe(144);
           expect(coverage()).toEqual([]);
-          if (full) {
-            expect(Object.fromEntries(classified)).toEqual(
-              pinnedFor(ONLY_CLASSIFIED)
-            );
-          }
         });
 
         const named = (row: OnlyRow) =>
@@ -1057,8 +813,7 @@ describeEachDialect(
 
         async function onlyLeg(
           { n, ...row }: OnlyRow & { n: number },
-          writer: Writer,
-          met: Met | undefined
+          writer: Writer
         ) {
           const field = ruleField(row.rule, "translated");
           const name = fieldOf(row.holder);
@@ -1095,7 +850,7 @@ describeEachDialect(
               row.path
             )
           );
-          answered(await published(who, path, row.path), met);
+          succeeded(await published(who, path, row.path));
           const en = await liveIn(path, "en", name, field);
           const de = await liveIn(path, "de", name, field);
           const kept = writer === "refused" && keepsStored(row.rule);
@@ -1107,11 +862,6 @@ describeEachDialect(
                 .map(s => s.value),
               JSON.stringify(de)
             ).toEqual(["only de"]);
-          }
-          if (met?.refusedAt) {
-            // Refused, nothing of the change went live, in either language.
-            expect({ en, de }).toEqual(before);
-            return;
           }
           expect(en.title).toBe(title);
           const gone = takesStoredAway(row) && !kept;
@@ -1143,13 +893,9 @@ describeEachDialect(
           }
         }
 
-        for (const { row, writer, met } of halves) {
+        for (const { row, writer } of halves) {
           const name = `${named(row)}, ${writer} writer`;
-          it(
-            met === undefined ? name : `${name}; ${KNOWN[met.known]}`,
-            () => onlyLeg(row, writer, met),
-            60_000
-          );
+          it(name, () => onlyLeg(row, writer), 60_000);
         }
       });
     });

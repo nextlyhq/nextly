@@ -6563,10 +6563,12 @@ export class SingleMutationService extends BaseService {
               ...suppliedFieldNames,
               ...Object.keys(attemptComponentFields),
             ]);
-            // Kept by part, each field-group list instance the save holds is
-            // named by an id before the save is recorded, answered or split, so
-            // its text is kept by that id in every copy.
-            if (singleParts) pending = withRowIds(pending, fieldConfigs);
+            // Each field-group list instance the save holds is named by an id
+            // before the save is recorded, answered or split: kept by part, its
+            // text is kept by that id in every copy, and either way a new
+            // instance is held as the new row it is, so its publish pairs it
+            // with no stored row.
+            pending = withRowIds(pending, fieldConfigs);
             // The document before and after the save, which a structured
             // field's shares are judged by: one key holds structure and text.
             const heldValues = { before: replaces, after: pending };

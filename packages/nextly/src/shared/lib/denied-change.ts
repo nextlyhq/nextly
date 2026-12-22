@@ -40,6 +40,11 @@ import { NextlyError } from "../../errors";
 
 import { detachData } from "./detach";
 import type { ValidationIssue } from "./entry-validation";
+import { pairRowsById, rowId, type RowKey, storedIndexOf } from "./row-pairing";
+
+// Every pairing of rows (denied changes, kept passwords, saved row ids) reads a row's id from the
+// one pairing's own reader.
+export { rowId } from "./row-pairing";
 
 /**
  * Every field name a schema declares, at any depth.
@@ -202,9 +207,22 @@ export async function resolvePromotedDocument(
       : detachData(input.callerSupplied);
   if (credited) await input.applyRules(credited);
 
-  const denied = collectDenied(input, [
+  // Judged against live with each list's rows lined up with `before`'s by id (`liveLinedUp`): a
+  // path is a position, so a row that only moved would otherwise be judged against whichever live
+  // row sits at its index. The document the publish writes is built from live as it is, below.
+  const linedUp = liveLinedUp(input.live, input.before) as Record<
+    string,
+    unknown
+  >;
+  const judged: PromotionAccessInput = { ...input, live: linedUp };
+  let permittedLinedUp = permittedLive;
+  if (!isDeepStrictEqual(linedUp, input.live)) {
+    permittedLinedUp = detachData(linedUp);
+    await input.applyRules(permittedLinedUp);
+  }
+  const denied = collectDenied(judged, [
     [input.before, permittedBefore],
-    [input.live, permittedLive],
+    [linedUp, permittedLinedUp],
   ]);
   // The document this publish writes: what the rules allow of `before`, and every value they deny
   // back at live.
@@ -217,10 +235,10 @@ export async function resolvePromotedDocument(
   // The pending change judged on its own, with one exemption (`allowedAsProduced`): a plain value
   // the document the publish writes allows, though the draft's own siblings denied it.
   if (input.pending && permittedPending) {
-    await addPendingDenials(input, permittedPending, persisted, denied);
+    await addPendingDenials(judged, permittedPending, persisted, denied);
   }
   const refusals = [...denied].flatMap(path =>
-    refusedLeaves(input, path, credited)
+    refusedLeaves(judged, path, credited)
   );
   if (refusals.length > 0) refuse(input, refusals);
 
@@ -785,7 +803,47 @@ function isRefusal(
   if (isStoreBookkeeping(leaf, input.authoredFieldNames)) return false;
   if (pathExists(credited, leaf)) return false;
   const promoted = input.pending ?? input.before;
-  return !sameStoredValue(valueAt(promoted, leaf), valueAt(input.live, leaf));
+  // A leaf the promoted document lacks and live holds empty changes nothing: removing a row or an
+  // instance takes only the values it holds.
+  return !sameStoredValue(
+    valueAt(promoted, leaf) ?? null,
+    valueAt(input.live, leaf) ?? null
+  );
+}
+
+/**
+ * `live` with each list's rows lined up with `before`'s, at every depth (`pairRowsById`, live the
+ * stored side): the live row a row of `before` names at that row's index, nothing at a new row's,
+ * and each live row `before` no longer names after them all, where its removal is judged. A list
+ * whose live rows carry no ids is left in its order, as those pair by place.
+ */
+function liveLinedUp(live: unknown, before: unknown): unknown {
+  if (Array.isArray(live) && Array.isArray(before)) {
+    if (!live.some(row => rowId(row) !== undefined)) {
+      return live.map((row, index) =>
+        index < before.length ? liveLinedUp(row, before[index]) : row
+      );
+    }
+    const pairs = pairRowsById(live, before);
+    const liveOf = new Map(pairs.kept.map(([stored, sent]) => [sent, stored]));
+    const rows = before.map((row, index) => {
+      const at = liveOf.get(index);
+      return at === undefined ? {} : liveLinedUp(live[at], row);
+    });
+    return [...rows, ...pairs.deleted.map(index => live[index])];
+  }
+  if (isRecord(live) && isRecord(before)) {
+    const out: Record<string, unknown> = {};
+    for (const key of Object.keys(live)) {
+      assign(
+        out,
+        key,
+        hasOwn(before, key) ? liveLinedUp(live[key], before[key]) : live[key]
+      );
+    }
+    return out;
+  }
+  return live;
 }
 
 /**
@@ -994,12 +1052,10 @@ function keepDeniedLiveOnlyRows(
 }
 
 /**
- * Where each row of `from` sits in `to`: by its own `id` where every row of
- * `to` carries a distinct one, and by position otherwise.
- *
- * Position is the fallback rather than the rule because a list whose rows have
- * no identity has nothing else to pair on; where they do, identity survives a
- * reorder, an insertion and a removal, and position survives none of them.
+ * Where each row of `from` sits in `to`, by {@link pairRowsById} with `to` as the stored side: by
+ * its own id alone, so a row without one, or with an id `to` does not carry, sits nowhere and is a
+ * new row; only a `to` with no ids at all pairs by place. Derived from the one pairing, for a
+ * caller walking `from`.
  */
 export function rowPairing(
   from: readonly unknown[],
@@ -1009,71 +1065,9 @@ export function rowPairing(
    * rows by another rule, as a restore pairs a list's rows by the key their
    * translations are stored under.
    */
-  keyOf: (row: unknown) => string | undefined = rowId
+  keyOf: RowKey = rowId
 ): (index: number) => number | undefined {
-  const byId = idIndex(to, keyOf);
-  const byPosition = (index: number) => (index < to.length ? index : undefined);
-  if (byId === undefined) return byPosition;
-  // The rows another row names by id are that row's, in order: the first
-  // row naming an id has the first row carrying it, the second the second,
-  // and a row repeating an id more often than `to` holds it is new, so it
-  // takes none of their values. A row without an id pairs by position only
-  // with a row nothing names, so a new row added ahead of rows that keep
-  // their ids takes none of their values, while a list sent without its ids
-  // still pairs each row with the one at its place.
-  const named = new Set<number>();
-  const repeats = new Map<string, number>();
-  const pairs = from.map(row => {
-    const id = keyOf(row);
-    if (id === undefined) return undefined;
-    const nth = repeats.get(id) ?? 0;
-    repeats.set(id, nth + 1);
-    const at = byId.get(id)?.[nth];
-    if (at !== undefined) named.add(at);
-    return at;
-  });
-  return index => {
-    if (keyOf(from[index]) !== undefined) return pairs[index];
-    const at = byPosition(index);
-    return at === undefined || named.has(at) ? undefined : at;
-  };
-}
-
-/**
- * A row's own identity, where it carries one: a non-empty string. An empty
- * `id` names no row, so it counts as none, and a row sending one pairs as a
- * row sent without an id does. Every pairing of rows (denied changes, kept
- * passwords, saved row ids) reads a row's id here.
- */
-export function rowId(row: unknown): string | undefined {
-  return isRecord(row) && typeof row.id === "string" && row.id !== ""
-    ? row.id
-    : undefined;
-}
-
-/**
- * The rows that carry an id, by it, in order, or nothing when no row does: a
- * list with no ids, or an empty one, falls back to position. A repeated id
- * names each row carrying it in turn, rather than sending the whole list to
- * position, where a row would be judged with the siblings of whichever row
- * sits at its index. A row without an id is left out rather than spoiling the
- * rest, so an id-less row inserted among identified ones leaves them paired
- * by id.
- */
-function idIndex(
-  rows: readonly unknown[],
-  keyOf: (row: unknown) => string | undefined
-): Map<string, number[]> | undefined {
-  const map = new Map<string, number[]>();
-  for (const [index, row] of rows.entries()) {
-    const id = keyOf(row);
-    if (id === undefined) continue;
-    // Appended in place: a list repeating one id many times is copied once.
-    const indices = map.get(id);
-    if (indices) indices.push(index);
-    else map.set(id, [index]);
-  }
-  return map.size > 0 ? map : undefined;
+  return storedIndexOf(pairRowsById(to, from, keyOf));
 }
 
 /**
@@ -1224,9 +1218,11 @@ function overlay(stored: unknown, permitted: unknown): unknown {
   if (permitted === undefined) return stored;
   if (Array.isArray(stored)) {
     if (!Array.isArray(permitted)) return stored;
-    const pairing = rowPairing(stored, permitted);
+    // Each stored row with the permitted row naming it, if any: the stored list is the one paired
+    // against, so a row sent without an id is new and is laid over no stored row.
+    const sentOf = new Map(pairRowsById(stored, permitted).kept);
     return stored.map((row, index) => {
-      const at = pairing(index);
+      const at = sentOf.get(index);
       return at === undefined ? row : overlay(row, permitted[at]);
     });
   }

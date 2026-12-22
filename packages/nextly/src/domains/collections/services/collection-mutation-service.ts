@@ -18876,9 +18876,10 @@ export class CollectionMutationService extends BaseService {
     // patch is captured here (touched keys only) and merged onto the
     const { draftDocument: accumulated, replaces } =
       await this.buildAccumulatedDraft(tx, ctx, existingDraft);
-    // Kept by part, each field-group list instance the save holds is named by an id before the
-    // save is recorded, answered or split, so its text is kept by that id in every copy.
-    const draftDocument = parts ? withRowIds(accumulated, fields) : accumulated;
+    // Each field-group list instance the save holds is named by an id before the save is recorded,
+    // answered or split: kept by part, its text is kept by that id in every copy, and either way a
+    // new instance is held as the new row it is, so its publish pairs it with no stored row.
+    const draftDocument = withRowIds(accumulated, fields);
     this.keepPendingOverDenied(ctx, existingDraft, draftDocument);
     // A held edit may not change a field an update filter that judged it
     // names, or the entry could leave the filter once the edit is put live.
@@ -23791,7 +23792,6 @@ export class CollectionMutationService extends BaseService {
       this.dialect
     );
   }
-
 
   /**
    * Whether the companion table `companionTableName` is there to read:

@@ -1,0 +1,138 @@
+import { describe, expect, it } from "vitest";
+
+import { rowPairing } from "../denied-change";
+import { pairRowsById, rowId, storedIndexOf } from "../row-pairing";
+
+const a = { id: "a", v: 1 };
+const b = { id: "b", v: 2 };
+const c = { id: "c", v: 3 };
+
+describe("pairRowsById", () => {
+  it("pairs a row that only moved with itself", () => {
+    expect(pairRowsById([a, b], [b, a])).toEqual({
+      kept: [
+        [1, 0],
+        [0, 1],
+      ],
+      created: [],
+      deleted: [],
+    });
+  });
+
+  it("tells a row added at the front as new, and leaves the rest paired", () => {
+    expect(pairRowsById([a, b], [{ v: 9 }, a, b])).toEqual({
+      kept: [
+        [0, 1],
+        [1, 2],
+      ],
+      created: [0],
+      deleted: [],
+    });
+  });
+
+  it("tells a dropped row as removed, whatever its place", () => {
+    expect(pairRowsById([a, b, c], [a, c])).toEqual({
+      kept: [
+        [0, 0],
+        [2, 1],
+      ],
+      created: [],
+      deleted: [1],
+    });
+  });
+
+  it("tells every row sent without an id as new over stored rows with ids", () => {
+    expect(pairRowsById([a, b], [{ v: 1 }, { v: 2 }])).toEqual({
+      kept: [],
+      created: [0, 1],
+      deleted: [0, 1],
+    });
+  });
+
+  it("tells a row naming an id the stored rows never carried as new", () => {
+    expect(pairRowsById([a], [{ id: "z", v: 1 }])).toEqual({
+      kept: [],
+      created: [0],
+      deleted: [0],
+    });
+  });
+
+  it("gives a repeated id the stored rows carrying it in turn, and the extra repeat none", () => {
+    const twice = { id: "a", v: 5 };
+    expect(pairRowsById([a, b, twice], [twice, a, a])).toEqual({
+      kept: [
+        [0, 0],
+        [2, 1],
+      ],
+      created: [2],
+      deleted: [1],
+    });
+  });
+
+  it("pairs by place only where the stored rows carry no id at all", () => {
+    expect(pairRowsById([{ v: 1 }, { v: 2 }], [{ id: "x" }])).toEqual({
+      kept: [[0, 0]],
+      created: [],
+      deleted: [1],
+    });
+    expect(pairRowsById([{ v: 1 }], [{ v: 1 }, { v: 2 }])).toEqual({
+      kept: [[0, 0]],
+      created: [1],
+      deleted: [],
+    });
+  });
+
+  it("pairs by the key a caller gives", () => {
+    const keyOf = (row: unknown) => (row as { k?: string }).k;
+    expect(pairRowsById([{ k: "x" }, { k: "y" }], [{ k: "y" }], keyOf)).toEqual(
+      { kept: [[1, 0]], created: [], deleted: [0] }
+    );
+  });
+
+  it("looks only at the stored rows it is given: an id another document's row carries is new here", () => {
+    expect(pairRowsById([a], [{ id: "T" }])).toEqual({
+      kept: [],
+      created: [0],
+      deleted: [0],
+    });
+  });
+
+  it("tells one instance put in place of another, as a list of one, as created and deleted", () => {
+    expect(pairRowsById([{ id: "S" }], [{ id: "N" }])).toEqual({
+      kept: [],
+      created: [0],
+      deleted: [0],
+    });
+  });
+
+  it("keeps an id a held change already holds, paired against that change", () => {
+    const held = [{ id: "N", v: 1 }];
+    expect(pairRowsById(held, [{ id: "N", v: 2 }])).toEqual({
+      kept: [[0, 0]],
+      created: [],
+      deleted: [],
+    });
+  });
+
+  it("tells a repeated id no stored row carries as new each time", () => {
+    expect(pairRowsById([a], [{ id: "N" }, { id: "N" }])).toEqual({
+      kept: [],
+      created: [0, 1],
+      deleted: [0],
+    });
+  });
+
+  it("reads an empty id as none", () => {
+    expect(rowId({ id: "" })).toBeUndefined();
+    expect(pairRowsById([a], [{ id: "", v: 1 }]).created).toEqual([0]);
+  });
+});
+
+describe("rowPairing, a view of the pairs", () => {
+  it("answers where each sent row's stored row sits, and nothing for a new one", () => {
+    const at = rowPairing([{ v: 0 }, b, a], [a, b]);
+    expect([0, 1, 2].map(at)).toEqual([undefined, 1, 0]);
+    const of = storedIndexOf(pairRowsById([a, b], [{ v: 0 }, b, a]));
+    expect([0, 1, 2].map(of)).toEqual([0, 1, 2].map(at));
+  });
+});
