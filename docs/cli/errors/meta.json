@@ -70,6 +70,7 @@
     "database-adapter-missing",
     "database-behind-migrations",
     "database-file-busy",
+    "database-login-refused-unencrypted",
     "database-catalog-unreadable",
     "database-dialect-differs",
     "database-dialect-invalid",
