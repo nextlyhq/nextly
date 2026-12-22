@@ -1741,6 +1741,11 @@
         "count": 1
       }
     },
+    "packages/nextly/src/cli/commands/add/read-package.ts": {
+      "crap_moderate": {
+        "count": 1
+      }
+    },
     "packages/nextly/src/cli/commands/build.ts": {
       "complexity_critical": {
         "count": 1
