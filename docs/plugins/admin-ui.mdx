@@ -1902,6 +1902,59 @@ environment. It also reports a count or badge reading an attention item gated on
 `collections` that are all hidden from the navigation: Needs your attention leaves hidden
 collections out, so that item is shown to nobody and its number is always 0.
 
+### Pages in Settings
+
+A plugin whose pages are settings can host them in the admin's Settings rather than under
+its own address. Each page sits at `/admin/settings/<group>/<path>` and is drawn as core's
+settings pages are: listed in the Settings menu under its group's heading, in the trail as
+Settings, then the group, then the page, inside the Settings panel, the rail's Settings
+entry and the phone menu. This is experimental.
+
+```ts
+contributes: {
+  admin: {
+    settingsGroups: [{ id: "billing", label: "Billing", after: "people" }],
+    settingsPages: [
+      {
+        group: "billing",
+        path: "plans",
+        label: "Plans",
+        icon: "CreditCard",
+        component: "@acme/plugin/admin#Plans",
+        requiredPermission: "manage-billing",
+      },
+    ],
+  },
+},
+```
+
+- **Groups are joined by `id`.** A group's `id` is the address segment after
+  `/admin/settings/`. Where core's Settings menu already has a group of that id (`site`,
+  `people`, `developers`), your pages are listed after core's own, under core's heading.
+  Where another plugin declared the same id first, its heading and place are used. So
+  declare every group you host pages in; your pages keep their place when core or another
+  plugin later adds a group of the same id.
+- **`after`** names the group yours follows, core's or another hosted one. Without it, or
+  naming a group the menu doesn't have, the group follows core's last group.
+- **One declaration, one permission.** The menu item and the page share
+  `requiredPermission` (one, or a list of which any one is enough), so the item is offered
+  exactly to the readers the page opens for. A page that names none opens for every
+  signed-in user. Pages in a group are listed by `order` (default 100), then as declared.
+- **The host draws the trail.** Draw your page's title and content, inside a `PageFrame`
+  and `PageHeader` of your own or in the frame the host gives a page that draws none, and
+  no `Breadcrumbs`: the trail is Settings › your group › your page's `label`.
+
+The app refuses to start on a group `id` or page `path` that is not lower-case letters,
+digits and single dashes starting with a letter, a group with no label or declared twice
+by one plugin, a page in a group its own plugin does not declare, and two pages, yours or
+another plugin's, at one address. A group under an address core's own Settings pages use,
+such as `email`, is not hosted.
+
+An address under a group no installed plugin hosts opens a page saying "This page needs a
+plugin that isn't installed on this site", naming the plugin where the admin's plugin
+catalogue knows which one it is. No menu links to it: it is reached by an old bookmark or a
+link from somewhere else.
+
 ## Host overrides
 
 An integrator can override a plugin's placement without forking it, via
