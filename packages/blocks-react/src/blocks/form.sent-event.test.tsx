@@ -164,6 +164,39 @@ function arriveAt(path: string, hash = "#form-f1-sent"): void {
   arrivedBy("navigate", 1);
 }
 
+// The sent message hides the fields (`FORM_RESULT_CSS`): without a floor the
+// form would shrink to one line and move everything below it up.
+describe("a send answered on its own page, going to the form's own message", () => {
+  /** `drawnForm`, measured by the browser as `height` tall. */
+  function standing(drawnForm: HTMLFormElement, height: number): void {
+    vi.spyOn(drawnForm, "getBoundingClientRect").mockReturnValue({
+      height,
+    } as DOMRect);
+  }
+
+  it("keeps the form as tall as it was, so nothing below it moves", async () => {
+    const drawnForm = await drawn(
+      pageForms({ kind: "go", location: "#form-f1-sent", sent: true })
+    );
+    standing(drawnForm, 640);
+    await send(drawnForm);
+
+    expect(drawnForm.style.minHeight).toBe("640px");
+    expect(window.location.hash).toBe("#form-f1-sent");
+  });
+
+  it("leaves the form as it is for another of its messages", async () => {
+    const drawnForm = await drawn(
+      pageForms({ kind: "go", location: "#form-f1-error" })
+    );
+    standing(drawnForm, 640);
+    await send(drawnForm);
+
+    expect(drawnForm.style.minHeight).toBe("");
+    expect(window.location.hash).toBe("#form-f1-error");
+  });
+});
+
 describe("a send answered on its own page", () => {
   it("sends the event on the form once the send is accepted, before going on", async () => {
     let hashWhenHeard: string | undefined;

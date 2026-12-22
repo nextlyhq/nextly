@@ -29,4 +29,4 @@
 "@nextlyhq/plugin-accounts": patch
 ---
 
-A form's thank-you message no longer makes the page jump. Once a form is sent, its message now shows at the form's top, over the fields, which stay hidden but keep their room. The form stays as tall as it was, so the content below it doesn't move up. On a long form that move was a large layout shift (measured CLS 0.79 before, 0 after). The fields are still out of reach for a keyboard and a screen reader, and focus still moves to the message.
+A form's thank-you message no longer makes the page jump. When a form posts to its own page and the answer moves to its message without a page load, the form now keeps its height. The message shows at its top, and the content below it doesn't move up. On a long form that move was a large layout shift (measured CLS 0.79 before, 0 after). A longer message still makes the form taller. Forms sent without script were already shift-free: they arrive at the message on a fresh page load.

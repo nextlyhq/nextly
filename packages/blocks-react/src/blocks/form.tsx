@@ -49,7 +49,6 @@ import {
   choicePictureIds,
   drawFieldRows,
   drawResults,
-  drawStack,
   FORM_CHOICE_CSS,
   FORM_CHOICE_STYLE_KEY,
   FORM_REFUSALS,
@@ -362,13 +361,6 @@ function drawForm(
     // where a field lays its choices out.
     ...(fields.choices ? { "data-nx-form-choices": "" } : {}),
   };
-  const results = drawResults({
-    anchor: stem,
-    sentMessage: spec.sentMessage,
-    partClass,
-    words: blockWords,
-    ...(onPage === undefined ? {} : { sending: true }),
-  });
   const inside = (
     <>
       {/* Hoisted and deduped by React: one copy per page. */}
@@ -389,28 +381,27 @@ function drawForm(
           {FORM_CHOICE_CSS}
         </style>
       ) : null}
-      {/* The sent message and the rest in one cell, so a send never
-          moves what is below the form. */}
-      {drawStack(
-        <>
-          {results.others}
-          {spec.fields.some(field => field.required === true) ? (
-            // Each required field says "required" to a screen reader itself,
-            // so this line is for the eye only.
-            <p className={partClass("note")} aria-hidden="true">
-              {`* ${blockWords.requiredNote}`}
-            </p>
-          ) : null}
-          {fields.drawn}
-          {honeypot(stem, partClass("trap"))}
-          {hidden}
-          <button className={partClass("submit")} type="submit">
-            {spec.submitText}
-          </button>
-          {providerScript(spec.script)}
-        </>,
-        results.sent
-      )}
+      {drawResults({
+        anchor: stem,
+        sentMessage: spec.sentMessage,
+        partClass,
+        words: blockWords,
+        ...(onPage === undefined ? {} : { sending: true }),
+      })}
+      {spec.fields.some(field => field.required === true) ? (
+        // Each required field says "required" to a screen reader itself, so
+        // this line is for the eye only.
+        <p className={partClass("note")} aria-hidden="true">
+          {`* ${blockWords.requiredNote}`}
+        </p>
+      ) : null}
+      {fields.drawn}
+      {honeypot(stem, partClass("trap"))}
+      {hidden}
+      <button className={partClass("submit")} type="submit">
+        {spec.submitText}
+      </button>
+      {providerScript(spec.script)}
     </>
   );
   if (onPage === undefined) {

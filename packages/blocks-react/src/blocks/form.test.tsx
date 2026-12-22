@@ -449,15 +449,6 @@ describe("the answers a send comes back to", () => {
     }
   });
 
-  it("draws the sent message beside the form's body, in its stack", async () => {
-    const out = await html({});
-    // The stack holds the body (the other messages, the fields and the
-    // button) and then the sent message, nothing else.
-    expect(out).toMatch(
-      /<div data-nx-form-stack=""><div data-nx-form-body=""><div id="form-[^"]+-invalid"[\s\S]*<button[^>]*>[^<]*<\/button><\/div><div id="form-[^"]+-sent"[^>]*>[^<]*<\/div><\/div>/
-    );
-  });
-
   it("says the author's own message once sent", async () => {
     const out = await html({ message: "We'll call you back." });
     expect(out).toMatch(
@@ -465,7 +456,7 @@ describe("the answers a send comes back to", () => {
     );
   });
 
-  it("shows the message the address names, and hides the fields once sent, keeping the form's height", () => {
+  it("shows the message the address names, and hides the fields once sent", () => {
     // Hidden by this rule, not by the `hidden` attribute: a host reset such
     // as Tailwind's Preflight makes `[hidden]` `display: none !important`
     // in a layer no rule of the page's can then beat, and the message the
@@ -474,21 +465,9 @@ describe("the answers a send comes back to", () => {
       "[data-nx-form-result]:not(:target){display:none}"
     );
     expect(FORM_RESULT_CSS).not.toContain("display:block");
-    // The sent message and the form's body share one cell of the form's
-    // stack: the body is hidden but keeps its room, and the stack is as
-    // tall as the taller of the two. Nothing is taken out of the layout,
-    // and the form's own position is never set.
     expect(FORM_RESULT_CSS).toContain(
-      "[data-nx-form-stack]{display:grid;gap:inherit}"
+      'form:has(>[data-nx-form-result="sent"]:target)>:not([data-nx-form-result="sent"]){display:none}'
     );
-    expect(FORM_RESULT_CSS).toContain(
-      "[data-nx-form-stack]>*{grid-area:1/1;min-width:0}"
-    );
-    expect(FORM_RESULT_CSS).toContain(
-      '[data-nx-form-stack]:has(>[data-nx-form-result="sent"]:target)>[data-nx-form-body]{visibility:hidden}'
-    );
-    expect(FORM_RESULT_CSS).not.toMatch(/form:has\([^{]*\{display:none\}/);
-    expect(FORM_RESULT_CSS).not.toContain("position:");
   });
 
   it("carries the rules with every form, to be hoisted once per page", async () => {
