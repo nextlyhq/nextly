@@ -246,8 +246,7 @@ describe.each(getConfiguredTestDialects())(
         key: SAVED_KEY,
       });
       const before = await planOf();
-      // Replaced while the removal waits for approval.
-      await new Promise(done => setTimeout(done, 5));
+      // Replaced while the removal waits for approval, within the second.
       await runAsOwner("ai.keys.save", {
         provider: "anthropic",
         key: `${SAVED_KEY}x`,
