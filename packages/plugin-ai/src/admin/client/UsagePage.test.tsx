@@ -7,7 +7,13 @@
  * table with its caption and total; the CSV link for the month chosen; and a
  * budget saved as the whole set with one change. In both modes' tokens.
  */
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@nextlyhq/plugin-sdk/admin", async importOriginal => ({
@@ -502,6 +508,32 @@ describe("the Usage page", () => {
       "Another save is still being sent"
     );
     expect(write).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves a newly opened dialog open when an earlier dialog's save finishes after it closed", async () => {
+    answers({});
+    let finishFirst: (answer: object) => void = () => {};
+    write.mockReturnValueOnce(
+      new Promise<object>(resolve => (finishFirst = resolve))
+    );
+    renderIn("light", <AIUsagePage />);
+    fireEvent.click(screen.getByRole("button", { name: "Change site budget" }));
+    fireEvent.change(screen.getByLabelText("Amount in US dollars"), {
+      target: { value: "35.50" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(screen.getByRole("button", { name: "Change site budget" }));
+    fireEvent.change(screen.getByLabelText("Amount in US dollars"), {
+      target: { value: "40" },
+    });
+    await act(async () => finishFirst({ message: "Saved.", item: {} }));
+    // The new dialog, and what was typed in it, are still there.
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    expect(
+      (screen.getByLabelText("Amount in US dollars") as HTMLInputElement).value
+    ).toBe("40");
   });
 
   it("saves a new price with every other price kept", async () => {
