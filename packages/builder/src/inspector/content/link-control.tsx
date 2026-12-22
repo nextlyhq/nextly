@@ -136,21 +136,37 @@ type Targets =
   | { readonly kind: "found"; readonly targets: readonly LinkTarget[] }
   | { readonly kind: "failed" };
 
+/** What a read answered, with the search it answered. */
+type TargetsAnswer = {
+  readonly search: string;
+  readonly targets: Extract<Targets, { kind: "found" } | { kind: "failed" }>;
+};
+
+const IDLE: Targets = { kind: "idle" };
+const LOADING: Targets = { kind: "loading" };
+
 /**
  * Read the targets for `search` while `active`, a pause after the last key,
  * cancelling a read a newer one replaces so a slow answer cannot overwrite a
  * later one.
+ *
+ * Only the answer is kept, with the search it answered; that a read is
+ * pending is worked out while drawing, from an answer for another search or
+ * none yet. Nothing changes as a key is typed: setting a pending state from
+ * the effect on every key left an update waiting after each key's drawing,
+ * and keys typed faster than React gets a turn between them piled those up
+ * until React refused the next key's update as a runaway loop ("Maximum
+ * update depth exceeded"), and the field lost that key.
  */
 function useTargets(
   find: FindLinkTargets | undefined,
   search: string,
   active: boolean
 ): Targets {
-  const [targets, setTargets] = React.useState<Targets>({ kind: "idle" });
+  const [answer, setAnswer] = React.useState<TargetsAnswer | undefined>();
   React.useEffect(() => {
     if (!active || find === undefined) return;
     const controller = new AbortController();
-    setTargets({ kind: "loading" });
     const timer = setTimeout(() => {
       find({
         search: search.trim(),
@@ -159,11 +175,13 @@ function useTargets(
       }).then(
         found => {
           if (!controller.signal.aborted) {
-            setTargets({ kind: "found", targets: found });
+            setAnswer({ search, targets: { kind: "found", targets: found } });
           }
         },
         () => {
-          if (!controller.signal.aborted) setTargets({ kind: "failed" });
+          if (!controller.signal.aborted) {
+            setAnswer({ search, targets: { kind: "failed" } });
+          }
         }
       );
     }, SEARCH_PAUSE_MS);
@@ -172,7 +190,8 @@ function useTargets(
       controller.abort();
     };
   }, [find, search, active]);
-  return targets;
+  if (!active || find === undefined) return IDLE;
+  return answer?.search === search ? answer.targets : LOADING;
 }
 
 /** The words a path's last part reads as: `/blog/spring-sale` is "spring sale". */
