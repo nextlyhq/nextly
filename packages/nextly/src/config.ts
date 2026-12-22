@@ -218,6 +218,9 @@ export {
   pluginPageAddress,
   pluginSettingsPageAddress,
 } from "./plugins/plugin-slug";
+// The Settings addresses core's own pages use, which a plugin's settings
+// group may not take: start-up refuses one, and the admin routes none.
+export { CORE_SETTINGS_SEGMENTS } from "./plugins/settings-segments";
 // The eight tints a plugin's tile can take, from the module the declaration's
 // format and the plugin's admin config read: import-free, so the admin draws
 // exactly the palette a declaration may name. @experimental.

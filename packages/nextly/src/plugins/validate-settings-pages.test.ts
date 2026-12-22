@@ -87,6 +87,11 @@ describe("validatePluginSettingsPages", () => {
       { id: 3, label: "A" },
       "settings-group-id-invalid",
     ],
+    [
+      "an id core's own Settings pages use",
+      { id: "webhooks", label: "Hooks" },
+      "settings-group-id-taken",
+    ],
     ["no label", { id: "tools", label: " " }, "settings-group-label-missing"],
     [
       "an after that is not text",
@@ -255,5 +260,7 @@ describe("the admin metadata", () => {
     const [meta] = buildPluginAdminMeta([disabled], undefined);
     expect(meta).not.toHaveProperty("settingsGroups");
     expect(meta).not.toHaveProperty("settingsPages");
+    // Its groups' ids alone, so the admin can say the plugin is turned off.
+    expect(meta?.settingsGroupIds).toEqual(["tools"]);
   });
 });
