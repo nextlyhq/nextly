@@ -619,6 +619,18 @@ function KeyHandOver({ secret }: { secret: string }): JSX.Element {
   );
 }
 
+/**
+ * The key to show beside the request, or null: only beside a request that ran, since the key is
+ * answered once, with the decision.
+ */
+function shownKeyOf(
+  state: Extract<ApprovalPageState, { kind: "own" }>
+): string | null {
+  return state.handOver !== null && state.view.state === "ran"
+    ? state.handOver.key
+    : null;
+}
+
 /** The person's own request: its words, how it stands, and the answers while it waits. */
 function OwnRequest({
   state,
@@ -636,9 +648,7 @@ function OwnRequest({
   onDecide: (choice: ApprovalChoice) => void;
 }): JSX.Element {
   const { view } = state;
-  // Shown only beside a request that ran: the key is answered once, with the decision.
-  const secret =
-    state.handOver !== null && view.state === "ran" ? state.handOver.key : null;
+  const secret = shownKeyOf(state);
   const result = boxOf(view, state.blocked, times, site, secret !== null);
   const extra =
     state.tapped === null ? null : tapNotUsed(state.tapped, view, times);
