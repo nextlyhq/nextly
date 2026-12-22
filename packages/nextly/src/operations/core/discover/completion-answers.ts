@@ -129,7 +129,7 @@ interface Position {
   /** How many of the command's own arguments are already given. */
   readonly argument: number;
   /** The flag whose value the next word is, where it is one. */
-  readonly valueOf?: CompletionFlag;
+  readonly pendingFlag?: CompletionFlag;
   /** Whether `--` was typed: every word after it is an argument. */
   readonly ended: boolean;
 }
@@ -159,10 +159,10 @@ function takesNextWord(
  */
 function step(at: Position, word: string): Position {
   if (at.ended) return { ...at, argument: at.argument + 1 };
-  if (at.valueOf !== undefined) return { ...at, valueOf: undefined };
+  if (at.pendingFlag !== undefined) return { ...at, pendingFlag: undefined };
   if (word === "--") return { ...at, ended: true };
   if (word.startsWith("-") && word.length > 1) {
-    return { ...at, valueOf: takesNextWord(at.path, word) };
+    return { ...at, pendingFlag: takesNextWord(at.path, word) };
   }
   const child =
     at.argument === 0 ? childAnswering(reached(at.path), word) : undefined;
@@ -278,8 +278,8 @@ export function completionAnswers(
   const { path } = position;
   const { current } = request;
   let answers: CompletionAnswer[];
-  if (position.valueOf !== undefined) {
-    answers = valuesFrom(position.valueOf.choices, current);
+  if (position.pendingFlag !== undefined) {
+    answers = valuesFrom(position.pendingFlag.choices, current);
   } else if (position.ended) {
     answers = [];
   } else if (current.startsWith("-")) {
