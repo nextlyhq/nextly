@@ -38,6 +38,7 @@ import {
 } from "./collection-list-item";
 import {
   deepActiveElement,
+  isFormField,
   isHTMLElement,
   isIFrame,
   isSelect,
@@ -190,23 +191,39 @@ function takesText(element: Element): boolean {
   );
 }
 
+/** Where focus was as the picker opened, and what that control then held. */
+interface OpenedOn {
+  readonly element: Element | null;
+  readonly held: string | null;
+}
+
+/** What a control holds: a field's value, or any other element's words. */
+function heldBy(element: Element | null): string | null {
+  if (element === null) return null;
+  return isFormField(element) ? element.value : element.textContent;
+}
+
 /**
  * Whether the picker may take focus from where it is now: from nothing, from
- * the control it was opened from, from inside itself, or from the canvas's
- * frame. Never from anything that takes typed text and is not the picker's,
- * a field in a panel or a block's text on the canvas, where the person may be
- * typing: their next keys would go to the picker and the editor instead.
+ * inside itself, from the canvas's frame, or from the control it was opened
+ * from while that control holds what it held then, as the Add panel's search
+ * still does right after Enter added the list. Never from anything else that
+ * takes typed text, the person's own typing included: a field in a panel, a
+ * block's text on the canvas, or that same search typed in since. Their next
+ * keys would go to the picker and the editor instead.
  */
-function focusIsFree(picker: HTMLElement, openedOn: Element | null): boolean {
+function focusIsFree(picker: HTMLElement, openedOn: OpenedOn): boolean {
   const active = picker.ownerDocument.activeElement;
   if (active === null || isPageRoot(active) || picker.contains(active)) {
+    return true;
+  }
+  if (active === openedOn.element && heldBy(active) === openedOn.held) {
     return true;
   }
   // Where the person types: inside the canvas's frame when focus has gone
   // into its page, where the editor's document names only the frame.
   const typing = deepActiveElement(picker.ownerDocument);
   if (typing !== null && takesText(typing)) return false;
-  if (active === openedOn) return true;
   return (
     isIFrame(active) &&
     active.closest(`[${CANVAS_FRAME_BOX_ATTRIBUTE}]`) !== null
@@ -230,9 +247,10 @@ export function CollectionListPicker({
   // focused: the control the list was added from. The picker is drawn over
   // the canvas in the editor's own document, which `globalThis` names here
   // because the page's document is a prop of the same name.
-  const openedOn = React.useRef<Element | null>(null);
+  const openedOn = React.useRef<OpenedOn>({ element: null, held: null });
   useIsomorphicLayoutEffect(() => {
-    openedOn.current = globalThis.document.activeElement;
+    const element = globalThis.document.activeElement;
+    openedOn.current = { element, held: heldBy(element) };
   }, []);
 
   // Each step starts with its first button focused, so the keyboard carries

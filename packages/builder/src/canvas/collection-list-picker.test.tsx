@@ -214,6 +214,42 @@ describe("the first step", () => {
     canvas.remove();
   });
 
+  it("takes focus from the search it was added from, left as it was", async () => {
+    let answer = (_collections: readonly LoopCollection[]): void => {};
+    const listing = new Promise<readonly LoopCollection[]>(resolve => {
+      answer = resolve;
+    });
+    // The Add panel's search, where Enter added the list and focus stays.
+    const search = document.createElement("input");
+    search.value = "collection list";
+    document.body.append(search);
+    search.focus();
+    mount({ listing });
+    answer([POSTS, AUTHORS]);
+    await settled();
+    expect(document.activeElement?.textContent).toBe("Authors");
+    search.remove();
+  });
+
+  it("leaves focus in that search once the person has typed in it again", async () => {
+    let answer = (_collections: readonly LoopCollection[]): void => {};
+    const listing = new Promise<readonly LoopCollection[]>(resolve => {
+      answer = resolve;
+    });
+    const search = document.createElement("input");
+    search.value = "collection list";
+    document.body.append(search);
+    search.focus();
+    mount({ listing });
+    // Typed on: what the search holds is no longer what it held as the
+    // picker opened.
+    search.value = "hea";
+    answer([POSTS, AUTHORS]);
+    await settled();
+    expect(document.activeElement).toBe(search);
+    search.remove();
+  });
+
   it("still takes focus from the control it was opened from", async () => {
     let answer = (_collections: readonly LoopCollection[]): void => {};
     const listing = new Promise<readonly LoopCollection[]>(resolve => {
