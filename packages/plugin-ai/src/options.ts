@@ -292,11 +292,23 @@ const ROLE_MODEL = z.strictObject({
   fallback: z.strictObject(MODEL_TARGET).optional(),
 });
 
-const OPTIONS = z.strictObject({
-  providers: z.array(PROVIDER).min(1, "name at least one provider"),
-  roles: z.partialRecord(z.enum(AI_MODEL_ROLES), ROLE_MODEL).optional(),
-  storedKeys: z.boolean().optional(),
-});
+// `providers` left out, and `ai()` with no options at all, is the plugin added
+// with no provider yet (as `nextly plugins add` writes it): the site starts
+// and AI stays off until one is named. A list given empty is refused, since
+// writing one out and leaving it bare reads as a mistake, not a choice.
+const OPTIONS = z
+  .strictObject({
+    providers: z
+      .array(PROVIDER)
+      .min(
+        1,
+        "name at least one provider, or leave providers out until you have one"
+      )
+      .optional(),
+    roles: z.partialRecord(z.enum(AI_MODEL_ROLES), ROLE_MODEL).optional(),
+    storedKeys: z.boolean().optional(),
+  })
+  .optional();
 
 /** @experimental One provider's model: which provider, and the model's name there. */
 export interface AIModelTarget {
@@ -318,8 +330,12 @@ export interface AIRoleModel extends AIModelTarget {
 
 /** @experimental What `ai(...)` takes in the config's `plugins` list. */
 export interface AIOptions {
-  /** The providers the site may call; requests go to these and nowhere else. */
-  providers: AIProviderOptions[];
+  /**
+   * The providers the site may call; requests go to these and nowhere else.
+   * Left out, the plugin is added but not set up: the site starts, AI is off
+   * and every run is refused until a provider is named here.
+   */
+  providers?: AIProviderOptions[];
   /**
    * Which provider's model serves each role. A role set here is shown as
    * "set in config" and can't be changed in the AI settings; a role left out
@@ -369,7 +385,7 @@ export function resolveOptions(options: unknown): ResolvedOptions {
       },
     });
   }
-  const providers = parsed.data.providers.map(provider => ({
+  const providers = (parsed.data?.providers ?? []).map(provider => ({
     ...provider,
     id: provider.id ?? provider.kind,
   }));
@@ -384,7 +400,7 @@ export function resolveOptions(options: unknown): ResolvedOptions {
     }
     ids.add(provider.id);
   }
-  const roles = parsed.data.roles ?? {};
+  const roles = parsed.data?.roles ?? {};
   const kindOf = new Map(
     providers.map(provider => [provider.id, provider.kind])
   );
@@ -392,8 +408,26 @@ export function resolveOptions(options: unknown): ResolvedOptions {
     const model = roles[role];
     if (model !== undefined) checkConfigRole(role, model, kindOf);
   }
-  return { providers, roles, storedKeys: parsed.data.storedKeys ?? true };
+  return { providers, roles, storedKeys: parsed.data?.storedKeys ?? true };
 }
+
+/**
+ * Whether the plugin is set up: the config names at least one provider. Until
+ * it does, no role can have a model (a role names a configured provider), so
+ * every run is refused before anything is sent, and the plugin declares no
+ * outbound host and needs no transport.
+ */
+export function isSetUp(options: ResolvedOptions): boolean {
+  return options.providers.length > 0;
+}
+
+/**
+ * What the plugin says while it is not set up: in the log at each start, and
+ * in the AI settings. Names what to add and where, since waiting won't change it.
+ */
+export const NOT_SET_UP_NOTE: string =
+  "@nextlyhq/plugin-ai is added but not set up: no provider is named, so AI is off and every AI run is refused. " +
+  'Name one in ai({ providers: [{ kind: "openai" }] }) in nextly.config.ts and set its key; see https://nextlyhq.com/docs/ai.';
 
 /**
  * Refuses a role the config maps wrongly: to a provider it doesn't
