@@ -14,6 +14,13 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import {
+  asPerson,
+  commandPathOf,
+  createProgram,
+  firstNonBlankLine,
+  wrongFirstLine,
+} from "../../../../cli/__tests__/helpers/startup-checks";
 import type { PluginInfo } from "../../../../plugins/plugin-introspection";
 import { runProgram } from "../../__tests__/run-program";
 import { PLUGINS_OPERATIONS } from "../index";
@@ -310,6 +317,35 @@ describe("nextly plugins info", () => {
       ok: true,
       result: FORMS,
     });
+  });
+});
+
+describe("the first line each prints", () => {
+  // The start-up timing stops each command at its first line and holds it to the one the command
+  // declares (`wrongFirstLine`), as a person's run: no coding agent's hint before it. Judged here
+  // on the runs it can meet: a list, an empty list, a page, a plugin's details, and a name no
+  // plugin has, whose refusal is the run's first line.
+  beforeEach(() => {
+    const person = asPerson(process.env);
+    for (const key of Object.keys(process.env)) {
+      if (!(key in person)) vi.stubEnv(key, undefined);
+    }
+  });
+
+  it.each([
+    ["a list", ["plugins", "list"], [FORMS, ACME, SEO]],
+    ["an empty list", ["plugins", "list"], []],
+    ["a page", ["plugins", "list", "--limit", "1"], [FORMS, ACME, SEO]],
+    ["a plugin's details", ["plugins", "info", "@acme/x"], [FORMS, ACME, SEO]],
+    ["a name no plugin has", ["plugins", "info", "first-line-plugin"], []],
+  ] as const)("is the line it declares, for %s", async (_case, args, infos) => {
+    registered.infos = [...infos];
+    const run = await runProgram(args);
+    const line = firstNonBlankLine(run.stdout) ?? firstNonBlankLine(run.stderr);
+    const program = createProgram();
+    expect(
+      wrongFirstLine(program, commandPathOf(program, [...args]), line)
+    ).toBeUndefined();
   });
 });
 
