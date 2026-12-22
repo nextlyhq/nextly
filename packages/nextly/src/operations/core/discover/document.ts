@@ -97,6 +97,16 @@ const OPERATION_ENTRY = z.object({
   /** Whether it reads or writes a collection's or Single's content; null where it touches none. */
   content: z.enum(["read", "write"]).nullable(),
   examples: z.array(z.object({ summary: z.string(), input: z.unknown() })),
+  /**
+   * The input fields that carry a secret, each with the flag and the
+   * variable its command reads it from: never a flag of its own, nor a
+   * `--data` key. Absent where it takes none. @experimental
+   */
+  secretInputs: z
+    .array(
+      z.object({ field: z.string(), stdinFlag: z.string(), env: z.string() })
+    )
+    .optional(),
   /** The codes every command shares, then the codes it adds, lowest first. */
   exitCodes: z.array(EXIT_CODE),
   docs: z.string().nullable(),
@@ -239,8 +249,17 @@ export function operationEntry(op: ListedOperation): CommandEntry {
     content: op.content ?? null,
     examples: op.examples.map(example => ({
       summary: example.summary,
-      input: example.input,
+      input: withSecretsFromStdin(example.input, op.secretInputs ?? []),
     })),
+    ...((op.secretInputs ?? []).length === 0
+      ? {}
+      : {
+          secretInputs: (op.secretInputs ?? []).map(secret => ({
+            field: secret.field,
+            stdinFlag: stdinFlagOf(secret.field),
+            env: secret.env,
+          })),
+        }),
     exitCodes: exitCodesOf(op.exitCodes),
     docs: op.docs ?? null,
     source:
@@ -250,6 +269,33 @@ export function operationEntry(op: ListedOperation): CommandEntry {
     stability: op.stability,
     toolName: op.toolName ?? derivedToolName(op.command),
   };
+}
+
+/** The flag a secret field is read from standard input by: `--<field>-stdin`. */
+function stdinFlagOf(field: string): string {
+  return `--${field.replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`)}-stdin`;
+}
+
+/**
+ * An example's input with each secret field shown as read from standard
+ * input, never as a value: an example's value is copied, and a key typed
+ * where one was shown would reach shell history.
+ */
+function withSecretsFromStdin(
+  input: unknown,
+  secrets: readonly { readonly field: string; readonly env: string }[]
+): unknown {
+  if (secrets.length === 0 || typeof input !== "object" || input === null) {
+    return input;
+  }
+  const shown: Record<string, unknown> = { ...input };
+  for (const secret of secrets) {
+    if (secret.field in shown) {
+      shown[secret.field] =
+        `<from standard input: ${stdinFlagOf(secret.field)}, or ${secret.env}>`;
+    }
+  }
+  return shown;
 }
 
 /**
