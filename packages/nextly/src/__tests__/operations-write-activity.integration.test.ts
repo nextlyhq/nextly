@@ -827,6 +827,12 @@ const LEDGER: Record<string, Entry> = {
     "Withdraws the caller's own waiting request: the change is the request's own record, kept on it, and its Inbox item is taken away.",
     "src/api/__tests__/approvals-operations.integration.test.ts"
   ),
+  // An agent's request for an API key, made by its person on the approval page.
+  "api-keys.request": exempt(
+    "own-suite",
+    "The key it makes writes its `api-key-created` security row, naming the person, the agent that asked and the request; the run itself writes its `operation-runs` row naming the approval.",
+    "src/api/__tests__/api-key-requests.integration.test.ts"
+  ),
   // The sites a project knows, kept in its own file.
   "sites.add": exempt(
     "machine-only",

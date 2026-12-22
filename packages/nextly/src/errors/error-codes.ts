@@ -94,6 +94,11 @@ export const NEXTLY_ERROR_STATUS = {
   // ENTITY_REMOVED_FROM_CODE gives: retrying cannot change it, and
   // `nextly migrate` does.
   ENTITY_NOT_MIGRATED: 409,
+  // An API key an agent asked for, on a database `nextly migrate` has not
+  // yet given the agent mark every such key carries: refused before anything
+  // is made, naming `nextly migrate`. 409 as ENTITY_NOT_MIGRATED: the
+  // database is behind the code, and migrating it is the fix.
+  API_KEY_AGENT_MARK_NOT_MIGRATED: 409,
   // A restore or an emptying of a collection whose `restore-<collection>` or
   // `empty-<collection>` a review workflow's step made first: that row is the
   // workflow's, with its grants, so the trash will not take it for its own.

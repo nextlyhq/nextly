@@ -90,6 +90,16 @@ export const CORE_LEVELS_TABLE: Readonly<Record<string, LevelsRow>> = {
     chatExposed: false,
     personOnly: true,
   },
+  // An agent's request for a new API key: making a key hands control over, so it is critical, and
+  // each approved run makes another. Only a site makes keys, under the sign-in its door resolved.
+  "api-keys.request": {
+    level: "critical",
+    raises: [],
+    effects: { ...PLAIN, idempotent: false },
+    doors: ["site"],
+    chatExposed: false,
+    personOnly: false,
+  },
   // Read the caller's own approval requests on a site: the list, and one request. Only a site
   // keeps them, under the sign-in its door resolved.
   "approvals.list": {

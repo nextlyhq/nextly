@@ -112,6 +112,10 @@ export const NOT_CHECKED: ReadonlyMap<string, string> = new Map([
     "approvals reject",
     "runs only through a saved site's command door, refused without one before anything is read",
   ],
+  [
+    "api-keys request",
+    "runs only through a saved site's command door, refused without one before anything is read",
+  ],
   ["login", "this machine's sign-in to a site alone"],
   ["logout", "this machine's sign-in to a site alone"],
 ]);

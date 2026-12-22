@@ -1,4 +1,12 @@
 {
   "title": "CLI",
-  "pages": ["login", "sites", "whoami", "approvals", "users-create", "errors"]
+  "pages": [
+    "login",
+    "sites",
+    "whoami",
+    "approvals",
+    "api-keys",
+    "users-create",
+    "errors"
+  ]
 }

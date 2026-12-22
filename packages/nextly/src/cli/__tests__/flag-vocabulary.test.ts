@@ -147,6 +147,7 @@ describe("the flag vocabulary", () => {
  */
 const WRITES = [
   "add",
+  "api-keys request",
   "approvals reject",
   "build",
   "db:sync",

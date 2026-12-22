@@ -725,6 +725,28 @@ export class NextlyError extends Error {
   }
 
   /**
+   * A key an agent asked for, on a database `nextly migrate` has not yet
+   * given the agent mark the key would carry: nothing is made, and the
+   * message names the command that adds it.
+   *
+   * @experimental
+   */
+  static apiKeyAgentMarkNotMigrated(opts?: {
+    logContext?: Record<string, unknown>;
+  }): NextlyError {
+    return new NextlyError({
+      code: "API_KEY_AGENT_MARK_NOT_MIGRATED",
+      publicMessage:
+        "This site's database has not been migrated for agents' API keys, so no key was made. Run `nextly migrate`, then ask again.",
+      logMessage: "api_keys.for_agent is missing; nextly migrate adds it",
+      logContext: {
+        reason: "api-key-agent-mark-not-migrated",
+        ...opts?.logContext,
+      },
+    });
+  }
+
+  /**
    * An API key an admin marked as an agent's, used while AI access is Off.
    * The message names the switch that holds it there, as an agent pass's
    * refusal does: the setting an owner turns on in Settings, or the

@@ -53,6 +53,7 @@ import {
 import type { RunCaller, SiteHandles } from "../../operations/run/request";
 import { isSuperAdminOrRefuse } from "../../services/lib/permissions";
 
+import { apiKeysForRun } from "./api-keys-for-run";
 import type { CommandDoorCaller } from "./authenticate";
 import type { CommandDoorActor } from "./run";
 
@@ -247,6 +248,8 @@ export function siteActorFor(
           ? acting.credential
           : { ...acting.credential, approval }
       ),
+      // The person's keys, for an operation that hands a key over; none for a key's call.
+      apiKeys: apiKeysForRun(acting.userId, { ...acting.credential, approval }),
     };
   };
 }

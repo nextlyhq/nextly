@@ -1782,6 +1782,31 @@ export class ApiKeyService extends BaseService {
   }
 
   /**
+   * Whether the database stores the agent mark: false where `nextly migrate`
+   * has not yet added the column, judged as every read of the mark judges
+   * it ({@link readWithAgentMark}). Asked before a key that must carry the
+   * mark is made, so such a database is told to migrate rather than failing
+   * the key's insert on the missing column.
+   *
+   * @experimental
+   */
+  // Reached through the key service a run's door hands an operation
+  // (`api/command-door/api-keys-for-run`).
+  // fallow-ignore-next-line unused-class-member
+  async agentMarkStored(): Promise<boolean> {
+    let stored = true;
+    await this.readWithAgentMark(async mark => {
+      // The fallback hands the constant in place of the column.
+      stored = mark === this.apiKeysTable.forAgent;
+      return await this.db
+        .select({ forAgent: mark })
+        .from(this.apiKeysTable)
+        .limit(1);
+    });
+    return stored;
+  }
+
+  /**
    * The rows `read` returns, read with each key's agent mark: the stored
    * mark, or, on a database `nextly migrate` has not yet given the column,
    * a constant 0, since such a database holds no marked key. There every

@@ -32,6 +32,9 @@ export const FIRST_LINE_ARGUMENTS: Readonly<Record<string, readonly string[]>> =
     "approvals get": ["6f1d2c3b-4a5e-4f60-8b7a-9c0d1e2f3a4b"],
     "approvals list": [],
     "approvals reject": ["6f1d2c3b-4a5e-4f60-8b7a-9c0d1e2f3a4b"],
+    "api-keys": [],
+    // Without `--site` the run is refused before anything is read.
+    "api-keys request": ["--name", "Deploy bot", "--token-type", "read-only"],
     codemods: [],
     // A report over the test's own folder: it changes nothing.
     "codemods run": ["checked-server-calls"],
