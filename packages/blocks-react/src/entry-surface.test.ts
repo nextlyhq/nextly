@@ -1164,6 +1164,9 @@ describe("the next entry", () => {
       "createPublicContentPage",
       "createPublicSinglePage",
       "createSinglePage",
+      // Added deliberately: the site frame, the site's header and footer
+      // around a page written in code, drawn by the route's own drawing.
+      "createSiteFrame",
       // Added deliberately: what a page's design says about it, asked
       // outside a route by the route's own derivation, so a check or an
       // admin screen reads the values the published page is answered with.

@@ -1,0 +1,449 @@
+/**
+ * The site frame draws the site's own header and footer around a page
+ * written in code, through the page route's own drawing, and the page route
+ * and the frame both draw one main landmark with a skip link to it.
+ *
+ * Driven as the route's tests drive it (`next.layouts.test.ts`): a reader
+ * over a Layout store and a component store, the real content route and the
+ * real cached reads, observed.
+ */
+import { createRequire } from "node:module";
+
+import {
+  DOCUMENT_FORMAT_VERSION,
+  defineBlock,
+  type AnyBlockDefinition,
+  type BlockDocument,
+} from "@nextlyhq/blocks-engine";
+import type { ReactElement } from "react";
+import { renderToReadableStream, renderToStaticMarkup } from "react-dom/server";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { coreBlocks } from "./blocks";
+import { createBlockResolver } from "./resolver";
+import { throughBoundary } from "./__tests__/through-boundary";
+
+const cached = vi.fn();
+
+/** Next.js's record of the render under way, as its server code sets it. */
+const { workUnitAsyncStorage } = createRequire(import.meta.url)(
+  "next/dist/server/app-render/work-unit-async-storage.external.js"
+) as { workUnitAsyncStorage: { run<T>(store: unknown, run: () => T): T } };
+
+vi.mock("nextly/runtime", async importActual => {
+  const actual = await importActual<typeof import("nextly/runtime")>();
+  return {
+    ...actual,
+    cachedFind: vi.fn(
+      async (reader: () => Promise<unknown>, options: unknown) => {
+        cached(options);
+        return await workUnitAsyncStorage.run(
+          { type: "cache" },
+          async () => await reader()
+        );
+      }
+    ),
+    releaseBoundedRevalidate: vi.fn(async () => 42),
+    bindingFieldShapes: vi.fn(async () => [{ name: "title", type: "text" }]),
+    createPublicReader: (
+      ...[source, binding]: Parameters<typeof actual.createPublicReader>
+    ) =>
+      actual.createPublicReader(source, {
+        ...binding,
+        declarations: { hiddenFields: () => [] },
+      }),
+  };
+});
+
+const { createBlocksPage, createSiteFrame } = await import("./next");
+const { nextlyTags } = await import("nextly/runtime");
+
+const SETTINGS = "page-builder-settings";
+const LAYOUTS = "layouts";
+
+const doc = (nodes: unknown[]): BlockDocument => ({
+  formatVersion: DOCUMENT_FORMAT_VERSION,
+  kind: "page",
+  nodes: nodes as BlockDocument["nodes"],
+});
+
+const definition = (nodes: unknown[]): unknown => ({
+  formatVersion: DOCUMENT_FORMAT_VERSION,
+  kind: "component",
+  nodes,
+});
+
+const heading = (id: string, text: string, extra: object = {}) => ({
+  id,
+  type: "core/heading",
+  version: 1,
+  props: { text, level: "h2" },
+  ...extra,
+});
+
+/** A block whose render throws: a bug in a header block, not an outage. */
+const boom = defineBlock({
+  name: "test/boom",
+  version: 1,
+  description: "Throws.",
+  example: { props: {} },
+  render: () => {
+    throw new Error("header block failure");
+  },
+});
+
+const COMPONENTS: Record<string, unknown> = {
+  "main-header": definition([heading("mh", "Main header")]),
+  "main-footer": definition([heading("mf", "Main footer")]),
+  "promo-header": definition([heading("ph", "Promo header")]),
+  "draft-header": definition([heading("dh", "Draft header")]),
+  "broken-header": definition([
+    { id: "bx", type: "test/boom", version: 1, props: {} },
+    heading("bh", "Still drawn"),
+  ]),
+  // A menu with typed links to the account's pages.
+  "menu-header": definition([
+    {
+      id: "menu",
+      type: "core/menu",
+      version: 1,
+      props: {
+        links: [
+          { id: "orders", label: "Orders", href: "/account/orders" },
+          { id: "account", label: "Account", href: "/account" },
+          { id: "shop", label: "Shop", href: "/shop" },
+        ],
+      },
+    },
+  ]),
+  // A heading bound to the page's title: a page written in code has none.
+  "bound-header": definition([
+    heading("tb", "Literal title", {
+      bindings: { text: { $bind: "title" } },
+    }),
+  ]),
+};
+
+/** Components with no published row. */
+const DRAFT_ONLY = ["draft-header"];
+
+interface FindArgs {
+  collection: string;
+  where?: Record<string, { equals?: unknown; in?: unknown }>;
+  status?: string;
+}
+
+/** A reader over the site's Layouts and components; a slug is a component's id here. */
+function siteReader(defaultHeader = "main-header") {
+  const published = (id: string, status: string | undefined) =>
+    Object.hasOwn(COMPONENTS, id) &&
+    (status !== "published" || !DRAFT_ONLY.includes(id));
+  return {
+    find: vi.fn(async (args: FindArgs) => {
+      if (args.collection === "components") {
+        const slug = args.where?.slug?.equals;
+        if (typeof slug === "string") {
+          return {
+            items: published(slug, args.status) ? [{ id: slug }] : [],
+            meta: {},
+          };
+        }
+        const ids = (args.where?.id?.in ?? []) as string[];
+        return {
+          items: ids
+            .filter(id => published(id, args.status))
+            .map(id => ({ id, content: COMPONENTS[id] })),
+          meta: {},
+        };
+      }
+      if (args.collection === LAYOUTS) {
+        const ids = (args.where?.id?.in ?? []) as string[];
+        return {
+          items: ids
+            .filter(id => id === "main")
+            .map(id => ({
+              id,
+              areas: [
+                { area: "header", component: defaultHeader },
+                { area: "footer", component: "main-footer" },
+              ],
+            })),
+          meta: {},
+        };
+      }
+      return {
+        items: [
+          {
+            id: "p1",
+            slug: "about",
+            title: "Entry title",
+            content: doc([heading("p", "Page body")]),
+          },
+        ],
+        meta: {},
+      };
+    }),
+    findByID: vi.fn(async () => null),
+    media: { findByID: vi.fn(async () => null) },
+  };
+}
+
+const PAGES = (reader = siteReader(), extra: Record<string, unknown> = {}) => ({
+  collections: ["pages"],
+  field: "content",
+  nextly: reader as never,
+  blocks: createBlockResolver([
+    ...coreBlocks,
+    boom as AnyBlockDefinition,
+  ] as AnyBlockDefinition[]),
+  styleContext: { breakpoints: { viewport: [], container: [] } },
+  layouts: { readDefault: vi.fn(async () => "main"), singles: [SETTINGS] },
+  ...extra,
+});
+
+/** The frame around a page written in code, as HTML. */
+async function framed(
+  props: Record<string, unknown> = {},
+  pages = PAGES()
+): Promise<string> {
+  cached.mockClear();
+  const { SiteFrame } = createSiteFrame(pages as never);
+  const element = await SiteFrame({
+    children: <p id="coded">Coded page</p>,
+    ...props,
+  });
+  return renderToStaticMarkup(element as ReactElement);
+}
+
+/**
+ * The frame as HTML, waiting for blocks that draw asynchronously (a menu
+ * reading its links), as a server streams them.
+ */
+async function framedStreamed(props: Record<string, unknown>): Promise<string> {
+  const { SiteFrame } = createSiteFrame(PAGES() as never);
+  const element = await SiteFrame({
+    children: <p id="coded">Coded page</p>,
+    ...props,
+  });
+  const stream = await renderToReadableStream(element as ReactElement, {
+    onError(error) {
+      throw error;
+    },
+  });
+  await stream.allReady;
+  return await new Response(stream).text();
+}
+
+/** A page of the route, as HTML. */
+async function routed(
+  content: BlockDocument,
+  extra: Record<string, unknown> = {}
+): Promise<string> {
+  const reader = siteReader();
+  reader.find.mockImplementation(async (args: FindArgs) => {
+    if (args.collection === "pages") {
+      return {
+        items: [{ id: "p1", slug: "about", title: "Entry title", content }],
+        meta: {},
+      };
+    }
+    return await siteReader().find(args);
+  });
+  const route = createBlocksPage(PAGES(reader, extra) as never);
+  const element = await throughBoundary(
+    route.ContentPage({ params: { slug: ["about"] } })
+  );
+  return renderToStaticMarkup(element as ReactElement);
+}
+
+const count = (html: string, needle: string) => html.split(needle).length - 1;
+
+const MAIN = '<main id="main-content" tabindex="-1">';
+const SKIP = '<a class="nx-skip-link" href="#main-content">Skip to content</a>';
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+});
+
+describe("the site frame around a page written in code", () => {
+  it("draws the site's header, the page inside one main with the skip link first, then the footer", async () => {
+    const html = await framed();
+    expect(count(html, MAIN)).toBe(1);
+    expect(count(html, SKIP)).toBe(1);
+    const skip = html.indexOf(SKIP);
+    const header = html.indexOf('<header data-nextly-region="header">');
+    const main = html.indexOf(MAIN);
+    const footer = html.indexOf('<footer data-nextly-region="footer">');
+    // The skip link is the first focusable element: before the header's links.
+    expect(skip).toBeGreaterThanOrEqual(0);
+    expect(skip).toBeLessThan(header);
+    expect(header).toBeLessThan(main);
+    expect(main).toBeLessThan(footer);
+    expect(html).toContain("Main header");
+    expect(html).toContain("Main footer");
+    expect(html).toMatch(
+      /<main id="main-content" tabindex="-1"><p id="coded">Coded page<\/p><\/main>/
+    );
+  });
+
+  it("leaves the main landmark and the skip link to the site's layout with main={false}", async () => {
+    const html = await framed({ main: false });
+    expect(html).not.toContain("<main");
+    expect(html).not.toContain("nx-skip-link");
+    expect(html).toContain("Coded page");
+  });
+
+  it("says the skip link in the page's language where given one per language", async () => {
+    const html = await framed({
+      locale: "de",
+      skipLinkLabel: { en: "Skip to content", de: "Zum Inhalt springen" },
+    });
+    expect(html).toContain(">Zum Inhalt springen</a>");
+  });
+
+  it('draws no header for header="none", and the site\'s footer', async () => {
+    const html = await framed({ header: "none" });
+    expect(html).not.toContain("<header");
+    expect(html).toContain("Main footer");
+  });
+
+  it("draws the component a slug names, read under the components' tag", async () => {
+    const html = await framed({ header: { component: "promo-header" } });
+    expect(html).toContain("Promo header");
+    expect(html).not.toContain("Main header");
+    const tags = cached.mock.calls.flatMap(
+      call => (call[0] as { tags: string[] }).tags
+    );
+    expect(tags).toEqual(expect.arrayContaining(nextlyTags("components")));
+  });
+
+  it.each([
+    ["unknown", "no-such-header"],
+    ["unpublished", "draft-header"],
+  ])(
+    "draws the site's default for an %s slug and says so once",
+    async (_, slug) => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const html = await framed({ header: { component: slug } });
+      expect(html).toContain("Main header");
+      expect(html).not.toContain("Draft header");
+      const lines = warn.mock.calls
+        .map(call => String(call[0]))
+        .filter(line => line.includes(`"${slug}"`));
+      expect(lines).toHaveLength(1);
+    }
+  );
+
+  it("falls back for a broken header block alone: the page and the other blocks are whole", async () => {
+    const html = await framed({ header: { component: "broken-header" } });
+    expect(html).toContain("Still drawn");
+    expect(html).toContain("Coded page");
+    expect(html).toContain("Main footer");
+  });
+
+  it("draws nothing for a header block bound to the page, which a coded page is not", async () => {
+    const html = await framed({ header: { component: "bound-header" } });
+    expect(html).not.toContain("Entry title");
+    expect(html).toContain("Coded page");
+  });
+
+  it("marks the menu's link to the page's own path as the current page, by the menu's one rule", async () => {
+    const html = await framedStreamed({
+      header: { component: "menu-header" },
+      path: "/account/orders",
+    });
+    expect(html).toMatch(
+      /<a[^>]*aria-current="page"[^>]*>(?:(?!<\/a>).)*Orders/s
+    );
+    expect(count(html, 'aria-current="page"')).toBe(1);
+    // Without a path, nothing is marked.
+    const unmarked = await framedStreamed({
+      header: { component: "menu-header" },
+    });
+    expect(unmarked).not.toContain("aria-current");
+  });
+
+  it("places the site sheet once, with a header, a footer and the page", async () => {
+    const html = await framed();
+    expect(count(html, "data-nx-site-sheet")).toBeLessThanOrEqual(1);
+  });
+});
+
+describe("the site frame while Nextly is unavailable", () => {
+  /** What a read of the settings throws when the database ends its connection. */
+  const outage = () =>
+    Object.assign(new Error("terminating connection"), { code: "57P01" });
+
+  const failingPages = () =>
+    PAGES(siteReader(), {
+      layouts: {
+        readDefault: vi.fn(async () => {
+          throw outage();
+        }),
+        singles: [SETTINGS],
+      },
+    });
+
+  it("fails a production render Next.js may keep, so the last good page stays", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.stubEnv("NODE_ENV", "production");
+    await expect(framed({}, failingPages())).rejects.toMatchObject({
+      code: "SERVICE_UNAVAILABLE",
+    });
+  });
+
+  it('draws the content inside main, with no header or footer, for whenUnavailable="draw-content"', async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.stubEnv("NODE_ENV", "production");
+    const html = await framed(
+      { whenUnavailable: "draw-content" },
+      failingPages()
+    );
+    expect(html).toContain(`${MAIN}<p id="coded">Coded page</p></main>`);
+    expect(html).not.toContain("<header");
+    expect(html).not.toContain("<footer");
+    expect(
+      warn.mock.calls
+        .map(call => String(call[0]))
+        .filter(line => line.includes("[site frame]"))
+    ).toHaveLength(1);
+  });
+});
+
+describe("the page route's main landmark", () => {
+  const PAGE = doc([heading("p", "Page body")]);
+
+  it("draws exactly one main with the skip link targeting it, where main is on", async () => {
+    const html = await routed(PAGE, { main: true });
+    expect(count(html, MAIN)).toBe(1);
+    expect(count(html, SKIP)).toBe(1);
+    expect(html.indexOf(SKIP)).toBeLessThan(
+      html.indexOf('<header data-nextly-region="header">')
+    );
+    expect(html.indexOf(MAIN)).toBeLessThan(html.indexOf("Page body"));
+  });
+
+  it("draws neither by default, for a site whose own layout holds its main", async () => {
+    const html = await routed(PAGE);
+    expect(html).not.toContain("<main");
+    expect(html).not.toContain("nx-skip-link");
+  });
+
+  it("draws no second main for a page whose blocks draw their own", async () => {
+    const html = await routed(
+      doc([
+        {
+          id: "s",
+          type: "core/section",
+          version: 1,
+          props: { as: "main" },
+          slots: { default: [heading("p", "Page body")] },
+        },
+      ]),
+      { main: true }
+    );
+    expect(count(html, "<main")).toBe(1);
+    expect(html).not.toContain(MAIN);
+  });
+});

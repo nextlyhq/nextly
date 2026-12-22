@@ -394,7 +394,12 @@ async function renderMenu({
   );
   const page = {
     ref: pageRef,
-    own: pageRef === undefined ? undefined : resolved.get(keyOf(pageRef))?.path,
+    // An entry's own address, read with the links; a page written in code
+    // names its own (`pageAddress`), as the site frame's `path`.
+    own:
+      pageRef === undefined
+        ? ctx.pageAddress
+        : resolved.get(keyOf(pageRef))?.path,
   };
   const items = links.flatMap(link =>
     drawnItemsOf(

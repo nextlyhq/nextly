@@ -36,6 +36,7 @@ import type {
 } from "./context";
 import type { ImageCopies } from "./image-slot";
 import type { BlocksLayoutsProvider } from "./next-layouts";
+import type { SkipLinkLabel } from "./page-landmarks";
 import type { BlockResolver } from "./resolver";
 import type { PageStyles } from "./styles";
 
@@ -440,6 +441,25 @@ export interface BlocksPageConfig
    * blocks and its HTML holds them (`PageRendererProps.blockFallback`).
    */
   blockFallback?: ReactNode;
+  /**
+   * Draw the page inside one `<main id="main-content" tabindex="-1">`, with a
+   * skip link to it as the first thing a keyboard reaches. A page whose own
+   * blocks draw a `main` (a Section or Container set to `as: "main"`) gets no
+   * second one. Off by default here, since a site's own layout may hold its
+   * `main` already; a new project's route turns it on. The site frame takes
+   * the same option and has it on by default.
+   *
+   * @experimental
+   */
+  main?: boolean;
+  /**
+   * The skip link's words, as one string or one per language
+   * (`{ en: "Skip to content", de: "Zum Inhalt springen" }`). English where
+   * none is given.
+   *
+   * @experimental
+   */
+  skipLinkLabel?: SkipLinkLabel;
   /**
    * What the route draws around each page it serves (`PageSurroundings`).
    * A content page's provider may supply it for every page and entry.
