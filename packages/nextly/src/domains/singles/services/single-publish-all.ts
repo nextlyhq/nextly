@@ -2880,6 +2880,10 @@ export class SinglePublishAllService extends BaseService {
 
     // The languages whose pending text this publish has written so far.
     const promotedLocales: string[] = [];
+    const componentsWritten = sharedPartsComponents(
+      pending,
+      this.localization?.defaultLocale
+    );
     for (const draft of pending) {
       // The pending change carries no lifecycle of its own; the statuses this
       // publish writes are the ones that count.
@@ -2989,7 +2993,7 @@ export class SinglePublishAllService extends BaseService {
       await this.promoteComponents(
         tx,
         plan,
-        components,
+        componentsWritten(draft, components),
         draft.locale,
         access,
         // The whole pending change, published: what the instances' validators
@@ -4235,3 +4239,40 @@ async function publishAllFailure(
 
 /** A language a publish of every language tells; see `languagesTold`. */
 type LanguageTold = ReturnType<typeof languagesTold>[number];
+
+/**
+ * The field groups each pending change writes. Kept by part, where the default language's change
+ * goes live with the shared part's, the shared part writes none of those that change holds: holding
+ * no text, it would store a new instance without its translated values, and the language's change
+ * writes each one whole, with the shared part's structure and its own text.
+ */
+function sharedPartsComponents(
+  pending: readonly PendingChange[],
+  defaultLocale: string | undefined
+): (
+  draft: PendingChange,
+  components: Record<string, unknown>
+) => Record<string, unknown> {
+  const withLanguage = draftsKeptByPart()
+    ? pending.find(draft => draft.locale === defaultLocale)
+    : undefined;
+  return (draft, components) =>
+    draft.locale === SHARED_DRAFT_SLOT && withLanguage !== undefined
+      ? withoutFieldsHeldBy(components, withLanguage)
+      : components;
+}
+
+/**
+ * `components`, less the field groups `language`'s change holds: that change writes each one with
+ * the shared part's structure and its own text, under its own rules.
+ */
+function withoutFieldsHeldBy(
+  components: Record<string, unknown>,
+  language: PendingChange
+): Record<string, unknown> {
+  const held = language.snapshot;
+  if (typeof held !== "object" || held === null) return components;
+  return Object.fromEntries(
+    Object.entries(components).filter(([name]) => !Object.hasOwn(held, name))
+  );
+}
