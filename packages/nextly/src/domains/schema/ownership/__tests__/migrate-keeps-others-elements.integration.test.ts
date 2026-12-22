@@ -692,7 +692,8 @@ describe.each(getConfiguredTestDialects())(
     async function buildIndex(
       url: string,
       column = "code",
-      main = TABLE
+      main = TABLE,
+      name = INDEX
     ): Promise<string> {
       const snapshot = await snapshotOf(url, [main, companionTableOf(main)]);
       const table = snapshot.tables.find(each =>
@@ -711,7 +712,7 @@ describe.each(getConfiguredTestDialects())(
       const prefix = dialect === "mysql" && isText ? "(64)" : "";
       await on(url, async adapter => {
         await adapter.executeQuery(
-          `CREATE INDEX ${q(INDEX)} ON ${q(table)} (${q(column)}${prefix})`
+          `CREATE INDEX ${q(name)} ON ${q(table)} (${q(column)}${prefix})`
         );
         await new SchemaOwnersRepository(adapter.getDrizzle(), dialect).upsert(
           ownerRowsToRecord(
@@ -719,7 +720,7 @@ describe.each(getConfiguredTestDialects())(
               {
                 table,
                 elementKind: "index",
-                elementName: INDEX,
+                elementName: name,
                 owner: { kind: "plugin", id: PLUGIN },
               },
             ],
@@ -1678,32 +1679,34 @@ describe.each(getConfiguredTestDialects())(
       use(url);
       wentThrough(await migrateCreate("add_posts", shaped({})));
       wentThrough(await migrate(shaped({})));
-      // A development push made the plugin's index on `code`, recorded as the plugin's.
-      await buildIndex(url);
+      // A development push made the plugin's index on `code`, recorded as the plugin's, under a
+      // name of the form Nextly gives its own indexes, which the drift check compares.
+      const managed = "idx_dc_mko_posts_code";
+      await buildIndex(url, "code", TABLE, managed);
       const removed = shaped({ without: ["code"], departed: true });
       wentThrough(await migrateCreate("remove_code", removed));
       const indexRows = async () =>
-        (await pluginRows(url)).filter(row => row.elementName === INDEX);
+        (await pluginRows(url)).filter(row => row.elementName === managed);
 
       // UP: the column and the index go, and so does the index's row.
       wentThrough(await migrate(removed));
       let shape = await shapeOf(url, TABLE);
       expect(shape.columns).not.toContain("code");
-      expect(shape.indexes).not.toContain(INDEX);
+      expect(shape.indexes).not.toContain(managed);
       expect(await indexRows()).toEqual([]);
 
       // DOWN: the column comes back, and the file makes the index again; no row names it.
       wentThrough(await migrateDown(removed));
       shape = await shapeOf(url, TABLE);
       expect(shape.columns).toContain("code");
-      expect(shape.indexes).toContain(INDEX);
+      expect(shape.indexes).toContain(managed);
       expect(await indexRows()).toEqual([]);
 
       // UP again: the file drops the index it made again, and the column, as the first time.
       wentThrough(await migrate(removed));
       shape = await shapeOf(url, TABLE);
       expect(shape.columns).not.toContain("code");
-      expect(shape.indexes).not.toContain(INDEX);
+      expect(shape.indexes).not.toContain(managed);
       expect(await indexRows()).toEqual([]);
     });
 
