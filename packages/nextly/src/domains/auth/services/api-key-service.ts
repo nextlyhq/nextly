@@ -795,6 +795,10 @@ export class ApiKeyService extends BaseService {
    * @throws NextlyError(VALIDATION_ERROR) if roleId is missing/extraneous for the token type
    * @throws NextlyError(API_KEY_ROLE_ABOVE_CREATOR) if the role's permissions exceed the creator's
    * @throws NextlyError via fromDatabaseError on DB constraint violations
+   * @throws NextlyError(INTERNAL_ERROR) if the key was written but could not
+   *   be read back, and was then revoked
+   * @throws NextlyError(API_KEY_UNCONFIRMED) if the key was written, could
+   *   not be read back and could not be revoked: it may be live
    */
   async createApiKey(
     userId: string,
@@ -847,20 +851,64 @@ export class ApiKeyService extends BaseService {
       throw NextlyError.fromDatabaseError(toDbError(this.dialect, error));
     }
 
-    const meta = await this.getApiKeyById(id, userId, { allUsers: true });
+    let meta: ApiKeyMeta | null;
+    try {
+      meta = await this.getApiKeyById(id, userId, { allUsers: true });
+    } catch (error) {
+      return this.unconfirmedKey(id, userId, keyPrefix, opts?.by, error);
+    }
     if (!meta) {
-      // This is an internal invariant violation: we just inserted the row
-      // but cannot read it back. Identifier (id, userId) goes to logContext.
-      throw NextlyError.internal({
-        logContext: {
-          message: "Failed to retrieve created API key",
-          keyId: id,
-          userId,
-        },
-      });
+      // An internal invariant violation: the row was just written but can't
+      // be read back. Identifiers go to logContext.
+      return this.unconfirmedKey(id, userId, keyPrefix, opts?.by, null);
     }
 
     return { meta, key: fullKey };
+  }
+
+  /**
+   * A key just written whose row could not be read back (`readError`, or
+   * null where the read found nothing): it is revoked at once, in the same
+   * flow, so no key is left live that no one was shown. Revoked, the failure
+   * is an internal one; where the revoke fails too, the key may be live, and
+   * the error (`API_KEY_UNCONFIRMED`) says to find it in API keys and revoke
+   * it. Never answers: its return type only lets `createApiKey` return it.
+   */
+  private async unconfirmedKey(
+    id: string,
+    userId: string,
+    keyPrefix: string,
+    by: SecurityActor | null | undefined,
+    readError: unknown
+  ): Promise<never> {
+    const logContext = {
+      message: "Failed to retrieve created API key",
+      keyId: id,
+      keyPrefix,
+      userId,
+    };
+    const cause = readError instanceof Error ? readError : undefined;
+    try {
+      await this.revokeApiKey(id, userId, {
+        allUsers: true,
+        ...(by === undefined ? {} : { by }),
+      });
+    } catch (revokeError) {
+      throw NextlyError.apiKeyUnconfirmed({
+        logContext: {
+          ...logContext,
+          revokeFailed:
+            revokeError instanceof Error
+              ? revokeError.message
+              : String(revokeError),
+        },
+        ...(cause === undefined ? {} : { cause }),
+      });
+    }
+    throw NextlyError.internal({
+      logContext: { ...logContext, revoked: true },
+      ...(cause === undefined ? {} : { cause }),
+    });
   }
 
   /**

@@ -330,6 +330,19 @@ export function approvalRequestsNeedSignIn(
   });
 }
 
+/**
+ * A run of `command`, which asks for a new API key through an approval request, asked for with
+ * neither a command-line sign-in nor one of its agent passes: an API key, an agent's or not. Under
+ * the approval requests' own code, since only that sign-in and its passes make one.
+ */
+export function apiKeysNeedSignIn(command: readonly string[]): CliError {
+  return new CliError("APPROVAL_REQUESTS_NEED_SIGN_IN", {
+    what: `\`${commandLine(command)}\` asks for a new API key through an approval request, which only a command-line sign-in or one of its agent passes can make, and this call came with neither. Nothing was asked for or made.`,
+    why: "An API key never makes another key: an agent pass asks for one, and its person makes it on the approval page.",
+    next: "Ask with an agent pass from `nextly login <url>`, or make the key yourself in the admin, under API keys.",
+  });
+}
+
 /** What each kind an operation may only be in Nextly's fixed set for declares, as a refusal says it. */
 const UNTRUSTED_KIND_WORDS: Readonly<
   Record<"background-run" | "own-approval-requests", string>

@@ -3,8 +3,9 @@
  * of the person the caller acts for, made through the site's key service itself, never through
  * the checked Direct API, whose key routes refuse every caller but a session.
  *
- * Only a person's own command-line sign-in and the agent passes made from it are handed any. An
- * API key, an agent's or not, never makes a key, so a call made with one is handed none.
+ * Only a person's own command-line sign-in and the agent passes made from it are handed any: an
+ * allow-list, so a credential kind added later is handed none until it is named here. An API key,
+ * an agent's or not, never makes a key, so a call made with one is handed none.
  *
  * A key made here is always:
  * - the person's own, whoever asked, since the door names the person and the input never does;
@@ -29,8 +30,14 @@ import {
   type OperationRunCredential,
 } from "../../operations/run/activity";
 
-/** The credential kinds that never make a key: every API key. */
-const KEY_CREDENTIALS: ReadonlySet<string> = new Set(["api-key", "agent-key"]);
+/**
+ * The credential kinds whose calls may make a key: a person's own command-line sign-in and the
+ * agent passes made from it. Every other kind, every API key included, is handed none.
+ */
+const KEY_MAKING_CREDENTIALS: ReadonlySet<string> = new Set([
+  "cli-sign-in",
+  "agent-pass",
+]);
 
 /**
  * Who a key made for `userId` is recorded as made by: the person, with the agent, the credential
@@ -60,7 +67,7 @@ function madeBy(
 /**
  * The API keys of `userId`, the person a command-door caller acts for, as `credential` names the
  * call (with the approval it runs under, for the server's run of an approved request); undefined
- * for an API key's call.
+ * for any call but a sign-in's or an agent pass's.
  *
  * @experimental
  */
@@ -68,7 +75,7 @@ export function apiKeysForRun(
   userId: string,
   credential: OperationRunCredential
 ): OperationApiKeysContext | undefined {
-  if (KEY_CREDENTIALS.has(credential.kind)) return undefined;
+  if (!KEY_MAKING_CREDENTIALS.has(credential.kind)) return undefined;
   // Read when asked, so a call that never makes a key never reaches the service.
   const service = () => getService("apiKeyService");
   return Object.freeze<OperationApiKeysContext>({

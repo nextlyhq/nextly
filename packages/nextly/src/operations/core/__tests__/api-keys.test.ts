@@ -10,10 +10,13 @@
  * - the input takes no mark, no owner and no unlimited term, and a key's term is 30 days unless
  *   asked;
  * - the run's result names the key and its holder and never holds the key, which goes only through
- *   the hand-over.
+ *   the hand-over;
+ * - a call the door hands no person's keys (an API key's) is refused before any plan, not failed
+ *   inside it; and a run with nowhere to hand the key over names its request in the log.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { CliError } from "../../../cli/errors/cli-error";
 import { NextlyError } from "../../../errors/nextly-error";
 import { NO_ROWS, personCaller, newWorld } from "../../__tests__/run-fixtures";
 import type {
@@ -181,5 +184,75 @@ describe("the run of a key request", () => {
     });
     expect(outcome.handOver).toEqual({ key: SECRET });
     expect(JSON.stringify(outcome.result)).not.toContain(SECRET);
+  });
+
+  it("names the approved request in the log of a run with nowhere to hand the key over, and makes none", async () => {
+    const request = API_KEYS_OPERATIONS.find(
+      op => op.id === "api-keys.request"
+    );
+    if (request === undefined) throw new Error("api-keys.request is listed");
+    // The operation's own code, given no hand-over, as a run path that forgot it would call it.
+    const thrown = await request
+      .run(
+        {
+          door: "site",
+          access: {
+            kind: "person",
+            person: { id: "user-1", name: "Sara Malik" },
+          },
+          site: null,
+          apiKeys: keys(),
+          plan: null,
+          approvedRequestId: "r-1",
+        },
+        { name: "Deploy bot", tokenType: "read-only" }
+      )
+      .then(
+        () => undefined,
+        (error: unknown) => error
+      );
+
+    expect(NextlyError.is(thrown) && thrown.code).toBe("INTERNAL_ERROR");
+    expect(NextlyError.is(thrown) && thrown.logContext).toMatchObject({
+      reason: "api-keys-operation-without-hand-over",
+      requestId: "r-1",
+    });
+    // The public words stay the generic ones, naming nothing of the request.
+    expect(NextlyError.is(thrown) && thrown.publicMessage).not.toContain("r-1");
+    expect(made).toEqual([]);
+  });
+});
+
+/**
+ * A call that comes with an API key, an agent's or not: the door hands it no person's keys, so
+ * the run path refuses it before anything is planned, under the code that says only a sign-in
+ * and its agent passes ask. What separates this from a plausible broken run path: one that plans
+ * first fails inside the plan, asking for keys it was never handed (a 500 at the door).
+ */
+describe("a key request that comes with an API key", () => {
+  it("is refused before anything is planned, saying who may ask", async () => {
+    const outcome = await list.run(
+      {
+        operation: "api-keys.request",
+        input: { name: "Deploy bot", tokenType: "full-access" },
+        door: "site",
+        caller: personCaller(newWorld(), ["create-api-keys"], {
+          name: "Sara Malik",
+        }),
+      },
+      {
+        approval: { decide: () => Promise.resolve({ kind: "run" }) },
+        activity: NO_ROWS,
+        // An API key's call: the door hands no person's keys.
+      }
+    );
+
+    expect(outcome.status).toBe("refused");
+    expect(outcome.error).toBeInstanceOf(CliError);
+    expect((outcome.error as CliError).code).toBe(
+      "APPROVAL_REQUESTS_NEED_SIGN_IN"
+    );
+    expect(outcome.plan).toBeUndefined();
+    expect(made).toEqual([]);
   });
 });

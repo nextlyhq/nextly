@@ -220,7 +220,11 @@ const apiKeysRequestOperation = defineOperation({
     const handOver = context.handOver;
     if (handOver === undefined) {
       throw NextlyError.internal({
-        logContext: { reason: "api-keys-operation-without-hand-over" },
+        logContext: {
+          reason: "api-keys-operation-without-hand-over",
+          // For the operator: the approved request whose run had nowhere to hand the key.
+          requestId: context.approvedRequestId ?? null,
+        },
       });
     }
     const made = await apiKeysOf(context).make({

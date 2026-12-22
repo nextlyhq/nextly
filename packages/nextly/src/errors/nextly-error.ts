@@ -794,6 +794,29 @@ export class NextlyError extends Error {
   }
 
   /**
+   * An API key whose row was written but could not be read back, and which
+   * could not then be revoked: it may be live, and its secret can never be
+   * shown again. The message says to find it in API keys and revoke it; the
+   * key's id and prefix go to the log alone.
+   *
+   * @experimental
+   */
+  static apiKeyUnconfirmed(opts?: {
+    logContext?: Record<string, unknown>;
+    cause?: Error;
+  }): NextlyError {
+    return new NextlyError({
+      code: "API_KEY_UNCONFIRMED",
+      publicMessage:
+        "An API key may have been made, but it couldn't be confirmed or revoked. Check API keys and revoke any key you don't recognise.",
+      logMessage:
+        "api key written, but neither read back nor revoked: it may be live",
+      logContext: { reason: "api-key-unconfirmed", ...opts?.logContext },
+      ...(opts?.cause === undefined ? {} : { cause: opts.cause }),
+    });
+  }
+
+  /**
    * An API key an admin marked as an agent's, used while AI access is Off.
    * The message names the switch that holds it there, as an agent pass's
    * refusal does: the setting an owner turns on in Settings, or the

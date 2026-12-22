@@ -550,6 +550,14 @@ export interface OperationRunContext extends OperationContext {
    * @experimental
    */
   readonly handOver?: (secret: OperationHandOver) => void;
+  /**
+   * The approved request this run is the server's run of, by id: given only
+   * to such a run, so an operation's failure can name the request in its log
+   * for the operator. Never part of what the run answers.
+   *
+   * @experimental
+   */
+  readonly approvedRequestId?: string;
 }
 
 /**

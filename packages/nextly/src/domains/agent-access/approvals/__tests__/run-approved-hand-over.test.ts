@@ -12,15 +12,20 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
 import type { Nextly } from "../../../../direct-api/nextly";
+import { NextlyError } from "../../../../errors/nextly-error";
 import { writeOperation } from "../../../../operations/__tests__/fixtures";
 import {
   NO_ROWS,
   newWorld,
   personCaller,
 } from "../../../../operations/__tests__/run-fixtures";
-import type { OperationRunContext } from "../../../../operations/definition";
+import type {
+  OperationApiKeysContext,
+  OperationRunContext,
+} from "../../../../operations/definition";
 import { assembleOperationList } from "../../../../operations/list";
 import { ApprovalRequests } from "../approval-requests";
+import type { ApprovalRunEnd } from "../approval-requests";
 import { runApproved, type ApprovedRunDeps } from "../run-approved";
 import type { ApprovalItem, ApprovalRequestRow } from "../types";
 
@@ -52,6 +57,16 @@ function unreachable(): Promise<never> {
   return Promise.reject(new Error("not reached in these tests"));
 }
 
+/**
+ * The person's keys, as the run path hands them to an operation that hands a secret over (it
+ * refuses one it would hand none): the stand-in operation makes its key itself, so none is used.
+ */
+const NO_KEYS: OperationApiKeysContext = {
+  grants: unreachable,
+  agentMarkStored: unreachable,
+  make: unreachable,
+};
+
 const requests = new ApprovalRequests({
   db: {
     insert: unreachable,
@@ -78,6 +93,7 @@ async function approvedRequest(): Promise<ApprovalRequestRow> {
     {
       approval: { decide: () => Promise.resolve({ kind: "run" }) },
       activity: NO_ROWS,
+      apiKeys: NO_KEYS,
     }
   );
   const item: ApprovalItem = {
@@ -130,8 +146,8 @@ async function approvedRequest(): Promise<ApprovalRequestRow> {
 }
 
 /** The runner's dependencies: a standing pass, the stand-in list, and rules letting it run. */
-async function depsFor(): Promise<ApprovedRunDeps> {
-  const list = await assembleOperationList({ core: [keyRequest] });
+async function depsFor(operation = keyRequest): Promise<ApprovedRunDeps> {
+  const list = await assembleOperationList({ core: [operation] });
   return {
     requests,
     credentials: {
@@ -167,13 +183,20 @@ async function depsFor(): Promise<ApprovedRunDeps> {
         site: { forAccess: () => ({ nextly: {} as unknown as Nextly }) },
         activity: NO_ROWS,
         approval: { decide: () => Promise.resolve({ kind: "run" }) },
+        apiKeys: NO_KEYS,
       }),
     now: () => NOW,
   };
 }
 
-/** Run the approved request with saves answering as `saved` does, and what was handed over. */
-async function runWith(saved: (attempt: number) => boolean) {
+/**
+ * Run the approved request with saves answering as `saved` does (throwing where it throws), and
+ * answer what was handed over, with how the request was ended.
+ */
+async function runEnding(
+  saved: (attempt: number) => boolean,
+  operation = keyRequest
+) {
   const row = await approvedRequest();
   const running = { ...row, state: "running" as const };
   vi.spyOn(requests, "get")
@@ -181,17 +204,30 @@ async function runWith(saved: (attempt: number) => boolean) {
     .mockResolvedValue(running);
   vi.spyOn(requests, "withLongRun").mockResolvedValue(row);
   vi.spyOn(requests, "claim").mockResolvedValue(true);
-  vi.spyOn(requests, "finish").mockImplementation((_id, end) =>
-    Promise.resolve({ ...running, state: end.state })
-  );
+  const ends: ApprovalRunEnd[] = [];
+  vi.spyOn(requests, "finish").mockImplementation((_id, end) => {
+    ends.push(end);
+    return Promise.resolve({ ...running, state: end.state });
+  });
   let attempt = 0;
   vi.spyOn(requests, "saveResults").mockImplementation(() => {
     attempt += 1;
-    return Promise.resolve(saved(attempt));
+    try {
+      return Promise.resolve(saved(attempt));
+    } catch (error) {
+      return Promise.reject(error);
+    }
   });
   const handed: { key: string }[] = [];
-  await runApproved(await depsFor(), ID, secret => handed.push(secret));
-  return handed;
+  await runApproved(await depsFor(operation), ID, secret =>
+    handed.push(secret)
+  );
+  return { handed, end: ends.at(-1) };
+}
+
+/** Run the approved request with saves answering as `saved` does, and what was handed over. */
+async function runWith(saved: (attempt: number) => boolean) {
+  return (await runEnding(saved)).handed;
 }
 
 afterEach(() => {
@@ -206,5 +242,52 @@ describe("a secret an approved run hands over", () => {
 
   it("is handed over once the item's result is saved (control)", async () => {
     expect(await runWith(() => true)).toEqual([{ key: SECRET }]);
+  });
+});
+
+/**
+ * A request whose key may have been made and was never shown ends as a lost hand-over:
+ * interrupted, which the page reads, with the item that hands over, as "the key may have been
+ * made: check API keys and revoke it". What separates this from a plausible broken runner: one
+ * that ends any failure after the run as failed with the failure's own code, which the page reads
+ * as an ordinary part-way stop, saying nothing of a key to revoke.
+ */
+describe("a hand-over lost after the key was made", () => {
+  it("ends the request interrupted, handing nothing over, when the save after the run throws", async () => {
+    const { handed, end } = await runEnding(attempt => {
+      if (attempt === 2) throw NextlyError.internal();
+      return true;
+    });
+
+    expect(handed).toEqual([]);
+    expect(end).toMatchObject({
+      state: "failed",
+      errorCode: "APPROVAL_RUN_INTERRUPTED",
+    });
+    expect(JSON.stringify(end)).not.toContain(SECRET);
+  });
+
+  it("ends the request interrupted when the key was written but neither confirmed nor revoked", async () => {
+    const unconfirmed = writeOperation({
+      ...keyRequest,
+      run: () => Promise.reject(NextlyError.apiKeyUnconfirmed()),
+    });
+    const { handed, end } = await runEnding(() => true, unconfirmed);
+
+    expect(handed).toEqual([]);
+    expect(end).toMatchObject({
+      state: "failed",
+      errorCode: "APPROVAL_RUN_INTERRUPTED",
+    });
+  });
+
+  it("keeps a failure before the item's run to its own code (control)", async () => {
+    // The save marking the item started throws: nothing ran, no key was made.
+    const { handed, end } = await runEnding(() => {
+      throw NextlyError.internal();
+    });
+
+    expect(handed).toEqual([]);
+    expect(end).toMatchObject({ state: "failed", errorCode: "INTERNAL_ERROR" });
   });
 });

@@ -36,6 +36,7 @@
  * @experimental
  */
 import {
+  apiKeysNeedSignIn,
   approvalRequestsNeedSignIn,
   approvalsNotAvailable,
   operationDoorRefused,
@@ -678,6 +679,25 @@ export async function runOperation(
   return outcome;
 }
 
+/**
+ * What the operation's `run` is given: the context, the plan it was checked
+ * against, and, for an approved request's run, the request's id, so a failure
+ * of its run names the request in the log.
+ */
+function runContextOf(
+  context: OperationContext,
+  plan: OperationPlan | null,
+  request: OperationRunRequest
+): OperationRunContext {
+  return {
+    ...context,
+    plan,
+    ...(request.approvedRun === undefined
+      ? {}
+      : { approvedRequestId: request.approvedRun.requestId }),
+  };
+}
+
 /** How a run of `op` as `request` asks ends, through every step above. */
 async function outcomeOf(
   op: RunnableOperation,
@@ -740,7 +760,7 @@ async function outcomeOf(
   return ranToEnd(
     op,
     request,
-    { ...context, plan },
+    runContextOf(context, plan, request),
     ready.input,
     dependencies,
     made
@@ -822,6 +842,8 @@ function withHandOver(
           logContext: {
             reason: "operation-handed-over-twice",
             operation: op.id,
+            // For the operator: the approved request whose run handed over twice.
+            requestId: context.approvedRequestId ?? null,
           },
         });
       }
@@ -892,6 +914,8 @@ async function ranToEnd(
  *   failure of the site, never a refusal of the person.
  * - An operation on the caller's own approval requests never runs unscoped: where the door knows
  *   no command-line sign-in to hold them to (an API key, this machine), it is refused.
+ * - An operation that hands a secret over is refused where the door hands it no person's keys
+ *   to make one with (an API key's call, or any caller but a sign-in or its agent pass).
  */
 function withoutWhatItNeeds(
   op: RunnableOperation,
@@ -906,6 +930,14 @@ function withoutWhatItNeeds(
     dependencies.approvals === undefined
   ) {
     return ended("refused", { error: approvalRequestsNeedSignIn(op.command) });
+  }
+  // A precondition, before anything is planned: an operation that hands a
+  // secret over (a new API key) is handed the person's keys only for their own
+  // command-line sign-in or one of its agent passes. A call with anything
+  // else, an API key above all, is refused here, saying who may ask, rather
+  // than failing inside the operation's plan.
+  if (op.handsOver === true && dependencies.apiKeys === undefined) {
+    return ended("refused", { error: apiKeysNeedSignIn(op.command) });
   }
   return undefined;
 }

@@ -29,6 +29,7 @@ const SECRET = "nx_live_abcdefgh_ThisIsTheSecretPartOfTheKey000000000";
 const runner = vi.hoisted(() => ({
   handOver: null as { key: string } | null,
   answer: null as unknown,
+  calls: 0,
 }));
 
 vi.mock(
@@ -42,6 +43,7 @@ vi.mock(
       _id: string,
       onHandOver?: (secret: { key: string }) => void
     ) => {
+      runner.calls += 1;
       if (runner.handOver !== null) onHandOver?.(runner.handOver);
       return Promise.resolve(runner.answer);
     },
@@ -240,6 +242,7 @@ function timesIn(text: string, needle: string): number {
 afterEach(() => {
   runner.handOver = null;
   runner.answer = null;
+  runner.calls = 0;
   vi.restoreAllMocks();
 });
 
@@ -281,6 +284,58 @@ describe("the decision on a request whose run hands a key over", () => {
     expect(answer.status).toBe(200);
     expect(answer.text).not.toContain(SECRET);
     expect(answer.text).not.toContain("handOver");
+  });
+});
+
+/**
+ * A decision posted again once the request has run: its key was answered once, with the first
+ * decision. What separates a correct route from a plausible broken one: a route that took the
+ * request's run up again for any decision of the person who approved it (not only one whose run
+ * never started) would run it again and answer a second key; a route keeping the key it answered
+ * would answer it again to a later decision that hands nothing over.
+ */
+describe("a decision after the request ran", () => {
+  it("answers decided already (409) with no key, and runs nothing", async () => {
+    vi.spyOn(requests, "peek").mockResolvedValue(RAN);
+    vi.spyOn(requests, "decide").mockResolvedValue({
+      decided: false,
+      request: RAN,
+    });
+    // Were the run taken up again, it would hand a key over.
+    runner.handOver = { key: SECRET };
+    runner.answer = RAN;
+
+    const answer = await approve();
+
+    expect(answer.status).toBe(409);
+    expect(answer.text).not.toContain(SECRET);
+    expect(answer.text).not.toContain("handOver");
+    expect(runner.calls).toBe(0);
+  });
+
+  it("answers no key to a left-behind approval whose run another runner finished, after one that did", async () => {
+    vi.spyOn(requests, "peek").mockResolvedValue(row("waiting"));
+    vi.spyOn(requests, "decide").mockResolvedValueOnce({
+      decided: true,
+      request: row("approved", { decidedBy: "ada", decidedAt: NOW }),
+    });
+    runner.handOver = { key: SECRET };
+    runner.answer = RAN;
+    expect(timesIn((await approve()).text, SECRET)).toBe(1);
+
+    // Approved and never started as this decision found it, so the route takes its run up: the
+    // runner finds it already ran elsewhere and hands nothing over.
+    vi.spyOn(requests, "decide").mockResolvedValueOnce({
+      decided: false,
+      request: row("approved", { decidedBy: "ada", decidedAt: NOW }),
+    });
+    runner.handOver = null;
+    const again = await approve();
+
+    expect(again.status).toBe(200);
+    expect(runner.calls).toBe(2);
+    expect(again.text).not.toContain(SECRET);
+    expect(again.text).not.toContain("handOver");
   });
 });
 

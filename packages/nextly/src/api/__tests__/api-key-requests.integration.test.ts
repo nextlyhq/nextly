@@ -18,6 +18,13 @@
  * - Another admin is told the request isn't theirs, and can't decide it.
  * - On a database `nextly migrate` has not given the agent mark, the request is refused while
  *   planning, naming `nextly migrate`, and nothing is made.
+ * - A request made with an API key, a plain full-access one or an agent's at Full, is refused
+ *   before anything is planned, under the code that says only a sign-in and its passes ask, and
+ *   nothing is stored or made.
+ * - A key made but not read back is revoked at once; one that could not be revoked either ends
+ *   the request as a lost hand-over, the key left to find and revoke.
+ * - A person holding create-api-keys and nothing more approves their agent's request, and the key
+ *   may do only that.
  *
  * What separates a correct build from a plausible broken one: a hold that only happens on
  * production (the staging request would make the key at once), a refusal turned into a request
@@ -63,7 +70,9 @@ import type { ApprovedRunDeps } from "../../domains/agent-access/approvals/run-a
 import type { ApprovalItem } from "../../domains/agent-access/approvals/types";
 import type { AIAccessLevel } from "../../domains/ai/ai-contract";
 import { forgetAILock, recordAILock } from "../../domains/ai/ai-switch";
+import { grantTo } from "../../__tests__/fixtures/permission-holders";
 import { securityRows } from "../../domains/audit/__tests__/security-rows-fixture";
+import type { ApiKeyService } from "../../domains/auth/services/api-key-service";
 import { AI_ACCESS_META_KEY } from "../../domains/command-door/ai-access-level";
 import { effectiveAIAccessLevel } from "../../domains/command-door/ai-access-setting";
 import { heldRunEffects } from "../../domains/data/held-effects/end-held-run";
@@ -453,10 +462,7 @@ for (const dialect of getConfiguredTestDialects()) {
     });
 
     it("approved, makes Ada's agent key and answers it exactly once; the row, the door's answer, approvals get and the log never hold it", async () => {
-      const held = await ask("Deploy bot");
-      const id = (held.body.approval as { id: string }).id;
-
-      // Every line the site logs while the request is decided and run.
+      // Every line the site logs while the request is planned, held, decided and run.
       const logged: unknown[] = [];
       const before = getNextlyLogger();
       const capture = (entry: object) => void logged.push(entry);
@@ -473,16 +479,27 @@ for (const dialect of getConfiguredTestDialects()) {
         });
       }
       setNextlyLogger(into);
-      const approved = await (async () => {
+      const { held, planned, id, approved } = await (async () => {
         try {
           // The control: the capture sees what the site logs.
           getNextlyLogger().warn({ kind: "capture-control" });
-          return await decide(id, "ada", true);
+          // The plan alone, as a dry run asks for it, then the request held for the page.
+          const planned = await call(
+            "api-keys.request",
+            { name: "Deploy bot", tokenType: "read-only" },
+            tokens["ada-pass"],
+            true
+          );
+          const held = await ask("Deploy bot");
+          const id = (held.body.approval as { id: string }).id;
+          return { held, planned, id, approved: await decide(id, "ada", true) };
         } finally {
           setNextlyLogger(before);
         }
       })();
 
+      expect(planned.status, planned.text).toBeLessThan(500);
+      expect(held.status, held.text).toBe(202);
       expect(approved.status, approved.text).toBe(200);
       expect(approved.cache).toContain("no-store");
       const item = approved.body.item as {
@@ -619,6 +636,150 @@ for (const dialect of getConfiguredTestDialects()) {
       expect(
         (reread.body.operations as { handsOver?: boolean }[])[0]?.handsOver
       ).toBe(true);
+    });
+
+    /** Ada's key, made as the key routes make one, for the door to be called with. */
+    async function keyOfAda(
+      name: string,
+      more: { forAgent?: boolean; expiresIn?: "30d" | "unlimited" } = {}
+    ): Promise<string> {
+      const made = await keyService().createApiKey("ada", {
+        name,
+        tokenType: "full-access",
+        expiresIn: more.expiresIn ?? "unlimited",
+        ...(more.forAgent === undefined ? {} : { forAgent: more.forAgent }),
+      });
+      return made.key;
+    }
+
+    /** The site's key service, the one a run's keys are made through. */
+    function keyService(): ApiKeyService {
+      return t.getService("apiKeyService") as ApiKeyService;
+    }
+
+    it.each([
+      ["a full-access API key holding create-api-keys", {}],
+      [
+        "an agent's full-access API key at AI access Full",
+        { forAgent: true, expiresIn: "30d" } as const,
+      ],
+    ])(
+      "refuses a request made with %s before anything is planned, saying who may ask, and makes nothing",
+      async (_case, kind) => {
+        const key = await keyOfAda(`Caller key ${Math.random()}`, kind);
+        const keysBefore = (await keysOfAda()).length;
+        const requestsBefore = (await storedRows()).length;
+
+        const refused = await call(
+          "api-keys.request",
+          { name: "Asked with a key", tokenType: "read-only" },
+          key
+        );
+
+        expect(refused.status, refused.text).toBeLessThan(500);
+        expect(codeOf(refused), refused.text).toBe(
+          "APPROVAL_REQUESTS_NEED_SIGN_IN"
+        );
+        expect((await keysOfAda()).length).toBe(keysBefore);
+        expect((await storedRows()).length).toBe(requestsBefore);
+      }
+    );
+
+    it("revokes a key it made but could not read back, and answers no key", async () => {
+      const held = await ask("Unread key");
+      const id = (held.body.approval as { id: string }).id;
+      // The key's row is written; the read after it finds nothing.
+      vi.spyOn(keyService(), "getApiKeyById").mockResolvedValueOnce(null);
+
+      const approved = await decide(id, "ada", true);
+
+      expect(approved.text).not.toMatch(KEY_SHAPE);
+      expect(approved.text).not.toContain("handOver");
+      const [made] = (await keysOfAda()).filter(
+        row => row.name === "Unread key"
+      );
+      expect(made).toBeDefined();
+      expect(Boolean(made.isActive)).toBe(false);
+      expect((approved.body.item as { state: string }).state).toBe("failed");
+    });
+
+    it("ends as a lost hand-over a key it made and could neither read back nor revoke", async () => {
+      const held = await ask("Unrevoked key");
+      const id = (held.body.approval as { id: string }).id;
+      vi.spyOn(keyService(), "getApiKeyById").mockResolvedValueOnce(null);
+      vi.spyOn(keyService(), "revokeApiKey").mockRejectedValueOnce(
+        new Error("the database went away")
+      );
+
+      const approved = await decide(id, "ada", true);
+
+      expect(approved.text).not.toMatch(KEY_SHAPE);
+      expect(approved.body.item).toMatchObject({
+        state: "failed",
+        errorCode: "APPROVAL_RUN_INTERRUPTED",
+      });
+      // The key may be live: it is there to find and revoke.
+      const [made] = (await keysOfAda()).filter(
+        row => row.name === "Unrevoked key"
+      );
+      expect(Boolean(made?.isActive)).toBe(true);
+      vi.restoreAllMocks();
+      const reread = await read(id, "ada");
+      expect(reread.body.errorCode).toBe("APPROVAL_RUN_INTERRUPTED");
+      expect(
+        (reread.body.operations as { handsOver?: boolean }[])[0]?.handsOver
+      ).toBe(true);
+      expect(reread.text).not.toMatch(KEY_SHAPE);
+    });
+
+    it("lets a person who holds create-api-keys and nothing more approve their agent's request, and caps the key at their rights", async () => {
+      await account(t, "bo", "Bo", minute(3));
+      await grantTo(t, "bo", "create", ["api-keys"]);
+      await signIn("bo");
+      sessions.bo = await sessionOf("bo");
+
+      const held = await call(
+        "api-keys.request",
+        { name: "Bo's bot", tokenType: "full-access" },
+        tokens["bo-pass"]
+      );
+      expect(held.status, held.text).toBe(202);
+      const id = (held.body.approval as { id: string }).id;
+      // The plan names the key's rights in full: Bo's one permission.
+      const asked = await read(id, "bo");
+      expect(asked.text).toContain("create-api-keys (1 permission)");
+
+      const approved = await decide(id, "bo", true);
+
+      expect(approved.status, approved.text).toBe(200);
+      const key =
+        (approved.body.item as { handOver?: { key: string } }).handOver?.key ??
+        "";
+      expect(key).toMatch(KEY_SHAPE);
+      const { apiKeys } = apiKeyTables(t.adapter.dialect);
+      const [made] = await (t.adapter.getDrizzle() as unknown as SelectAllDb)
+        .select()
+        .from(apiKeys)
+        .where(eq(apiKeys.userId, "bo"));
+      expect(made).toMatchObject({
+        name: "Bo's bot",
+        tokenType: "full-access",
+      });
+      expect(Boolean(made?.forAgent)).toBe(true);
+      // What the key may do, as a call made with it is judged: Bo's one permission, no more.
+      const judged = await requireApiKeyAuth(
+        new Request(`${SITE}/api/collections`, {
+          headers: { authorization: `Bearer ${key}` },
+        })
+      );
+      expect(judged).toMatchObject({
+        userId: "bo",
+        forAgent: true,
+        keyHoldsSuperAdmin: false,
+      });
+      expect((judged as { permissions: string[] }).permissions).toEqual([
+        "create-api-keys",
+      ]);
     });
 
     it("tells another admin the request isn't theirs, and lets them decide nothing", async () => {

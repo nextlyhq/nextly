@@ -377,13 +377,66 @@ async function savedProgress(
   return deps.requests.get(row.id);
 }
 
+/** What running a claimed request's items shares from one item to the next. */
+interface InlineRun {
+  readonly deps: ApprovedRunDeps;
+  /** Each item's result, in order, as the request keeps it. */
+  readonly results: ApprovalItemResult[];
+  readonly onHandOver: HandOverReceiver | undefined;
+  /**
+   * Set once an item that hands a secret over has run on, so any failure
+   * after it ends the request as a lost hand-over.
+   */
+  handOverAtStake: boolean;
+}
+
+/** How one item's run left the request: the row as saved, to go on from, or its end. */
+type ItemStep =
+  | { readonly next: ApprovalRequestRow }
+  | { readonly end: ApprovalRunEnd | null };
+
+/**
+ * Run `item` of the request as `row` reads it: marked started, run, its result
+ * saved, and the secret it handed over given on only once that save went
+ * through. Ends the request where the item does not go on, where the request
+ * moved under the run (null), or where its key may have been made but was
+ * neither confirmed nor revoked (a lost hand-over).
+ */
+async function runItem(
+  run: InlineRun,
+  runner: ItemRunner,
+  row: ApprovalRequestRow,
+  item: ApprovalItem
+): Promise<ItemStep> {
+  const { deps, results } = run;
+  const started = await savedProgress(deps, row, [
+    ...results,
+    startedResult(item),
+  ]);
+  if (started === null) return { end: null };
+  const outcome = await runner.run(item);
+  results.push(itemResultOf(item, outcome));
+  if (item.handsOver === true && wentOn(outcome)) run.handOverAtStake = true;
+  if (item.handsOver === true && keyUnconfirmed(outcome)) {
+    return { end: lostHandOverEnd(results) };
+  }
+  const saved = await savedProgress(deps, started, results);
+  // A secret handed over whose result could not be saved is lost: the
+  // request is settled as interrupted, and the page says the key may have
+  // been made, so the secret never rides on an error.
+  if (saved === null) return { end: null };
+  if (outcome.handOver !== undefined) run.onHandOver?.(outcome.handOver);
+  return wentOn(outcome) ? { next: saved } : { end: stoppedEnd(results) };
+}
+
 /**
  * Run every item of the claimed request in order, stopping at the first that
  * does not go on: its end, or null where the request moved under the run.
  * Each item is marked started before it runs and its result saved after, so
  * a run that stops part-way leaves what it did on the request, and the
  * request is settled from it rather than left running (`abandonedEnd`). A
- * failure outside any item's run ends it failed with the items that ran.
+ * failure outside any item's run ends it failed with the items that ran, or,
+ * after an item that hands a secret over ran on, as a lost hand-over.
  */
 async function runInline(
   deps: ApprovedRunDeps,
@@ -391,30 +444,61 @@ async function runInline(
   onHandOver: HandOverReceiver | undefined
 ): Promise<ApprovalRunEnd | null> {
   const results: ApprovalItemResult[] = [];
+  const run: InlineRun = {
+    deps,
+    results,
+    onHandOver,
+    handOverAtStake: false,
+  };
   try {
     const runner = await itemRunnerFor(deps, claimed, "page-decision");
     const stale = await runner.check();
     if (stale !== null) return stale;
-    let row: ApprovalRequestRow | null = claimed;
+    let row = claimed;
     for (const item of claimed.items) {
-      row = await savedProgress(deps, row, [...results, startedResult(item)]);
-      if (row === null) return null;
-      const outcome = await runner.run(item);
-      results.push(itemResultOf(item, outcome));
-      row = await savedProgress(deps, row, results);
-      // A secret handed over whose result could not be saved is lost: the
-      // request is settled as interrupted, and the page says the key may
-      // have been made, so the secret never rides on an error.
-      if (row === null) return null;
-      if (outcome.handOver !== undefined) onHandOver?.(outcome.handOver);
-      if (!wentOn(outcome)) return stoppedEnd(results);
+      const step = await runItem(run, runner, row, item);
+      if ("end" in step) return step.end;
+      row = step.next;
     }
     return { state: "ran", result: results, errorCode: null };
   } catch (error) {
+    // After an item that hands a secret over ran on (its result's save
+    // threw): the secret was never handed over, so the request ends as a lost
+    // hand-over, whose page says the key may have been made.
+    if (run.handOverAtStake) return lostHandOverEnd(results);
     // Outside any item's run (the caller could not be read, the list could
     // not be built, a save failed): nothing ran past it.
     return failedEnd(results, error);
   }
+}
+
+/**
+ * Whether an item's run failed with a key that may have been made: written,
+ * then neither read back nor revoked (`API_KEY_UNCONFIRMED`).
+ */
+function keyUnconfirmed(outcome: OperationRunOutcome): boolean {
+  return (
+    outcome.status === "failed" &&
+    NextlyError.is(outcome.error) &&
+    outcome.error.code === "API_KEY_UNCONFIRMED"
+  );
+}
+
+/**
+ * How a request ends whose hand-over was lost: a secret its run may have made
+ * that the page will never show. Interrupted, as a run that stopped part-way
+ * ends, which is how the page tells a lost hand-over (with the item that
+ * hands over): it says the key may have been made, to check API keys and
+ * revoke it. The secret is never on it.
+ */
+function lostHandOverEnd(
+  results: readonly ApprovalItemResult[]
+): ApprovalRunEnd {
+  return {
+    state: "failed",
+    result: [...results],
+    errorCode: APPROVAL_RUN_INTERRUPTED,
+  };
 }
 
 /**

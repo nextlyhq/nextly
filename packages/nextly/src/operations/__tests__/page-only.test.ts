@@ -17,6 +17,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
 import { CliError } from "../../cli/errors/cli-error";
+import { NextlyError } from "../../errors/nextly-error";
 import type {
   OperationApiKeysContext,
   OperationContext,
@@ -233,6 +234,19 @@ describe("a secret a run hands over", () => {
 
     expect(outcome.status).toBe("failed");
     expect(outcome.handOver).toBeUndefined();
+    // The failure names the approved request for the operator, in the log alone.
+    expect(
+      NextlyError.is(outcome.error) && outcome.error.logContext
+    ).toMatchObject({
+      reason: "operation-handed-over-twice",
+      requestId: "r-1",
+    });
+  });
+
+  it("names its approved request to the operation's own code", async () => {
+    const op = keyRequest();
+    await (await listOf(op)).run(request(op, fromPage), deps());
+    expect(seen.run?.approvedRequestId).toBe("r-1");
   });
 
   it("can't be handed over, nor a key made, by an operation that does not declare it", async () => {
