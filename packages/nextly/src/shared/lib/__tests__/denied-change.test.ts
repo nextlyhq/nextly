@@ -914,6 +914,47 @@ describe("keepDeniedAtStored keeps what the writer may not read", () => {
     }
   );
 
+  // An instance under another id is another instance, in either shape: what the stored one hides
+  // is its own, and none of it is put on the instance that replaces it.
+  it.each([
+    ["by itself, stored in a list of one", "list", "one"],
+    ["in a list of one, stored by itself", "one", "list"],
+    ["by itself, stored by itself", "one", "one"],
+  ])(
+    "puts no hidden field on another instance the update sends %s",
+    async (_how, storedAs, sentAs) => {
+      const quote = (id: string, more: Record<string, unknown>) => ({
+        [currentFieldGroupTypeKey]: "quote",
+        id,
+        ...more,
+      });
+      const shaped = (shape: string, value: Record<string, unknown>) =>
+        shape === "list" ? [value] : value;
+      const stored = {
+        meta: {
+          lead: shaped(storedAs, quote("q1", { words: "a", secret: "s" })),
+        },
+      };
+      const hidesSecret = (document: Record<string, unknown>) => {
+        const lead = (document.meta as { lead?: unknown } | undefined)?.lead;
+        const instance = (Array.isArray(lead) ? lead[0] : lead) as
+          | Record<string, unknown>
+          | undefined;
+        if (instance) delete instance.secret;
+        return Promise.resolve();
+      };
+      const kept = await saved(
+        { meta: { lead: shaped(sentAs, quote("q2", { words: "new" })) } },
+        stored,
+        hidesSecret
+      );
+      const lead = (kept.meta as { lead: unknown }).lead;
+      expect(Array.isArray(lead) ? lead[0] : lead).toEqual(
+        quote("q2", { words: "new" })
+      );
+    }
+  );
+
   // A read rule reads the stored document as a read serves it: one that looks into a sibling
   // instance in its list still hides what it hides when the update sends that instance by itself.
   it("keeps a value a rule hides by a sibling instance read in its stored shape", async () => {
