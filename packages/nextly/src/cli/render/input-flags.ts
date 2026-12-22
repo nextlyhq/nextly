@@ -209,6 +209,20 @@ function inputShapeOf(input: unknown): InputShape {
  * The flag for the field `name`: its words in lower case with hyphens (`postId` is `--post-id`),
  * or undefined for a name a flag can't spell back to it, given through `--data` instead.
  */
+/**
+ * The flag a secret field's value is read from standard input by: `--<field>-stdin`, or
+ * `--secret-stdin` for a field no flag can carry. The one derivation the command line and the
+ * commands document both use, so the document never names a flag the command lacks.
+ */
+export function secretStdinFlag(field: string): string {
+  return `${secretFlagBase(field)}-stdin`;
+}
+
+/** A secret field's own flag, declared only to be refused, and the base of its `-stdin` flag. */
+function secretFlagBase(field: string): string {
+  return flagFor(field) ?? "--secret";
+}
+
 function flagFor(name: string): string | undefined {
   if (!/^[a-z][a-zA-Z0-9]*$/.test(name)) return undefined;
   const flag = `--${name.replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`)}`;
@@ -305,9 +319,9 @@ export function addInputFlags(
       ? addFieldFlags(command, shape, new Set(positional), secretFields)
       : new Map<string, string>();
   const secrets = (operation.secretInputs ?? []).map(each => {
-    const flag = flagFor(each.field) ?? "--secret";
+    const flag = secretFlagBase(each.field);
     const option = new Option(
-      `${flag}-stdin`,
+      secretStdinFlag(each.field),
       INPUT_FLAG_HELP.secret(each.field, each.env)
     );
     command.addOption(option);
@@ -511,7 +525,7 @@ function refuseSecretsInData(
     named
       .map(
         secret =>
-          `"${secret.field}" is secret, so it is never taken in --data. Give it on standard input with ${flagFor(secret.field) ?? "--secret"}-stdin, or set ${secret.env}. If it reached your shell history, replace it.`
+          `"${secret.field}" is secret, so it is never taken in --data. Give it on standard input with ${secretStdinFlag(secret.field)}, or set ${secret.env}. If it reached your shell history, replace it.`
       )
       .join(" "),
     { secret: named.map(secret => secret.field) }

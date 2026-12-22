@@ -16,7 +16,10 @@
  */
 import { z } from "zod";
 
-import { publishedJsonSchema } from "../../../cli/render/input-flags";
+import {
+  publishedJsonSchema,
+  secretStdinFlag,
+} from "../../../cli/render/input-flags";
 import type { HandCommand } from "../../../cli/render/program-commands";
 import { SHARED_EXIT_CODES } from "../../definition";
 import type { ListedOperation } from "../../list";
@@ -256,7 +259,7 @@ export function operationEntry(op: ListedOperation): CommandEntry {
       : {
           secretInputs: (op.secretInputs ?? []).map(secret => ({
             field: secret.field,
-            stdinFlag: stdinFlagOf(secret.field),
+            stdinFlag: secretStdinFlag(secret.field),
             env: secret.env,
           })),
         }),
@@ -269,11 +272,6 @@ export function operationEntry(op: ListedOperation): CommandEntry {
     stability: op.stability,
     toolName: op.toolName ?? derivedToolName(op.command),
   };
-}
-
-/** The flag a secret field is read from standard input by: `--<field>-stdin`. */
-function stdinFlagOf(field: string): string {
-  return `--${field.replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`)}-stdin`;
 }
 
 /**
@@ -292,7 +290,7 @@ function withSecretsFromStdin(
   for (const secret of secrets) {
     if (secret.field in shown) {
       shown[secret.field] =
-        `<from standard input: ${stdinFlagOf(secret.field)}, or ${secret.env}>`;
+        `<from standard input: ${secretStdinFlag(secret.field)}, or ${secret.env}>`;
     }
   }
   return shown;
