@@ -8,6 +8,7 @@ import {
   decodeQueueCursor,
   defaultTextOf,
   encodeQueueCursor,
+  fieldsHeldToUnits,
   hasNestedTexts,
   queueUnitState,
   readableInRead,
@@ -576,5 +577,65 @@ describe("whether a kind's texts nest", () => {
       ])
     ).toBe(false);
     expect(hasNestedTexts(undefined)).toBe(false);
+  });
+});
+
+describe("the queue's fields held to their units", () => {
+  const schema = [
+    { name: "title", type: "text" },
+    { name: "steps", type: "repeater", fields: [{ name: "label" }] },
+  ];
+
+  it("keeps a top-level text's field as the per-field classification answered it", () => {
+    const title = {
+      name: "title",
+      label: "Title",
+      state: "mayBeOutOfDate" as const,
+    };
+    expect(fieldsHeldToUnits([title], schema, new Map())).toEqual([title]);
+  });
+
+  it("keeps a nested field only maybe out of date, which no record names a text for", () => {
+    const steps = {
+      name: "steps",
+      label: "Steps",
+      state: "mayBeOutOfDate" as const,
+    };
+    expect(fieldsHeldToUnits([steps], schema, new Map())).toEqual([steps]);
+  });
+
+  it("drops a nested field whose readable texts hold no work", () => {
+    expect(
+      fieldsHeldToUnits(
+        [
+          {
+            name: "steps",
+            label: "Steps",
+            state: "outOfDate",
+            origin: "person",
+            sourceLocale: "en",
+          },
+        ],
+        schema,
+        new Map()
+      )
+    ).toEqual([]);
+  });
+
+  it("gives a nested field its texts' state, and no record of its own", () => {
+    expect(
+      fieldsHeldToUnits(
+        [
+          {
+            name: "steps",
+            label: "Steps",
+            state: "outOfDate",
+            origin: "person",
+          },
+        ],
+        schema,
+        new Map([["steps", ["outOfDate", "missing"] as const]])
+      )
+    ).toEqual([{ name: "steps", label: "Steps", state: "missing" }]);
   });
 });

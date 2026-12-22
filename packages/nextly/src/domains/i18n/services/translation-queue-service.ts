@@ -18,6 +18,8 @@ import type { TranslationUnit } from "../pipeline/document-units";
 import type { UnitAddress } from "../pipeline/unit-address";
 import { unitValueIn, unitWithheld } from "../pipeline/unit-value";
 import type {
+  QueueCounts,
+  QueueDocument,
   QueueField,
   QueueUnit,
   QueueUnitState,
@@ -386,8 +388,9 @@ export function queueUnitsOf(args: {
   fields: readonly unknown[] | undefined;
   /** The top-level fields a draft stands in for in the worked-on language. */
   drafted?: ReadonlySet<string>;
-}): QueueUnit[] {
+}): { units: QueueUnit[]; byField: Map<string, QueueUnitState[]> } {
   const out: QueueUnit[] = [];
+  const byField = new Map<string, QueueUnitState[]>();
   for (const unit of args.units) {
     const state = queueUnitState(
       unit,
@@ -396,6 +399,8 @@ export function queueUnitsOf(args: {
       args.drafted?.has(unit.address[0].field) ?? false
     );
     if (state === null) continue;
+    const field = unit.address[0].field;
+    byField.set(field, [...(byField.get(field) ?? []), state]);
     out.push({
       path: unit.path,
       label: unitLabel(args.fields, unit.address),
@@ -407,7 +412,7 @@ export function queueUnitsOf(args: {
         : { origin: unit.origin }),
     });
   }
-  return out;
+  return { units: out, byField };
 }
 
 /** The field types whose value holds texts of their own: a group, a row, a component, blocks. */
@@ -431,4 +436,66 @@ export function hasNestedTexts(
       field !== null &&
       NESTING_TYPES.has(String((field as { type?: unknown }).type))
   );
+}
+
+/**
+ * The most documents one count reads before it stops and says its numbers are a floor. Counting
+ * reads each candidate document as the caller, so its cost grows with the site; past this many,
+ * the count is marked inexact and the pages go on as before.
+ */
+export const QUEUE_COUNT_CAP = 2000;
+
+/** The rows one step of a count reads from a source. */
+export const QUEUE_COUNT_PAGE = 100;
+
+/** The texts of `documents` by state, added to `counts`. */
+export function tallyQueueUnits(
+  counts: Pick<QueueCounts, "missing" | "outOfDate">,
+  documents: readonly QueueDocument[]
+): void {
+  for (const document of documents) {
+    for (const unit of document.units ?? []) {
+      if (unit.state === "missing") counts.missing += 1;
+      else counts.outOfDate += 1;
+    }
+  }
+}
+
+/**
+ * The queue's fields, with each field whose texts nest held to its units: listed only where one
+ * of its texts the caller may read is work, in the state those texts give, and with no record of
+ * the field's own. The per-field classification reads a nested field's value and record whole, so
+ * a change to a text inside it the caller may not read would mark the whole field out of date and
+ * tell them that text moved. A top-level text's field stays as that classification answers it,
+ * and so does a field only maybe out of date: that hedge comes from the document's language,
+ * where no record names which text moved, and no unit can stand in for it.
+ */
+export function fieldsHeldToUnits(
+  fields: readonly QueueField[],
+  schemaFields: readonly unknown[] | undefined,
+  byField: ReadonlyMap<string, readonly QueueUnitState[]>
+): QueueField[] {
+  const nests = (name: string) =>
+    (schemaFields ?? []).some(
+      field =>
+        typeof field === "object" &&
+        field !== null &&
+        (field as { name?: unknown }).name === name &&
+        NESTING_TYPES.has(String((field as { type?: unknown }).type))
+    );
+  const out: QueueField[] = [];
+  for (const field of fields) {
+    if (!nests(field.name) || field.state === "mayBeOutOfDate") {
+      out.push(field);
+      continue;
+    }
+    const states = byField.get(field.name);
+    if (states === undefined || states.length === 0) continue;
+    out.push({
+      name: field.name,
+      label: field.label,
+      state: states.includes("missing") ? "missing" : "outOfDate",
+    });
+  }
+  return out;
 }

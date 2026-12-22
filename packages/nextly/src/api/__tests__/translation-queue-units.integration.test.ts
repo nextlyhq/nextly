@@ -22,6 +22,24 @@ vi.mock("../../auth/middleware", async importActual => {
   };
 });
 
+// The count's cap, lowered by the test of a count that stops short.
+const countCap = vi.hoisted(() => ({ value: undefined as number | undefined }));
+vi.mock(
+  "../../domains/i18n/services/translation-queue-service",
+  async importActual => {
+    const actual =
+      await importActual<
+        typeof import("../../domains/i18n/services/translation-queue-service")
+      >();
+    return {
+      ...actual,
+      get QUEUE_COUNT_CAP() {
+        return countCap.value ?? actual.QUEUE_COUNT_CAP;
+      },
+    };
+  }
+);
+
 import { userWhoMay } from "../../__tests__/fixtures/permission-holders";
 import { defineCollection, group, repeater, text } from "../../config";
 import type { DocumentCaller } from "../../domains/i18n/pipeline/document-access";
@@ -35,6 +53,7 @@ vi.setConfig({ testTimeout: 90_000, hookTimeout: 90_000 });
 
 let current: TestNextly | undefined;
 afterEach(async () => {
+  countCap.value = undefined;
   await current?.destroy();
   current = undefined;
 });
@@ -49,9 +68,16 @@ interface QueueUnit {
   state: string;
 }
 
+interface QueueCounts {
+  all: number;
+  missing: number;
+  outOfDate: number;
+  exact: boolean;
+}
+
 interface QueueBody {
   items: { collection: string; id: string; units?: QueueUnit[] }[];
-  meta: { nextCursor?: string };
+  meta: { nextCursor?: string; counts?: QueueCounts };
 }
 
 async function queue(query: string): Promise<QueueBody> {
@@ -87,6 +113,12 @@ async function boot(): Promise<TestNextly> {
         access: { read: () => true },
         fields: [
           text({ name: "title", localized: true }),
+          // A text no reader may read, at the top level.
+          text({
+            name: "note",
+            localized: true,
+            access: { read: () => false },
+          }),
           group({
             name: "seo",
             fields: [text({ name: "headline" }), text({ name: "description" })],
@@ -248,11 +280,16 @@ describe("the translation queue, per text at any depth", () => {
       steps: [{ label: "Install", secret: "internal" }],
     });
     const [row] = await stepIds(t, id);
-    // Everything the caller may read holds German; only the unreadable text is missing.
+    // Everything the caller may read holds German; only the unreadable text
+    // owes work: written in German, then moved on in English, so its German
+    // is out of date by its own record, which no default-language text decides.
     await save(t, id, "de", {
       title: "Einrichtung",
       seo: { headline: "Einrichten", description: "Wie" },
-      steps: [{ id: row, label: "Installieren" }],
+      steps: [{ id: row, label: "Installieren", secret: "intern" }],
+    });
+    await save(t, id, "en", {
+      steps: [{ id: row, label: "Install", secret: "internal, revised" }],
     });
 
     const { items } = await queue("locale=de&state=all");
@@ -310,6 +347,104 @@ describe("the translation queue, per text at any depth", () => {
     // The control: the document owes work at more than one depth.
     expect(owed.length).toBeGreaterThan(2);
     expect(listed).toEqual(owed);
+  });
+  it("counts each filter exactly as its pages hold, whichever filter is asked", async () => {
+    const t = await boot();
+    const ids: string[] = [];
+    for (const [n, de] of [
+      [1, { title: "Eins" }],
+      [2, { title: "Zwei", seo: { headline: "K", description: "B" } }],
+      [3, {}],
+    ] as const) {
+      const id = await guide(t, {
+        title: `Guide ${n}`,
+        seo: { headline: "H", description: "D" },
+        steps: [{ label: "Step" }],
+      });
+      ids.push(id);
+      if (Object.keys(de).length > 0) await save(t, id, "de", de);
+    }
+    // One English title moves on, so its German is out of date.
+    await save(t, ids[1], "en", { title: "Guide two" });
+
+    const unitsOver = async (state: string) =>
+      (await wholeQueue(`locale=de&state=${state}&limit=1`))
+        .flatMap(page => page.items)
+        .flatMap(item => item.units ?? []);
+    const first = await queue("locale=de&state=missing");
+    expect(first.meta.counts).toEqual({
+      all: (await unitsOver("all")).length,
+      missing: (await unitsOver("missing")).length,
+      outOfDate: (await unitsOver("outOfDate")).length,
+      exact: true,
+    });
+    // The control: there is work of both kinds, and more than one page of it.
+    expect(first.meta.counts?.missing).toBeGreaterThan(1);
+    expect(first.meta.counts?.outOfDate).toBe(1);
+    // The same numbers whichever filter the first page was asked under.
+    for (const state of ["all", "outOfDate"]) {
+      expect((await queue(`locale=de&state=${state}`)).meta.counts).toEqual(
+        first.meta.counts
+      );
+    }
+    // Only the first page of a run carries the counts.
+    const next = first.meta.nextCursor;
+    if (next !== undefined) {
+      expect(
+        (await queue(`locale=de&state=missing&cursor=${next}`)).meta.counts
+      ).toBeUndefined();
+    }
+  });
+
+  it("adds nothing to any count for a document whose only missing work is in a text the caller may not read", async () => {
+    const t = await boot();
+    // Everything the caller may read holds German; the unreadable note does not.
+    const hidden = await guide(t, {
+      title: "Hidden",
+      note: "Internal",
+      seo: { headline: "H", description: "D" },
+    });
+    await save(t, hidden, "de", {
+      title: "Versteckt",
+      seo: { headline: "K", description: "B" },
+    });
+    // The control: one readable text missing elsewhere.
+    const open = await guide(t, {
+      title: "Open",
+      seo: { headline: "H", description: "D" },
+    });
+    await save(t, open, "de", {
+      title: "Offen",
+      seo: { headline: "K" },
+    });
+
+    const { meta, items } = await queue("locale=de&state=all");
+    expect(items.map(item => item.id)).toEqual([open]);
+    expect(meta.counts).toEqual({
+      all: 1,
+      missing: 1,
+      outOfDate: 0,
+      exact: true,
+    });
+  });
+
+  it("says its counts are a floor past the cap, and pages on all the same", async () => {
+    const t = await boot();
+    for (const n of [1, 2, 3]) {
+      const id = await guide(t, {
+        title: `Guide ${n}`,
+        seo: { headline: "H", description: "D" },
+      });
+      await save(t, id, "de", { title: `Anleitung ${n}` });
+    }
+    countCap.value = 2;
+
+    const pages = await wholeQueue("locale=de&state=missing&limit=1");
+    expect(pages[0].meta.counts?.exact).toBe(false);
+    // Two documents read, each owing its group's two texts.
+    expect(pages[0].meta.counts?.missing).toBe(4);
+    // Every document is still served, page by page.
+    expect(pages.flatMap(page => page.items)).toHaveLength(3);
   });
 });
 
