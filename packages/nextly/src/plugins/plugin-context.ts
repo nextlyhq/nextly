@@ -27,6 +27,7 @@ import {
 } from "../api/subject-events";
 import { runWithCallerScope } from "../auth/caller-scope";
 import { runAsPrincipal } from "../auth/principal-scope";
+import { withTransactionBounds } from "../database/transaction-bounds";
 import type { NextlyServiceConfig } from "../di/register";
 import { registrationMode, startPurpose } from "../di/registration-mode";
 import type { CollectionRegistryService } from "../domains/collections/services/collection-registry-service";
@@ -518,14 +519,14 @@ function buildPluginDatabase(
     // On SQLite it also runs marked as a plugin transaction, as `raw`'s does:
     // a service called inside nests as a savepoint, defers what follows its
     // write until the commit, and refuses what a rollback could not undo.
-    // Through the adapter, which keeps the bounds for the calling flow, so
-    // the transactions the core services open inside `work` take them too.
-    withTransactionBounds: (bounds, work) => {
-      const transactions = adapter();
-      return transactions.withTransactionBounds === undefined
-        ? work()
-        : transactions.withTransactionBounds(bounds, work);
-    },
+    // The same scope as `withTransactionBounds` from `nextly`: the bounds
+    // are kept for the calling flow and read as each transaction opens, so
+    // the transactions the core services open inside `work` take them too,
+    // even before the services are registered (the start-up passes), and a
+    // route's or the Direct API's defaults opened inside fill only what the
+    // plugin left out.
+    withTransactionBounds: (bounds, work) =>
+      withTransactionBounds(bounds, work),
     transaction: (fn, options) => {
       const run = (tx: AdapterTransactionHandles) => fn(handlesOf(tx));
       const transactions = adapter();

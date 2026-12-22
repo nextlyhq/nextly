@@ -91,6 +91,7 @@
     "database-dialect-invalid",
     "database-dialect-unknown",
     "database-file-busy",
+    "database-login-refused-unencrypted",
     "database-not-baselined",
     "database-settings-disagree",
     "database-unreachable",

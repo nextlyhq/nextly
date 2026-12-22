@@ -1,6 +1,8 @@
 import {
   isDatabaseBusy,
   isDbError,
+  isTransactionEndedByDatabase,
+  toDbError,
   type DbErrorKind,
 } from "../database/errors";
 
@@ -74,6 +76,14 @@ const DB_ERROR_MAPPING = {
     publicMessage: genericPublicMessage("DATABASE_BUSY"),
     publicData: { retryAfterSeconds: DATABASE_BUSY_RETRY_AFTER_SECONDS },
   },
+  // Ended by the database's idle bound, so the work rolled back whole; the
+  // detail (which bound, how long) stays in the log.
+  "transaction-ended": {
+    code: "SERVICE_UNAVAILABLE",
+    statusCode: NEXTLY_ERROR_STATUS.SERVICE_UNAVAILABLE,
+    publicMessage:
+      "This save took too long and was cancelled. Nothing was saved. Try again.",
+  },
   timeout: {
     code: "DATABASE_ERROR",
     statusCode: 500,
@@ -146,6 +156,20 @@ function hasBrand(value: unknown): boolean {
   }
   return (value as Record<symbol, unknown>)[NEXTLY_ERROR_BRAND] === true;
 }
+
+/**
+ * What a refusal of a group's delete, restore or emptying says
+ * (`trashGroupNotGranted`): why, in the act's own words, and never which
+ * collections, one of which the caller may not be allowed to read.
+ */
+const TRASH_GROUP_REFUSALS = {
+  delete:
+    "Deleting this entry would also delete entries in other collections, and deleting them needs permission to delete those collections too, so nothing was deleted.",
+  restore:
+    "This entry was deleted together with entries in other collections, which a restore brings back with it, and restoring them needs permission to restore those collections too.",
+  empty:
+    "An entry this would remove for good was deleted together with entries in other collections, which go for good with it, and removing them needs permission to empty those collections too, so nothing was removed.",
+} as const;
 
 /**
  * Unified error class for Nextly. Used at every throw site across services,
@@ -470,6 +494,26 @@ export class NextlyError extends Error {
             `Its data is kept. To change it, add the plugin back to nextly.config.ts.`,
       publicData: { kind: opts.kind, slug: opts.slug },
       logContext: { kind: opts.kind, slug: opts.slug, ...opts.logContext },
+    });
+  }
+
+  /**
+   * A delete, restore or emptying of an entry that goes together with
+   * entries of other collections (those a relation deletes with it), by a
+   * caller who may not do the same to one of those collections. The group
+   * is deleted, restored or removed for good whole or not at all, so each
+   * needs the caller's permission on every collection in it. Forbidden, and
+   * the message says why without naming the collections, one of which the
+   * caller may not be allowed to read; they go to the log.
+   */
+  static trashGroupNotGranted(opts: {
+    action: "delete" | "restore" | "empty";
+    logContext?: Record<string, unknown>;
+  }): NextlyError {
+    return new NextlyError({
+      code: "FORBIDDEN",
+      publicMessage: TRASH_GROUP_REFUSALS[opts.action],
+      logContext: opts.logContext,
     });
   }
 
@@ -1031,8 +1075,9 @@ export class NextlyError extends Error {
   /**
    * What a request boundary answers with for a thrown value that is not a
    * NextlyError: "database busy" when the request waited out its bound for a
-   * connection, which is retryable and no fault of the server's code, and an
-   * internal error for anything else.
+   * connection or a lock, which is retryable and no fault of the server's
+   * code, a cancelled save when the database ended its transaction left idle
+   * (`databaseAnswerFor`), and an internal error for anything else.
    *
    * The busy case has to be read here because it usually arrives raw:
    * `withDbErrors` converts only DbErrors, so a driver's error passes through
@@ -1057,10 +1102,31 @@ export class NextlyError extends Error {
    * internal error as its fallback.
    */
   static busyOr(error: unknown, otherwise: () => NextlyError): NextlyError {
-    if (!isDatabaseBusy(error)) return otherwise();
-    return NextlyError.databaseBusy({
-      cause: error instanceof Error ? error : undefined,
-    });
+    return NextlyError.databaseAnswerFor(error) ?? otherwise();
+  }
+
+  /**
+   * The answer a raw database failure is known to deserve, wherever a
+   * boundary meets it, or undefined for one that is simply unexpected:
+   * - "database busy" (DATABASE_BUSY, retryable) when a connection or a lock
+   *   waited out its bound;
+   * - a cancelled save (SERVICE_UNAVAILABLE, "nothing was saved") when the
+   *   database ended a transaction left idle past its bound. Only PostgreSQL
+   *   has that bound, so its classification reads the error.
+   *
+   * The one rule `busyOr`, `fromUnexpected` and the service envelope share,
+   * so a request answers a bound the same way on every path.
+   */
+  static databaseAnswerFor(error: unknown): NextlyError | undefined {
+    if (isTransactionEndedByDatabase(error)) {
+      return NextlyError.fromDatabaseError(toDbError("postgresql", error));
+    }
+    if (isDatabaseBusy(error)) {
+      return NextlyError.databaseBusy({
+        cause: error instanceof Error ? error : undefined,
+      });
+    }
+    return undefined;
   }
 
   static internal(opts?: {
