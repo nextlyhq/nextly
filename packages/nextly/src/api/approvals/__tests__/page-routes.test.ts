@@ -64,7 +64,7 @@ function row(
     credentialId: "pass-1",
     credentialFamilyId: "sign-in-1",
     agentName: "Build agent",
-    door: "command",
+    door: "site",
     machine: "Ada's laptop",
     environment: "production",
     items: [item],
