@@ -4,9 +4,9 @@
  * generic API.
  *
  * - Reading (the instructions and a part's history) asks for "Manage AI
- *   settings", which sees every part, or "Use AI", which sees only the
- *   instructions for content its holder may read: no brand voice and no
- *   protected terms.
+ *   settings", which sees every part, or "Use AI", which sees the brand
+ *   voice and the instructions for collections and Singles its holder may
+ *   read, never the protected terms or a field's instruction.
  * - Changing asks for "Manage AI settings", in the route itself. A change is
  *   checked before anything is stored, written as the system with the
  *   person as the version's author, and one activity-log row says who
@@ -85,10 +85,9 @@ function refused(message: string, reason: string): NextlyError {
 }
 
 /**
- * What a reader of the instructions may see. A holder of "Manage AI
- * settings" sees every part. A holder of "Use AI" alone sees only the
- * instructions for the collections and Singles they may read: not the brand
- * voice, not the protected terms, and nothing of content they can't read.
+ * Who reads the instructions: a holder of "Manage AI settings", who sees
+ * every part, or a holder of "Use AI" alone, who sees what {@link maySee}
+ * allows, asked per collection or Single they may read.
  */
 type InstructionsReader =
   | { readonly all: true }
@@ -127,13 +126,41 @@ async function readerOf(ctx: PluginRouteContext): Promise<InstructionsReader> {
   });
 }
 
+/** One part of the instructions, as a reader is asked about it. */
+interface Part {
+  readonly kind: InstructionKind;
+  /** An instruction's collection or Single, and its field or null. */
+  readonly collection: string | null;
+  readonly field: string | null;
+}
+
+/**
+ * Whether `reader` may see `part`, the one rule every read route asks. A
+ * holder of "Use AI" alone sees the brand voice (the site's tone, which
+ * shapes every run they start), never the protected terms (they can name
+ * products not yet released), and the instruction for a collection or
+ * Single they may read. Not a field's instruction: whether a field may be
+ * read is decided by its own read rules, entry by entry, which a plugin
+ * can't ask for a field on its own, so a field's instruction stays with
+ * those who manage the AI settings. A run still sends it when the run's
+ * content read let the field through.
+ */
+async function maySee(
+  reader: InstructionsReader,
+  part: Part
+): Promise<boolean> {
+  if (reader.all) return true;
+  if (part.kind === "brand-voice") return true;
+  if (part.kind !== "instruction" || part.collection === null) return false;
+  return part.field === null && (await reader.mayRead(part.collection));
+}
+
 /** Refuses a part the reader may not see: a plain refusal, never the part. */
 async function requirePart(
   reader: InstructionsReader,
-  collection: string | null
+  part: Part
 ): Promise<void> {
-  if (reader.all) return;
-  if (collection !== null && (await reader.mayRead(collection))) return;
+  if (await maySee(reader, part)) return;
   throw NextlyError.forbidden({
     logContext: { reason: "ai-instructions-part-refused" },
   });
@@ -220,12 +247,9 @@ async function instructionsFor(
   for (const row of rows) {
     const collection = row.kind === "instruction" ? row.contentType : null;
     if (collection === null) continue;
-    if (reader.all || (await reader.mayRead(collection))) {
-      listed.push({
-        collection,
-        field: row.field || null,
-        text: row.text ?? "",
-      });
+    const field = row.field || null;
+    if (await maySee(reader, { kind: "instruction", collection, field })) {
+      listed.push({ collection, field, text: row.text ?? "" });
     }
   }
   return listed;
@@ -233,9 +257,9 @@ async function instructionsFor(
 
 /**
  * The instructions as the screen reads them, and the limits: every part
- * for a reader who sees all (`access: "all"`), and otherwise only the
- * instructions for collections and Singles the reader may read
- * (`access: "readable"`), with no brand voice or terms.
+ * for a reader who sees all (`access: "all"`), and otherwise the brand
+ * voice and what {@link maySee} allows (`access: "readable"`), with no
+ * terms.
  */
 async function readInstructions(
   ctx: PluginRouteContext,
@@ -249,10 +273,13 @@ async function readInstructions(
     termMaxLength: AI_PROTECTED_TERM_MAX_LENGTH,
     termsMaxLength: AI_PROTECTED_TERMS_MAX_LENGTH,
   };
-  if (!reader.all) return { access: "readable", instructions, limits };
+  const brandVoice = at(BRAND_VOICE_KEY)?.text ?? "";
+  if (!reader.all) {
+    return { access: "readable", brandVoice, instructions, limits };
+  }
   return {
     access: "all",
-    brandVoice: at(BRAND_VOICE_KEY)?.text ?? "",
+    brandVoice,
     protectedTerms: at(PROTECTED_TERMS_KEY)?.terms ?? [],
     instructions,
     limits,
@@ -263,20 +290,19 @@ async function readInstructions(
  * The key a history or version read names: one part, by `?part=` and, for
  * an instruction, its target.
  */
-function historyPart(req: Request): {
-  readonly key: string;
-  /** The instruction's collection or Single; null for the brand voice and terms. */
-  readonly collection: string | null;
-} {
+function historyPart(req: Request): Part & { readonly key: string } {
   const query = new URL(req.url).searchParams;
   const part = query.get("part");
-  if (part === "brand-voice") return { key: BRAND_VOICE_KEY, collection: null };
+  const none = { collection: null, field: null };
+  if (part === "brand-voice") {
+    return { key: BRAND_VOICE_KEY, kind: "brand-voice", ...none };
+  }
   if (part === "protected-terms") {
-    return { key: PROTECTED_TERMS_KEY, collection: null };
+    return { key: PROTECTED_TERMS_KEY, kind: "protected-terms", ...none };
   }
   if (part === "instruction") {
     const target = wellFormedTarget(queryTarget(req));
-    return { key: instructionKey(target), collection: target.collection };
+    return { key: instructionKey(target), kind: "instruction", ...target };
   }
   throw refused(
     "Say which part's history to read: brand-voice, protected-terms or instruction.",
@@ -303,7 +329,7 @@ export function instructionsRoutes(): PluginRoute[] {
       handler: async (req, ctx) => {
         const reader = await readerOf(ctx);
         const part = historyPart(req);
-        await requirePart(reader, part.collection);
+        await requirePart(reader, part);
         const versions = await instructionsStore(ctx).history(part.key);
         return respondList(
           [...versions],
@@ -326,7 +352,7 @@ export function instructionsRoutes(): PluginRoute[] {
       handler: async (req, ctx) => {
         const reader = await readerOf(ctx);
         const part = historyPart(req);
-        await requirePart(reader, part.collection);
+        await requirePart(reader, part);
         const versionNo = Number(new URL(req.url).searchParams.get("version"));
         if (!Number.isInteger(versionNo) || versionNo < 1) {
           throw refused(

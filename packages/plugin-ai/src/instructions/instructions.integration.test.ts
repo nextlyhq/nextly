@@ -5,9 +5,9 @@
  *   protected terms or an instruction is a version of its own, by the
  *   person who saved it, and a save that changes nothing adds no version
  *   and no activity-log row;
- * - read in full by holders of "Manage AI settings", and by holders of
- *   "Use AI" only for the content they may read (no brand voice, no
- *   terms); changed only by holders of "Manage AI settings": a person who
+ * - read in full by holders of "Manage AI settings"; holders of "Use AI"
+ *   read the brand voice and the instructions of collections they may
+ *   read, never the terms or a field's instruction; changed only by holders of "Manage AI settings": a person who
  *   may use AI, an Editor,
  *   and a person holding every one of the collection's own permissions
  *   change nothing through the plugin's routes or core's REST API;
@@ -235,7 +235,7 @@ describe.each(getConfiguredTestDialects())(
     );
 
     it(
-      "shows a holder of Manage AI settings every part, a holder of Use AI only the instructions for content they may read, and refuses everyone else",
+      "shows a holder of Manage AI settings every part, a holder of Use AI the brand voice and the instructions of collections they may read, and refuses everyone else",
       async () => {
         // An instruction for pages, which only some readers may read.
         expect(
@@ -287,26 +287,35 @@ describe.each(getConfiguredTestDialects())(
           limits,
         });
 
-        // To a holder of Use AI who may read posts: the posts' instructions,
-        // and no brand voice, no terms, nothing of pages.
+        // To a holder of Use AI who may read posts: the brand voice and the
+        // posts' own instruction. No terms, no field's instruction (a field's
+        // read rules decide entry by entry), nothing of pages.
         const readsPosts = await t.holding(["use-ai", "read-posts"]);
         const some = await t.route("GET", "/instructions", readsPosts);
         expect(some.status, some.text).toBe(200);
         expect(some.body).toEqual({
           access: "readable",
-          instructions: posts,
+          brandVoice: "Third voice.",
+          instructions: [posts[0]],
           limits,
         });
-        for (const kept of ["Third voice.", "Harbor Roast", "first-time"]) {
+        for (const kept of [
+          "Harbor Roast",
+          "Autumn Loop",
+          "first-time",
+          "short paragraphs",
+          "under 60",
+        ]) {
           expect(some.text).not.toContain(kept);
         }
-        // To one who may read nothing (Use AI alone, or an Editor, whom
-        // these collections aren't opened to): no instructions at all.
+        // To one who may read neither collection (Use AI alone, or an
+        // Editor, whom they aren't opened to): the brand voice alone.
         for (const reader of [usesAI, editor]) {
           const none = await t.route("GET", "/instructions", reader);
           expect(none.status, none.text).toBe(200);
           expect(none.body).toEqual({
             access: "readable",
+            brandVoice: "Third voice.",
             instructions: [],
             limits,
           });
@@ -315,37 +324,27 @@ describe.each(getConfiguredTestDialects())(
         // The history follows the same rule, part by part.
         const history = (query: string, person: Person) =>
           t.route("GET", `/instructions/history?${query}`, person);
-        expect(
-          (
-            await history(
-              "part=instruction&collection=posts&field=title",
-              readsPosts
-            )
-          ).status
-        ).toBe(200);
-        expect(
-          (
-            await t.route(
-              "GET",
-              "/instructions/version?part=instruction&collection=posts&field=title&version=1",
-              readsPosts
-            )
-          ).status
-        ).toBe(200);
+        const version = (query: string, person: Person) =>
+          t.route("GET", `/instructions/version?${query}&version=1`, person);
+        for (const query of [
+          "part=brand-voice",
+          "part=instruction&collection=posts",
+        ]) {
+          expect((await history(query, readsPosts)).status, query).toBe(200);
+          expect((await version(query, readsPosts)).status, query).toBe(200);
+        }
         for (const query of [
           "part=instruction&collection=pages",
-          "part=brand-voice",
+          "part=instruction&collection=posts&field=title",
           "part=protected-terms",
         ]) {
-          const answer = await history(query, readsPosts);
-          expect(answer.status, query).toBe(403);
-          const version = await t.route(
-            "GET",
-            `/instructions/version?${query}&version=1`,
-            readsPosts
+          const listed = await history(query, readsPosts);
+          const one = await version(query, readsPosts);
+          expect(listed.status, query).toBe(403);
+          expect(one.status, query).toBe(403);
+          expect(listed.text + one.text).not.toMatch(
+            /Harbor|under 60|first-time/
           );
-          expect(version.status, query).toBe(403);
-          expect(answer.text + version.text).not.toContain("voice.");
         }
         expect((await history("part=brand-voice", manager)).status).toBe(200);
 
