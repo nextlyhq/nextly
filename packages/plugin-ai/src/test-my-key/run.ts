@@ -23,8 +23,8 @@ import { ledgerOf, type LedgerSite } from "../ledger/started";
 import { AI_PLUGIN_NAME } from "../name";
 import type { ResolvedProvider } from "../options";
 import { recordSpend } from "../pipeline/steps/usage";
-import { SDK_TELEMETRY_OFF } from "../providers/sdk-telemetry";
 import { keyVariable } from "../providers/catalog";
+import { SDK_TELEMETRY_OFF } from "../providers/sdk-telemetry";
 import type { ResolvedRole, RoleModelTarget } from "../roles/resolve";
 import { noteTestedModels } from "../roles/tested";
 import type { AIRuntime, RoleTarget } from "../runtime";
@@ -38,8 +38,8 @@ import {
   type CheckFailure,
   type FailedCheck,
 } from "./failure";
-import { imageRoleCheck } from "./image-role";
 import { tinyImage, TINY_IMAGE_TYPE } from "./image";
+import { imageRoleCheck } from "./image-role";
 
 /**
  * The name a key test is budgeted and recorded under: the package's own,

@@ -19,8 +19,8 @@ import type { AIProviderKind, ResolvedOptions } from "../options";
 import { MODEL_LIST } from "./model-list";
 import { proposedModels } from "./models";
 import { resolveRoles, type ResolvedRole } from "./resolve";
-import { readTestedModels } from "./tested";
 import { createRoleStore, type RoleStore } from "./store";
+import { readTestedModels } from "./tested";
 
 /** One provider as the AI settings show it: its key and the models proposed for it. */
 interface ProviderView {

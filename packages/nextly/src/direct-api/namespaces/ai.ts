@@ -31,6 +31,7 @@ import type {
   AITaskStatus,
   AIUsageListener,
 } from "../../domains/ai/ai-contract";
+import { testAIKeys, type AIKeyTestArgs } from "../../domains/ai/ai-key-test";
 import type {
   AICaller,
   AIEmbedArgs,
@@ -38,7 +39,6 @@ import type {
   AIRunArgs,
   AIRunOutput,
 } from "../../domains/ai/ai-service";
-import { testAIKeys, type AIKeyTestArgs } from "../../domains/ai/ai-key-test";
 import { onAIUsage } from "../../domains/ai/ai-usage-events";
 import { aiService } from "../../domains/ai/ai-wiring";
 import { NextlyError } from "../../errors/nextly-error";

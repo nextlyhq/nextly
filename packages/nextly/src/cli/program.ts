@@ -21,6 +21,7 @@ import type { OperationDefinition } from "../operations/definition";
 import { getCoreVersion } from "../plugins/core-version";
 
 import { registerAddCommand } from "./commands/add.command";
+import { registerAICommand } from "./commands/ai-test.command";
 import { registerBuildCommand } from "./commands/build.command";
 import { registerClearPlaintextPasswordsCommand } from "./commands/clear-plaintext-passwords.command";
 import { registerCodemodsCommand } from "./commands/codemods.command";
@@ -54,7 +55,6 @@ import { registerPruneCommand } from "./commands/prune.command";
 import { registerRepairColumnsCommand } from "./commands/repair-columns.command";
 import { registerSetupTokenCommand } from "./commands/setup-token.command";
 import { registerTrashCommand } from "./commands/trash.command";
-import { registerAICommand } from "./commands/ai-test.command";
 import { registerUpgradeCommand } from "./commands/upgrade.command";
 import { createUsersCommand } from "./commands/users-create.command";
 import { registerWebhooksPruneCommand } from "./commands/webhooks-prune.command";

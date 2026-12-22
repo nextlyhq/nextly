@@ -25,12 +25,12 @@
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import type { Command } from "commander";
 
+import type { AICallerArgs } from "../../direct-api/namespaces/ai";
 import type {
   AIKeyTestCheck,
   AIKeyTestReport,
 } from "../../domains/ai/ai-contract";
 import type { AIKeyTestArgs } from "../../domains/ai/ai-key-test";
-import type { AICallerArgs } from "../../direct-api/namespaces/ai";
 import { NextlyError } from "../../errors/nextly-error";
 import { createContext, type CommandContext } from "../context";
 import { databaseText } from "../database-target";
