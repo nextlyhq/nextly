@@ -65,6 +65,7 @@ import type { FieldConfig } from "../../../collections/fields/types";
 // PR 4 migration: switched from mapDbErrorToServiceError to NextlyError.
 import { toDbError } from "../../../database/errors";
 import { lockingReads } from "../../../database/locking-reads";
+import { asksOnTransaction } from "../../../shared/lib/read-transaction-scope";
 import {
   asNotMigrated,
   collectionNotMigrated,
@@ -3191,7 +3192,10 @@ export class CollectionMutationService extends BaseService {
       fields: (meta.schemaDefinition?.fields ||
         meta.fields ||
         []) as FieldConfig[],
-      tx,
+      // Through the current-read view the capture and the delete use: on
+      // MySQL a plain read answers from the transaction's snapshot and would
+      // miss a translation committed since, which the cascade still deletes.
+      tx: lockingReads(tx, this.dialect),
     });
     if (each === undefined) return undefined;
     const wanted = new Set<string>();
@@ -23636,10 +23640,13 @@ export class CollectionMutationService extends BaseService {
       cachedCompanionReadiness(this.adapter, companion.companionTableName) !==
       "ready"
     ) {
-      // Inside a transaction the table cannot be looked for without leaving
-      // it, so the languages are not known. Outside one, a companion table
-      // that is not there holds no row in any language.
-      if (tx) return undefined;
+      // Inside a transaction this flow holds open on the adapter, the table is
+      // looked for on that transaction's own connection (`isCompanionReady`
+      // probes the catalogue there), so a collection no read has reached yet
+      // is still answered. A transaction from elsewhere cannot be left to
+      // look, so there the languages are not known. A companion table that is
+      // not there holds no row in any language.
+      if (tx && !asksOnTransaction(this.adapter)) return undefined;
       if (
         !(await isCompanionReady(this.adapter, companion.companionTableName))
       ) {

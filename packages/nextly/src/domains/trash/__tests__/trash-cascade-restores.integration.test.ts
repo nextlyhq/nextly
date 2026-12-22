@@ -49,6 +49,7 @@ import { dispatchCollections } from "../../../dispatcher/handlers/collection-dis
 import { buildClaims } from "../../../auth/jwt/claims";
 import { signAccessToken } from "../../../auth/jwt/sign";
 import { NextlyError } from "../../../errors/nextly-error";
+import { forgetCompanionReadiness } from "../../i18n/runtime/companion-readiness";
 import type { CacheRevalidator } from "../../../revalidation/types";
 import { MEDIA_USAGE_TABLE } from "../../../schemas/media-usage/table-name";
 import { REVIEW_STATES_TABLE } from "../../../schemas/review-states";
@@ -2040,6 +2041,29 @@ describe.each(getConfiguredTestDialects())(
       } finally {
         flush.mockRestore();
       }
+    });
+
+    it("lets a person who may delete both collections delete an entry whose taken entry's translations a fresh server has not read yet", async () => {
+      const { t, host, guide } = await hostWithGuide(dialect);
+      const deleter = await userWhoMay(t, "trashgrp-fresh-deleter", "read", [
+        HOSTS,
+      ]);
+      await grantTo(t, deleter, "delete", [HOSTS, GUIDES]);
+      // As a server that has read no translated table yet: nothing remembered
+      // about any of them, so the guide's are looked for inside the delete.
+      forgetCompanionReadiness(t.adapter);
+
+      await t.nextly.delete({
+        collection: HOSTS,
+        id: host,
+        user: { id: deleter },
+        overrideAccess: false,
+      });
+
+      expect(await read(t, GUIDES, guide)).toBeUndefined();
+      expect(
+        (await t.nextly.trash.list({})).items.map(item => item.itemId)
+      ).toEqual([host]);
     });
 
     it("drops each language's cached reads of an entry a delete takes", async () => {
