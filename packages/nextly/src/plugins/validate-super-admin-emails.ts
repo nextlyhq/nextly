@@ -58,6 +58,65 @@ function perDayAllowed(perDay: unknown): boolean {
   );
 }
 
+/** Why an entry is refused: the reason's code and the words that finish the sentence. */
+type Refusal = [reason: string, detail: string];
+
+/** An entry's event, or why it is refused: its place, its shape, a repeat. */
+function eventOf(
+  entry: unknown,
+  at: number,
+  kept: ReadonlyMap<string, SuperAdminEmailDeclaration>
+): string | Refusal {
+  if (at >= SUPER_ADMIN_EMAILS_MAX) {
+    return [
+      "plugin-super-admin-emails-too-many",
+      `is one more than the ${SUPER_ADMIN_EMAILS_MAX} a plugin may declare`,
+    ];
+  }
+  if (typeof entry !== "object" || entry === null) {
+    return ["plugin-super-admin-email-invalid", "is not a declaration"];
+  }
+  const { event } = entry as { event?: unknown };
+  if (typeof event !== "string" || !EVENT.test(event)) {
+    return [
+      "plugin-super-admin-email-event-invalid",
+      "needs an event of lowercase letters, digits and hyphens, 1 to 48 characters",
+    ];
+  }
+  if (kept.has(event)) {
+    return [
+      "plugin-super-admin-email-duplicate",
+      `declares the event "${event}" a second time`,
+    ];
+  }
+  return event;
+}
+
+/** An entry's label and reason, its allowance, or why they are refused. */
+function termsOf(
+  entry: Record<string, unknown>
+): { label: string; why: string; perDay: SuperAdminEmailsPerDay } | Refusal {
+  const label = oneLineWords(entry.label);
+  const why = oneLineWords(entry.why);
+  if (label === undefined || why === undefined) {
+    return [
+      "plugin-super-admin-email-words-invalid",
+      `needs a ${label === undefined ? "label" : "why"}: plain words on one line, at most ${WORDS_MAX} characters`,
+    ];
+  }
+  if (!perDayAllowed(entry.perDay)) {
+    return [
+      "plugin-super-admin-email-per-day-invalid",
+      `gives perDay outside 1 to ${SUPER_ADMIN_EMAILS_PER_EVENT_MAX}`,
+    ];
+  }
+  return {
+    label,
+    why,
+    perDay: (entry.perDay ?? 1) as SuperAdminEmailsPerDay,
+  };
+}
+
 /**
  * The entry at `at` in `plugin`'s list, checked against the events already
  * kept, as a frozen copy; a fault throws, naming the plugin and the place.
@@ -68,54 +127,17 @@ function checkedEntry(
   at: number,
   kept: ReadonlyMap<string, SuperAdminEmailDeclaration>
 ): SuperAdminEmailDeclaration {
-  const refuse = (reason: string, detail: string) =>
+  const refuse = ([reason, detail]: Refusal) =>
     resolutionError(
       reason,
       `Plugin "${plugin}" declares contributes.superAdminEmails[${at}], which ${detail}.`,
       { plugin, index: at }
     );
-  if (at >= SUPER_ADMIN_EMAILS_MAX) {
-    throw refuse(
-      "plugin-super-admin-emails-too-many",
-      `is one more than the ${SUPER_ADMIN_EMAILS_MAX} a plugin may declare`
-    );
-  }
-  if (typeof entry !== "object" || entry === null) {
-    throw refuse("plugin-super-admin-email-invalid", "is not a declaration");
-  }
-  const { event, label, why, perDay } = entry as Record<string, unknown>;
-  if (typeof event !== "string" || !EVENT.test(event)) {
-    throw refuse(
-      "plugin-super-admin-email-event-invalid",
-      "needs an event of lowercase letters, digits and hyphens, 1 to 48 characters"
-    );
-  }
-  if (kept.has(event)) {
-    throw refuse(
-      "plugin-super-admin-email-duplicate",
-      `declares the event "${event}" a second time`
-    );
-  }
-  const words = { label: oneLineWords(label), why: oneLineWords(why) };
-  if (words.label === undefined || words.why === undefined) {
-    const missing = words.label === undefined ? "label" : "why";
-    throw refuse(
-      "plugin-super-admin-email-words-invalid",
-      `needs a ${missing}: plain words on one line, at most ${WORDS_MAX} characters`
-    );
-  }
-  if (!perDayAllowed(perDay)) {
-    throw refuse(
-      "plugin-super-admin-email-per-day-invalid",
-      `gives perDay outside 1 to ${SUPER_ADMIN_EMAILS_PER_EVENT_MAX}`
-    );
-  }
-  return Object.freeze({
-    event,
-    label: words.label,
-    why: words.why,
-    perDay: (perDay ?? 1) as SuperAdminEmailsPerDay,
-  });
+  const event = eventOf(entry, at, kept);
+  if (Array.isArray(event)) throw refuse(event);
+  const terms = termsOf(entry as Record<string, unknown>);
+  if (Array.isArray(terms)) throw refuse(terms);
+  return Object.freeze({ event, ...terms });
 }
 
 /** One plugin's list, checked, as frozen copies by event. */
