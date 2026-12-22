@@ -442,6 +442,23 @@ export interface AdminBranding {
   };
 
   /**
+   * Whether this reader may change the schema, as the server's definition
+   * routes judge it (every schema-change permission, all of them). From the
+   * session-gated half alone: absent means the server did not say, never that
+   * the reader may, so only `true` opens the Builders.
+   */
+  mayChangeSchema?: boolean;
+
+  /**
+   * The collections and Singles with translated fields that this reader may
+   * update in at least one language they could translate into (the site's
+   * languages but the default), by slug, from the session-gated half alone.
+   * Translations is offered to a reader it names anything for. Absent means
+   * the server did not say, never that there is nothing to translate.
+   */
+  translatableEntities?: string[];
+
+  /**
    * INSTALLED plugin metadata, for sidebar rendering and plugin settings pages.
    *
    * Comes from the session-gated half alone, so its absence means the list has

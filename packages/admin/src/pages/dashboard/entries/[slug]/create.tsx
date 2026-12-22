@@ -38,6 +38,7 @@ import { Breadcrumbs } from "@admin/components/shared";
 import { PageErrorFallback } from "@admin/components/shared/error-fallbacks";
 import { EditorOutline } from "@admin/components/shared/loading-frame/outlines";
 import { QueryErrorBoundary } from "@admin/components/shared/query-error-boundary";
+import { WayBackLink } from "@admin/components/shared/way-back-link";
 import { Link } from "@admin/components/ui/link";
 import { ROUTES, buildRoute } from "@admin/constants/routes";
 import { useCollectionSchema } from "@admin/hooks/queries/useCollections";
@@ -194,9 +195,7 @@ function CreateEntryScreen({
           </AlertDescription>
         </Alert>
         <div className="mt-6">
-          <Link href={ROUTES.BUILDER_COLLECTIONS}>
-            <Button variant="outline">← Back to Collections</Button>
-          </Link>
+          <WayBackLink list="collections" />
         </div>
       </PageContainer>
     );
@@ -218,9 +217,7 @@ function CreateEntryScreen({
           </AlertDescription>
         </Alert>
         <div className="mt-6">
-          <Link href={ROUTES.BUILDER_COLLECTIONS}>
-            <Button variant="outline">← Back to Collections</Button>
-          </Link>
+          <WayBackLink list="collections" />
         </div>
       </PageContainer>
     );
@@ -236,9 +233,7 @@ function CreateEntryScreen({
           </AlertDescription>
         </Alert>
         <div className="mt-6">
-          <Link href={ROUTES.BUILDER_COLLECTIONS}>
-            <Button variant="outline">← Back to Collections</Button>
-          </Link>
+          <WayBackLink list="collections" />
         </div>
       </PageContainer>
     );

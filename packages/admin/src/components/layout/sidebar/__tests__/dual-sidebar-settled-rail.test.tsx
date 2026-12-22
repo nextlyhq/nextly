@@ -44,10 +44,11 @@ const EVERYTHING: Partial<AdminCapabilities> = {
   collections: {},
 };
 
-/** What the content answer says once in: the reader may read Posts. */
-// The reader may read `posts` and a plugin's internal `form-uploads`, as an editor may.
+/** What the content answer says once in: the reader may read and update Posts. */
+// The reader may read and update `posts`, and read a plugin's internal
+// `form-uploads`, as an editor may.
 const CONTENT_ANSWER = {
-  posts: { canRead: true },
+  posts: { canRead: true, canUpdate: true },
   "form-uploads": { canRead: true },
   "plugin-state": { canRead: true },
 };
@@ -141,14 +142,26 @@ vi.mock("@admin/context/providers/BrandingProvider", () => ({
   useBranding: () =>
     answers.workspacePending
       ? {}
-      : { plugins: [], showBuilder: false, locales: siteLocales },
+      : {
+          plugins: [],
+          showBuilder: false,
+          locales: siteLocales,
+          // Posts has translated fields, and the reader may update it below,
+          // so Translations is theirs wherever the site has two languages.
+          translatableEntities: ["posts"],
+        },
   useBrandingStatus: () => ({
     isPending: answers.workspacePending,
     isUnavailable: false,
     isBrandingUnavailable: false,
   }),
 }));
-vi.mock("@admin/hooks/useCurrentUserPermissions", () => ({
+// The real module, for the capability checks the rail derives its answers
+// from (`capabilitiesAllow`); only the reader's answers are stubbed.
+vi.mock("@admin/hooks/useCurrentUserPermissions", async importOriginal => ({
+  ...(await importOriginal<
+    typeof import("@admin/hooks/useCurrentUserPermissions")
+  >()),
   useCurrentUserPermissions: () => ({
     capabilities: {
       ...(answers.permissionsLoading ? {} : EVERYTHING),

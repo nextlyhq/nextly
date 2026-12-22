@@ -29,12 +29,10 @@ import { useRouter } from "@admin/hooks/useRouter";
 import { useSidebarNavigation } from "@admin/hooks/useSidebarNavigation";
 import { contentAddressFrom } from "@admin/lib/content-address";
 import {
-  isMultilingual,
-  type LocalizationConfig,
-} from "@admin/lib/localization";
-import {
+  buildersEntry,
   filterCollectionItems,
   filterSingleItems,
+  translationsFor,
 } from "@admin/lib/permissions/authorization";
 import { resolveCollectionPlacement } from "@admin/lib/plugins/collection-placement";
 import {
@@ -89,7 +87,7 @@ import type {
   MainMenuItem,
   RailItemId,
 } from "./sidebar-types";
-import { getFilteredMenuItems } from "./sidebar-types";
+import { railMenuItems } from "./sidebar-types";
 import { SubSidebarPanel } from "./SubSidebarPanel";
 import { initialSidebarSection, useDrawerColumn } from "./use-drawer-column";
 
@@ -112,7 +110,8 @@ interface RailSectionAnswers {
   hasMediaSection: boolean;
   hasSettingsSection: boolean;
   hasBuildersSection: boolean;
-  branding: { locales?: LocalizationConfig } | null | undefined;
+  /** Whether Translations is for the reader (`mayUseTranslations`). */
+  hasTranslationsSection: boolean;
 }
 
 /**
@@ -129,8 +128,9 @@ function railSections(answers: RailSectionAnswers): RailSections {
     media: answers.hasMediaSection,
     settings: answers.hasSettingsSection,
     builders: answers.hasBuildersSection,
-    // Only a site with two or more locales has anything to translate.
-    translations: isMultilingual(answers.branding?.locales),
+    // A site with two or more locales, and a reader who may update something
+    // with translated fields: the page's work is theirs to do.
+    translations: answers.hasTranslationsSection,
   };
 }
 
@@ -250,11 +250,11 @@ export function DualSidebar({
   const branding = useBranding();
   const { isPending: isWorkspacePending } = useBrandingStatus();
   const showBuilder = branding?.showBuilder ?? true;
-
-  // Runtime-controlled builder visibility from /api/admin-meta
+  // The Builders entry for this reader: whether it shows, and where it leads.
+  const builders = buildersEntry(branding, hasPermission);
   const baseMenuItems = useMemo(
-    () => getFilteredMenuItems(showBuilder),
-    [showBuilder]
+    () => railMenuItems({ shown: builders.shown, href: builders.href }),
+    [builders.shown, builders.href]
   );
 
   // The plugins with an entry of their own in the main menu: placed there, or
@@ -384,7 +384,7 @@ export function DualSidebar({
     hasPermission,
     hasPluginItem: settingsPluginItems.length > 0,
   });
-  const hasBuildersSection = showBuilder;
+  const hasBuildersSection = builders.shown;
 
   const pluginsSectionVisible = hasPluginsSection(capabilities, {
     // A plugin settings page a role of the plugin's own may open, which only
@@ -407,7 +407,7 @@ export function DualSidebar({
     hasMediaSection,
     hasSettingsSection,
     hasBuildersSection,
-    branding,
+    hasTranslationsSection: translationsFor(branding),
   });
 
   const isMenuItemShown = useCallback(
