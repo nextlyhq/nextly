@@ -24,6 +24,7 @@ import {
   USAGE_LINES_PER_READ,
   type BudgetUse,
   type BudgetsAnswer,
+  type PricesAnswer,
   type SettingsStatus,
   type UsageAnswer,
   type UsageLine,
@@ -99,6 +100,9 @@ function answers(options: {
   pendingBy?: UsageLine["by"];
   /** Whether the people route refuses. */
   peopleFail?: boolean;
+  /** The prices route's answer, or that it is still being read. */
+  prices?: PricesAnswer;
+  pricesPending?: boolean;
 }): void {
   const lines = options.lines ?? LINES;
   const budgets: BudgetsAnswer = options.budgets ?? {
@@ -161,12 +165,16 @@ function answers(options: {
             : usage(path)
           : path === "/budgets"
             ? budgets
-            : path === "/settings"
-              ? settings
-              : path.startsWith("/admin-view/people")
-                ? people(path)
-                : undefined;
-    const pending = by !== null && by === options.pendingBy;
+            : path === "/prices"
+              ? options.prices
+              : path === "/settings"
+                ? settings
+                : path.startsWith("/admin-view/people")
+                  ? people(path)
+                  : undefined;
+    const pending =
+      (by !== null && by === options.pendingBy) ||
+      (path === "/prices" && options.pricesPending === true);
     return {
       data: answer instanceof Error || pending ? undefined : answer,
       pending,
@@ -379,6 +387,72 @@ describe("the Usage page", () => {
     fireEvent.click(screen.getByRole("button", { name: "Provider" }));
     expect(screen.getByText("Reading the usage…")).toBeTruthy();
     expect(screen.queryByText(/No AI runs/)).toBeNull();
+  });
+
+  it("offers no price to set or change until the prices have been read", () => {
+    answers({ pricesPending: true });
+    renderIn("light", <AIUsagePage />);
+    fireEvent.click(
+      screen.getByRole("button", { name: "How costs are estimated" })
+    );
+    expect(screen.getByText("Reading the prices…")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /price for/ })).toBeNull();
+  });
+
+  it("saves a new price with every other price kept", async () => {
+    const kept = {
+      provider: "openai",
+      model: "gpt-5-mini",
+      inUsdPerMillion: "0.25",
+      outUsdPerMillion: "2",
+      inMicroUsdPerMillion: 250_000,
+      outMicroUsdPerMillion: 2_000_000,
+    };
+    answers({
+      prices: {
+        list: { openai: { models: { "gpt-5": [] } } },
+        overrides: [kept],
+      } as unknown as PricesAnswer,
+    });
+    write.mockResolvedValue({ message: "Saved.", item: {} });
+    renderIn("light", <AIUsagePage />);
+    fireEvent.click(
+      screen.getByRole("button", { name: "How costs are estimated" })
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Set your own price for gpt-5" })
+    );
+    fireEvent.change(screen.getByLabelText("In (sent)"), {
+      target: { value: "1" },
+    });
+    fireEvent.change(screen.getByLabelText("Out (answered)"), {
+      target: { value: "8" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(write).toHaveBeenCalledWith(
+        expect.objectContaining({
+          path: "/prices",
+          method: "PUT",
+          body: {
+            overrides: [
+              {
+                provider: "openai",
+                model: "gpt-5-mini",
+                inUsdPerMillion: "0.25",
+                outUsdPerMillion: "2",
+              },
+              {
+                provider: "openai",
+                model: "gpt-5",
+                inUsdPerMillion: "1",
+                outUsdPerMillion: "8",
+              },
+            ],
+          },
+        })
+      )
+    );
   });
 
   it("links the CSV of the month chosen, and leaves budgets and the meter out of an earlier month", () => {

@@ -646,7 +646,8 @@ export function PricesSection({
 }: {
   open: boolean;
   onToggle: () => void;
-  rows: readonly PriceRow[];
+  /** Null until the prices have been read: none can be set before then. */
+  rows: readonly PriceRow[] | null;
   error: string | null;
   nameOf: (provider: string) => string;
   onPrice: (row: PriceRow) => void;
@@ -667,6 +668,10 @@ export function PricesSection({
           </p>
           {error !== null ? (
             <Refusal>{error}</Refusal>
+          ) : rows === null ? (
+            <p role="status" className="text-sm text-muted-foreground">
+              Reading the prices…
+            </p>
           ) : (
             <div className="overflow-x-auto rounded-lg border border-border">
               <table className="w-full text-sm">

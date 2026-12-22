@@ -163,6 +163,31 @@ function UsageReadFailure({
   );
 }
 
+/**
+ * Saves one model's price, or removes it, as the whole set the prices route
+ * takes. A save before the stored prices are read would replace them all
+ * with this one, so it waits for them.
+ */
+function savePriceTo(
+  prices: { data?: PricesAnswer; refetch: () => unknown },
+  row: PriceRow,
+  price: TypedPrice | null
+): Promise<string | null> {
+  if (prices.data === undefined) {
+    return Promise.resolve("The prices haven’t been read yet.");
+  }
+  return sendWrite(
+    {
+      plugin: AI_PACKAGE,
+      path: AI_ROUTES.prices,
+      method: "PUT",
+      body: { overrides: pricesWith(prices.data, row, price) },
+    },
+    `Your price for ${row.model} ${price === null ? "removed" : "saved"}. Recorded in the activity log.`,
+    () => void prices.refetch()
+  );
+}
+
 /** Where the breakdown's read stands, for the table to draw. */
 function breakdownRead(read: {
   data?: unknown;
@@ -237,6 +262,10 @@ function useUsageReads(month: string, by: GroupBy, pricesWanted: boolean) {
   const people = usePeopleNamed(peopleIn(lines));
   const providers = settings.data?.providers ?? [];
   const roles = settings.data?.roles;
+  // None until the stored prices are read: a price set before then would be
+  // saved as the whole set.
+  const priceTable =
+    prices.data === undefined ? null : priceRows(providers, prices.data, roles);
   const nameOf = (id: string): string => {
     const provider = providers.find(each => each.id === id);
     return provider === undefined ? id : providerName(id, provider.kind);
@@ -250,8 +279,7 @@ function useUsageReads(month: string, by: GroupBy, pricesWanted: boolean) {
     taskLines,
     lines,
     more,
-    providers,
-    roles,
+    priceTable,
     nameOf,
   };
 }
@@ -327,7 +355,7 @@ export function AIUsagePage(): JSX.Element {
   const [by, setBy] = useState<GroupBy>("task");
   const isNow = month === thisMonth;
   const reads = useUsageReads(month, by, showPrices || priceFor !== null);
-  const { usage, budgets, prices, people, lines, providers, nameOf } = reads;
+  const { usage, budgets, prices, people, lines, nameOf } = reads;
 
   const total = usage.data?.meta.monthTotal;
   const siteUse = usage.data?.meta.budgets?.find(use => use.budget === "site");
@@ -356,16 +384,7 @@ export function AIUsagePage(): JSX.Element {
   };
 
   const savePrice = (row: PriceRow, price: TypedPrice | null) =>
-    sendWrite(
-      {
-        plugin: AI_PACKAGE,
-        path: AI_ROUTES.prices,
-        method: "PUT",
-        body: { overrides: pricesWith(prices.data, row, price) },
-      },
-      `Your price for ${row.model} ${price === null ? "removed" : "saved"}. Recorded in the activity log.`,
-      prices.refetch
-    );
+    savePriceTo(prices, row, price);
 
   return (
     <PageFrame type="form">
@@ -414,7 +433,7 @@ export function AIUsagePage(): JSX.Element {
           <PricesSection
             open={showPrices}
             onToggle={() => setShowPrices(value => !value)}
-            rows={priceRows(providers, prices.data, reads.roles)}
+            rows={reads.priceTable}
             error={
               prices.error
                 ? apiErrorMessage(prices.error, "The prices couldn’t be read.")
