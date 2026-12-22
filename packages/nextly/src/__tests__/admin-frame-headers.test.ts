@@ -1,28 +1,46 @@
 /**
  * The admin's pages refuse to be framed by another site: every admin page
- * (the approvals page among them) carries `Content-Security-Policy:
- * frame-ancestors 'self'` and `X-Frame-Options: SAMEORIGIN`, through the
- * header rules every Nextly app's `next.config` sends (`nextlyUploadHeaders`,
- * which `withNextly` adds). Read through Next.js's own matcher, so a rule
- * counts as applying exactly where Next.js would apply it, and the site's
- * own pages are checked to carry nothing new.
+ * (the approvals page among them) carries `X-Frame-Options: SAMEORIGIN`,
+ * through the header rules every Nextly app's `next.config` sends
+ * (`nextlyUploadHeaders`, which `withNextly` adds), and a
+ * `frame-ancestors` policy only where the site sets `adminFrameAncestors`.
+ * The rule comes first, so the site's own rules for either header override
+ * it. Read through Next.js's own matcher and condition check, so a rule
+ * counts as applying exactly where Next.js would apply it; the site's own
+ * pages and the API handler are checked to carry nothing new.
  */
 import { checkCustomRoutes } from "next/dist/lib/load-custom-routes.js";
 import { getPathMatch } from "next/dist/shared/lib/router/utils/path-match.js";
+import { matchHas } from "next/dist/shared/lib/router/utils/prepare-destination.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { nextlyUploadHeaders, withNextly } from "../next";
 
+type Condition = { type: "header"; key: string; value?: string };
 type HeaderRule = {
   source: string;
   headers: { key: string; value: string }[];
+  has?: Condition[];
+  missing?: Condition[];
 };
 
-/** The headers Next.js sends for `path` under `rules`: every match, later rules winning. */
-function sentFor(rules: HeaderRule[], path: string): Record<string, string> {
+/**
+ * The headers Next.js sends for `path` under `rules`, for a request carrying
+ * `requestHeaders`: every matching rule, later rules winning, as the
+ * Next.js `headers()` docs say.
+ */
+function sentFor(
+  rules: HeaderRule[],
+  path: string,
+  requestHeaders: Record<string, string> = {}
+): Record<string, string> {
   const sent: Record<string, string> = {};
   for (const rule of rules) {
     if (getPathMatch(rule.source)(path) === false) continue;
+    // Next.js's own check of `has` and `missing`, which reads only the
+    // request's headers for header conditions.
+    const request = { headers: requestHeaders };
+    if (matchHas(request, {}, rule.has, rule.missing) === false) continue;
     for (const header of rule.headers) sent[header.key] = header.value;
   }
   return sent;
@@ -54,10 +72,7 @@ afterEach(() => {
   }
 });
 
-const REFUSED = {
-  "Content-Security-Policy": "frame-ancestors 'self'",
-  "X-Frame-Options": "SAMEORIGIN",
-};
+const REFUSED = { "X-Frame-Options": "SAMEORIGIN" };
 
 const ADMIN_PAGES = [
   "/admin",
@@ -77,8 +92,10 @@ const SITE_PAGES = [
   "/page-builder-canvas",
 ];
 
+const API = ["/admin/api", "/admin/api/approvals"];
+
 describe("the admin's pages against framing", () => {
-  it("are sent frame-ancestors 'self' and SAMEORIGIN by the rules every app's headers() returns", () => {
+  it("are sent X-Frame-Options SAMEORIGIN alone by default, from the rules every app's headers() returns", () => {
     for (const path of ADMIN_PAGES) {
       expect(sentFor(nextlyUploadHeaders(), path), path).toEqual(REFUSED);
     }
@@ -86,61 +103,90 @@ describe("the admin's pages against framing", () => {
 
   it("leave the site's own pages and the API handler's answers as they were", () => {
     // The API route sets its own stricter policy on what it answers.
-    for (const path of [...SITE_PAGES, "/admin/api", "/admin/api/approvals"]) {
+    for (const path of [...SITE_PAGES, ...API]) {
       expect(sentFor(nextlyUploadHeaders(), path), path).toEqual({});
     }
   });
 
-  it("are sent the same through withNextly, with the site's pages untouched", async () => {
+  it("are sent the same through withNextly, with the site's pages and the API untouched", async () => {
     const rules = await wrappedRules({});
     for (const path of ADMIN_PAGES) {
       expect(sentFor(rules, path), path).toEqual(REFUSED);
     }
-    for (const path of SITE_PAGES) {
+    for (const path of [...SITE_PAGES, ...API]) {
       expect(sentFor(rules, path), path).toEqual({});
     }
   });
 
-  it("fold frame-ancestors into a policy the site already sends, as one header", async () => {
+  it("leave a site's policy for one admin route in force there", async () => {
     const site: HeaderRule = {
-      source: "/:path*",
+      source: "/admin/approvals/:path*",
       headers: [
         {
           key: "Content-Security-Policy",
-          value: "default-src 'self'; img-src *;",
+          value: "default-src 'self'; frame-ancestors 'none'",
         },
       ],
     };
-    const rules = await wrappedRules({ headers: async () => [site] });
-    expect(sentFor(rules, "/admin/approvals/0f6c2a")).toEqual({
-      "Content-Security-Policy":
-        "default-src 'self'; img-src *; frame-ancestors 'self'",
-      "X-Frame-Options": "SAMEORIGIN",
-    });
-    expect(sentFor(rules, "/about")).toEqual({
-      "Content-Security-Policy": "default-src 'self'; img-src *;",
-    });
+    for (const adminFrameAncestors of [undefined, "'self'"]) {
+      const rules = await wrappedRules(
+        { headers: async () => [site] },
+        { adminFrameAncestors }
+      );
+      expect(
+        sentFor(rules, "/admin/approvals/0f6c2a")["Content-Security-Policy"],
+        String(adminFrameAncestors)
+      ).toBe("default-src 'self'; frame-ancestors 'none'");
+    }
   });
 
-  it("leave a site's own frame-ancestors and X-Frame-Options to decide", async () => {
+  it("leave a site's conditional policy in force on the requests it matches", async () => {
     const site: HeaderRule = {
       source: "/admin/:path*",
+      has: [{ type: "header", key: "x-embedded" }],
       headers: [
-        {
-          key: "content-security-policy",
-          value: "frame-ancestors https://cms.example.com",
-        },
-        { key: "X-Frame-Options", value: "DENY" },
+        { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
       ],
+    };
+    const rules = await wrappedRules(
+      { headers: async () => [site] },
+      { adminFrameAncestors: "'self'" }
+    );
+    expect(
+      sentFor(rules, "/admin/approvals/0f6c2a", { "x-embedded": "1" })[
+        "Content-Security-Policy"
+      ]
+    ).toBe("frame-ancestors 'none'");
+    // Without the condition, Nextly's own policy applies.
+    expect(
+      sentFor(rules, "/admin/approvals/0f6c2a")["Content-Security-Policy"]
+    ).toBe("frame-ancestors 'self'");
+  });
+
+  it("leave a site's X-Frame-Options DENY in force, adding no policy of Nextly's", async () => {
+    const site: HeaderRule = {
+      source: "/:path*",
+      headers: [{ key: "X-Frame-Options", value: "DENY" }],
     };
     const rules = await wrappedRules({ headers: async () => [site] });
     expect(sentFor(rules, "/admin/approvals/0f6c2a")).toEqual({
-      "content-security-policy": "frame-ancestors https://cms.example.com",
       "X-Frame-Options": "DENY",
     });
   });
 
-  it("follow adminFrameAncestors, sending no X-Frame-Options it cannot say", async () => {
+  it("send the frame-ancestors policy adminFrameAncestors names, with X-Frame-Options only where it can say the same", async () => {
+    expect(
+      sentFor(nextlyUploadHeaders({ adminFrameAncestors: "'self'" }), "/admin")
+    ).toEqual({
+      "Content-Security-Policy": "frame-ancestors 'self'",
+      "X-Frame-Options": "SAMEORIGIN",
+    });
+    expect(
+      sentFor(nextlyUploadHeaders({ adminFrameAncestors: "'none'" }), "/admin")
+    ).toEqual({
+      "Content-Security-Policy": "frame-ancestors 'none'",
+      "X-Frame-Options": "DENY",
+    });
     const preview = "'self' https://preview.example.com";
     const expected = {
       "Content-Security-Policy": `frame-ancestors ${preview}`,
@@ -158,12 +204,9 @@ describe("the admin's pages against framing", () => {
       { adminFrameAncestors: preview }
     );
     expect(sentFor(rules, "/admin/approvals/0f6c2a")).toEqual(expected);
-    expect(
-      sentFor(nextlyUploadHeaders({ adminFrameAncestors: "'none'" }), "/admin")
-    ).toEqual({
-      "Content-Security-Policy": "frame-ancestors 'none'",
-      "X-Frame-Options": "DENY",
-    });
+    for (const path of [...SITE_PAGES, ...API]) {
+      expect(sentFor(rules, path), path).toEqual({});
+    }
   });
 
   it("send nothing when adminFrameAncestors is false", async () => {
@@ -193,9 +236,14 @@ describe("the admin's pages against framing", () => {
       throw new Error(`process.exit(${String(code)})`);
     });
     try {
-      expect(() =>
-        checkCustomRoutes(nextlyUploadHeaders(), "header")
-      ).not.toThrow();
+      for (const adminFrameAncestors of [undefined, "'self'"]) {
+        expect(() =>
+          checkCustomRoutes(
+            nextlyUploadHeaders({ adminFrameAncestors }),
+            "header"
+          )
+        ).not.toThrow();
+      }
     } finally {
       exit.mockRestore();
     }

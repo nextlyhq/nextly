@@ -161,7 +161,7 @@ const TRACING_INCLUDES_LINE = `  // Files Nextly loads at request time that the 
  */
 const UPLOAD_HEADERS_LINES = `  // Uploads served as static files carry the headers Nextly sends for them:
   // nosniff, and on an SVG the policy that stops it running script. The
-  // admin's pages refuse to be framed by another site (frame-ancestors).
+  // admin's pages refuse to be framed by another site (X-Frame-Options).
   async headers() {
     return nextlyUploadHeaders();
   },`;

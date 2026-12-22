@@ -29,4 +29,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-The admin's pages now refuse to be shown in a frame by another site, so a page elsewhere cannot lay itself over the admin's buttons, such as Approve on an approval page; `adminFrameAncestors` on `withNextly()` or `nextlyUploadHeaders()` lets another origin frame it.
+The admin's pages now refuse to be shown in a frame by another site (`X-Frame-Options: SAMEORIGIN`), so a page elsewhere cannot lay itself over the admin's buttons, such as Approve on an approval page; `adminFrameAncestors` on `withNextly()` or `nextlyUploadHeaders()` also sends a `frame-ancestors` policy, and a site's own headers still take precedence.
