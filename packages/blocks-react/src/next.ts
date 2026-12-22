@@ -79,6 +79,9 @@ export {
   type SiteFrameProps,
   type SiteFramePart,
 } from "./next-site-frame";
+// The site's fonts as their own stylesheet, for the route that serves it
+// (`BlocksPageConfig.fontsStylesheet`).
+export { siteFontsSheet } from "./next-blocks-route";
 export type { SkipLinkLabel } from "./page-landmarks";
 export { routeSiteStyles } from "./route-site-styles";
 

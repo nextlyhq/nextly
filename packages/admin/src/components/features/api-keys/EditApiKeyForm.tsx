@@ -23,7 +23,7 @@ import { ROUTES } from "@admin/constants/routes";
 import { z } from "@admin/lib/forms/form-zod";
 import type { ApiKeyMeta } from "@admin/services/apiKeyApi";
 
-import { AgentKeyField } from "./AgentKeyField";
+import { AGENT_KEY_MUST_END, AgentKeyField } from "./AgentKeyField";
 
 // ============================================================
 // Schema
@@ -152,10 +152,17 @@ export function EditApiKeyForm({
 
   // The mark goes with a save only when this admin moved its switch from
   // the value the form loaded with (see EditApiKeySubmission).
-  const submitChanged = ({ forAgent, ...rest }: EditApiKeyFormValues) =>
-    onSubmit(
-      form.getFieldState("forAgent").isDirty ? { ...rest, forAgent } : rest
-    );
+  const submitChanged = ({ forAgent, ...rest }: EditApiKeyFormValues) => {
+    const moved = form.getFieldState("forAgent").isDirty;
+    // The server's own rule, said before saving: an agent's key always ends,
+    // so a key that never ends can't be marked as one. An agent's key that
+    // already never ends still saves a rename, its mark unsent.
+    if (moved && forAgent && apiKey.expiresAt === null) {
+      form.setError("forAgent", { message: AGENT_KEY_MUST_END });
+      return;
+    }
+    onSubmit(moved ? { ...rest, forAgent } : rest);
+  };
 
   const tokenTypeLabel =
     apiKey.tokenType === "role-based" && apiKey.role
@@ -214,11 +221,12 @@ export function EditApiKeyForm({
           <FormField
             control={form.control}
             name="forAgent"
-            render={({ field }) => (
+            render={({ field, fieldState }) => (
               <AgentKeyField
                 checked={field.value}
                 onCheckedChange={field.onChange}
                 disabled={isPending}
+                error={fieldState.error?.message}
               />
             )}
           />

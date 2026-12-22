@@ -52,6 +52,8 @@ describeEachDialect("a new instance publishes by its parts", dialect => {
         versions: { drafts: true },
         fields: [
           text({ name: "title" }),
+          // A shared value, kept in the shared part alone.
+          text({ name: "flag", localized: false }),
           fieldGroup({ name: "lead", component: "card" }),
           // A field offering several field groups, a list, and one holding no translated text.
           fieldGroup({ name: "block", components: ["card", "tile"] }),
@@ -115,14 +117,15 @@ describeEachDialect("a new instance publishes by its parts", dialect => {
           );
           path = `collections/parts_pages/entries/${String(created.id)}`;
         } else {
-          // Set afresh: published with no card, and nothing held, the shared part's held change
-          // too, which a language's discard leaves in place.
-          for (const locale of ["en", "de"]) await by.discard(path, locale);
-          const shared = await by.send(
-            "DELETE",
-            `${path}/versions/working-draft?locale=en&fallback-locale=none&part=shared&_overwrite=true`
-          );
-          expect(shared.status, JSON.stringify(shared.json)).toBeLessThan(500);
+          // Set afresh: published with no card, and nothing held. A Single keeps no shared draft
+          // of its own, so each language's discard leaves nothing behind.
+          for (const locale of ["en", "de"]) {
+            const discarded = await by.discard(path, locale);
+            // Discarded, or nothing there to discard.
+            expect([200, 204, 404], JSON.stringify(discarded.json)).toContain(
+              discarded.status
+            );
+          }
           await by.ok(
             by.save(path, "en", {
               title: "one",
@@ -201,6 +204,61 @@ describeEachDialect("a new instance publishes by its parts", dialect => {
             words: "theirs",
             note: "kept",
           });
+        }
+      );
+
+      // A new instance held in English, then a shared value saved in German, so the shared part's
+      // draft is saved after English's. Published by the dialog or the Publish, English's text goes
+      // live on the one instance, under its held id, whatever order the drafts were saved in. It
+      // fails where the shared part's change is applied after the languages', and where the shared
+      // part alone does not keep the id the held change gave the instance.
+      it.each(
+        HOLDERS.flatMap(what =>
+          (
+            ["a field offering several field groups", "a list"] as const
+          ).flatMap(field =>
+            [
+              [
+                "English and the shared part",
+                { locales: ["en"], shared: true },
+              ],
+              ["every language", { locales: "all" }],
+            ].map(([how, parts]) => ({ what, field, how, parts }))
+          )
+        )
+      )(
+        "puts $what's new instance in $field live with English's text, a shared value saved later in German, publishing $how",
+        async ({ what, field, parts }) => {
+          const path = await heldNewCard(what, { withCard: false });
+          await by.ok(
+            by.save(path, "de", {
+              title: "eins",
+              status: "published",
+            })
+          );
+          const id = randomUUID();
+          const card = { id, words: "new en", note: "en", kind: "plain" };
+          await by.ok(
+            by.save(
+              path,
+              "en",
+              field === "a list"
+                ? { cards: [card] }
+                : { block: { _componentType: "card", ...card } }
+            )
+          );
+          await by.ok(by.save(path, "de", { flag: "later" }));
+          const answer = await by.publish(path, parts as unknown as Doc);
+          expect(answer.status, JSON.stringify(answer.json)).toBeLessThan(300);
+          const read = await by.read(path, "en");
+          const live = (
+            field === "a list"
+              ? read.cards
+              : [read.block].flat().filter(Boolean)
+          ) as Doc[];
+          expect(live).toHaveLength(1);
+          expect(live[0]).toMatchObject({ id, words: "new en" });
+          expect(read.flag).toBe("later");
         }
       );
 
@@ -288,6 +346,55 @@ describeEachDialect("a new instance publishes by its parts", dialect => {
           words: "shared",
         });
       });
+
+      // The shared part published alone, with no language: the held card's required text is
+      // English's and stays held, so the card would go live without it. Refused, for an entry and
+      // a Single alike, and nothing of the held change goes live.
+      it.each(
+        HOLDERS.flatMap(what =>
+          (
+            [
+              "a field of one field group",
+              "a field offering several field groups",
+              "a list",
+            ] as const
+          ).map(field => ({ what, field }))
+        )
+      )(
+        "refuses $what's new card in $field published as the shared part alone, its required text held",
+        async ({ what, field }) => {
+          const path = await heldNewCard(what, { withCard: false });
+          const card = { id: randomUUID(), words: "new", note: "given" };
+          const name =
+            field === "a list"
+              ? "cards"
+              : field === "a field of one field group"
+                ? "lead"
+                : "block";
+          await by.ok(
+            by.save(path, "en", {
+              [name]:
+                name === "cards"
+                  ? [card]
+                  : name === "block"
+                    ? { _componentType: "card", ...card }
+                    : card,
+            })
+          );
+          const answer = await by.publish(path, { locales: [], shared: true });
+          expect(answer.status, JSON.stringify(answer.json)).toBe(400);
+          expect(JSON.stringify(answer.json)).toContain("REQUIRED");
+          expect(JSON.stringify(answer.json)).toContain("note");
+          const live = await by.read(path, "en");
+          expect([live[name]].flat().filter(Boolean)).toHaveLength(0);
+          const held = one((await by.read(path, "en", "&draft=1"))[name]);
+          expect(held).toMatchObject({
+            id: card.id,
+            words: "new",
+            note: "given",
+          });
+        }
+      );
 
       // Unpublished, then published again as the editor does it: never left offline.
       it.each(HOLDERS)(

@@ -1191,6 +1191,9 @@ describe("the next entry", () => {
       // built-in screen sizes where the site states none, so the editor's
       // canvas can be checked against the published page's own answer.
       "routeSiteStyles",
+      // Added deliberately: the site's fonts as their own stylesheet, so the
+      // route serving it gives the same bytes and name a published page links.
+      "siteFontsSheet",
     ]);
   });
 });

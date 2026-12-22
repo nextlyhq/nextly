@@ -314,6 +314,76 @@ function stopReason(view: ApprovalPageView): string {
     : asClause(said);
 }
 
+/** Whether the request holds a run that hands a secret over: a new API key. */
+function handsOver(view: Pick<ApprovalPageView, "operations">): boolean {
+  return view.operations.some(operation => operation.handsOver === true);
+}
+
+/**
+ * The words for a key's hand-over the site lost: its run stopped after the
+ * key may have been made and before the page could show it. The key is never
+ * shown again, so the person is pointed at the key to revoke.
+ */
+function lostHandOverResult(
+  view: ApprovalPageView,
+  times: ApprovalTimes
+): ApprovalResult {
+  return {
+    tone: "warning",
+    title: "The key may have been made",
+    lines: [
+      "The site stopped before it could show you the key. The key may have been made: check API keys and revoke it.",
+      `${approvedBy(view, times)} If you still want a key, ${askAgain(view)}.`,
+    ],
+  };
+}
+
+/**
+ * The words the page shows once, beside a key an approved request made: what
+ * it is, that it won't be shown again, and where it goes.
+ *
+ * @experimental
+ */
+export const HAND_OVER_WORDS = Object.freeze({
+  title: "Your new API key",
+  warning: "Copy it now. It won’t be shown again.",
+  next: "Add it where the agent runs.",
+  copy: "Copy the key",
+  copied: "Copied",
+});
+
+/**
+ * Whether a run that ended failed went on past the item that hands a key
+ * over: that item's run is saved as done, so its key was made, and the page
+ * never showed it, whatever stopped the request after.
+ */
+function handOverRanOn(view: ApprovalPageView): boolean {
+  const handing = new Set(
+    view.operations
+      .filter(operation => operation.handsOver === true)
+      .map(operation => operation.operation)
+  );
+  return (view.result ?? []).some(
+    item =>
+      handing.has(item.operation) &&
+      (item.status === "done" || item.status === "started")
+  );
+}
+
+/**
+ * The words for a request whose run failed: a key's hand-over the site lost,
+ * where the request hands a key over and its run was interrupted or went on
+ * past the item that made the key, or else how far the run got.
+ */
+function failedOrLostResult(
+  view: ApprovalPageView,
+  times: ApprovalTimes
+): ApprovalResult {
+  return handsOver(view) && (interrupted(view) || handOverRanOn(view))
+    ? lostHandOverResult(view, times)
+    : failedResult(view, times);
+}
+
 /** The words for a run that stopped part-way, or before anything ran. */
 function failedResult(
   view: ApprovalPageView,
@@ -481,13 +551,15 @@ export function blockedResult(
 
 /**
  * The box for a request that no longer waits, by where it stands; null for
- * one still waiting, which shows its buttons instead.
+ * one still waiting, which shows its buttons instead. `keyShown` says the
+ * key its run made is on screen now, beside the box.
  *
  * @experimental
  */
 export function resultOf(
   view: ApprovalPageView,
-  times: ApprovalTimes
+  times: ApprovalTimes,
+  keyShown = false
 ): ApprovalResult | null {
   const asker = askerAtStart(view);
   switch (view.state) {
@@ -535,10 +607,17 @@ export function resultOf(
         lines: [
           `${doneSentence(view)} ${asker} has been told and can go on.`,
           `${approvedBy(view, times)} It’s in the Activity log.`,
+          // A key is shown once, as the decision is answered; a read later
+          // never brings it back.
+          ...(handsOver(view) && !keyShown
+            ? [
+                "The key is shown only once, when you approve. If it wasn’t copied, revoke it in API keys and ask again.",
+              ]
+            : []),
         ],
       };
     case "failed":
-      return failedResult(view, times);
+      return failedOrLostResult(view, times);
     case "refused":
       return {
         tone: "refused",
@@ -671,12 +750,13 @@ export function boxOf(
   view: ApprovalPageView,
   blocked: ApprovalBlocked | null,
   times: ApprovalTimes,
-  site: string
+  site: string,
+  keyShown = false
 ): ApprovalResult | null {
   // An approved request whose restart was refused says why, as one waiting does.
   const stalled = view.state === "approved" && !view.running;
   if (view.state !== "waiting" && !(stalled && blocked !== null)) {
-    return resultOf(view, times);
+    return resultOf(view, times, keyShown);
   }
   return blocked === null ? null : blockedResult(view, blocked, times, site);
 }
