@@ -3,7 +3,7 @@ import { cacheOf, type CacheSite } from "../../cache/started";
 import {
   answerBytes,
   findKept,
-  forgetKey,
+  forgetIfUnchanged,
   KEPT_ANSWER_MAX_BYTES,
   keepAnswer,
 } from "../../cache/store";
@@ -18,12 +18,14 @@ import type { StepDeps } from "./deps";
 
 /**
  * The entry each answer this step found came from, by the answer's own
- * object: how {@link forgetCachedAnswer} drops it when core's check refuses
- * it. Held weakly, so an answer the run is done with takes its entry along.
+ * object, with what the entry held when it was read: how
+ * {@link forgetCachedAnswer} drops it when core's check refuses it, and only
+ * while it still holds that. Held weakly, so an answer the run is done with
+ * takes its entry along.
  */
 const foundUnder = new WeakMap<
   HandedAnswer,
-  { readonly site: CacheSite; readonly key: string }
+  { readonly site: CacheSite; readonly key: string; readonly stored: unknown }
 >();
 
 /** The name an error is logged by: its class alone, never its message, which may quote what was written. */
@@ -52,12 +54,14 @@ export async function lookInCache(
   if (!run.task.cacheable || run.request.fresh === true) return undefined;
   const site = cacheOf(deps.runtime);
   if (site === undefined) return undefined;
-  const key = cacheKeyOf(cacheKeyParts(run, prepared));
+  const key = cacheKeyOf(
+    cacheKeyParts(run, prepared, deps.runtime.options.providers)
+  );
   try {
     const kept = await findKept(site.db, key, new Date());
     if (kept === undefined) return undefined;
     const handed: HandedAnswer = { answer: kept.answer };
-    foundUnder.set(handed, { site, key });
+    foundUnder.set(handed, { site, key, stored: kept.stored });
     return handed;
   } catch (error) {
     site.logger.warn("A kept AI answer could not be read", {
@@ -71,15 +75,17 @@ export async function lookInCache(
 
 /**
  * Drops the entry `cached` was found under, when core's check refused it,
- * so the next run asks the model. Nothing for an answer this step didn't
- * find. A failure is logged and the run goes on as it would.
+ * so the next run asks the model: only while the entry still holds the
+ * answer that was found, so one a fresh run kept under the key since stays.
+ * Nothing for an answer this step didn't find. A failure is logged and the
+ * run goes on as it would.
  */
 export async function forgetCachedAnswer(cached: HandedAnswer): Promise<void> {
   const found = foundUnder.get(cached);
   if (found === undefined) return;
   foundUnder.delete(cached);
   try {
-    await forgetKey(found.site.db, found.key);
+    await forgetIfUnchanged(found.site.db, found.key, found.stored);
   } catch (error) {
     found.site.logger.warn("A refused AI answer could not be dropped", {
       kind: "ai-cache-forget-failed",
@@ -97,8 +103,9 @@ export async function forgetCachedAnswer(cached: HandedAnswer): Promise<void> {
  *
  * Kept only when the role's own model answered: an answer its fallback gave
  * is not, so a found answer is always the model the key names. Not kept
- * when it takes more than {@link KEPT_ANSWER_MAX_BYTES} as JSON. A keep
- * that fails is logged and never fails the run, which has its answer.
+ * when it takes more than {@link KEPT_ANSWER_MAX_BYTES} as JSON, or can't be
+ * written as JSON at all. A keep that fails, the measuring included, is
+ * logged and never fails the run, which has its answer.
  */
 export async function keepInCache(
   run: PipelineRun,
@@ -113,8 +120,21 @@ export async function keepInCache(
   const by = answer.answeredBy;
   if (by.provider !== run.role.provider || by.model !== run.role.model) return;
   const task = `${run.task.owner}/${run.task.name}`;
-  const bytes = answerBytes(answer.answer);
-  if (bytes === null || bytes > KEPT_ANSWER_MAX_BYTES) {
+  let bytes: number;
+  try {
+    bytes = answerBytes(answer.answer);
+  } catch (error) {
+    site.logger.warn(
+      "An AI answer could not be written as JSON to keep for reuse",
+      {
+        kind: "ai-cache-answer-unserializable",
+        task,
+        error: errorName(error),
+      }
+    );
+    return;
+  }
+  if (bytes > KEPT_ANSWER_MAX_BYTES) {
     site.logger.info("An AI answer was too large to keep for reuse", {
       kind: "ai-cache-answer-too-large",
       task,
@@ -127,7 +147,9 @@ export async function keepInCache(
     await keepAnswer(
       site.db,
       {
-        key: cacheKeyOf(cacheKeyParts(run, prepared)),
+        key: cacheKeyOf(
+          cacheKeyParts(run, prepared, deps.runtime.options.providers)
+        ),
         owner: run.task.owner,
         name: run.task.name,
         answer: answer.answer,

@@ -58,7 +58,7 @@ One route clears kept answers at once. It asks for "Manage AI settings", and ans
 | `POST /cache/clear` | `{ "task": { "owner": "@acme/media", "name": "alt-text" } }` | removes every answer kept for that task, and no other task's, even one of the same name from another plugin |
 | `POST /cache/clear` | `{}`                                                         | removes every answer the site keeps                                                                         |
 
-It answers how many answers it removed, as `{ "entries": n }`, and records the clear in the activity log, with who cleared, whether one task or the whole site, and how many answers went; never what any answer said.
+It answers with the usual mutation envelope, `{ "message": "...", "item": { "entries": n } }`, where `item.entries` is how many answers it removed, and records the clear in the activity log, with who cleared, whether one task or the whole site, and how many answers went; never what any answer said.
 
 Clear the site's cache whenever kept answers should go before their 90 days are up: for example after removing a person, or after changing what someone may read.
 

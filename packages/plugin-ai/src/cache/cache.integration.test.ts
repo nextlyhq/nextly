@@ -14,6 +14,7 @@ import {
 } from "@nextlyhq/plugin-sdk/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
+import type { Condition } from "../ledger/totals";
 import { cache } from "../schema/tables";
 
 import {
@@ -24,6 +25,7 @@ import {
   type CacheTestSite,
 } from "./__tests__/site";
 import { cleanupPass } from "./cleanup";
+import { findKept, forgetIfUnchanged, keepAnswer, removeUnused } from "./store";
 
 const SLOW = 180_000;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -296,6 +298,68 @@ describe.each(getConfiguredTestDialects())(
       expect(await t.entries()).toEqual([]);
       expect((await t.run("describe")).code).toBeNull();
       expect(t.models.calls()).toBe(calls + 1);
+    });
+
+    /** A kept answer for the task `describe`, under `key`, last used `daysAgo` days ago. */
+    async function keptAt(key: string, answer: unknown, daysAgo = 0) {
+      const at = new Date(Date.now() - daysAgo * DAY_MS);
+      await keepAnswer(
+        t.cacheSite().db,
+        { key, owner: OWNER, name: "describe", answer },
+        at
+      );
+    }
+
+    it("keeps an answer the clean-up selected if a run uses it before the clean-up drops it", async () => {
+      const db = t.cacheSite().db;
+      const used = "a".repeat(64);
+      const unused = "b".repeat(64);
+      await keptAt(used, { alt: "used meanwhile" }, 91);
+      await keptAt(unused, { alt: "still unused" }, 91);
+      const now = new Date();
+      // The database as the clean-up sees it, where a run finds the first
+      // answer, marking it used now, after the clean-up selected both and
+      // before it drops them.
+      const racing = new Proxy(db, {
+        get: (target, name, receiver) => {
+          if (name !== "delete") {
+            const value: unknown = Reflect.get(target, name, receiver);
+            return typeof value === "function" ? value.bind(target) : value;
+          }
+          return (table: typeof cache) => ({
+            where: async (condition: Condition) => {
+              expect(await findKept(target, used, now)).toBeDefined();
+              return target.delete(table).where(condition);
+            },
+          });
+        },
+      });
+      const removed = await removeUnused(
+        racing,
+        new Date(now.getTime() - 90 * DAY_MS),
+        500
+      );
+      expect(removed).toBe(1);
+      expect((await t.entries()).map(entry => entry.cacheKey)).toEqual([used]);
+    });
+
+    it("drops a refused answer only while its entry still holds it: one kept under the key since stays", async () => {
+      const db = t.cacheSite().db;
+      const key = "c".repeat(64);
+      await keptAt(key, { caption: "the refused one" });
+      const found = await findKept(db, key, new Date());
+      if (found === undefined) throw new Error("the answer was not kept");
+      // A fresh run keeps a new answer under the key meanwhile.
+      await keptAt(key, { alt: "the fresh one" });
+      await forgetIfUnchanged(db, key, found.stored);
+      const [entry] = await t.entries();
+      expect(entry?.output).toEqual({ answer: { alt: "the fresh one" } });
+
+      // Unchanged since it was read, it is dropped.
+      const again = await findKept(db, key, new Date());
+      if (again === undefined) throw new Error("the fresh answer was not kept");
+      await forgetIfUnchanged(db, key, again.stored);
+      expect(await t.entries()).toEqual([]);
     });
   }
 );

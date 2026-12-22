@@ -12,9 +12,24 @@ import {
   requestFor,
   siteWith,
 } from "../pipeline/__tests__/fixtures";
+import type { ResolvedProvider } from "../options";
 import type { PipelineRun, PipelineTask, Prepared } from "../pipeline/types";
 
 import { cacheKeyOf, cacheKeyParts } from "./key";
+
+/** The site's providers: `box`, the role's, and `spare`, at addresses of their own. */
+const PROVIDERS: readonly ResolvedProvider[] = [
+  {
+    kind: "openai-compatible",
+    id: "box",
+    baseURL: "https://models.example.com/v1",
+  },
+  {
+    kind: "openai-compatible",
+    id: "spare",
+    baseURL: "https://spare.example.com/v1",
+  },
+];
 
 const ROLE: PipelineRun["role"] = {
   role: "fast",
@@ -68,8 +83,17 @@ function preparedOf(
   };
 }
 
-function keyOf(run: PipelineRun, prepared = preparedOf(run)): string {
-  return cacheKeyOf(cacheKeyParts(run, prepared));
+function keyOf(
+  run: PipelineRun,
+  prepared = preparedOf(run),
+  providers = PROVIDERS
+): string {
+  return cacheKeyOf(cacheKeyParts(run, prepared, providers));
+}
+
+/** The site's providers with `box` configured as `box`. */
+function withBox(box: ResolvedProvider): readonly ResolvedProvider[] {
+  return PROVIDERS.map(each => (each.id === "box" ? box : each));
 }
 
 describe("the cache's key", () => {
@@ -101,6 +125,27 @@ describe("the cache's key", () => {
   it("changes with the model, and with the provider serving it", () => {
     expect(keyOf(runOf({ role: { model: "m2" } }))).not.toBe(base);
     expect(keyOf(runOf({ role: { provider: "spare" } }))).not.toBe(base);
+  });
+
+  it("changes with the address the role's provider is called at, though its id and model stay", () => {
+    const run = runOf();
+    const moved = withBox({
+      kind: "openai-compatible",
+      id: "box",
+      baseURL: "https://other-models.example.com/v1",
+    });
+    expect(keyOf(run, preparedOf(run), moved)).not.toBe(base);
+  });
+
+  it("stays the same whatever variable the provider's key is read from", () => {
+    const run = runOf();
+    const keyed = withBox({
+      kind: "openai-compatible",
+      id: "box",
+      baseURL: "https://models.example.com/v1",
+      apiKeyEnv: "OTHER_MODELS_KEY",
+    });
+    expect(keyOf(run, preparedOf(run), keyed)).toBe(base);
   });
 
   it("changes with the role", () => {

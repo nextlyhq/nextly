@@ -36,10 +36,20 @@ export interface AnswerToKeep {
   readonly answer: unknown;
 }
 
-/** How many bytes `answer` takes as JSON; null when it can't be written as JSON. */
-export function answerBytes(answer: unknown): number | null {
-  const text = JSON.stringify({ answer });
-  return typeof text === "string" ? Buffer.byteLength(text, "utf8") : null;
+/**
+ * How many bytes `answer` takes as JSON, as the table would hold it. Throws
+ * where it can't be written as JSON at all (nested too deep, or holding a
+ * value JSON has no form for), which the caller handles as its own case.
+ */
+export function answerBytes(answer: unknown): number {
+  return Buffer.byteLength(JSON.stringify({ answer }), "utf8");
+}
+
+/** A kept answer as found: the answer, and the row's output as it was read. */
+export interface FoundAnswer {
+  readonly answer: unknown;
+  /** What the row held when it was read, so a later drop can tell it was replaced. */
+  readonly stored: unknown;
 }
 
 /**
@@ -50,14 +60,14 @@ export async function findKept(
   db: Db,
   key: string,
   now: Date
-): Promise<{ readonly answer: unknown } | undefined> {
+): Promise<FoundAnswer | undefined> {
   const columns = db.table(cache);
   const row = await db.select(cache).where(eq(columns.cacheKey, key)).first();
   if (row === null || !isStored(row.output)) return undefined;
   await db
     .update(cache, { lastUsedAt: now, updatedAt: now })
     .where(eq(columns.cacheKey, key));
-  return { answer: row.output.answer };
+  return { answer: row.output.answer, stored: row.output };
 }
 
 /**
@@ -106,9 +116,29 @@ export async function keepAnswer(
   }
 }
 
-/** Drops the answer kept under `key`, if there is one. */
-export async function forgetKey(db: Db, key: string): Promise<void> {
-  await db.delete(cache).where(eq(db.table(cache).cacheKey, key));
+/**
+ * Drops the answer kept under `key`, but only while the row still holds what
+ * was read (`stored`, as {@link findKept} gave it): a run that kept a new
+ * answer under the key since, a fresh one, keeps its answer. Read and dropped
+ * in one transaction, the row locked where the database locks rows, and
+ * compared as this database gives the output back both times.
+ */
+export async function forgetIfUnchanged(
+  db: Db,
+  key: string,
+  stored: unknown
+): Promise<void> {
+  await db.transaction(async tx => {
+    const columns = tx.table(cache);
+    const row = await tx
+      .select(cache)
+      .where(eq(columns.cacheKey, key))
+      .lock("update")
+      .first();
+    if (row === null) return;
+    if (JSON.stringify(row.output) !== JSON.stringify(stored)) return;
+    await tx.delete(cache).where(eq(columns.cacheKey, key));
+  });
 }
 
 /** Drops every answer kept for the task `owner`/`name`; answers how many. */
@@ -145,10 +175,15 @@ export async function removeUnused(
     .limit(limit)
     .all();
   if (rows.length === 0) return 0;
+  // Still unused when dropped: an answer a run used, or a fresh run replaced,
+  // since the select has a later last use and stays.
   return db.delete(cache).where(
-    inArray(
-      columns.id,
-      rows.map(row => row.id)
+    allOf(
+      inArray(
+        columns.id,
+        rows.map(row => row.id)
+      ),
+      lt(columns.lastUsedAt, before)
     )
   );
 }
