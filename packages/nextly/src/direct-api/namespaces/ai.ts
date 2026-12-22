@@ -276,6 +276,8 @@ export function createAINamespace(ctx: NextlyContext): AINamespace {
         // derives what the run records, as attribution and never authority.
         startedBy: args.startedBy,
         jobId: args.jobId,
+        // Passed on as asked; core acts on it nowhere.
+        fresh: args.fresh,
       }),
     stream: async args =>
       aiService().stream(await modelCallerOf(args), {
@@ -287,6 +289,8 @@ export function createAINamespace(ctx: NextlyContext): AINamespace {
         // derives what the run records, as attribution and never authority.
         startedBy: args.startedBy,
         jobId: args.jobId,
+        // Passed on as asked; core acts on it nowhere.
+        fresh: args.fresh,
       }),
     embed: async args =>
       aiService().embed(await modelCallerOf(args), {
