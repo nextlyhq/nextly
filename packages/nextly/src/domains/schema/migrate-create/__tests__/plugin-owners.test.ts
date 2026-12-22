@@ -7,6 +7,10 @@
  *   A file without it reads as before, and a malformed one is refused, naming the field.
  * - A departed plugin's index on an app collection's column and its column on `users` are kept:
  *   the plan with the plugin gone changes neither.
+ * - A core table the departed plugin's column is kept on stays recorded, whether the plugin was its
+ *   only contributor or not, so an unrelated migration keeps the column and the plugin added back
+ *   plans no second add of it.
+ * - A Schema Builder save scoped to one collection keeps the record of every table outside it.
  * - A history written before the record keeps nothing on its word: the same plan drops them, as
  *   it always has.
  *
@@ -29,11 +33,12 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { defineCollection, number, text } from "../../../../config";
 import { definePlugin } from "../../../../plugins/plugin-context";
+import type { SchemaHook } from "../../extension/draft";
 import { col } from "../../extension/dsl";
 import { planPending } from "../../pending/plan-pending";
 import { appMigrationInputs } from "../app-migration-inputs";
-import { declaredPermissionsOf } from "../declared-permissions";
 import { generateMigration } from "../generate";
+import type { GenerateScope } from "../scope";
 import {
   parseSnapshotFile,
   SnapshotFileError,
@@ -147,6 +152,43 @@ describe("the snapshot's owners record", () => {
   });
 });
 
+/** The plugin's next release, whose hook no longer adds the index (its own change, not migrated yet). */
+const NEXT_RELEASE = definePlugin({
+  name: PLUGIN,
+  version: "2.0.0",
+  nextly: ">=0.0.0",
+  contributes: {
+    schema: {
+      extend: [
+        (({ schema }) => {
+          schema.extendTable("users", {
+            columns: { [USER_COLUMN]: col.shortText({ nullable: true }) },
+          });
+        }) satisfies SchemaHook,
+      ],
+    },
+  },
+});
+
+/** The app's own column on `users`, so the plugin is not the table's only contributor. */
+const APP_USER_COLUMN = "kpo_app_note";
+const appOnUsers: SchemaHook = ({ schema }) => {
+  schema.extendTable("users", {
+    columns: { [APP_USER_COLUMN]: col.shortText({ nullable: true }) },
+  });
+};
+
+/** Another app collection, which a Schema Builder save is scoped to. */
+const OTHER_TABLE = "dc_kpo_other";
+const other = (withExtra: boolean) =>
+  defineCollection({
+    slug: "kpo_other",
+    fields: [
+      text({ name: "name" }),
+      ...(withExtra ? [number({ name: "extra" })] : []),
+    ],
+  });
+
 for (const dialect of ["postgresql", "mysql", "sqlite"] as const) {
   describe(`what a departed plugin added to an app's and a core table (${dialect})`, () => {
     let dir: string;
@@ -160,30 +202,63 @@ for (const dialect of ["postgresql", "mysql", "sqlite"] as const) {
       await rm(dir, { recursive: true, force: true });
     });
 
-    const configOf = (withPlugin: boolean) =>
+    interface Shape {
+      /** The plugin as configured, or none. */
+      plugin?: typeof THE_PLUGIN | typeof NEXT_RELEASE;
+      /** The app's own hook adding to `users`. */
+      appHook?: boolean;
+      /** A field added to the app's own collection, an unrelated change. */
+      noteExtra?: boolean;
+      /** The other collection, and whether it has its extra field. */
+      other?: { extra: boolean };
+    }
+
+    const configOf = (shape: Shape) =>
       ({
-        collections: [NOTES],
+        collections: [
+          shape.noteExtra === true
+            ? defineCollection({
+                slug: "kpo_notes",
+                fields: [
+                  text({ name: "title" }),
+                  number({ name: "code" }),
+                  text({ name: "later" }),
+                ],
+              })
+            : NOTES,
+          ...(shape.other === undefined ? [] : [other(shape.other.extra)]),
+        ],
         singles: [],
         fieldGroups: [],
-        plugins: withPlugin ? [THE_PLUGIN] : [],
+        plugins: shape.plugin === undefined ? [] : [shape.plugin],
         localization: undefined,
-        db: { uiSchemaFile: "./ui-schema.json", migrationsDir: dir },
+        db: {
+          uiSchemaFile: "./ui-schema.json",
+          migrationsDir: dir,
+          ...(shape.appHook === true
+            ? { schema: { extend: [appOnUsers] } }
+            : {}),
+        },
       }) as unknown as Parameters<typeof appMigrationInputs>[0]["config"];
 
-    const inputsOf = (withPlugin: boolean) =>
+    const inputsOf = (shape: Shape) =>
       appMigrationInputs({
-        config: configOf(withPlugin),
+        config: configOf(shape),
         projectRoot: dir,
         migrationsDir: dir,
         dialect,
         logger: quiet,
       });
 
-    /** `migrate:create`'s own steps, with the plugin configured. */
-    async function writeWithPlugin(): Promise<void> {
-      const inputs = await inputsOf(true);
-      await generateMigration({
-        name: "with_plugin",
+    /** `migrate:create`'s own steps for `shape`, or a Builder save's where `scope` is given. */
+    async function write(
+      shape: Shape,
+      name: string,
+      scope?: GenerateScope
+    ): Promise<void> {
+      const inputs = await inputsOf(shape);
+      const written = await generateMigration({
+        name,
         dialect,
         migrationsDir: dir,
         collections: inputs.collections,
@@ -193,13 +268,14 @@ for (const dialect of ["postgresql", "mysql", "sqlite"] as const) {
         metadataUpserts: inputs.metadataUpserts,
         previousMetadataUpserts: inputs.previousMetadataUpserts,
         appStream: inputs.appStream,
-        permissions: declaredPermissionsOf(configOf(true) as never, {
-          collections: inputs.collections,
-          singles: inputs.singles,
-        }),
+        permissions: inputs.permissions,
         nonInteractive: true,
+        ...(scope === undefined ? {} : { scope }),
       });
+      if (written === null) throw new Error(`${name}: nothing was written`);
     }
+
+    const writeWithPlugin = () => write({ plugin: THE_PLUGIN }, "with_plugin");
 
     /** The newest snapshot file's path and content. */
     async function newest(): Promise<{ path: string; content: string }> {
@@ -213,9 +289,9 @@ for (const dialect of ["postgresql", "mysql", "sqlite"] as const) {
       return { path, content: await readFile(path, "utf8") };
     }
 
-    /** What a run plans with the plugin taken out of the configuration. */
-    async function plannedWithout() {
-      const inputs = await inputsOf(false);
+    /** What a run plans for `shape`, as `migrate:check` and `nextly migrate` ask it. */
+    async function planned(shape: Shape) {
+      const inputs = await inputsOf(shape);
       const plan = await planPending({
         inputs,
         dialect,
@@ -225,6 +301,8 @@ for (const dialect of ["postgresql", "mysql", "sqlite"] as const) {
       if (plan === null) throw new Error("nothing was planned");
       return plan;
     }
+
+    const plannedWithout = () => planned({});
 
     it("records whose each part is, and keeps them once the plugin is taken out", async () => {
       await writeWithPlugin();
@@ -239,6 +317,59 @@ for (const dialect of ["postgresql", "mysql", "sqlite"] as const) {
       expect(plan.pluginOwners[NOTES_TABLE]?.[PLUGIN]?.indexes).toEqual([
         INDEX,
       ]);
+    });
+
+    // Whether the plugin was the core table's only contributor or the app adds there too, the
+    // kept column stays recorded on the table: an unrelated migration written without the plugin
+    // keeps it, and the plugin added back finds it there rather than adding it a second time.
+    for (const appHook of [false, true]) {
+      it(`keeps its column on users across an unrelated migration, and plans no second add when it comes back (${appHook ? "beside the app's own column" : "its only contributor"})`, async () => {
+        await write({ plugin: THE_PLUGIN, appHook }, "with_plugin");
+
+        await write({ appHook, noteExtra: true }, "unrelated");
+        const file = parseSnapshotFile((await newest()).content, "x");
+        expect(file.owners?.users?.[PLUGIN]?.columns).toEqual([USER_COLUMN]);
+        expect(file.contributions?.users?.columns).toContain(USER_COLUMN);
+        expect(
+          (await planned({ appHook, noteExtra: true })).operations
+        ).toEqual([]);
+
+        const back = await planned({
+          plugin: THE_PLUGIN,
+          appHook,
+          noteExtra: true,
+        });
+        expect(back.operations).toEqual([]);
+      });
+    }
+
+    it("a Schema Builder save scoped to another collection keeps the owners of the tables outside it", async () => {
+      await write(
+        { plugin: THE_PLUGIN, other: { extra: false } },
+        "with_plugin"
+      );
+
+      // The plugin's next release no longer adds the index; the save is about another collection,
+      // so the notes table, and whose its index is, stay as the history recorded them.
+      await write(
+        { plugin: NEXT_RELEASE, other: { extra: true } },
+        "save_other",
+        {
+          kind: "collection",
+          slug: "kpo_other",
+          tables: new Set([OTHER_TABLE]),
+        }
+      );
+      const file = parseSnapshotFile((await newest()).content, "x");
+      expect(file.owners?.[NOTES_TABLE]?.[PLUGIN]?.indexes).toEqual([INDEX]);
+
+      // So once the plugin is taken out, its index is still kept.
+      const plan = await planned({ other: { extra: true } });
+      expect(
+        plan.operations.filter(
+          op => "tableName" in op && op.tableName === NOTES_TABLE
+        )
+      ).toEqual([]);
     });
 
     it("keeps nothing on the word of a history written before the record: the parts are dropped as before", async () => {

@@ -236,6 +236,7 @@ import {
 } from "./plugin-owners";
 import type { RenameDecision } from "./prompt-renames";
 import {
+  scopedOwners,
   scopedSettingsChanges,
   scopedSettingsRecord,
   scopedStream,
@@ -1119,6 +1120,7 @@ export async function planRun(requested: GenerateArgs) {
   // What each plugin added to entity and core tables, as the history records it (`plugin-owners.ts`).
   const ownersInput: PluginOwnersInput = {
     previousOwners: previous?.data.owners,
+    previousContributions: previous?.data.contributions,
     tables: args.appStream,
   };
   // And what a plugin no longer configured added there is kept as recorded, on both the desired
@@ -1151,8 +1153,13 @@ export async function planRun(requested: GenerateArgs) {
   );
   // Scoped, every table outside the scope stays as the latest snapshot has it.
   const stream = streamInScope(args.scope, unscoped, previous?.data ?? null);
-  // Which plugin added each element of the tables the snapshot this run writes holds.
-  const pluginOwners = pluginOwnersOf(stream.written, ownersInput);
+  // Which plugin added each element of the tables the snapshot this run writes holds; scoped, the
+  // tables outside the scope keep the latest file's record, as they keep its copy of each table.
+  const pluginOwners = scopedOwners(
+    args.scope,
+    previous?.data.owners,
+    pluginOwnersOf(stream.written, ownersInput)
+  );
   const existingKeys =
     args.dialect === "sqlite" ? args.foreignKeysOfExistingTables : undefined;
   const previousSnapshot = withKeysOfExistingTables(

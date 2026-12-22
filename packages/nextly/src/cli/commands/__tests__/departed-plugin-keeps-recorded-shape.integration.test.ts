@@ -342,6 +342,32 @@ for (const dialect of getConfiguredTestDialects()) {
       expect(columnType(after.get("users"), USER_COLUMN)).toBeDefined();
     }, 300_000);
 
+    // The plugin is the only contributor to `users`: the column stays recorded on the table, so an
+    // unrelated migration keeps it, and the plugin added back adds it no second time.
+    it("keeps its column on users across an unrelated migration, and plans no second add when the plugin comes back", async () => {
+      const LATER = [number({ name: "later" })];
+      await migratedThenTakenOut();
+      // An unrelated change, written and applied with the plugin gone.
+      loaded.config = configOf(false, LATER);
+      await migrateCreate("later_field", { acceptDataLoss: true });
+      await migrate();
+      expect(
+        columnType((await live("users")).get("users"), USER_COLUMN)
+      ).toBeDefined();
+
+      // The plugin added back, its type registered again: nothing to add, and the run applies.
+      listed();
+      loaded.config = configOf(true, LATER);
+      const files = migrationFiles();
+      await migrateCreate("plugin_back");
+      expect(migrationFiles()).toEqual(files);
+      await migrateCheck();
+      await migrate();
+      expect(
+        columnType((await live("users")).get("users"), USER_COLUMN)
+      ).toBeDefined();
+    }, 300_000);
+
     it("on a history written before the owners record, still reads those parts as removed", async () => {
       await migratedThenTakenOut();
       const meta = join(dir, "migrations", "meta");

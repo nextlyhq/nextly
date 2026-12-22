@@ -162,6 +162,11 @@ function keptOf(
 export interface PluginOwnersInput {
   /** The owners record of the snapshot the run starts from; absent on an older one. */
   previousOwners: PluginOwners | undefined;
+  /**
+   * The contributed elements that snapshot records, by table: which tables it carries as another
+   * owner's, a core table among them, whose parts the next run reads back by these names.
+   */
+  previousContributions?: Readonly<Record<string, ContributedElements>>;
   /** The app stream, which names the configured plugins and what each contributes. */
   tables: AppStreamTables | undefined;
 }
@@ -179,6 +184,12 @@ function departedOf(input: PluginOwnersInput): KeptElement[] {
  * The app stream's snapshots with every element a departed plugin added kept as the previous side
  * holds it, on the desired side and in the snapshot written. With no record to read, they are
  * returned as they are.
+ *
+ * A table the history carries as another owner's (a core table) is written only while something
+ * contributes to it, and its previous side is rebuilt from the elements its contributions name. So
+ * a kept element there is also named among its contributions, and the table is written even where
+ * the departed plugin was its only contributor: otherwise the next run would forget the element,
+ * and the plugin added back would plan to add a column the database already has.
  */
 export function withDepartedPluginParts(
   snapshots: AppStreamSnapshots,
@@ -186,11 +197,55 @@ export function withDepartedPluginParts(
 ): AppStreamSnapshots {
   const kept = keptOf(departedOf(input), snapshots.previous, snapshots.desired);
   if (kept.length === 0) return snapshots;
+  const foreign = new Set(Object.keys(input.previousContributions ?? {}));
+  const onForeign = kept.filter(element => foreign.has(element.table));
+  const written = new Set(snapshots.written.tables.map(table => table.name));
+  // A foreign table nothing contributes to now, as its owner declares it, the kept parts added below.
+  const restored = snapshots.desired.tables.filter(
+    table =>
+      !written.has(table.name) &&
+      onForeign.some(element => element.table === table.name)
+  );
   return {
     ...snapshots,
     desired: withKeptElements(snapshots.desired, snapshots.previous, kept),
-    written: withKeptElements(snapshots.written, snapshots.previous, kept),
+    written: withKeptElements(
+      {
+        ...snapshots.written,
+        tables: [...snapshots.written.tables, ...restored],
+      },
+      snapshots.previous,
+      kept
+    ),
+    contributions: withNamed(snapshots.contributions, onForeign),
   };
+}
+
+/** `contributions` with each of `elements` named on its table, once. */
+function withNamed(
+  contributions: Readonly<Record<string, ContributedElements>>,
+  elements: readonly KeptElement[]
+): Record<string, ContributedElements> {
+  const out = new Map(
+    Object.entries(contributions).map(([table, names]) => [
+      table,
+      {
+        columns: [...names.columns],
+        indexes: [...names.indexes],
+        foreignKeys: [...names.foreignKeys],
+        checks: [...names.checks],
+      },
+    ])
+  );
+  for (const element of elements) {
+    const names = out.get(element.table) ?? noElements();
+    out.set(element.table, names);
+    if (!names[KEY[element.kind]].includes(element.name)) {
+      names[KEY[element.kind]].push(element.name);
+    }
+  }
+  // `Object.fromEntries`, so a table named `__proto__` is an entry of its own.
+  return Object.fromEntries(out);
 }
 
 /**
