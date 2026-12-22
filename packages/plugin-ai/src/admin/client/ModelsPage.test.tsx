@@ -63,6 +63,7 @@ const STATUS: SettingsStatus = {
           lastFour: "3f9a",
           setBy: "u1",
           setAt: "2026-11-12T10:00:00.000Z",
+          revision: "a1b2c3d4e5f60718",
           readable: true,
         },
         serverKeyWins: false,
@@ -547,6 +548,69 @@ describe("the Models page", () => {
           model: "gpt-image-1",
           fallback: { provider: "anthropic", model: "an-image-model" },
         },
+      })
+    );
+  });
+
+  it("drops an image role's saved fallback when its model moves to that fallback's provider", async () => {
+    const image = {
+      role: "image",
+      provider: "openai",
+      model: "gpt-image-1",
+      tested: "known",
+      setIn: "settings",
+      secondProvider: true,
+      fallback: {
+        provider: "anthropic",
+        model: "an-image-model",
+        tested: "known",
+      },
+    } as const;
+    read.mockImplementation(
+      ({ path }) =>
+        ({
+          data:
+            path === "/settings"
+              ? ({
+                  ...STATUS,
+                  roles: { ...STATUS.roles, image },
+                } as unknown as SettingsStatus)
+              : path === "/admin-view/models"
+                ? {
+                    ...VIEW,
+                    providers: VIEW.providers.map(provider => ({
+                      ...provider,
+                      candidates: {
+                        ...provider.candidates,
+                        image:
+                          provider.id === "openai"
+                            ? ["gpt-image-1"]
+                            : ["an-image-model"],
+                      },
+                    })),
+                  }
+                : { people: {} },
+          pending: false,
+          error: null,
+          refetch,
+          fetching: false,
+        }) as ReturnType<typeof usePluginRoute>
+    );
+    write.mockResolvedValue({ message: "Saved.", item: {} });
+    renderIn("light", <AIModelsPage />);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Change the model for Image" })
+    );
+    fireEvent.change(screen.getByLabelText("Model"), {
+      target: { value: JSON.stringify(["anthropic", "an-image-model"]) },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(write).toHaveBeenCalledWith({
+        plugin: "@nextlyhq/plugin-ai",
+        path: "/roles/image",
+        method: "PUT",
+        body: { provider: "anthropic", model: "an-image-model" },
       })
     );
   });

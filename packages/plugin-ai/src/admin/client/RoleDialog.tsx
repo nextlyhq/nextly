@@ -73,15 +73,16 @@ function takesFallback(role: AIModelRole): boolean {
 function fallbackToSave(
   role: AIModelRole,
   chosen: Target | null,
-  current: SettingsRole
+  current: SettingsRole,
+  first: Target | null
 ): Target | null {
   if (takesFallback(role)) return chosen;
   // The saved one as the role route takes it: its provider and model alone,
-  // without what resolving it added (whether it was tested).
+  // without what resolving it added (whether it was tested). Dropped once
+  // the first model is on its provider, where it could never answer.
   const saved = current?.fallback;
-  return saved === undefined
-    ? null
-    : { provider: saved.provider, model: saved.model };
+  if (saved === undefined || saved.provider === first?.provider) return null;
+  return { provider: saved.provider, model: saved.model };
 }
 
 /** The native select's look, as the admin's inputs have it. */
@@ -334,7 +335,7 @@ export function RoleDialog({
   const first = choice.first;
   const nameOf = (id: string) =>
     providers.find(each => each.id === id)?.name ?? id;
-  const second = fallbackToSave(role, fallback.first, current);
+  const second = fallbackToSave(role, fallback.first, current, first);
   const refused = saver.refused;
 
   const choose = (value: string) => {
