@@ -19,7 +19,10 @@
  */
 import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 
-import { typeHasAddress } from "./address-phase";
+import { NextlyError } from "../../errors/nextly-error";
+import { markWriteIntegrityFailure } from "../../shared/write-integrity";
+
+import { addressHolderOf, typeHasAddress } from "./address-phase";
 import { heldIn, readEveryLanguage, typeOfWrite } from "./held-addresses";
 import {
   firstHolder,
@@ -88,8 +91,8 @@ export interface RestoredEntry {
   id: string;
   /**
    * The entry in the shape a read gives it, read on the restore's
-   * transaction from the rows written back; undefined where none is there.
-   * Read only where its type can hold an address.
+   * transaction from the rows written back; undefined where none is there,
+   * which fails the restore. Read only where its type can hold an address.
    */
   read(): Promise<Record<string, unknown> | undefined>;
 }
@@ -117,7 +120,22 @@ async function heldNow(
   }[] = [];
   for (const entry of entries) {
     if (!(await holdsAddress(entry.collection))) continue;
-    const document = (await entry.read()) ?? {};
+    const document = await entry.read();
+    // An entry of a type that can hold an address, written back yet read as
+    // nothing, cannot be judged: read as holding nothing it would come back
+    // live with its address unclaimed. The restore fails instead, naming
+    // nothing to the caller.
+    if (document === undefined) {
+      throw markWriteIntegrityFailure(
+        NextlyError.internal({
+          logContext: {
+            reason: "restored-entry-not-read-for-addresses",
+            collection: entry.collection,
+            entryId: entry.id,
+          },
+        })
+      );
+    }
     // Read as a create reads what it wrote: each language's values and
     // status from the rows on `tx`, so an entry put back as a draft holds
     // nothing, and one of a type without Draft/Published holds its address.
@@ -129,7 +147,8 @@ async function heldNow(
     });
     found.push({
       update: {
-        holder: { collection: entry.collection, id: entry.id },
+        // Labelled as a save labels it, so a later refusal names it alike.
+        holder: addressHolderOf(entry.collection, entry.id, document),
         holds: await heldIn(typeOfWrite(entry.collection), languages, tx),
       },
       document,

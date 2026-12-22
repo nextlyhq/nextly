@@ -58,7 +58,7 @@ export type EntryReader = (
 /** What a refusal thrown on the transaction was about, by the refusal. */
 const refused = new WeakMap<
   object,
-  { clash: ReclaimClash; entry: RestoredEntryRef }
+  { clash: ReclaimClash; entry: RestoredEntryRef; own: boolean }
 >();
 
 /**
@@ -92,8 +92,16 @@ function reclaimAddressesWith(
       member: true,
       nameable: false,
     };
-    const refusal = refusalOf(clash, entry, trashId, {});
-    refused.set(refusal, { clash, entry });
+    // Two entries of this restore resolving to one address: the holder is
+    // back in the trash once the restore rolls back, so it is no page to
+    // send the caller to, and is never named.
+    const own = entries.some(
+      each =>
+        each.collection === clash.heldBy.collection &&
+        each.id === clash.heldBy.id
+    );
+    const refusal = refusalOf(clash, entry, trashId, {}, { own });
+    refused.set(refusal, { clash, entry, own });
     throw refusal;
   };
 }
@@ -107,16 +115,35 @@ interface Names {
 /**
  * The refusal of a restore over `clash`, naming only `names`: the address,
  * and where it is a member's, that an entry deleted together with this one
- * held it. Both entries go to the log.
+ * held it. Where the holder is another entry of the same restore (`own`),
+ * the refusal says so and names neither. Both entries go to the log, with
+ * anything in `log`.
  */
 function refusalOf(
   clash: ReclaimClash,
   entry: RestoredEntryRef,
   trashId: string,
-  names: Names
+  names: Names,
+  {
+    own = false,
+    log = {},
+  }: { own?: boolean; log?: Record<string, unknown> } = {}
 ): NextlyError {
   const { address, heldBy } = clash;
   const where = `${address.path} (${address.locale})`;
+  if (own) {
+    return NextlyError.duplicate({
+      message: `Two entries restored together would both have ${where}, so this entry cannot be restored. Change how their collections build that address so they differ, then restore this entry again.`,
+      logContext: {
+        reason: "public-address-held-twice-on-restore",
+        trashId,
+        address,
+        holder: clash.entry,
+        heldBy,
+        ...log,
+      },
+    });
+  }
   const holder = names.holder ?? "another page";
   const subject = entry.member
     ? `An entry deleted together with this one${
@@ -136,6 +163,7 @@ function refusalOf(
       address,
       holder: clash.entry,
       heldBy,
+      ...log,
     },
   });
 }
@@ -157,13 +185,34 @@ export async function restoreRefusalFor(
   const kept =
     typeof error === "object" && error !== null && refused.get(error);
   if (!kept) return error;
-  const { clash, entry } = kept;
-  return refusalOf(clash, entry, trashId, {
-    holder: await holderName(caller, clash.heldBy, clash.address.locale),
-    ...(entry.member && entry.nameable
-      ? { member: await memberName(entry.collection, clash.document) }
-      : {}),
-  });
+  const { clash, entry, own } = kept;
+  if (own) return error;
+  try {
+    return refusalOf(clash, entry, trashId, {
+      holder: await holderName(caller, clash.heldBy, clash.address.locale),
+      ...(entry.member && entry.nameable
+        ? { member: await memberName(entry.collection, clash.document) }
+        : {}),
+    });
+  } catch (namingFailed) {
+    // Naming is a courtesy: a check or read that fails while working it out
+    // leaves the refusal naming nothing, rather than turning the refusal into
+    // a failure of its own. The log keeps why.
+    return refusalOf(
+      clash,
+      entry,
+      trashId,
+      {},
+      {
+        log: {
+          namingFailed:
+            namingFailed instanceof Error
+              ? namingFailed.message
+              : String(namingFailed),
+        },
+      }
+    );
+  }
 }
 
 /**

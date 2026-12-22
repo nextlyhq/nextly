@@ -27,6 +27,7 @@ import {
   hasParticipants,
   onParticipantsChange,
   recordEverywhere,
+  type AddressHolder,
   type HeldAddressUpdate,
 } from "./participants";
 import { declaredFor } from "./public-address";
@@ -64,6 +65,25 @@ export async function typeHasAddress(
   }
 }
 
+/**
+ * The holder a participant records for `id` of `collection`, labelled by the
+ * document's title where it has one, which a later refusal names it by. One
+ * rule for a save and for a restore's re-claim, so both record the same
+ * label.
+ */
+export function addressHolderOf(
+  collection: string,
+  id: string,
+  data: Record<string, unknown> | undefined
+): AddressHolder {
+  const title = data?.title;
+  return {
+    collection,
+    id,
+    ...(typeof title === "string" && title !== "" ? { label: title } : {}),
+  };
+}
+
 /** The handler, one instance, so it is registered and removed by identity. */
 const askOnSave: InTransactionRunner = async (tx, write) => {
   // A working draft of a published document changes nothing it holds: its
@@ -73,13 +93,8 @@ const askOnSave: InTransactionRunner = async (tx, write) => {
   if (!(await typeHasAddress(write.collection, executor))) return;
 
   const type = typeOfWrite(write.collection);
-  const title = write.data?.title;
   const update: HeldAddressUpdate = {
-    holder: {
-      collection: write.collection,
-      id: write.id,
-      ...(typeof title === "string" && title !== "" ? { label: title } : {}),
-    },
+    holder: addressHolderOf(write.collection, write.id, write.data),
     holds: await heldIn(type, await readEveryLanguage(tx, write), tx),
   };
   // One question: every participant's `holderOf` calls and the `record`

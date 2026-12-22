@@ -194,29 +194,53 @@ describe.each(getConfiguredTestDialects())(
     });
 
     it.skipIf(dialect === "sqlite")(
-      "lets exactly one of a restore and a save racing for one address commit",
+      "refuses a restore that reaches an address while a save claiming it is still open",
       async () => {
         const { t, ctx } = await boot(dialect);
         const { author, link } = await deletedAuthorWithLink(t);
         await forget(ctx, link);
+        // The save's own handler runs after the address phase (on '*') has
+        // written its claim, and holds the save's transaction open on a gate,
+        // so the restore reaches its re-claim while that claim is written
+        // but not committed: the overlap is forced, not left to timing.
+        let open = () => {};
+        const gate = new Promise<void>(resolve => {
+          open = resolve;
+        });
+        let entered = () => {};
+        const holding = new Promise<void>(resolve => {
+          entered = resolve;
+        });
+        t.hooks.registerInTransaction(SHORTS, async () => {
+          entered();
+          await gate;
+        });
+        const settle = <T>(work: Promise<T>) =>
+          work.then(
+            value => ({ ok: true as const, value }),
+            (reason: unknown) => ({ ok: false as const, reason })
+          );
 
-        const [restore, save] = await Promise.allSettled([
-          t.nextly.trash.restore({ id: author }),
-          create(t, SHORTS, { title: "Racer", handle: "x" }),
-        ]);
+        const save = settle(create(t, SHORTS, { title: "Racer", handle: "x" }));
+        await holding;
+        const restore = settle(t.nextly.trash.restore({ id: author }));
+        // Long enough for the restore to reach its re-claim and wait behind
+        // the save's claim; the outcome below does not depend on it being
+        // longer.
+        await new Promise(resolve => setTimeout(resolve, 500));
+        open();
+        const [saved, restored] = await Promise.all([save, restore]);
 
-        const settled = [restore, save].map(each => each.status);
-        expect(settled.sort()).toEqual(["fulfilled", "rejected"]);
-        const lost = restore.status === "rejected" ? restore : save;
-        expect(lost.status === "rejected" && lost.reason).toMatchObject({
+        expect(saved.ok).toBe(true);
+        expect(restored.ok ? "restored" : restored.reason).toMatchObject({
           code: "DUPLICATE",
         });
         expect(await recorded()).toEqual({
-          "en|/go/x":
-            save.status === "fulfilled"
-              ? `${SHORTS}:${save.value}`
-              : `${LINKS}:${link}`,
+          "en|/go/x": `${SHORTS}:${saved.ok ? saved.value : ""}`,
         });
+        expect(
+          (await t.nextly.trash.list({})).items.map(item => item.itemId)
+        ).toEqual([author]);
       }
     );
   }
