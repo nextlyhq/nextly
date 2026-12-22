@@ -340,7 +340,15 @@ async function withUnread(
   const stored = unread.openStored(unread.stored);
   // Copies, since what is put back must reach neither the row nor the caller's own values.
   const kept = detachData(update);
-  const views = [stored, overlayRecord(stored, kept)].map(detachData);
+  // The document as this update leaves it, its values lined up with the stored shape, so the
+  // update's own change reaches the rules wherever it sends an instance in the other shape.
+  const leaves: Record<string, unknown> = {};
+  for (const key of Object.keys(kept)) {
+    leaves[key] = hasOwn(stored, key)
+      ? inShapeOf(kept[key], stored[key])
+      : kept[key];
+  }
+  const views = [stored, overlayRecord(stored, leaves)].map(detachData);
   for (const readable of views) await unread.applyRules(readable);
   // Compared in the shape the update sends each value in: a field's one instance comes by
   // itself or in a list of one, and in two shapes the value it hides would read as one taken out.
