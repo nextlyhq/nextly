@@ -47,7 +47,13 @@ export async function recordEmptied(
   tx: TransactionContext,
   removed: readonly TrashListItem[],
   actor: RequestActor,
-  deletedWith: ReadonlyMap<string, readonly DeletedWithEntry[]>
+  deletedWith: ReadonlyMap<string, readonly DeletedWithEntry[]>,
+  /**
+   * The slug each entry's collection has now: a rename since the delete
+   * moved that collection's activity rows to it, so these join them. One
+   * gone since, or not looked up, is recorded under the slug it was kept by.
+   */
+  slugsNow: ReadonlyMap<DeletedWithEntry, string | undefined> = new Map()
 ): Promise<void> {
   for (const item of removed) {
     await recordEntryActivity(tx, {
@@ -61,12 +67,12 @@ export async function recordEmptied(
       trash: "emptied",
       actor,
     });
-    // Each entry it took, under its collection as the delete kept it, with
-    // no title: the trash kept no label for it, and none of its values.
+    // Each entry it took, under its collection's slug now, with no title:
+    // the trash kept no label for it, and none of its values.
     for (const member of deletedWith.get(item.id) ?? []) {
       await recordEntryActivity(tx, {
         action: "delete",
-        collection: member.collection,
+        collection: slugsNow.get(member) ?? member.collection,
         entryId: member.entryId,
         data: {},
         trash: "emptied",

@@ -153,8 +153,15 @@ async function entriesHoldingGroupRows(
       if (seen.has(key)) continue;
       seen.add(key);
       const owner = owners.get(parent.table);
-      if (owner !== undefined) found.push({ ...owner, ids: [parent.id] });
-      else if (parent.table !== "") {
+      if (owner !== undefined) {
+        // Tagged by the owner's id as its row stores it: a group row may
+        // point at it in another spelling (MySQL compares ids without case),
+        // as a junction may, and a cached read is keyed by the stored id.
+        const stored = [
+          ...(await idsPresent(reader, parent.table, [parent.id])),
+        ];
+        found.push({ ...owner, ids: stored.length > 0 ? stored : [parent.id] });
+      } else if (parent.table !== "") {
         next.push({ table: parent.table, ids: [parent.id] });
       }
     }

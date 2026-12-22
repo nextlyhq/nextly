@@ -1223,7 +1223,8 @@ export async function emptyTrashFor(
   const plan = await emptyPlanFor(caller, query);
   const actor = actorOf(caller);
   const removed = await removeFromTrash(adapter(), plan.selection, {
-    record: (tx, batch) => recordEmptied(tx, batch, actor, plan.deletedWith),
+    record: (tx, batch) =>
+      recordEmptied(tx, batch, actor, plan.deletedWith, plan.slugsNow),
   });
   // The removal has committed: a failure judging the labels never turns it
   // into an error its caller could not retry. Each label it could not judge
@@ -1243,6 +1244,8 @@ interface EmptyPlan {
   records: TrashListItem[];
   /** What each record's deletion took with it, by record id. */
   deletedWith: Map<string, DeletedWithEntry[]>;
+  /** The slug each of those entries' collections has now; none where it is gone. */
+  slugsNow: ReadonlyMap<DeletedWithEntry, string | undefined>;
 }
 
 /**
@@ -1270,10 +1273,12 @@ async function emptyPlanFor(
   });
   const ids = records.map(record => record.id);
   const deletedWith = await deletedWithOf(adapter(), ids);
+  // Each entry taken, under the slug its collection has now: asked under it,
+  // and recorded under it when the emptying removes it.
+  const now = await collectionsNowOf([...deletedWith.values()].flat());
   if (caller.overrideAccess !== true) {
     // Those it empties as named were asked already (`collectionsToEmpty`).
     const asked = new Set(collections);
-    const now = await collectionsNowOf([...deletedWith.values()].flat());
     await requireGroupGranted(
       "empty",
       [...now.values()].filter(
@@ -1283,7 +1288,7 @@ async function emptyPlanFor(
       { collection: query.collection ?? null, records: ids.length }
     );
   }
-  return { selection: { ids }, records, deletedWith };
+  return { selection: { ids }, records, deletedWith, slugsNow: now };
 }
 
 /** The most records one read of `recordsOf` takes. */
