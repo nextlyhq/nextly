@@ -158,6 +158,8 @@ function harness(
   over: {
     settings?: AISettingsSummary;
     hasPackage?: boolean;
+    /** Whether the AI package takes the provider as its install option; it does unless said. */
+    takesProviderOption?: boolean;
     env?: Record<string, string | undefined>;
     stdin?: string;
     gitKeeps?: SetupDeps["gitKeeps"];
@@ -168,6 +170,23 @@ function harness(
   const adds: string[] = [];
   let tests = 0;
   const env = over.env ?? {};
+  /** One run of the add, recorded with its option, refused as the add refuses an option it doesn't take. */
+  const addRun = (what: string, withOption: boolean, result: unknown) => {
+    adds.push(withOption ? `${what} --option provider` : what);
+    if (withOption && over.takesProviderOption === false) {
+      return {
+        exitCode: 1,
+        result: null,
+        problem: {
+          code: "PLUGIN_OPTION_INVALID",
+          message: 'An option given for "@nextlyhq/plugin-ai" cannot be used.',
+          cause: "It asks for no options, and was given provider.",
+          next: null,
+        },
+      };
+    }
+    return { exitCode: 0, result, problem: undefined };
+  };
   const deps: SetupDeps = {
     asker,
     env,
@@ -177,14 +196,10 @@ function harness(
     },
     root,
     hasPackage: () => over.hasPackage ?? true,
-    planAdd: async provider => {
-      adds.push(`plan ${provider}`);
-      return { exitCode: 0, result: { planned: true }, problem: undefined };
-    },
-    applyAdd: async provider => {
-      adds.push(`apply ${provider}`);
-      return { exitCode: 0, result: {}, problem: undefined };
-    },
+    planAdd: async (provider, withOption) =>
+      addRun(`plan ${provider}`, withOption, { planned: true }),
+    applyAdd: async (provider, withOption) =>
+      addRun(`apply ${provider}`, withOption, {}),
     continueAfterAdd: async provider => {
       adds.push(`continue ${provider}`);
       return { exitCode: 0, report: null, problem: undefined };
@@ -281,9 +296,41 @@ describe("nextly ai setup at a terminal", () => {
       "confirm: Add @nextlyhq/plugin-ai as planned?",
     ]);
     expect(h.adds).toEqual([
-      "plan anthropic",
-      "apply anthropic",
+      "plan anthropic --option provider",
+      "apply anthropic --option provider",
       "continue anthropic",
+    ]);
+  });
+
+  it("adds a package that takes no provider option without it, prints the config line, and stops with 2", async () => {
+    const { asker } = scripted({}, false);
+    const h = harness(asker, { hasPackage: false, takesProviderOption: false });
+    const outcome = await runSetup({ provider: "openai", yes: true }, h.deps);
+    expect(h.adds).toEqual([
+      "plan openai --option provider",
+      "plan openai",
+      "apply openai",
+    ]);
+    expect(outcome.exitCode).toBe(2);
+    expect(outcome.result?.package.added).toBe(true);
+    expect(outcome.result?.addToConfig).toEqual([
+      'ai({ providers: [{ kind: "openai" }] }),',
+    ]);
+    expect(outcome.result?.nextSteps.join("\n")).toContain("nextly.config.ts");
+    expect(h.runs).toEqual([]);
+  });
+
+  it("names the config line on a dry run where the package takes no provider option", async () => {
+    const { asker } = scripted({}, false);
+    const h = harness(asker, { hasPackage: false, takesProviderOption: false });
+    const outcome = await runSetup(
+      { provider: "mistral", dryRun: true },
+      h.deps
+    );
+    expect(h.adds).toEqual(["plan mistral --option provider", "plan mistral"]);
+    expect(outcome.exitCode).toBe(0);
+    expect(outcome.result?.addToConfig).toEqual([
+      'ai({ providers: [{ kind: "mistral" }] }),',
     ]);
   });
 
@@ -295,7 +342,7 @@ describe("nextly ai setup at a terminal", () => {
     const h = harness(asker, { hasPackage: false });
     const outcome = await runSetup({}, h.deps);
     expect(outcome.exitCode).toBe(0);
-    expect(h.adds).toEqual(["plan openai"]);
+    expect(h.adds).toEqual(["plan openai --option provider"]);
     expect(files()).toEqual({});
   });
 
@@ -506,7 +553,7 @@ describe("nextly ai setup --dry-run", () => {
       h.deps
     );
     expect(outcome.exitCode).toBe(0);
-    expect(h.adds).toEqual(["plan openai"]);
+    expect(h.adds).toEqual(["plan openai --option provider"]);
     expect(files()).toEqual({});
   });
 
@@ -575,7 +622,7 @@ describe("nextly ai setup on a site", () => {
       runSetup({ yes: true, provider: "mistral" }, h.deps)
     );
     expect(error.code).toBe("AI_SETUP_PROVIDER_NEEDS_CONFIG");
-    expect(error.next).toContain('ai({ provider: "mistral" })');
+    expect(error.next).toContain('ai({ providers: [{ kind: "mistral" }] })');
   });
 
   it("refuses while NEXTLY_AI=off, before anything is read", async () => {

@@ -207,6 +207,12 @@ export interface AISetupReport {
   };
   /** Test my key's report; null where it didn't run. */
   readonly test: AIKeyTestReport | null;
+  /**
+   * The lines to add to `nextly.config.ts` by hand before setup can go on,
+   * where the AI package was added without a provider (one that takes no
+   * provider as its install option); null otherwise.
+   */
+  readonly addToConfig: readonly string[] | null;
   readonly nextSteps: readonly string[];
 }
 
@@ -267,10 +273,13 @@ export interface SetupDeps {
   readonly root: string;
   /** Whether the project has the AI package: in its dependencies and its config. */
   hasPackage(): boolean;
-  /** The add's plan for the AI package with `provider`, changing nothing. */
-  planAdd(provider: string): Promise<AddRun>;
+  /**
+   * The add's plan for the AI package, changing nothing: with `provider` as
+   * its install option where `withOption`, else with no option at all.
+   */
+  planAdd(provider: string, withOption: boolean): Promise<AddRun>;
   /** The add applied, with `provider`. */
-  applyAdd(provider: string): Promise<AddRun>;
+  applyAdd(provider: string, withOption: boolean): Promise<AddRun>;
   /**
    * The rest of setup, in a process of its own once the add installed the
    * package, with the run's own flags: its report, or its exit code where it
@@ -342,6 +351,14 @@ export function providerConfigLines(kind: string): string[] {
     "// in defineConfig({ plugins: [...] }):",
     `ai({ providers: [${entry}] }),`,
   ];
+}
+
+/**
+ * The config entry that names one key-only provider: what `plugins` holds in
+ * place of `ai()` once the provider is named.
+ */
+export function providerConfigLine(kind: string): string {
+  return `ai({ providers: [{ kind: "${kind}" }] }),`;
 }
 
 /** Whether `kind` is one setup sets up with a key alone. */
@@ -420,7 +437,7 @@ async function configuredProvider(
     const kind = options.provider ?? "openai";
     throw aiSetupProviderNeedsConfig(
       `${AI_PACKAGE} is added, but nextly.config.ts names no provider.`,
-      [`ai({ provider: "${isKeyOnly(kind) ? kind : "openai"}" }),`]
+      [providerConfigLine(isKeyOnly(kind) ? kind : "openai")]
     );
   }
   const asked = options.provider?.trim();
@@ -651,7 +668,7 @@ async function setUpOnSite(
         `${AI_PACKAGE} is installed, but nextly.config.ts doesn't list it.`,
         [
           'import { ai } from "@nextlyhq/plugin-ai";',
-          'ai({ provider: "openai" }),',
+          providerConfigLine("openai"),
         ]
       );
     }
@@ -712,6 +729,7 @@ async function setUpOnSite(
       roles,
       budget: { offered: true, ...budget },
       test,
+      addToConfig: null,
       nextSteps,
     };
   });
@@ -735,10 +753,19 @@ async function addThenSetUp(
       "--yes to apply the plan (see it first with --dry-run)"
     );
   }
-  const planned = await deps.planAdd(provider);
+  // With the provider as the package's install option where it takes one;
+  // a package that takes none refuses it, and is added without, the
+  // provider then named in the config by hand.
+  let withOption = true;
+  let planned = await deps.planAdd(provider, true);
+  if (refusedTheOption(planned)) {
+    withOption = false;
+    planned = await deps.planAdd(provider, false);
+  }
   if (planned.exitCode !== 0 || planned.result === undefined) {
     throw addProblem(planned.problem, planned.exitCode);
   }
+  const byHand = withOption ? null : [providerConfigLine(provider)];
   for (const line of await planLines(planned.result)) deps.asker.say(line);
   if (options.dryRun === true) {
     return {
@@ -756,8 +783,10 @@ async function addThenSetUp(
           change: "none",
         },
         test: null,
+        addToConfig: byHand,
         nextSteps: [
-          `Once ${AI_PACKAGE} is added, setup reads the provider's key, proposes a model for each role and offers a monthly site budget.`,
+          ...(byHand === null ? [] : [configStep(provider)]),
+          `Once ${AI_PACKAGE} is added${byHand === null ? "" : " and names the provider"}, setup reads the provider's key, proposes a model for each role and offers a monthly site budget.`,
         ],
       },
     };
@@ -778,6 +807,7 @@ async function addThenSetUp(
         roles: [],
         budget: { offered: true, siteUsd: null, change: "none" },
         test: null,
+        addToConfig: null,
         nextSteps: [`Run \`nextly ai setup\` again to add ${AI_PACKAGE}.`],
       },
     };
@@ -787,10 +817,39 @@ async function addThenSetUp(
     options.keyStdin === true
       ? deps.readStdin().replace(/\r?\n$/, "")
       : undefined;
-  const applied = await deps.applyAdd(provider);
+  let applied = await deps.applyAdd(provider, withOption);
+  if (withOption && refusedTheOption(applied)) {
+    // Refused at the apply, which put every file back: added without it.
+    withOption = false;
+    applied = await deps.applyAdd(provider, false);
+  }
   if (applied.exitCode !== 0)
     throw addProblem(applied.problem, applied.exitCode);
   deps.asker.say(`${AI_PACKAGE} is added.`);
+  if (!withOption) {
+    // The package is added and starts "not set up": nothing more can be set
+    // until the config names the provider, which setup doesn't write.
+    const lines = [providerConfigLine(provider)];
+    return {
+      // 2: refused until something named is fixed, here a line to add.
+      exitCode: 2,
+      result: {
+        target: "local",
+        dryRun: false,
+        package: { added: true, plan: planned.result },
+        provider: { id: provider, kind: provider },
+        key: { variable: null, source: "none", file: null, change: null },
+        roles: [],
+        budget: { offered: true, siteUsd: null, change: "none" },
+        test: null,
+        addToConfig: lines,
+        nextSteps: [
+          configStep(provider),
+          "Then run `nextly ai setup` again for the key, the models and a budget.",
+        ],
+      },
+    };
+  }
   const rest = await deps.continueAfterAdd(provider, key);
   if (rest.report === null) {
     if (rest.problem !== undefined && rest.exitCode !== 0) {
@@ -807,6 +866,20 @@ async function addThenSetUp(
     exitCode: rest.exitCode,
     result: { ...rest.report, package: { added: true, plan: planned.result } },
   };
+}
+
+/**
+ * Whether the add refused the provider as an install option: the package
+ * takes none by that name (or refused its value), which an AI package from
+ * before its `provider` option does.
+ */
+function refusedTheOption(run: AddRun): boolean {
+  return run.exitCode !== 0 && run.problem?.code === "PLUGIN_OPTION_INVALID";
+}
+
+/** Where the provider's line goes, in plain words. */
+function configStep(provider: string): string {
+  return `Name the provider in nextly.config.ts: in defineConfig's plugins list, replace ai() with the line below (${provider}).`;
 }
 
 /** Whether any check of `report` failed. */
@@ -984,6 +1057,7 @@ export async function setUpOnLiveSite(
       roles,
       budget: { offered: true, ...budget },
       test: null,
+      addToConfig: null,
       nextSteps: [
         ...held,
         `Adding ${AI_PACKAGE} and setting provider keys are done in code and in your host: run \`nextly ai setup\` on your machine, deploy, and set ${variable} in the host's environment settings.`,
@@ -1057,7 +1131,13 @@ export function setupLines(report: AISetupReport): string[] {
       }
     }
   }
-  lines.push(...report.nextSteps);
+  // The config step first, with its lines right under it.
+  const [first, ...rest] = report.nextSteps;
+  if (report.addToConfig !== null && first !== undefined) {
+    lines.push(first, ...report.addToConfig.map(line => `  ${line}`), ...rest);
+  } else {
+    lines.push(...report.nextSteps);
+  }
   return lines.map(printable);
 }
 
@@ -1221,12 +1301,11 @@ function realDeps(
       true,
       input === undefined ? {} : { input }
     );
-  const addArgs = (provider: string) => [
+  const addArgs = (provider: string, withOption: boolean) => [
     "plugins",
     "add",
     AI_PACKAGE,
-    "--option",
-    `provider=${provider}`,
+    ...(withOption ? ["--option", `provider=${provider}`] : []),
     "--json",
     "--cwd",
     context.options.cwd,
@@ -1240,8 +1319,10 @@ function realDeps(
     readStdin: () => readFileSync(0, "utf8"),
     root,
     hasPackage: () => projectHasPackage(root, context.options.config),
-    planAdd: provider => own([...addArgs(provider), "--plan"]),
-    applyAdd: provider => own([...addArgs(provider), "--yes"]),
+    planAdd: (provider, withOption) =>
+      own([...addArgs(provider, withOption), "--plan"]),
+    applyAdd: (provider, withOption) =>
+      own([...addArgs(provider, withOption), "--yes"]),
     continueAfterAdd: async (provider, key) => {
       const args = [
         "ai",
