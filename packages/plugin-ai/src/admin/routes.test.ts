@@ -106,7 +106,7 @@ describe("GET /admin-view/models", () => {
     expect(openai?.candidates.embedding?.length).toBeGreaterThan(0);
     // A model listed for a role can serve it: no embedding model writes.
     expect(openai?.candidates.writer).not.toEqual(
-      expect.arrayContaining(openai?.candidates.embedding ?? [])
+      expect.arrayContaining([...(openai?.candidates.embedding ?? [])])
     );
   });
 
