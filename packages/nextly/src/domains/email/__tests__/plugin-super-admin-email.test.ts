@@ -674,6 +674,39 @@ describe("a plugin's email to the site's owners", () => {
     }
   );
 
+  it("sends by the input as it was checked, whatever the caller changes while it waits", async () => {
+    const input: SuperAdminEmailInput = { ...INPUT };
+    const { deps, queued } = site({
+      // The caller changes its input while the environment is read.
+      environment: vi.fn(async () => {
+        input.adminPath = "@evil.example";
+        input.dedupeKey = "another-key";
+        input.subject = "Changed";
+        input.body = "Visit evil.example";
+        return { environment: "production", held: false };
+      }),
+    });
+    expect(await sendPluginSuperAdminEmail(deps, SENDER, input)).toEqual({
+      status: "queued",
+      recipients: 2,
+    });
+    expect(queued[0].plainText).toContain(
+      "Open in your admin: https://acme.example/admin/settings/activity-log"
+    );
+    expect(queued[0].plainText).not.toContain("evil.example");
+    expect(queued[0].html).not.toContain("evil.example");
+    expect(queued[0].subject).toBe("[Acme AI] AI providers changed");
+    expect(queued[0].idempotencyKey).toBe(
+      "notify:providers-changed:provider-set:000000000007:owner-1"
+    );
+    expect(deps.reserve).toHaveBeenCalledWith(
+      "@acme/ai",
+      "providers-changed",
+      1,
+      "provider-set:000000000007"
+    );
+  });
+
   describe("never throws", () => {
     const failing = () =>
       vi.fn(async () => {

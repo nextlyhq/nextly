@@ -570,6 +570,12 @@ interface CheckedCall {
   label: string;
   subject: string;
   body: string;
+  /**
+   * The dedupe key and admin path as they were checked: copied before the
+   * first wait, so a caller changing its input meanwhile changes nothing sent.
+   */
+  dedupeKey: string | undefined;
+  adminPath: string | undefined;
 }
 
 /**
@@ -594,12 +600,14 @@ function checkedCall(
   // one.
   if (hasLink(sender.name, ownHosts))
     return { problem: "plugin-name-has-link" };
+  // Each read once, here, and only the copies used from now on.
+  const { dedupeKey, adminPath } = input;
   const subject = checkedSubject(input.subject, ownHosts);
   if ("problem" in subject) return subject;
   const body = checkedBody(input.body, ownHosts);
   if ("problem" in body) return body;
-  if (dedupeKeyProblem(input.dedupeKey)) return { problem: "bad-dedupe-key" };
-  if (adminPathProblem(input.adminPath)) return { problem: "bad-admin-path" };
+  if (dedupeKeyProblem(dedupeKey)) return { problem: "bad-dedupe-key" };
+  if (adminPathProblem(adminPath)) return { problem: "bad-admin-path" };
   return {
     event,
     declaration,
@@ -610,6 +618,8 @@ function checkedCall(
     ),
     subject: subject.subject,
     body: body.body,
+    dedupeKey,
+    adminPath,
   };
 }
 
@@ -714,7 +724,7 @@ async function send(
     return line("warn", { status: "invalid", problem: "in-transaction" });
   }
   // 4-8. Every reason to send nothing.
-  const ready = await skipReason(deps, sender, call, input.dedupeKey);
+  const ready = await skipReason(deps, sender, call, call.dedupeKey);
   if ("reason" in ready) {
     return line("debug", { status: "skipped", reason: ready.reason });
   }
@@ -725,7 +735,7 @@ async function send(
     sender.name,
     call.event,
     call.declaration.perDay ?? 1,
-    input.dedupeKey
+    call.dedupeKey
   );
   if (reservation.status !== "admitted") {
     return line(...notAdmitted(reservation));
@@ -737,7 +747,7 @@ async function send(
     packageName: sender.name,
     subject: call.subject,
     body: call.body,
-    ...(input.adminPath === undefined ? {} : { adminPath: input.adminPath }),
+    ...(call.adminPath === undefined ? {} : { adminPath: call.adminPath }),
     site,
   });
   await queueAll(
@@ -758,10 +768,10 @@ async function send(
       html: message.html,
       plainText: message.plainText,
       person: { kind: "staff", id: owner.id },
-      ...(input.dedupeKey === undefined
+      ...(call.dedupeKey === undefined
         ? {}
         : {
-            idempotencyKey: `notify:${call.event}:${input.dedupeKey}:${owner.id}`,
+            idempotencyKey: `notify:${call.event}:${call.dedupeKey}:${owner.id}`,
           }),
     }))
   );
