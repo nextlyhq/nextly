@@ -41,6 +41,8 @@ import {
   takePutBackFromPending,
   type PutBackFromLive,
 } from "../../shared/lib/put-back-in-draft";
+import { identicalStoredRow, rowId } from "../../shared/lib/row-pairing";
+import { sameApartFromIds } from "../../shared/lib/same-apart-from-ids";
 import { getFieldType } from "../schema/field-types/field-type-registry";
 import { resolveComponentFieldMap } from "../versions/tag-component-types";
 
@@ -112,6 +114,9 @@ export async function keepDeniedAtStoredOnUpdate(params: {
   putBack: ReadonlySet<string>;
 }> {
   const putBack = new Set<string>();
+  // First, before anything pairs instances by id: each instance sent without an id that is
+  // identical to a stored one is that instance, under its id.
+  giveUnchangedInstancesTheirIds(params);
   if (params.access.overrideAccess) {
     return { storedPaths: new Set(), storedValues: new Map(), putBack };
   }
@@ -1360,6 +1365,54 @@ export function reachesFieldGroup(fields: readonly FieldConfig[]): boolean {
     return subFieldsOf(field);
   });
   return found;
+}
+
+/**
+ * Give each instance of a field-group list sent without an id the id of the stored instance it
+ * is identical to (`identicalStoredRow`, the one rule rows pair by besides ids), in place, so the
+ * field rules, the instance write and a later publish all pair it with that instance by id: an
+ * instance sent back unchanged keeps its id, and is never doubled beside the stored instance the
+ * rules keep. A changed or new instance stays without one, a new instance. Lists directly on the
+ * document; a list that is not one on both sides is left alone.
+ */
+function giveUnchangedInstancesTheirIds(params: {
+  data: Record<string, unknown>;
+  stored: Record<string, unknown>;
+  fields: readonly FieldConfig[];
+}): void {
+  for (const field of directFieldGroupFields(params.fields)) {
+    const name = nameOf(field);
+    if (name === undefined) continue;
+    const sent = params.data[name];
+    const held = params.stored[name];
+    if (!Array.isArray(sent) || !Array.isArray(held)) continue;
+    const named = new Set(sent.map(row => rowId(row)));
+    const taken = new Set<number>();
+    sent.forEach((row, index) => {
+      if (typeof row !== "object" || row === null || rowId(row) !== undefined) {
+        return;
+      }
+      // Compared with the stored instance as stored: one lacking a value the stored one holds,
+      // a value its writer may not read among them, is not that instance, so the stored one's
+      // removal is judged, and it is kept where its writer may not remove what it holds.
+      const at = identicalStoredRow(
+        row,
+        index,
+        held,
+        storedIndex => {
+          const id = rowId(held[storedIndex]);
+          return id !== undefined && !named.has(id) && !taken.has(storedIndex);
+        },
+        (one, other) => sameApartFromIds(one, other)
+      );
+      if (at === undefined) return;
+      taken.add(at);
+      sent[index] = {
+        ...(row as Record<string, unknown>),
+        id: rowId(held[at]),
+      };
+    });
+  }
 }
 
 /**

@@ -71,8 +71,8 @@ describe("assignRepeaterRowIds", () => {
 
   it("tells rows apart by an authored id inside a group, as by any value", () => {
     // Only the system's row ids are set aside: two rows told apart only by
-    // a group's own `id` field are different rows, and swapping them gives
-    // neither the other's stored id.
+    // a group's own `id` field are different rows, so swapped, each keeps the
+    // stored id of the row it is identical to, never the other's.
     const tagged = [
       {
         name: "lines",
@@ -94,7 +94,7 @@ describe("assignRepeaterRowIds", () => {
     };
     const data = { lines: [{ meta: { id: "y" } }, { meta: { id: "x" } }] };
     assignRepeaterRowIds(data, stored, tagged, NO_FIELD_GROUPS, counter());
-    expect(rowsOf(data).map(row => row.id)).toEqual(["new-1", "new-2"]);
+    expect(rowsOf(data).map(row => row.id)).toEqual(["b", "a"]);
     // Unswapped, each keeps its own.
     const same = { lines: [{ meta: { id: "x" } }, { meta: { id: "y" } }] };
     assignRepeaterRowIds(same, stored, tagged, NO_FIELD_GROUPS, counter());
@@ -142,8 +142,8 @@ describe("assignRepeaterRowIds", () => {
   });
 
   it("never moves an id to another row when rows sent without ids are reordered", () => {
-    // Pairing by position would hand `y` the id of `x`: each moved row gets a
-    // fresh id instead.
+    // Pairing by position would hand `y` the id of `x`: each moved row, sent
+    // back unchanged, keeps the id of the stored row it is identical to.
     const data = { lines: [{ label: "y" }, { label: "x" }] };
     assignRepeaterRowIds(
       data,
@@ -158,8 +158,8 @@ describe("assignRepeaterRowIds", () => {
       counter()
     );
     expect(rowsOf(data)).toEqual([
-      { id: "new-1", label: "y" },
-      { id: "new-2", label: "x" },
+      { id: "b", label: "y" },
+      { id: "a", label: "x" },
     ]);
   });
 
@@ -198,8 +198,8 @@ describe("assignRepeaterRowIds", () => {
   });
 
   it("gives a fresh id to a row inserted ahead of the stored rows without ids", () => {
-    // The new row sits where `x` was and differs from it; `x` moved down a
-    // place, so neither keeps `a`.
+    // The new row sits where `x` was and differs from it, so it is new; `x`,
+    // moved down a place and unchanged, keeps `a`.
     const data = { lines: [{ label: "new" }, { label: "x" }] };
     assignRepeaterRowIds(
       data,
@@ -208,7 +208,7 @@ describe("assignRepeaterRowIds", () => {
       NO_FIELD_GROUPS,
       counter()
     );
-    expect(rowsOf(data).map(row => row.id)).toEqual(["new-1", "new-2"]);
+    expect(rowsOf(data).map(row => row.id)).toEqual(["new-1", "a"]);
   });
 
   it("never gives one stored id to two rows", () => {

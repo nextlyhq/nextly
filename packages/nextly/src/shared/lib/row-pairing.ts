@@ -4,8 +4,10 @@
  *
  * Rows pair by their own id, and by nothing else:
  * - a sent row naming an id the stored list carries is that stored row, whatever its place;
- * - a sent row with no id, or with an id the stored list does not carry, is a NEW row, judged as
- *   a create, so it takes no value of any stored row;
+ * - a sent row with an id the stored list does not carry is a NEW row, judged as a create, so it
+ *   takes no value of any stored row;
+ * - a sent row with no id is a NEW row too, unless it is IDENTICAL to a stored row no sent row
+ *   names (`identicalStoredRow`, the one rule besides ids);
  * - a stored row no sent row names is removed.
  * Order alone is never an edit: a row that only moved is the same row.
  *
@@ -16,6 +18,7 @@
  *
  * @module shared/lib/row-pairing
  */
+import { sameApartFromIds } from "./same-apart-from-ids";
 
 /** How the rows of a sent list stand to the rows of the stored one. */
 export interface RowPairs {
@@ -26,6 +29,9 @@ export interface RowPairs {
   /** The indices of the stored rows no sent row names: removed rows. */
   deleted: number[];
 }
+
+/** Whether a sent row holds exactly what a stored row does, the ids rows are given set aside. */
+export type SameRow = (sent: unknown, stored: unknown) => boolean;
 
 /** A row's identity: a key of its own, or none. */
 export type RowKey = (row: unknown) => string | undefined;
@@ -56,7 +62,9 @@ export function rowId(row: unknown): string | undefined {
 export function pairRowsById(
   stored: readonly unknown[],
   sent: readonly unknown[],
-  keyOf: RowKey = rowId
+  keyOf: RowKey = rowId,
+  /** What makes a row sent without an id identical to a stored one (`identicalStoredRow`). */
+  same: SameRow = (sentRow, storedRow) => sameApartFromIds(sentRow, storedRow)
 ): RowPairs {
   if (!stored.some(row => keyOf(row) !== undefined)) {
     return pairByPlace(stored.length, sent.length);
@@ -69,8 +77,56 @@ export function pairRowsById(
     else pairs.kept.push([storedIndex, sentIndex]);
   }
   const named = new Set(pairs.kept.map(([storedIndex]) => storedIndex));
+  // A row sent without an id, identical to a stored row no sent row names, is that row.
+  pairs.created = pairs.created.filter(sentIndex => {
+    if (keyOf(sent[sentIndex]) !== undefined) return true;
+    const at = identicalStoredRow(
+      sent[sentIndex],
+      sentIndex,
+      stored,
+      index => !named.has(index),
+      same
+    );
+    if (at === undefined) return true;
+    named.add(at);
+    pairs.kept.push([at, sentIndex]);
+    return false;
+  });
+  pairs.kept.sort((a, b) => a[1] - b[1]);
   pairs.deleted = [...stored.keys()].filter(index => !named.has(index));
   return pairs;
+}
+
+/**
+ * The second rule, besides ids: a row sent without an id that is IDENTICAL to a stored row no
+ * sent row names is that stored row. The stored row at its own place first, else the first one in
+ * order. It is safe because nothing can move: the row holds exactly what the stored row holds
+ * (`same`, by default `sameApartFromIds`, every value equal once the ids rows are given are set
+ * aside, and a key one side lacks makes them unequal), so pairing them changes no value of any
+ * row. A row sent back unchanged without its id keeps its id and is not doubled beside the stored
+ * row the field rules keep, while a changed row, or a new one, is new. Saving a repeater's row ids
+ * (`assignRepeaterRowIds`) and keeping a row's passwords (`carryStoredPasswords`) answer the same
+ * question through this rule and this comparison. `free` says which stored rows no sent row has
+ * named yet.
+ */
+export function identicalStoredRow(
+  sentRow: unknown,
+  sentIndex: number,
+  stored: readonly unknown[],
+  free: (storedIndex: number) => boolean,
+  same: SameRow
+): number | undefined {
+  if (
+    sentIndex < stored.length &&
+    free(sentIndex) &&
+    same(sentRow, stored[sentIndex])
+  ) {
+    return sentIndex;
+  }
+  const at = stored.findIndex(
+    (row, index) => index !== sentIndex && free(index) && same(sentRow, row)
+  );
+  return at === -1 ? undefined : at;
 }
 
 /**

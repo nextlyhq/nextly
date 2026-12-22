@@ -43,9 +43,10 @@ interface Copying {
 
 /**
  * Whether a sent row holds what the stored one does, once the system's row
- * ids are set aside. `fields` are the row's own fields; without them only
- * the row's own `id` is set aside, as for an instance whose fields are not
- * known. `instanceFields` opens inline field-group instances, so the row ids
+ * ids are set aside. `fields` are the row's own fields; without them the
+ * row's own `id` and the `id` of every row of a list it holds, at any depth,
+ * are set aside, as the pairing of rows reads ids (`rowId`), for a row or an
+ * instance whose fields are not known. `instanceFields` opens inline field-group instances, so the row ids
  * of a repeater inside one are set aside too. A key holding `undefined`
  * counts as absent, as storing the value as JSON leaves it out.
  */
@@ -103,12 +104,33 @@ function copyLevel(
   // A null prototype, so an own `__proto__` key is copied as a key and
   // compared, rather than setting the copy's prototype and dropping out.
   const out = Object.create(null) as Record<string, unknown>;
-  for (const [key, child] of Object.entries(level)) {
-    if (child === undefined || (dropId && key === "id")) continue;
+  for (const [key, held] of Object.entries(level)) {
+    if (held === undefined || (dropId && key === "id")) continue;
+    // An instant as the text it is stored and read as, so a row read back holds the same value.
+    const child = held instanceof Date ? held.toISOString() : held;
     const field = named?.get(key);
-    out[key] = field === undefined ? child : copyHeld(child, field, copying);
+    out[key] =
+      field !== undefined
+        ? copyHeld(child, field, copying)
+        : fields === undefined
+          ? withoutListRowIds(child, copying)
+          : child;
   }
   return out;
+}
+
+/**
+ * A value no schema describes, copied for comparison as the pairing of rows reads it (`rowId`):
+ * each row of a list at any depth without its own `id`, and every other value as it is. A group's
+ * own `id`, outside a list, is kept.
+ */
+function withoutListRowIds(value: unknown, copying: Copying): unknown {
+  if (Array.isArray(value)) {
+    return value.map(row =>
+      isRecord(row) ? copyLevel(row, undefined, true, copying) : row
+    );
+  }
+  return isRecord(value) ? copyLevel(value, undefined, false, copying) : value;
 }
 
 /** How each kind of field's value is copied for comparison. */
