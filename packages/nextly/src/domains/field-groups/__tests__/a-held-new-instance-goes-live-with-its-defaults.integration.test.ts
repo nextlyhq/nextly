@@ -111,6 +111,8 @@ describeEachDialect("a held new instance goes live", dialect => {
     /** The Single, published holding `content` and nothing else. */
     async function single(content: Doc): Promise<string> {
       const path = "singles/held_home";
+      // Set afresh: a change an earlier test left waiting is dropped first.
+      for (const locale of ["en", "de"]) await by.discard(path, locale);
       await by.ok(
         by.save(path, "en", {
           title: "one",
