@@ -19,6 +19,7 @@ import {
   readFileSync,
   realpathSync,
   renameSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
@@ -29,8 +30,14 @@ import {
   aiSetupEnvValueDiffers,
 } from "../errors/areas/ai";
 
-/** Whether git tracks a file (relative to the root), or doesn't ignore it; null with no git repository. */
-export type GitKeeps = (file: string) => "tracked" | "not-ignored" | null;
+/**
+ * Whether git tracks a file (relative to the root), doesn't ignore it, or
+ * can't be asked (no git to run, so whether it is ignored is unknown); null
+ * where the project is in no git repository.
+ */
+export type GitKeeps = (
+  file: string
+) => "tracked" | "not-ignored" | "unknown" | null;
 
 /** The project's local env file: `.env.local` where there is one, else `.env`. */
 export function localEnvFile(root: string): ".env.local" | ".env" {
@@ -76,6 +83,52 @@ function checkEnvFile(root: string, file: string, gitKeeps: GitKeeps): void {
   if (kept === "not-ignored") {
     throw aiSetupEnvFileUnsafe(file, "git doesn't ignore it");
   }
+  // Closed where it can't be told: a key goes into no file that might be
+  // committed.
+  if (kept === "unknown") {
+    throw aiSetupEnvFileUnsafe(
+      file,
+      "git can't be run here to check that it ignores the file"
+    );
+  }
+}
+
+/** What the write reaches of the file system, replaceable in a test. */
+export interface EnvFileSystem {
+  rename(from: string, to: string): void;
+}
+
+const NODE_FILE_SYSTEM: EnvFileSystem = {
+  rename: (from, to) => renameSync(from, to),
+};
+
+/** How many times a rename refused as busy (Windows) is tried, and how long apart. */
+const RENAME_TRIES = 5;
+const RENAME_WAIT_MS = 50;
+
+/** Waits `ms` without a timer, for a rename tried again on Windows. */
+function pause(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/**
+ * Renames `from` over `to`, trying again a few times where Windows refuses
+ * it as busy (`EPERM`, `EBUSY`: an editor or a virus scanner holding the
+ * file for a moment).
+ */
+function renameOver(fs: EnvFileSystem, from: string, to: string): void {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      fs.rename(from, to);
+      return;
+    } catch (error) {
+      const code = (error as { code?: unknown } | null)?.code;
+      if (attempt >= RENAME_TRIES || (code !== "EPERM" && code !== "EBUSY")) {
+        throw error;
+      }
+      pause(RENAME_WAIT_MS);
+    }
+  }
 }
 
 /**
@@ -90,13 +143,16 @@ export function writeKeyLine(
   root: string,
   variable: string,
   key: string,
-  gitKeeps: GitKeeps
+  gitKeeps: GitKeeps,
+  fs: EnvFileSystem = NODE_FILE_SYSTEM
 ): KeyWritten {
   const file = localEnvFile(root);
   checkEnvFile(root, file, gitKeeps);
   const path = join(root, file);
   const before = existsSync(path) ? readFileSync(path, "utf8") : "";
-  const lines = before.split("\n");
+  // The file's own line ending, kept: a Windows file stays CRLF.
+  const eol = before.includes("\r\n") ? "\r\n" : "\n";
+  const lines = before.split(/\r?\n/);
   const at = lines.findIndex(line => lineFor(variable).test(line));
   let after: string;
   let change: KeyWritten["change"];
@@ -105,36 +161,52 @@ export function writeKeyLine(
     if (value === key) return { file, change: "unchanged" };
     if (value !== "") throw aiSetupEnvValueDiffers(file, variable);
     lines[at] = `${variable}=${key}`;
-    after = lines.join("\n");
+    after = lines.join(eol);
     change = "filled";
   } else {
-    const ending = before === "" || before.endsWith("\n") ? "" : "\n";
-    after = `${before}${ending}# Added by nextly ai setup\n${variable}=${key}\n`;
+    const ending = before === "" || before.endsWith("\n") ? "" : eol;
+    after = `${before}${ending}# Added by nextly ai setup${eol}${variable}=${key}${eol}`;
     change = "added";
   }
   const mode = existsSync(path) ? statSync(path).mode & 0o777 : 0o600;
-  const temporary = join(
-    dirname(path),
-    `.${file}.nextly-ai-setup-${process.pid}`
-  );
+  // Named so the ignore rules that cover env files cover it too (`.env*`,
+  // `.env*.local`): it holds every secret the file does, for a moment.
+  const temporary = join(dirname(path), `.env.nextly-tmp-${process.pid}.local`);
   writeFileSync(temporary, after, { mode, flag: "wx" });
-  renameSync(temporary, path);
+  try {
+    renameOver(fs, temporary, path);
+  } catch (error) {
+    // Never left behind: it holds the key.
+    rmSync(temporary, { force: true });
+    throw error;
+  }
   return { file, change };
 }
 
-/** Whether git tracks `file`, or doesn't ignore it, in `root`'s repository; null outside one. */
+/**
+ * Whether git tracks `file`, or doesn't ignore it, in `root`'s repository;
+ * null outside one, and unknown where git can't be run (`command`, a test's
+ * own, unless given).
+ */
 export function gitKeepsIn(
   root: string,
-  file: string
-): "tracked" | "not-ignored" | null {
+  file: string,
+  command = "git"
+): ReturnType<GitKeeps> {
   const git = (args: string[]): boolean => {
     try {
-      execFileSync("git", ["-C", root, ...args], { stdio: "ignore" });
+      execFileSync(command, ["-C", root, ...args], { stdio: "ignore" });
       return true;
     } catch {
       return false;
     }
   };
+  // No git to run at all: whether the file is ignored can't be told.
+  try {
+    execFileSync(command, ["--version"], { stdio: "ignore" });
+  } catch {
+    return "unknown";
+  }
   if (!git(["rev-parse", "--is-inside-work-tree"])) return null;
   if (git(["ls-files", "--error-unmatch", "--", file])) return "tracked";
   return git(["check-ignore", "-q", "--", file]) ? null : "not-ignored";
