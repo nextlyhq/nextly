@@ -467,17 +467,58 @@ describe.each(getConfiguredTestDialects())(
         ).toEqual([true, false]);
       });
 
-      it("refuses a delete in a transaction while the companion's readiness is not yet known", async () => {
+      it("judges a delete in a transaction in each language while the companion's readiness is not yet known", async () => {
         const t = await boot(dialect);
-        const { withGerman } = await seed(t, NOT_GERMAN);
+        const { withGerman, englishOnly } = await seed(t, NOT_GERMAN);
         // As after a restart, or once a companion is replaced: nothing is
-        // remembered about the translation table, and inside a transaction
-        // it cannot be looked for, so the entry's languages are not known
-        // and the delete is refused (409) rather than judged by a guess.
+        // remembered about the translation table. Inside a transaction it is
+        // looked for on that transaction's own connection, so the entry's
+        // languages are still read and each is asked: the rule refusing
+        // German refuses the entry holding German (403) and lets the
+        // English-only one go. A lookup sent to the pool instead is reported
+        // by the suite's transaction-escape check.
         forgetCompanionReadiness(t.adapter);
 
-        expect(await deletedInTransaction(t, NOT_GERMAN, withGerman)).toBe(409);
-        expect(await stillThere(t, NOT_GERMAN, withGerman)).toBe(true);
+        expect(await deletedInTransaction(t, NOT_GERMAN, withGerman)).toBe(403);
+        forgetCompanionReadiness(t.adapter);
+        expect(await deletedInTransaction(t, NOT_GERMAN, englishOnly)).toBe(
+          "deleted"
+        );
+        expect(
+          await remaining(t, NOT_GERMAN, [withGerman, englishOnly])
+        ).toEqual([true, false]);
+      });
+
+      it("refuses a delete in a transaction where looking for the translation table fails", async () => {
+        const t = await boot(dialect);
+        const { englishOnly } = await seed(t, NOT_GERMAN);
+        forgetCompanionReadiness(t.adapter);
+        // The catalogue lookup on the transaction fails. The English-only
+        // entry is the one a delete judged as holding no translation would
+        // let go, so its staying shows the failure refused the delete
+        // rather than being read as "no translation table".
+        const companion = `dc_${NOT_GERMAN}_locales`;
+        const lookFor = t.adapter.tableExistsThrough.bind(t.adapter);
+        const failed = { lookups: 0 };
+        t.adapter.tableExistsThrough = async (executor, table, schema) => {
+          if (table === companion) {
+            failed.lookups++;
+            throw new Error("the catalogue could not be read");
+          }
+          return lookFor(executor, table, schema);
+        };
+        try {
+          const outcome = await deletedInTransaction(
+            t,
+            NOT_GERMAN,
+            englishOnly
+          ).catch(() => "threw");
+          expect(failed.lookups).toBeGreaterThan(0);
+          expect(outcome).not.toBe("deleted");
+        } finally {
+          t.adapter.tableExistsThrough = lookFor;
+        }
+        expect(await stillThere(t, NOT_GERMAN, englishOnly)).toBe(true);
       });
 
       it("refuses deleting an entry that gains German content by the time its row is locked", async () => {
