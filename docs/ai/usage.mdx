@@ -3,7 +3,7 @@ title: AI usage, budgets and prices
 description: The usage ledger @nextlyhq/plugin-ai keeps of every AI run, its monthly totals and CSV download, the monthly budgets you can set, and the price list their estimates come from.
 ---
 
-> **Alpha (`0.x`) — `@experimental`.** The usage and budget routes may change between alpha releases. There is no admin screen for them yet.
+> **Alpha (`0.x`) — `@experimental`.** The usage and budget routes may change between alpha releases. The admin shows them on [Settings › AI › Usage](/docs/ai/settings#usage).
 
 `@nextlyhq/plugin-ai` records every AI run in a usage ledger, and can hold your site's AI spending to monthly budgets. Every amount is an **estimate**, made from a price list that ships with the package or from prices you set. Your provider's bill is the real cost.
 
@@ -80,6 +80,8 @@ When a run's row takes a budget across 80% of its limit in a month, and again ac
 | `PUT /budgets` | replaces them, sent as `{ "site": 50, "perPerson": 5, "tasks": [{ "owner": "@acme/seo", "name": "meta-description", "limitUsd": "2.50" }] }`, with `null` for no budget; it also replaces budgets that can't be read (edited by hand), which otherwise stop every AI run |
 
 Dollar amounts may be numbers or decimal text with up to six decimal places. They are stored as whole micro-dollars, never as floating-point numbers.
+
+Each save is recorded in the activity log, with who saved and what to: the site's and each person's limit in dollars, and how many tasks have a budget. A save of your own prices is recorded with how many models you priced.
 
 ## Prices
 
