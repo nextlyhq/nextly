@@ -1278,23 +1278,6 @@ interface GoingLiveArgs {
 }
 
 /**
- * `components`, the shared part's field groups going live, less those the default language's
- * change going live with it holds: that change holds each one with the shared part's structure
- * and its own text, and writes it whole, under its own rules; the shared part, which holds no text,
- * writing it first would store a new instance without its translated values.
- */
-function withoutFieldsOf(
-  components: Record<string, unknown>,
-  language: PendingChange
-): Record<string, unknown> {
-  const held = language.snapshot;
-  if (typeof held !== "object" || held === null) return components;
-  return Object.fromEntries(
-    Object.entries(components).filter(([name]) => !Object.hasOwn(held, name))
-  );
-}
-
-/**
  * How a promoted working draft is restored onto the live row: which system
  * columns the row has, and how its components and languages are read.
  */
@@ -12616,9 +12599,7 @@ export class CollectionMutationService extends BaseService {
               ? translation
               : null,
           ...(sharedKeys ? { structuresFrom: folded.localizedUpdate } : {}),
-          componentFieldData: args.withLanguage
-            ? withoutFieldsOf(folded.componentFieldData, args.withLanguage)
-            : folded.componentFieldData,
+          componentFieldData: folded.componentFieldData,
           manyToManyData: folded.manyToManyData,
           // The promoted document with what the write lifted out of it put
           // back, as a publish of this language alone hands it on.
@@ -23829,7 +23810,6 @@ export class CollectionMutationService extends BaseService {
       this.dialect
     );
   }
-
 
   /**
    * Whether the companion table `companionTableName` is there to read:
