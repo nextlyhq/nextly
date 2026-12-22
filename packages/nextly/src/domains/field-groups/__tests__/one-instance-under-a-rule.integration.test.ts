@@ -73,7 +73,7 @@ describeEachDialect("one instance under an update rule", dialect => {
         text({ name: "title" }),
         fieldGroup({
           name: "lead",
-          components: ["quote", "note"],
+          components: ["quote", "note", "card"],
           ...(rule === "the whole field" ? { access } : {}),
         }),
       ],
@@ -93,6 +93,15 @@ describeEachDialect("one instance under an update rule", dialect => {
           ],
         }),
         defineFieldGroup({ slug: "note", fields: [text({ name: "words" })] }),
+        // Its own defaults, which a new instance takes.
+        defineFieldGroup({
+          slug: "card",
+          fields: [
+            text({ name: "words" }),
+            text({ name: "kind", required: true, defaultValue: "plain" }),
+            text({ name: "tone", defaultValue: "calm" }),
+          ],
+        }),
       ],
       collections: [defineCollection({ slug: "pages", ...options })],
       singles: [defineSingle({ slug: "home", ...options })],
@@ -263,6 +272,69 @@ describeEachDialect("one instance under an update rule", dialect => {
           expect(await shown("de")).toEqual(live("de"));
         }
       );
+
+      // Removing an instance removes it in every language: one a change holds without its id is
+      // still the live instance, whose guarded value in another language a removal would take.
+      it.each([
+        ["clearing the field", null],
+        ["putting another kind there", { _componentType: "note", words: "n" }],
+      ])(
+        "keeps the instance in every language where the refused person removes it by %s after a save that left the id out",
+        async (_how, removal) => {
+          const { by, at, path, ok, save, publish, shown, live } = await boot(
+            kind,
+            "a field inside",
+            perLanguageStorage,
+            ["en", "de"]
+          );
+          // A guarded value held in German alone: the shared number and the English text emptied.
+          await ok(save("allowed", { shut: null, pin: null }, published));
+          const { lead } = await ok(
+            by.refused.send("GET", at(path, "en", "&draft=1"))
+          );
+          const { id: _stored, shut: _shut, pin: _pin, ...held } = one(lead)!;
+          await ok(
+            by.refused.send("PATCH", at(path, "en"), {
+              lead: { ...held, words: "new" },
+              _overwrite: true,
+            })
+          );
+          await ok(
+            by.refused.send("PATCH", at(path, "en"), {
+              lead: removal,
+              _overwrite: true,
+            })
+          );
+          await ok(publish("allowed"));
+          expect(await shown("de")).toEqual(live("de", { pin: null }));
+          expect((await shown()).shut).toBeNull();
+        }
+      );
+
+      // Put in place of the stored instance, a new instance of another kind is still a new row:
+      // it takes its kind's defaults, whoever saves it.
+      it("fills the defaults of another kind put in place of the instance", async () => {
+        const { by, at, path, ok } = await boot(
+          kind,
+          "a field inside",
+          perLanguageStorage,
+          ["en"],
+          false
+        );
+        await ok(
+          by.allowed.send("PATCH", at(path, "en"), {
+            lead: { _componentType: "card", words: "switched" },
+            _overwrite: true,
+          })
+        );
+        const { lead } = await ok(by.allowed.send("GET", at(path, "en")));
+        expect(one(lead)).toMatchObject({
+          _componentType: "card",
+          words: "switched",
+          kind: "plain",
+          tone: "calm",
+        });
+      });
 
       // No change waits here: the save itself goes live, and leaves out what isn't theirs to change.
       it.each([
