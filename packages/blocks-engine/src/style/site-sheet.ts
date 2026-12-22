@@ -52,7 +52,8 @@ export interface SiteSheetInput {
   /**
    * The font faces reach the page from a linked stylesheet of their own
    * (`SiteSheetArtifact.fonts`), so the sheet leaves its `@font-face` rules
-   * out. Its tokens, classes and block defaults are unchanged.
+   * out. Its tokens, classes and block defaults are unchanged. Where a face
+   * names its file relative to the page, every face stays in the sheet.
    *
    * @experimental
    */
@@ -128,7 +129,8 @@ export interface SiteSheetArtifact {
    * The `@font-face` rules alone, and the name they are addressed by, for a
    * page that links them as a stylesheet of their own (`fontsLinked`). The
    * same rules the sheet carries inline otherwise: one emitter writes both.
-   * Empty where the site self-hosts no font.
+   * Empty where the site self-hosts no font, or where a face names its file
+   * relative to the page, which keeps every face inline (`fontsLinked`).
    *
    * @experimental
    */
@@ -417,8 +419,18 @@ function compileBreakpointIndependentTiers(
 
   const fonts = emitFontFaces(input.fonts ?? []);
   warnings.push(...fonts.issues);
+  // Only faces whose files are named from the site's root can move to a
+  // stylesheet of their own: a path relative to the page (`fonts/a.woff2`)
+  // would be read against the stylesheet's address there, another file.
+  const linkable =
+    fonts.css !== "" &&
+    (input.fonts ?? []).every(face =>
+      face.src.every(source => source.url.trim().startsWith("/"))
+    );
   // Left to the linked stylesheet where the page links one.
-  if (fonts.css !== "" && input.fontsLinked !== true) blocks.push(fonts.css);
+  if (fonts.css !== "" && !(input.fontsLinked === true && linkable)) {
+    blocks.push(fonts.css);
+  }
 
   // ONE prefix, used to declare the custom properties and to reference them.
   //
@@ -459,7 +471,12 @@ function compileBreakpointIndependentTiers(
   // and a rule reading a width nothing declares contains nothing.
   blocks.push(emitContentWidth(declaredTokens, tokenPrefix));
 
-  return { blocks, warnings, tokenPrefix, fontsCss: fonts.css };
+  return {
+    blocks,
+    warnings,
+    tokenPrefix,
+    fontsCss: linkable ? fonts.css : "",
+  };
 }
 
 /** The font faces' own stylesheet and its name (`SiteSheetArtifact.fonts`). */

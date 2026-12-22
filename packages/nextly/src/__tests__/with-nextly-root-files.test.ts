@@ -193,6 +193,45 @@ describe("withNextly forwards the site's generated files under /_site/", () => {
     expect(match).toEqual({ path: ["fonts.abc123.css"] });
   });
 
+  it("keeps a folder under /_site/ the site rewrites itself, in any phase, and forwards the rest", async () => {
+    const assets = {
+      source: "/_site/assets/:path*",
+      destination: "https://assets.example.com/:path*",
+    };
+    const { afterFiles, fallback } = await rewritesOf(
+      withNextly({ rewrites: async () => ({ fallback: [assets] }) })
+    );
+    expect(fallback).toEqual([assets]);
+    const forward = afterFiles.find(rule => rule.source.startsWith("/_site/"));
+    expect(forward).toBeDefined();
+    // As Next matches and rewrites it.
+    const { getPathMatch } = await import(
+      "next/dist/shared/lib/router/utils/path-match"
+    );
+    const { prepareDestination } = await import(
+      "next/dist/shared/lib/router/utils/prepare-destination"
+    );
+    const rewritten = (path: string) => {
+      const params = getPathMatch(forward!.source)(path);
+      return params === false
+        ? null
+        : prepareDestination({
+            appendParamsToQuery: false,
+            destination: forward!.destination,
+            params,
+            query: {},
+          }).parsedDestination.pathname;
+    };
+    expect(rewritten("/_site/assets/logo.png")).toBeNull();
+    expect(rewritten("/_site/fonts.abc123.css")).toBe(
+      "/admin/api/_site/fonts.abc123.css"
+    );
+    // A folder whose name only starts the same is the plugins'.
+    expect(rewritten("/_site/assetsx/a.css")).toBe(
+      "/admin/api/_site/assetsx/a.css"
+    );
+  });
+
   it("leaves /_site/ to a site that rewrites such addresses itself", async () => {
     const theirs = {
       source: "/_site/:file",

@@ -121,6 +121,19 @@ describe("what the shared sheet carries", () => {
     expect(inline.fonts?.contentHash).toMatch(/^[0-9a-z]+$/);
   });
 
+  it("keeps every face inline where one names its file relative to the page", () => {
+    // Read against a stylesheet's address elsewhere, that path would name
+    // another file, so the faces stay where the page resolves them.
+    const fonts = [
+      { family: "Inter", src: [{ url: "/uploads/inter.woff2" }] },
+      { family: "Brand", src: [{ url: "fonts/brand.woff2" }] },
+    ];
+    const linked = sheet({ fonts, fontsLinked: true });
+    expect(linked.fonts).toEqual({ css: "", contentHash: "" });
+    expect(linked.css).toContain("fonts/brand.woff2");
+    expect(linked.css).toContain("/uploads/inter.woff2");
+  });
+
   it("names no fonts stylesheet where the site self-hosts no font", () => {
     expect(sheet().fonts).toEqual({ css: "", contentHash: "" });
   });

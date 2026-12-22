@@ -14,8 +14,7 @@
  * @module site-fonts/stylesheet
  * @experimental
  */
-import type { PluginRoute } from "@nextlyhq/plugin-sdk";
-import { requireNextly } from "nextly/runtime";
+import { getCachedNextly, type PluginRoute } from "@nextlyhq/plugin-sdk";
 
 import { loadSiteStyle } from "../site-style-load";
 import { SITE_STYLE_SLUG } from "../site-style-storage";
@@ -102,7 +101,8 @@ export function siteFontsStylesheetRoute(
  */
 async function readPublishedFonts(): Promise<FontsSheet> {
   const { siteFontsSheet } = await import("@nextlyhq/blocks-react/next");
-  const nextly = requireNextly();
+  // Through the plugin SDK's accessor, the started instance.
+  const nextly = await getCachedNextly();
   const reader = {
     find: async (args: Parameters<typeof nextly.find>[0]) =>
       await nextly.find(args),
