@@ -260,14 +260,18 @@ async function nextly(args: string[]): Promise<{ code: number; out: string }> {
   vi.spyOn(console, "log").mockImplementation(keep);
   vi.spyOn(console, "error").mockImplementation(keep);
   vi.spyOn(console, "warn").mockImplementation(keep);
-  vi.spyOn(process.stdout, "write").mockImplementation(chunk => {
-    keep(chunk);
-    return true;
-  });
-  vi.spyOn(process.stderr, "write").mockImplementation(chunk => {
-    keep(chunk);
-    return true;
-  });
+  // Each write calls back as the stream would: a command built from the operation list ends once
+  // what it wrote to standard output has been handed on, which it learns from that callback.
+  const written =
+    () =>
+    (chunk: unknown, ...rest: unknown[]): boolean => {
+      keep(chunk);
+      const done = rest.find(each => typeof each === "function");
+      if (typeof done === "function") (done as () => void)();
+      return true;
+    };
+  vi.spyOn(process.stdout, "write").mockImplementation(written());
+  vi.spyOn(process.stderr, "write").mockImplementation(written());
   // The first exit ends a real process, whatever a command's own catch would do with the throw
   // that stands in for it here.
   const exits: (number | undefined)[] = [];
