@@ -555,6 +555,111 @@ describe.each(getConfiguredTestDialects())(
     );
 
     it(
+      "finds a field's instruction by any spelling of the field to read its history or remove it, and removes one whose field the site no longer has",
+      async () => {
+        const runSends = async (text: string) => {
+          const sentBefore = t.models.requests.length;
+          expect(await t.run()).toBeNull();
+          const messages = t.models.requests.slice(sentBefore)[0]?.body
+            .messages as { role: string; content: string }[];
+          return (
+            messages.find(m => m.role === "system")?.content ?? ""
+          ).includes(text);
+        };
+        const save = (field: string, text: string) =>
+          t.route("PUT", "/instructions/item", manager, {
+            collection: "posts",
+            field,
+            text,
+          });
+
+        for (const removedAs of ["BODY", "body"]) {
+          expect((await save("BODY", "A rule to remove.")).status).toBe(200);
+          expect(await runSends("A rule to remove.")).toBe(true);
+
+          // Its history and a version, read by the other spelling too.
+          for (const field of ["BODY", "body"]) {
+            const query = `part=instruction&collection=posts&field=${field}`;
+            const listed = await t.route(
+              "GET",
+              `/instructions/history?${query}`,
+              manager
+            );
+            expect(listed.status, listed.text).toBe(200);
+            expect((listed.body["items"] as unknown[]).length).toBeGreaterThan(
+              0
+            );
+            const one = await t.route(
+              "GET",
+              `/instructions/version?${query}&version=1`,
+              manager
+            );
+            expect(one.status, one.text).toBe(200);
+          }
+
+          const removed = await t.route(
+            "DELETE",
+            `/instructions/item?collection=posts&field=${removedAs}`,
+            manager
+          );
+          expect(removed.status, removed.text).toBe(200);
+          expect(removed.body["item"]).toMatchObject({
+            field: "body",
+            removed: true,
+          });
+          expect((await rows(t)).map(row => row["partKey"])).not.toContain(
+            "instruction:posts:body"
+          );
+          expect(await runSends("A rule to remove.")).toBe(false);
+        }
+
+        // An instruction kept for a field the posts no longer have, as an
+        // earlier definition left it: its history reads, and it can be
+        // removed, by the name it was kept under.
+        await t.site.nextly.create({
+          collection: AI_INSTRUCTIONS_SLUG,
+          data: {
+            partKey: "instruction:posts:retired",
+            kind: "instruction",
+            contentType: "posts",
+            field: "retired",
+            text: "A rule for a field since removed.",
+          },
+          overrideAccess: true,
+        });
+        expect(
+          (
+            await t.route(
+              "GET",
+              "/instructions/history?part=instruction&collection=posts&field=retired",
+              manager
+            )
+          ).status
+        ).toBe(200);
+        const retired = await t.route(
+          "DELETE",
+          "/instructions/item?collection=posts&field=retired",
+          manager
+        );
+        expect(retired.body["item"]).toMatchObject({
+          field: "retired",
+          removed: true,
+        });
+        expect((await rows(t)).map(row => row["partKey"])).not.toContain(
+          "instruction:posts:retired"
+        );
+        // Saving one for a field the site doesn't have is still refused.
+        expect((await save("retired", "x")).status).toBe(400);
+
+        // The body's text comes back for the run below.
+        expect(
+          (await save("body", "Bodies use short paragraphs.")).status
+        ).toBe(200);
+      },
+      SLOW
+    );
+
+    it(
       "sends a run's model the brand voice, only the protected terms the post uses, and the post's and its fields' instructions, in the instruction part",
       async () => {
         expect(

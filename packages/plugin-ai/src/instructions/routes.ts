@@ -180,24 +180,31 @@ function wellFormedTarget(sent: {
 }
 
 /**
- * An instruction's target from what was sent, refused unless the site has
- * the collection or Single and, where it names a field, a field of that
- * name, whose declared spelling the target then carries.
+ * An instruction's target from what was sent, its field spelled as the
+ * collection or Single declares it: the one spelling its row is kept under
+ * and a run asks for, so a save, a removal and a history read of `BODY`
+ * all reach the field `body`. Saving (`"save"`) is refused unless the site
+ * has the collection or Single and the field; finding a stored one
+ * (`"find"`) falls back to the name exactly as sent where the site no
+ * longer has either, so an instruction for a field since removed can still
+ * be read and removed. A name two fields differing only in case could both
+ * be is refused either way, rather than guessed.
  */
 async function targetOf(
   ctx: PluginRouteContext,
-  sent: { collection: unknown; field: unknown }
+  sent: { collection: unknown; field: unknown },
+  mode: "save" | "find"
 ): Promise<InstructionTarget> {
   const target = wellFormedTarget(sent);
   const facts = await siteOf(ctx).collectionFacts(target.collection);
   if (facts.kind === "none") {
+    if (mode === "find") return target;
     throw refused(
       `The site has no collection or Single named ${JSON.stringify(target.collection)}.`,
       "target-unknown"
     );
   }
-  // Kept under the field's declared spelling, the one a run asks for. A
-  // collection whose fields the site doesn't list keeps the name as sent.
+  // A collection whose fields the site doesn't list keeps the name as sent.
   if (target.field === null || facts.declaredNames === undefined) {
     return target;
   }
@@ -206,10 +213,14 @@ async function targetOf(
     target.collection,
     target.field
   );
-  if (resolved.problem !== null) {
-    throw refused(resolved.problem, "field-unknown");
+  if (resolved.problem === null) {
+    return { collection: target.collection, field: resolved.field };
   }
-  return { collection: target.collection, field: resolved.field };
+  const gone = !facts.declaredNames.some(
+    name => name.toLowerCase() === target.field?.toLowerCase()
+  );
+  if (mode === "find" && gone) return target;
+  throw refused(resolved.problem, "field-unknown");
 }
 
 /** The target a query names, as `?collection=posts&field=title`. */
@@ -290,7 +301,10 @@ async function readInstructions(
  * The key a history or version read names: one part, by `?part=` and, for
  * an instruction, its target.
  */
-function historyPart(req: Request): Part & { readonly key: string } {
+async function historyPart(
+  ctx: PluginRouteContext,
+  req: Request
+): Promise<Part & { readonly key: string }> {
   const query = new URL(req.url).searchParams;
   const part = query.get("part");
   const none = { collection: null, field: null };
@@ -301,7 +315,7 @@ function historyPart(req: Request): Part & { readonly key: string } {
     return { key: PROTECTED_TERMS_KEY, kind: "protected-terms", ...none };
   }
   if (part === "instruction") {
-    const target = wellFormedTarget(queryTarget(req));
+    const target = await targetOf(ctx, queryTarget(req), "find");
     return { key: instructionKey(target), kind: "instruction", ...target };
   }
   throw refused(
@@ -328,7 +342,7 @@ export function instructionsRoutes(): PluginRoute[] {
       checksAccess: true,
       handler: async (req, ctx) => {
         const reader = await readerOf(ctx);
-        const part = historyPart(req);
+        const part = await historyPart(ctx, req);
         await requirePart(reader, part);
         const versions = await instructionsStore(ctx).history(part.key);
         return respondList(
@@ -351,7 +365,7 @@ export function instructionsRoutes(): PluginRoute[] {
       checksAccess: true,
       handler: async (req, ctx) => {
         const reader = await readerOf(ctx);
-        const part = historyPart(req);
+        const part = await historyPart(ctx, req);
         await requirePart(reader, part);
         const versionNo = Number(new URL(req.url).searchParams.get("version"));
         if (!Number.isInteger(versionNo) || versionNo < 1) {
@@ -427,10 +441,14 @@ export function instructionsRoutes(): PluginRoute[] {
         }
         const problem = textProblem("instruction", body.data.text);
         if (problem !== null) throw refused(problem, "instruction-invalid");
-        const target = await targetOf(ctx, {
-          collection: body.data.collection,
-          field: body.data.field,
-        });
+        const target = await targetOf(
+          ctx,
+          {
+            collection: body.data.collection,
+            field: body.data.field,
+          },
+          "save"
+        );
         const saved = await instructionsStore(ctx).save(
           instructionRow(target, storedText(String(body.data.text))),
           ctx.user
@@ -448,7 +466,7 @@ export function instructionsRoutes(): PluginRoute[] {
       path: "/instructions/item",
       requiredPermission: MANAGE_AI_SETTINGS,
       handler: async (req, ctx) => {
-        const target = wellFormedTarget(queryTarget(req));
+        const target = await targetOf(ctx, queryTarget(req), "find");
         const removed = await instructionsStore(ctx).remove(
           instructionKey(target),
           ctx.user
