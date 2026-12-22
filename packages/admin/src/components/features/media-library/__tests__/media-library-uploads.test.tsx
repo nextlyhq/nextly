@@ -62,6 +62,14 @@ vi.mock("@admin/services/mediaApi", () => ({
 
 // The permissions the page is rendered with, by slug.
 const held = vi.hoisted(() => ({ slugs: new Set<string>() }));
+// The largest file the server says an upload can send, as the workspace answer states it.
+vi.mock("@admin/context/providers/BrandingProvider", async importOriginal => ({
+  ...(await importOriginal<
+    typeof import("@admin/context/providers/BrandingProvider")
+  >()),
+  useBranding: () => ({ uploads: { maxFileSize: 10 * 1024 * 1024 } }),
+}));
+
 vi.mock("@admin/hooks/useCan", () => ({
   useCan: (slug: string) => held.slugs.has(slug),
 }));

@@ -28,10 +28,12 @@
  * @see nextly/api/media-handlers - Backend API handlers
  */
 
+import { tooLargeText } from "../components/features/media-library/MediaUploadDropzone/upload-limits";
 import {
   apiErrorMessage,
   isApiError,
   parseApiError,
+  type ApiError,
 } from "../lib/api/parseApiError";
 import {
   authFetch,
@@ -110,10 +112,56 @@ async function mediaFetchVoid(
  * shared upload hook. So the reason is put there once, where the error is made,
  * rather than each of them learning where validation reasons live. The code,
  * status and issues are kept as they came. Any other error is answered as is.
+ *
+ * A file too large to take says so in the dropzone's own words, whoever
+ * refused it: the host before the server ran (a 413 read as the server's
+ * `PAYLOAD_TOO_LARGE`), the server's own body limit, or a per-file cap
+ * (`SIZE_EXCEEDED`). It names `limit` (the largest file the server works out an
+ * upload can send) where that is the cap that refused it: not for an SVG the
+ * server found too large, which may be over its own, smaller SVG cap.
  */
-export function withFileReason(error: unknown): unknown {
-  if (isApiError(error)) error.message = apiErrorMessage(error, error.message);
+export function withFileReason(
+  error: unknown,
+  limit?: number,
+  file?: File
+): unknown {
+  if (!isApiError(error)) return error;
+  const refusal = tooLarge(error);
+  error.message =
+    refusal === undefined
+      ? apiErrorMessage(error, error.message)
+      : tooLargeText(
+          refusal === "file" && (file === undefined || isSvg(file))
+            ? undefined
+            : limit
+        );
   return error;
+}
+
+/**
+ * Whether a refusal is one for a file too large, by the server's own codes: of
+ * the request's body, or of the file against a per-file cap.
+ */
+function tooLarge(error: ApiError): "body" | "file" | undefined {
+  if (error.code === "PAYLOAD_TOO_LARGE") return "body";
+  const issues = error.data?.errors;
+  return Array.isArray(issues) &&
+    issues.some(
+      issue =>
+        typeof issue === "object" &&
+        issue !== null &&
+        (issue as { code?: unknown }).code === "SIZE_EXCEEDED"
+    )
+    ? "file"
+    : undefined;
+}
+
+/** Whether a file is an SVG, by its type or, where the browser gives none, its name. */
+function isSvg(file: File): boolean {
+  return (
+    file.type === "image/svg+xml" ||
+    (file.type === "" && /\.svgz?$/i.test(file.name))
+  );
 }
 
 interface XhrUploadResult {
@@ -162,6 +210,8 @@ function uploadMediaOnce(
  *
  * @param file - File to upload
  * @param onProgress - Progress callback (0-100)
+ * @param limit - The largest file the server says an upload can send, for a
+ *   too-large refusal to name
  * @returns Promise resolving to uploaded Media object
  *
  * @throws Error if upload fails or file is invalid; a refused file's error
@@ -170,7 +220,8 @@ function uploadMediaOnce(
 export async function uploadMedia(
   file: File,
   onProgress?: (progress: number) => void,
-  folderId?: string | null
+  folderId?: string | null,
+  limit?: number
 ): Promise<Media> {
   const formData = new FormData();
   formData.append("file", file);
@@ -225,7 +276,7 @@ export async function uploadMedia(
   } catch {
     // ignore parse failure — fall through to the generic message
   }
-  throw withFileReason(parseApiError(parsed, result.status));
+  throw withFileReason(parseApiError(parsed, result.status), limit, file);
 }
 
 // ============================================================
