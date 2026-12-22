@@ -446,19 +446,33 @@ async function save(
   } as never);
 }
 
-/** The import engine as the site, for a step a route can't reach. */
-function engineOf(): ImportEngine {
+/** The content types of a site booted with languages, as the import names them. */
+const TRANSLATED_TYPES = {
+  collections: ["articles", "pages"],
+  singles: ["home"],
+};
+
+/**
+ * The import engine as the site, for a step a route can't reach, over
+ * `types`: the site booted with languages unless named.
+ */
+function engineOf(
+  types: { collections: string[]; singles: string[] } = TRANSLATED_TYPES
+): ImportEngine {
   const ctx = seen.ctx;
   if (ctx === undefined) throw new Error("the SEO plugin never started");
   return {
     ctx,
     actor: siteActor(ctx),
     setup: {
-      targets: ["articles", "pages", "single:home"],
+      targets: [
+        ...types.collections,
+        ...types.singles.map(slug => `single:${slug}`),
+      ],
       readRules: readSeoRules,
       checks: {
-        targets: ["articles", "pages"],
-        singles: ["home"],
+        targets: types.collections,
+        singles: types.singles,
         readers: {
           readRules: readSeoRules,
           readStructuredDataRules: structuredDataFromSettings(
@@ -472,39 +486,31 @@ function engineOf(): ImportEngine {
   };
 }
 
-/** `target` with its methods bound to it, and `name` answered by `instead`. */
-function replacing<T extends object>(
-  target: T,
-  name: PropertyKey,
-  instead: unknown
-): T {
-  return new Proxy(target, {
-    get(object, key) {
-      if (key === name) return instead;
-      const value: unknown = Reflect.get(object, key, object);
-      return typeof value === "function" ? value.bind(object) : value;
-    },
-  });
-}
-
 /**
  * The import engine as the site, with `between` run once the versions
  * written as steps are written and before the import's transaction starts:
- * a save someone makes while the import is under way.
+ * a save someone makes while the import is under way. The services are
+ * frozen, so the engine is handed copies with that one method in its place;
+ * each method copied is the service's own, bound to it.
  */
 function engineSavingBetween(between: () => Promise<void>): ImportEngine {
   const engine = engineOf();
-  const { collections } = engine.ctx.services;
+  const { ctx } = engine;
+  const { collections } = ctx.services;
   const withTransaction: typeof collections.withTransaction = async work => {
     await between();
     return collections.withTransaction(work);
   };
-  const services = replacing(
-    engine.ctx.services,
-    "collections",
-    replacing(collections, "withTransaction", withTransaction)
-  );
-  return { ...engine, ctx: replacing(engine.ctx, "services", services) };
+  return {
+    ...engine,
+    ctx: {
+      ...ctx,
+      services: {
+        ...ctx.services,
+        collections: { ...collections, withTransaction },
+      },
+    },
+  };
 }
 
 describe.each(getConfiguredTestDialects())(
@@ -1187,7 +1193,10 @@ describe.each(getConfiguredTestDialects())(
         meta: { seoTitle: "Plans" },
       });
       await save(t, "notes", pricing, { title: "Pricing (new)" });
-      const plan = await planImport(engineOf(), { source: SOURCE });
+      const plan = await planImport(
+        engineOf({ collections: ["notes"], singles: ["about"] }),
+        { source: SOURCE }
+      );
       // The draft is written as a step, its published version on the
       // transaction after it.
       expect(
