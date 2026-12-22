@@ -1,15 +1,18 @@
 import { describe, expect, it } from "vitest";
 
-import type { UnitAddress } from "../pipeline/unit-address";
+import type { TranslationUnit } from "../pipeline/document-units";
+import { unitProvenancePath, type UnitAddress } from "../pipeline/unit-address";
 
 import {
   byQueueOrder,
   classifyQueueFields,
   decodeQueueCursor,
   defaultTextOf,
+  draftedUnitRecord,
   encodeQueueCursor,
   fieldsHeldToUnits,
   hasNestedTexts,
+  queueUnitsOf,
   queueUnitState,
   readableInRead,
   standsAfter,
@@ -654,5 +657,85 @@ describe("the queue's fields held to their units", () => {
         new Set(["steps"])
       )
     ).toEqual([{ name: "steps", label: "Steps", state: "missing" }]);
+  });
+});
+
+describe("a text a held draft stands in for", () => {
+  const address: UnitAddress = [{ field: "seo" }, { field: "description" }];
+  const schema = [
+    {
+      name: "seo",
+      type: "group",
+      fields: [{ name: "description", label: "Description" }],
+    },
+  ];
+  // The live German text, written and current by its own record.
+  const unit = (outOfDate: boolean): TranslationUnit => ({
+    address,
+    key: "seo.description",
+    path: "seo.description",
+    value: "Wie",
+    canEdit: true,
+    origin: "person",
+    outOfDate,
+    suggestion: null,
+  });
+  const unitsWith = (
+    live: TranslationUnit,
+    drafted: Parameters<typeof queueUnitsOf>[0]["drafted"]
+  ) =>
+    queueUnitsOf({
+      units: [live],
+      work: "all",
+      defaultLocale: "en",
+      perLanguage: {
+        seo: { en: { description: "How" }, de: { description: live.value } },
+      },
+      fields: schema,
+      drafted,
+    });
+  const textPath = unitProvenancePath(address);
+
+  it("is out of date where the draft's record of it says so, though the live text is current", () => {
+    const { units, byField } = unitsWith(unit(false), {
+      seo: { texts: { [textPath]: { origin: "machine", outOfDate: true } } },
+    });
+    expect(units).toEqual([
+      {
+        path: "seo.description",
+        label: "seo › Description",
+        state: "outOfDate",
+        origin: "machine",
+      },
+    ]);
+    // So the field the same draft marks out of date keeps its place.
+    expect(
+      fieldsHeldToUnits(
+        [{ name: "seo", label: "seo", state: "outOfDate" }],
+        schema,
+        byField,
+        new Set(["seo"])
+      )
+    ).toEqual([{ name: "seo", label: "seo", state: "outOfDate" }]);
+  });
+
+  it("is no work where the draft's record says it is current, though the live text is not", () => {
+    expect(
+      unitsWith(unit(true), {
+        seo: { texts: { [textPath]: { origin: "person", outOfDate: false } } },
+      }).units
+    ).toEqual([]);
+  });
+
+  it("takes the field's own record where the draft records the field whole", () => {
+    expect(
+      draftedUnitRecord({ origin: "person", outOfDate: true }, address)
+    ).toEqual({ origin: "person", outOfDate: true });
+  });
+
+  it("has no answer where the draft records its texts and not this one", () => {
+    expect(draftedUnitRecord({ texts: {} }, address)).toEqual({});
+    // A draft whose record the caller may not see stands in, and tells nothing.
+    expect(unitsWith(unit(true), { seo: {} }).units).toEqual([]);
   });
 });

@@ -187,6 +187,12 @@ interface QueueBody {
     nextCursor?: string;
     notConsulted?: string[];
     unanswerable?: string[];
+    counts?: {
+      all: number;
+      missing: number;
+      outOfDate: number;
+      exact: boolean;
+    };
   };
 }
 
@@ -1401,6 +1407,43 @@ describe("the translation queue, per field", () => {
     const { items, meta } = await queue("locale=de&state=missing");
     expect(items.map(d => d.collection)).toEqual(["pages"]);
     expect(meta.notConsulted).toEqual(expect.arrayContaining(["banner"]));
+  });
+
+  it("says its counts are a floor where a source's stamp-column probe fails, whichever filter is asked", async () => {
+    const t = await boot();
+    await t.nextly.create({
+      collection: "notes",
+      locale: "en",
+      data: { body: "A note" },
+    });
+    probe.fails.add("dc_notes_locales");
+    // The notes are left out of every read, and named; their work is not
+    // counted, so no count can say there is none. A `missing` page probes
+    // nothing for itself: its count probes, and is told the same.
+    for (const state of ["all", "outOfDate", "missing"]) {
+      const { meta } = await queue(`locale=de&state=${state}`);
+      expect(meta.counts?.exact).toBe(false);
+    }
+  });
+
+  it("says its counts are a floor where a source cannot tell what is out of date", async () => {
+    const t = await boot();
+    await t.nextly.create({
+      collection: "notes",
+      locale: "en",
+      data: { body: "A note" },
+    });
+    await (
+      t.adapter as unknown as {
+        executeQuery(statement: string): Promise<unknown>;
+      }
+    ).executeQuery("ALTER TABLE dc_notes_locales DROP COLUMN _updated_at");
+    expireCompanionReadiness(t.adapter as never);
+
+    // Its missing half is counted; its out-of-date half cannot be asked.
+    const { meta } = await queue("locale=de&state=missing");
+    expect(meta.counts?.exact).toBe(false);
+    expect(meta.counts?.missing).toBeGreaterThanOrEqual(1);
   });
 
   it("names a source whose stamp-column probe fails as not consulted, and resumes it where it stood", async () => {

@@ -70,6 +70,7 @@ import {
   worklistTitle,
   worklistTotalPages,
   worklistUpdatedAt,
+  type LocalizedCollectionRef,
 } from "../domains/i18n/services/translation-worklist-service";
 import {
   TRANSLATION_QUEUE_WORK,
@@ -199,6 +200,8 @@ interface FieldAnswer {
   origin?: string;
   sourceLocale?: string;
   outOfDate?: boolean;
+  /** Each text's record by its path, where a held draft records a field's texts one by one. */
+  texts?: Record<string, FieldAnswer>;
 }
 
 function overviewOf(
@@ -436,7 +439,7 @@ async function unitsOfDocument(args: {
       defaultLocale: args.defaultLocale,
       perLanguage: perLanguageOf(args.doc),
       fields: args.fields,
-      drafted: new Set(Object.keys(args.drafted ?? {})),
+      drafted: args.drafted,
     });
   } catch {
     return null;
@@ -529,6 +532,33 @@ function sourceRemaining(args: {
   const everyRowShown =
     args.shown === args.returned && args.returned === args.rowsRead;
   return args.countShown && everyRowShown ? args.totalDocs : args.shown;
+}
+
+/**
+ * What the count reads and whether it can be exact. It reads every collection the `all` filter
+ * reads, whatever the page's own filter, and is exact only where every collection the caller
+ * may read is among them and can tell both halves: a collection whose staleness probe failed is
+ * left out of every read, and one with no stamp column cannot be asked for its out-of-date half,
+ * so either leaves the numbers a floor.
+ */
+function countPlan<T extends LocalizedCollectionRef>(
+  capability: { collections: T[]; probeFailed: string[] } | null,
+  localized: readonly T[],
+  readable: ReadonlySet<string>
+): { sources: T[]; complete: boolean } {
+  const known = capability?.collections ?? localized;
+  const silentOnStaleness = classifyForWorklist(
+    known,
+    "stale",
+    readable
+  ).unanswerable;
+  return {
+    sources: classifyForWorklist(known, "missing", readable).eligible,
+    complete:
+      capability !== null &&
+      capability.probeFailed.length === 0 &&
+      silentOnStaleness.length === 0,
+  };
 }
 
 /**
@@ -945,10 +975,18 @@ export const getTranslationQueue = withErrorHandler(async (req: Request) => {
     if (cursor !== null) return undefined;
     const counts = { missing: 0, outOfDate: 0 };
     let read = 0;
-    let exact = true;
-    // The sources the `all` filter reads, whatever this page's filter is.
+    // A page whose filter asks no staleness probed none, so the count probes
+    // for itself (see `countPlan`).
+    const plan = countPlan(
+      staleCapability ??
+        (await readableLocalizedSources(caller, locale, localized, true))
+          .staleCapability,
+      localized,
+      readable
+    );
+    let exact = plan.complete;
     const { queried: countSources } = planWorklistFanOut(
-      classifyForWorklist(withCapability, "missing", readable).eligible,
+      plan.sources,
       Number.POSITIVE_INFINITY
     );
     for (const coll of countSources) {
@@ -966,13 +1004,16 @@ export const getTranslationQueue = withErrorHandler(async (req: Request) => {
       provenancePresent,
       request: req,
     });
-    if (singleCounts.failed.length > 0) exact = false;
     tallyQueueUnits(counts, singleCounts.documents);
+    // A Single that failed, or cannot tell its out-of-date half, leaves the
+    // numbers a floor as a collection does.
+    const singlesComplete =
+      singleCounts.failed.length + singleCounts.unanswerable.length === 0;
     return {
       all: counts.missing + counts.outOfDate,
       missing: counts.missing,
       outOfDate: counts.outOfDate,
-      exact,
+      exact: exact && singlesComplete,
     };
   };
   const counts = await countQueueWork();

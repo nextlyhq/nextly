@@ -15,7 +15,7 @@
 
 import { isBlank } from "../companion-join";
 import type { TranslationUnit } from "../pipeline/document-units";
-import type { UnitAddress } from "../pipeline/unit-address";
+import { unitProvenancePath, type UnitAddress } from "../pipeline/unit-address";
 import { unitValueIn, unitWithheld } from "../pipeline/unit-value";
 import type {
   QueueCounts,
@@ -380,14 +380,43 @@ export function unitLabel(
  * with its state and label. The units are the units read's own answer, so the queue lists no text
  * that read would not, and every text that read marks missing or out of date.
  */
+/**
+ * A held draft's record of one field, as the held-draft read gives it: the field's own answer,
+ * and, for a field whose texts are recorded one by one, each text's answer by its path.
+ */
+export interface DraftFieldRecord {
+  origin?: string;
+  outOfDate?: boolean;
+  texts?: Readonly<Record<string, { origin?: string; outOfDate?: boolean }>>;
+}
+
+/**
+ * Where a text came from and whether it is out of date, as the draft that stands in for its
+ * field records them: the text's own record where the draft records its texts one by one, else
+ * the field's. A text the draft has no record of has no answer from it. The live value's record
+ * does not stand in for a draft's, so a text's work agrees with its field's, which the same
+ * draft decides.
+ */
+export function draftedUnitRecord(
+  draft: DraftFieldRecord,
+  address: UnitAddress
+): { origin?: string; outOfDate?: boolean } {
+  if (draft.texts === undefined) return draft;
+  return draft.texts[unitProvenancePath(address)] ?? {};
+}
+
 export function queueUnitsOf(args: {
   units: readonly TranslationUnit[];
   work: TranslationQueueWork;
   defaultLocale: string;
   perLanguage: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
   fields: readonly unknown[] | undefined;
-  /** The top-level fields a draft stands in for in the worked-on language. */
-  drafted?: ReadonlySet<string>;
+  /**
+   * The top-level fields a draft stands in for in the worked-on language, each with the draft's
+   * record of it that the caller is shown (empty where none is): a text in one is judged by the
+   * draft's record ({@link draftedUnitRecord}), never the live value's.
+   */
+  drafted?: Readonly<Record<string, DraftFieldRecord>>;
 }): {
   units: QueueUnit[];
   byField: Map<string, QueueUnitState[]>;
@@ -398,15 +427,18 @@ export function queueUnitsOf(args: {
   const byField = new Map<string, QueueUnitState[]>();
   const readableFields = new Set<string>();
   for (const unit of args.units) {
-    readableFields.add(unit.address[0].field);
+    const field = unit.address[0].field;
+    readableFields.add(field);
+    const draft = args.drafted?.[field];
+    const record =
+      draft === undefined ? unit : draftedUnitRecord(draft, unit.address);
     const state = queueUnitState(
-      unit,
+      { value: unit.value, outOfDate: record.outOfDate },
       defaultTextOf(args.perLanguage, args.defaultLocale, unit.address),
       args.work,
-      args.drafted?.has(unit.address[0].field) ?? false
+      draft !== undefined
     );
     if (state === null) continue;
-    const field = unit.address[0].field;
     byField.set(field, [...(byField.get(field) ?? []), state]);
     out.push({
       path: unit.path,
@@ -414,9 +446,9 @@ export function queueUnitsOf(args: {
       state,
       // A missing text has no value here to have come from anywhere: the
       // record a text without one of its own inherits is its field's.
-      ...(state === "missing" || unit.origin === undefined
+      ...(state === "missing" || record.origin === undefined
         ? {}
-        : { origin: unit.origin }),
+        : { origin: record.origin }),
     });
   }
   return { units: out, byField, readableFields };

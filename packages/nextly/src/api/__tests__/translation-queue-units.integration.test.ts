@@ -47,7 +47,10 @@ vi.mock(
   }
 );
 
-import { userWhoMay } from "../../__tests__/fixtures/permission-holders";
+import {
+  grantTo,
+  userWhoMay,
+} from "../../__tests__/fixtures/permission-holders";
 import { defineCollection, group, repeater, text } from "../../config";
 import type { DocumentCaller } from "../../domains/i18n/pipeline/document-access";
 import { unitProvenancePath } from "../../domains/i18n/pipeline/unit-address";
@@ -514,6 +517,49 @@ describe("the translation queue, per text at any depth", () => {
     // is work there they cannot see.
     expect(items.find(item => item.id === id)).toBeUndefined();
   });
+  it("lists a nested text whose held draft is out of date for a caller who may see the draft, though its live text is current", async () => {
+    const t = await boot();
+    const id = await guide(t, {
+      title: "Guide",
+      seo: { headline: "H", description: "D" },
+    });
+    await save(t, id, "de", {
+      title: "Leitfaden",
+      seo: { headline: "K", description: "B" },
+    });
+    // The German group's records become a held draft's: a draft made from the
+    // English as it first stood.
+    await (
+      t.adapter as unknown as {
+        executeQuery(statement: string): Promise<unknown>;
+      }
+    ).executeQuery(
+      `UPDATE nextly_translation_provenance SET part_state = 'draft' WHERE entry_id = '${id}' AND locale = 'de' AND field_path LIKE 'seo%'`
+    );
+    // The English description moves, leaving the draft's behind it. The live
+    // German group is then made from the new English: current, so only the
+    // draft says there is work.
+    await save(t, id, "en", { seo: { headline: "H", description: "D, new" } });
+    await save(t, id, "de", { seo: { headline: "K", description: "B, neu" } });
+
+    // A caller who may only read the guides is not shown the draft: the live
+    // records answer, and they say nothing is out of date.
+    const hidden = await queue("locale=de&state=outOfDate");
+    expect(hidden.items.find(item => item.id === id)).toBeUndefined();
+
+    // A caller who may change the guides sees the draft, and its description.
+    await grantTo(t, "u1", "update", ["guides"]);
+    for (const state of ["outOfDate", "all"]) {
+      const { items } = await queue(`locale=de&state=${state}`);
+      const mine = items.find(item => item.id === id);
+      expect(
+        (mine?.units ?? [])
+          .filter(unit => unit.state === "outOfDate")
+          .map(unit => unit.path)
+      ).toEqual([seoPath("description")]);
+    }
+  });
+
   it("reads on past rows with no work to fill a page", async () => {
     const t = await boot();
     const owed: string[] = [];
