@@ -504,7 +504,7 @@ import {
 } from "../../versions/draft-overlay";
 import {
   BEFORE_RESTORE_LABEL,
-  oneOfSeveralIn,
+  shapeDefinitionsIn,
   storeDraftSave,
 } from "../../versions/draft-save";
 import {
@@ -17713,7 +17713,7 @@ export class CollectionMutationService extends BaseService {
           slug => args.componentSchemas?.get(slug)?.fields
         )
       ),
-      oneOfSeveral: oneOfSeveralIn(
+      definitions: shapeDefinitionsIn(
         args.fields as unknown as FieldConfig[],
         slug => args.componentSchemas?.get(slug)?.fields
       ),

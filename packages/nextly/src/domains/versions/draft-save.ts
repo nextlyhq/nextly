@@ -21,7 +21,7 @@ import type { FieldConfig } from "../../collections/fields/types";
 import { getService } from "../../di";
 import type { SystemColumnEntity } from "../../lib/system-columns";
 import { sameDecimal } from "../../shared/lib/decimal-text";
-import type { OneOfSeveral } from "../../shared/lib/denied-change";
+import type { ShapeDefinitions } from "../../shared/lib/denied-change";
 import { fieldsOfRow, isDecimalOfRow } from "../field-groups/decimals-by-value";
 import { componentRowContentEntries } from "../field-groups/storage/component-row-content";
 import {
@@ -256,6 +256,14 @@ export async function holdsSameContent(
     return fields;
   };
   for (const spelling of spellings) {
+    // Each object it was read inside as a field group's instance must be held by a field that holds
+    // field groups: inside a JSON value, one that names a field group is the JSON's.
+    for (const place of spelling.within) {
+      const holder = fieldAt(await fieldsOf(place.owner), place.path);
+      if (holder === undefined || !isFieldGroupFieldType(holder.type)) {
+        return false;
+      }
+    }
     const field = fieldAt(await fieldsOf(spelling.owner), spelling.path);
     const alike =
       spelling.kind === "decimal"
@@ -267,13 +275,22 @@ export async function holdsSameContent(
   return true;
 }
 
-/** Two ways of writing one value, for the schema to confirm. */
-interface Spelling {
-  readonly kind: "decimal" | "instance";
+/** Where a value sits: the field group whose instance holds it, or none, and the field's name. */
+interface Place {
   /** The field group whose instance holds the field, or none for the document's own fields. */
   readonly owner: string | undefined;
   /** The field's name, through the plain groups and repeaters around it, rows left out. */
   readonly path: readonly string[];
+}
+
+/** Two ways of writing one value, for the schema to confirm. */
+interface Spelling extends Place {
+  readonly kind: "decimal" | "instance";
+  /**
+   * The fields holding each object it was read inside as a field group's instance, outermost
+   * first: the schema confirms each holds field groups.
+   */
+  readonly within: readonly Place[];
 }
 
 /**
@@ -294,30 +311,37 @@ function spelledOtherwise(a: unknown, b: unknown): readonly Spelling[] | null {
     one: unknown,
     other: unknown,
     owner: string | undefined,
-    path: readonly string[]
+    path: readonly string[],
+    within: readonly Place[]
   ): boolean => {
     if (Array.isArray(one) !== Array.isArray(other)) {
       const [left, right] = [instanceIn(one), instanceIn(other)];
       if (left === undefined || right === undefined) return false;
-      found.push({ kind: "instance", owner, path });
-      return same(left, right, owner, path);
+      found.push({ kind: "instance", owner, path, within });
+      return same(left, right, owner, path, within);
     }
     if (Array.isArray(one) && Array.isArray(other)) {
       return (
         one.length === other.length &&
-        one.every((item, index) => same(item, other[index], owner, path))
+        one.every((item, index) =>
+          same(item, other[index], owner, path, within)
+        )
       );
     }
     if (isRecord(one) && isRecord(other)) {
       const left = new Map(componentRowContentEntries(one));
       const right = new Map(componentRowContentEntries(other));
       const group = readFieldGroupType(one);
+      // Read as that group's instance, for the schema to confirm its field holds field groups.
+      const inside =
+        group === undefined ? within : [...within, { owner, path }];
       return [...new Set([...left.keys(), ...right.keys()])].every(name =>
         same(
           left.get(name),
           right.get(name),
           group ?? owner,
-          group === undefined ? [...path, name] : [name]
+          group === undefined ? [...path, name] : [name],
+          inside
         )
       );
     }
@@ -325,10 +349,10 @@ function spelledOtherwise(a: unknown, b: unknown): readonly Spelling[] | null {
     if (owner === undefined || path.length !== 1 || !sameDecimal(one, other)) {
       return false;
     }
-    found.push({ kind: "decimal", owner, path });
+    found.push({ kind: "decimal", owner, path, within });
     return true;
   };
-  return same(a, b, undefined, []) ? found : null;
+  return same(a, b, undefined, [], []) ? found : null;
 }
 
 /** A plain object, and not a date, which is compared as the text it is stored as. */
@@ -360,18 +384,24 @@ function fieldAt(
 }
 
 /**
- * Whether the field at `path` of the field group `owner`, or of the document where there is none,
- * offers several field groups and holds one: for the rules of a publish, which line up the one
- * instance's two shapes only there.
+ * What the definitions say of the field at `path` of the field group `owner`, or of the document
+ * where there is none: whether it offers several field groups and holds one, and whether it holds
+ * field groups at all. For the rules of a publish, which line up the one instance's two shapes only
+ * in the first, and read a value naming a field group as its instance only in the second.
  */
-export function oneOfSeveralIn(
+export function shapeDefinitionsIn(
   fields: readonly FieldConfig[],
   groupFields: (slug: string) => readonly FieldConfig[] | undefined
-): OneOfSeveral {
-  return (owner, path) =>
-    holdsOneOfSeveral(
-      fieldAt(owner === undefined ? fields : (groupFields(owner) ?? []), path)
-    );
+): ShapeDefinitions {
+  const at = (owner: string | undefined, path: readonly string[]) =>
+    fieldAt(owner === undefined ? fields : (groupFields(owner) ?? []), path);
+  return {
+    oneOfSeveral: (owner, path) => holdsOneOfSeveral(at(owner, path)),
+    holdsGroups: (owner, path) => {
+      const field = at(owner, path);
+      return field !== undefined && isFieldGroupFieldType(field.type);
+    },
+  };
 }
 
 /** Whether `field` offers several field groups and holds one of them. */

@@ -133,10 +133,11 @@ export interface PromotionAccessInput {
    */
   authoredFieldNames?: ReadonlySet<string>;
   /**
-   * Whether a field offers several field groups, from the definitions: only there are the one
-   * instance in a list and by itself the same value. Omitted, no shapes are lined up.
+   * What the definitions say of a field: whether it offers several field groups, where alone the
+   * one instance in a list and by itself are the same value, and whether it holds field groups at
+   * all. Omitted, no shapes are lined up.
    */
-  oneOfSeveral?: OneOfSeveral;
+  definitions?: ShapeDefinitions;
   slug: string;
   /** The language being published, for the log context; `null` when there is none. */
   locale?: string | null;
@@ -155,12 +156,12 @@ export async function resolvePromotedDocument(
   // instance in the same shape; a path of one would then be no path of another. Lined up only where
   // the definitions say the field offers several field groups: elsewhere, a JSON value among them,
   // a list of one is not the object, and changing one into the other is a change.
-  const { oneOfSeveral } = asked;
+  const { definitions } = asked;
   const alike = (document: Record<string, unknown>) =>
-    oneOfSeveral === undefined
+    definitions === undefined
       ? document
       : (inShapeOf(document, asked.before, {
-          oneOfSeveral,
+          definitions,
           path: [],
         }) as Record<string, unknown>);
   const input: PromotionAccessInput = {
@@ -1080,20 +1081,34 @@ function asStored(value: unknown): unknown {
 /**
  * Where a value sits, for the definitions to say whether its field offers several field groups:
  * the field group whose instance holds it (none for the document's own fields) and the field's
- * name through the plain groups and repeaters around it, rows left out. Without `oneOfSeveral`, a
+ * name through the plain groups and repeaters around it, rows left out. Without the definitions, a
  * value that names a field group is taken for one by its shape alone.
  */
 interface ShapePlace {
-  readonly oneOfSeveral?: OneOfSeveral;
+  readonly definitions?: ShapeDefinitions;
   readonly owner?: string;
   readonly path: readonly string[];
 }
 
-/** Whether the field at `path` of `owner` (or of the document) offers several field groups. */
-export type OneOfSeveral = (
-  owner: string | undefined,
-  path: readonly string[]
-) => boolean;
+/**
+ * What the definitions say of the field at `path` of the field group `owner`, or of the document
+ * where there is none: the field's name through the plain groups and repeaters around it.
+ */
+export interface ShapeDefinitions {
+  /** Whether the field offers several field groups and holds one. */
+  readonly oneOfSeveral: (
+    owner: string | undefined,
+    path: readonly string[]
+  ) => boolean;
+  /**
+   * Whether the field holds field groups at all. Only in such a field is a value that names a field
+   * group an instance of it, whose fields are that group's; inside a JSON value it is JSON.
+   */
+  readonly holdsGroups: (
+    owner: string | undefined,
+    path: readonly string[]
+  ) => boolean;
+}
 
 /** One instance out of its list, or in one, where `like` holds it so; anything else as it is. */
 function inOtherShape(
@@ -1101,7 +1116,10 @@ function inOtherShape(
   like: unknown,
   where: ShapePlace
 ): unknown {
-  if (where.oneOfSeveral && !where.oneOfSeveral(where.owner, where.path)) {
+  if (
+    where.definitions &&
+    !where.definitions.oneOfSeveral(where.owner, where.path)
+  ) {
     return value;
   }
   if (Array.isArray(value)) {
@@ -1132,8 +1150,14 @@ function fieldsInShapeOf(
   like: Record<string, unknown>,
   where: ShapePlace
 ): Record<string, unknown> {
-  // Inside an instance, its fields are its field group's.
-  const group = readFieldGroupType(value) ?? readFieldGroupType(like);
+  // Inside an instance, its fields are its field group's: where the definitions say the field
+  // holding it holds field groups. A JSON value's object that names one is the JSON's own.
+  const named = readFieldGroupType(value) ?? readFieldGroupType(like);
+  const group =
+    named !== undefined &&
+    (where.definitions?.holdsGroups(where.owner, where.path) ?? true)
+      ? named
+      : undefined;
   const out: Record<string, unknown> = {};
   for (const key of Object.keys(value)) {
     const held = value[key];

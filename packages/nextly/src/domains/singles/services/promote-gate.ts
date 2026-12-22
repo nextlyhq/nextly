@@ -64,7 +64,7 @@ import { fieldGroupWriteAccessOf } from "../../field-groups/services/field-group
 import { referencedFieldGroupFields } from "../../field-groups/storage/field-group-field-type";
 import type { SanitizedLocalizationConfig } from "../../i18n/config/types";
 import type { CompanionSchema } from "../../i18n/runtime/companion-io";
-import { oneOfSeveralIn } from "../../versions/draft-save";
+import { shapeDefinitionsIn } from "../../versions/draft-save";
 import {
   type ComponentFieldResolver,
   resolveComponentFieldMap,
@@ -572,7 +572,7 @@ async function resolveForLocale(
       referencedFieldGroupFields(field, slug => ctx.componentFields?.(slug))
     ),
     // Lined up only where the definitions say the field offers several field groups.
-    oneOfSeveral: oneOfSeveralIn(ctx.fields, slug =>
+    definitions: shapeDefinitionsIn(ctx.fields, slug =>
       ctx.componentFields?.(slug)
     ),
     slug: ctx.slug,

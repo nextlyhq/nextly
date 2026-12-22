@@ -21,6 +21,7 @@ import {
   pathsKeptFromCaller,
   resolvePromotedDocument,
   storedProvenance,
+  type ShapeDefinitions,
 } from "../denied-change";
 
 /** Removes the named top-level or nested paths, as the field rules would. */
@@ -51,6 +52,19 @@ function deniesGuardedWhilePrivate(
 ): Promise<void> {
   if (document.kind === "private") delete document.guarded;
   return Promise.resolve();
+}
+
+/**
+ * The definitions of a schema in which only the field `name` of `owner` (or of the document) holds
+ * field groups, and offers several.
+ */
+function severalAt([owner, name]: [
+  string | undefined,
+  string,
+]): ShapeDefinitions {
+  const here = (at: string | undefined, path: readonly string[]) =>
+    at === owner && path.join(".") === name;
+  return { oneOfSeveral: here, holdsGroups: here };
 }
 
 function resolve(
@@ -107,8 +121,7 @@ describe("resolvePromotedDocument", () => {
       before: { title: "new", lead: [hero] },
       live: { title: "old", lead: hero },
       applyRules: denies("lead"),
-      oneOfSeveral: (owner, path) =>
-        owner === undefined && path.join(".") === "lead",
+      definitions: severalAt([undefined, "lead"]),
     });
     expect(out.title).toBe("new");
   });
@@ -126,8 +139,8 @@ describe("resolvePromotedDocument", () => {
         before: { title: "new", extra: card([hero]) },
         live: { title: "old", extra: card(hero) },
         applyRules: denies("extra"),
-        oneOfSeveral: (owner, path) =>
-          owner === "card" && path.join(".") === "lead",
+        // `extra` is JSON: no field groups, where `card`'s `lead` offers several.
+        definitions: severalAt(["card", "lead"]),
       })
     ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
   });
@@ -1271,8 +1284,7 @@ describe("one instance, stored in one shape and sent in the other", () => {
           pending: { spot: pending },
           applyRules: denied,
           // As the definitions say: `spot` offers several field groups.
-          oneOfSeveral: (owner, path) =>
-            owner === undefined && path.join(".") === "spot",
+          definitions: severalAt([undefined, "spot"]),
           slug: "pages",
         })
       ).resolves.toEqual(before);
