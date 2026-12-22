@@ -189,11 +189,6 @@
         "count": 1
       }
     },
-    "packages/admin/src/components/features/dashboard/MobileSidebarDrawer.tsx": {
-      "crap_moderate": {
-        "count": 1
-      }
-    },
     "packages/admin/src/components/features/dashboard/ResponsiveHeader.tsx": {
       "crap_high": {
         "count": 1
