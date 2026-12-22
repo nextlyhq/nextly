@@ -25,7 +25,13 @@ import {
   type CacheTestSite,
 } from "./__tests__/site";
 import { cleanupPass } from "./cleanup";
-import { findKept, forgetIfUnchanged, keepAnswer, removeUnused } from "./store";
+import {
+  clearTask,
+  findKept,
+  forgetIfUnchanged,
+  keepAnswer,
+  removeUnused,
+} from "./store";
 
 const SLOW = 180_000;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -360,6 +366,31 @@ describe.each(getConfiguredTestDialects())(
       if (again === undefined) throw new Error("the fresh answer was not kept");
       await forgetIfUnchanged(db, key, again.stored);
       expect(await t.entries()).toEqual([]);
+    });
+
+    it("clears exactly the task named, keeping tasks whose names differ only in case or accents", async () => {
+      const db = t.cacheSite().db;
+      // Four distinct tasks of one owner, two pairs a case- and
+      // accent-insensitive comparison (MySQL's default) would take as one.
+      const names = ["Summarize", "summarize", "décrire", "decrire"];
+      for (const [index, name] of names.entries()) {
+        await keepAnswer(
+          db,
+          {
+            key: String(index).repeat(64),
+            owner: OWNER,
+            name,
+            answer: { name },
+          },
+          new Date()
+        );
+      }
+      expect(await clearTask(db, OWNER, "Summarize")).toBe(1);
+      expect(await clearTask(db, OWNER, "décrire")).toBe(1);
+      expect((await t.entries()).map(entry => entry.taskName).sort()).toEqual([
+        "decrire",
+        "summarize",
+      ]);
     });
   }
 );

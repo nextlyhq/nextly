@@ -1,5 +1,5 @@
 import type { PluginContext } from "@nextlyhq/plugin-sdk";
-import { asc, eq, inArray, isNotNull, lt } from "@nextlyhq/plugin-sdk/db";
+import { asc, eq, gt, inArray, isNotNull, lt } from "@nextlyhq/plugin-sdk/db";
 
 import { allOf } from "../ledger/totals";
 import { cache } from "../schema/tables";
@@ -141,16 +141,41 @@ export async function forgetIfUnchanged(
   });
 }
 
-/** Drops every answer kept for the task `owner`/`name`; answers how many. */
-export function clearTask(
+/** How many kept answers {@link clearTask} reads and drops at a time. */
+const CLEAR_PAGE = 500;
+
+/**
+ * Drops every answer kept for the task `owner`/`name`; answers how many.
+ *
+ * The database only narrows the rows: its comparison may ignore case and
+ * accents (MySQL's default collation), which would take `Summarize`'s
+ * answers for `summarize`'s. So each page of candidates is matched exactly in
+ * code, as the ledger matches a task, and only those rows are dropped, by id.
+ */
+export async function clearTask(
   db: Db,
   owner: string,
   name: string
 ): Promise<number> {
   const columns = db.table(cache);
-  return db
-    .delete(cache)
-    .where(allOf(eq(columns.taskOwner, owner), eq(columns.taskName, name)));
+  const named = allOf(eq(columns.taskOwner, owner), eq(columns.taskName, name));
+  let removed = 0;
+  for (let after: string | null = null; ; ) {
+    const page = await db
+      .select(cache)
+      .where(after === null ? named : allOf(named, gt(columns.id, after)))
+      .orderBy(asc(columns.id))
+      .limit(CLEAR_PAGE)
+      .all();
+    const exact = page
+      .filter(row => row.taskOwner === owner && row.taskName === name)
+      .map(row => row.id);
+    if (exact.length > 0) {
+      removed += await db.delete(cache).where(inArray(columns.id, exact));
+    }
+    if (page.length < CLEAR_PAGE) return removed;
+    after = page[page.length - 1]?.id ?? null;
+  }
 }
 
 /** Drops every kept answer; answers how many. */
