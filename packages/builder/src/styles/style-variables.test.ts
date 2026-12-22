@@ -615,6 +615,15 @@ describe("a corner large enough to round any block", () => {
     expect(variableValueText({ kind: "dimension", value: "9999px" })).toBe(
       "9999px"
     );
+    // A width named as a radius is a width, as large as it is.
+    expect(
+      variableValueText({
+        name: "radius.article",
+        kind: "dimension",
+        purpose: "width",
+        value: "10000px",
+      })
+    ).toBe("10000px");
   });
 });
 

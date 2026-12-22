@@ -17,7 +17,15 @@ import {
   within,
 } from "@testing-library/react";
 import * as React from "react";
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
 import { pressOutside } from "../../shared/press-outside.fixture";
 
@@ -472,5 +480,29 @@ describe("where focus goes when the new row is drawn late", () => {
     draw();
     await new Promise(resolve => window.setTimeout(resolve, 100));
     expect(document.activeElement).toBe(opener);
+  });
+
+  it("stays on the button when a frame runs after the two seconds", async () => {
+    const frames: FrameRequestCallback[] = [];
+    let now = 1_000;
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+    const frame = vi
+      .spyOn(window, "requestAnimationFrame")
+      .mockImplementation(callback => frames.push(callback));
+    try {
+      const { draw, opener } = addOneLate();
+      await waitFor(() => expect(document.activeElement).toBe(opener));
+      await waitFor(() => expect(frames.length).toBeGreaterThan(0));
+      // The row is drawn, but the frame that finds it comes too late.
+      now += 2_001;
+      draw();
+      act(() => {
+        for (const run of frames.splice(0)) run(now);
+      });
+      expect(document.activeElement).toBe(opener);
+    } finally {
+      frame.mockRestore();
+      clock.mockRestore();
+    }
   });
 });

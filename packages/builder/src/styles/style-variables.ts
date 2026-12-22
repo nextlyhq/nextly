@@ -220,7 +220,11 @@ function isPillRadius(variable: ValueOfKind): boolean {
     return false;
   }
   if (
-    lengthFamilyOf({ name: variable.name, kind: variable.kind }) !== "radius"
+    lengthFamilyOf({
+      name: variable.name,
+      kind: variable.kind,
+      purpose: variable.purpose,
+    }) !== "radius"
   ) {
     return false;
   }

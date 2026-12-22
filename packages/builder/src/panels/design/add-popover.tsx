@@ -102,13 +102,13 @@ function focusOnceDrawn(find: FindAdded, from: HTMLElement): void {
   const page = from.ownerDocument;
   const until = performance.now() + ROW_DRAWN_MS;
   const look = (): void => {
-    if (page.activeElement !== from) return;
+    if (page.activeElement !== from || performance.now() > until) return;
     const row = find(page);
     if (row !== null && row !== undefined) {
       if (!row.hasAttribute("data-open")) row.focus();
       return;
     }
-    if (performance.now() < until) window.requestAnimationFrame(look);
+    window.requestAnimationFrame(look);
   };
   window.requestAnimationFrame(look);
 }
