@@ -109,7 +109,7 @@ export function budgetFromFlag(
 }
 
 /** The kinds of provider the package offers, as `--provider` names them. */
-export function kindNames(settings: AISettingsSummary): string {
+function kindNames(settings: AISettingsSummary): string {
   return settings.kinds.map(kind => kind.kind).join("|");
 }
 

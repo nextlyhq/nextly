@@ -135,7 +135,7 @@ export function statusReport(status: AIStatus): AIStatusReport {
 }
 
 /** Millionths of a dollar as dollars with two decimals: an estimate. */
-export function dollars(micro: number): string {
+function dollars(micro: number): string {
   return `$${(micro / 1_000_000).toFixed(2)}`;
 }
 
@@ -241,7 +241,7 @@ function taskLines(tasks: readonly AITaskStatus[]): string[] {
 }
 
 /** The lines a person reads for a report, made from the report alone. */
-export function statusLines(report: AIStatusReport): string[] {
+function statusLines(report: AIStatusReport): string[] {
   const where = report.site === null ? "" : ` on ${report.site}`;
   if (!report.configured) {
     if (report.reason === "turned-off") {
@@ -312,7 +312,7 @@ const SITE_REFUSALS: ReadonlySet<string> = new Set([
  * read: on this machine the command acts as its local owner; a live site is
  * reached with `--site`, through its command door.
  */
-export function refuseLiveDatabase(command: readonly string[]): void {
+function refuseLiveDatabase(command: readonly string[]): void {
   const database = runDatabaseTarget();
   if (
     database !== undefined &&

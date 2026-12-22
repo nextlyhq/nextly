@@ -116,8 +116,6 @@ import {
 import { testAsPerson } from "./ai-test";
 
 export {
-  budgetFromFlag,
-  rolesFromFlags,
   type AISetupOptions,
   type SetupAsker,
   type SetupRole,
@@ -961,7 +959,7 @@ export async function setUpOnLiveSite(
 // ─── Text ───────────────────────────────────────────────────────────────────
 
 /** The lines a person reads for a report, made from the report alone: never a key. */
-export function setupLines(report: AISetupReport): string[] {
+function setupLines(report: AISetupReport): string[] {
   const lines: string[] = [];
   if (report.dryRun) lines.push("Dry run: nothing was changed.");
   if (report.site !== undefined) lines.push(`Site: ${report.site}`);
@@ -1084,7 +1082,7 @@ const REFUSALS: ReadonlySet<string> = new Set([
 ]);
 
 /** The exit code a run that ended with `error` ends with. */
-export function aiSetupExitStatus(error: unknown): 1 | 2 {
+function aiSetupExitStatus(error: unknown): 1 | 2 {
   if (error instanceof CliError && REFUSALS.has(error.code)) return 2;
   return aiRefusalExitStatus(error);
 }
