@@ -360,6 +360,52 @@ describeEachDialect("one instance under an update rule", dialect => {
         expect(await shown()).toEqual(after);
       });
 
+      // A field holding one instance replaces it in place, whatever id or kind it is sent as: the
+      // instance put there is the field's one, judged by its update rules as the stored one is.
+      it.each(
+        [
+          ["with an id of its own", ["quote"]],
+          ["by another kind, then its own again", ["note", "quote"]],
+        ].flatMap(([how, kinds]) =>
+          [false, true].map(drafts => ({
+            how,
+            kinds: kinds as string[],
+            drafts,
+          }))
+        )
+      )(
+        "keeps a guarded value empty where the refused person replaces the instance $how, drafts: $drafts",
+        async ({ kinds, drafts }) => {
+          const { by, at, path, ok, save, publish, shown, live } = await boot(
+            kind,
+            "a field inside",
+            perLanguageStorage,
+            ["en"],
+            drafts
+          );
+          const emptied = { shut: null, pin: null };
+          await ok(save("allowed", emptied, drafts ? published : {}));
+          for (const each of kinds) {
+            await ok(
+              by.refused.send("PATCH", at(path, "en"), {
+                lead: {
+                  id: randomUUID(),
+                  _componentType: each,
+                  words: "new",
+                  ...(each === "quote" ? { shut: "Fake" } : {}),
+                },
+                _overwrite: true,
+              })
+            );
+          }
+          // Held, the change is put live by somebody who may set the value.
+          if (drafts) await ok(publish("allowed"));
+          expect(await shown()).toEqual(
+            live("en", { words: "new", ...emptied })
+          );
+        }
+      );
+
       it("stays empty where somebody who may change it emptied it", async () => {
         const { ok, save, publish, shown, live } = await boot(
           kind,
