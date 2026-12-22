@@ -323,7 +323,11 @@ describe("a request for an API key", () => {
 
   it("shows the key once, with a copy button and a warning that it won't be shown again", async () => {
     const writeText = vi.fn(() => Promise.resolve());
-    Object.assign(navigator, { clipboard: { writeText } });
+    // The browser's clipboard has only a getter, so the stand-in is defined over it.
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
     read = () => Promise.resolve(keyRequest());
     decision = () =>
       Promise.resolve({
