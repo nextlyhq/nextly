@@ -780,6 +780,27 @@ describe("indexesLeftStanding: a SQLite run that drops a going index's column", 
     ]);
   });
 
+  it("reads a statement past a comment before it: a late drop is still late, an early one still early", () => {
+    expect(
+      standing([`/* remove obsolete column */ ${dropColumn}`, dropIndex])
+    ).toEqual(["idx_code"]);
+    expect(
+      standing([`-- remove obsolete column\n${dropColumn}`, dropIndex])
+    ).toEqual(["idx_code"]);
+    expect(
+      standing([`/* the plugin is gone */ ${dropIndex}`, dropColumn])
+    ).toEqual([]);
+    expect(
+      standing(
+        [dropColumn],
+        [
+          `/* made again */ CREATE INDEX "idx_code" ON "${TABLE}" ("code")`,
+          dropIndex,
+        ]
+      )
+    ).toEqual([]);
+  });
+
   it("leaves none on PostgreSQL, which drops the index with its column", () => {
     expect(standing([dropColumn], [], "postgresql")).toEqual([]);
   });
