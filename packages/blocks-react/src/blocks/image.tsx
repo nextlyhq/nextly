@@ -36,6 +36,7 @@ import {
   ownHeightAlone,
   sizesFor,
 } from "../image-slot";
+import { drawLink, type LinkComponent } from "../link-element";
 
 import { MEDIA } from "./categories";
 import {
@@ -262,6 +263,8 @@ export async function renderImage({
     link,
     partClass,
     linkName: linkNameOf(alt, caption, link),
+    // Read as `diagnostics` is above: a caller may draw an image with no context.
+    linkComponent: ctx?.link,
   });
 }
 
@@ -722,27 +725,30 @@ function wrapPicture(
     link,
     partClass,
     linkName,
+    linkComponent,
   }: {
     className: string;
     caption: string;
     link: LinkAttributes | undefined;
     partClass: (part: string) => string;
     linkName: string | undefined;
+    /** The route's link component, for a page of the site (`link-element`). */
+    linkComponent: LinkComponent | undefined;
   }
 ): ReactElement {
   const rootClass = caption === "" ? className : "";
   const linked =
-    link === undefined ? (
-      image
-    ) : (
-      <a
-        {...link}
-        className={[rootClass, partClass("link")].filter(Boolean).join(" ")}
-        {...(linkName === undefined ? {} : { "aria-label": linkName })}
-      >
-        {image}
-      </a>
-    );
+    link === undefined
+      ? image
+      : drawLink(
+          linkComponent,
+          {
+            ...link,
+            className: [rootClass, partClass("link")].filter(Boolean).join(" "),
+            ...(linkName === undefined ? {} : { "aria-label": linkName }),
+          },
+          image
+        );
   if (caption === "") return linked;
   return (
     <figure

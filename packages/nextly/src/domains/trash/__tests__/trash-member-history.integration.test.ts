@@ -71,8 +71,11 @@ afterEach(async () => {
 async function boot(dialect: TestDialect): Promise<TestNextly> {
   vi.stubEnv("NODE_ENV", "development");
   current = await createTestNextly({ dialect });
-  for (const [name, fields] of [
-    [AUTHORS, [{ name: "name", type: "text" }]],
+  // Books keep versions: a save records a history event only where it
+  // records a version, so a book's second save gives its history the second
+  // event every test here judges along with the first.
+  for (const [name, fields, more] of [
+    [AUTHORS, [{ name: "name", type: "text" }], {}],
     [
       BOOKS,
       [
@@ -87,13 +90,14 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
           },
         },
       ],
+      { versions: true },
     ],
   ] as const) {
     await dispatchCollections(
       {} as ServiceContainer,
       "createCollection",
       {},
-      { name, label: name, fields }
+      { name, label: name, fields, ...more }
     );
   }
   await superAdminUser(current, ADMIN);

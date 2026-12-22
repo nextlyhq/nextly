@@ -393,8 +393,11 @@ describe("the provider's script", () => {
     document.head.querySelector("script")?.dispatchEvent(new Event("load"));
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(render).toHaveBeenCalledTimes(1);
+    // Drawn inside the element after the field: the page's room, or, on a
+    // page drawn before rooms, one of the check's own.
     expect(render.mock.calls[0]?.[0]).toBe(
       document.querySelector("#a input[type=hidden]")?.nextElementSibling
+        ?.firstElementChild
     );
 
     // Used again once its widget is drawn: no second widget in its box.
@@ -715,6 +718,94 @@ describe("a spam check that can't finish", () => {
       expect(notice()?.textContent).toContain(FAILED);
     } finally {
       vi.useRealTimers();
+    }
+  });
+});
+
+// The page's framework drew the form and is still to hydrate it: a node the
+// script adds anywhere in it but the empty room the page leaves for it
+// (`data-nx-form-script-room`) makes hydration fail.
+describe("the room the page leaves for the check", () => {
+  const after = () => new Promise(resolve => setTimeout(resolve, 0));
+  const ROOM = '<div data-nx-form-script-room=""></div>';
+
+  function formWithRoom(provider: "turnstile" | "recaptcha"): {
+    form: HTMLFormElement;
+    input: HTMLInputElement;
+    room: HTMLElement;
+  } {
+    const name =
+      provider === "turnstile"
+        ? "cf-turnstile-response"
+        : "g-recaptcha-response";
+    document.body.innerHTML = `<form><input type="text" name="email"><input type="hidden" name="${name}" value="" data-forms-bot-check="${provider}" data-forms-site-key="site-1" data-forms-bot-check-failed="Not sent." data-forms-bot-check-retry="Try again">${ROOM}<button type="submit">Send</button></form>`;
+    return {
+      form: document.querySelector("form") as HTMLFormElement,
+      input: document.querySelector(
+        "input[data-forms-bot-check]"
+      ) as HTMLInputElement,
+      room: document.querySelector("[data-nx-form-script-room]") as HTMLElement,
+    };
+  }
+
+  /** The form's own children, by tag, as the page drew them. */
+  const childrenOf = (form: HTMLFormElement) =>
+    [...form.children].map(child => child.tagName);
+
+  it("draws Turnstile's widget inside the room, adding nothing else to the form", async () => {
+    const { form, input, room } = formWithRoom("turnstile");
+    const drawn = childrenOf(form);
+    let box: unknown;
+    (window as unknown as Record<string, unknown>).turnstile = {
+      render: (into: unknown) => {
+        box = into;
+        return "widget-1";
+      },
+    };
+    run();
+    firstUse(form);
+    document.head.querySelector("script")?.dispatchEvent(new Event("load"));
+    await after();
+    expect(box).toBeInstanceOf(HTMLElement);
+    expect((box as HTMLElement).parentElement).toBe(room);
+    expect(childrenOf(form)).toEqual(drawn);
+    expect(input.nextElementSibling).toBe(room);
+  });
+
+  it("says a check couldn't finish inside the room", async () => {
+    const { form, room } = formWithRoom("recaptcha");
+    const drawn = childrenOf(form);
+    (window as unknown as Record<string, unknown>).grecaptcha = {
+      ready: (callback: () => void) => callback(),
+      execute: async () => {
+        throw new Error("reCAPTCHA couldn't run");
+      },
+    };
+    run();
+    form.dispatchEvent(new Event("submit", { cancelable: true }));
+    document.head.querySelector("script")?.dispatchEvent(new Event("load"));
+    await after();
+    await after();
+    const notice = document.querySelector('[role="alert"]');
+    expect(notice?.parentElement).toBe(room);
+    expect(childrenOf(form)).toEqual(drawn);
+  });
+
+  it("readies each input without writing on it", () => {
+    document.body.innerHTML = `<form><input type="hidden" name="nextly-browser-token" value="" data-forms-browser-token=""><input type="hidden" name="cf-turnstile-response" value="" data-forms-bot-check="turnstile" data-forms-site-key="site-1">${ROOM}</form>`;
+    run();
+    for (const input of document.querySelectorAll("input")) {
+      expect(input.getAttributeNames().sort()).toEqual(
+        input.hasAttribute("data-forms-browser-token")
+          ? ["data-forms-browser-token", "name", "type", "value"]
+          : [
+              "data-forms-bot-check",
+              "data-forms-site-key",
+              "name",
+              "type",
+              "value",
+            ]
+      );
     }
   });
 });

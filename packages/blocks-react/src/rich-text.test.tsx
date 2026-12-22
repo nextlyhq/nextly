@@ -378,6 +378,50 @@ describe("RichText structural nodes", () => {
     expect(container.querySelector("hr")).not.toBeNull();
   });
 
+  it("puts a table in a scroll region a keyboard can reach and a screen reader names", () => {
+    // A table wider than a narrow screen scrolls sideways inside its region.
+    // A keyboard user can scroll only what can take focus (Safari moves no
+    // focus into a scroll box of its own accord), so the region is focusable,
+    // and a focusable region is a landmark a screen reader names.
+    const table = {
+      type: "table",
+      children: [
+        {
+          type: "tablerow",
+          children: [
+            {
+              type: "tablecell",
+              headerState: 1,
+              children: [{ type: "text", text: "Head" }],
+            },
+          ],
+        },
+      ],
+    };
+    const html = renderToStaticMarkup(
+      <RichText value={doc([table, table] as never)} />
+    );
+    const container = document.createElement("div");
+    container.innerHTML = html;
+    const regions = container.querySelectorAll('[role="region"]');
+    expect(regions).toHaveLength(2);
+    for (const region of regions) {
+      expect(region.getAttribute("tabindex")).toBe("0");
+      expect(region.getAttribute("aria-label")).toBe("Table");
+      expect(
+        region.querySelector(":scope > table > tbody > tr")
+      ).not.toBeNull();
+    }
+    // It scrolls, and shows where focus is, by one rule for every table on
+    // the page: written once however many tables the document holds.
+    const rules = [...container.querySelectorAll("style")].map(
+      style => style.textContent ?? ""
+    );
+    const tableRules = rules.filter(rule => rule.includes("overflow-x:auto"));
+    expect(tableRules).toHaveLength(1);
+    expect(tableRules[0]).toContain(":focus-visible");
+  });
+
   it("renders a table with the tbody a browser would insert anyway", () => {
     const { container } = render(
       <RichText

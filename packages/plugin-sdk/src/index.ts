@@ -294,6 +294,16 @@ export { resolvedCollectionView } from "nextly";
 export { PLUGIN_CATEGORIES, isPluginCategory, pluginAdminSlug } from "nextly";
 
 /**
+ * The AI settings summary's schema: the one shape Nextly reads the summary
+ * of the plugin that provides AI with, for that plugin to declare as its
+ * settings operation's output, so the two never drift apart.
+ *
+ * @experimental Intended to be stable once the AI contract is; until then
+ *   its fields may change.
+ */
+export { AI_SETTINGS_SUMMARY_SCHEMA } from "nextly";
+
+/**
  * A plugin package's declaration: what the plugin needs, said in the `nextly`
  * key of its package.json so it can be read before any of its code runs.
  * `PluginPackageDeclaration` is its type and
@@ -1502,6 +1512,24 @@ export type {
   PluginMenuItemFields,
   PluginPanelGroup,
 } from "nextly";
+
+/**
+ * @experimental Groups and pages a plugin hosts in the admin's Settings
+ * (`contributes.admin.settingsGroups` and `settingsPages`):
+ *
+ * - `PluginSettingsGroup` `{ id, label, after? }` is a heading in the
+ *   Settings menu and the segment of its pages' addresses. Groups are joined
+ *   by `id`: pages naming a group core's menu already has are listed after
+ *   core's own, and a group two plugins declare is headed by the first.
+ * - `PluginSettingsPage` `{ group, path, label, component, icon?, order?,
+ *   requiredPermission? }` is a page at `/admin/settings/<group>/<path>`,
+ *   listed in the menu, drawn in the trail and the Settings panel as core's
+ *   settings pages are. Its menu item and its route share one permission.
+ *
+ * Startup refuses a malformed group or page, a page in a group its own
+ * plugin does not declare, and two pages at one address. See `STABILITY.md`.
+ */
+export type { PluginSettingsGroup, PluginSettingsPage } from "nextly";
 
 /**
  * @experimental Where a plugin's own item goes (`contributes.admin.header`):
