@@ -104,11 +104,15 @@ export function formWords(given: FormWordsDrawing | undefined): FormWordsDrawn {
   return out;
 }
 
-/** A sent message, while the address names it. */
-const SENT_MESSAGE = '[data-nx-form-result="sent"]:target';
+/**
+ * The form's stack: its body (every message but the sent one, its fields and
+ * its button) and its sent message, drawn in one grid cell, so the stack is
+ * as tall as the taller of the two.
+ */
+const STACK_ATTRIBUTE = "data-nx-form-stack";
 
-/** A form whose sent message the address names. */
-const SENT_FORM = `form:has(>${SENT_MESSAGE})`;
+/** The form's body, the first part of its stack. */
+const BODY_ATTRIBUTE = "data-nx-form-body";
 
 /**
  * The rules that hide every message but the one a send came back to, and
@@ -120,20 +124,43 @@ const SENT_FORM = `form:has(>${SENT_MESSAGE})`;
  * such as Tailwind's Preflight makes `[hidden]` `display: none !important`
  * inside a cascade layer, which no rule of the page's can then override, so
  * a message drawn `hidden` would never show. A sent message stands in the
- * form's place at its top, over the form's other parts, which are hidden
- * but keep their room: the form stays as tall as it was, so nothing below
- * it moves when the message replaces the fields (no layout shift on a long
- * form). Hidden by `visibility`, they are also out of reach of a keyboard
- * and a screen reader. A field's refusal shows only when the address names
- * it.
+ * form's body's place: the two share one cell of the form's stack, and the
+ * body, hidden by `visibility`, keeps its room. The stack is as tall as the
+ * taller of the two, so nothing below a long form moves when the message
+ * replaces its fields (no layout shift), and a long message on a short form
+ * makes room for itself. The form's own position and display are left to
+ * its author. Hidden by `visibility`, the fields are also out of reach of a
+ * keyboard and a screen reader. The body lays its parts out as the form's
+ * grid did, the form's own gap included. A field's refusal shows only when
+ * the address names it.
  */
 export const FORM_RESULT_CSS: string = [
   "[data-nx-form-result]:not(:target){display:none}",
   "[data-nx-form-refusal]:not(:target){display:none}",
-  `${SENT_FORM}{position:relative}`,
-  `${SENT_FORM}>:not(${SENT_MESSAGE}){visibility:hidden}`,
-  `${SENT_FORM}>${SENT_MESSAGE}{position:absolute;inset-block-start:0;inset-inline:0}`,
+  `[${STACK_ATTRIBUTE}]{display:grid;gap:inherit}`,
+  `[${STACK_ATTRIBUTE}]>*{grid-area:1/1;min-width:0}`,
+  `[${BODY_ATTRIBUTE}]{display:grid;gap:inherit}`,
+  `[${STACK_ATTRIBUTE}]:has(>[data-nx-form-result="sent"]:target)>[${BODY_ATTRIBUTE}]{visibility:hidden}`,
+  // Whatever a provider's script adds to the form itself, outside its
+  // stack, is hidden with the fields too, keeping its room as they do.
+  `form:has(>[${STACK_ATTRIBUTE}]>[data-nx-form-result="sent"]:target)>:not([${STACK_ATTRIBUTE}]){visibility:hidden}`,
 ].join("");
+
+/**
+ * The form's stack: `body` and the sent message in one grid cell
+ * (`FORM_RESULT_CSS`).
+ */
+export function drawStack(
+  body: ReactNode,
+  sent: ReactElement | undefined
+): ReactElement {
+  return (
+    <div {...{ [STACK_ATTRIBUTE]: "" }}>
+      <div {...{ [BODY_ATTRIBUTE]: "" }}>{body}</div>
+      {sent}
+    </div>
+  );
+}
 
 /** The key the result rules are hoisted under, once per page. */
 export const FORM_RESULT_STYLE_KEY = "nx-form-results";
@@ -1101,7 +1128,8 @@ function drawField(field: FormFieldDrawing, args: FieldDrawArgs): ReactElement {
 }
 
 /**
- * The four messages a send can come back to, hidden (`FORM_RESULT_CSS`)
+ * The four messages a send can come back to, the sent one apart from the
+ * others (`drawStack` draws it beside the form's body), hidden (`FORM_RESULT_CSS`)
  * until the address's fragment names one. Each takes focus when it is the fragment's target
  * (`tabindex="-1"`), so a keyboard and a screen reader land on the answer.
  */
@@ -1116,13 +1144,13 @@ export function drawResults(args: {
    * the refusal message (`SendingForm`).
    */
   readonly sending?: boolean;
-}): ReactElement[] {
+}): { readonly sent: ReactElement; readonly others: ReactElement[] } {
   const words = args.words ?? FORM_WORDS;
   const outcomes =
     args.sending === true
       ? FORM_OUTCOMES.filter(outcome => outcome !== "invalid")
       : FORM_OUTCOMES;
-  return outcomes.map(outcome => (
+  const drawn = (outcome: FormOutcome): ReactElement => (
     <div
       key={`result-${outcome}`}
       id={formResultId(args.anchor, outcome)}
@@ -1132,5 +1160,10 @@ export function drawResults(args: {
     >
       {outcome === "sent" ? args.sentMessage : words[outcome]}
     </div>
-  ));
+  );
+  // The sent one stands apart, beside the form's body (`drawStack`).
+  return {
+    sent: drawn("sent"),
+    others: outcomes.filter(outcome => outcome !== "sent").map(drawn),
+  };
 }

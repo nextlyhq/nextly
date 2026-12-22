@@ -736,9 +736,9 @@ describe("a provider's fields at their widths", () => {
     expect(rowOf(doc, "email")).toBe(row);
     expect(rowOf(doc, "message")).toBeNull();
     expect(row?.style.getPropertyValue("--nx-form-row")).toBe("50fr 50fr");
-    // The row sits among the form's own parts, so a sent form hides it with
-    // the rest of its fields.
-    expect(row?.parentElement?.tagName).toBe("FORM");
+    // The row sits among the form's own parts, in its body, so a sent form
+    // hides it with the rest of its fields.
+    expect(row?.parentElement?.hasAttribute("data-nx-form-body")).toBe(true);
     expect(doc.querySelector("form")?.hasAttribute("data-nx-form-widths")).toBe(
       true
     );
@@ -838,10 +838,10 @@ describe("a provider's fields at their widths", () => {
     expect(row).not.toBeNull();
     expect(rowOf(doc, "last")).toBe(row);
     expect(row?.style.getPropertyValue("--nx-form-row")).toBe("50fr 50fr");
-    // One of the form's own children, just after the row it came in.
+    // One of the form's own parts, in its body, just after the row it came in.
     const source = doc.querySelector('[name="source"]');
     expect(rowOf(doc, "source")).toBeNull();
-    expect(source?.parentElement?.tagName).toBe("FORM");
+    expect(source?.parentElement?.hasAttribute("data-nx-form-body")).toBe(true);
     expect(row?.nextElementSibling).toBe(source);
   });
 
@@ -874,6 +874,6 @@ describe("a provider's fields at their widths", () => {
     const widget = doc.createElement("div");
     token.after(widget);
     expect(widget.closest("[data-nx-form-row]")).toBeNull();
-    expect(widget.parentElement?.tagName).toBe("FORM");
+    expect(widget.parentElement?.hasAttribute("data-nx-form-body")).toBe(true);
   });
 });
