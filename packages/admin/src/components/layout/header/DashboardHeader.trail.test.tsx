@@ -208,9 +208,17 @@ describe("the top bar's trail", () => {
     const step = group.closest("li")!;
     expect(step.className).toMatch(/(^|\s)max-w-40(\s|$)/);
     expect(group.closest("[title]")).toHaveAttribute("title", long);
-    // The title is the one that may shrink to make room.
+    // The group gives way first, down to a floor of a few letters; Content
+    // last, at a thousandth of its weight.
+    expect(step.className).toMatch(/(^|\s)shrink(\s|$)/);
+    expect(step.className).toMatch(/(^|\s)min-w-12(\s|$)/);
+    const content = within(trail()).getByText("Content", { selector: "span" });
+    expect(content.closest("li")?.className).toMatch(
+      /(^|\s)shrink-\[0\.001\](\s|$)/
+    );
+    // The title, what the trail is for, keeps a floor.
     const here = within(trail()).getByText("Spring is here");
-    expect(here.closest("li")?.className).toMatch(/(^|\s)min-w-0(\s|$)/);
+    expect(here.closest("li")?.className).toMatch(/(^|\s)min-w-16(\s|$)/);
   });
 
   it("names a Single's place: Content, its group, then the Single by its name, with no link", () => {

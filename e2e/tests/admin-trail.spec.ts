@@ -116,11 +116,11 @@ test("on a crowded bar, the title is cut short and the way back keeps its whole 
   ).toBe(true);
 });
 
-test("a long Content group is cut short, its whole name a tooltip, and the title keeps room", async ({
+test("a long Content group and a long title: the group is cut short, nothing overlaps, and the title keeps room", async ({
   page,
 }) => {
   const long = "Quarterly investor relations announcements and filings";
-  const title = `Group trail post ${Date.now()}`;
+  const title = `A long trail title that runs past the bar ${Date.now()} and on`;
   const id = await createEntry(page.request, "posts", { title });
   // The Content menu as the server arranges it, with Posts under a group
   // whose name is longer than the bar has room for.
@@ -145,32 +145,48 @@ test("a long Content group is cut short, its whole name a tooltip, and the title
     }
   );
 
-  await page.setViewportSize({ width: 1024, height: 900 });
-  await gotoAdmin(page, `/collections/posts/${id}`);
-  await waitForShellAnswers(page);
-  const trail = barTrail(page);
-  const group = trail.getByText(long, { exact: true });
-  await expect(group).toBeVisible();
-  const current = trail.locator('[aria-current="page"]');
+  for (const width of [1024, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await gotoAdmin(page, `/collections/posts/${id}`);
+    await waitForShellAnswers(page);
+    const trail = barTrail(page);
+    const group = trail.getByText(long, { exact: true });
+    await expect(group).toBeVisible();
 
-  // Cut short within its 10rem, its whole name a tooltip.
-  expect(
-    await group.evaluate(node => node.scrollWidth > node.clientWidth)
-  ).toBe(true);
-  await expect(
-    trail
-      .locator("li")
-      .filter({ has: page.getByText(long, { exact: true }) })
-      .locator("[title]")
-      .first()
-  ).toHaveAttribute("title", long);
-  const groupBox = await group.boundingBox();
-  const currentBox = await current.boundingBox();
-  expect(groupBox && currentBox).toBeTruthy();
-  expect(groupBox!.width).toBeLessThanOrEqual(160);
-  // The title keeps room on the bar, after the group, not under it.
-  expect(currentBox!.width).toBeGreaterThan(24);
-  expect(groupBox!.x + groupBox!.width).toBeLessThanOrEqual(currentBox!.x);
+    // The group is cut short within its 10rem, its whole name a tooltip.
+    expect(
+      await group.evaluate(node => node.scrollWidth > node.clientWidth)
+    ).toBe(true);
+    await expect(
+      trail
+        .locator("li")
+        .filter({ has: page.getByText(long, { exact: true }) })
+        .locator("[title]")
+        .first()
+    ).toHaveAttribute("title", long);
+
+    // Content, the group, the way back and the title lie in order along the
+    // bar, none drawn over the next, and the title keeps room.
+    const boxes = [];
+    for (const step of [
+      trail.getByText("Content", { exact: true }),
+      group,
+      trail.getByRole("link", { name: "Posts" }),
+      trail.locator('[aria-current="page"]'),
+    ]) {
+      const box = await step.boundingBox();
+      expect(box, `a step at ${width}px`).not.toBeNull();
+      boxes.push(box!);
+    }
+    for (let i = 1; i < boxes.length; i += 1) {
+      expect(
+        boxes[i - 1]!.x + boxes[i - 1]!.width,
+        `step ${i} at ${width}px`
+      ).toBeLessThanOrEqual(boxes[i]!.x);
+    }
+    expect(boxes[1]!.width).toBeLessThanOrEqual(160);
+    expect(boxes[3]!.width, `the title at ${width}px`).toBeGreaterThan(24);
+  }
 });
 
 test("a Single's way back on a phone is Content, which opens the menu", async ({

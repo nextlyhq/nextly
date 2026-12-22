@@ -262,12 +262,26 @@ const BACK_STEP_WIDE =
 const BACK_STEP_COMPACT = "min-w-0";
 
 /**
- * The outer steps' size: Content and a Content menu group, short as a rule,
- * keep their size, but a group's name has no length limit, and drawn whole
- * it could push the current page out of view. Held to 10rem, a long one is cut
- * short (its whole name a tooltip) and the title keeps the rest of the bar.
+ * The outer steps' sizes. The current page is what the trail is for, so it
+ * keeps a floor (`CURRENT_STEP`) and the steps before it give way first, in
+ * order: a Content menu group, whose name has no length limit, held to 10rem
+ * and the first to shrink (its whole name a tooltip); then the way back, at a
+ * hundredth of that (`BACK_STEP_WIDE`); then Content, short, at a thousandth.
+ * Each keeps a floor that holds a few letters, so none is drawn over the next.
  */
-const OUTER_STEP = "max-w-40 shrink-0";
+const GROUP_STEP = "min-w-12 max-w-40 shrink";
+const CONTENT_STEP = "min-w-12 shrink-[0.001]";
+const CURRENT_STEP = "min-w-16";
+
+/** An outer step's size: Content's, or a group's (`GROUP_STEP`). */
+function outerStepClass(step: BarTrailStep): string {
+  return step.opensMenu === true ? CONTENT_STEP : GROUP_STEP;
+}
+
+/** A step's label as text, for a tooltip, where it is text. */
+function labelText(step: BarTrailStep): string | undefined {
+  return typeof step.label === "string" ? step.label : undefined;
+}
 
 /**
  * A step's link or button classes: at least 24px each way, WCAG 2.2's
@@ -340,9 +354,9 @@ function TrailStep({
   narrow: ReturnType<typeof compactClasses>;
   shownRow: string;
 }): JSX.Element {
-  // The whole label for a pointer, where the way back's is cut short.
-  const title =
-    isBack && typeof step.label === "string" ? step.label : undefined;
+  // The whole label for a pointer, where the way back's or a group's is cut short.
+  const whole = labelText(step);
+  const title = isBack ? whole : undefined;
   // The way back carries the narrow bar's chevron and its words' classes.
   const backLabel = (
     <TrailStepLabel
@@ -389,11 +403,7 @@ function TrailStep({
       );
     case "plain":
       return (
-        // The whole name for a pointer, where a long group's is cut short.
-        <span
-          className={PLAIN_STEP_CLASS}
-          title={typeof step.label === "string" ? step.label : undefined}
-        >
+        <span className={PLAIN_STEP_CLASS} title={whole}>
           <TrailStepLabel label={step.label} />
         </span>
       );
@@ -444,7 +454,7 @@ export function BarTrail({
                 "flex items-center gap-1.5",
                 // The way back's size (`backStep`); the outer steps are short
                 // and keep theirs.
-                isBack ? backStep : OUTER_STEP,
+                isBack ? backStep : outerStepClass(step),
                 !isBack && narrow.hidden
               )}
             >
@@ -472,7 +482,7 @@ export function BarTrail({
             </li>
           );
         })}
-        <li className={cn("min-w-0", back.index !== -1 && narrow.hidden)}>
+        <li className={cn(CURRENT_STEP, back.index !== -1 && narrow.hidden)}>
           <span
             aria-current="page"
             className="block truncate font-medium text-foreground"
