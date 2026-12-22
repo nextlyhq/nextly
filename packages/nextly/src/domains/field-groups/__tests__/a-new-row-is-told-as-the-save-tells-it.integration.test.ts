@@ -265,15 +265,20 @@ describeEachDialect("a new row is told as the save tells it", dialect => {
         ])
       ),
     });
-    const ruleSays = at(filled, mark) === "new" ? "new" : "stored";
+    // The rule fills `mark` on a new row alone.
+    const ruleSaysNew = at(filled, mark) === "new";
 
     // The save's telling: what it left in `mark`.
     await by.ok(
       by.send("PATCH", `${path}?depth=0`, { ...sent, _overwrite: true })
     );
     const saved = await by.ok(by.send("GET", `${path}?depth=0`));
-    const saveSays = at(saved, mark) === "new" ? "new" : "stored";
 
-    expect({ rule: ruleSays, save: saveSays }).toEqual({ rule: is, save: is });
+    // Read as it is: a stored row keeps "stored", a new one takes "new"; a row the save dropped,
+    // or any other value, is neither.
+    expect({ ruleSaysNew, saved: at(saved, mark) }).toEqual({
+      ruleSaysNew: is === "new",
+      saved: is,
+    });
   });
 });
