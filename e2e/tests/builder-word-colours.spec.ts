@@ -249,13 +249,10 @@ async function expectPublished(
 }
 
 /**
- * The published page: the two words name the site's colour, for themselves and
- * for their highlight, on the first visit, and are drawn in it as `colour`.
- *
- * A page built ahead of time can hold the site's styles from build time, so a
- * colour added later may be missing from them until the next load. Only when it
- * is missing is the page loaded once more; a wrong colour fails at once. Remove
- * the reload once such a page takes the site's new styles on the first visit.
+ * The published page, on its first visit, with no reload: the two words name
+ * the site's colour, for themselves and for their highlight, and are drawn in
+ * it as `colour`. A page served from a shell built ahead of time must carry the
+ * site's styles as they are now, the colour added or changed since included.
  */
 async function expectPublishedInSiteColour(
   page: Page,
@@ -273,11 +270,6 @@ async function expectPublishedInSiteColour(
     "style",
     new RegExp(`(^|;)\\s*background-color${named}`)
   );
-  const defined = await words.evaluate(
-    (element, name) => getComputedStyle(element).getPropertyValue(name).trim(),
-    CAMPAIGN_VARIABLE
-  );
-  if (defined === "") await page.reload();
   await expectDrawn(page, colour);
   await expect(words).toHaveCSS("background-color", colour);
 }
