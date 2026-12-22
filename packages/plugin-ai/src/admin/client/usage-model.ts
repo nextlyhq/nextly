@@ -6,7 +6,6 @@
  *
  * @module admin/client/usage-model
  */
-import type { AIProviderKind } from "../../options";
 import {
   AI_PACKAGE,
   type BudgetsAnswer,
