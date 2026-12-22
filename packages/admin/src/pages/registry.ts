@@ -37,6 +37,7 @@ import {
   CHANGE_SETTINGS,
   READ_SETTINGS,
 } from "../lib/permissions/system-policy";
+import { USER_FIELDS_ROUTE_REQUIREMENT } from "../lib/permissions/user-fields-route";
 import type { PageProps } from "../lib/routing";
 import type { RouteSection } from "../types/route-section";
 
@@ -1043,8 +1044,9 @@ export const routeConfig: Record<string, RouteConfig> = {
     component: UserFieldsPage,
     screenName: USER_FIELDS_NAME,
     type: "private",
-    requiresBuilder: true,
-    requiredPermission: READ_SETTINGS,
+    // Declared once, beside the permissions, so the rail's check reads it
+    // without this table (`userFieldsOpenTo`).
+    ...USER_FIELDS_ROUTE_REQUIREMENT,
     section: builderSection("settings"),
   },
   // The pages a field was once created and edited on, and where the user
