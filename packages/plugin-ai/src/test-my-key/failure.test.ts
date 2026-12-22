@@ -13,7 +13,7 @@ import { describe, expect, it } from "vitest";
 
 import type { ResolvedProvider } from "../options";
 
-import { failureOf, NOT_IN_SHAPE, type FailedCheck } from "./failure";
+import { failureOf, NOT_IN_SHAPE, NOT_SEEN, type FailedCheck } from "./failure";
 
 const KEY = "sk-live-echoed-by-the-provider-7c4e1a";
 
@@ -194,6 +194,16 @@ describe("why a key test's check failed", () => {
         })
       )
     ).toEqual(expected);
+  });
+
+  it("says a vision model that didn't name the image's colour may not see images", () => {
+    expect(
+      read(NOT_SEEN, at(LOCAL, { role: "vision", model: "llava" }))
+    ).toEqual({
+      code: "AI_VISION_UNSUPPORTED",
+      message:
+        'The model "llava" didn\'t name the colour of the tiny image it was sent, so it may not see images. The "vision" role needs a model that takes images in: choose one in Settings › AI or in ai({ roles }).',
+    });
   });
 
   it("says a saved key that no longer opens needs entering again", () => {

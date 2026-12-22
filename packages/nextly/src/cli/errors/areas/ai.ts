@@ -8,7 +8,8 @@
  * the site can't write yet. And the codes of a key test's failed checks
  * (`nextly ai test`, and Test my key in the AI settings): a key refused,
  * missing or no longer readable, a model unknown or out of reach, a rate
- * limit, an account with no credit, a model with no structured output; and
+ * limit, an account with no credit, a model with no structured output, a
+ * vision model that didn't see the image; and
  * why the test couldn't run at all.
  *
  * The AI package's run pipeline throws each as a `NextlyError` under the
@@ -116,6 +117,15 @@ export const AI_CODES = defineCodes({
       "AI_STRUCTURED_OUTPUT_UNSUPPORTED",
       "The fast and writer roles' tasks answer in a fixed shape, and the key test asked the model for a tiny one. The model answered with something else, or the provider refused to ask for a shape, so a task on the role would fail the same way.",
       "Choose a model for the role that supports structured output in Settings › AI or in `ai({ roles })`, then test again with `nextly ai test`."
+    ),
+  },
+  AI_VISION_UNSUPPORTED: {
+    cause:
+      "A key test found that the model the vision role names didn't name the colour of a tiny image it was sent: it doesn't take images in, or ignored the image.",
+    from: from(
+      "AI_VISION_UNSUPPORTED",
+      "The vision role's tasks show a model an image and read what it says of it, so the key test sends the model a tiny one-colour image and asks its colour. An answer that doesn't name the colour, a refusal or another colour, is one from a model that didn't see the image, so a task on the role would describe an image it never saw.",
+      "Choose a model for the vision role that takes images in, in Settings › AI or in `ai({ roles })`, then test again with `nextly ai test`."
     ),
   },
   AI_NOT_CONFIGURED: {

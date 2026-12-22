@@ -87,6 +87,7 @@ const PRICES = {
       "locked",
       "busy",
       "broke",
+      "blind",
     ].map(model => ({
       provider: "stub",
       model,
@@ -568,11 +569,18 @@ describe.each(getConfiguredTestDialects())(
           await setRoles({
             fast: { provider: "stub", model: "plain" },
             writer: { provider: "idle", model: "words" },
+            // Takes the image in and answers without naming its colour.
+            vision: { provider: "stub", model: "blind" },
           });
           const second = await logged(() => routeTest(ownerKey));
           const again = byRole(second.value.report);
           expect(again["fast"]).toMatchObject({
             code: "AI_STRUCTURED_OUTPUT_UNSUPPORTED",
+          });
+          expect(again["vision"]).toMatchObject({
+            result: "failed",
+            code: "AI_VISION_UNSUPPORTED",
+            model: "blind",
           });
           expect(again["writer"]).toMatchObject({
             code: "AI_PROVIDER_UNREACHABLE",

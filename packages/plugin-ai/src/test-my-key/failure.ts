@@ -168,6 +168,17 @@ function structuredUnsupported(at: FailedCheck): CheckFailure {
   );
 }
 
+/** The model answered about the tiny image without naming what it shows. */
+function visionUnsupported(at: FailedCheck): CheckFailure {
+  return failure(
+    "AI_VISION_UNSUPPORTED",
+    `The model "${at.model}" didn't name the colour of the tiny image it was sent, so it may not see images. The "${at.role}" role needs a model that takes images in: choose one in Settings › AI or in ai({ roles }).`
+  );
+}
+
+/** The vision check's answer, refused by the check itself: it didn't name the image's colour. */
+export const NOT_SEEN: unique symbol = Symbol("the image not seen");
+
 /** The answer the check got, refused by the check itself: not in the shape asked. */
 export const NOT_IN_SHAPE: unique symbol = Symbol("not in the shape asked");
 
@@ -286,6 +297,7 @@ export function failureOf(
   timed: boolean
 ): CheckFailure {
   if (timed) return timedOut(at);
+  if (error === NOT_SEEN) return visionUnsupported(at);
   if (error === NOT_IN_SHAPE || NoObjectGeneratedError.isInstance(error)) {
     return structuredUnsupported(at);
   }

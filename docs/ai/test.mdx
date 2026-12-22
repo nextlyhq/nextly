@@ -17,13 +17,13 @@ It needs "Manage AI settings": at first, only Admin holds it.
 
 Each role's model gets the smallest request that proves it works, sent once, with a 20-second limit:
 
-| Role        | Asked                                                     |
-| ----------- | --------------------------------------------------------- |
-| `fast`      | a tiny structured reply, `{"ok": true}`                   |
-| `writer`    | a tiny structured reply, `{"ok": true}`                   |
-| `vision`    | the main colour of a tiny bundled image (16 by 16 pixels) |
-| `embedding` | a vector for a short text                                 |
-| `image`     | nothing: checked against the provider's list of models    |
+| Role        | Asked                                                                                     |
+| ----------- | ----------------------------------------------------------------------------------------- |
+| `fast`      | a tiny structured reply, `{"ok": true}`                                                   |
+| `writer`    | a tiny structured reply, `{"ok": true}`                                                   |
+| `vision`    | the main colour of a tiny bundled red image (16 by 16 pixels), which its answer must name |
+| `embedding` | a vector for a short text                                                                 |
+| `image`     | nothing: checked against the provider's list of models                                    |
 
 A role's fallback model gets a line of its own, so the second provider's key is checked too. The `image` role is never asked to make an image, which costs real money: a model the package's list of the provider's models names as making images passes, and any other (an Azure deployment, an OpenAI-compatible service, a model newer than the list) is shown as **not tested**.
 
@@ -35,20 +35,21 @@ Each line is **passed**, **failed** or **not tested**, with the model, the time 
 
 A failed line says why and what to do, with an error code and its page. The key itself is never shown, nor anything the provider answered:
 
-| Code                                                                                    | Says                                                                 |
-| --------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
-| [`AI_KEY_REFUSED`](/docs/cli/errors/ai-key-refused)                                     | The key was refused. Check `OPENAI_API_KEY`.                         |
-| [`AI_KEY_MISSING`](/docs/cli/errors/ai-key-missing)                                     | No key is set for the provider.                                      |
-| [`AI_KEY_UNREADABLE`](/docs/cli/errors/ai-key-unreadable)                               | The stored key can't be read since the site secret changed.          |
-| [`AI_MODEL_UNKNOWN`](/docs/cli/errors/ai-model-unknown)                                 | The provider doesn't know the model the role names.                  |
-| [`AI_MODEL_NO_ACCESS`](/docs/cli/errors/ai-model-no-access)                             | The key may not use the model.                                       |
-| [`AI_RATE_LIMITED`](/docs/cli/errors/ai-rate-limited)                                   | The provider is limiting requests from the key.                      |
-| [`AI_PROVIDER_QUOTA_USED_UP`](/docs/cli/errors/ai-provider-quota-used-up)               | The provider says the account has no credit left. Check its billing. |
-| [`AI_STRUCTURED_OUTPUT_UNSUPPORTED`](/docs/cli/errors/ai-structured-output-unsupported) | The model didn't answer in the shape asked.                          |
-| [`AI_PROVIDER_UNREACHABLE`](/docs/cli/errors/ai-provider-unreachable)                   | The provider's address couldn't be reached.                          |
-| [`AI_PROVIDER_TIMED_OUT`](/docs/cli/errors/ai-provider-timed-out)                       | The provider didn't answer within 20 seconds.                        |
-| [`AI_BUDGET_USED_UP`](/docs/cli/errors/ai-budget-used-up)                               | A monthly budget has no room for the check.                          |
-| [`AI_MODEL_NOT_PRICED`](/docs/cli/errors/ai-model-not-priced)                           | A budget applies and the model has no price.                         |
+| Code                                                                                    | Says                                                                   |
+| --------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| [`AI_KEY_REFUSED`](/docs/cli/errors/ai-key-refused)                                     | The key was refused. Check `OPENAI_API_KEY`.                           |
+| [`AI_KEY_MISSING`](/docs/cli/errors/ai-key-missing)                                     | No key is set for the provider.                                        |
+| [`AI_KEY_UNREADABLE`](/docs/cli/errors/ai-key-unreadable)                               | The stored key can't be read since the site secret changed.            |
+| [`AI_MODEL_UNKNOWN`](/docs/cli/errors/ai-model-unknown)                                 | The provider doesn't know the model the role names.                    |
+| [`AI_MODEL_NO_ACCESS`](/docs/cli/errors/ai-model-no-access)                             | The key may not use the model.                                         |
+| [`AI_RATE_LIMITED`](/docs/cli/errors/ai-rate-limited)                                   | The provider is limiting requests from the key.                        |
+| [`AI_PROVIDER_QUOTA_USED_UP`](/docs/cli/errors/ai-provider-quota-used-up)               | The provider says the account has no credit left. Check its billing.   |
+| [`AI_STRUCTURED_OUTPUT_UNSUPPORTED`](/docs/cli/errors/ai-structured-output-unsupported) | The model didn't answer in the shape asked.                            |
+| [`AI_VISION_UNSUPPORTED`](/docs/cli/errors/ai-vision-unsupported)                       | The vision model didn't name the colour of the tiny image it was sent. |
+| [`AI_PROVIDER_UNREACHABLE`](/docs/cli/errors/ai-provider-unreachable)                   | The provider's address couldn't be reached.                            |
+| [`AI_PROVIDER_TIMED_OUT`](/docs/cli/errors/ai-provider-timed-out)                       | The provider didn't answer within 20 seconds.                          |
+| [`AI_BUDGET_USED_UP`](/docs/cli/errors/ai-budget-used-up)                               | A monthly budget has no room for the check.                            |
+| [`AI_MODEL_NOT_PRICED`](/docs/cli/errors/ai-model-not-priced)                           | A budget applies and the model has no price.                           |
 
 ## Budgets and the usage ledger
 

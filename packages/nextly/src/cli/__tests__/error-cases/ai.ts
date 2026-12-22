@@ -150,6 +150,11 @@ export const AI_CASES = {
       "AI_STRUCTURED_OUTPUT_UNSUPPORTED",
       'The model "llama3.2" didn\'t answer in the shape asked. The "fast" role needs structured output: choose a model that supports it.'
     ),
+  AI_VISION_UNSUPPORTED: () =>
+    checkFailed(
+      "AI_VISION_UNSUPPORTED",
+      'The model "llama3.2" didn\'t name the colour of the tiny image it was sent, so it may not see images. The "vision" role needs a model that takes images in: choose one in Settings › AI or in ai({ roles }).'
+    ),
   // As core's key test refuses a site with no AI and an AI package too old
   // to test keys (`domains/ai/ai-key-test.ts`).
   AI_NOT_CONFIGURED: () =>

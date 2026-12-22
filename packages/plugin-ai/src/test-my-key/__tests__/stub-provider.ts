@@ -6,7 +6,9 @@
  * - `unknown`: 404 `model_not_found`; `locked`: 403; `busy`: 429
  *   `rate_limit_exceeded`; `broke`: 429 `insufficient_quota`;
  * - `plain`: a chat answer that is no JSON at all;
- * - any other model: `{"ok": true}` to a chat, one vector to an embedding,
+ * - `eyes`: "Red.", the tiny image's colour, as a model that sees it answers;
+ * - any other model (`blind` among them, which ignores an image): `{"ok": true}`
+ *   to a chat, one vector to an embedding,
  *   having used 5 tokens in and 3 out (6 for an embedding).
  *
  * Every error it answers echoes the key it was sent, in its body and in a
@@ -65,6 +67,17 @@ const FAILURES: Readonly<
   busy: { status: 429, code: "rate_limit_exceeded" },
   broke: { status: 429, code: "insufficient_quota" },
 };
+
+/**
+ * What a chat model answers: `plain` no JSON at all; `eyes`, which sees the
+ * image, its colour; `blind`, which takes the image in and ignores it, what
+ * every other model answers, `{"ok": true}`.
+ */
+function answerOf(model: string | undefined): string {
+  if (model === "plain") return "hello there";
+  if (model === "eyes") return "Red.";
+  return '{"ok": true}';
+}
 
 /** Starts the server; requests must carry `Bearer ${key()}`. */
 export async function startStubProvider(
@@ -127,8 +140,7 @@ export async function startStubProvider(
               index: 0,
               message: {
                 role: "assistant",
-                content:
-                  body.model === "plain" ? "hello there" : '{"ok": true}',
+                content: answerOf(body.model),
               },
               finish_reason: "stop",
             },
