@@ -441,3 +441,165 @@ describe("the module the plugin serves", () => {
     );
   });
 });
+
+describe("a spam check that can't finish", () => {
+  /** Let the page's own turns run. */
+  const after = () => new Promise(resolve => setTimeout(resolve, 0));
+  const FAILED =
+    "The spam check couldn't finish, so nothing was sent. Try again.";
+
+  /** A form whose check is `provider`, carrying its words as the provider adds them. */
+  function formWith(provider: "turnstile" | "recaptcha"): {
+    form: HTMLFormElement;
+    input: HTMLInputElement;
+  } {
+    const name =
+      provider === "turnstile"
+        ? "cf-turnstile-response"
+        : "g-recaptcha-response";
+    document.body.innerHTML = `<form><input type="text" name="email"><input type="hidden" name="${name}" value="" data-forms-bot-check="${provider}" data-forms-site-key="site-1" data-forms-bot-check-failed="${FAILED}" data-forms-bot-check-retry="Try again"><button type="submit">Send</button></form>`;
+    return {
+      form: document.querySelector("form") as HTMLFormElement,
+      input: document.querySelector(
+        "input[data-forms-bot-check]"
+      ) as HTMLInputElement,
+    };
+  }
+
+  /** The visitor's word that the check couldn't finish, if shown. */
+  const notice = () =>
+    document.querySelector('[role="alert"]') as HTMLElement | null;
+  const retryButton = () =>
+    notice()?.querySelector("button") as HTMLButtonElement | null;
+
+  /** A Turnstile stand-in recording what the script asked of it. */
+  function fakeTurnstile() {
+    const calls: { options?: Record<string, (token?: string) => void> } = {};
+    const reset = vi.fn();
+    (window as unknown as Record<string, unknown>).turnstile = {
+      render: (
+        _box: unknown,
+        options: Record<string, (token?: string) => void>
+      ) => {
+        calls.options = options;
+        return "widget-1";
+      },
+      reset,
+    };
+    return { calls, reset };
+  }
+
+  it("says so, with a retry that loads the script again, when Cloudflare's script is blocked", async () => {
+    const { form } = formWith("turnstile");
+    run();
+    firstUse(form);
+    const first = document.head.querySelector("script") as HTMLScriptElement;
+    first.dispatchEvent(new Event("error"));
+    await after();
+    expect(notice()?.textContent).toContain(FAILED);
+    // Its retry asks for the script again rather than the failed load.
+    retryButton()?.click();
+    const tags = document.head.querySelectorAll("script");
+    expect(tags.length).toBeGreaterThan(0);
+    expect(tags[tags.length - 1]).not.toBe(first);
+  });
+
+  it("says so when Turnstile's check errs, and its retry resets the widget", async () => {
+    const { form, input } = formWith("turnstile");
+    const { calls, reset } = fakeTurnstile();
+    run();
+    firstUse(form);
+    document.head.querySelector("script")?.dispatchEvent(new Event("load"));
+    await after();
+    calls.options?.["error-callback"]?.();
+    expect(input.value).toBe("");
+    expect(notice()?.textContent).toContain(FAILED);
+    retryButton()?.click();
+    expect(reset).toHaveBeenCalledWith("widget-1");
+    // A token after the retry clears the word.
+    calls.options?.callback?.("token-1");
+    expect(notice()?.hidden ?? true).toBe(true);
+  });
+
+  it("asks for a fresh token when Turnstile's lapses, and a held send goes with it", async () => {
+    const { form, input } = formWith("turnstile");
+    const { calls, reset } = fakeTurnstile();
+    const send = vi
+      .spyOn(HTMLFormElement.prototype, "requestSubmit")
+      .mockImplementation(() => undefined);
+    run();
+    firstUse(form);
+    document.head.querySelector("script")?.dispatchEvent(new Event("load"));
+    await after();
+    calls.options?.callback?.("token-1");
+    calls.options?.["expired-callback"]?.();
+    expect(input.value).toBe("");
+    expect(reset).toHaveBeenCalledWith("widget-1");
+    // A send now waits for the fresh token, then goes with it.
+    const held = new Event("submit", { cancelable: true });
+    form.dispatchEvent(held);
+    expect(held.defaultPrevented).toBe(true);
+    calls.options?.callback?.("token-2");
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(notice()).toBeNull();
+  });
+
+  it("says so when reCAPTCHA can't make a token, and moves focus to the retry the visitor needs", async () => {
+    const { form } = formWith("recaptcha");
+    const send = vi
+      .spyOn(HTMLFormElement.prototype, "requestSubmit")
+      .mockImplementation(() => undefined);
+    (window as unknown as Record<string, unknown>).grecaptcha = {
+      ready: (callback: () => void) => callback(),
+      execute: async () => {
+        throw new Error("reCAPTCHA couldn't run");
+      },
+    };
+    run();
+    form.dispatchEvent(new Event("submit", { cancelable: true }));
+    document.head.querySelector("script")?.dispatchEvent(new Event("load"));
+    await after();
+    await after();
+    expect(notice()?.textContent).toContain(FAILED);
+    // The visitor pressed Send, so the retry has focus.
+    expect(document.activeElement).toBe(retryButton());
+    // Its retry sends again, which asks for a token again.
+    retryButton()?.click();
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("says so once, not again on each failed retry, and takes no focus before a send", async () => {
+    const { form } = formWith("turnstile");
+    const { calls } = fakeTurnstile();
+    run();
+    firstUse(form);
+    document.head.querySelector("script")?.dispatchEvent(new Event("load"));
+    await after();
+    calls.options?.["error-callback"]?.();
+    const shown = notice();
+    // Nothing was sent: the page keeps its focus where the visitor left it.
+    expect(document.activeElement).not.toBe(retryButton());
+    retryButton()?.click();
+    calls.options?.["error-callback"]?.();
+    expect(document.querySelectorAll('[role="alert"]')).toHaveLength(1);
+    expect(notice()).toBe(shown);
+    expect(notice()?.hidden).toBe(false);
+  });
+
+  it("never holds a send silently: no token in 20 seconds says so", async () => {
+    vi.useFakeTimers();
+    try {
+      const { form } = formWith("turnstile");
+      fakeTurnstile();
+      run();
+      const held = new Event("submit", { cancelable: true });
+      form.dispatchEvent(held);
+      expect(held.defaultPrevented).toBe(true);
+      // The widget never answers.
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(notice()?.textContent).toContain(FAILED);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

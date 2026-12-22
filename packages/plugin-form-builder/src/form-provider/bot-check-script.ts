@@ -79,6 +79,8 @@ function onFirstUse(form, start) {
   for (const type of FIRST_USE) form.addEventListener(type, begin, true);
 }
 const loaded = new Map();
+// A script that failed to load (blocked, offline) is forgotten, so asking
+// again, a retry, loads it again rather than meeting the same failure.
 function load(src) {
   if (!loaded.has(src)) {
     loaded.set(src, new Promise((resolve, reject) => {
@@ -86,11 +88,66 @@ function load(src) {
       tag.src = src;
       tag.async = true;
       tag.onload = resolve;
-      tag.onerror = reject;
+      tag.onerror = error => {
+        loaded.delete(src);
+        tag.remove();
+        reject(error);
+      };
       document.head.append(tag);
     }));
   }
   return loaded.get(src);
+}
+// How long a send waits for its token before the visitor is told: a check
+// that never answers must not hold a send without a word.
+const HOLD_LIMIT_MS = 20000;
+// The visitor's word, beside the form, that its spam check couldn't finish
+// and nothing was sent, with a button that runs the check again: in the
+// page's language, as the form's description gave it. Said once: a retry
+// leaves it as it is, so a screen reader is not told again on each attempt,
+// and a token hides it. Its button takes focus only once the visitor has
+// pressed Send, never as the page loads.
+function failureNotice(input, after, retry) {
+  const form = input.form;
+  let notice;
+  let sent = false;
+  if (form) form.addEventListener("submit", () => { sent = true; }, true);
+  return {
+    show() {
+      if (!notice) {
+        notice = document.createElement("div");
+        notice.setAttribute("role", "alert");
+        notice.dataset.formsBotCheckNotice = "";
+        const words = document.createElement("p");
+        words.textContent = input.dataset.formsBotCheckFailed || "The spam check couldn't finish, so nothing was sent. Try again.";
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = input.dataset.formsBotCheckRetry || "Try again";
+        button.addEventListener("click", () => retry());
+        notice.append(words, button);
+        after.after(notice);
+      }
+      notice.hidden = false;
+      if (sent) notice.querySelector("button").focus();
+    },
+    hide() {
+      sent = false;
+      if (notice) notice.hidden = true;
+    },
+  };
+}
+// Starts the hold limit for a held send, once; \`stop\` ends it.
+function holdLimit(onLapse) {
+  let timer;
+  return {
+    start() {
+      if (timer === undefined) timer = setTimeout(() => { timer = undefined; onLapse(); }, HOLD_LIMIT_MS);
+    },
+    stop() {
+      if (timer !== undefined) clearTimeout(timer);
+      timer = undefined;
+    },
+  };
 }
 function turnstile(input, siteKey) {
   const form = input.form;
@@ -100,38 +157,64 @@ function turnstile(input, siteKey) {
   // the token arrives: a send without one is kept as spam.
   let held = false;
   let widget;
+  // Asks for the widget: its script, then its render, or, once drawn, a
+  // fresh check. A retry runs it again.
+  // Once at a time: a retry pressed while the script still loads draws one
+  // widget, not two.
+  let loading;
+  const start = () => {
+    if (widget !== undefined && window.turnstile) {
+      window.turnstile.reset(widget);
+      return;
+    }
+    if (loading) return;
+    loading = load("https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit")
+      .then(render, () => notice.show())
+      .finally(() => { loading = undefined; });
+  };
+  const notice = failureNotice(input, box, start);
+  const limit = holdLimit(() => {
+    if (held && input.value === "") notice.show();
+  });
   if (form) {
     form.addEventListener("submit", event => {
       if (input.value !== "") return;
       event.preventDefault();
       held = true;
+      limit.start();
     });
     spentOnSend(form, input, () => {
       if (widget !== undefined && window.turnstile) window.turnstile.reset(widget);
     });
   }
-  onFirstUse(form, () => load("https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit").then(() => {
+  function render() {
     widget = window.turnstile.render(box, {
       sitekey: siteKey,
       "response-field": false,
       callback: token => {
         input.value = token;
+        limit.stop();
+        notice.hide();
         if (held && form) {
           held = false;
           resume(form);
         }
       },
-      // A lapsed or failed token is cleared, so a send made before the
-      // widget's next one is held rather than posted with a token the
-      // server refuses and keeps as spam.
+      // A lapsed token is cleared and a fresh one asked for, so a send made
+      // before it arrives is held, then goes with it, rather than posted
+      // with a token the server refuses and keeps as spam.
       "expired-callback": () => {
         input.value = "";
+        if (widget !== undefined) window.turnstile.reset(widget);
       },
+      // A check that erred is cleared and the visitor told, with a retry.
       "error-callback": () => {
         input.value = "";
+        notice.show();
       },
     });
-  }));
+  }
+  onFirstUse(form, start);
 }
 function recaptcha(input, siteKey) {
   const form = input.form;
@@ -145,6 +228,11 @@ function recaptcha(input, siteKey) {
   // A send already waiting for its token: a second press while Google's
   // script loads is held with it, not sent again once the token is made.
   let held = false;
+  // A retry sends again, which asks for a token again.
+  const notice = failureNotice(input, input, () => resume(form));
+  const limit = holdLimit(() => {
+    if (held && input.value === "") notice.show();
+  });
   form.addEventListener("submit", event => {
     if (input.value !== "") return;
     // Held until the token is made, even while Google's script still loads:
@@ -152,17 +240,23 @@ function recaptcha(input, siteKey) {
     event.preventDefault();
     if (held) return;
     held = true;
+    limit.start();
     start()
       .then(() => new Promise(resolve => window.grecaptcha.ready(resolve)))
       .then(() => window.grecaptcha.execute(siteKey, { action: "submit" }))
       .then(token => {
         held = false;
+        limit.stop();
+        notice.hide();
         input.value = token;
         resume(form);
       })
-      // A token that could not be made: the next press asks again.
+      // A token that could not be made (Google's script blocked, or its
+      // check failing): the visitor is told, and the next press asks again.
       .catch(() => {
         held = false;
+        limit.stop();
+        notice.show();
       });
   });
 }
