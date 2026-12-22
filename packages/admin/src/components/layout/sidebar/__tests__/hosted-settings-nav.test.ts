@@ -125,6 +125,27 @@ describe("settingsNavWithHosted", () => {
     ]);
   });
 
+  it("places a group after a hosted group declared later and anchored nowhere, as across plugins", () => {
+    const nav = settingsNavWithHosted(
+      hosted(
+        [
+          { id: "second", label: "Second", after: "first" },
+          { id: "first", label: "First" },
+          { id: "third", label: "Third", after: "second" },
+        ],
+        []
+      )
+    );
+    expect(groupIds(nav)).toEqual([
+      "site",
+      "people",
+      "developers",
+      "first",
+      "second",
+      "third",
+    ]);
+  });
+
   it("lists a page in a core group after core's own destinations, which keep their order", () => {
     const nav = settingsNavWithHosted(
       hosted(

@@ -391,10 +391,20 @@ export function settingsNavWithHosted(
     }
   };
   for (const group of nav) place(group);
-  // After core's groups, in the order first declared: a group following none
-  // the panel has, and groups following one another in a ring, which reach no
-  // core group and are drawn here rather than not at all.
-  for (const group of fresh) {
+  // After core's groups: first each group following none the panel has, in
+  // the order first declared, each with the groups that follow it, so a group
+  // naming one declared later (by its own plugin or another) still follows
+  // it; then groups following one another in a ring, which reach no group
+  // above, in the order declared, rather than not at all.
+  const known = new Set([...coreIds, ...fresh.map(group => group.id)]);
+  const followsNone = (group: HostedSettingsGroup): boolean =>
+    group.after === undefined ||
+    group.after === group.id ||
+    !known.has(group.after);
+  for (const group of [
+    ...fresh.filter(followsNone),
+    ...fresh.filter(group => !followsNone(group)),
+  ]) {
     place({ id: group.id, label: group.label, items: [] });
   }
   return ordered;
