@@ -160,21 +160,36 @@ function turnstile(input, siteKey) {
   // Asks for the widget: its script, then its render, or, once drawn, a
   // fresh check. A retry runs it again.
   // Once at a time: a retry pressed while the script still loads draws one
-  // widget, not two.
+  // widget, not two. Each load is numbered, so one given up on (its script
+  // never arriving) draws nothing if it arrives late, after a retry.
+  const src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
   let loading;
+  let attempt = 0;
   const start = () => {
     if (widget !== undefined && window.turnstile) {
       window.turnstile.reset(widget);
       return;
     }
     if (loading) return;
-    loading = load("https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit")
-      .then(render, () => notice.show())
-      .finally(() => { loading = undefined; });
+    const mine = ++attempt;
+    loading = load(src)
+      .then(
+        () => { if (mine === attempt) render(); },
+        () => { if (mine === attempt) notice.show(); }
+      )
+      .finally(() => { if (mine === attempt) loading = undefined; });
   };
   const notice = failureNotice(input, box, start);
   const limit = holdLimit(() => {
-    if (held && input.value === "") notice.show();
+    if (!held || input.value !== "") return;
+    // A script still loading after the limit is given up on, so a retry
+    // loads it again rather than waiting on the same load.
+    if (loading) {
+      attempt++;
+      loading = undefined;
+      loaded.delete(src);
+    }
+    notice.show();
   });
   if (form) {
     form.addEventListener("submit", event => {
@@ -228,10 +243,18 @@ function recaptcha(input, siteKey) {
   // A send already waiting for its token: a second press while Google's
   // script loads is held with it, not sent again once the token is made.
   let held = false;
+  // Each attempt at a token is numbered: one given up on at the hold limit
+  // (Google's script, its \`ready\` or its \`execute\` never settling) is
+  // released, so a retry makes a fresh attempt, and its late answer, if it
+  // ever comes, is ignored.
+  let attempt = 0;
   // A retry sends again, which asks for a token again.
   const notice = failureNotice(input, input, () => resume(form));
   const limit = holdLimit(() => {
-    if (held && input.value === "") notice.show();
+    if (!held || input.value !== "") return;
+    held = false;
+    attempt++;
+    notice.show();
   });
   form.addEventListener("submit", event => {
     if (input.value !== "") return;
@@ -240,11 +263,13 @@ function recaptcha(input, siteKey) {
     event.preventDefault();
     if (held) return;
     held = true;
+    const mine = ++attempt;
     limit.start();
     start()
       .then(() => new Promise(resolve => window.grecaptcha.ready(resolve)))
       .then(() => window.grecaptcha.execute(siteKey, { action: "submit" }))
       .then(token => {
+        if (mine !== attempt) return;
         held = false;
         limit.stop();
         notice.hide();
@@ -254,6 +279,7 @@ function recaptcha(input, siteKey) {
       // A token that could not be made (Google's script blocked, or its
       // check failing): the visitor is told, and the next press asks again.
       .catch(() => {
+        if (mine !== attempt) return;
         held = false;
         limit.stop();
         notice.show();

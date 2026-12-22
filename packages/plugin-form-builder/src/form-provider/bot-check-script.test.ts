@@ -586,6 +586,53 @@ describe("a spam check that can't finish", () => {
     expect(notice()?.hidden).toBe(false);
   });
 
+  it("gives up a reCAPTCHA attempt that never answers, so its retry makes a fresh one", async () => {
+    vi.useFakeTimers();
+    try {
+      const { form } = formWith("recaptcha");
+      // The retry's send, carried through as the form's own send.
+      vi.spyOn(HTMLFormElement.prototype, "requestSubmit").mockImplementation(
+        function (this: HTMLFormElement) {
+          this.dispatchEvent(new Event("submit", { cancelable: true }));
+        }
+      );
+      const execute = vi.fn(() => new Promise<string>(() => undefined));
+      (window as unknown as Record<string, unknown>).grecaptcha = {
+        ready: (callback: () => void) => callback(),
+        execute,
+      };
+      run();
+      form.dispatchEvent(new Event("submit", { cancelable: true }));
+      document.head.querySelector("script")?.dispatchEvent(new Event("load"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(execute).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(notice()?.textContent).toContain(FAILED);
+      retryButton()?.click();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(execute).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("gives up a Turnstile script that never arrives, so its retry loads it again", async () => {
+    vi.useFakeTimers();
+    try {
+      const { form } = formWith("turnstile");
+      run();
+      form.dispatchEvent(new Event("submit", { cancelable: true }));
+      const first = document.head.querySelector("script");
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(notice()?.textContent).toContain(FAILED);
+      retryButton()?.click();
+      const tags = document.head.querySelectorAll("script");
+      expect(tags[tags.length - 1]).not.toBe(first);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("never holds a send silently: no token in 20 seconds says so", async () => {
     vi.useFakeTimers();
     try {
