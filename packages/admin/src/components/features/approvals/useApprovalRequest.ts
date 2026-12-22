@@ -17,6 +17,7 @@ import { isApiError } from "@admin/lib/api/parseApiError";
 import {
   decideApproval,
   readApproval,
+  type ApprovalHandOver,
   type ApprovalPageView,
 } from "@admin/services/approvalsApi";
 
@@ -46,6 +47,12 @@ export type ApprovalPageState =
       tapped: ApprovalChoice | null;
       /** The last answer could not be sent at all. */
       sendFailed: boolean;
+      /**
+       * The key the approved run handed over, shown once. Kept here, in the
+       * page's state, and nowhere else: no cache, no storage, and a read of
+       * the request never brings it back.
+       */
+      handOver: ApprovalHandOver | null;
     };
 
 /** The page's state while it shows the person's own request. */
@@ -53,7 +60,14 @@ type OwnState = Extract<ApprovalPageState, { kind: "own" }>;
 
 /** The page's state for `view`, nothing pending. */
 function own(view: ApprovalPageView): OwnState {
-  return { kind: "own", view, blocked: null, tapped: null, sendFailed: false };
+  return {
+    kind: "own",
+    view,
+    blocked: null,
+    tapped: null,
+    sendFailed: false,
+    handOver: null,
+  };
 }
 
 /** Why the server refused an approval, from its answer; null where it didn't. */
@@ -87,7 +101,13 @@ async function answerOf(
   before: OwnState
 ): Promise<ApprovalPageState> {
   try {
-    return own(await decideApproval(about, choice === "approve"));
+    // The key goes beside the request, never inside the view the page reads
+    // again, so a later read can't be taken for it.
+    const { handOver, ...view } = await decideApproval(
+      about,
+      choice === "approve"
+    );
+    return { ...own(view), handOver: handOver ?? null };
   } catch (error: unknown) {
     if (isApiError(error) && error.status === 409) {
       return decidedAlready(about, choice, before);

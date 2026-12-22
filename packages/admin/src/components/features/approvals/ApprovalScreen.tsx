@@ -19,10 +19,13 @@ import { useEffect, useId, useRef, useState } from "react";
 
 import {
   AlertTriangle,
+  Check,
   CheckCircle2,
   ChevronDown,
+  Copy,
   Folder,
   Hourglass,
+  Key,
   Loader2,
   Undo,
   User,
@@ -30,6 +33,7 @@ import {
 } from "@admin/components/icons";
 import { ThemeAwareLogo } from "@admin/components/shared/ThemeAwareLogo";
 import { ROUTES } from "@admin/constants/routes";
+import { UI } from "@admin/constants/ui";
 import { cn } from "@admin/lib/utils";
 import type { ApprovalPageView } from "@admin/services/approvalsApi";
 
@@ -37,6 +41,7 @@ import {
   askedFromLine,
   boxOf,
   environmentMark,
+  HAND_OVER_WORDS,
   headingOf,
   isDimmed,
   requestListOf,
@@ -559,6 +564,61 @@ function UnshownCard({
   );
 }
 
+/**
+ * The key an approved request made, shown once with a copy button and a
+ * plain warning that it won't be shown again. It lives in the page's state
+ * only: leaving or reloading the page drops it for good.
+ */
+function KeyHandOver({ secret }: { secret: string }): JSX.Element {
+  const [copied, setCopied] = useState(false);
+  const titleId = useId();
+  const copy = (): void => {
+    void navigator.clipboard.writeText(secret).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), UI.COPY_FEEDBACK_TIMEOUT_MS);
+    });
+  };
+  return (
+    <section
+      aria-labelledby={titleId}
+      className="grid gap-2 rounded-lg border border-warning-border bg-warning-surface p-3.5"
+    >
+      <h2
+        id={titleId}
+        className="flex items-center gap-2 text-sm font-semibold text-foreground"
+      >
+        <Key className="size-4 text-warning-text" aria-hidden />
+        {HAND_OVER_WORDS.title}
+      </h2>
+      <p className="text-[13px] leading-[19px] font-medium text-warning-text">
+        {HAND_OVER_WORDS.warning}
+      </p>
+      <div className="flex items-center gap-2">
+        <code className="min-w-0 flex-1 rounded-md border border-border bg-background px-3 py-2 font-mono text-[12.5px] break-all text-foreground">
+          {secret}
+        </code>
+        <Button
+          type="button"
+          variant="outline"
+          size="icon-sm"
+          className="shrink-0"
+          onClick={copy}
+          aria-label={copied ? HAND_OVER_WORDS.copied : HAND_OVER_WORDS.copy}
+        >
+          {copied ? (
+            <Check className="size-4 text-success-text" aria-hidden />
+          ) : (
+            <Copy className="size-4" aria-hidden />
+          )}
+        </Button>
+      </div>
+      <p className="text-[13px] leading-[19px] text-muted-foreground">
+        {HAND_OVER_WORDS.next}
+      </p>
+    </section>
+  );
+}
+
 /** The person's own request: its words, how it stands, and the answers while it waits. */
 function OwnRequest({
   state,
@@ -576,7 +636,10 @@ function OwnRequest({
   onDecide: (choice: ApprovalChoice) => void;
 }): JSX.Element {
   const { view } = state;
-  const result = boxOf(view, state.blocked, times, site);
+  // Shown only beside a request that ran: the key is answered once, with the decision.
+  const secret =
+    state.handOver !== null && view.state === "ran" ? state.handOver.key : null;
+  const result = boxOf(view, state.blocked, times, site, secret !== null);
   const extra =
     state.tapped === null ? null : tapNotUsed(state.tapped, view, times);
   return (
@@ -585,6 +648,7 @@ function OwnRequest({
       {result === null ? null : (
         <ResultBox result={result} extra={extra} focusOn={answered} />
       )}
+      {secret === null ? null : <KeyHandOver secret={secret} />}
       {view.state === "waiting" ? (
         <>
           {state.sendFailed ? (

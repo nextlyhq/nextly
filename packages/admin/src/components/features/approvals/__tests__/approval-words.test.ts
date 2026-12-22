@@ -349,3 +349,49 @@ describe("a tap that didn't count", () => {
     ).toBeNull();
   });
 });
+
+/**
+ * A key's hand-over the site lost: the run stopped after the key may have been made. What
+ * separates these words from plausible broken ones: they are said only for a request whose
+ * operation hands a key over (the same stop of any other request keeps its own words), and they
+ * point at the key to revoke rather than saying nothing was changed.
+ */
+describe("a lost hand-over", () => {
+  const interrupted = {
+    state: "failed",
+    decidedAt: "2026-12-21T10:51:00.000Z",
+    decidedVia: "browser",
+    result: [],
+    errorCode: "APPROVAL_RUN_INTERRUPTED",
+  } as const;
+
+  it("says the key may have been made and to check API keys and revoke it", () => {
+    const view = request({
+      ...interrupted,
+      operations: [
+        {
+          operation: "api-keys.request",
+          command: ["api-keys", "request"],
+          level: "critical",
+          steps: null,
+          summary: null,
+          handsOver: true,
+        },
+      ],
+    });
+    expect(resultOf(view, TIMES)).toEqual({
+      tone: "warning",
+      title: "The key may have been made",
+      lines: [
+        "The site stopped before it could show you the key. The key may have been made: check API keys and revoke it.",
+        "Approved by you in browser at 10:51. If you still want a key, ask Build agent again.",
+      ],
+    });
+  });
+
+  it("keeps a request that hands nothing over to its own words (control)", () => {
+    const words = resultOf(request(interrupted), TIMES);
+    expect(words?.title).toBe("It didn’t run");
+    expect(words?.lines[0]).toContain("Nothing was changed.");
+  });
+});

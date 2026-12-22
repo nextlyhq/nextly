@@ -19,6 +19,7 @@ import { act, render, screen, waitFor, within } from "@admin/__tests__/utils";
 import { request } from "@admin/components/features/approvals/__tests__/approval-request.fixture";
 import { parseApiError } from "@admin/lib/api/parseApiError";
 import type {
+  ApprovalDecided,
   ApprovalPageView,
   ApprovalRead,
 } from "@admin/services/approvalsApi";
@@ -27,7 +28,7 @@ const calls: string[] = [];
 /** What a read of the request answers. */
 let read: () => Promise<ApprovalRead>;
 /** What a decision answers. */
-let decision: (approve: boolean) => Promise<ApprovalPageView>;
+let decision: (approve: boolean) => Promise<ApprovalDecided>;
 
 vi.mock("@admin/services/approvalsApi", () => ({
   readApproval: (id: string) => {
@@ -286,6 +287,108 @@ describe("a decision", () => {
     ).toBeInTheDocument();
     expect(calls).toEqual(["read req-1", "approve req-1", "read req-1"]);
   }, 10_000);
+});
+
+/**
+ * A request for an API key an agent asked for. What separates a correct page from a plausible
+ * broken one: the key shown once beside a request that ran, with its copy button and its warning,
+ * from the decision's answer alone, so a read of the request afterwards (which never holds it)
+ * can't bring it back, and a lost hand-over says the key may have been made and shows none.
+ */
+describe("a request for an API key", () => {
+  const SECRET = "nx_live_abcdefgh_ThisIsTheSecretPartOfTheKey000000000";
+  const KEY_UNIT = { one: "API key", other: "API keys" };
+  function keyRequest(more: Partial<ApprovalPageView> = {}): ApprovalPageView {
+    return request({
+      summary: {
+        title: "Make 1 API key",
+        detail: "“Deploy bot”",
+        counts: [{ action: "Make", count: 1, unit: KEY_UNIT }],
+        cannotBeUndone: false,
+      },
+      operations: [
+        {
+          operation: "api-keys.request",
+          command: ["api-keys", "request"],
+          level: "critical",
+          steps: ['Make an API key "Deploy bot" for Sara Malik'],
+          summary: { action: "Make", count: 1, unit: KEY_UNIT },
+          handsOver: true,
+        },
+      ],
+      environment: "staging",
+      ...more,
+    });
+  }
+
+  it("shows the key once, with a copy button and a warning that it won't be shown again", async () => {
+    const writeText = vi.fn(() => Promise.resolve());
+    Object.assign(navigator, { clipboard: { writeText } });
+    read = () => Promise.resolve(keyRequest());
+    decision = () =>
+      Promise.resolve({
+        ...keyRequest({ state: "ran", ...DECIDED }),
+        handOver: { key: SECRET },
+      });
+    open();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Approve" })
+    );
+
+    const done = await resultBox();
+    expect(done).toHaveTextContent("1 API key was made.");
+    const panel = screen.getByRole("region", { name: "Your new API key" });
+    expect(within(panel).getByText(SECRET)).toBeInTheDocument();
+    expect(panel).toHaveTextContent("Copy it now. It won’t be shown again.");
+    expect(screen.getAllByText(SECRET)).toHaveLength(1);
+    // The key is beside the box, so the box says nothing of a key not copied.
+    expect(done).not.toHaveTextContent("If it wasn’t copied");
+
+    await userEvent.click(
+      within(panel).getByRole("button", { name: "Copy the key" })
+    );
+    expect(writeText).toHaveBeenCalledWith(SECRET);
+    expect(
+      await within(panel).findByRole("button", { name: "Copied" })
+    ).toBeInTheDocument();
+  });
+
+  it("shows no key once the request is read again, as a reload does", async () => {
+    read = () => Promise.resolve(keyRequest({ state: "ran", ...DECIDED }));
+    open();
+
+    const done = await resultBox();
+    expect(done).toHaveTextContent(
+      "The key is shown only once, when you approve. If it wasn’t copied, revoke it in API keys and ask again."
+    );
+    expect(
+      screen.queryByRole("region", { name: "Your new API key" })
+    ).toBeNull();
+    expect(screen.queryByText(SECRET)).toBeNull();
+  });
+
+  it("says a lost hand-over's key may have been made, points at API keys, and shows no key", async () => {
+    read = () =>
+      Promise.resolve(
+        keyRequest({
+          state: "failed",
+          ...DECIDED,
+          result: [],
+          errorCode: "APPROVAL_RUN_INTERRUPTED",
+        })
+      );
+    open();
+
+    const lost = await resultBox();
+    expect(lost).toHaveTextContent("The key may have been made");
+    expect(lost).toHaveTextContent(
+      "The site stopped before it could show you the key. The key may have been made: check API keys and revoke it."
+    );
+    expect(
+      screen.queryByRole("region", { name: "Your new API key" })
+    ).toBeNull();
+    expect(screen.queryByText(SECRET)).toBeNull();
+  });
 });
 
 describe("a decision made already", () => {
