@@ -613,6 +613,7 @@ describe("the declaration's JSON Schema", () => {
         "format",
         "plugin",
         "plugins",
+        "provides",
         "sendsEmail",
         "singles",
         "steps",
