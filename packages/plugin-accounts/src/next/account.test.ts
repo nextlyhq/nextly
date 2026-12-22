@@ -14,7 +14,7 @@ import { resolveAccountsSettings } from "../settings";
 import { fakeAccountsCore } from "../testing";
 
 import { currentAccount, requireAccount } from "./account";
-import { linkPageHeaders, linkPageMetadata } from "./link-page";
+import { linkPageHeaders, linkPageMetadata, linkPageToken } from "./link-page";
 
 const ORIGIN = "https://shop.example.com";
 
@@ -26,11 +26,19 @@ class Redirected extends Error {
 
 const next = vi.hoisted(() => ({
   headers: new Headers(),
+  cookies: new Map<string, string>(),
   server: undefined as unknown,
 }));
 
 vi.mock("next/headers", () => ({
   headers: () => Promise.resolve(next.headers),
+  cookies: () =>
+    Promise.resolve({
+      get: (name: string) => {
+        const value = next.cookies.get(name);
+        return value === undefined ? undefined : { name, value };
+      },
+    }),
 }));
 vi.mock("next/navigation", () => ({
   redirect: (to: string) => {
@@ -137,5 +145,62 @@ describe("a page a link from an email lands on", () => {
         headers: [{ key: "Referrer-Policy", value: "strict-origin" }],
       }))
     );
+  });
+});
+
+/**
+ * The token a link page's form sends: from the cookie the Proxy moved it
+ * into, else from the address, on a site without the Proxy. With neither,
+ * the browser refused the cookie (or the link was opened bare), and the
+ * page says so in words the visitor can act on.
+ */
+describe("a link page's token", () => {
+  beforeEach(() => {
+    next.cookies = new Map();
+  });
+
+  const options = { origin: ORIGIN, linkTokens: "cookie" as const };
+
+  it("stays in that page's own cookie once the Proxy took it out of the address, never put in the page", async () => {
+    next.cookies.set("__Host-nx-account-link-reset", "from-cookie");
+
+    // Empty: the form sends no token, and the action reads the cookie.
+    await expect(linkPageToken(options, "reset", {})).resolves.toEqual({
+      token: "",
+    });
+  });
+
+  it("comes from the address on a site without the Proxy", async () => {
+    await expect(
+      linkPageToken(options, "acceptInvitation", { token: "from-address" })
+    ).resolves.toEqual({ token: "from-address" });
+  });
+
+  it("is missing when the browser kept no cookie, and the page says what to do", async () => {
+    // Another kind of link's cookie is not this page's.
+    next.cookies.set("__Host-nx-account-link-verify", "other-kind");
+
+    await expect(linkPageToken(options, "reset", {})).resolves.toEqual({
+      token: null,
+      message:
+        "Your browser didn't keep this link. Allow cookies for this site, or open the link from your email again.",
+    });
+  });
+});
+
+describe("a link page's token on a site that keeps it in the address, as by default", () => {
+  beforeEach(() => {
+    next.cookies = new Map();
+  });
+
+  it("comes from the address alone, whatever cookie the browser holds", async () => {
+    next.cookies.set("__Host-nx-account-link-reset", "a-cookie");
+
+    await expect(
+      linkPageToken({ origin: ORIGIN }, "reset", { token: "from-address" })
+    ).resolves.toEqual({ token: "from-address" });
+    await expect(
+      linkPageToken({ origin: ORIGIN }, "reset", {})
+    ).resolves.toMatchObject({ token: null });
   });
 });

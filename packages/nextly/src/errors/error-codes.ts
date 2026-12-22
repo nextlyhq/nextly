@@ -52,6 +52,11 @@ export const NEXTLY_ERROR_STATUS = {
   // FORBIDDEN: the person asking may hold every permission, and the switch,
   // which the message names, is what keeps agents out.
   AGENT_PASS_AI_ACCESS_OFF: 403,
+  // An API key an admin marked as an agent's, used while the site's AI
+  // access is Off, or while `NEXTLY_AI=off` or the config's `ai: "off"`
+  // holds it there. Separate from FORBIDDEN: the key may hold every
+  // permission, and the switch, which the message names, keeps agents out.
+  AGENT_KEY_AI_ACCESS_OFF: 403,
   // A run through the site's command door or the AI apps' door refused by
   // the approval policy while the site's AI access is Off, or held there by
   // `NEXTLY_AI=off` or the config's `ai: "off"`: Off shuts those doors to

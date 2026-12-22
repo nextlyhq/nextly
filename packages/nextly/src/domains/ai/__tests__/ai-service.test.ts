@@ -3025,6 +3025,24 @@ describe("a run's caller, asked again before each read and model call", () => {
     }
   }
 
+  it("refuses the second read once AI access is Off for the agent's key between the two, and reads nothing for it", async () => {
+    let off = false;
+    const { standing } = callerStanding({
+      key: async keyId =>
+        off ? { verdict: "ai-access-off" as const } : keyNow({})(keyId),
+    });
+    const content = contentSources();
+    const { provider, outcomes } = twoReads(() => {
+      off = true;
+    });
+    const { service } = setup({ provider, content, standing });
+    await service.run(keyCaller(), summaryRun);
+    expect(outcomes[0]?.ok).toBe(true);
+    expect(outcomes[1]?.ok).toBe(false);
+    expectRefused(outcomes[1]?.error, "ai-access-off");
+    expect(content.reads).toHaveLength(1);
+  });
+
   it("refuses the second read once the key is revoked between the two, and reads nothing for it", async () => {
     let verdict: "active" | "revoked" = "active";
     const { standing, asked } = callerStanding({

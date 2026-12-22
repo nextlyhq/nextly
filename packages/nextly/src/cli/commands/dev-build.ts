@@ -55,6 +55,7 @@ import { withSchemaChangeExcluded } from "../../domains/schema/services/schema-c
 import {
   deleteEntityRegistryRow,
   mediaUsageTablePresent,
+  recentItemsPresent,
 } from "../../domains/versions/entity-teardown";
 // Resolve the versioning config so `db:sync` persists it (parity with boot/HMR).
 import { resolveVersionsConfig } from "../../domains/versions/resolve-config";
@@ -1121,6 +1122,7 @@ async function handleRemovedSingles(
       const tables = {
         dashboardPinsPresent: await dashboardPinsPresent(adapter),
         mediaUsagePresent: await mediaUsageTablePresent(adapter),
+        recentItemsPresent: await recentItemsPresent(adapter),
       };
       await adapter.transaction(tx =>
         deleteEntityRegistryRow(tx, "single", slug, tables, dialect)

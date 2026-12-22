@@ -17,6 +17,7 @@ import { MEDIA_USAGE_TABLE } from "../schemas/media-usage/table-name";
 import { NOTICE_SETTINGS_TABLE } from "../schemas/notice-settings/table-name";
 import { NOTICES_TABLE } from "../schemas/notices/table-name";
 import { RBAC_EPOCH_TABLE } from "../schemas/rbac-epoch/table-name";
+import { RECENT_ITEMS_TABLE } from "../schemas/recent-items/table-name";
 import { SCHEMA_OWNERS_TABLE } from "../schemas/schema-owners/table-name";
 import { SPENT_CHALLENGES_TABLE } from "../schemas/spent-challenges/table-name";
 import { STORAGE_FORMAT } from "../schemas/storage-format";
@@ -1164,6 +1165,23 @@ export function generateSqliteCoreTableStatements(): string[] {
     )`,
     `CREATE UNIQUE INDEX IF NOT EXISTS "nextly_dashboard_preferences_key_uidx"
       ON "${DASHBOARD_PREFERENCES_TABLE}" ("user_id", "preference_key")`,
+    // The entries and Singles each person opened in their editor. Columns
+    // match schemas/recent-items/sqlite.ts; a Single's `entry_id` is "" so the
+    // unique index holds without a partial index.
+    `CREATE TABLE IF NOT EXISTS "${RECENT_ITEMS_TABLE}" (
+      "id" TEXT PRIMARY KEY NOT NULL,
+      "user_id" TEXT NOT NULL REFERENCES "users"("id") ON DELETE CASCADE,
+      "target_type" TEXT NOT NULL,
+      "target_slug" TEXT NOT NULL,
+      "entry_id" TEXT NOT NULL,
+      "opened_at" INTEGER NOT NULL
+    )`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "nextly_recent_items_target_uidx"
+      ON "${RECENT_ITEMS_TABLE}" ("user_id", "target_type", "target_slug", "entry_id")`,
+    `CREATE INDEX IF NOT EXISTS "nextly_recent_items_user_idx"
+      ON "${RECENT_ITEMS_TABLE}" ("user_id", "opened_at")`,
+    `CREATE INDEX IF NOT EXISTS "nextly_recent_items_target_idx"
+      ON "${RECENT_ITEMS_TABLE}" ("target_type", "target_slug", "entry_id")`,
     // Which media items each document uses. Columns match
     // schemas/media-usage/sqlite.ts; a Single's `document_id` and a shared
     // value's `locale` are "" so the unique index holds without a partial

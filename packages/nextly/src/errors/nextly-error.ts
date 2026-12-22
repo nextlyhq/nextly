@@ -699,6 +699,31 @@ export class NextlyError extends Error {
   }
 
   /**
+   * An API key an admin marked as an agent's, used while AI access is Off.
+   * The message names the switch that holds it there, as an agent pass's
+   * refusal does: the setting an owner turns on in Settings, or the
+   * deploy-time lock (`NEXTLY_AI=off`, or the config's `ai: "off"`), which
+   * nothing in the admin lifts.
+   *
+   * @experimental
+   */
+  static agentKeyAIAccessOff(opts: {
+    /** The lock holding the level at Off, as it is set; null for the setting. */
+    lockedBy: string | null;
+    logContext?: Record<string, unknown>;
+  }): NextlyError {
+    const publicMessage =
+      opts.lockedBy === null
+        ? "This site's AI access is Off, so an API key marked as an agent's is refused. Someone who manages AI access can turn it on in Settings › AI › Access."
+        : `AI is turned off on this site by \`${opts.lockedBy}\`, so an API key marked as an agent's is refused. Nothing in the admin turns it back on: it is set where the site is deployed or in its configuration.`;
+    return new NextlyError({
+      code: "AGENT_KEY_AI_ACCESS_OFF",
+      publicMessage,
+      logContext: { lockedBy: opts.lockedBy, ...opts.logContext },
+    });
+  }
+
+  /**
    * A call to the command door naming a protocol version the site does not
    * serve (`asked`), or none (null). The message names the versions the site
    * serves and which side to upgrade: the command line when it speaks an
