@@ -253,6 +253,9 @@ const PAST_KEY_CODES: ReadonlySet<AITestCode> = new Set([
   "AI_RATE_LIMITED",
   "AI_PROVIDER_QUOTA_USED_UP",
   "AI_STRUCTURED_OUTPUT_UNSUPPORTED",
+  // The model answered, but without naming the image's colour: it was asked
+  // with the key, so the key works even though the model can't see images.
+  "AI_VISION_UNSUPPORTED",
   "AI_PROVIDER_REFUSED",
 ]);
 

@@ -590,6 +590,29 @@ describe.each(getConfiguredTestDialects())(
             second.value.report.checks.find(check => check.provider === "idle")
           ).toMatchObject({ kind: "provider", result: "not-tested" });
 
+          // A provider that serves only the vision role, whose model answers
+          // without naming the colour: the model was asked and answered, so
+          // its key was accepted, even though the role failed.
+          await setRoles({
+            fast: { provider: "idle", model: "words" },
+            writer: { provider: "idle", model: "words" },
+            embedding: { provider: "idle", model: "words" },
+            vision: { provider: "stub", model: "blind" },
+          });
+          const onlyVision = await logged(() => routeTest(ownerKey));
+          expect(byRole(onlyVision.value.report)["vision"]).toMatchObject({
+            result: "failed",
+            code: "AI_VISION_UNSUPPORTED",
+          });
+          expect(
+            onlyVision.value.report.checks.find(
+              check => check.kind === "provider" && check.provider === "stub"
+            )
+          ).toMatchObject({
+            result: "passed",
+            message: "The key was accepted.",
+          });
+
           // The wrong key: refused, and echoed back by the provider.
           vi.stubEnv("AI_STUB_KEY", WRONG_KEY);
           let third: Awaited<
