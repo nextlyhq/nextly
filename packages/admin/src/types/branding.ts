@@ -432,6 +432,14 @@ export interface AdminBranding {
    * not send it), never that nothing is held.
    */
   workflowEntities?: string[];
+  /**
+   * Uploads as the server takes them: `maxFileSize` is the largest file an
+   * upload can send, in bytes (the site's `limits.fileSize`, lowered to what
+   * the host lets a request carry). Workspace half only.
+   */
+  uploads?: {
+    maxFileSize?: number;
+  };
 
   /**
    * INSTALLED plugin metadata, for sidebar rendering and plugin settings pages.

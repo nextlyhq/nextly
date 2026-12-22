@@ -24,11 +24,12 @@ import {
   type FileError,
 } from "react-dropzone";
 
+import { useBranding } from "@admin/context/providers/BrandingProvider";
+
 import type { DroppedFiles } from "../UploadTray/useUploadQueue";
 
 import {
   DEFAULT_ACCEPTED_FILE_TYPES,
-  DEFAULT_MAX_FILE_SIZE,
   describeFileError,
   getAcceptDescription,
   parseAcceptString,
@@ -47,7 +48,7 @@ import {
 export function sortDroppedFiles(
   acceptedFiles: File[],
   fileRejections: readonly { file: File; errors: readonly FileError[] }[],
-  maxSize: number
+  maxSize: number | undefined
 ): DroppedFiles {
   return {
     accepted: acceptedFiles,
@@ -95,8 +96,8 @@ export interface MediaFileDrop
   > {
   /** The types and size the drop takes, to state before an upload. */
   description: string;
-  /** The per-file size the drop refuses above, in bytes. */
-  maxSize: number;
+  /** The per-file size the drop refuses above, in bytes; none while the server's isn't known. */
+  maxSize: number | undefined;
 }
 
 export function useMediaFileDrop({
@@ -107,7 +108,7 @@ export function useMediaFileDrop({
 }: {
   /** A MIME filter such as "image/*"; the server's own list when absent. */
   accept?: string;
-  /** Bytes; the server's default limit when absent. */
+  /** A field's own limit, in bytes; the server's when absent or larger. */
   maxFileSize?: number;
   /** For a person who may not upload: no drop target and no chooser. */
   disabled?: boolean;
@@ -117,7 +118,12 @@ export function useMediaFileDrop({
     () => parseAcceptString(accept) || DEFAULT_ACCEPTED_FILE_TYPES,
     [accept]
   );
-  const maxSize = maxFileSize || DEFAULT_MAX_FILE_SIZE;
+  // The server's limit, as it works it out (its `limits.fileSize`, lowered to
+  // what the host lets a request carry), and a field's own where smaller:
+  // never a number of the admin's own, which a host's lower limit would
+  // contradict after the file had been sent.
+  const serverLimit = useBranding().uploads?.maxFileSize;
+  const maxSize = smallestLimit(maxFileSize, serverLimit);
   const description = React.useMemo(
     () => getAcceptDescription(accept, maxSize),
     [accept, maxSize]
@@ -171,4 +177,15 @@ export function useMediaFileDrop({
     description,
     maxSize,
   };
+}
+
+/** The smaller of two limits, either of which may be unknown or unset (0). */
+function smallestLimit(
+  a: number | undefined,
+  b: number | undefined
+): number | undefined {
+  const known = [a, b].filter(
+    (limit): limit is number => limit !== undefined && limit > 0
+  );
+  return known.length === 0 ? undefined : Math.min(...known);
 }
