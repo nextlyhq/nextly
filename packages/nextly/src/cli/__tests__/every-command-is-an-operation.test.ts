@@ -65,14 +65,13 @@ const REGISTERED_BY_HAND: readonly string[] = [
   "migrate:status",
   "permissions:cleanup",
   "plugins add",
-  "plugins info",
   "plugins install",
-  "plugins list",
   "plugins uninstall",
   // Moves onto the list with `plugins add`, whose plan and apply it runs.
   "plugins update",
   "prune",
   "repair-columns",
+  "setup token",
   "setup-token",
   "sync",
   // Judged per collection by the trash, which needs a permission named from the collection each
