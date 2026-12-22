@@ -20,10 +20,15 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async importOriginal => ({
   ...(await importOriginal<typeof import("@nextlyhq/plugin-sdk/admin")>()),
   usePluginRoute: vi.fn(),
   writePluginRoute: vi.fn(),
+  readPluginRoute: vi.fn(),
   toastMutationResult: vi.fn(),
 }));
 
-import { usePluginRoute, writePluginRoute } from "@nextlyhq/plugin-sdk/admin";
+import {
+  readPluginRoute,
+  usePluginRoute,
+  writePluginRoute,
+} from "@nextlyhq/plugin-sdk/admin";
 
 import {
   PEOPLE_PER_READ,
@@ -592,23 +597,56 @@ describe("the Usage page", () => {
     );
   });
 
-  it("links the CSV of the month chosen, and leaves budgets and the meter out of an earlier month", () => {
+  it("downloads the month's CSV through the admin's request flow, renewing the session first, and leaves budgets out of an earlier month", async () => {
     answers({});
+    const order: string[] = [];
+    vi.mocked(readPluginRoute).mockImplementation(() => {
+      order.push("renew");
+      return Promise.resolve({});
+    });
+    const fetched = vi.fn((url: string) => {
+      order.push(url);
+      return Promise.resolve(
+        new Response("task,runs\n", { status: 200, headers: {} })
+      );
+    });
+    vi.stubGlobal("fetch", fetched);
+    URL.createObjectURL = vi.fn(() => "blob:usage");
+    URL.revokeObjectURL = vi.fn();
     renderIn("light", <AIUsagePage />);
-    const csv = () => screen.getByRole("link", { name: "Download CSV" });
-    expect(csv().getAttribute("href")).toBe(
-      `/admin/api/plugins/@nextlyhq/plugin-ai/usage/csv?month=${MONTH}`
-    );
     const month = screen.getByRole("combobox", {
       name: "Month",
     }) as HTMLSelectElement;
     const earlier = month.options[1]?.value ?? "";
     fireEvent.change(month, { target: { value: earlier } });
-    expect(csv().getAttribute("href")).toContain(`month=${earlier}`);
+    fireEvent.click(screen.getByRole("button", { name: "Download CSV" }));
+    await waitFor(() => expect(fetched).toHaveBeenCalled());
+    expect(order).toEqual([
+      "renew",
+      `/admin/api/plugins/@nextlyhq/plugin-ai/usage/csv?month=${earlier}`,
+    ]);
     expect(
       screen.queryByRole("heading", { name: "Monthly budgets" })
     ).toBeNull();
     expect(screen.queryByRole("progressbar")).toBeNull();
+    vi.unstubAllGlobals();
+  });
+
+  it("says the CSV couldn't be downloaded rather than save an error as the file", async () => {
+    answers({});
+    vi.mocked(readPluginRoute).mockResolvedValue({});
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.resolve(new Response("{}", { status: 403 })))
+    );
+    URL.createObjectURL = vi.fn(() => "blob:usage");
+    renderIn("light", <AIUsagePage />);
+    fireEvent.click(screen.getByRole("button", { name: "Download CSV" }));
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "The usage couldn’t be downloaded"
+    );
+    expect(URL.createObjectURL).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
   });
 
   it("saves a changed budget as the whole set, the others as they were", async () => {

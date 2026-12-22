@@ -8,29 +8,20 @@
  * @module admin/client/UsageParts
  */
 import { Button, Progress } from "@nextlyhq/plugin-sdk/admin";
-import { pluginRouteFullPath } from "nextly/config";
 import { useState, type JSX } from "react";
 
-import {
-  AI_PACKAGE,
-  AI_ROUTES,
-  type BudgetsAnswer,
-  type BudgetUse,
-  type UsageCounts,
-  type UsageLine,
+import type {
+  BudgetsAnswer,
+  BudgetUse,
+  UsageCounts,
+  UsageLine,
 } from "../contract";
 
 import { Disclosure, Panel, Refusal } from "./parts";
+import { downloadUsageCsv } from "./usage-download";
 import { lineName, taskLabel, type PriceRow } from "./usage-model";
 import type { BudgetKind, BudgetTask } from "./UsageDialogs";
 import { count, monthName, nextMonthStart, usd } from "./words";
-
-/**
- * Where the admin serves its API, ahead of a plugin route's own path: a
- * download is a plain link, sent with the session's cookie, so it names the
- * whole address rather than going through the route hooks.
- */
-const ADMIN_API = "/admin/api";
 
 /** Opens a budget's dialog. */
 export type OpenBudget = (kind: BudgetKind, task: BudgetTask | null) => void;
@@ -91,14 +82,38 @@ export function MonthBar({
           </option>
         ))}
       </select>
-      <a
-        href={`${ADMIN_API}${pluginRouteFullPath(AI_PACKAGE, AI_ROUTES.usageCsv(month))}`}
-        download={`ai-usage-${month}.csv`}
-        className="inline-flex h-[var(--nx-control-height-md)] items-center rounded-md border border-border bg-background px-4 text-sm text-foreground"
+      <DownloadCsv month={month} />
+    </div>
+  );
+}
+
+/** The month's CSV, downloaded through the admin's request flow; why not, if it couldn't be. */
+function DownloadCsv({ month }: { month: string }): JSX.Element {
+  const [busy, setBusy] = useState(false);
+  const [refused, setRefused] = useState<string | null>(null);
+  const download = async () => {
+    if (busy) return;
+    setBusy(true);
+    setRefused(null);
+    setRefused(await downloadUsageCsv(month));
+    setBusy(false);
+  };
+  return (
+    <>
+      <Button
+        type="button"
+        variant="outline"
+        aria-busy={busy || undefined}
+        onClick={() => void download()}
       >
         Download CSV
-      </a>
-    </div>
+      </Button>
+      {refused === null ? null : (
+        <div className="basis-full">
+          <Refusal>{refused}</Refusal>
+        </div>
+      )}
+    </>
   );
 }
 
