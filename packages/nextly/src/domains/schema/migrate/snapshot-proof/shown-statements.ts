@@ -12,7 +12,11 @@ import {
 } from "../../pipeline/sql-templates/mysql-live-restate";
 import { schemaVersionStoreSql } from "../../schema-version";
 import { registryRowKeys } from "../../ui-schema/registry-row-keys";
-import { cursorOf, type StatementCursor } from "../statement-cursor";
+import {
+  cursorOf,
+  type StatementCursor,
+  type StatementToken,
+} from "../statement-cursor";
 import { registryRowWrittenBy } from "../statement-targets";
 
 import { alterTableShown } from "./alter-clauses";
@@ -241,17 +245,67 @@ function dropIndexShown(cursor: StatementCursor, file: FileContext): boolean {
 /**
  * A session setting from the short list, a savepoint, or a SQLite rebuild pragma: none outlives the
  * run or changes an object. `SET GLOBAL`, `SET search_path` and anything else are not on it.
+ * A shown statement may be recorded as applied without running, so each form is read to its end:
+ * a `SET` carrying a second assignment (`SET lock_wait_timeout = 5, GLOBAL max_connections = 10`)
+ * or a value that is not one literal, and a savepoint statement followed by more, are not shown.
  */
 function isSessionSetting(
   cursor: StatementCursor,
   dialect: SupportedDialect
 ): boolean {
-  if (cursor.accept("SAVEPOINT") || cursor.accept("RELEASE")) return true;
-  if (cursor.accept("ROLLBACK", "TO")) return true;
+  if (opensSavepointStatement(cursor)) {
+    return cursor.name() !== undefined && cursor.done();
+  }
   if (cursor.accept("PRAGMA")) {
     return dialect === "sqlite" && nextIn(cursor, REBUILD_PRAGMAS);
   }
-  if (!cursor.accept("SET")) return false;
+  return cursor.accept("SET") && setsOneSessionSetting(cursor);
+}
+
+/** Consumes `SAVEPOINT`, `RELEASE [SAVEPOINT]` or `ROLLBACK TO [SAVEPOINT]` when next. */
+function opensSavepointStatement(cursor: StatementCursor): boolean {
+  return (
+    cursor.accept("SAVEPOINT") ||
+    cursor.accept("RELEASE", "SAVEPOINT") ||
+    cursor.accept("RELEASE") ||
+    cursor.accept("ROLLBACK", "TO", "SAVEPOINT") ||
+    cursor.accept("ROLLBACK", "TO")
+  );
+}
+
+/** After `SET`: `[LOCAL|SESSION] <listed setting> {=|TO} <one literal>`, and nothing more. */
+function setsOneSessionSetting(cursor: StatementCursor): boolean {
   if (!cursor.accept("LOCAL")) cursor.accept("SESSION");
-  return nextIn(cursor, SESSION_SETTINGS);
+  const setting = cursor.peek();
+  if (typeof setting !== "string" || !SESSION_SETTINGS.has(setting)) {
+    return false;
+  }
+  cursor.accept(setting);
+  if (!cursor.accept("=") && !cursor.accept("TO")) return false;
+  return isOneLiteral(cursor.rest());
+}
+
+/** A number as the tokenizer splits it (`-`, then one digit per token, with one `.` at most). */
+const NUMBER_TEXT = /^-?\d+(\.\d+)?$/;
+
+/** A bare word such as `DEFAULT`, `ON` or `OFF`: no `@` variable, qualifier or operator. */
+const LITERAL_WORD = /^[A-Z_][A-Z0-9_]*$/;
+
+/**
+ * Whether `value` is exactly one literal: a quoted string (a comma inside it is one token, so it
+ * splits nothing), a number, or one bare word. Anything else, a comma, parenthesis, operator or
+ * variable included, is not provably a single setting's value and fails closed.
+ */
+function isOneLiteral(value: readonly StatementToken[]): boolean {
+  if (value.length === 1 && typeof value[0] !== "string") {
+    return value[0].kind === "string";
+  }
+  const words = value.filter(
+    (token): token is string => typeof token === "string"
+  );
+  if (words.length === 0 || words.length !== value.length) return false;
+  const text = words.join("");
+  return (
+    NUMBER_TEXT.test(text) || (words.length === 1 && LITERAL_WORD.test(text))
+  );
 }
