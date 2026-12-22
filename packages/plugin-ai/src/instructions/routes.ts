@@ -49,6 +49,7 @@ import {
   instructionRow,
   instructionsStore,
   protectedTermsRow,
+  type StoredInstruction,
 } from "./store";
 
 /**
@@ -209,6 +210,27 @@ async function audit(
   });
 }
 
+/** The rows' instructions the reader may see, as the screen lists them. */
+async function instructionsFor(
+  rows: readonly StoredInstruction[],
+  reader: InstructionsReader
+): Promise<{ collection: string; field: string | null; text: string }[]> {
+  const listed: { collection: string; field: string | null; text: string }[] =
+    [];
+  for (const row of rows) {
+    const collection = row.kind === "instruction" ? row.contentType : null;
+    if (collection === null) continue;
+    if (reader.all || (await reader.mayRead(collection))) {
+      listed.push({
+        collection,
+        field: row.field || null,
+        text: row.text ?? "",
+      });
+    }
+  }
+  return listed;
+}
+
 /**
  * The instructions as the screen reads them, and the limits: every part
  * for a reader who sees all (`access: "all"`), and otherwise only the
@@ -221,20 +243,7 @@ async function readInstructions(
 ) {
   const rows = await instructionsStore(ctx).readAll();
   const at = (key: string) => rows.find(row => row.partKey === key);
-  const instructions: {
-    collection: string;
-    field: string | null;
-    text: string;
-  }[] = [];
-  for (const row of rows) {
-    if (row.kind !== "instruction" || row.contentType === null) continue;
-    if (!reader.all && !(await reader.mayRead(row.contentType))) continue;
-    instructions.push({
-      collection: row.contentType,
-      field: row.field === "" ? null : row.field,
-      text: row.text ?? "",
-    });
-  }
+  const instructions = await instructionsFor(rows, reader);
   const limits = {
     maxLength: AI_INSTRUCTION_MAX_LENGTH,
     termMaxLength: AI_PROTECTED_TERM_MAX_LENGTH,
