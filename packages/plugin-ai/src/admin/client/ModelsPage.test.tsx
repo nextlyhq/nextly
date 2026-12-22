@@ -338,6 +338,69 @@ describe("the Models page", () => {
     expect(refetch).not.toHaveBeenCalled();
   });
 
+  it("keeps an embedding role's fallback when its model is saved again, and offers to change it", async () => {
+    const embedding = {
+      role: "embedding",
+      provider: "openai",
+      model: "text-embedding-3-small",
+      tested: "known",
+      setIn: "settings",
+      secondProvider: true,
+      fallback: { provider: "anthropic", model: "voyage-3" },
+    } as const;
+    const withFallback = {
+      ...STATUS,
+      roles: { ...STATUS.roles, embedding },
+    } as unknown as SettingsStatus;
+    const view = {
+      ...VIEW,
+      providers: VIEW.providers.map(provider => ({
+        ...provider,
+        candidates: {
+          ...provider.candidates,
+          embedding:
+            provider.id === "openai"
+              ? ["text-embedding-3-small"]
+              : ["voyage-3"],
+        },
+      })),
+    };
+    read.mockImplementation(
+      ({ path }) =>
+        ({
+          data:
+            path === "/settings"
+              ? withFallback
+              : path === "/admin-view/models"
+                ? view
+                : { people: {} },
+          pending: false,
+          error: null,
+          refetch,
+          fetching: false,
+        }) as ReturnType<typeof usePluginRoute>
+    );
+    write.mockResolvedValue({ message: "Saved.", item: {} });
+    renderIn("light", <AIModelsPage />);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Change the model for Embedding" })
+    );
+    expect(screen.getByLabelText(/Fallback/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(write).toHaveBeenCalledWith({
+        plugin: "@nextlyhq/plugin-ai",
+        path: "/roles/embedding",
+        method: "PUT",
+        body: {
+          provider: "openai",
+          model: "text-embedding-3-small",
+          fallback: { provider: "anthropic", model: "voyage-3" },
+        },
+      })
+    );
+  });
+
   it("opens the Add provider guide, which adds nothing itself", () => {
     renderIn("light", <AIModelsPage />);
     fireEvent.click(screen.getByRole("button", { name: "Add provider" }));

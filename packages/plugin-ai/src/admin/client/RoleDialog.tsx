@@ -60,9 +60,13 @@ function targetOf(value: string): Target | null {
   return { provider, model };
 }
 
-/** The roles a fallback is offered for: those that write or read text. */
+/**
+ * The roles a fallback is offered for: every role a run fails over on, text
+ * and embeddings alike. Image has no run that fails over yet, so none is
+ * offered there; one already saved is kept as it is rather than dropped.
+ */
 function takesFallback(role: AIModelRole): boolean {
-  return role !== "embedding" && role !== "image";
+  return role !== "image";
 }
 
 /** The native select's look, as the admin's inputs have it. */
@@ -280,7 +284,9 @@ export function RoleDialog({
   const first = choice.first;
   const nameOf = (id: string) =>
     providers.find(each => each.id === id)?.name ?? id;
-  const second = takesFallback(role) ? targetOf(fallback) : null;
+  const second = takesFallback(role)
+    ? targetOf(fallback)
+    : (current?.fallback ?? null);
   const refused = saver.refused;
 
   const choose = (value: string) => {
