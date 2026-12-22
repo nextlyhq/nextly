@@ -147,11 +147,14 @@ function storedOf(
       );
       return { items: rest.slice(0, size), hasNext: rest.length > size };
     },
-    rowForms: async (_type, id) => {
-      const found = Object.hasOwn(forms, id) ? forms[id] : [];
-      if (found instanceof Error) throw found;
-      return found ?? [];
-    },
+    rowsForms: async (_type, ids) =>
+      new Map(
+        ids.map(id => {
+          const found = Object.hasOwn(forms, id) ? forms[id] : [];
+          if (found instanceof Error) throw found;
+          return [id, found ?? []] as const;
+        })
+      ),
     singleForms: async type =>
       singles.find(single => single.type.slug === type.slug)?.forms ?? [],
   };
@@ -261,10 +264,10 @@ describe("every stored document still using a style", () => {
       // `b`'s pending draft, or one of its languages, places the style.
       { b: [{ content: blocks() }, { content: blocks("c-card") }] }
     );
-    const rowForms = documents.rowForms;
-    documents.rowForms = async (type, id) => {
-      asked.push(id);
-      return rowForms(type, id);
+    const rowsForms = documents.rowsForms;
+    documents.rowsForms = async (type, ids) => {
+      asked.push(...ids);
+      return rowsForms(type, ids);
     };
     expect(await storedUsesOf(["c-card"], documents, classes)).toEqual([
       { kind: "collection", slug: "pages", id: "a" },
@@ -282,7 +285,10 @@ describe("every stored document still using a style", () => {
       storedUsesOf(["c-card"], documents, classes)
     ).rejects.toMatchObject({
       code: "INTERNAL_ERROR",
-      logContext: { reason: "shared-style-rescan-form-unreadable", id: "a" },
+      logContext: {
+        reason: "shared-style-rescan-form-unreadable",
+        ids: ["a"],
+      },
     });
   });
 
@@ -418,20 +424,23 @@ describe("the stored documents, as the rescan reads them on a real site", () => 
   });
 
   it("finds a use only a non-default language stores, reading each language with its fallback off", async () => {
-    const { nextly, reads } = directApiOf([{ id: "p1", content: blocks() }], {
+    const { nextly, reads } = countingApiOf([{ id: "p1", content: blocks() }], {
       "p1|fr|published": blocks("c-card"),
     });
     expect(
       await storedUsesOf(
         ["c-card"],
-        storedDocumentsOf(siteOf(["en", "fr"]) as never, nextly),
+        storedDocumentsOf(siteOf(["en", "fr"]) as never, nextly as never),
         classes
       )
     ).toEqual([{ kind: "collection", slug: "pages", id: "p1" }]);
+    // The listing, then each language: its published form for the page of rows at once, and its
+    // working draft by id.
     expect(reads).toEqual([
-      "p1|en|published|fallback:false",
+      "list",
+      "list|en|published",
       "p1|en|draft|fallback:false",
-      "p1|fr|published|fallback:false",
+      "list|fr|published",
       "p1|fr|draft|fallback:false",
     ]);
   });
