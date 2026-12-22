@@ -82,7 +82,7 @@ export interface SettingsEntryInputs {
   /** The panel, the pages plugins host in Settings placed in it. */
   nav: readonly SettingsNavGroup[];
   /** The pages plugins host in Settings. */
-  hosted: HostedSettings;
+  hosted: Pick<HostedSettings, "groups" | "pages">;
   /** Whether the reader reaches any of core's own destinations. */
   coreReachable: boolean;
   /** The plugin menu items placed in Settings or Users the reader may open. */

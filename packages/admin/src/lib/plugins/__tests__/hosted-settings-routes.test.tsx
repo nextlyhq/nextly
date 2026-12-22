@@ -34,11 +34,26 @@ const brandingStatus = vi.hoisted(() => ({
   isBrandingUnavailable: false,
 }));
 
+/** The grants of the reader the trail's Settings link is worked out for. */
+const reader = vi.hoisted(() => ({
+  granted: [] as string[],
+  plugins: [] as unknown[],
+}));
+
 vi.mock("@admin/context/providers/BrandingProvider", async importActual => ({
   ...(await importActual<
     typeof import("@admin/context/providers/BrandingProvider")
   >()),
   useBrandingStatus: () => brandingStatus,
+  useBranding: () => ({ plugins: reader.plugins }),
+}));
+vi.mock("@admin/hooks/useCurrentUserPermissions", async importActual => ({
+  ...(await importActual<
+    typeof import("@admin/hooks/useCurrentUserPermissions")
+  >()),
+  useCurrentUserPermissions: () => ({
+    hasPermission: (slug: string) => reader.granted.includes(slug),
+  }),
 }));
 
 const MODELS = "/admin/settings/ai/models";
@@ -77,6 +92,8 @@ function trailSteps(): (string | undefined)[] {
 }
 
 beforeEach(() => {
+  reader.granted = [];
+  reader.plugins = [];
   Object.assign(brandingStatus, {
     isPending: false,
     isUnavailable: false,
@@ -107,7 +124,11 @@ describe("a page a plugin hosts in Settings", () => {
     );
   });
 
-  it("draws the page under the trail Settings › its group › its label", async () => {
+  it("draws the page under the trail Settings › its group › its label, Settings leading where the reader can go", async () => {
+    // A reader whose only grant is the page's: General settings would turn
+    // them away, so the trail's Settings leads to the page the rail lands on.
+    reader.granted = ["manage-ai"];
+    reader.plugins = [aiPlugin];
     renderHook(() => usePluginPageRegistration([aiPlugin], true));
 
     draw(MODELS);
@@ -118,7 +139,7 @@ describe("a page a plugin hosts in Settings", () => {
     const trail = screen.getByRole("navigation", { name: "Breadcrumb" });
     expect(
       within(trail).getByRole("link", { name: "Settings" })
-    ).toHaveAttribute("href", "/admin/settings");
+    ).toHaveAttribute("href", "/admin/settings/ai/models");
     // The group is a heading, with no page of its own.
     expect(within(trail).queryByRole("link", { name: "AI" })).toBeNull();
   });
@@ -200,6 +221,67 @@ describe("an address under a Settings group no installed plugin hosts", () => {
     draw("/admin/settings/api-keys/no-such-page");
 
     expect(screen.getByText("Page Not Found")).toBeInTheDocument();
+  });
+});
+
+describe("an address under a Settings group that answers otherwise", () => {
+  it("is the no-access page under a group holding pages withheld from the reader", () => {
+    renderHook(() =>
+      usePluginPageRegistration(
+        [
+          {
+            name: "@acme/ai",
+            collections: [],
+            settingsGroupIds: ["ai"],
+            settingsGroupsWithheld: ["ai"],
+          },
+        ],
+        true
+      )
+    );
+
+    draw(MODELS);
+
+    expect(screen.getByText("No access")).toBeInTheDocument();
+    expect(screen.queryByText(/needs a plugin/)).toBeNull();
+    expect(screen.queryByText("Page Not Found")).toBeNull();
+  });
+
+  it("says the plugin is disabled, by name, under a group only a disabled plugin declares", () => {
+    renderHook(() =>
+      usePluginPageRegistration(
+        [
+          {
+            name: "@acme/ai",
+            collections: [],
+            enabled: false,
+            settingsGroupIds: ["ai"],
+            appearance: { label: "Acme AI" },
+          },
+        ],
+        true
+      )
+    );
+
+    draw(MODELS);
+
+    expect(
+      screen.getByRole("heading", {
+        name: "This page needs a plugin that is disabled on this site",
+      })
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/It comes with the Acme AI plugin, which is turned off/)
+    ).toBeInTheDocument();
+  });
+
+  it("is not found under one of core's own menu groups that no plugin hosts a page in", () => {
+    renderHook(() => usePluginPageRegistration([], true));
+
+    draw("/admin/settings/people/no-such-page");
+
+    expect(screen.getByText("Page Not Found")).toBeInTheDocument();
+    expect(screen.queryByText(/needs a plugin/)).toBeNull();
   });
 });
 

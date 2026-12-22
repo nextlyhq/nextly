@@ -44,11 +44,17 @@ export interface RegisteredPluginPage {
 const registry = new Map<string, RegisteredPluginPage>();
 
 /**
- * The Settings groups the registered plugins host pages in, so an address
- * under one that matches no page is told apart from one under a group no
- * installed plugin hosts.
+ * Where a Settings group stands for this reader: a plugin hosts pages in it,
+ * some of them withheld from the reader, core's own menu has it, or only a
+ * disabled plugin declares it. An address under it that matches no page is
+ * answered by its standing; a group with none is one no installed plugin
+ * hosts.
  */
-const hostedGroups = new Set<string>();
+export type SettingsGroupStanding =
+  | { readonly kind: "hosted" | "withheld" | "core" }
+  | { readonly kind: "disabled"; readonly plugin: string };
+
+const groupStanding = new Map<string, SettingsGroupStanding>();
 
 /** Where every plugin page's address starts, ahead of its slug. */
 const PLUGIN_PAGE_PREFIX = "/admin/plugins/";
@@ -112,9 +118,18 @@ export function registerPluginPages(
  * the Settings menu draws, so the router opens exactly the pages it lists.
  */
 export function registerPluginSettingsPages(
-  hosted: Pick<HostedSettings, "groups" | "pages">
+  hosted: HostedSettings,
+  coreGroups: readonly string[]
 ): void {
-  for (const group of hosted.groups) hostedGroups.add(group.id);
+  // Weakest first, so a stronger standing replaces it: a group withheld
+  // from the reader is answered so whoever else declares it.
+  for (const { group, plugin } of hosted.disabled) {
+    groupStanding.set(group, { kind: "disabled", plugin });
+  }
+  for (const id of coreGroups) groupStanding.set(id, { kind: "core" });
+  for (const group of hosted.groups)
+    groupStanding.set(group.id, { kind: "hosted" });
+  for (const id of hosted.withheld) groupStanding.set(id, { kind: "withheld" });
   for (const page of hosted.pages) {
     registry.set(page.href, {
       fullPath: page.href,
@@ -126,9 +141,11 @@ export function registerPluginSettingsPages(
   }
 }
 
-/** Whether a registered plugin hosts pages in the Settings group `id`. */
-export function isHostedSettingsGroup(id: string): boolean {
-  return hostedGroups.has(id);
+/** Where the Settings group `id` stands, or undefined for one no installed plugin hosts. */
+export function settingsGroupStanding(
+  id: string
+): SettingsGroupStanding | undefined {
+  return groupStanding.get(id);
 }
 
 /** Look up a registered plugin page by full pathname (exact match). */
@@ -161,7 +178,7 @@ export function arePluginPagesKnown(): boolean {
 /** Clear all registered plugin pages (rebuild on admin-meta change / tests). */
 export function clearPluginPages(): void {
   registry.clear();
-  hostedGroups.clear();
+  groupStanding.clear();
 }
 
 /** All registered plugin pages (debugging/introspection). */

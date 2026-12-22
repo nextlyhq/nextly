@@ -43,7 +43,7 @@ function hosted(
     requiredPermission?: string | string[];
     icon?: string;
   }>
-): HostedSettings {
+): Pick<HostedSettings, "groups" | "pages"> {
   return {
     groups,
     pages: pages.map(page => ({

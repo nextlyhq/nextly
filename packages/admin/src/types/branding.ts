@@ -293,6 +293,10 @@ export interface PluginMetadata {
   settingsGroups?: PluginSettingsGroupMeta[];
   /** Pages the plugin hosts in Settings; absent when it declares none. */
   settingsPages?: PluginSettingsPageMeta[];
+  /** Every Settings group the plugin declares, by id, enabled or not. */
+  settingsGroupIds?: string[];
+  /** The plugin's Settings groups holding pages this reader may not open, by id. */
+  settingsGroupsWithheld?: string[];
   /**
    * Plugin settings UI contributed via `contributes.admin.settings`, with the
    * permission a change to those settings needs: the one the server's gate
