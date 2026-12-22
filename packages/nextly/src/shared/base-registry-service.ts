@@ -43,6 +43,7 @@ import {
   deleteEntityRegistryRow,
   type DeletedEntity,
   mediaUsageTablePresent,
+  recentItemsPresent,
 } from "../domains/versions/entity-teardown";
 import { NextlyError } from "../errors";
 
@@ -592,6 +593,7 @@ export abstract class BaseRegistryService<
     const tables = {
       dashboardPinsPresent: await dashboardPinsPresent(this.adapter),
       mediaUsagePresent: await mediaUsageTablePresent(this.adapter),
+      recentItemsPresent: await recentItemsPresent(this.adapter),
     };
     // The registry write is counted by the delete itself.
     const deleted = await this.adapter.transaction(tx =>

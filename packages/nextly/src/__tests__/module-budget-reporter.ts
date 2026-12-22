@@ -223,6 +223,23 @@ export const JUDGED_PROJECT = "nextly (isolated)";
  * modules, which the collection and Single mutation services load: the
  * registry gained them, the heavy-file set is unchanged, and no new edge
  * reaches it.
+ * The pins rose to 176 and 1,757 when the check could read Vitest 5's records
+ * again and measured 173 and 1,722. It had read none since the Vitest update,
+ * and the last suite it read was already over, at 137 and 1,646. Thirty files
+ * crossed the line on modules spread over many features (the translation
+ * pipeline, the schema pipeline, email, the Direct API's namespaces, trash,
+ * versions, widgets), nine new ones are heavy, and one went back under. The two
+ * boot apply tests stand in for the plugins' ready pass rather than load the
+ * registry for it, and stay under the line.
+ * The heavy-file pin rose to 181 when two runs on the same code measured 178
+ * and a tail mean of 1,728, which the tail's pin holds within its margin. Five
+ * files crossed the line, each now loading 1,001 to 1,003 modules: the auth
+ * session's roles-read failure and row lock, the archive's rebuild on import,
+ * the dashboard's summary widget sources and the attention widget's items.
+ * Each already reached SQLite's tables through the dialect bundle at the last
+ * pin, and none gained an import of its own: the bundle gained the recent
+ * items table, and the two widget tests the recent items module too. CI had
+ * already counted the first and third heavy at the last pin.
  * Each
  * pin is the higher measurement plus its margin, at
  * most the lower measurement plus it, so it holds on both. A run that
@@ -230,7 +247,7 @@ export const JUDGED_PROJECT = "nextly (isolated)";
  * the list is refreshed with them. The pins are edited by hand so that a
  * change to one is a line a reviewer reads; only the list has a command.
  */
-export const BUDGET = { heavyFiles: 128, tailMeanModules: 1_642 };
+export const BUDGET = { heavyFiles: 181, tailMeanModules: 1_757 };
 const MARGIN = { heavyFiles: 3, tailMeanModules: 35 };
 const PINNED_HEAVY_FILES = new URL(
   "./module-budget-heavy-files.json",
@@ -336,13 +353,56 @@ function describeMeasured(measured: Measured, budget?: typeof BUDGET): string {
   );
 }
 
-/** Vitest's dependency records: per project, the files and what each loaded. */
+/** Whether `value` is a plain map of names to values, as JSON objects are. */
+function isMap(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** The version of Vitest's record format that {@link Records} describes. */
+const RECORDS_VERSION = 2;
+
+/**
+ * Vitest's dependency records: per project, the files, when each was recorded
+ * and the modules it loaded, as indexes into the project's `modules`.
+ */
 interface Records {
   version: number;
   projects: Record<
     string,
-    { modules: string[]; files: Record<string, number[]> }
+    { modules: string[]; files: Record<string, { at: number; deps: number[] }> }
   >;
+}
+
+/**
+ * Why `records` cannot be read as {@link Records}, or undefined when they can.
+ * Asked before a file's record is looked up, so a Vitest that writes them
+ * another way is named as that, and not as a file without a record.
+ */
+export function unreadableShape(records: unknown): string | undefined {
+  const { version, projects } = (
+    isMap(records) ? records : {}
+  ) as Partial<Records>;
+  const advice =
+    "correct Records and what reads it in src/__tests__/module-budget-reporter.ts";
+  if (version !== RECORDS_VERSION) {
+    return `Vitest's record has another shape: version ${String(version)}, and this reads version ${RECORDS_VERSION}; ${advice}`;
+  }
+  if (!isMap(projects)) {
+    return `Vitest's record has another shape: it lists no projects under "projects"; ${advice}`;
+  }
+  for (const [name, project] of Object.entries(projects)) {
+    // An empty map is a project that recorded no file yet: a file looked up
+    // in it is then named as one without a record, which is what it is.
+    if (!isMap(project) || !isMap(project.files)) {
+      return `Vitest's record has another shape: the project ${name} lists no files under "files"; ${advice}`;
+    }
+    for (const [file, record] of Object.entries(project.files)) {
+      if (!Array.isArray((record as Partial<typeof record> | null)?.deps)) {
+        return `Vitest's record has another shape: the one of ${file} lists no modules under "deps"; ${advice}`;
+      }
+    }
+  }
+  return undefined;
 }
 
 /**
@@ -637,14 +697,17 @@ export default class ModuleBudgetReporter implements Reporter {
     if (statSync(path).mtimeMs < this.started) {
       return `module budget: the whole suite ran but its dependency records at ${path} predate this run, so this run wrote none; ${advice}`;
     }
-    const records = JSON.parse(readFileSync(path, "utf8")) as Records;
+    const written: unknown = JSON.parse(readFileSync(path, "utf8"));
+    const unreadable = unreadableShape(written);
+    if (unreadable) return `module budget: ${unreadable}`;
+    const records = written as Records;
     const root = this.vitest.config.root;
     const counted: Counted[] = [];
     for (const module of testModules) {
       const count =
         records.projects[module.project.name]?.files[
           recordKey(root, module.moduleId)
-        ]?.length;
+        ]?.deps.length;
       if (count === undefined) {
         return `module budget: the whole suite ran but ${relative(root, module.moduleId)} has no dependency record`;
       }

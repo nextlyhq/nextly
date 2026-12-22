@@ -1,5 +1,68 @@
 # playground
 
+## 0.1.2-alpha.48
+
+### Patch Changes
+
+- Updated dependencies [[`4b53dba`](https://github.com/nextlyhq/nextly/commit/4b53dba0967fffef4a3896e226b40fed840af7d3), [`a284719`](https://github.com/nextlyhq/nextly/commit/a284719239c57d94250d49421d6777857b739ae9), [`811638b`](https://github.com/nextlyhq/nextly/commit/811638bf3d61a2f16ff1350c484d7ab6d8609bda), [`61f996b`](https://github.com/nextlyhq/nextly/commit/61f996b3b77b6e46cfdf45d9de92d2669bee3c22), [`b9e5ba9`](https://github.com/nextlyhq/nextly/commit/b9e5ba90b01daf561aeaef417b16fa382c1fd730), [`9cc99cf`](https://github.com/nextlyhq/nextly/commit/9cc99cf0909cea082e8bbbf179e588cc6eb07b21), [`d1bd766`](https://github.com/nextlyhq/nextly/commit/d1bd76628d4ad077cc61843e44882baa39f3ca26)]:
+  - nextly@0.0.2-alpha.104
+  - @nextlyhq/admin@0.0.2-alpha.104
+  - @nextlyhq/blocks-engine@0.0.2-alpha.104
+  - @nextlyhq/blocks-react@0.0.2-alpha.104
+  - @nextlyhq/ui@0.0.2-alpha.104
+  - @nextlyhq/adapter-drizzle@0.0.2-alpha.104
+  - @nextlyhq/adapter-postgres@0.0.2-alpha.104
+  - @nextlyhq/adapter-mysql@0.0.2-alpha.104
+  - @nextlyhq/adapter-sqlite@0.0.2-alpha.104
+  - @nextlyhq/plugin-form-builder@0.0.2-alpha.104
+  - @nextlyhq/plugin-mcp@0.0.2-alpha.104
+  - @nextlyhq/plugin-page-builder@0.0.2-alpha.104
+  - @nextlyhq/plugin-seo@0.0.2-alpha.104
+  - @nextlyhq/plugin-sdk@0.0.2-alpha.104
+  - @nextlyhq/builder@0.0.2-alpha.104
+
+## 0.1.2-alpha.47
+
+### Patch Changes
+
+- Updated dependencies [[`aa807a3`](https://github.com/nextlyhq/nextly/commit/aa807a3f0a54aacf3620790e1abd7eae0369cbcb), [`1e25468`](https://github.com/nextlyhq/nextly/commit/1e254682310b15cc317299a2a7bc5c9806063fb8), [`c0c4cb2`](https://github.com/nextlyhq/nextly/commit/c0c4cb2c2860203e9e4c13e4bbe1a2cc61e64153), [`deee942`](https://github.com/nextlyhq/nextly/commit/deee9422e6a3136b0e1be3bad8003a1cca45a89e), [`6c83dfb`](https://github.com/nextlyhq/nextly/commit/6c83dfb9dcdad2bc724e75e5f6f47cc54aaf1db2), [`39ea100`](https://github.com/nextlyhq/nextly/commit/39ea1005b10457f2b8816a57985c4cd984510939), [`e65feee`](https://github.com/nextlyhq/nextly/commit/e65feeeaf623c9b616da8d160f7e408088cc7975)]:
+  - nextly@0.0.2-alpha.103
+  - @nextlyhq/admin@0.0.2-alpha.103
+  - @nextlyhq/blocks-engine@0.0.2-alpha.103
+  - @nextlyhq/blocks-react@0.0.2-alpha.103
+  - @nextlyhq/ui@0.0.2-alpha.103
+  - @nextlyhq/adapter-drizzle@0.0.2-alpha.103
+  - @nextlyhq/adapter-postgres@0.0.2-alpha.103
+  - @nextlyhq/adapter-mysql@0.0.2-alpha.103
+  - @nextlyhq/adapter-sqlite@0.0.2-alpha.103
+  - @nextlyhq/plugin-form-builder@0.0.2-alpha.103
+  - @nextlyhq/plugin-mcp@0.0.2-alpha.103
+  - @nextlyhq/plugin-page-builder@0.0.2-alpha.103
+  - @nextlyhq/plugin-seo@0.0.2-alpha.103
+  - @nextlyhq/plugin-sdk@0.0.2-alpha.103
+  - @nextlyhq/builder@0.0.2-alpha.103
+
+## 0.1.2-alpha.46
+
+### Patch Changes
+
+- Updated dependencies [[`ef13bc9`](https://github.com/nextlyhq/nextly/commit/ef13bc94233c98033748430049850c508644e913), [`c340854`](https://github.com/nextlyhq/nextly/commit/c34085451abf78b6992d1bd9de7f9b34343562d3), [`9687268`](https://github.com/nextlyhq/nextly/commit/96872683f788bc4b3e5327e47de388aa0f107ff7), [`28342ed`](https://github.com/nextlyhq/nextly/commit/28342edf51937ec0b568c38b46ae4385fafef5fa), [`7f4d0b6`](https://github.com/nextlyhq/nextly/commit/7f4d0b6bccad4e7ef46030edd74438d92a05f2e5), [`6548d94`](https://github.com/nextlyhq/nextly/commit/6548d9483e416281e34ce2a53194c6a1585ceaf1)]:
+  - nextly@0.0.2-alpha.102
+  - @nextlyhq/admin@0.0.2-alpha.102
+  - @nextlyhq/blocks-engine@0.0.2-alpha.102
+  - @nextlyhq/blocks-react@0.0.2-alpha.102
+  - @nextlyhq/ui@0.0.2-alpha.102
+  - @nextlyhq/adapter-drizzle@0.0.2-alpha.102
+  - @nextlyhq/adapter-postgres@0.0.2-alpha.102
+  - @nextlyhq/adapter-mysql@0.0.2-alpha.102
+  - @nextlyhq/adapter-sqlite@0.0.2-alpha.102
+  - @nextlyhq/plugin-form-builder@0.0.2-alpha.102
+  - @nextlyhq/plugin-mcp@0.0.2-alpha.102
+  - @nextlyhq/plugin-page-builder@0.0.2-alpha.102
+  - @nextlyhq/plugin-seo@0.0.2-alpha.102
+  - @nextlyhq/plugin-sdk@0.0.2-alpha.102
+  - @nextlyhq/builder@0.0.2-alpha.102
+
 ## 0.1.2-alpha.45
 
 ### Patch Changes

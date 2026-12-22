@@ -207,10 +207,12 @@ describe.each(getConfiguredTestDialects())(
       ]);
       expect(revoked.status, await revoked.clone().text()).toBe(200);
 
+      // An ordinary key: each row says it is not an agent's.
       const key = {
         apiKeyId: id,
         tokenType: "read-only",
         expiresAt: created.doc.expiresAt,
+        forAgent: false,
       };
       expect(created.doc.expiresAt).not.toBeNull();
       const rows = await keyRows();
@@ -292,6 +294,7 @@ describe.each(getConfiguredTestDialects())(
             tokenType: "role-based",
             roleId: role,
             expiresAt: null,
+            forAgent: false,
           },
         },
       ]);

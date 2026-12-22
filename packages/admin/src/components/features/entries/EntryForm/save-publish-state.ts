@@ -252,7 +252,10 @@ export function publishButtonView(
       tooltip: "This page isn't live · publish it (saves first)",
     };
   }
-  if (input.dirty || lifecycle.hasWorkingDraft) {
+  // While a save runs the form comes clean before the save has answered: the
+  // words stay, for what it leaves to say.
+  const saving = input.storingAction === "save";
+  if (input.dirty || lifecycle.hasWorkingDraft || saving) {
     return {
       kind: "publish-changes",
       label: "Publish changes",

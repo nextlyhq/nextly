@@ -15,7 +15,7 @@ import {
 } from "@playwright/test";
 
 /** Whether `request` writes the entry `id` itself, not something under it. */
-function writesEntry(request: Request, id: string): boolean {
+export function writesEntry(request: Request, id: string): boolean {
   return (
     ["PATCH", "PUT"].includes(request.method()) &&
     new URL(request.url()).pathname.endsWith(`/entries/${id}`)

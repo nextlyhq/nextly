@@ -303,7 +303,11 @@ describe("the allowlist", () => {
   // 195 -> 196: `routeHandler.ts` was split into `src/route-handler/request/`; its recorded
   // offences stayed as they were, now under the files that hold them, so the
   // total does not move.
-  const EXPECTED_ENTRIES = 196;
+  // 196 -> 189: the admin's second write of `ui-schema.json` and the development
+  // endpoint it used no longer exist, and the five entries for their files went
+  // with them; the comments of `lib/builder/ui-schema-mode.ts` and
+  // `ui-schema/mutate.ts` now describe the code, and their entries went too.
+  const EXPECTED_ENTRIES = 189;
   // 503 -> 498: recorded offences in `services/users.ts`, the Direct API auth
   // namespace and its test, and `auth-service.ts` no longer exist, so the list
   // shrank by five digests. Each entry itself remains, which is why the count
@@ -366,7 +370,9 @@ describe("the allowlist", () => {
   // 404 -> 403: one of the four recorded offences in
   // `migrate-create/snapshot-io.ts`, `verifyMigrationHash`'s comment, now
   // describes the code; its entry remains.
-  const EXPECTED_TOTAL = 403;
+  // 403 -> 396: the seven entries that went with the second write of
+  // `ui-schema.json` each recorded one offence.
+  const EXPECTED_TOTAL = 396;
 
   it("matches its pinned size exactly", () => {
     expect(readAllowlist().size).toBe(EXPECTED_ENTRIES);

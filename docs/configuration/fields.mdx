@@ -373,6 +373,16 @@ number({ name: "price", required: true, min: 0, admin: { step: 0.01 } });
 number({ name: "rating", min: 1, max: 5, admin: { step: 1 } });
 ```
 
+A number is a whole number unless you give it `dbType: "decimal"`. PostgreSQL and MySQL store
+such a decimal exactly, to its `precision` and `scale`. SQLite keeps it as a floating-point
+number: inside a field group, one with more than 13 digits or below 0.001 can come back spelled
+a little differently (`98765432109876.7` as `"98765432109876.703"`), and a very small one with
+an exponent (`0.000012` as `"1.2e-05"`).
+
+Inside a field group, a decimal is read as text (`"1.250000"`), so that the read loses no
+digit. A save takes the text back as well as a number, and the same number written another way
+is no change. Its `min` and `max` are only as exact as an ordinary number.
+
 ---
 
 ### checkbox
@@ -779,6 +789,8 @@ group({
 | `defaultValue`     | `Record<string, unknown> \| (data) => …` | —       | Default values for nested fields (named groups only).                                       |
 | `admin.hideGutter` | `boolean`                                | `false` | Remove the left-side visual gutter.                                                         |
 
+For now the config needs a `name` for every group; support for groups without one, as shown below, is coming.
+
 ```typescript
 // Presentational group — no data nesting; fields stored at parent level
 group({
@@ -1064,6 +1076,10 @@ are the things that remove a key first.
 
 A value returned from `afterChange` reshapes the response and does not change
 what was stored.
+
+**Password fields in hooks.** `beforeChange` gets the password as it was typed,
+in plain text, because core hashes it after the last pre-write hook. Hooks that
+run later get the stored hash. Don't log either one or send it on.
 
 Core still normalises the record between the last pre-write hook and the
 write: passwords are hashed and relationship and upload values reduced to ids

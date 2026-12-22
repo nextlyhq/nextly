@@ -11,7 +11,6 @@
  * @since 1.0.0
  */
 
-import { zodResolver } from "@hookform/resolvers/zod";
 import type { FieldConfig } from "nextly/config";
 import {
   type RefObject,
@@ -24,6 +23,10 @@ import {
 import { useForm, type UseFormReturn } from "react-hook-form";
 
 import { copiedValuesFor } from "@admin/components/features/entries/copied-values";
+import {
+  unansweredFieldsOf,
+  useUnansweredFields,
+} from "@admin/components/features/entries/unanswered-fields";
 import type { EditorRestore } from "@admin/components/features/versions/editor-restore";
 import { useFormRestore } from "@admin/components/features/versions/useEditorRestoreSurface";
 import { useCreateEntry } from "@admin/hooks/queries/useCreateEntry";
@@ -40,10 +43,6 @@ import {
 } from "@admin/hooks/useDocumentAutosave";
 import { collectionSingularLabel } from "@admin/lib/collection-label";
 import { versionOf } from "@admin/lib/document-version";
-import {
-  generateClientSchema,
-  permissiveDocumentSchema,
-} from "@admin/lib/field-validation";
 import { getDefaultValues } from "@admin/lib/form/default-values";
 import {
   holdsPlaceholders,
@@ -53,6 +52,7 @@ import { readsHeldDraft } from "@admin/lib/held-draft";
 import type { Entry, EntryValue } from "@admin/types/collection";
 import type { RemovedFromCodeMark } from "@admin/types/removed-from-code";
 
+import { useEntryFormRules } from "./entry-form-rules";
 import {
   entryIdentity,
   isVersionMade,
@@ -63,7 +63,6 @@ import {
   type ResetDecision,
 } from "./entry-reset";
 import { unsavedFields } from "./open-view-copy";
-import { recordPublishRules } from "./publish-holds";
 import { submitDocument } from "./submit-document";
 import {
   deleteFailed,
@@ -551,14 +550,19 @@ const KEEP_UNSAVED = {
  * Taking that row in would drop the link from the form and the next save would
  * remove it, so when the save sent a placeholder the form keeps what it sent,
  * placeholders and all, until the page hands over the document merged with
- * its stored links again.
+ * its stored links again. `held` is what the form held for the save, `sent`
+ * what the request carried of it.
  */
 function storedAfterSave(
+  form: UseFormReturn<Record<string, unknown>>,
   fields: FieldConfig[],
+  held: Record<string, unknown>,
   sent: Record<string, unknown>,
   row: EntryData
 ): Record<string, unknown> {
-  return holdsPlaceholders(fields, sent) ? sent : getDefaultValues(fields, row);
+  if (holdsPlaceholders(fields, held)) return held;
+  unansweredFieldsOf(form).startsFrom(row, sent);
+  return getDefaultValues(fields, row);
 }
 
 /** A host that holds nothing: writes are never held. */
@@ -819,7 +823,7 @@ function useConflictChoices(choices: {
       write.answered(result.item, sent);
       write.released();
       if (sent !== undefined) {
-        form.reset(storedAfterSave(fields, sent, result.item));
+        form.reset(storedAfterSave(form, fields, sent, payload, result.item));
       }
       onSuccess?.(result.item);
     } catch (error) {
@@ -848,7 +852,7 @@ function useConflictChoices(choices: {
         await keepRefusedEdits(
           version,
           autosaveScopeFor("collection", collection, entry?.id),
-          form.getValues(),
+          unansweredFieldsOf(form).without(form.getValues()),
           locale
         );
       }
@@ -926,36 +930,7 @@ export function useEntryForm({
   // Get fields from collection (supports both old and new API formats)
   const fields = getCollectionFields(collection);
 
-  // Generate Zod schema from collection fields. Mode matters: password
-  // fields are write-only server-side, so edit forms treat blank as "keep
-  // the current password" instead of a required-field failure.
-  // The same rules for a draft's save, which leaves `required` to publishing
-  // as the server does: Save Draft keeps an entry a draft, so its required
-  // fields may still be empty.
-  const [schema, draftSchema] = useMemo(() => {
-    try {
-      return [
-        generateClientSchema(fields, { mode }),
-        generateClientSchema(fields, { mode, draft: true }),
-      ];
-    } catch (error) {
-      console.error("Failed to generate schema:", error);
-      // Fallback to permissive schema
-      const permissive = permissiveDocumentSchema();
-      return [permissive, permissive];
-    }
-  }, [fields, mode]);
-  // Which of the two the form judges by: the latest submission's. Read by the
-  // resolver at each validation, so a re-validation after a refused save
-  // judges as that save did.
-  const savesDraft = useRef(false);
-  const resolver = useMemo(() => {
-    const full = zodResolver(schema);
-    const draft = zodResolver(draftSchema);
-    const judge: typeof full = (values, context, options) =>
-      (savesDraft.current ? draft : full)(values, context, options);
-    return judge;
-  }, [schema, draftSchema]);
+  const { resolver, judges, savesDraft } = useEntryFormRules(fields, mode);
 
   // Generate default values
   const defaultValues = useMemo(() => {
@@ -979,10 +954,12 @@ export function useEntryForm({
     defaultValues,
     mode: "onSubmit",
   });
-  // The rules Publish judges the form by, for a view that lists what would
-  // hold publishing before it is pressed (`useDocumentPublishHolds`): only
-  // where the collection publishes, since elsewhere they hold Save.
-  recordPublishRules(form.control, schema, collection);
+  const unanswered = useUnansweredFields(
+    form,
+    fields,
+    mode === "edit" ? entry : null
+  );
+  judges(form, collection);
   const formRestore = useFormRestore(form);
 
   // Reset the form to the entry when the entry changes. defaultValues is
@@ -1069,7 +1046,14 @@ export function useEntryForm({
       ownChange,
       another,
     });
-    form.reset(defaultValues, decision === "full" ? undefined : KEEP_UNSAVED);
+    unanswered.keepingChanges(
+      () =>
+        form.reset(
+          defaultValues,
+          decision === "full" ? undefined : KEEP_UNSAVED
+        ),
+      decision !== "full"
+    );
     // A form started afresh, on another entry or language or a version not this author's, holds
     // nothing a copy put into it; one keeping unsaved work keeps its copies with it.
     if (decision === "full") copiedValuesFor(form.control).clear();
@@ -1085,6 +1069,7 @@ export function useEntryForm({
     holdsRead,
     resetBy,
     settledSubmissions,
+    unanswered,
   ]);
 
   // Mutations - pass setError to enable server error mapping to form fields
@@ -1220,10 +1205,10 @@ export function useEntryForm({
           // unit-testable without renderHook plumbing.
           toPayload: values =>
             mapIntentToPayload(values, intent, blankPasswordFields),
-          write: async data => {
+          write: async (data, sends) => {
             // What is sent: a link the editor cannot see is held in the form
             // as a placeholder and written as the reference it stands for.
-            const payload = withoutPlaceholders(fields, data) as Record<
+            const payload = withoutPlaceholders(fields, sends(data)) as Record<
               string,
               EntryValue
             >;
@@ -1232,7 +1217,13 @@ export function useEntryForm({
               savedRow = result.item;
               return {
                 item: result.item,
-                stored: storedAfterSave(fields, data, result.item),
+                stored: storedAfterSave(
+                  form,
+                  fields,
+                  data,
+                  payload,
+                  result.item
+                ),
               };
             }
             if (!entry?.id) {
@@ -1265,7 +1256,7 @@ export function useEntryForm({
             savedRow = result.item;
             return {
               item: result.item,
-              stored: storedAfterSave(fields, data, result.item),
+              stored: storedAfterSave(form, fields, data, payload, result.item),
             };
           },
           // Server errors are mapped to form fields through the setError the
@@ -1306,6 +1297,7 @@ export function useEntryForm({
       submissionLatch,
       scopeNow,
       version,
+      savesDraft,
     ]
   );
 

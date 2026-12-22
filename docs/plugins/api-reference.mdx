@@ -154,6 +154,7 @@ interface PluginContext {
   site: PluginSiteView; // @experimental; the site's environment and held state, its bulk sends, what the plugin holds — see below
   logger: Logger;
   nextlyVersion: string;
+  startPurpose?: "serve" | "build" | "plugin-hooks"; // @experimental; what this start began for — see Lifecycle
 }
 ```
 
@@ -265,6 +266,7 @@ ctx.hooks.on(type, collectionSlug | "*", handler); // beforeCreate/afterCreate/�
 ctx.hooks.onInTransaction(collectionSlug | `single:${slug}` | "*", handler); // @experimental: inside the write's transaction, with a bound `db`; throwing aborts; may run again on a retry
 ctx.hooks.onCollectionDelete({ impact?, inTransaction? }); // @experimental: what deleting a collection takes with it, for the delete dialog, and its removal in the delete's transaction; throwing refuses the delete
 ctx.events.on(eventName, handler); // observe-only; e.g. `collection.${slug}.created`
+// Don't read password fields from a content event's copy of the entry.
 ctx.events.emit(eventName, payload, { tx }?); // your own `<slug>.…` names, declared in contributes.events; delivered once the work commits
 ```
 
@@ -1544,3 +1546,13 @@ pending, so return the promise of work that must finish: work left to a timer,
 or to a promise the handler does not return, is not waited for. When that work
 is still running at the limit, the command stops; an uninstall stops before its
 DOWN migrations, and running it again finishes it.
+
+`ctx.startPurpose` (`@experimental`) says what the start began for: `serve`
+for a site that answers requests, `build` inside `next build`, and
+`plugin-hooks` when `nextly migrate` or `nextly plugins install` boots the site
+only to run the hooks above, then shuts it down as soon as they return. Work a
+plugin starts in the background from `init` or `onReady`, and that only a start
+which goes on running can finish, belongs to `serve` (and to `build` where the
+build needs it): begun under `plugin-hooks`, it would either be cut off, or
+hold the command's shutdown while it runs. The page builder's start-up passes
+over its address store are such work.

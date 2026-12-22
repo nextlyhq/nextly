@@ -184,6 +184,51 @@ test.describe("the top bar's far end", () => {
     await expect(status(page)).toHaveText("Page status: Draft");
   });
 
+  test("Save, then Publish with the mouse as soon as Save reads Saved, publishes", async ({
+    page,
+  }) => {
+    // A live page's Publish kept its words only once the page had been read
+    // again after a save, and a press in between was lost with nothing said.
+    const id = await openDraftPage(page);
+    const live = await page.request.patch(`${ENTRIES}/${id}`, {
+      data: { status: "published", _overwrite: true },
+    });
+    expect(live.ok(), await live.text()).toBe(true);
+    await page.reload();
+    await expect(block(page, "bar-second")).toBeVisible({ timeout: 60_000 });
+    await removeBlock(page, "bar-second");
+    await expect(publishButton(page)).toHaveText("Publish changes");
+    const publishes: unknown[] = [];
+    page.on("request", request => {
+      if (
+        request.method() === "PATCH" &&
+        new URL(request.url()).pathname === `${ENTRIES}/${id}` &&
+        (request.postDataJSON() as { status?: unknown }).status === "published"
+      ) {
+        publishes.push(request);
+      }
+    });
+    const box = (await publishButton(page).boundingBox())!;
+    const saved = entryWrite(page, id);
+    await saveButton(page).click();
+    await saved;
+    // Until then the Save is still running, and a press meanwhile is ignored.
+    await expect(saveButton(page)).toHaveText("Saved");
+    // By the pointer alone, where the button stood before the save: a
+    // locator's own click would first wait until the button takes one.
+    await page.mouse.click(box.x + box.width - 8, box.y + box.height / 2);
+
+    await expect(publishButton(page)).toHaveText("Published", {
+      timeout: 30_000,
+    });
+    expect(publishes).toHaveLength(1);
+    const read = await page.request.get(`${ENTRIES}/${id}`);
+    const { content } = (await read.json()) as {
+      content: { nodes: { id: string }[] };
+    };
+    expect(content.nodes.map(node => node.id)).toEqual(["bar-first"]);
+  });
+
   test("a save the network refuses reads Retry save with the reason, and Retry save saves", async ({
     page,
   }) => {

@@ -1069,7 +1069,9 @@ jobs:
     env:
       TURBO_TOKEN: ${{ secrets.TURBO_REMOTE_CACHE_SIGNATURE_KEY != '' && secrets.TURBO_TOKEN || '' }}
       TURBO_REMOTE_CACHE_SIGNATURE_KEY: ${{ secrets.TURBO_REMOTE_CACHE_SIGNATURE_KEY }}
-    timeout-minutes: 30
+    # The whole suite's Test step runs for close to 30 minutes on a hosted
+    # runner, so the limit leaves it room to finish on a slower one.
+    timeout-minutes: 60
 
     steps:
       - name: Checkout
@@ -1756,6 +1758,7 @@ jobs:
       # The plugin SDK too, which the admin builds before: its declarations are
       # read by the bundle-boundary check below.
       - name: Build the admin as a release does
+        id: admin-build
         run: env -u NODE_ENV pnpm turbo build --filter=@nextlyhq/plugin-sdk...
         env:
           TURBO_CACHE_DIR: .turbo
@@ -1769,7 +1772,10 @@ jobs:
         run: pnpm --filter @nextlyhq/admin check:budgets
 
       # Packs the package as `pnpm publish` would, and reads the packed files.
+      # This step and those below run whenever the build succeeded, since a
+      # bundle over its budget says nothing about what they check.
       - name: Check what the packed admin gives a production application
+        if: ${{ !cancelled() && steps.admin-build.outcome == 'success' }}
         run: pnpm --filter @nextlyhq/admin check:published-build
 
       # What an application's own production build makes of the same packed
@@ -1780,17 +1786,21 @@ jobs:
       # production build. About 15 seconds here: one build of one page, then a
       # read of its chunks and a run of its first load.
       - name: Check an application's production build of the packed admin
+        if: ${{ !cancelled() && steps.admin-build.outcome == 'success' }}
         run: pnpm --filter @nextlyhq/admin check:consumer-bundle
 
       # Before the step below rebuilds the admin in development mode: the chart
       # engine stays out of what an entry loads before it renders, and out of the
       # admin's and the plugin SDK's published types.
       - name: Check each heavy dependency loads only where a view asks for it
+        if: ${{ !cancelled() && steps.admin-build.outcome == 'success' }}
         run: node scripts/check-bundle-boundaries.mjs
 
       # `tsdown` alone, without the stylesheet step: the check is asked only for
       # the two kinds a development-mode build must be refused for.
       - name: The check refuses a build made in development mode
+        id: admin-development-build
+        if: ${{ !cancelled() && steps.admin-build.outcome == 'success' }}
         run: |
           NODE_ENV=development pnpm --filter @nextlyhq/admin exec tsdown
           pnpm --filter @nextlyhq/admin check:published-build --packed . --must-fail-with error-detail,developer-tools
@@ -1801,6 +1811,7 @@ jobs:
       # installed development builds, so this is what shows a Lexical release
       # has not moved them out of reach.
       - name: The consumer check refuses Lexical's development build
+        if: ${{ !cancelled() && steps.admin-development-build.outcome == 'success' }}
         run: pnpm --filter @nextlyhq/admin check:consumer-bundle --must-fail-with lexical-development-build
 
       # Only a job whose checks passed publishes what it learned.
@@ -3158,6 +3169,9 @@ jobs:
             Scaffold build / First deploy (blank, postgresql)
             Scaffold build / First deploy (blank, mysql)
             Scaffold build / First deploy (blank, sqlite)
+            Scaffold build / First deploy (website, postgresql)
+            Scaffold build / First deploy (website, mysql)
+            Scaffold build / First deploy (website, sqlite)
             Scaffold build / First deploy on Windows (blank, sqlite)
           token: ${{ github.token }}
 
@@ -3510,6 +3524,29 @@ jobs:
           pnpm exec vitest run --dir scripts --reporter=verbose
           scripts/cli-entry.cli.test.mjs
 
+      # The scripts `nextly completion` prints are each parsed by their own shell. The runners
+      # carry bash and PowerShell; zsh and fish are installed here, on Linux. A failed install is
+      # tried once more after refreshing the package lists, then fails this step by name, apart
+      # from the tests. NEXTLY_REQUIRE_SHELLS makes a shell it names that is still missing fail
+      # its test rather than skip it, so a lost install can't read as a pass.
+      - name: Install zsh and fish for the completion script suite
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: |
+          sudo apt-get install -y --no-install-recommends zsh fish || {
+            echo "Installing zsh and fish failed; refreshing the package lists and trying once more."
+            sleep 10
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends zsh fish
+          }
+
+      - name: Completion script suite (each script parses in its shell)
+        if: ${{ !cancelled() }}
+        env:
+          NEXTLY_REQUIRE_SHELLS: ${{ runner.os == 'Linux' && 'bash zsh fish pwsh' || 'pwsh' }}
+        run: >
+          pnpm --filter nextly exec vitest run --reporter=verbose
+          src/cli/__tests__/completion-scripts-parse.test.ts
+
   # `nextly --version`, `nextly --help`, an unknown command and every command's
   # `--help` answer within 500 ms: the median of 10 runs of the built bin,
   # started with node directly on this runner (scripts/check-cli-startup.mjs).
@@ -3525,7 +3562,9 @@ jobs:
     needs: [changes]
     if: needs.changes.outputs.inert != 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # The limit leaves the build and every command's timings room to finish on
+    # a slower runner, so a run ends with its result rather than cut off.
+    timeout-minutes: 40
 
     steps:
       - name: Checkout

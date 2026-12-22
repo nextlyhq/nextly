@@ -29,11 +29,14 @@ import {
 } from "@nextlyhq/ui";
 import {
   forwardRef,
+  useContext,
   useEffect,
   useRef,
   useState,
   type ComponentPropsWithoutRef,
   type JSX,
+  type MouseEvent,
+  type PointerEvent,
   type ReactNode,
 } from "react";
 
@@ -60,6 +63,8 @@ import {
 import { useDocumentIdentity } from "./EntryFormContext";
 import { reofferedNotice } from "./keep-refusals";
 import { pairRows } from "./pair-arrow";
+import { PairChanges, PLACE_ATTRIBUTE } from "./pair-places";
+import { PairContext, usePair, usePairPress } from "./pair-press";
 import {
   LIFE_STAGE_LABEL,
   lifeStage,
@@ -82,9 +87,9 @@ import {
 import { LastVisitChip, RecoveryOfferChip } from "./SaveStateIndicator";
 import {
   inertWhen,
-  pressRefused,
   settlingMark,
   useSettling,
+  type Settling,
 } from "./settled-press";
 import {
   NOTHING_CHANGED_REASON,
@@ -252,109 +257,132 @@ function HostedSaveAndPublish({
     { name: "document-nothing-to-save" }
   );
 
+  const pair = usePair();
   // An arrow only where it has a row to hold: one that opens empty reads
   // as broken.
   const hasRows = options.length + danger.length > 0;
   const saveLeads = !withPublish && reviewLead === undefined;
+  const savePlace = savePlaceOf(publish, reviewLead, hasRows);
   const saveArrow =
     canSave && saveLeads && hasRows ? (
-      <ActionOptionsMenu
-        options={options}
-        dangerOptions={danger}
-        optionsLabel={DOCUMENT_OPTIONS_LABEL}
-        menuClassName={COMPACT_MENU_CLASS}
-        triggerClassName={
-          save.kind === "save" || save.kind === "retry"
-            ? undefined
-            : ARROW_QUIET
-        }
-      />
-    ) : null;
-  const savePlace = savePlaceOf(publish, reviewLead, hasRows);
-
-  return (
-    <FailureNotice failure={failure}>
-      <div
-        className="flex shrink-0 items-center gap-1.5"
-        data-testid="document-save-publish"
-      >
-        {/* Where the page stands in its review, first, before what moves it on. */}
-        <ReviewStageMark
-          part={hosted.reviewPart}
-          live={lifecycle.status === "published"}
-        />
-        {offer !== null && hosted.dirty ? (
-          // Changes from the last visit, after an edit since: Save stores
-          // the edit, and the offer to put them back is here.
-          <RecoveryOfferChip label="Earlier changes" offer={offer} />
-        ) : null}
-        <div className="flex items-center">
-          {!canSave ? null : save.kind === "offered" && offer !== null ? (
-            <LastVisitChip
-              label={save.label}
-              offer={offer}
-              // In front of the author as the page opens: the Save button
-              // alone was too quiet a place for work from a last visit. So
-              // too when drawn again after a Save that stored nothing.
-              openOnArrival
-              reoffered={hosted.keepReoffered}
-              save={{
-                run: () => {
-                  void hosted.run("save");
-                },
-                ...(hosted.bindings.save?.disabledReason === undefined
-                  ? {}
-                  : { disabledReason: hosted.bindings.save.disabledReason }),
-              }}
-              trigger={
-                <SaveButton
-                  view={save}
-                  leads={saveLeads}
-                  joined={saveArrow !== null}
-                  place={savePlace}
-                />
-              }
-            />
-          ) : (
-            <WithTooltip tooltip={held ?? tooltipOf(save)}>
-              <SaveButton
-                view={save}
-                leads={saveLeads}
-                joined={saveArrow !== null}
-                held={held}
-                onPress={runSave}
-                place={savePlace}
-              />
-            </WithTooltip>
-          )}
-          {saveArrow}
-        </div>
-        <PublishPlace
-          reviewLead={reviewLead}
-          reviewStage={hosted.reviewPart?.stage ?? null}
-          publish={publish}
-          held={publishHeld}
-          onPublish={() => {
-            void hosted.publishLatest?.();
-          }}
+      <SettlingArrow place={savePlace}>
+        <ActionOptionsMenu
           options={options}
-          danger={danger}
-        />
-        <PairLiveRegions
-          save={save}
-          publish={publish}
-          failure={failure}
-          nothingToSave={nothingToSave}
-          // Drawn again after a Save that stored nothing, the offer is
-          // announced with why, as its popover says it.
-          offeredNotice={
-            hosted.keepReoffered && offer !== null
-              ? reofferedNotice(offer.olderVersion === true)
-              : LAST_VISIT_NOTICE
+          dangerOptions={danger}
+          optionsLabel={DOCUMENT_OPTIONS_LABEL}
+          menuClassName={COMPACT_MENU_CLASS}
+          triggerClassName={
+            save.kind === "save" || save.kind === "retry"
+              ? undefined
+              : ARROW_QUIET
           }
         />
-      </div>
-    </FailureNotice>
+      </SettlingArrow>
+    ) : null;
+  const reviewStage = hosted.reviewPart?.stage ?? null;
+
+  return (
+    <PairContext.Provider value={pair}>
+      <PairChanges
+        places={pair.places}
+        drawn={JSON.stringify([
+          save.label,
+          canSave,
+          savePlace,
+          reviewStage,
+          reviewLead?.action.id,
+        ])}
+      >
+        <FailureNotice failure={failure}>
+          <div
+            ref={pair.places.pair}
+            className="flex shrink-0 items-center gap-1.5"
+            data-testid="document-save-publish"
+          >
+            {/* Where the page stands in its review, first, before what moves it on. */}
+            <ReviewStageMark
+              part={hosted.reviewPart}
+              live={lifecycle.status === "published"}
+            />
+            {offer !== null && hosted.dirty ? (
+              // Changes from the last visit, after an edit since: Save stores
+              // the edit, and the offer to put them back is here.
+              <RecoveryOfferChip label="Earlier changes" offer={offer} />
+            ) : null}
+            <div
+              className="flex items-center"
+              {...{ [PLACE_ATTRIBUTE]: "save" }}
+            >
+              {!canSave ? null : save.kind === "offered" && offer !== null ? (
+                <LastVisitChip
+                  label={save.label}
+                  offer={offer}
+                  // In front of the author as the page opens: the Save button
+                  // alone was too quiet a place for work from a last visit. So
+                  // too when drawn again after a Save that stored nothing.
+                  openOnArrival
+                  reoffered={hosted.keepReoffered}
+                  save={{
+                    run: () => {
+                      void hosted.run("save");
+                    },
+                    ...(hosted.bindings.save?.disabledReason === undefined
+                      ? {}
+                      : {
+                          disabledReason: hosted.bindings.save.disabledReason,
+                        }),
+                  }}
+                  trigger={
+                    <SaveButton
+                      view={save}
+                      leads={saveLeads}
+                      joined={saveArrow !== null}
+                      place={savePlace}
+                    />
+                  }
+                />
+              ) : (
+                <WithTooltip tooltip={held ?? tooltipOf(save)}>
+                  <SaveButton
+                    view={save}
+                    leads={saveLeads}
+                    joined={saveArrow !== null}
+                    held={held}
+                    onPress={runSave}
+                    place={savePlace}
+                  />
+                </WithTooltip>
+              )}
+              {saveArrow}
+            </div>
+            <PublishPlace
+              reviewLead={reviewLead}
+              reviewStage={reviewStage}
+              publish={publish}
+              held={publishHeld}
+              onPublish={() => {
+                void hosted.publishLatest?.();
+              }}
+              options={options}
+              danger={danger}
+            />
+            <PairLiveRegions
+              save={save}
+              publish={publish}
+              failure={failure}
+              nothingToSave={nothingToSave}
+              // Drawn again after a Save that stored nothing, the offer is
+              // announced with why, as its popover says it.
+              offeredNotice={
+                hosted.keepReoffered && offer !== null
+                  ? reofferedNotice(offer.olderVersion === true)
+                  : LAST_VISIT_NOTICE
+              }
+            />
+          </div>
+        </FailureNotice>
+      </PairChanges>
+    </PairContext.Provider>
   );
 }
 
@@ -387,7 +415,11 @@ function PublishPlace({
   const hasRows = options.length + danger.length > 0;
   if (reviewLead !== undefined) {
     return (
-      <SettlingLead place={leadPlaceOf(reviewLead, reviewStage, hasRows)}>
+      <SettlingLead
+        step={leadStepOf(reviewLead, reviewStage)}
+        place={[reviewLead.action.label, hasRows].join("|")}
+        held={reviewLead.action.disabledReason !== undefined}
+      >
         <CompactLeadingAction
           primary={reviewLead}
           options={options}
@@ -398,7 +430,11 @@ function PublishPlace({
   }
   if (publish === null) return null;
   return (
-    <div className="flex items-center" data-publish-split="">
+    <div
+      className="flex items-center"
+      data-publish-split=""
+      {...{ [PLACE_ATTRIBUTE]: "publish" }}
+    >
       <WithTooltip
         tooltip={
           publishActs(publish) && held !== undefined ? held : tooltipOf(publish)
@@ -412,13 +448,15 @@ function PublishPlace({
         />
       </WithTooltip>
       {hasRows ? (
-        <ActionOptionsMenu
-          options={options}
-          dangerOptions={danger}
-          optionsLabel={PUBLISH_OPTIONS_LABEL}
-          menuClassName={COMPACT_MENU_CLASS}
-          triggerClassName={publishQuiet(publish) ? ARROW_QUIET : undefined}
-        />
+        <SettlingArrow place={publish.label}>
+          <ActionOptionsMenu
+            options={options}
+            dangerOptions={danger}
+            optionsLabel={PUBLISH_OPTIONS_LABEL}
+            menuClassName={COMPACT_MENU_CLASS}
+            triggerClassName={publishQuiet(publish) ? ARROW_QUIET : undefined}
+          />
+        </SettlingArrow>
       ) : null}
     </div>
   );
@@ -453,50 +491,118 @@ function saveActs(view: SaveButtonView, held: string | undefined): boolean {
 }
 
 /**
- * Which review step leads in Publish's place, and how it is drawn: the step,
- * the stage it leaves, its words and whether an arrow joins it. Its words
- * alone don't say it became another step, since two stages can each be left
- * by an "Approve"; nor does the step alone, since one step can leave more
- * than one stage. Nothing here changes when the same step is drawn again, by
- * an edit or by the review state read again.
+ * Which review step leads in Publish's place: the step, and the stage it
+ * leaves. Its words don't say it became another one, since two stages can
+ * each be left by an "Approve"; nor does the step alone, since one step can
+ * leave more than one stage. Nothing here changes when the same step is drawn
+ * again, by an edit or by the review state read again.
  */
-function leadPlaceOf(
-  lead: Bound,
-  stage: string | null,
-  hasRows: boolean
-): string {
-  return JSON.stringify([stage, lead.action.id, lead.action.label, hasRows]);
+function leadStepOf(lead: Bound, stage: string | null): string {
+  return JSON.stringify([stage, lead.action.id]);
 }
 
 /**
  * A review step leading in Publish's place, refusing a pointer press as it
  * appears, as Publish does, since it can come where Save stood a moment
  * before; and as it becomes another step, so the second press of a double
- * click on one doesn't take the next. Pointer presses only: the step and its arrow keep the focus order
- * and take a keyboard press at once. Meanwhile the browser passes the
- * pointer through it, which a script that waits for a control to take the
- * pointer before it clicks waits out; the capture below refuses what still
- * arrives.
+ * click on one doesn't take the next. The same step with other words, or an
+ * arrow beside it, takes a press where it already stood. Pointer presses only:
+ * the step and its arrow keep the focus order and take a keyboard press at
+ * once.
+ *
+ * As a step arrives, its group is said to be disabled, which a script that
+ * waits for a control to be enabled before it clicks waits out. The pointer
+ * still reaches it: the page kept busy would pass a press through it for
+ * longer than it settles.
  */
 function SettlingLead({
+  step,
+  place,
+  held,
+  children,
+}: {
+  /** Which step leads; see `leadStepOf`. */
+  step: string;
+  /** What decides where it is drawn. */
+  place: string;
+  /** Whether its press says why it waits, rather than taking the step. */
+  held: boolean;
+  children: ReactNode;
+}): JSX.Element {
+  const arriving = useSettling(step, { fromArrival: true });
+  const moving = useSettling(place, { fromArrival: false });
+  return (
+    <SettlingPart
+      settling={[arriving, moving]}
+      does={held ? "explain" : "take"}
+      className="contents"
+      {...(arriving.drawn ? { role: "group", "aria-disabled": true } : {})}
+      {...{ [PLACE_ATTRIBUTE]: `step:${step}` }}
+    >
+      {children}
+    </SettlingPart>
+  );
+}
+
+/**
+ * An arrow of the pair, refusing a pointer press as it comes beside its
+ * button or moves with it: the button, or another control, may have stood
+ * there. As the pair is first drawn it was where it was aimed at.
+ */
+function SettlingArrow({
   place,
   children,
 }: {
-  /** Which step leads, and how it is drawn; see `leadPlaceOf`. */
   place: string;
   children: ReactNode;
 }): JSX.Element {
-  const settling = useSettling(place, { fromArrival: true });
+  const pair = useContext(PairContext);
+  const settling = useSettling(place, {
+    fromArrival: pair?.places.pair.current != null,
+  });
+  return (
+    <SettlingPart settling={[settling]} does="open" className="contents">
+      {children}
+    </SettlingPart>
+  );
+}
+
+/**
+ * Controls drawn elsewhere, refusing what `usePairPress` does while they
+ * settle. Both halves of a press: a menu's arrow opens on the first, before
+ * any click.
+ */
+function SettlingPart({
+  settling,
+  does,
+  children,
+  ...part
+}: {
+  settling: readonly Settling[];
+  /** What a press on them does now; see `usePairPress`. */
+  does: string;
+  children: ReactNode;
+} & ComponentPropsWithoutRef<"div">): JSX.Element {
+  const press = usePairPress({ settling, does });
+  const guarded = <E extends MouseEvent>(
+    event: E,
+    refused: (e: E) => boolean
+  ) => {
+    // An open menu's rows are drawn elsewhere on the page and have not moved,
+    // though their events come through here.
+    if (!event.currentTarget.contains(event.target as Node)) return;
+    if (!refused(event)) return;
+    event.preventDefault();
+    event.stopPropagation();
+  };
   return (
     <div
-      className={cn("contents", settling && "pointer-events-none")}
-      {...settlingMark(settling)}
-      onClickCapture={event => {
-        if (pressRefused(true, settling, event)) {
-          event.preventDefault();
-          event.stopPropagation();
-        }
-      }}
+      {...part}
+      {...settlingMark(settling.some(each => each.drawn))}
+      onPointerDownCapture={(event: PointerEvent) =>
+        guarded(event, e => !press.down(e))
+      }
+      onClickCapture={event => guarded(event, press.refuses)}
     >
       {children}
     </div>
@@ -630,6 +736,11 @@ const SaveButton = forwardRef<
 ) {
   // Only a move counts: Save drawn as the page opens is where it was aimed.
   const settling = useSettling(place, { fromArrival: false });
+  const press = usePairPress({
+    settling: [settling],
+    does: view.kind,
+    unedited: view.kind === "save" ? "saved" : undefined,
+  });
   const acts = saveActs(view, held);
   const quiet = view.kind === "saved" || view.kind === "saving";
   return (
@@ -641,9 +752,9 @@ const SaveButton = forwardRef<
       data-action="save"
       data-state-kind={view.kind}
       {...trigger}
-      aria-disabled={inertWhen(!acts, settling)}
+      aria-disabled={inertWhen(!acts, settling.drawn)}
       aria-busy={view.kind === "saving" ? true : undefined}
-      {...settlingMark(settling)}
+      {...settlingMark(settling.drawn)}
       {...(held === undefined || view.kind === "offered"
         ? {}
         : { "aria-description": held })}
@@ -654,8 +765,9 @@ const SaveButton = forwardRef<
         joined && "rounded-r-none",
         trigger.className
       )}
+      onPointerDownCapture={press.down}
       onClick={event => {
-        if (pressRefused(acts, settling, event)) {
+        if (press.refuses(event) || !acts) {
           event.preventDefault();
           return;
         }
@@ -710,6 +822,11 @@ const PublishButton = forwardRef<
   const settling = useSettling(`${view.label}|${joined}`, {
     fromArrival: true,
   });
+  const press = usePairPress({
+    settling: [settling],
+    does: view.kind,
+    unedited: view.kind === "publish-changes" ? "published" : undefined,
+  });
   const acts = publishActs(view);
   const held = acts && reason !== undefined;
   const quiet = publishQuiet(view);
@@ -723,9 +840,9 @@ const PublishButton = forwardRef<
       data-primary="true"
       data-state-kind={view.kind}
       {...trigger}
-      aria-disabled={inertWhen(!acts, held, settling)}
+      aria-disabled={inertWhen(!acts, held, settling.drawn)}
       aria-busy={view.kind === "publishing" ? true : undefined}
-      {...settlingMark(settling)}
+      {...settlingMark(settling.drawn)}
       {...(held ? { "aria-description": reason } : {})}
       className={cn(
         "gap-1.5",
@@ -734,8 +851,9 @@ const PublishButton = forwardRef<
         joined && "rounded-r-none",
         trigger.className
       )}
+      onPointerDownCapture={press.down}
       onClick={event => {
-        if (held || pressRefused(acts, settling, event)) {
+        if (press.refuses(event) || held || !acts) {
           event.preventDefault();
           return;
         }

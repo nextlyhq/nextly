@@ -21,6 +21,7 @@ import {
   lengthFamilyOf,
   variableGroups,
 } from "./tokens-studio";
+import { isSiteDefaultWidth } from "./widths";
 
 /**
  * Every variable's identity in the order Design lists them, group by group,
@@ -43,6 +44,15 @@ export function variableList(tokens: SiteTokenSet, identity: string): string[] {
   for (const group of variableGroups(tokens)) {
     const entry = group.entries.find(e => e.row.identity === identity);
     if (group.group === "colours" || entry === undefined) continue;
+    // Content width stays first in Widths: it moves nowhere, and the others
+    // move among themselves.
+    if (group.group === "content") {
+      return isSiteDefaultWidth(entry.row)
+        ? []
+        : group.entries
+            .filter(e => !isSiteDefaultWidth(e.row))
+            .map(e => e.row.identity);
+    }
     // A Spacing step moves among the steps, any other spacing among the rest.
     const step = group.group === "spacing" && isSpacingStep(tokens, entry);
     return group.entries

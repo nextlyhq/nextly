@@ -1,5 +1,165 @@
 # @nextlyhq/plugin-ai
 
+## 0.0.2-alpha.104
+
+### Patch Changes
+
+- [#6332](https://github.com/nextlyhq/nextly/pull/6332) [`4b53dba`](https://github.com/nextlyhq/nextly/commit/4b53dba0967fffef4a3896e226b40fed840af7d3) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - A list inside a group keeps its texts when a text field beside it is taken out of the group. Removing, renaming or sharing such a field, or changing its type, made every text in the list read as empty at once, for visitors too and in every language, and the next publish stored that.
+
+  Texts that only read as empty are back after the update, with nothing to do. A change somebody saved while they read as empty holds them empty, even if only the title was changed. If it isn't published yet, discard the draft or type the texts in again before you publish. If it is, open the history, restore a version saved before, and publish it.
+
+  Webhooks: the events of a Single now also carry the shared values, such as numbers and dates, of field groups inside its groups. Before, they carried only the texts there.
+
+- [#6330](https://github.com/nextlyhq/nextly/pull/6330) [`a284719`](https://github.com/nextlyhq/nextly/commit/a284719239c57d94250d49421d6777857b739ae9) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - A save keeps a field the editor isn't shown. Where a field has its own read rule, such as an internal note or a price only admins may see, the entry and Single forms showed it empty, or with its default, and sent that with every save. Changing only the title then emptied the note, the price or the link, and turned a switch off. This affects a field directly on the entry or Single, for anyone who may change it but not read it.
+
+  The form now sends a field the server left out of its answer only once you have changed it. A required one no longer holds your save; the server still checks it. Recovery points leave such a field out, and restoring one recorded before this update doesn't empty it.
+
+  Saving several times in a row, or typing on right after a save, no longer empties a field group you haven't changed. A save's answer can leave such a group out, and until the page had read the content again, a later save sent it empty. A field you empty while a save is still on its way now stays emptied.
+
+  On SQLite and MySQL, publishing a Single's draft that holds a date no longer fails with an internal error. It failed where the publish didn't send the date again: in the admin's "choose what to publish" on a site with several languages, for every language at once, and over the API with the status alone. A translated date is now stored as a save stores it, too.
+
+  Not covered yet: a field with its own read rule inside a repeater's row or a list of field groups. A save still replaces its value. The fix for those follows. A field group you change again right after a save, before the page has read the content again, can still lose its other values.
+
+- [#6324](https://github.com/nextlyhq/nextly/pull/6324) [`811638b`](https://github.com/nextlyhq/nextly/commit/811638bf3d61a2f16ff1350c484d7ab6d8609bda) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - After a save kept as a pending change, the form of a live Single starts only from an answer that is that pending change. Given any other answer, such as the live content from an older server, it keeps what it sent, so it no longer shows empty fields that "Publish changes" would put live.
+
+- [#6331](https://github.com/nextlyhq/nextly/pull/6331) [`61f996b`](https://github.com/nextlyhq/nextly/commit/61f996b3b77b6e46cfdf45d9de92d2669bee3c22) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - A Single keeps the texts its editor may see but not change. With an `update` rule and no `read` rule on a translated text inside a group or a list, a save by somebody the rule refuses emptied that text in the language being saved, without a word, even if they had only changed the title. On a Single with drafts the change waited with the text empty, and its publish was refused.
+
+  An edit that somebody who may change the text has waiting also stays, when somebody who may not saves something else in the same change. A list's row they took out stays out, and one they added or moved stays as they left it. Not yet for a list of field groups placed directly on the Single.
+
+  Where a text was emptied, open the history, restore a version saved before, and publish it. A change that already waits with the text empty keeps it empty: discard the draft, or have somebody who may change the text type it in again before they publish.
+
+- [#6329](https://github.com/nextlyhq/nextly/pull/6329) [`b9e5ba9`](https://github.com/nextlyhq/nextly/commit/b9e5ba90b01daf561aeaef417b16fa382c1fd730) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - `nextly migrate` and `nextly db:sync` leave the changes waiting on a published entry or Single as they were saved. After a text field had been taken out of a group, they took such a change for one an earlier release had stored. A build then stopped, asking for a confirmed backup to "split pending changes into shared and language drafts". Once that was confirmed, publishing the change could empty the numbers, dates, choices, relationships and images of that group in every language, or was refused over the group's list.
+
+  Changes an earlier release really stored that way are still brought up to date, and still ask for a backup first.
+
+  If your build stopped with that message, update and deploy again.
+
+  If the backup was confirmed, update, put the field back and deploy. Then open the history of each entry or Single that had unpublished changes, restore the version saved before that, and publish it, in every language that had changes. Restoring while the field is still out brings back everything but that field's own text.
+
+- [#6326](https://github.com/nextlyhq/nextly/pull/6326) [`9cc99cf`](https://github.com/nextlyhq/nextly/commit/9cc99cf0909cea082e8bbbf179e588cc6eb07b21) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - On MySQL, two requests for a document somebody is already editing, arriving at the same moment, are both told who has it. One of them used to fail, and the editor opened with "We could not check whether anyone else is editing this document" until it asked again.
+
+  A claim or a renewal that the database turns back because two of them collided is run again by itself. A takeover run again is recorded once in the history, and the person who lost the document is told once.
+
+- [#6327](https://github.com/nextlyhq/nextly/pull/6327) [`d1bd766`](https://github.com/nextlyhq/nextly/commit/d1bd76628d4ad077cc61843e44882baa39f3ca26) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - Settings chosen in the Schema Builder reach every database the project is deployed to. The icon, menu group, order or stored hooks could be missing from `ui-schema.json` although the migration had them. `nextly migrate` then stopped with "settings changed with no migration", and a migration written from that file cleared them on the live site.
+
+  **Projects with such a file work after the update, with no command to run.** A setting the newest migration records and the file doesn't mention is kept, and the migrate commands print a line naming it. To clear one, write its empty value into the file, such as `"icon": ""`.
+
+  If a migration already cleared an icon, choose it again in the Schema Builder, save, commit and deploy. A menu group, order, "hidden" or title field comes back when you put it into the entity's `admin` in `ui-schema.json` and run `nextly migrate:create`.
+
+  The first `nextly migrate` of a project with a field group from the Schema Builder no longer asks for consent to delete data.
+
+  A field group's category now reaches the deployed site, with the field group's next save.
+
+  Renaming a field in the Schema Builder takes the title field and the list columns along, and removing one lets it go from both.
+
+  A collection, Single or field group without an icon stays without one after a save in the Schema Builder. Until now a save of its fields stored the icon that was only shown in its place.
+
+  Setting a collection's number of kept versions back to the default now reaches the deployed site. If yours still keeps the earlier number, the next change you save in the collection's settings corrects it.
+
+  **For API calls:** an update of a Single or a field group changes only the `admin` settings it sends. To clear one, send its empty value: `""`, or `false` for `hidden`. An update that sends `versions` without `versionsMaxPerDoc` leaves the limit as it is; send `null` for the default.
+
+- Updated dependencies [[`4b53dba`](https://github.com/nextlyhq/nextly/commit/4b53dba0967fffef4a3896e226b40fed840af7d3), [`a284719`](https://github.com/nextlyhq/nextly/commit/a284719239c57d94250d49421d6777857b739ae9), [`811638b`](https://github.com/nextlyhq/nextly/commit/811638bf3d61a2f16ff1350c484d7ab6d8609bda), [`61f996b`](https://github.com/nextlyhq/nextly/commit/61f996b3b77b6e46cfdf45d9de92d2669bee3c22), [`b9e5ba9`](https://github.com/nextlyhq/nextly/commit/b9e5ba90b01daf561aeaef417b16fa382c1fd730), [`9cc99cf`](https://github.com/nextlyhq/nextly/commit/9cc99cf0909cea082e8bbbf179e588cc6eb07b21), [`d1bd766`](https://github.com/nextlyhq/nextly/commit/d1bd76628d4ad077cc61843e44882baa39f3ca26)]:
+  - nextly@0.0.2-alpha.104
+  - @nextlyhq/plugin-sdk@0.0.2-alpha.104
+
+## 0.0.2-alpha.103
+
+### Patch Changes
+
+- [#6315](https://github.com/nextlyhq/nextly/pull/6315) [`aa807a3`](https://github.com/nextlyhq/nextly/commit/aa807a3f0a54aacf3620790e1abd7eae0369cbcb) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - In the page builder, a press on Publish or Save held for a moment, as people press a button, now counts just after the buttons' words change. Before, a press made straight from a field you had just typed in could do nothing.
+
+- [#6276](https://github.com/nextlyhq/nextly/pull/6276) [`1e25468`](https://github.com/nextlyhq/nextly/commit/1e254682310b15cc317299a2a7bc5c9806063fb8) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - A linked Box, Card or Column opens its link from anywhere on it, also where a picture, a title or any other block inside has a position, an overlap order, an opacity, a filter, a blend mode or a transform. Those blocks were drawn over the link and took the click, so on such a card only the empty areas followed it. Buttons, links, form fields, enlarging pictures and linked boxes inside keep their own clicks, and a block that scrolls can now be scrolled in any linked card. The note under a card's Link that an effect makes only part of it clickable is gone, as none does; one says when a block inside scrolls and so keeps its clicks. A picture or words inside that had a position and an overlap order no longer show a Hover look of their own, as the other blocks in a linked card never did: give the Hover look to the card.
+
+- [#6318](https://github.com/nextlyhq/nextly/pull/6318) [`c0c4cb2`](https://github.com/nextlyhq/nextly/commit/c0c4cb2c2860203e9e4c13e4bbe1a2cc61e64153) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - Saving a live Single in the editor, and then publishing it, no longer empties its live content.
+
+  **What could be lost, at least since 0.0.2-alpha.95:** the live texts of a Single, those in its groups and repeaters included, and in some cases the title as well. On sites that set up no languages, other fields, such as the author, went too. Collection entries were not affected.
+
+  **When:** a change to a live Single was saved as a pending change. The form then showed empty fields and the old values of shared fields, such as the author, and could record that by itself. "Publish changes" in that form put the empty fields live.
+
+  **Until you update:** after saving a Single, reload the page before you publish. Saving, reloading and then publishing kept every value. If the page offers unsaved changes after the reload, don't restore them: they can be the empty fields. After updating, such an offer says how many fields it would empty.
+
+  **How to find and restore lost values:** update first, then restore. Look for live Singles with empty texts or an empty title. In their history, restore the version before that publish, check it, then publish. Where the history no longer goes back that far, the values have to be entered again.
+
+  **For code that uses the API:** a save that is held as a pending change of a live Single now answers with that pending change, marked `_isWorkingDraft`, instead of the live content. Collection entries already worked this way. `afterChange` hooks are unchanged: they are handed the live content.
+
+- [#6308](https://github.com/nextlyhq/nextly/pull/6308) [`deee942`](https://github.com/nextlyhq/nextly/commit/deee9422e6a3136b0e1be3bad8003a1cca45a89e) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - A failure while Nextly registers the collections and Singles in your code is now reported even where its text mentions "duplicate" or "already exists". Where the collection or Single was there already, such a failure was taken for a registration made earlier and stayed hidden. Nextly now recognises a duplicate by the code the database gives, not by the words, which change with the server's language and version.
+
+  If a start stops on such an error for the first time after this update, the problem was there before. The error names the collection or Single: fix what it says, or run `nextly migrate` if it names a missing table or column, and start again.
+
+- [#6317](https://github.com/nextlyhq/nextly/pull/6317) [`6c83dfb`](https://github.com/nextlyhq/nextly/commit/6c83dfb9dcdad2bc724e75e5f6f47cc54aaf1db2) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - Publishing a pending change of a shared field no longer empties the live text inside groups and repeaters.
+
+  **What could be lost, since 0.0.2-alpha.82:**
+  - In a live entry: the translated values inside its groups and repeaters. That includes an SEO block: its title, its description and its settings, `noindex` among them, so a page hidden from search engines may have become visible to them.
+  - In a live entry or a Single: the translated values of a group or a repeater that sits inside a field group.
+
+  Sites with one language, and sites that set up no languages, are affected too. In these cases, titles and other fields outside groups and repeaters kept their values. A Single could lose those as well, in another way: see the note about saving a Single.
+
+  **When:** a change of a shared field, such as a layout, an author or a relationship, was saved as a pending change, and then
+  - only "Shared fields" were published;
+  - or the save had sent that one field alone, as code, a plugin, an import or the API may, and it was then published with the status alone, from the list, by a release, or by choosing languages;
+  - or a header or footer was saved and then published while editing it in place on a page. The built-in header and footer hold no such values, so this concerns only sites that added a group or repeater to them;
+  - or the change had been saved in a second language and was published together with the shared fields. That emptied the default language's values.
+
+  For an entry, saving and then publishing in the editor with "Publish" or "Publish changes" kept every value. For a Single it could empty them: see the note about saving a Single.
+
+  **How to find and restore lost values:** update first, then restore. Look for entries and Singles whose group or repeater texts are empty. In their history, the version saved before that publish still holds them. Restore that version, or copy the values from it, then publish. Where the history no longer goes back that far, the values have to be entered again.
+
+  **Publishes that were refused and now work:**
+  - Publishing from the list, by somebody who may only publish, or by any write that names the status alone, was refused with "must be a list" where an entry has a repeater.
+  - The first publish of an entry was refused over a required text inside a group or repeater, although it was filled in, when languages were chosen or a release published it.
+
+- [#6249](https://github.com/nextlyhq/nextly/pull/6249) [`39ea100`](https://github.com/nextlyhq/nextly/commit/39ea1005b10457f2b8816a57985c4cd984510939) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - A heading that wears a text style of its own can look different after this release. The text style's look now replaces the one the heading's level has under Site text (such as Heading 3), instead of being laid over it, so the heading's case, font, size and line height can change. What the text style leaves unset comes from the text around the heading, as it does wherever else the text style is used: a heading whose style sets no size can become as small as that text. To put such a heading right, set the missing size or font in its text style. Headings without a text style of their own stay as they are. The heading's own defaults, bold and no outer margin, still apply. Published pages are restyled the next time they are read.
+
+- [#6319](https://github.com/nextlyhq/nextly/pull/6319) [`e65feee`](https://github.com/nextlyhq/nextly/commit/e65feeeaf623c9b616da8d160f7e408088cc7975) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - Unsaved changes from an earlier visit say when restoring them would empty fields that are filled in, and how many: "Restoring them would empty 7 fields that are filled in now." **Keep current content** comes first, and **Restore** is still there.
+
+  In the Visual Page Builder, Save stored such changes by itself. It no longer does: they stay on offer until you restore them or save other changes, as on the ordinary page. Unsaved changes that empty nothing are saved as before.
+
+  Restoring unsaved changes in the Visual Page Builder keeps the texts of a group that those changes say nothing about. They could be emptied by the next Save.
+
+- Updated dependencies [[`aa807a3`](https://github.com/nextlyhq/nextly/commit/aa807a3f0a54aacf3620790e1abd7eae0369cbcb), [`1e25468`](https://github.com/nextlyhq/nextly/commit/1e254682310b15cc317299a2a7bc5c9806063fb8), [`c0c4cb2`](https://github.com/nextlyhq/nextly/commit/c0c4cb2c2860203e9e4c13e4bbe1a2cc61e64153), [`deee942`](https://github.com/nextlyhq/nextly/commit/deee9422e6a3136b0e1be3bad8003a1cca45a89e), [`6c83dfb`](https://github.com/nextlyhq/nextly/commit/6c83dfb9dcdad2bc724e75e5f6f47cc54aaf1db2), [`39ea100`](https://github.com/nextlyhq/nextly/commit/39ea1005b10457f2b8816a57985c4cd984510939), [`e65feee`](https://github.com/nextlyhq/nextly/commit/e65feeeaf623c9b616da8d160f7e408088cc7975)]:
+  - nextly@0.0.2-alpha.103
+  - @nextlyhq/plugin-sdk@0.0.2-alpha.103
+
+## 0.0.2-alpha.102
+
+### Patch Changes
+
+- [#6306](https://github.com/nextlyhq/nextly/pull/6306) [`ef13bc9`](https://github.com/nextlyhq/nextly/commit/ef13bc94233c98033748430049850c508644e913) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - Content events are being changed to leave password fields out of the copy of an entry that plugins get, starting with this release. A plugin must not rely on reading one there. If one of your plugins stores or forwards whole events, check what it has kept: its own tables, its durable events and its jobs.
+
+- [#6304](https://github.com/nextlyhq/nextly/pull/6304) [`c340854`](https://github.com/nextlyhq/nextly/commit/c34085451abf78b6992d1bd9de7f9b34343562d3) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - Entries whose field groups are declared with `fieldGroup` or `fieldGroups` can be restored from the trash again. Since alpha.90, a site that declares them that way, rather than with `component` or `components`, had the restore of every entry holding one refused, with a message saying the field had changed. The trash kept those entries whole, so after the update they come back as they were, in every language. Nothing was lost unless the trash was emptied by hand, which takes a person who may empty it: over the REST API, with `nextly trash empty` on their own machine's database, or in the site's own code through the Direct API. An entry still leaves the trash 30 days after its delete, so update, and restore what you need, before then.
+
+  Where a field really was renamed, removed or changed since the delete, the refusal now names the field and its field group, and says how to get the entry back.
+
+- [#6305](https://github.com/nextlyhq/nextly/pull/6305) [`9687268`](https://github.com/nextlyhq/nextly/commit/96872683f788bc4b3e5327e47de388aa0f107ff7) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - In the page builder, a quick click on Publish right after a Save counts. On a live page, Publish used to read "Published" for a moment after a Save, until the page had been read again, though the change just saved was still waiting to go live, and a click in that moment did nothing. It now keeps reading "Publish changes" throughout. A failed or refused Save, and a colleague's publish meanwhile, change it as before.
+
+  The same holds for a click on Publish or Save straight from a field in the block's settings. Leaving the field made the page look saved for a moment, so the button changed under the pointer and the click did nothing.
+
+  While Save or Publish has just changed its words or moved, a click, tap or pen press on it counts at once where that same button already stood. One on a spot that belonged to another button, or to nothing, a moment before is still ignored, as it can publish a page you meant to save. The arrow beside a button is judged on its own, and so is a review step: one that has just become another step is never taken by the second click of a double-click.
+
+- [#6257](https://github.com/nextlyhq/nextly/pull/6257) [`28342ed`](https://github.com/nextlyhq/nextly/commit/28342edf51937ec0b568c38b46ae4385fafef5fa) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - In the page builder, Save and Publish keep their places at the end of the top bar. Before, a moment in which the editor did not know whether you may publish, as while it asked again after a change to the site, removed Publish and put Save in its spot. When the answer came back, Publish appeared there again, so a click meant for Save could publish a half-built page. Now, while that answer is on its way, Publish keeps its place, held, with "Checking your access…"; it goes only once the answer says you may not publish. A click on Save or Publish just after it appears or moves under the pointer is also ignored for a moment (600 ms); assistive technology is told the button is unavailable meanwhile. So is a click on a review step that has just become another one: a double-click on Submit for review no longer also takes the Approve that follows it. A keyboard press still acts at once.
+
+- [#6290](https://github.com/nextlyhq/nextly/pull/6290) [`7f4d0b6`](https://github.com/nextlyhq/nextly/commit/7f4d0b6bccad4e7ef46030edd74438d92a05f2e5) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - Saving a draft no longer makes the next visitor wait for public pages to be built again.
+
+  **Who is affected:** an app that caches a read which returns drafts too (a list for its own team, say) and tags it only with `nextlyTags("posts")`. That read no longer refreshes when a draft is saved. Reads that return only published entries need no change.
+
+  **What to add:** a tag of the collection's own for that read, which every save still expires:
+
+  ```ts
+  // the collection's config
+  revalidate: { tags: ["posts-with-drafts"] },
+
+  // the read
+  tags: [...nextlyTags("posts"), "posts-with-drafts"],
+  ```
+
+  Before, every save expired the collection's tag, so each page carrying it was thrown away, though a draft changes nothing a visitor can see. Now a save of an entry that no visitor can read, before it or after it, expires only the entry's own id and address tags and the collection's `revalidate.tags`. Publishing, unpublishing, and saving or deleting a published entry expire the collection's tag as before. So does a save of an entry published in any of its languages, one a due release already shows, one with a status Nextly doesn't know, and any save in a collection without drafts.
+
+- [#6294](https://github.com/nextlyhq/nextly/pull/6294) [`6548d94`](https://github.com/nextlyhq/nextly/commit/6548d9483e416281e34ce2a53194c6a1585ceaf1) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - The page builder's top bar no longer disappears when a row far down a panel is scrolled into view, by the keyboard or by a link to a setting, leaving a blank strip at the bottom until a reload. A component's property connected to a field now has the whole width of the right panel for the field, its Fallback and its Format, so they no longer run off the panel's edge and make it scroll sideways. The notes above the canvas have the same space at their sides as the panel's. When Save or Publish can't reach the server, the editor says "The server couldn't be reached. Check your connection, then try again." instead of the browser's "Failed to fetch".
+
+- Updated dependencies [[`ef13bc9`](https://github.com/nextlyhq/nextly/commit/ef13bc94233c98033748430049850c508644e913), [`c340854`](https://github.com/nextlyhq/nextly/commit/c34085451abf78b6992d1bd9de7f9b34343562d3), [`9687268`](https://github.com/nextlyhq/nextly/commit/96872683f788bc4b3e5327e47de388aa0f107ff7), [`28342ed`](https://github.com/nextlyhq/nextly/commit/28342edf51937ec0b568c38b46ae4385fafef5fa), [`7f4d0b6`](https://github.com/nextlyhq/nextly/commit/7f4d0b6bccad4e7ef46030edd74438d92a05f2e5), [`6548d94`](https://github.com/nextlyhq/nextly/commit/6548d9483e416281e34ce2a53194c6a1585ceaf1)]:
+  - nextly@0.0.2-alpha.102
+  - @nextlyhq/plugin-sdk@0.0.2-alpha.102
+
 ## 0.0.2-alpha.101
 
 ### Patch Changes

@@ -205,6 +205,7 @@ const READS = [
   "codemods",
   "codemods run",
   "commands",
+  "completion",
   "events",
   "events report",
   "generate:schema",

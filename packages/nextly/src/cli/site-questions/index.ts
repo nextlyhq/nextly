@@ -52,7 +52,7 @@ export type TerminalAnswer = string | null | typeof INTERRUPTED;
 export interface AskFacts {
   /** `canPrompt`: standard input and output are terminals, outside CI, without `--non-interactive`. */
   readonly canPrompt: boolean;
-  /** The agent the site names the run's credential for (an agent pass), or null. */
+  /** The agent the site names the run's credential for (an agent pass or a marked key), or null. */
   readonly siteAgent: string | null;
   /** The coding agent detected running the command line, or null. */
   readonly localAgent: string | null;

@@ -250,6 +250,15 @@ export interface SaveComponentDataParams {
    * than dropped or hashed. Absent for every other write.
    */
   exact?: boolean;
+
+  /**
+   * The write of the part every language shares, on its own: each instance's
+   * shared values and its structures are stored, and no language's text. A
+   * text this write holds, or leaves out, inside a group or a repeater says
+   * nothing about the one a language keeps there. Absent for every other
+   * write, in which a text left out of a group or a row it sends is emptied.
+   */
+  sharedPartAlone?: boolean;
 }
 
 /**
@@ -364,6 +373,8 @@ interface WriteScope {
   ) => Promise<Record<string, unknown>[]>;
   /** A restore's write: see {@link SaveComponentDataParams.exact}. */
   exact?: boolean;
+  /** See {@link SaveComponentDataParams.sharedPartAlone}. */
+  sharedPartAlone?: boolean;
 }
 
 const writeScope = new AsyncLocalStorage<WriteScope>();
@@ -459,7 +470,10 @@ function keptInstanceId(given: unknown): string | undefined {
 function newWriteScope(
   executor: unknown,
   access: FieldGroupWriteAccess,
-  connection: Pick<WriteScope, "locale" | "select" | "exact">
+  connection: Pick<
+    WriteScope,
+    "locale" | "select" | "exact" | "sharedPartAlone"
+  >
 ): WriteScope {
   // One grants resolver for the whole write, read on its own connection, so
   // every instance it judges reads the caller's roles once.
@@ -488,29 +502,29 @@ function rememberStored(rows: ComponentRow[]): ComponentRow[] {
 }
 
 /**
- * The container fields (groups and repeaters) a stored row holds, by field
- * name and parsed from their JSON columns, or nothing when it holds none.
+ * The container fields (groups and repeaters) of a stored instance's values, by
+ * field name and opened, or nothing when it holds none.
  */
 function storedContainers(
-  row: Record<string, unknown> | undefined,
+  instance: Record<string, unknown>,
   fields: readonly FieldConfig[]
 ): Record<string, unknown> | undefined {
-  if (!row) return undefined;
   const found: Record<string, unknown> = {};
   // A named group or repeater inside a group with no name is a column of this row too
   // (`fieldsStoredOnRow`), so its stored value is found as one beside the group is.
   for (const field of fieldsStoredOnRow(fields)) {
     const name = containerName(field);
     if (name === undefined) continue;
-    const value = parsedColumn(row[toSnakeCase(name)]);
+    const value = parsedColumn(instance[name]);
     if (value !== undefined) found[name] = value;
   }
   return Object.keys(found).length > 0 ? found : undefined;
 }
 
 /**
- * Every value an instance's own row holds of `fields`, by field name: a container opened from its
- * JSON column, any other value as stored, a null as null, as a read of it serves them.
+ * Every value an instance's own row holds of `fields`, by field name, as a row read through its
+ * registered table has them: a container opened from its JSON column, any other value as stored, a
+ * null as null, as a read of it serves them.
  */
 function storedFieldValues(
   row: Record<string, unknown> | undefined,
@@ -521,7 +535,7 @@ function storedFieldValues(
   for (const field of fieldsStoredOnRow(fields)) {
     const name = (field as { name?: unknown }).name;
     if (typeof name !== "string") continue;
-    const column = row[toSnakeCase(name)];
+    const column = row[name];
     const value =
       column === null || containerName(field) === undefined
         ? column
@@ -940,7 +954,10 @@ export class FieldGroupMutationService extends BaseService {
     return {
       schema: shaped,
       main,
-      companion: this.serializeCompanionValues(companion, shaped, meta.fields),
+      companion:
+        writeScope.getStore()?.sharedPartAlone === true
+          ? {}
+          : this.serializeCompanionValues(companion, shaped, meta.fields),
       sharedStructures,
       companionExists,
     };
@@ -1303,6 +1320,7 @@ export class FieldGroupMutationService extends BaseService {
       select: (tableName: string, options: SelectOptions) =>
         tx.select<Record<string, unknown>>(tableName, options),
       exact: params.exact === true,
+      sharedPartAlone: params.sharedPartAlone === true,
     };
     await writeScope.run(
       newWriteScope(tx.getDrizzle(), params.access, connection),
@@ -3075,6 +3093,7 @@ export class FieldGroupMutationService extends BaseService {
         // the floor leaves those to the row, as the entry gate judged them.
         ...(assembledFromStorage ? { assembledFromStorage: true } : {}),
         componentFields: nested,
+        fieldGroupRow: true,
         // A field type that reads the library judges this instance with the
         // host write's context, as it judges the host's own field.
         ...instanceValidationWrite(write, componentFields),
@@ -3314,26 +3333,19 @@ export class FieldGroupMutationService extends BaseService {
   }
 
   /**
-   * What a stored instance's container fields hold, by field name: from its
-   * own row, and, for a translated container, from its companion row in the
-   * write's language, since that is the value the write replaces whole.
+   * What a stored instance's container fields hold, by field name, since a
+   * write replaces each whole: the values every language shares and the text
+   * of the write's own, put together as `storedInstance` puts them.
    */
   private async storedContainerValues(
     slug: string,
     instanceId: string,
     componentFields: readonly FieldConfig[]
   ): Promise<Record<string, unknown> | undefined> {
-    const scope = writeScope.getStore();
-    const own = storedContainers(
-      scope?.stored.get(instanceId),
+    return storedContainers(
+      await this.storedInstance(slug, instanceId, componentFields),
       componentFields
     );
-    const translated = await this.translatedContainers(
-      slug,
-      instanceId,
-      componentFields
-    );
-    return own || translated ? { ...own, ...translated } : undefined;
   }
 
   /**
@@ -3369,22 +3381,6 @@ export class FieldGroupMutationService extends BaseService {
       });
     }
     return instance;
-  }
-
-  /**
-   * The translated containers a localized field group's stored instance holds
-   * on its companion row in the write's language, or nothing where it has
-   * none.
-   */
-  private async translatedContainers(
-    slug: string,
-    instanceId: string,
-    componentFields: readonly FieldConfig[]
-  ): Promise<Record<string, unknown> | undefined> {
-    return storedContainers(
-      (await this.translatedRow(slug, instanceId, componentFields))?.row,
-      componentFields
-    );
   }
 
   /**
