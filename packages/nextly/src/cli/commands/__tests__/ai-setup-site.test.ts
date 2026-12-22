@@ -287,7 +287,10 @@ describe("nextly ai setup --site", () => {
 });
 
 describe("nextly ai status --site", () => {
-  const context = { options: { cwd: "/home/you/app" } } as CommandContext;
+  const context = {
+    cwd: "/home/you/app",
+    options: { cwd: "/home/you/app" },
+  } as CommandContext;
 
   it("reads the site's settings summary through its door", async () => {
     const { site, runs } = liveSite(summary());

@@ -36,6 +36,7 @@ import type {
 import type { OperationRunOutcome } from "../../../operations/run/request";
 import { NextlyError } from "../../../errors/nextly-error";
 import { CliError } from "../../errors";
+import type { RunOutcome } from "../../render/json-document";
 import { createLogger } from "../../utils/logger";
 import {
   afterAddEnvironment,
@@ -968,11 +969,7 @@ describe("nextly ai setup's output", () => {
   it.each(["text", "json"] as const)(
     "carries no part of the key, in %s, through stdin, the prompt, and a refusal",
     async mode => {
-      const runs: (() => Promise<{
-        exitCode: number;
-        result: AISetupReport | null;
-        errors?: unknown[];
-      }>)[] = [
+      const runs: (() => Promise<RunOutcome<AISetupReport>>)[] = [
         () =>
           runSetup(
             { keyStdin: true, yes: true },

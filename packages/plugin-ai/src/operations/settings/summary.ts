@@ -1,11 +1,11 @@
+import type { AI_SETTINGS_SUMMARY_SCHEMA } from "@nextlyhq/plugin-sdk";
 import {
   AI_MODEL_ROLES,
   type AIModelRole,
   type AISettingsBudget,
-  type AISettingsProviderKind,
   type AISettingsRole,
-  type AISettingsSummary,
 } from "nextly/ai-contract";
+import type { z } from "zod";
 
 import { budgetStatuses, budgetsInMonth } from "../../budgets/status";
 import { budgetsToReplace } from "../../budgets/store";
@@ -18,6 +18,13 @@ import { readTestedModels } from "../../roles/tested";
 import type { AIRuntime } from "../../runtime";
 
 import type { SettingsSite } from "./started";
+
+/**
+ * The summary as core's own schema reads it, the `ai.settings` operation's
+ * output; core checks that this shape is an `AISettingsSummary` too, so the
+ * provider's `settings()` and the operation answer one shape.
+ */
+type SettingsSummary = z.output<typeof AI_SETTINGS_SUMMARY_SCHEMA>;
 
 /** The package's import line, as a config names it. */
 const IMPORT_LINE = 'import { ai } from "@nextlyhq/plugin-ai";';
@@ -43,7 +50,7 @@ const NEEDS: Readonly<Record<AIProviderKind, string>> = {
  * it: whether a key alone sets it up, and the lines that name it in the
  * config, which setup prints for the person to add.
  */
-function kindsOf(): AISettingsProviderKind[] {
+function kindsOf(): SettingsSummary["kinds"] {
   return AI_PROVIDER_KINDS.map(kind => ({
     kind,
     keyOnly: NEEDS[kind] === "",
@@ -138,7 +145,7 @@ export async function settingsSummary(
   runtime: AIRuntime,
   site: SettingsSite,
   now: Date = new Date()
-): Promise<AISettingsSummary> {
+): Promise<SettingsSummary> {
   const month = monthOf(now);
   const keys = await site.keys.views();
   const [spent] = await monthSpends(site.db, month, [{ kind: "site" }]);

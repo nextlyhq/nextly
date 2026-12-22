@@ -10,7 +10,9 @@
  * a settings operation exposed to chat apps, a key taken as a plain field (a `--key` flag), and
  * the operations never reaching the plugin's contributions.
  */
+import { AI_SETTINGS_SUMMARY_SCHEMA } from "@nextlyhq/plugin-sdk";
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
 
 import { aiPlugin } from "../../plugin";
 
@@ -114,10 +116,11 @@ describe("the settings summary operation's published output", () => {
   it("describes every field a summary carries, kinds included, as core reads it", async () => {
     const show = contributed().find(op => op.id === "ai.settings");
     if (show === undefined) throw new Error("not contributed");
-    const json = show.output["~standard"].jsonSchema?.output({
-      target: "draft-2020-12",
-    }) as { properties?: Record<string, unknown> } | undefined;
-    expect(Object.keys(json?.properties ?? {}).sort()).toEqual(
+    // Core's own schema, so the operation's output and core's reading can't
+    // drift apart; and that schema publishes every field a summary carries.
+    expect(show.output).toBe(AI_SETTINGS_SUMMARY_SCHEMA);
+    const json = z.toJSONSchema(AI_SETTINGS_SUMMARY_SCHEMA, { io: "output" });
+    expect(Object.keys(json.properties ?? {}).sort()).toEqual(
       Object.keys(SUMMARY).sort()
     );
     const checked = await show.output["~standard"].validate(SUMMARY);

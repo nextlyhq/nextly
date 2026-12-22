@@ -1175,7 +1175,7 @@ function forwardedFlags(
 ): string[] {
   return [
     "--cwd",
-    context.options.cwd,
+    context.cwd,
     ...(context.options.config === undefined
       ? []
       : ["--config", context.options.config]),
@@ -1196,7 +1196,7 @@ function realDeps(
   mode: OutputMode,
   asker: SetupAsker
 ): SetupDeps {
-  const root = resolve(context.options.cwd);
+  const root = resolve(context.cwd);
   const own = async <R>(args: string[], input?: string) =>
     (await import("./plugins-update/own-process")).inItsOwnProcess<R>(
       args,
@@ -1210,7 +1210,7 @@ function realDeps(
     ...(provider === undefined ? [] : ["--option", `provider=${provider}`]),
     "--json",
     "--cwd",
-    context.options.cwd,
+    context.cwd,
     ...(context.options.config === undefined
       ? []
       : ["--config", context.options.config]),
@@ -1340,7 +1340,7 @@ export async function aiSetupAction(
           asker,
           env: process.env,
           readStdin: () => readFileSync(0, "utf8"),
-          site: await reachAILiveSite(target.name, context.options.cwd),
+          site: await reachAILiveSite(target.name, context.cwd),
         });
       }
       return runSetup(options, realDeps(options, context, mode, asker));

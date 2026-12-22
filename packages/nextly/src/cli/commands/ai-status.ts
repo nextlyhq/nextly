@@ -556,7 +556,7 @@ export async function statusOnSite(
   context: CommandContext,
   reach: typeof reachAILiveSite = reachAILiveSite
 ): Promise<AIStatusReport> {
-  const site = await reach(name, context.options.cwd);
+  const site = await reach(name, context.cwd);
   const base = {
     target: "site" as const,
     site: site.host,

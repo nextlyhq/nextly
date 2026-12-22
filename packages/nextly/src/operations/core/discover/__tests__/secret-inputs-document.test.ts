@@ -14,7 +14,11 @@ import { z } from "zod";
 import { addInputFlags } from "../../../../cli/render/input-flags";
 import { writeOperation } from "../../../__tests__/fixtures";
 import { assembleOperationList } from "../../../list";
-import { commandsDocumentJsonSchema, operationEntry } from "../document";
+import {
+  commandsDocumentJsonSchema,
+  operationEntry,
+  type CommandEntry,
+} from "../document";
 
 const EXAMPLE_VALUE = "EXAMPLE-VALUE-NOT-A-KEY";
 
@@ -38,7 +42,13 @@ async function entry() {
   });
   const op = list.byId("widgets.keys-save");
   if (op === undefined) throw new Error("not listed");
-  return operationEntry(op);
+  return operationOf(operationEntry(op));
+}
+
+/** `entry` as an operation's entry, the only kind that carries secret inputs. */
+function operationOf(entry: CommandEntry) {
+  if (entry.kind !== "operation") throw new Error("not an operation entry");
+  return entry;
 }
 
 describe("a secret input in the commands document", () => {
@@ -69,7 +79,7 @@ describe("a secret input in the commands document", () => {
       .map(option => option.long)
       .filter(flag => flag?.endsWith("-stdin"));
     expect(declared).toEqual(["--secret-stdin"]);
-    expect(operationEntry(op).secretInputs).toEqual([
+    expect(operationOf(operationEntry(op)).secretInputs).toEqual([
       { field: "api_key", stdinFlag: "--secret-stdin", env: "WIDGETS_TOKEN" },
     ]);
   });
