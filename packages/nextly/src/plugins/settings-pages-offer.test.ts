@@ -6,6 +6,8 @@
  */
 import { describe, expect, it } from "vitest";
 
+import { holdsWidgetPermission } from "../domains/widgets/gate";
+
 import type { PluginAdminMeta } from "./admin-meta";
 import { offerSettingsPages } from "./settings-pages-offer";
 
@@ -44,11 +46,17 @@ function meta(): PluginAdminMeta {
   } as unknown as PluginAdminMeta;
 }
 
+/**
+ * The reader's `holds`, built as production builds it: the widget gate over
+ * verdicts for the slugs the reader holds. So a page's permission reaches the
+ * gate in the form the gate reads, or the page is withheld here too.
+ */
 const holding =
   (...held: string[]) =>
   (required: unknown) =>
-    (Array.isArray(required) ? required : [required]).some(each =>
-      held.includes(each as string)
+    holdsWidgetPermission(
+      required,
+      new Map(held.map(slug => [slug, true] as const))
     );
 
 describe("the pages a plugin hosts in Settings, as one reader is sent them", () => {
