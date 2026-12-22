@@ -849,8 +849,9 @@ export function isEmptyRequiredValue(value: unknown): boolean {
  * field inside it refused every later save of those entries, though nobody had asked for the group.
  * An optional group with nothing in it is absent instead, so its fields are required once it holds
  * a value; a field that requires the group requires its fields always. A list's row is never
- * absent: someone added it. Exported because the instance write and the entry's own walk both
- * judge field-group instances, and both ask this one question.
+ * absent: someone added it. Exported because three steps ask this one question: a held change
+ * leaves out a new instance nobody filled in, the instance write leaves one absent, and the entry's
+ * own walk asks nothing of one held in a group or repeater.
  */
 export function untouchedOptionalInstance(
   field: ValidatableField & { repeatable?: unknown },
@@ -1681,10 +1682,6 @@ async function validateContainedComponents(
         : undefined);
     const own = slug ? resolve(slug) : undefined;
     if (!slug || !own) continue;
-    // Asked of the instance as it is held, before its defaults are filled in below.
-    const nothingRequired = requiredWaitsFor(
-      untouchedOptionalInstance(field, instance, own)
-    );
     // Judged with its declared defaults filled, as the component write fills a
     // new instance's before judging it, so a required child the caller left to
     // its default is not refused. Filled on a copy: validation reports, and
@@ -1696,6 +1693,10 @@ async function validateContainedComponents(
     // defaults filled only to judge it, so they are filled again here.
     const storedRow =
       options.judgeComponentInstances === true && !options.insideContainer;
+    // One held in a group or repeater that nobody filled in asks for nothing: it is stored as sent,
+    // in that container's value. A stored row is judged as stored, its required fields included:
+    // the write leaves a new one nobody filled in absent, so one going live was written.
+    const nothingRequired = requiredWaitsFor(storedRow, field, instance, own);
     if (!storedRow) {
       applyFieldDefaults(filled, own, getFieldFunctions("fieldGroup", slug));
     }
@@ -1724,11 +1725,19 @@ async function validateContainedComponents(
   }
 }
 
-/** The options that spare an untouched instance its required rules, where it is one. */
-export function requiredWaitsFor(
-  untouched: boolean
+/**
+ * The options that spare an instance held in a group or repeater its required rules where nobody
+ * filled it in. A stored row (`storedRow`) is spared nothing.
+ */
+function requiredWaitsFor(
+  storedRow: boolean,
+  field: ValidatableField,
+  instance: unknown,
+  own: readonly ValidatableField[]
 ): Pick<ValidateEntryOptions, "untouchedInstance"> {
-  return untouched ? { untouchedInstance: true } : {};
+  return !storedRow && untouchedOptionalInstance(field, instance, own)
+    ? { untouchedInstance: true }
+    : {};
 }
 
 /**

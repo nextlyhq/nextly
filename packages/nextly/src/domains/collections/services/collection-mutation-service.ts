@@ -319,6 +319,7 @@ import {
   type FieldGroupWriteAccess,
 } from "../../field-groups/services/field-group-mutation-service";
 import { referencedFieldGroupFields } from "../../field-groups/storage/field-group-field-type";
+import { withoutUntouchedNewInstances } from "../../field-groups/untouched-new-instances";
 import {
   isFieldLocalized,
   resolveLocalizedFieldNames,
@@ -18894,8 +18895,24 @@ export class CollectionMutationService extends BaseService {
     // shape. `patchedDocument` overlaid the current patch onto the live
     // relations and REPLACED a single component whole, so a partial
     // patch is captured here (touched keys only) and merged onto the
-    const { draftDocument: accumulated, replaces } =
-      await this.buildAccumulatedDraft(tx, ctx, existingDraft);
+    const { draftDocument: built, replaces } = await this.buildAccumulatedDraft(
+      tx,
+      ctx,
+      existingDraft
+    );
+    // A new field-group instance nobody filled in is left out of the held change, in both
+    // layouts, before anything else reads it: nothing of it is recorded, judged or published.
+    const accumulated = await withoutUntouchedNewInstances(built, {
+      // The stored definitions, read as the config shape the field-group walks take.
+      fields: fields as unknown as FieldConfig[],
+      replaces,
+      live:
+        existingDraft === undefined
+          ? undefined
+          : () => this.liveDocumentOf(tx, ctx),
+      fieldsOf: slug =>
+        this.fieldGroupDataService?.getComponentFields(slug, tx.getDrizzle()),
+    });
     // Kept by part, each field-group list instance the save holds is named by an id before the
     // save is recorded, answered or split, so its text is kept by that id in every copy.
     const draftDocument = parts ? withRowIds(accumulated, fields) : accumulated;

@@ -32,7 +32,6 @@ import {
 import {
   isNotAnEntryWrite,
   NOT_AN_ENTRY_WRITE,
-  requiredWaitsFor,
   untouchedOptionalInstance,
   validateEntryData,
   type EntryWriteContext,
@@ -3170,10 +3169,11 @@ export class FieldGroupMutationService extends BaseService {
 
   /**
    * Judges a field's one instance before its write ({@link prepareInstanceForWrite}) and says
-   * whether to write it. A new one nobody filled in (no stored row, no id of its own, which a part
-   * of a held change carries, and nothing but blanks and defaults) is judged as any new instance
-   * is and stays absent where only required fields it leaves empty refuse it; any other untouched
-   * instance is judged with nothing in it required.
+   * whether to write it. A new one nobody filled in (no stored row, no id of its own, and nothing
+   * but blanks and defaults) is judged as any new instance is and stays absent where only required
+   * fields it leaves empty refuse it. Every other instance is judged and written as sent: one with
+   * an id may be a part of a held change whose text another language's change lays on it, which
+   * this write cannot see, so it is never left out here.
    */
   private judgeOneInstance(args: {
     data: ComponentInstanceData;
@@ -3198,9 +3198,7 @@ export class FieldGroupMutationService extends BaseService {
         args.slug,
         args.storedId,
         args.write,
-        args.assembledFromStorage,
-        undefined,
-        fresh ? undefined : args.placedBy
+        args.assembledFromStorage
       )
     );
   }
@@ -3268,18 +3266,8 @@ export class FieldGroupMutationService extends BaseService {
      * The field rules' operation where it is not `mode`'s: an instance put in place of a field's
      * one stored instance is a new row, judged by the field group's update rules.
      */
-    rulesAs?: "update",
-    /**
-     * The field holding the instance, where it is the one instance a field holds: one nobody
-     * filled in of a field that does not require it counts as absent
-     * ({@link untouchedOptionalInstance}), so nothing in it is required. A list's rows leave it out.
-     */
-    placedBy?: FieldGroupFieldConfig
+    rulesAs?: "update"
   ): Promise<void> {
-    // Asked of the instance as it was sent, before anything below fills or reduces it.
-    const untouched =
-      placedBy !== undefined &&
-      untouchedOptionalInstance(placedBy, instance, componentFields);
     // As a restore's write judges it, where it is one (`judgingOf`), and with
     // what the field rules would change in silence refused there.
     const {
@@ -3344,7 +3332,6 @@ export class FieldGroupMutationService extends BaseService {
         ...(assembledFromStorage ? { assembledFromStorage: true } : {}),
         componentFields: nested,
         fieldGroupRow: true,
-        ...requiredWaitsFor(untouched),
         // A field type that reads the library judges this instance with the
         // host write's context, as it judges the host's own field.
         ...instanceValidationWrite(write, componentFields),
@@ -3974,8 +3961,7 @@ export class FieldGroupMutationService extends BaseService {
         existingEntry ? instanceId : undefined,
         args.write,
         args.assembledFromStorage,
-        replacesTheOne ? "update" : undefined,
-        fresh ? undefined : args.field
+        replacesTheOne ? "update" : undefined
       )
     );
     if (!written) return null;

@@ -8,6 +8,10 @@
  * defaults counts as absent, as an optional group with nothing in it is: its fields' required
  * rules apply once it holds a value, or when the field placing the group is itself required.
  *
+ * A new instance nobody filled in is left out: the write leaves it absent, and a held change drops
+ * it, so both storage settings publish nothing for it. An instance already stored, or one another
+ * language has filled in, is judged as before.
+ *
  * Both storage settings, an entry and a Single, and both saves: saved published, and held then
  * published.
  */
@@ -15,6 +19,8 @@
 process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
   "test-secret-must-be-at-least-32-characters-long!!";
+
+import { randomUUID } from "node:crypto";
 
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 
@@ -25,6 +31,8 @@ import {
   defineFieldGroup,
   defineSingle,
   fieldGroup,
+  number,
+  select,
   text,
 } from "../../../config";
 import { describeEachDialectAndStorage } from "../../../plugins/__tests__/helpers/dialect-matrix";
@@ -33,6 +41,8 @@ import {
   type TestNextly,
 } from "../../../plugins/test-nextly";
 import { perLanguageStorageEnabled } from "../../i18n/per-language-storage";
+
+import { writeFieldGroupType } from "../storage/field-group-type-key";
 
 import { documentRequests, one, type Doc } from "./helpers/document-requests";
 
@@ -46,6 +56,9 @@ const UNTOUCHED = {
   shown: false,
   featured: true,
 };
+
+/** A number and a choice, both required, as the form seeds them: empty. */
+const UNTOUCHED_TALLY = { amount: null, choice: null, caption: "" };
 
 type FormSeed = (fields: unknown[], stored?: Doc) => Doc;
 
@@ -85,6 +98,10 @@ describeEachDialectAndStorage(
         fields: [
           text({ name: "title" }),
           fieldGroup({ name: "hero", component: "blurb" }),
+          // Required fields with no text to blank: a number and a choice, seeded empty.
+          fieldGroup({ name: "stats", component: "tally" }),
+          // A field offering several field groups, holding one instance.
+          fieldGroup({ name: "lead", components: ["blurb", "tally"] }),
         ],
       };
       t = await createTestNextly({
@@ -102,6 +119,22 @@ describeEachDialectAndStorage(
               checkbox({ name: "featured", defaultValue: true }),
             ],
           }),
+          defineFieldGroup({
+            slug: "tally",
+            localized: true,
+            fields: [
+              number({ name: "amount", required: true }),
+              select({
+                name: "choice",
+                required: true,
+                options: [
+                  { label: "One", value: "one" },
+                  { label: "Two", value: "two" },
+                ],
+              }),
+              text({ name: "caption" }),
+            ],
+          }),
         ],
         collections: [
           defineCollection({ slug: "untouched_pages", ...shape }),
@@ -116,7 +149,7 @@ describeEachDialectAndStorage(
           }),
         ],
         // A Single of its own for each case, so no case starts from another's held change.
-        singles: [1, 2, 3, 4].map(n =>
+        singles: [1, 2, 3, 4, 5, 6].map(n =>
           defineSingle({ slug: `untouched_home_${n}`, ...shape })
         ),
         localization: { locales: ["en", "de"], defaultLocale: "en" },
@@ -192,21 +225,8 @@ describeEachDialectAndStorage(
         expect(answer.status, JSON.stringify(answer.json)).toBe(200);
         const live = await by.read(path, "en");
         expect(live.title).toBe("after");
-        const hero = one(live.hero);
-        if (!perLanguageStorage) {
-          // Kept whole, the held instance is new and nobody filled it in: nothing is written.
-          expect(hero).toBeUndefined();
-          return;
-        }
-        // Kept by part, the held instance carries an id of its own, as a part of a held change
-        // does, so it is written, and as the change holds it: nothing in it filled in.
-        expect({
-          kind: hero?.kind ?? "",
-          note: hero?.note ?? "",
-          tone: hero?.tone,
-          shown: hero?.shown,
-          featured: hero?.featured,
-        }).toEqual(UNTOUCHED);
+        // Left out of the held change, so nothing is published for it, in both layouts.
+        expect(one(live.hero)).toBeUndefined();
       });
     }
 
@@ -274,6 +294,107 @@ describeEachDialectAndStorage(
       expect(answer.status, JSON.stringify(answer.json)).toBe(400);
       expect(JSON.stringify(answer.json)).toContain("kind");
     });
+
+    // Required fields a blank cannot fill: left out, nothing reaches their columns.
+    for (const [kind, n] of [
+      ["entry", 5],
+      ["Single", 5],
+    ] as const) {
+      it(`${kind}: a group with a required number and choice, held untouched, then published`, async () => {
+        const path = await existing(kind, n);
+        await by.ok(
+          by.save(path, "en", { title: "after", stats: UNTOUCHED_TALLY })
+        );
+        const answer = await by.publish(path, {
+          locales: ["en"],
+          shared: true,
+        });
+        expect(answer.status, JSON.stringify(answer.json)).toBe(200);
+        const live = await by.read(path, "en");
+        expect(live.title).toBe("after");
+        expect(one(live.stats)).toBeUndefined();
+      });
+    }
+
+    it("entry: a group with a required number and choice, saved published untouched", async () => {
+      const path = await existing("entry", 0);
+      const answer = await by.save(path, "en", {
+        title: "after",
+        stats: UNTOUCHED_TALLY,
+        status: "published",
+      });
+      expect(answer.status, JSON.stringify(answer.json)).toBe(200);
+      expect(one((await by.read(path, "en")).stats)).toBeUndefined();
+    });
+
+    it("entry: a field offering several field groups, its one instance untouched, saves", async () => {
+      const path = await existing("entry", 0);
+      const instance: Record<string, unknown> = { ...UNTOUCHED };
+      writeFieldGroupType(instance, "blurb");
+      const answer = await by.save(path, "en", {
+        title: "after",
+        lead: instance,
+        status: "published",
+      });
+      expect(answer.status, JSON.stringify(answer.json)).toBe(200);
+      expect(one((await by.read(path, "en")).lead)).toBeUndefined();
+    });
+
+    // An id of its own is a part of a held change, or a client naming the instance: it is judged.
+    it("entry: a new instance a client sends with an id and nothing else needs its required field", async () => {
+      const path = await existing("entry", 0);
+      const answer = await by.save(path, "en", {
+        title: "after",
+        hero: { id: randomUUID() },
+        status: "published",
+      });
+      expect(answer.status, JSON.stringify(answer.json)).toBe(400);
+      expect(JSON.stringify(answer.json)).toContain("kind");
+    });
+
+    // A stored instance emptied is not absent: whoever wants it gone removes the group.
+    it("entry: a stored instance cleared to blanks still needs its required field", async () => {
+      const path = await existing("entry", 0);
+      await by.ok(
+        by.save(path, "en", {
+          hero: { ...UNTOUCHED, kind: "Hello" },
+          status: "published",
+        })
+      );
+      const stored = one((await by.read(path, "en")).hero) as Doc;
+      const answer = await by.save(path, "en", {
+        hero: { ...stored, ...UNTOUCHED },
+        status: "published",
+      });
+      expect(answer.status, JSON.stringify(answer.json)).toBe(400);
+      expect(JSON.stringify(answer.json)).toContain("kind");
+      expect(one((await by.read(path, "en")).hero)?.kind).toBe("Hello");
+    });
+
+    // One language has filled the new instance in; another then saves it untouched: the instance
+    // the change holds stays, and the first language's text goes live with it.
+    for (const [kind, n] of [
+      ["entry", 6],
+      ["Single", 6],
+    ] as const) {
+      it(`${kind}: a new instance another language filled in, saved untouched, keeps that language's text`, async () => {
+        const path = await existing(kind, n);
+        // German needs a translation of its own before it can hold a change.
+        await by.ok(
+          by.save(path, "de", { title: "eins", status: "published" })
+        );
+        await by.ok(
+          by.save(path, "en", { hero: { ...UNTOUCHED, kind: "Art" } })
+        );
+        await by.ok(by.save(path, "de", { hero: UNTOUCHED }));
+        const answer = await by.publish(path, {
+          locales: ["en"],
+          shared: true,
+        });
+        expect(answer.status, JSON.stringify(answer.json)).toBe(200);
+        expect(one((await by.read(path, "en")).hero)?.kind).toBe("Art");
+      });
+    }
 
     it("entry: a group its field requires still needs its required field when untouched", async () => {
       const answer = await by.send(
