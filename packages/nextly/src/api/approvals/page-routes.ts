@@ -6,7 +6,11 @@
  * - `POST {api}/approvals/<id>/decision`, `{ approve: boolean }`: approve or
  *   refuse it. An approved request is run at once: a short plan while the
  *   decision is answered, so the answer carries how it ended; a long plan is
- *   let go to its data run, and answered running.
+ *   let go to its data run, and answered running. When the run hands back
+ *   nothing (another runner took the request up first), the answer reads the
+ *   request again, so it says how the request stands rather than how the
+ *   decision left it. Posting an approval again for one the same person
+ *   approved whose run never started resumes it (`runLeftBehind`).
  *
  * A session only: an API key, an agent pass and a command-line sign-in are
  * refused as person-only, whatever they hold, so only the page decides. Its

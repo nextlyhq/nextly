@@ -585,6 +585,31 @@ function OwnRequest({
       {result === null ? null : (
         <ResultBox result={result} extra={extra} focusOn={answered} />
       )}
+      {view.state === "approved" && !view.running ? (
+        // Approved, but its run was never taken up. Approving again resumes
+        // it: the decision route runs an approval the same person left behind.
+        <>
+          {state.sendFailed ? (
+            <p role="alert" className="text-sm leading-5 text-danger-text">
+              It wasn’t started. Check your connection, then try again.
+            </p>
+          ) : null}
+          <Button
+            type="button"
+            className="h-11 justify-center px-3"
+            disabled={busy !== null}
+            onClick={() => onDecide("approve")}
+          >
+            {busy === "approve" ? (
+              <Loader2
+                className="size-4 motion-safe:animate-spin"
+                aria-hidden
+              />
+            ) : null}
+            Start it now
+          </Button>
+        </>
+      ) : null}
       {view.state === "waiting" ? (
         <>
           {state.sendFailed ? (

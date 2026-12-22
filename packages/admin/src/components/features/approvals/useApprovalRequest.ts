@@ -184,9 +184,15 @@ export function useApprovalRequest(id: string): {
   }, [id, attempt]);
 
   // An approved request still running is read again until it ends. A read
-  // that fails leaves the page as it is, and the next one tries again.
+  // that fails leaves the page as it is, and the next one tries again. One
+  // approved but not running was never taken up: reading it again changes
+  // nothing, so the page offers to start it instead.
   const runningView =
-    state.kind === "own" && state.view.state === "approved" ? state.view : null;
+    state.kind === "own" &&
+    state.view.state === "approved" &&
+    state.view.running
+      ? state.view
+      : null;
   useEffect(() => {
     if (runningView === null) return;
     let current = true;

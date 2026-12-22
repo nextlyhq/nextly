@@ -288,6 +288,27 @@ describe("a decision", () => {
   }, 10_000);
 });
 
+describe("an approval whose run never started", () => {
+  it("offers to start it, reads it no more while it waits, and starts it with one approval", async () => {
+    read = () =>
+      Promise.resolve(
+        request({ state: "approved", running: false, ...DECIDED })
+      );
+    open();
+    const box = await resultBox();
+    expect(box).toHaveTextContent("It hasn’t started");
+    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Don’t allow" })).toBeNull();
+    // Nothing is running, so the page doesn't read it again on its own.
+    await act(() => new Promise(resolve => setTimeout(resolve, 3_300)));
+    expect(calls).toEqual(["read req-1"]);
+
+    await userEvent.click(screen.getByRole("button", { name: "Start it now" }));
+    expect(await screen.findByText("Done")).toBeInTheDocument();
+    expect(calls).toEqual(["read req-1", "approve req-1"]);
+  }, 10_000);
+});
+
 describe("a decision made already", () => {
   it("shows the request as it stands, never an error, and says when the tap didn't count", async () => {
     decision = () => Promise.reject(refusal(409, "CONFLICT"));
