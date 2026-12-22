@@ -262,15 +262,17 @@ function throughShell(
 }
 
 /** bash completing `line`, as its completion function sees it: the words it puts in COMPREPLY. */
-function bashCompletes(line: string): string[] {
+function bashCompletes(line: string, command = "nextly"): string[] {
+  // bash hands the function the command word as $1, as it names the command it completes.
   const run = throughShell(
     "bash",
     file => [
       "-c",
-      `source "$1"; COMP_LINE="$2"; COMP_POINT=\${#COMP_LINE}; _nextly_completion; printf '%s\\n' "\${COMPREPLY[@]}"`,
+      `source "$1"; COMP_LINE="$2"; COMP_POINT=\${#COMP_LINE}; _nextly_completion "$3"; printf '%s\\n' "\${COMPREPLY[@]}"`,
       "bash",
       file,
       line,
+      command,
     ],
     "bash"
   );
@@ -361,6 +363,37 @@ describe.skipIf(!installed("bash"))(
       "completes the command after the last control operator: %s",
       line => {
         expect(bashCompletes(line)).toEqual(["sites"]);
+      },
+      NEXTLY_RUN_TIMEOUT
+    );
+
+    // Before nextly on its command: assignments, and prefix commands with their own words.
+    it.each([
+      "NEXTLY_TELEMETRY_DISABLED=1 nextly sit",
+      'A=1 B="x y" nextly sit',
+      "env A=1 nextly sit",
+      "env -i A=1 nextly sit",
+      "command nextly sit",
+      "time nextly sit",
+      "nohup nextly sit",
+      "exec nextly sit",
+    ])(
+      "completes nextly's own words after what comes before it: %s",
+      line => {
+        expect(bashCompletes(line)).toEqual(["sites"]);
+      },
+      NEXTLY_RUN_TIMEOUT
+    );
+
+    it(
+      "finds nextly by the path bash names it by",
+      () => {
+        expect(
+          bashCompletes(
+            "A=1 ./node_modules/.bin/nextly sit",
+            "./node_modules/.bin/nextly"
+          )
+        ).toEqual(["sites"]);
       },
       NEXTLY_RUN_TIMEOUT
     );
