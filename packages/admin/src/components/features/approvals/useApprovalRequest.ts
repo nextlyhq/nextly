@@ -94,9 +94,34 @@ async function answerOf(
     }
     if (isApiError(error) && error.status === 404) return { kind: "not-found" };
     const blocked = choice === "approve" ? blockedBy(error) : null;
-    return blocked === null
-      ? { ...before, sendFailed: true }
-      : { ...before, blocked, sendFailed: false };
+    if (blocked === null) return { ...before, sendFailed: true };
+    return refusedAsItStands(about, blocked, before);
+  }
+}
+
+/**
+ * A refused approval, against the request as it now stands. The route checks
+ * the person may approve before it looks at the request, so a page left open
+ * while the request was decided elsewhere is refused rather than told it was
+ * decided: it is read again, and the refusal is shown only while the request
+ * can still be approved or started.
+ */
+async function refusedAsItStands(
+  about: string,
+  blocked: ApprovalBlocked,
+  before: OwnState
+): Promise<ApprovalPageState> {
+  try {
+    const read = await readApproval(about);
+    if (read.view !== "own") {
+      return { kind: "not-you", signedInAs: read.signedInAs };
+    }
+    const open =
+      read.state === "waiting" || (read.state === "approved" && !read.running);
+    return open ? { ...own(read), blocked, sendFailed: false } : own(read);
+  } catch {
+    // Unread: the refusal is still true of what the page shows.
+    return { ...before, blocked, sendFailed: false };
   }
 }
 

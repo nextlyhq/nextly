@@ -326,7 +326,24 @@ describe("starting an approval that a permission change now blocks", () => {
       await screen.findByText("You can’t start this now")
     ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Start it now" })).toBeNull();
-    expect(calls).toEqual(["read req-1", "approve req-1"]);
+    expect(calls).toEqual(["read req-1", "approve req-1", "read req-1"]);
+  });
+});
+
+describe("a refusal answered for a page that went stale", () => {
+  it("reads the request again and shows how it stands, not the refusal", async () => {
+    open();
+    const approve = await screen.findByRole("button", { name: "Approve" });
+    // Meanwhile it ran from another device, then the permission was removed.
+    decision = () =>
+      Promise.reject(
+        refusal(403, "FORBIDDEN", { approvalBlocked: "permission" })
+      );
+    read = () => Promise.resolve(request({ state: "ran", ...DECIDED }));
+    await userEvent.click(approve);
+    expect(await screen.findByText("Done")).toBeInTheDocument();
+    expect(calls).toEqual(["read req-1", "approve req-1", "read req-1"]);
+    expect(screen.queryByText("You can’t approve this now")).toBeNull();
   });
 });
 
@@ -388,7 +405,13 @@ describe("an approval the server can't take now", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "Don’t allow" }));
     expect(await screen.findByText("Not allowed")).toBeInTheDocument();
-    expect(calls).toEqual(["read req-1", "approve req-1", "refuse req-1"]);
+    // The refusal reads the request again, to show it against how it stands.
+    expect(calls).toEqual([
+      "read req-1",
+      "approve req-1",
+      "read req-1",
+      "refuse req-1",
+    ]);
   });
 
   it.each([
