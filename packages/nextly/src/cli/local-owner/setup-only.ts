@@ -59,6 +59,11 @@ export type CommandKind =
 export const COMMAND_KINDS: Readonly<Record<string, CommandKind>> = {
   add: "setup",
   ai: "setup",
+  // Writes the site's AI settings as the person, who must hold "Manage AI settings"; the package
+  // and the env file it adds first are project work, done by `nextly plugins add` and itself.
+  "ai setup": "person",
+  // Reads the site's AI state as the person; its settings part needs "Manage AI settings".
+  "ai status": "person",
   // Sends requests to the site's AI providers as the person, who must hold "Manage AI settings".
   "ai test": "person",
   build: "setup",

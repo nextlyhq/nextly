@@ -1,0 +1,1311 @@
+/**
+ * `nextly ai setup`: adds AI to the project on this machine in one command.
+ *
+ * In order, each step skipped where it is already done, so running it again
+ * asks only what is still open and changes nothing that is set:
+ *
+ * 1. `@nextlyhq/plugin-ai`, where the project doesn't have it: the provider
+ *    is asked (`--provider`), `nextly plugins add`'s own plan is shown, and
+ *    once approved (`--yes`) the add applies it, putting every file back if
+ *    any step fails. Setup writes no second installer: it runs the add in a
+ *    process of its own, then runs the rest of setup in another, which loads
+ *    the package the add installed.
+ * 2. The provider's key: from the environment where its variable is set;
+ *    otherwise from standard input (`--key-stdin`) or a hidden prompt, and
+ *    written as one line into the project's local environment file, the one
+ *    Next.js reads for local secrets (`.env.local` where there is one, else
+ *    `.env`). An empty `NAME=` line, as `nextly plugins add` writes it, is
+ *    filled in place; a line holding another value is never overwritten;
+ *    every other line is left as it is. A file git tracks or doesn't ignore,
+ *    or a link out of the project, is refused. A key is never a command-line
+ *    argument (`--key` and `--api-key` are refused without echoing them),
+ *    and no mode ever prints one, nor any part of one.
+ * 3. A model for each role, from the AI package's dated proposals for the
+ *    provider (`--role <role>=<model>`, or `--yes` to take the proposals). A
+ *    role the config sets, or one already saved, is left as it is.
+ * 4. A monthly site budget, offered and never set by default (`--budget`,
+ *    `--no-budget`).
+ * 5. Test my key, as `nextly ai test` runs it (`--no-test` skips it).
+ *
+ * The roles and the budget are written through the AI package's settings
+ * operations, on this machine's door, as the local owner, so each is
+ * checked and recorded in the Activity log as every other change is.
+ *
+ * With no terminal, `--non-interactive`, `--json` or a coding agent it asks
+ * nothing: each answer needs its flag, and one missing stops before
+ * anything is changed, naming it. `--dry-run` reads, plans, and says what it
+ * would do: it writes no file, installs nothing, saves no setting and runs
+ * no test (a test spends money).
+ *
+ * Ends 0 when done (or there was nothing to do), 2 when Test my key found a
+ * failure or the run was refused until something named is fixed, 1 when it
+ * couldn't run, 130 when interrupted.
+ *
+ * **Runtime restriction:** CLI-only. Do NOT import from runtime code.
+ *
+ * @experimental
+ * @module cli/commands/ai-setup
+ */
+import { execFileSync } from "node:child_process";
+import {
+  existsSync,
+  lstatSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+
+import type { Command } from "commander";
+
+import {
+  AI_LOCK_OFF,
+  AI_LOCK_VARIABLE,
+  AI_MODEL_ROLES,
+  type AIKeyTestReport,
+  type AIModelRole,
+  type AISettingsSummary,
+  type AIStatus,
+} from "../../domains/ai/ai-contract";
+import { NextlyError } from "../../errors/nextly-error";
+import type { OperationRunOutcome } from "../../operations/run/request";
+import { createContext, type CommandContext } from "../context";
+import { CliError, printCliError } from "../errors";
+import {
+  aiSetupAnswerNeeded,
+  aiSetupEnvFileUnsafe,
+  aiSetupEnvValueDiffers,
+  aiSetupKeyAsArgument,
+  aiSetupKeyShape,
+  aiSetupProviderNeedsConfig,
+  aiSetupSiteHasNoAI,
+  aiSetupTurnedOff,
+} from "../errors/areas/ai";
+import { actingPersonNotPermitted } from "../errors/areas/local-owner";
+import { CLI_ERROR_CODES, type CliErrorCode } from "../errors/registry";
+import { outputModeOf, type OutputMode } from "../render/output-mode";
+import { runRendered, type RunOutcome } from "../render/run-rendered";
+import { agentIn } from "../render/terminal";
+import { exitRun } from "../usage-data/exit";
+import type { Logger } from "../utils/logger";
+
+import { aiRefusalExitStatus, printable, withLocalAISite } from "./ai-status";
+import { testAsPerson } from "./ai-test";
+
+/** The command's words after `nextly`. */
+const COMMAND = ["ai", "setup"] as const;
+
+/** The operation the command will be on the list, as its `--json` names it. */
+const OPERATION = { id: "ai.setup", version: 1 } as const;
+
+/** The package that provides AI. */
+export const AI_PACKAGE = "@nextlyhq/plugin-ai";
+
+/** The permission setup's writes need, as the AI package spells it. */
+const MANAGE_AI_SETTINGS = "manage-ai-settings";
+
+/**
+ * The providers setup sets up end to end: each needs only a key. Any other
+ * kind needs its address or account in the config, so setup prints the lines
+ * to add instead.
+ */
+export const KEY_ONLY_PROVIDERS = [
+  "openai",
+  "anthropic",
+  "google",
+  "mistral",
+  "gateway",
+] as const;
+
+/** The providers that need more than a key, which setup names with their config lines. */
+const CONFIG_PROVIDERS = ["azure", "bedrock", "openai-compatible"] as const;
+
+/** One of {@link KEY_ONLY_PROVIDERS}. */
+type KeyOnlyProvider = (typeof KEY_ONLY_PROVIDERS)[number];
+
+/**
+ * What a key may be, as an environment file holds it safely on one line:
+ * the characters every provider's keys use, nothing an env file would read
+ * as a quote, a comment, a variable or a second line.
+ */
+const KEY_SHAPE = /^[A-Za-z0-9._~+/=:-]{8,1000}$/;
+
+/** The options `nextly ai setup` takes. */
+export interface AISetupOptions {
+  readonly provider?: string;
+  /** `<role>=<model>`, once for each role given. */
+  readonly role?: readonly string[];
+  /** `--budget <usd>`, or false for `--no-budget`. */
+  readonly budget?: string | false;
+  readonly keyStdin?: boolean;
+  /** Commander's `--no-test`: false when given. */
+  readonly test?: boolean;
+  readonly yes?: boolean;
+  readonly dryRun?: boolean;
+  readonly json?: boolean;
+  /** Declared only to be refused: a key is never an argument. */
+  readonly key?: string;
+  readonly apiKey?: string;
+}
+
+/** How a role came out of setup. */
+export interface SetupRole {
+  readonly role: AIModelRole;
+  readonly provider: string | null;
+  readonly model: string | null;
+  /**
+   * `set` by this run; `kept`, saved before; `config`, set in the config,
+   * which setup never changes; `none`, no model for it (the provider
+   * proposes none).
+   */
+  readonly change: "set" | "kept" | "config" | "none";
+}
+
+/**
+ * What `nextly ai setup` reports, text or `--json`. Never a key, its
+ * length, or any part of it.
+ */
+export interface AISetupReport {
+  /** This machine's project, or a saved live site. */
+  readonly target: "local" | "site";
+  /** The live site's host; absent on this machine. */
+  readonly site?: string;
+  readonly dryRun: boolean;
+  /** Whether the AI package was added by this run, and the add's plan where it was planned. */
+  readonly package: {
+    readonly added: boolean;
+    readonly plan: unknown;
+  };
+  readonly provider: { readonly id: string; readonly kind: string } | null;
+  readonly key: {
+    /** The variable the provider's key is read from; null for a kind that needs none. */
+    readonly variable: string | null;
+    readonly source:
+      | "environment"
+      | "env-file"
+      | "stored"
+      | "none"
+      | "not-needed";
+    /** The env file written, where one was. */
+    readonly file: string | null;
+    /** What became of the env file, on this machine; `saved` in a live site's AI settings. */
+    readonly change: "added" | "filled" | "unchanged" | "saved" | null;
+  };
+  readonly roles: readonly SetupRole[];
+  readonly budget: {
+    /** Setup always offers one; none is set by default. */
+    readonly offered: true;
+    readonly siteUsd: string | null;
+    readonly change: "set" | "kept" | "none";
+  };
+  /** Test my key's report; null where it didn't run. */
+  readonly test: AIKeyTestReport | null;
+  readonly nextSteps: readonly string[];
+}
+
+/**
+ * How setup asks a person: the CLI's prompts at a terminal, or a script in
+ * a test. `canAsk` false means nothing is asked and every answer needs its
+ * flag.
+ */
+export interface SetupAsker {
+  readonly canAsk: boolean;
+  select(question: string, choices: readonly string[]): Promise<string>;
+  confirm(question: string): Promise<boolean>;
+  /** A hidden answer: nothing typed is shown. */
+  secret(question: string): Promise<string>;
+  text(question: string, initial?: string): Promise<string>;
+  /** A line for the person, on the terminal; nothing under `--json`. */
+  say(line: string): void;
+}
+
+/** One run of the add's own command, as its `--json` document came back. */
+export interface AddRun {
+  readonly exitCode: number;
+  readonly result: unknown;
+  readonly problem:
+    | {
+        code: string;
+        message: string;
+        cause: string | null;
+        next: string | null;
+      }
+    | undefined;
+}
+
+/** The site on this machine, started, as setup reaches it. */
+export interface SetupSite {
+  /** Core's AI status for the person, with the settings summary where they may see it. */
+  status(): Promise<AIStatus>;
+  /** One of the AI package's settings operations, through this machine's door. */
+  run(
+    operation: string,
+    input: unknown,
+    dryRun: boolean
+  ): Promise<OperationRunOutcome>;
+  /** Test my key, as the person. */
+  test(): Promise<AIKeyTestReport>;
+  /** The person, by name, for a refusal. */
+  readonly person: string;
+}
+
+/** Everything setup reaches outside itself, replaceable in a test. */
+export interface SetupDeps {
+  readonly asker: SetupAsker;
+  /** This process's environment, the project's env files read. */
+  readonly env: Record<string, string | undefined>;
+  /** The whole of standard input. */
+  readStdin(): string;
+  /** The project's folder. */
+  readonly root: string;
+  /** Whether the project has the AI package: in its dependencies and its config. */
+  hasPackage(): boolean;
+  /** The add's plan for the AI package with `provider`, changing nothing. */
+  planAdd(provider: string): Promise<AddRun>;
+  /** The add applied, with `provider`. */
+  applyAdd(provider: string): Promise<AddRun>;
+  /**
+   * The rest of setup, in a process of its own once the add installed the
+   * package, with the run's own flags: its report, or its exit code where it
+   * wrote to the terminal itself.
+   */
+  continueAfterAdd(
+    provider: string,
+    key: string | undefined
+  ): Promise<{
+    exitCode: number;
+    report: AISetupReport | null;
+    problem: AddRun["problem"];
+  }>;
+  /** The site on this machine, started as the local owner, for `work`. */
+  onSite<T>(dryRun: boolean, work: (site: SetupSite) => Promise<T>): Promise<T>;
+  /** Whether git tracks `file` (relative to the root), or doesn't ignore it; null with no git repository. */
+  gitKeeps(file: string): "tracked" | "not-ignored" | null;
+}
+
+// ─── Answers from flags ─────────────────────────────────────────────────────
+
+/** `--role <role>=<model>`, each read and checked, by role. */
+export function rolesFromFlags(
+  given: readonly string[] = []
+): Partial<Record<AIModelRole, string>> {
+  const roles: Partial<Record<AIModelRole, string>> = {};
+  for (const each of given) {
+    const at = each.indexOf("=");
+    const role = at < 0 ? each : each.slice(0, at);
+    const model = at < 0 ? "" : each.slice(at + 1).trim();
+    const known = AI_MODEL_ROLES.find(name => name === role.trim());
+    if (known === undefined || model === "" || model.length > 200) {
+      throw NextlyError.invalidInput({
+        message: `--role takes <role>=<model>, with a role of ${AI_MODEL_ROLES.join(", ")}: "${printable(each).slice(0, 80)}" isn't one.`,
+        logContext: { reason: "ai-setup-role-flag" },
+      });
+    }
+    roles[known] = model;
+  }
+  return roles;
+}
+
+/** `--budget <usd>`: a whole or decimal dollar amount, 0 or more. */
+export function budgetFromFlag(
+  given: string | false | undefined
+): string | undefined {
+  if (given === undefined || given === false) return undefined;
+  const text = given.trim();
+  if (!/^\d{1,9}(\.\d{1,2})?$/.test(text)) {
+    throw NextlyError.invalidInput({
+      message:
+        "--budget takes a dollar amount, such as 20 or 12.50: the monthly site budget in US dollars of estimated cost.",
+      logContext: { reason: "ai-setup-budget-flag" },
+    });
+  }
+  return text;
+}
+
+/** The config lines for a provider setup can't set up with a key alone. */
+export function providerConfigLines(kind: string): string[] {
+  const example: Record<string, string> = {
+    azure: '{ kind: "azure", resourceName: "<your-resource>" }',
+    bedrock: '{ kind: "bedrock", region: "<aws-region>" }',
+    "openai-compatible":
+      '{ kind: "openai-compatible", id: "local", baseURL: "http://localhost:11434/v1" }',
+  };
+  const entry = example[kind] ?? `{ kind: "${kind}" }`;
+  return [
+    'import { ai } from "@nextlyhq/plugin-ai";',
+    "// in defineConfig({ plugins: [...] }):",
+    `ai({ providers: [${entry}] }),`,
+  ];
+}
+
+/** Whether `kind` is one setup sets up with a key alone. */
+function isKeyOnly(kind: string): kind is KeyOnlyProvider {
+  return (KEY_ONLY_PROVIDERS as readonly string[]).includes(kind);
+}
+
+/** The provider setup adds the package with: the flag, or the person's choice. */
+async function providerToAdd(
+  options: AISetupOptions,
+  asker: SetupAsker
+): Promise<KeyOnlyProvider> {
+  let kind = options.provider?.trim();
+  if (kind === undefined || kind === "") {
+    if (!asker.canAsk) {
+      throw aiSetupAnswerNeeded(
+        "which AI provider to use",
+        `--provider <${KEY_ONLY_PROVIDERS.join("|")}>`
+      );
+    }
+    kind = await asker.select("Which AI provider?", [
+      ...KEY_ONLY_PROVIDERS,
+      "other",
+    ]);
+  }
+  if (isKeyOnly(kind)) return kind;
+  throw aiSetupProviderNeedsConfig(
+    (CONFIG_PROVIDERS as readonly string[]).includes(kind)
+      ? `${printable(kind)} needs its address or account in the config, which setup doesn't write.`
+      : kind === "other"
+        ? "Any other provider is named in the config, which setup doesn't write."
+        : `"${printable(kind).slice(0, 40)}" is not a provider setup knows (${KEY_ONLY_PROVIDERS.join(", ")}).`,
+    providerConfigLines(kind === "other" ? "openai-compatible" : kind)
+  );
+}
+
+/** The add's problem as this command's own error, its code kept where it is one of the CLI's. */
+function addProblem(problem: AddRun["problem"], exitCode: number): CliError {
+  const named = problem?.code ?? "";
+  const code: CliErrorCode = Object.hasOwn(CLI_ERROR_CODES, named)
+    ? (named as CliErrorCode)
+    : "PLUGIN_ADD_FAILED";
+  return new CliError(code, {
+    what: printable(
+      problem?.message ??
+        `\`nextly plugins add ${AI_PACKAGE}\` ended with ${exitCode} and said nothing.`
+    ),
+    why: printable(problem?.cause ?? "Every file it changed was put back."),
+    next: printable(
+      problem?.next ??
+        `Run \`nextly plugins add ${AI_PACKAGE}\` yourself to see why, then \`nextly ai setup\` again.`
+    ),
+  });
+}
+
+/** The plan's lines a person reads, from the add's own plan text where its shape is known. */
+async function planLines(plan: unknown): Promise<string[]> {
+  const { PLUGIN_ADD_PLAN_SCHEMA, pluginAddPlanText } = await import(
+    "./plugins-add/plan"
+  );
+  const parsed = PLUGIN_ADD_PLAN_SCHEMA.safeParse(plan);
+  return parsed.success ? pluginAddPlanText(parsed.data) : [];
+}
+
+// ─── The key and the env file ───────────────────────────────────────────────
+
+/** The project's local env file: `.env.local` where there is one, else `.env`. */
+export function localEnvFile(root: string): ".env.local" | ".env" {
+  return existsSync(join(root, ".env.local")) ? ".env.local" : ".env";
+}
+
+/** The line that sets `variable`, as an env file writes it, `export` allowed. */
+function lineFor(variable: string): RegExp {
+  return new RegExp(`^\\s*(?:export\\s+)?${variable}\\s*=(.*)$`);
+}
+
+/** A value as an env file holds it: unquoted, with a trailing comment dropped. */
+function valueOf(raw: string): string {
+  const text = raw.trim();
+  const quoted = /^(['"])(.*)\1$/.exec(text);
+  if (quoted) return quoted[2] ?? "";
+  return text.replace(/\s+#.*$/, "").trim();
+}
+
+/** What writing the key did to the env file. */
+export interface KeyWritten {
+  readonly file: string;
+  readonly change: "added" | "filled" | "unchanged";
+}
+
+/**
+ * Whether `file` may hold a key: not a link out of the project, and kept
+ * out of git (ignored, and not tracked). Refused naming why.
+ */
+function checkEnvFile(
+  root: string,
+  file: string,
+  gitKeeps: SetupDeps["gitKeeps"]
+): void {
+  const path = join(root, file);
+  if (existsSync(path) && lstatSync(path).isSymbolicLink()) {
+    const inside = relative(realpathSync(root), realpathSync(path));
+    if (inside.startsWith("..") || isAbsolute(inside)) {
+      throw aiSetupEnvFileUnsafe(
+        file,
+        "it is a link that leads out of the project"
+      );
+    }
+  }
+  const kept = gitKeeps(file);
+  if (kept === "tracked") throw aiSetupEnvFileUnsafe(file, "git tracks it");
+  if (kept === "not-ignored") {
+    throw aiSetupEnvFileUnsafe(file, "git doesn't ignore it");
+  }
+}
+
+/**
+ * Writes `variable=key` into the project's local env file: fills an empty
+ * `variable=` line in place, adds one at the end where there is none, and
+ * refuses where the line holds another value. Every other line is left as
+ * it is. Written to a file beside it and renamed over it, keeping its mode
+ * (a new file is the owner's alone), so a stop part-way leaves the old file
+ * whole. The key is never printed: a refusal names the file and the variable.
+ */
+export function writeKeyLine(
+  root: string,
+  variable: string,
+  key: string,
+  gitKeeps: SetupDeps["gitKeeps"]
+): KeyWritten {
+  const file = localEnvFile(root);
+  checkEnvFile(root, file, gitKeeps);
+  const path = join(root, file);
+  const before = existsSync(path) ? readFileSync(path, "utf8") : "";
+  const lines = before.split("\n");
+  const at = lines.findIndex(line => lineFor(variable).test(line));
+  let after: string;
+  let change: KeyWritten["change"];
+  if (at >= 0) {
+    const value = valueOf(lineFor(variable).exec(lines[at] ?? "")?.[1] ?? "");
+    if (value === key) return { file, change: "unchanged" };
+    if (value !== "") throw aiSetupEnvValueDiffers(file, variable);
+    lines[at] = `${variable}=${key}`;
+    after = lines.join("\n");
+    change = "filled";
+  } else {
+    const ending = before === "" || before.endsWith("\n") ? "" : "\n";
+    after = `${before}${ending}# Added by nextly ai setup\n${variable}=${key}\n`;
+    change = "added";
+  }
+  const mode = existsSync(path) ? statSync(path).mode & 0o777 : 0o600;
+  const temporary = join(
+    dirname(path),
+    `.${file}.nextly-ai-setup-${process.pid}`
+  );
+  writeFileSync(temporary, after, { mode, flag: "wx" });
+  renameSync(temporary, path);
+  return { file, change };
+}
+
+/** Whether git tracks `file`, or doesn't ignore it, in `root`'s repository; null outside one. */
+export function gitKeepsIn(
+  root: string,
+  file: string
+): "tracked" | "not-ignored" | null {
+  const git = (args: string[]): boolean => {
+    try {
+      execFileSync("git", ["-C", root, ...args], { stdio: "ignore" });
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  if (!git(["rev-parse", "--is-inside-work-tree"])) return null;
+  if (git(["ls-files", "--error-unmatch", "--", file])) return "tracked";
+  return git(["check-ignore", "-q", "--", file]) ? null : "not-ignored";
+}
+
+// ─── The run ────────────────────────────────────────────────────────────────
+
+/** The provider among those the config names that setup sets up. */
+async function configuredProvider(
+  settings: AISettingsSummary,
+  options: AISetupOptions,
+  asker: SetupAsker
+): Promise<AISettingsSummary["providers"][number]> {
+  const providers = settings.providers;
+  const [first] = providers;
+  if (first === undefined) {
+    const kind = options.provider ?? "openai";
+    throw aiSetupProviderNeedsConfig(
+      `${AI_PACKAGE} is added, but nextly.config.ts names no provider.`,
+      [`ai({ provider: "${isKeyOnly(kind) ? kind : "openai"}" }),`]
+    );
+  }
+  const asked = options.provider?.trim();
+  if (asked !== undefined && asked !== "") {
+    const found = providers.find(p => p.id === asked || p.kind === asked);
+    if (found !== undefined) return found;
+    throw aiSetupProviderNeedsConfig(
+      `nextly.config.ts doesn't name "${printable(asked).slice(0, 40)}": adding a provider is done in the config.`,
+      providerConfigLines(asked)
+    );
+  }
+  if (providers.length === 1) return first;
+  if (!asker.canAsk) {
+    throw aiSetupAnswerNeeded(
+      "which of the configured providers to set up",
+      `--provider <${providers.map(p => p.id).join("|")}>`
+    );
+  }
+  const id = await asker.select(
+    "Which provider's key and models?",
+    providers.map(p => p.id)
+  );
+  return providers.find(p => p.id === id) ?? first;
+}
+
+/** The key for `provider`: from the environment, kept as saved, from stdin or the hidden prompt, or none. */
+async function settleKey(
+  provider: AISettingsSummary["providers"][number],
+  options: AISetupOptions,
+  deps: SetupDeps
+): Promise<AISetupReport["key"]> {
+  const variable = provider.variable;
+  if (variable === null) {
+    return { variable, source: "not-needed", file: null, change: null };
+  }
+  const fromEnv = deps.env[variable];
+  if (
+    provider.key === "environment" ||
+    (fromEnv !== undefined && fromEnv !== "")
+  ) {
+    deps.asker.say(`Using ${variable} from the environment.`);
+    return { variable, source: "environment", file: null, change: null };
+  }
+  if (provider.key === "stored") {
+    deps.asker.say(`A key for ${provider.id} is saved in the AI settings.`);
+    return { variable, source: "stored", file: null, change: null };
+  }
+  if (options.dryRun === true) {
+    return {
+      variable,
+      source: "none",
+      file: localEnvFile(deps.root),
+      change: null,
+    };
+  }
+  let key: string | undefined;
+  if (options.keyStdin === true) {
+    key = deps.readStdin().replace(/\r?\n$/, "");
+  }
+  if (key === undefined && deps.asker.canAsk) {
+    key = (
+      await deps.asker.secret(
+        `Paste your ${provider.kind} key for ${variable} (hidden; Enter to skip)`
+      )
+    ).trim();
+  }
+  if (key === undefined || key === "") {
+    return { variable, source: "none", file: null, change: null };
+  }
+  if (!KEY_SHAPE.test(key)) throw aiSetupKeyShape(variable);
+  const written = writeKeyLine(deps.root, variable, key, file =>
+    deps.gitKeeps(file)
+  );
+  // This process's environment too, so the site started here, and Test my
+  // key, read the key just written, as the next start reads the file.
+  deps.env[variable] = key;
+  return {
+    variable,
+    source: "env-file",
+    file: written.file,
+    change: written.change,
+  };
+}
+
+/** The roles setup would set, keep or leave, from the flags and the provider's proposals. */
+async function settleRoles(
+  settings: AISettingsSummary,
+  provider: AISettingsSummary["providers"][number],
+  options: AISetupOptions,
+  asker: SetupAsker
+): Promise<SetupRole[]> {
+  const flagged = rolesFromFlags(options.role);
+  const roles: SetupRole[] = [];
+  const proposed: { role: AIModelRole; model: string }[] = [];
+  for (const role of AI_MODEL_ROLES) {
+    const now = settings.roles[role];
+    if (now?.setIn === "config") {
+      roles.push({
+        role,
+        provider: now.provider,
+        model: now.model,
+        change: "config",
+      });
+      continue;
+    }
+    const asked = flagged[role];
+    if (asked !== undefined) {
+      roles.push({ role, provider: provider.id, model: asked, change: "set" });
+      continue;
+    }
+    if (now !== null) {
+      roles.push({
+        role,
+        provider: now.provider,
+        model: now.model,
+        change: "kept",
+      });
+      continue;
+    }
+    const model = provider.proposed[role];
+    if (model === undefined) {
+      roles.push({ role, provider: null, model: null, change: "none" });
+      continue;
+    }
+    proposed.push({ role, model });
+  }
+  if (proposed.length > 0) {
+    let accept = options.yes === true;
+    if (!accept && asker.canAsk) {
+      asker.say(`Proposed models for ${provider.id}:`);
+      for (const each of proposed)
+        asker.say(`  ${each.role.padEnd(10)} ${each.model}`);
+      accept = await asker.confirm("Use these models?");
+      if (!accept) {
+        for (const each of proposed) {
+          const typed = (
+            await asker.text(
+              `Model for the ${each.role} role (Enter for none)`,
+              each.model
+            )
+          ).trim();
+          each.model = typed;
+        }
+        accept = true;
+      }
+    } else if (!accept) {
+      throw aiSetupAnswerNeeded(
+        "whether to use the proposed models",
+        "--yes to take them, or --role <role>=<model> for each role"
+      );
+    }
+    for (const each of proposed) {
+      roles.push(
+        each.model === ""
+          ? { role: each.role, provider: null, model: null, change: "none" }
+          : {
+              role: each.role,
+              provider: provider.id,
+              model: each.model,
+              change: "set",
+            }
+      );
+    }
+  }
+  // In the roles' own order, whatever order they were settled in.
+  return AI_MODEL_ROLES.flatMap(role =>
+    roles.filter(each => each.role === role)
+  );
+}
+
+/** The site budget: the flag, kept as set, asked, or none. */
+async function settleBudget(
+  settings: AISettingsSummary,
+  options: AISetupOptions,
+  asker: SetupAsker
+): Promise<{ siteUsd: string | null; change: "set" | "kept" | "none" }> {
+  const flagged = budgetFromFlag(options.budget);
+  if (flagged !== undefined) return { siteUsd: flagged, change: "set" };
+  const site = settings.budgets.find(budget => budget.scope === "site");
+  if (site !== undefined) {
+    return {
+      siteUsd: (site.limitMicroUsd / 1_000_000).toFixed(2),
+      change: "kept",
+    };
+  }
+  if (options.budget === false || !asker.canAsk) {
+    return { siteUsd: null, change: "none" };
+  }
+  for (;;) {
+    const typed = (
+      await asker.text(
+        "Monthly site budget in US dollars of estimated cost (Enter for none; none is set by default)"
+      )
+    ).trim();
+    if (typed === "" || typed === "none")
+      return { siteUsd: null, change: "none" };
+    try {
+      return { siteUsd: budgetFromFlag(typed) ?? null, change: "set" };
+    } catch {
+      asker.say(
+        "Give a dollar amount, such as 20 or 12.50, or press Enter for none."
+      );
+    }
+  }
+}
+
+/** A settings operation's outcome, or its error where it didn't run or plan. */
+function settled(outcome: OperationRunOutcome): void {
+  if (outcome.status === "done" || outcome.status === "planned") return;
+  // The run path's own refusal, its error kept as it named it.
+  if (outcome.error instanceof Error) throw outcome.error;
+  throw NextlyError.internal({
+    logContext: { reason: "ai-setup-settings-run", status: outcome.status },
+  });
+}
+
+/** The second half of setup, on the site with the AI package. */
+async function setUpOnSite(
+  options: AISetupOptions,
+  deps: SetupDeps
+): Promise<AISetupReport> {
+  const dryRun = options.dryRun === true;
+  return deps.onSite(dryRun, async site => {
+    const status = await site.status();
+    if (!status.configured) {
+      if (status.reason === "turned-off") throw aiSetupTurnedOff();
+      throw aiSetupProviderNeedsConfig(
+        `${AI_PACKAGE} is installed, but nextly.config.ts doesn't list it.`,
+        [
+          'import { ai } from "@nextlyhq/plugin-ai";',
+          'ai({ provider: "openai" }),',
+        ]
+      );
+    }
+    if (!status.permissions.manage) {
+      throw actingPersonNotPermitted(site.person, COMMAND.join(" "), [
+        MANAGE_AI_SETTINGS,
+      ]);
+    }
+    if (status.settings === undefined) {
+      throw aiSetupSiteHasNoAI("This site", COMMAND.join(" "));
+    }
+    const settings = status.settings;
+    const provider = await configuredProvider(settings, options, deps.asker);
+    const key = await settleKey(provider, options, deps);
+    const roles = await settleRoles(settings, provider, options, deps.asker);
+    const budget = await settleBudget(settings, options, deps.asker);
+    for (const role of roles) {
+      if (role.change !== "set" || role.model === null) continue;
+      settled(
+        await site.run(
+          "ai.roles.set",
+          { role: role.role, provider: provider.id, model: role.model },
+          dryRun
+        )
+      );
+    }
+    if (budget.change === "set" && budget.siteUsd !== null) {
+      settled(
+        await site.run("ai.budgets.set", { siteUsd: budget.siteUsd }, dryRun)
+      );
+    }
+    const runTest = !dryRun && options.test !== false && key.source !== "none";
+    const test = runTest ? await site.test() : null;
+    const nextSteps = [
+      ...(key.source === "none" && key.variable !== null
+        ? [
+            dryRun
+              ? `The key for ${key.variable} would be read from the environment, standard input (--key-stdin) or a hidden prompt, and written to ${key.file ?? ".env"}.`
+              : `Set ${key.variable} in ${localEnvFile(deps.root)} or your environment, then run \`nextly ai test\`.`,
+          ]
+        : []),
+      ...(key.variable !== null
+        ? [
+            `For a deploy, set ${key.variable} in your host's environment settings, never in a committed file.`,
+          ]
+        : []),
+      ...(!runTest && !dryRun && key.source !== "none"
+        ? ["Run `nextly ai test` to test the key and each role's model."]
+        : []),
+      "Check AI anytime with `nextly ai status`.",
+    ];
+    return {
+      target: "local",
+      dryRun,
+      package: { added: false, plan: null },
+      provider: { id: provider.id, kind: provider.kind },
+      key,
+      roles,
+      budget: { offered: true, ...budget },
+      test,
+      nextSteps,
+    };
+  });
+}
+
+/**
+ * The first half, where the project has no AI package: the provider, the
+ * add's plan shown, then, once approved, the add applied in a process of its
+ * own and the rest of setup in another. A dry run shows the plan and stops.
+ */
+async function addThenSetUp(
+  options: AISetupOptions,
+  deps: SetupDeps
+): Promise<RunOutcome<AISetupReport>> {
+  const provider = await providerToAdd(options, deps.asker);
+  // Every answer the rest needs, before anything is changed: with no one to
+  // ask, the plan needs --yes, which also takes the proposed models.
+  if (!deps.asker.canAsk && options.yes !== true && options.dryRun !== true) {
+    throw aiSetupAnswerNeeded(
+      `whether to add ${AI_PACKAGE} as its plan says`,
+      "--yes to apply the plan (see it first with --dry-run)"
+    );
+  }
+  const planned = await deps.planAdd(provider);
+  if (planned.exitCode !== 0 || planned.result === undefined) {
+    throw addProblem(planned.problem, planned.exitCode);
+  }
+  for (const line of await planLines(planned.result)) deps.asker.say(line);
+  if (options.dryRun === true) {
+    return {
+      exitCode: 0,
+      result: {
+        target: "local",
+        dryRun: true,
+        package: { added: false, plan: planned.result },
+        provider: { id: provider, kind: provider },
+        key: { variable: null, source: "none", file: null, change: null },
+        roles: [],
+        budget: {
+          offered: true,
+          siteUsd: budgetFromFlag(options.budget) ?? null,
+          change: "none",
+        },
+        test: null,
+        nextSteps: [
+          `Once ${AI_PACKAGE} is added, setup reads the provider's key, proposes a model for each role and offers a monthly site budget.`,
+        ],
+      },
+    };
+  }
+  const apply =
+    options.yes === true ||
+    (await deps.asker.confirm(`Add ${AI_PACKAGE} as planned?`));
+  if (!apply) {
+    deps.asker.say("Nothing was changed.");
+    return {
+      exitCode: 0,
+      result: {
+        target: "local",
+        dryRun: false,
+        package: { added: false, plan: planned.result },
+        provider: null,
+        key: { variable: null, source: "none", file: null, change: null },
+        roles: [],
+        budget: { offered: true, siteUsd: null, change: "none" },
+        test: null,
+        nextSteps: [`Run \`nextly ai setup\` again to add ${AI_PACKAGE}.`],
+      },
+    };
+  }
+  // Read now, before the add's process starts, which shares no input.
+  const key =
+    options.keyStdin === true
+      ? deps.readStdin().replace(/\r?\n$/, "")
+      : undefined;
+  const applied = await deps.applyAdd(provider);
+  if (applied.exitCode !== 0)
+    throw addProblem(applied.problem, applied.exitCode);
+  deps.asker.say(`${AI_PACKAGE} is added.`);
+  const rest = await deps.continueAfterAdd(provider, key);
+  if (rest.report === null) {
+    if (rest.problem !== undefined && rest.exitCode !== 0) {
+      return {
+        exitCode: rest.exitCode,
+        result: null,
+        errors: [addProblem(rest.problem, rest.exitCode)],
+      };
+    }
+    // The rest wrote to the terminal itself; its code is the run's.
+    return { exitCode: rest.exitCode, result: null, errors: [] };
+  }
+  return {
+    exitCode: rest.exitCode,
+    result: { ...rest.report, package: { added: true, plan: planned.result } },
+  };
+}
+
+/** Whether any check of `report` failed. */
+function anyFailed(report: AIKeyTestReport | null): boolean {
+  return report?.checks.some(check => check.result === "failed") ?? false;
+}
+
+/**
+ * `nextly ai setup`'s run, from its options, over `deps`: its report and
+ * exit code, or the error it ended with.
+ */
+/**
+ * The checks every run makes before anything is read: a key given as an
+ * argument is refused, naming the flag, never the value; and the flags are
+ * read, so a bad one stops a run that has changed nothing.
+ */
+function checkFlags(options: AISetupOptions): void {
+  if (options.key !== undefined) throw aiSetupKeyAsArgument("--key");
+  if (options.apiKey !== undefined) throw aiSetupKeyAsArgument("--api-key");
+  rolesFromFlags(options.role);
+  budgetFromFlag(options.budget);
+}
+
+export async function runSetup(
+  options: AISetupOptions,
+  deps: SetupDeps
+): Promise<RunOutcome<AISetupReport>> {
+  checkFlags(options);
+  if (deps.env[AI_LOCK_VARIABLE]?.trim().toLowerCase() === AI_LOCK_OFF) {
+    throw aiSetupTurnedOff();
+  }
+  if (!deps.hasPackage()) return addThenSetUp(options, deps);
+  const report = await setUpOnSite(options, deps);
+  return { exitCode: anyFailed(report.test) ? 2 : 0, result: report };
+}
+
+// ─── Text ───────────────────────────────────────────────────────────────────
+
+/** The lines a person reads for a report, made from the report alone: never a key. */
+export function setupLines(report: AISetupReport): string[] {
+  const lines: string[] = [];
+  if (report.dryRun) lines.push("Dry run: nothing was changed.");
+  if (report.site !== undefined) lines.push(`Site: ${report.site}`);
+  if (report.package.added) lines.push(`Added ${AI_PACKAGE}.`);
+  if (report.provider !== null) lines.push(`Provider: ${report.provider.id}`);
+  const key = report.key;
+  if (key.variable !== null) {
+    const where =
+      key.source === "environment"
+        ? "from the environment"
+        : key.source === "stored"
+          ? "saved in the AI settings"
+          : key.source === "env-file"
+            ? key.change === "unchanged"
+              ? `already in ${key.file}`
+              : `written to ${key.file}`
+            : "not set yet";
+    lines.push(`Key: ${key.variable}, ${where}`);
+  }
+  if (report.roles.length > 0) {
+    lines.push("Roles");
+    for (const role of report.roles) {
+      const what =
+        role.model === null
+          ? "no model"
+          : `${role.provider ?? ""} · ${role.model}`;
+      const how =
+        role.change === "set"
+          ? report.dryRun
+            ? "would be set"
+            : "set"
+          : role.change === "kept"
+            ? "kept"
+            : role.change === "config"
+              ? "set in config"
+              : "";
+      lines.push(
+        `  ${role.role.padEnd(10)} ${what}${how === "" ? "" : `  (${how})`}`
+      );
+    }
+  }
+  lines.push(
+    `Site budget: ${report.budget.siteUsd === null ? "none" : `$${report.budget.siteUsd} a month`}${report.budget.change === "kept" ? " (kept)" : ""}`
+  );
+  if (report.test !== null) {
+    for (const check of report.test.checks) {
+      const subject =
+        check.kind === "provider"
+          ? `${check.provider} key`
+          : `${check.role ?? ""}${check.fallback ? " (fallback)" : ""} · ${check.provider} · ${check.model ?? ""}`;
+      lines.push(
+        `${check.result === "passed" ? "✓" : check.result === "failed" ? "✗" : "-"} ${subject}: ${check.message}`
+      );
+      if (check.result === "failed" && check.code !== null) {
+        lines.push(
+          `  ${check.code}${check.docs === null ? "" : ` · ${check.docs}`}`
+        );
+      }
+    }
+  }
+  lines.push(...report.nextSteps);
+  return lines.map(printable);
+}
+
+// ─── The command ────────────────────────────────────────────────────────────
+
+/**
+ * Runs setup with `run` and lays it out in `mode`, answering the exit code
+ * to end with.
+ */
+export function runAISetupCommand(args: {
+  mode: OutputMode;
+  logger: Logger;
+  run: () => Promise<RunOutcome<AISetupReport>>;
+}): Promise<number> {
+  return runRendered<AISetupReport>({
+    operation: OPERATION,
+    command: COMMAND,
+    mode: args.mode,
+    run: async () => {
+      try {
+        return await args.run();
+      } catch (error) {
+        return {
+          exitCode: aiSetupExitStatus(error),
+          result: null,
+          errors: [error],
+        };
+      }
+    },
+    renderText: outcome => {
+      if (outcome.result !== null) {
+        for (const line of setupLines(outcome.result)) args.logger.info(line);
+        return;
+      }
+      for (const error of outcome.errors ?? [])
+        printCliError(args.logger, error);
+    },
+  });
+}
+
+/** The codes that refuse until something named is fixed: exit 2. */
+const REFUSALS: ReadonlySet<string> = new Set([
+  "AI_SETUP_KEY_AS_ARGUMENT",
+  "AI_SETUP_ANSWER_NEEDED",
+  "AI_SETUP_KEY_SHAPE",
+  "AI_SETUP_ENV_FILE_UNSAFE",
+  "AI_SETUP_ENV_VALUE_DIFFERS",
+  "AI_SETUP_PROVIDER_NEEDS_CONFIG",
+  "AI_SETUP_SITE_HAS_NO_AI",
+]);
+
+/** The exit code a run that ended with `error` ends with. */
+export function aiSetupExitStatus(error: unknown): 1 | 2 {
+  if (error instanceof CliError && REFUSALS.has(error.code)) return 2;
+  return aiRefusalExitStatus(error);
+}
+
+/** The CLI's own prompts, at the terminal, or none where nothing may be asked. */
+async function terminalAsker(
+  mode: OutputMode,
+  logger: Logger
+): Promise<SetupAsker> {
+  const { canPrompt } = await import("../../domains/schema/migrate/can-prompt");
+  const canAsk =
+    mode === "text" && canPrompt() && (await agentIn(process.env)) === null;
+  const clack = await import("@clack/prompts");
+  const { answered } = await import("../utils/prompt-cancelled");
+  return {
+    canAsk,
+    select: async (message, choices) =>
+      answered(
+        await clack.select({
+          message,
+          options: choices.map(value => ({ value, label: value })),
+        })
+      ),
+    confirm: async message => answered(await clack.confirm({ message })),
+    // Masked: nothing typed is shown.
+    secret: async message => answered(await clack.password({ message })),
+    text: async (message, initial) =>
+      answered(
+        await clack.text({
+          message,
+          ...(initial === undefined ? {} : { initialValue: initial }),
+        })
+      ),
+    say: line => {
+      if (mode === "text") logger.info(printable(line));
+    },
+  };
+}
+
+/** Whether the project lists the AI package in its dependencies and names it in its config. */
+function projectHasPackage(
+  root: string,
+  configPath: string | undefined
+): boolean {
+  try {
+    const manifest = JSON.parse(
+      readFileSync(join(root, "package.json"), "utf8")
+    ) as {
+      dependencies?: Record<string, string>;
+      devDependencies?: Record<string, string>;
+    };
+    const listed =
+      manifest.dependencies?.[AI_PACKAGE] !== undefined ||
+      manifest.devDependencies?.[AI_PACKAGE] !== undefined;
+    if (!listed) return false;
+    const config =
+      configPath ??
+      [
+        "nextly.config.ts",
+        "nextly.config.mts",
+        "nextly.config.js",
+        "nextly.config.mjs",
+      ]
+        .map(name => join(root, name))
+        .find(path => existsSync(path));
+    return (
+      config !== undefined && readFileSync(config, "utf8").includes(AI_PACKAGE)
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** The flags a run in its own process is given, as this run was. */
+function forwardedFlags(
+  options: AISetupOptions,
+  context: CommandContext
+): string[] {
+  return [
+    "--cwd",
+    context.options.cwd,
+    ...(context.options.config === undefined
+      ? []
+      : ["--config", context.options.config]),
+    ...(options.role ?? []).flatMap(role => ["--role", role]),
+    ...(typeof options.budget === "string" ? ["--budget", options.budget] : []),
+    ...(options.budget === false ? ["--no-budget"] : []),
+    ...(options.test === false ? ["--no-test"] : []),
+    ...(options.yes === true ? ["--yes"] : []),
+  ];
+}
+
+/** What a real run reaches: this machine's project, prompts, processes and site. */
+function realDeps(
+  options: AISetupOptions,
+  context: CommandContext,
+  mode: OutputMode,
+  asker: SetupAsker
+): SetupDeps {
+  const root = resolve(context.options.cwd);
+  const own = async <R>(args: string[], input?: string) =>
+    (await import("./plugins-update/own-process")).inItsOwnProcess<R>(
+      args,
+      true,
+      input === undefined ? {} : { input }
+    );
+  const addArgs = (provider: string) => [
+    "plugins",
+    "add",
+    AI_PACKAGE,
+    "--option",
+    `provider=${provider}`,
+    "--json",
+    "--cwd",
+    context.options.cwd,
+    ...(context.options.config === undefined
+      ? []
+      : ["--config", context.options.config]),
+  ];
+  return {
+    asker,
+    env: process.env,
+    readStdin: () => readFileSync(0, "utf8"),
+    root,
+    hasPackage: () => projectHasPackage(root, context.options.config),
+    planAdd: provider => own([...addArgs(provider), "--plan"]),
+    applyAdd: provider => own([...addArgs(provider), "--yes"]),
+    continueAfterAdd: async (provider, key) => {
+      const args = [
+        "ai",
+        "setup",
+        "--provider",
+        provider,
+        ...forwardedFlags(options, context),
+        ...(key === undefined ? [] : ["--key-stdin"]),
+      ];
+      const { inItsOwnProcess } = await import("./plugins-update/own-process");
+      if (mode === "text" && key === undefined) {
+        // It shares the terminal, to ask there, and writes its own report.
+        const run = await inItsOwnProcess<AISetupReport>(args, false);
+        return { exitCode: run.exitCode, report: null, problem: undefined };
+      }
+      // Its document is read back, and written here as this run's own: as
+      // text, or in this run's document. The key goes on its standard input,
+      // which nothing else on the machine can see.
+      const run = await inItsOwnProcess<AISetupReport>(
+        [...args, "--json"],
+        true,
+        {
+          ...(key === undefined ? {} : { input: `${key}\n` }),
+        }
+      );
+      return {
+        exitCode: run.exitCode,
+        report: run.result ?? null,
+        problem: run.problem,
+      };
+    },
+    onSite: (dryRun, work) =>
+      withLocalAISite(
+        context,
+        COMMAND,
+        dryRun ? "plan-only" : "full",
+        async local => {
+          const [
+            { siteOperationList },
+            { getService },
+            { localCaller },
+            { localAndDeployApprovals },
+            { LOCAL_SITE },
+            { SITE_ACTIVITY_LOG },
+            { readThisDatabaseEnvironment },
+          ] = await Promise.all([
+            import("../../api/command-door/site-actor"),
+            import("../../di/service-access"),
+            import("../../operations/run/local-door"),
+            import("../../operations/run/approval"),
+            import("../../operations/run/local-site"),
+            import("../../operations/run/activity"),
+            import("../../domains/environments/this-database"),
+          ]);
+          const here = await readThisDatabaseEnvironment(
+            local.adapter,
+            context.logger
+          );
+          const approval = localAndDeployApprovals({
+            stamp: here.stampUnreadable ? "unreadable" : here.environment,
+            productionDatabase: false,
+          });
+          const caller = localCaller(
+            local.adapter,
+            local.gate,
+            local.loaded.config
+          );
+          return work({
+            person: local.person.name,
+            status: () =>
+              local.nextly.ai.status({
+                user: { id: local.person.userId },
+                settings: true,
+              }),
+            run: async (operation, input, dryRunOnly) =>
+              (await siteOperationList(getService("config"))).run(
+                { operation, input, door: "local", caller, dryRun: dryRunOnly },
+                { approval, site: LOCAL_SITE, activity: SITE_ACTIVITY_LOG }
+              ),
+            test: () =>
+              testAsPerson(local.person, args => local.nextly.ai.test(args)),
+          });
+        }
+      ),
+    gitKeeps: file => gitKeepsIn(root, file),
+  };
+}
+
+/** The action of `nextly ai setup`, loaded when it runs. */
+export async function aiSetupAction(
+  options: AISetupOptions,
+  cmd: Command
+): Promise<void> {
+  const context = createContext(cmd.optsWithGlobals());
+  const mode = outputModeOf(options, process.env);
+  const exitCode = await runAISetupCommand({
+    mode,
+    logger: context.logger,
+    run: async () =>
+      runSetup(
+        options,
+        realDeps(
+          options,
+          context,
+          mode,
+          await terminalAsker(mode, context.logger)
+        )
+      ),
+  });
+  await exitRun(exitCode);
+}

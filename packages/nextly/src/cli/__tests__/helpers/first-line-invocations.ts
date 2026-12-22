@@ -28,6 +28,8 @@ export const FIRST_LINE_ARGUMENTS: Readonly<Record<string, readonly string[]>> =
     add: ["@nextlyhq/plugin-seo"],
     build: [],
     ai: [],
+    "ai setup": ["--provider", "openai", "--yes", "--dry-run"],
+    "ai status": [],
     "ai test": [],
     approvals: [],
     // A request ID as a site makes one; without `--site` the run is refused before anything is read.

@@ -147,6 +147,7 @@ describe("the flag vocabulary", () => {
  */
 const WRITES = [
   "add",
+  "ai setup",
   "approvals reject",
   "build",
   "db:sync",
@@ -203,6 +204,8 @@ const READS = [
   // it and records what it spent; it changes nothing of the site, so a dry
   // run would be a test that tests nothing.
   "ai",
+  // Reads core's AI status and the AI settings' summary; sends nothing to a provider.
+  "ai status",
   "ai test",
   "approvals",
   "approvals get",

@@ -36,6 +36,7 @@ export const READ_ENTITIES: ReadonlyArray<readonly string[]> = [
   ["plugins", "install", "@acme/seo"],
   ["plugins", "uninstall", "@acme/seo"],
   ["ai", "test"],
+  ["ai", "status"],
   ["trash", "list"],
   ["trash", "restore", "an-id"],
   ["trash", "empty"],
@@ -91,6 +92,10 @@ export const NOT_CHECKED: ReadonlyMap<string, string> = new Map([
   ],
   ["add", "edits the configuration, and loads it once edited"],
   ["plugins add", "edits the configuration, and loads it once edited"],
+  [
+    "ai setup",
+    "runs plugins add where the project has no AI package, which checks it, then loads it as ai status does",
+  ],
   [
     "plugins update",
     "reads the project's packages, then runs plugins add, which checks it",

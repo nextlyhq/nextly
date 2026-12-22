@@ -32,6 +32,10 @@ const OWN_EXIT_CODES: Readonly<Record<string, readonly string[]>> = {
   "ai test": [
     "2 a check failed: a key, a model or a budget, each named with what to do",
   ],
+  // `aiSetupExitStatus`: Test my key's failure, and each refusal before anything is changed.
+  "ai setup": [
+    "2 Test my key found a failure, or refused until something named is fixed: a key given as an argument, an answer with no flag, an env file git keeps, a provider the config must name",
+  ],
   // `migrateExitCode`: an edited applied file is told apart from any other
   // failure.
   migrate: ["2 an applied migration file was edited since it ran"],

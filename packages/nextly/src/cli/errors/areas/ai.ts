@@ -25,7 +25,7 @@
  */
 
 import type { NextlyError } from "../../../errors/nextly-error";
-import type { CliErrorParts } from "../cli-error";
+import { CliError, type CliErrorParts } from "../cli-error";
 import { defineCodes } from "../define";
 
 /**
@@ -292,4 +292,120 @@ export const AI_CODES = defineCodes({
       "ai-provider-answer-unreadable"
     ),
   },
+  AI_SETUP_KEY_AS_ARGUMENT: {
+    cause:
+      "`nextly ai setup` was given a key as a command-line argument (`--key` or `--api-key`), which it never takes, so it stopped before anything was changed.",
+  },
+  AI_SETUP_ANSWER_NEEDED: {
+    cause:
+      "`nextly ai setup` ran with no terminal to ask at, or with `--non-interactive`, and an answer it needs had no flag, so it stopped before anything was changed.",
+  },
+  AI_SETUP_KEY_SHAPE: {
+    cause:
+      "`nextly ai setup` was given a key with characters an environment file can't hold safely, or of a length no key has, so nothing was written.",
+  },
+  AI_SETUP_ENV_FILE_UNSAFE: {
+    cause:
+      "`nextly ai setup` would have written a key into an environment file that git tracks or doesn't ignore, or that is a link out of the project, so nothing was written.",
+  },
+  AI_SETUP_ENV_VALUE_DIFFERS: {
+    cause:
+      "`nextly ai setup` found the provider's key variable already holding another value in the project's environment file, which it never overwrites, so nothing was written.",
+  },
+  AI_SETUP_PROVIDER_NEEDS_CONFIG: {
+    cause:
+      "`nextly ai setup` was asked for a provider it can't set up with a key alone, or one the site's config doesn't name, so it printed the config to add and changed nothing more.",
+  },
+  AI_SETUP_TURNED_OFF: {
+    cause:
+      '`nextly ai setup` ran on a site where AI is turned off, by `NEXTLY_AI=off` or `ai: "off"` in its config, so nothing was changed.',
+  },
+  AI_SETUP_SITE_HAS_NO_AI: {
+    cause:
+      "`nextly ai setup` or `nextly ai status` reached a site that offers no AI settings: it has no AI package, or one older than its settings.",
+  },
 });
+
+/** The command's words, as a refusal names it. */
+const SETUP = "`nextly ai setup`";
+
+/**
+ * A key given as an argument, refused naming the flag alone: the value is
+ * never echoed, since it already reached the shell's history.
+ */
+export function aiSetupKeyAsArgument(flag: string): CliError {
+  return new CliError("AI_SETUP_KEY_AS_ARGUMENT", {
+    what: `${SETUP} takes no key on the command line (${flag}), so nothing was changed.`,
+    why: "A command line's words are kept in the shell's history and shown in the process list, where anyone on the machine can read them.",
+    next: "Set the provider's key variable (such as OPENAI_API_KEY) in the environment, pipe the key in with --key-stdin, or leave both out and type it at the hidden prompt. If the key reached your shell history, replace it with the provider.",
+  });
+}
+
+/** An answer with no flag where nothing can be asked, naming what gives it. */
+export function aiSetupAnswerNeeded(question: string, give: string): CliError {
+  return new CliError("AI_SETUP_ANSWER_NEEDED", {
+    what: `${SETUP} needs to know ${question}, and there is no terminal to ask at, so nothing was changed.`,
+    why: "With no terminal, with --non-interactive, or under a coding agent, the command asks nothing and needs a flag for each answer.",
+    next: `Give ${give}, then run it again.`,
+  });
+}
+
+/** A key an environment file can't hold safely, naming the variable alone. */
+export function aiSetupKeyShape(variable: string): CliError {
+  return new CliError("AI_SETUP_KEY_SHAPE", {
+    what: `The key given for ${variable} has characters an environment file can't hold safely, or a length no key has, so nothing was written.`,
+    why: "A key is written as one line, `NAME=value`, which Next.js reads with variable expansion: a space, a quote, a `#`, a `$` or a line break would change what is read. Every provider's keys are letters, digits and `._~+/=:-`.",
+    next: "Copy the key again from the provider's dashboard, with nothing before or after it, and run `nextly ai setup` again.",
+  });
+}
+
+/** An environment file a key must not be written to, and why. */
+export function aiSetupEnvFileUnsafe(file: string, reason: string): CliError {
+  return new CliError("AI_SETUP_ENV_FILE_UNSAFE", {
+    what: `${SETUP} won't write a key into ${file}: ${reason}. Nothing was written.`,
+    why: "A key in a file git keeps is a key in the repository's history, pushed wherever it goes; a link out of the project writes somewhere the project doesn't own.",
+    next: `Add ${file} to .gitignore (or create .env.local, which Next.js reads first and which is ignored by default), or set the key in your shell's environment, then run \`nextly ai setup\` again.`,
+  });
+}
+
+/** A key variable that already holds another value, naming the file and the variable alone. */
+export function aiSetupEnvValueDiffers(
+  file: string,
+  variable: string
+): CliError {
+  return new CliError("AI_SETUP_ENV_VALUE_DIFFERS", {
+    what: `${variable} already holds a different value in ${file}, and ${SETUP} never overwrites one. Nothing was written.`,
+    why: "The line may be a key in use, or one kept on purpose; replacing it could break whatever reads it.",
+    next: `Edit ${variable} in ${file} yourself, or remove the line and run \`nextly ai setup\` again.`,
+  });
+}
+
+/** A provider setup can't do with a key alone, with the config lines to add. */
+export function aiSetupProviderNeedsConfig(
+  what: string,
+  lines: readonly string[]
+): CliError {
+  return new CliError("AI_SETUP_PROVIDER_NEEDS_CONFIG", {
+    what: `${what} Nothing more was changed.`,
+    why: "A provider, and the address it is reached at, are named in the site's config: setup fills in keys, role models and a budget, never the config's providers.",
+    next: `Add this to nextly.config.ts, then run \`nextly ai setup\` again:\n${lines.join("\n")}`,
+  });
+}
+
+/** AI turned off for the site: setup changes nothing. */
+export function aiSetupTurnedOff(): CliError {
+  return new CliError("AI_SETUP_TURNED_OFF", {
+    what: "AI is turned off for this site, so `nextly ai setup` changed nothing.",
+    why: 'AI is turned off by `NEXTLY_AI=off` in the environment or `ai: "off"` in the Nextly config, which wins over everything setup could change.',
+    next: 'Remove `NEXTLY_AI=off` or `ai: "off"` to turn AI on, then run `nextly ai setup` again.',
+  });
+}
+
+/** A live site that offers no AI settings. */
+export function aiSetupSiteHasNoAI(site: string, command: string): CliError {
+  return new CliError("AI_SETUP_SITE_HAS_NO_AI", {
+    what: `${site} offers no AI settings to \`${command}\`: it has no AI package, or one older than its settings' operations. Nothing was changed.`,
+    why: "On a live site, AI's settings are changed through its command door, which offers only the operations its own packages bring.",
+    next: "Adding @nextlyhq/plugin-ai is done in code: run `nextly ai setup` on your machine, deploy, and set the provider's key in your host's environment settings. Then run this again.",
+  });
+}
