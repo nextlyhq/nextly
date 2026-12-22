@@ -5,8 +5,10 @@
  *   protected terms or an instruction is a version of its own, by the
  *   person who saved it, and a save that changes nothing adds no version
  *   and no activity-log row;
- * - read by holders of "Use AI" or "Manage AI settings", changed only by
- *   holders of "Manage AI settings": a person who may use AI, an Editor,
+ * - read in full by holders of "Manage AI settings", and by holders of
+ *   "Use AI" only for the content they may read (no brand voice, no
+ *   terms); changed only by holders of "Manage AI settings": a person who
+ *   may use AI, an Editor,
  *   and a person holding every one of the collection's own permissions
  *   change nothing through the plugin's routes or core's REST API;
  * - 2,000 characters taken and 2,001 refused with a plain message, nothing
@@ -161,7 +163,7 @@ describe.each(getConfiguredTestDialects())(
           ).status
         ).toBe(200);
 
-        const voice = await history(t, "part=brand-voice", usesAI);
+        const voice = await history(t, "part=brand-voice", manager);
         expect(voice.map(v => v.text)).toEqual([
           "Third voice.",
           "Second voice.",
@@ -233,35 +235,121 @@ describe.each(getConfiguredTestDialects())(
     );
 
     it(
-      "lets holders of Use AI or Manage AI settings read every part, and refuses everyone else",
+      "shows a holder of Manage AI settings every part, a holder of Use AI only the instructions for content they may read, and refuses everyone else",
       async () => {
-        const expected = {
+        // An instruction for pages, which only some readers may read.
+        expect(
+          (
+            await t.route("PUT", "/instructions/item", manager, {
+              collection: "pages",
+              text: "Pages speak to first-time visitors.",
+            })
+          ).status
+        ).toBe(200);
+        const limits = {
+          maxLength: 2000,
+          termMaxLength: 100,
+          termsMaxLength: 2000,
+        };
+        const posts = [
+          {
+            collection: "posts",
+            field: null,
+            text: "Posts are read on phones.",
+          },
+          {
+            collection: "posts",
+            field: "body",
+            text: "Bodies use short paragraphs.",
+          },
+          {
+            collection: "posts",
+            field: "title",
+            text: "Titles stay under 60 characters.",
+          },
+        ];
+        const pages = [
+          {
+            collection: "pages",
+            field: null,
+            text: "Pages speak to first-time visitors.",
+          },
+        ];
+
+        // Every part, to the manager.
+        const all = await t.route("GET", "/instructions", manager);
+        expect(all.status, all.text).toBe(200);
+        expect(all.body).toEqual({
+          access: "all",
           brandVoice: "Third voice.",
           protectedTerms: ["Harbor Roast", "Autumn Loop"],
-          instructions: [
-            {
-              collection: "posts",
-              field: null,
-              text: "Posts are read on phones.",
-            },
-            {
-              collection: "posts",
-              field: "body",
-              text: "Bodies use short paragraphs.",
-            },
-            {
-              collection: "posts",
-              field: "title",
-              text: "Titles stay under 60 characters.",
-            },
-          ],
-          limits: { maxLength: 2000, termMaxLength: 100, termsMaxLength: 2000 },
-        };
-        for (const reader of [usesAI, manager, editor]) {
-          const read = await t.route("GET", "/instructions", reader, undefined);
-          expect(read.status, read.text).toBe(200);
-          expect(read.body).toEqual(expected);
+          instructions: [...pages, ...posts],
+          limits,
+        });
+
+        // To a holder of Use AI who may read posts: the posts' instructions,
+        // and no brand voice, no terms, nothing of pages.
+        const readsPosts = await t.holding(["use-ai", "read-posts"]);
+        const some = await t.route("GET", "/instructions", readsPosts);
+        expect(some.status, some.text).toBe(200);
+        expect(some.body).toEqual({
+          access: "readable",
+          instructions: posts,
+          limits,
+        });
+        for (const kept of ["Third voice.", "Harbor Roast", "first-time"]) {
+          expect(some.text).not.toContain(kept);
         }
+        // To one who may read nothing (Use AI alone, or an Editor, whom
+        // these collections aren't opened to): no instructions at all.
+        for (const reader of [usesAI, editor]) {
+          const none = await t.route("GET", "/instructions", reader);
+          expect(none.status, none.text).toBe(200);
+          expect(none.body).toEqual({
+            access: "readable",
+            instructions: [],
+            limits,
+          });
+        }
+
+        // The history follows the same rule, part by part.
+        const history = (query: string, person: Person) =>
+          t.route("GET", `/instructions/history?${query}`, person);
+        expect(
+          (
+            await history(
+              "part=instruction&collection=posts&field=title",
+              readsPosts
+            )
+          ).status
+        ).toBe(200);
+        expect(
+          (
+            await t.route(
+              "GET",
+              "/instructions/version?part=instruction&collection=posts&field=title&version=1",
+              readsPosts
+            )
+          ).status
+        ).toBe(200);
+        for (const query of [
+          "part=instruction&collection=pages",
+          "part=brand-voice",
+          "part=protected-terms",
+        ]) {
+          const answer = await history(query, readsPosts);
+          expect(answer.status, query).toBe(403);
+          const version = await t.route(
+            "GET",
+            `/instructions/version?${query}&version=1`,
+            readsPosts
+          );
+          expect(version.status, query).toBe(403);
+          expect(answer.text + version.text).not.toContain("voice.");
+        }
+        expect((await history("part=brand-voice", manager)).status).toBe(200);
+
+        // Neither permission: refused everything.
         const refused = await t.route("GET", "/instructions", neither);
         expect(refused.status).toBe(403);
         expect(refused.text).not.toContain("Third voice.");

@@ -142,6 +142,11 @@ export async function startInstructionsSite(
             { name: "body", type: "text" as const },
           ],
         },
+        // A second collection, for instructions a reader may or may not see.
+        {
+          slug: "pages",
+          fields: [{ name: "summary", type: "text" as const }],
+        },
       ],
       seedPublic: true,
       plugins: [

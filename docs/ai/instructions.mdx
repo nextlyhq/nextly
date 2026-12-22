@@ -25,7 +25,7 @@ A run whose instructions can't be read is refused before anything is sent, rathe
 
 ## Who may read and change them
 
-People who hold **Use AI** or **Manage AI settings** may read them: whoever runs AI tasks may see what every run is told. Only people who hold **Manage AI settings** may change them. This holds for custom roles too: the instructions are kept in a collection, `ai-instructions`, that answers no one through Nextly's own collection API, so the AI permissions alone decide. The collection is hidden from the admin's lists.
+People who hold **Manage AI settings** may read every part and change them. People who hold **Use AI** alone may read only the instructions for the collections and Singles they may read: not the brand voice, not the protected terms. Either way, every run sends what bears on it. This holds for custom roles too: the instructions are kept in a collection, `ai-instructions`, that answers no one through Nextly's own collection API, so the AI permissions alone decide. The collection is hidden from the admin's lists.
 
 ## History
 
@@ -34,6 +34,7 @@ Each saved part (the brand voice, the protected terms, and each instruction) kee
 ## Limits
 
 - The brand voice, and each instruction: at most **2,000 characters**.
+- All of them together in one run's request: at most **16,000 characters**. A run whose instructions come to more is refused, naming the task, before anything is sent.
 - Each protected term: at most **100 characters**, on one line; the terms together: at most **2,000 characters**. A term can't be listed twice, in any case.
 
 Characters are counted as a person reads them: an emoji is one. A save over a limit is refused, and nothing is stored, with a message saying by how much it is over, such as "Brand voice can be at most 2,000 characters. Shorten it by 1." The limits and the count are exported from the package (`AI_INSTRUCTION_MAX_LENGTH`, `AI_PROTECTED_TERM_MAX_LENGTH`, `AI_PROTECTED_TERMS_MAX_LENGTH` and `aiInstructionCharacterCount`) for a screen that counts as you type.
@@ -44,11 +45,12 @@ Each answers under `/admin/api/plugins/@nextlyhq/plugin-ai`:
 
 | Route                                                  | Asks for                        | Does                                                                                                                                                    |
 | ------------------------------------------------------ | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /instructions`                                    | Use AI or Manage AI settings    | `{ brandVoice, protectedTerms, instructions: [{ collection, field, text }], limits }`, `field` `null` for a whole collection or Single                    |
-| `GET /instructions/history?part=brand-voice`           | Use AI or Manage AI settings    | that part's versions, newest first, each with its `text` or `terms`, `savedBy` and `savedAt`; `part=protected-terms`, or `part=instruction&collection=posts&field=title` |
+| `GET /instructions`                                    | Use AI or Manage AI settings    | for Manage AI settings, `{ access: "all", brandVoice, protectedTerms, instructions: [{ collection, field, text }], limits }`, `field` `null` for a whole collection or Single; for Use AI alone, `{ access: "readable", instructions, limits }` with the instructions for content the reader may read |
+| `GET /instructions/history?part=brand-voice`           | Use AI or Manage AI settings    | that part's versions, newest first (the newest 100), each with `version`, `savedBy` and `savedAt`; `part=protected-terms`, or `part=instruction&collection=posts&field=title`. Use AI alone reads only an instruction for content it may read |
+| `GET /instructions/version?part=brand-voice&version=2` | Use AI or Manage AI settings    | one version with its `text` or `terms`, under the same rule |
 | `PUT /instructions/brand-voice`                        | Manage AI settings              | saves `{ "text": "…" }`; an empty text is no brand voice                                                                                                |
 | `PUT /instructions/protected-terms`                    | Manage AI settings              | saves the whole list, `{ "terms": ["Harbor Roast", "Night Shift"] }`, in your order                                                                    |
-| `PUT /instructions/item`                               | Manage AI settings              | saves `{ "collection": "posts", "field": "title", "text": "…" }`; leave `field` out for the whole collection or Single, which must exist on the site |
+| `PUT /instructions/item`                               | Manage AI settings              | saves `{ "collection": "posts", "field": "title", "text": "…" }`; leave `field` out for the whole collection or Single, which must exist on the site. A field named in another case is kept under its own spelling |
 | `DELETE /instructions/item?collection=posts&field=title` | Manage AI settings            | removes that instruction                                                                                                                                |
 
 Each change that changes something writes one row to the activity log, naming who changed which part and through which door (the settings or an API key), never the text.
