@@ -75,7 +75,13 @@ function fallbackToSave(
   chosen: Target | null,
   current: SettingsRole
 ): Target | null {
-  return takesFallback(role) ? chosen : (current?.fallback ?? null);
+  if (takesFallback(role)) return chosen;
+  // The saved one as the role route takes it: its provider and model alone,
+  // without what resolving it added (whether it was tested).
+  const saved = current?.fallback;
+  return saved === undefined
+    ? null
+    : { provider: saved.provider, model: saved.model };
 }
 
 /** The native select's look, as the admin's inputs have it. */

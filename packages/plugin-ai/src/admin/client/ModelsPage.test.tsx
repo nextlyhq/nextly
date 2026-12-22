@@ -114,7 +114,13 @@ const VIEW: ModelsView = {
     },
   ],
   secretPresent: true,
-  kinds: [{ kind: "openai", keyVariables: ["OPENAI_API_KEY"], warnings: [] }],
+  kinds: [
+    {
+      kind: "openai",
+      keySets: [{ variables: ["OPENAI_API_KEY"] }],
+      warnings: [],
+    },
+  ],
 };
 
 beforeEach(() => {
@@ -435,6 +441,67 @@ describe("the Models page", () => {
       const shown = (button.textContent ?? "").trim().toLowerCase();
       expect(button.getAttribute("aria-label")?.toLowerCase()).toContain(shown);
     }
+  });
+
+  it("sends an image role's saved fallback back as provider and model alone", async () => {
+    const image = {
+      role: "image",
+      provider: "openai",
+      model: "gpt-image-1",
+      tested: "known",
+      setIn: "settings",
+      secondProvider: true,
+      fallback: {
+        provider: "anthropic",
+        model: "an-image-model",
+        tested: "known",
+      },
+    } as const;
+    read.mockImplementation(
+      ({ path }) =>
+        ({
+          data:
+            path === "/settings"
+              ? ({
+                  ...STATUS,
+                  roles: { ...STATUS.roles, image },
+                } as unknown as SettingsStatus)
+              : path === "/admin-view/models"
+                ? {
+                    ...VIEW,
+                    providers: VIEW.providers.map(provider => ({
+                      ...provider,
+                      candidates: {
+                        ...provider.candidates,
+                        image: provider.id === "openai" ? ["gpt-image-1"] : [],
+                      },
+                    })),
+                  }
+                : { people: {} },
+          pending: false,
+          error: null,
+          refetch,
+          fetching: false,
+        }) as ReturnType<typeof usePluginRoute>
+    );
+    write.mockResolvedValue({ message: "Saved.", item: {} });
+    renderIn("light", <AIModelsPage />);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Change the model for Image" })
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(write).toHaveBeenCalledWith({
+        plugin: "@nextlyhq/plugin-ai",
+        path: "/roles/image",
+        method: "PUT",
+        body: {
+          provider: "openai",
+          model: "gpt-image-1",
+          fallback: { provider: "anthropic", model: "an-image-model" },
+        },
+      })
+    );
   });
 
   it("takes a fallback model typed by name, for a provider whose list doesn't name it", async () => {
