@@ -333,6 +333,37 @@ describe.skipIf(!installed("bash"))(
       NEXTLY_RUN_TIMEOUT * 3
     );
 
+    // COMP_LINE holds the whole line: only the words of nextly's own command count, after the
+    // last control operator outside quotes.
+    it.each([
+      "cd /app && nextly sit",
+      "true; nextly sit",
+      "echo x | nextly sit",
+      "false || nextly sit",
+      "sleep 1 & nextly sit",
+      "echo x |& nextly sit",
+      "(nextly sit",
+      "echo $(nextly sit",
+      'echo "a && b" ; nextly sit',
+    ])(
+      "completes the command after the last control operator: %s",
+      line => {
+        expect(bashCompletes(line)).toEqual(["sites"]);
+      },
+      NEXTLY_RUN_TIMEOUT
+    );
+
+    it(
+      "reads a quoted or escaped operator as an ordinary character",
+      () => {
+        // Inside quotes or escaped, `&&` and `;` are words of nextly's line, so `sit` is an
+        // argument here, not a command word.
+        expect(bashCompletes('nextly commands "a && b" sit')).toEqual([]);
+        expect(bashCompletes("nextly commands a\\; sit")).toEqual([]);
+      },
+      NEXTLY_RUN_TIMEOUT * 2
+    );
+
     it(
       "lets a flag whose value is optional leave the next flag alone",
       () => {
