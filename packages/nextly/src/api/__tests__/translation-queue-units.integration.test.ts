@@ -24,6 +24,10 @@ vi.mock("../../auth/middleware", async importActual => {
 
 // The count's cap, lowered by the test of a count that stops short.
 const countCap = vi.hoisted(() => ({ value: undefined as number | undefined }));
+// The page's read budget, lowered by the test of a page that stops at it.
+const pageBudget = vi.hoisted(() => ({
+  value: undefined as number | undefined,
+}));
 vi.mock(
   "../../domains/i18n/services/translation-queue-service",
   async importActual => {
@@ -35,6 +39,9 @@ vi.mock(
       ...actual,
       get QUEUE_COUNT_CAP() {
         return countCap.value ?? actual.QUEUE_COUNT_CAP;
+      },
+      get QUEUE_PAGE_READ_BUDGET() {
+        return pageBudget.value ?? actual.QUEUE_PAGE_READ_BUDGET;
       },
     };
   }
@@ -54,6 +61,7 @@ vi.setConfig({ testTimeout: 90_000, hookTimeout: 90_000 });
 let current: TestNextly | undefined;
 afterEach(async () => {
   countCap.value = undefined;
+  pageBudget.value = undefined;
   await current?.destroy();
   current = undefined;
 });
@@ -189,6 +197,19 @@ async function stepIds(t: TestNextly, id: string): Promise<string[]> {
   );
 }
 
+/** Stamps every guide alike and `oldest` ten seconds earlier, whatever the clock's resolution. */
+async function stampOldest(t: TestNextly, oldest: string[]): Promise<void> {
+  const adapter = t.adapter as unknown as {
+    executeQuery(statement: string): Promise<unknown>;
+  };
+  await adapter.executeQuery("UPDATE dc_guides SET updated_at = 1767225600");
+  for (const id of oldest) {
+    await adapter.executeQuery(
+      `UPDATE dc_guides SET updated_at = 1767225590 WHERE id = '${id}'`
+    );
+  }
+}
+
 const seoPath = (field: string) =>
   unitProvenancePath([{ field: "seo" }, { field }]);
 const stepPath = (row: string, field: string) =>
@@ -229,47 +250,6 @@ describe("the translation queue, per text at any depth", () => {
     expect(listed?.units?.map(unit => unit.path)).not.toContain(
       seoPath("headline")
     );
-  });
-
-  it("goes on past a page of documents with no work to a later one that holds some", async () => {
-    const t = await boot();
-    // The oldest holds work only inside its group; the two after it hold none.
-    const owed = await guide(t, {
-      title: "Owed",
-      seo: { headline: "H", description: "D" },
-    });
-    await save(t, owed, "de", { title: "Fällig", seo: { headline: "K" } });
-    for (const title of ["Done one", "Done two"]) {
-      const done = await guide(t, {
-        title,
-        seo: { headline: "H", description: "D" },
-      });
-      await save(t, done, "de", {
-        title: `${title} (de)`,
-        seo: { headline: "K", description: "B" },
-      });
-    }
-
-    // Stamped apart, so the one with work is the oldest whatever the clock's
-    // resolution: the two newest fill the first page.
-    const adapter = t.adapter as unknown as {
-      executeQuery(statement: string): Promise<unknown>;
-    };
-    await adapter.executeQuery("UPDATE dc_guides SET updated_at = 1767225600");
-    await adapter.executeQuery(
-      `UPDATE dc_guides SET updated_at = 1767225590 WHERE id = '${owed}'`
-    );
-
-    const pages = await wholeQueue("locale=de&state=missing&limit=2");
-    // The first page reads the two newest, which owe nothing, and still points onward.
-    expect(pages.length).toBeGreaterThan(1);
-    expect(pages[0].items).toEqual([]);
-    expect(pages[0].meta.nextCursor).toBeDefined();
-    const listed = pages.flatMap(page => page.items);
-    expect(listed.map(item => item.id)).toEqual([owed]);
-    expect(listed[0].units?.map(unit => unit.path)).toEqual([
-      seoPath("description"),
-    ]);
   });
 
   it("lists no text the caller may not read, and no document whose only work is in one", async () => {
@@ -446,6 +426,26 @@ describe("the translation queue, per text at any depth", () => {
     // Every document is still served, page by page.
     expect(pages.flatMap(page => page.items)).toHaveLength(3);
   });
+
+  it("keeps its counts exact where the cap is met by a source read to its end", async () => {
+    const t = await boot();
+    for (const n of [1, 2]) {
+      const id = await guide(t, {
+        title: `Guide ${n}`,
+        seo: { headline: "H", description: "D" },
+      });
+      await save(t, id, "de", { title: `Anleitung ${n}` });
+    }
+    countCap.value = 2;
+
+    const { meta } = await queue("locale=de&state=missing");
+    expect(meta.counts).toEqual({
+      all: 4,
+      missing: 4,
+      outOfDate: 0,
+      exact: true,
+    });
+  });
   it("lists no nested field only maybe out of date where it holds no text the caller may read", async () => {
     current = await createTestNextly({
       collections: [
@@ -513,6 +513,62 @@ describe("the translation queue, per text at any depth", () => {
     // The group holds nothing the caller may read: listed, it would say there
     // is work there they cannot see.
     expect(items.find(item => item.id === id)).toBeUndefined();
+  });
+  it("reads on past rows with no work to fill a page", async () => {
+    const t = await boot();
+    const owed: string[] = [];
+    for (const n of [1, 2]) {
+      const id = await guide(t, {
+        title: `Owed ${n}`,
+        seo: { headline: "H", description: "D" },
+      });
+      await save(t, id, "de", { title: `Fällig ${n}`, seo: { headline: "K" } });
+      owed.push(id);
+    }
+    for (const n of [1, 2, 3]) {
+      const done = await guide(t, {
+        title: `Done ${n}`,
+        seo: { headline: "H", description: "D" },
+      });
+      await save(t, done, "de", {
+        title: `Fertig ${n}`,
+        seo: { headline: "K", description: "B" },
+      });
+    }
+    await stampOldest(t, owed);
+
+    const { items } = await queue("locale=de&state=missing&limit=2");
+    // The three newest owe nothing; the page reads on and holds both that do.
+    expect(items.map(item => item.id).sort()).toEqual([...owed].sort());
+  });
+
+  it("stops at its read budget with a cursor, and pages on to the work past it", async () => {
+    const t = await boot();
+    const owed = await guide(t, {
+      title: "Owed",
+      seo: { headline: "H", description: "D" },
+    });
+    await save(t, owed, "de", { title: "Fällig", seo: { headline: "K" } });
+    for (const n of [1, 2, 3]) {
+      const done = await guide(t, {
+        title: `Done ${n}`,
+        seo: { headline: "H", description: "D" },
+      });
+      await save(t, done, "de", {
+        title: `Fertig ${n}`,
+        seo: { headline: "K", description: "B" },
+      });
+    }
+    await stampOldest(t, [owed]);
+    pageBudget.value = 2;
+
+    const pages = await wholeQueue("locale=de&state=missing&limit=2");
+    // Two rows read, none with work: the page stops there and points onward.
+    expect(pages[0].items).toEqual([]);
+    expect(pages[0].meta.nextCursor).toBeDefined();
+    expect(pages.flatMap(page => page.items).map(item => item.id)).toEqual([
+      owed,
+    ]);
   });
 });
 

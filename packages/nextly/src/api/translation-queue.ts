@@ -52,6 +52,7 @@ import {
   hasNestedTexts,
   QUEUE_COUNT_CAP,
   QUEUE_COUNT_PAGE,
+  QUEUE_PAGE_READ_BUDGET,
   queueUnitsOf,
   readableInRead,
   tallyQueueUnits,
@@ -347,6 +348,11 @@ interface SourceAnswer {
   documents: QueueDocument[];
   /** Rows the read returned, against `limit` — the exhausted test. */
   readCount: number;
+  /**
+   * Whether the source was read to its end, where a page read it more than once
+   * ({@link QUEUE_PAGE_READ_BUDGET}) and `readCount` no longer says so alone.
+   */
+  exhausted?: boolean;
   /** Documents left for this source after this page, where its count ran. */
   remaining: number | null;
   /**
@@ -765,10 +771,57 @@ export const getTranslationQueue = withErrorHandler(async (req: Request) => {
     };
   };
 
+  // One source's part of this page: read on, `limit` rows at a time, until it
+  // holds `limit` documents with work, is read to its end, or has read
+  // QUEUE_PAGE_READ_BUDGET rows. A kind whose texts nest is read without the
+  // queue's SQL condition, so its rows may hold no work at all; reading on
+  // spares the reader pages of nothing, and the budget bounds what one page
+  // costs. Where the budget stops it, the cursor goes on from the last row read.
+  const readSourcePage = async (
+    coll: (typeof queried)[number]
+  ): Promise<SourceAnswer> => {
+    let position = cursor?.collections[coll.slug];
+    const documents: QueueDocument[] = [];
+    let read = 0;
+    let answer: SourceAnswer | undefined;
+    for (;;) {
+      const step = await readSource(coll, position, work, limit);
+      if (step.failed) return step;
+      const first = answer === undefined;
+      answer = step;
+      documents.push(...step.documents);
+      read += step.readCount;
+      const exhausted = step.readCount < limit || step.lastRead === undefined;
+      if (exhausted) {
+        return first
+          ? step
+          : {
+              ...step,
+              documents,
+              readCount: read,
+              exhausted,
+              remaining: documents.length,
+            };
+      }
+      if (documents.length >= limit || read >= QUEUE_PAGE_READ_BUDGET) {
+        return first
+          ? step
+          : {
+              ...step,
+              documents,
+              readCount: read,
+              exhausted: false,
+              remaining: documents.length,
+            };
+      }
+      position = step.lastRead;
+    }
+  };
+
   const perCollection = await inBoundedBatches(
     queried,
     AUTHORIZATION_CONCURRENCY,
-    coll => readSource(coll, cursor?.collections[coll.slug], work, limit)
+    readSourcePage
   );
 
   // Each Single the caller may read, one document apiece, classified per field
@@ -804,7 +857,10 @@ export const getTranslationQueue = withErrorHandler(async (req: Request) => {
       let position: QueueCursor["collections"][string] | undefined;
       for (;;) {
         if (read >= QUEUE_COUNT_CAP) {
-          exact = false;
+          // At the cap, one more row tells a source read to its end from one
+          // with work left: only the second makes the count a floor.
+          const beyond = await readSource(coll, position, "all", 1);
+          if (beyond.failed || beyond.readCount > 0) exact = false;
           break;
         }
         const step = Math.min(QUEUE_COUNT_PAGE, QUEUE_COUNT_CAP - read);
@@ -893,7 +949,7 @@ export const getTranslationQueue = withErrorHandler(async (req: Request) => {
     const served = answer.documents.filter(d =>
       includedKeys.has(`${d.collection}:${d.id}`)
     );
-    const exhaustedRead = answer.readCount < limit;
+    const exhaustedRead = answer.exhausted ?? answer.readCount < limit;
     const everyDocumentServed = served.length === answer.documents.length;
     if (exhaustedRead && everyDocumentServed) {
       // Read to its end, and everything it held is on this page: there is
@@ -923,7 +979,7 @@ export const getTranslationQueue = withErrorHandler(async (req: Request) => {
         string,
       ];
       anyActive = true;
-    } else if (answer.readCount >= limit) {
+    } else if (!exhaustedRead) {
       // Nothing served, position unset, the read filled its limit, and its
       // documents all sorted past the cut: they are asked again from the
       // start, and rows may follow them, which only the next page can settle.

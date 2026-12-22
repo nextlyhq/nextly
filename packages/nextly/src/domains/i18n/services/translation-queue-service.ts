@@ -450,7 +450,14 @@ export function hasNestedTexts(
  * reads each candidate document as the caller, so its cost grows with the site; past this many,
  * the count is marked inexact and the pages go on as before.
  */
-export const QUEUE_COUNT_CAP = 2000;
+export const QUEUE_COUNT_CAP = 500;
+
+/**
+ * The most rows one page reads from a source while it looks for documents with work: past this
+ * many it stops, whatever it found, and the cursor goes on from the last row read. A kind whose
+ * texts nest is read without the queue's SQL condition, so many of its rows can hold no work.
+ */
+export const QUEUE_PAGE_READ_BUDGET = 500;
 
 /** The rows one step of a count reads from a source. */
 export const QUEUE_COUNT_PAGE = 100;

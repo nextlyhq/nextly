@@ -115,6 +115,27 @@ vi.mock(
   }
 );
 
+// The page's read budget, lowered where a test needs a page of rows with no
+// readable work to end the page.
+const pageBudget = vi.hoisted(() => ({
+  value: undefined as number | undefined,
+}));
+vi.mock(
+  "../../domains/i18n/services/translation-queue-service",
+  async importActual => {
+    const actual =
+      await importActual<
+        typeof import("../../domains/i18n/services/translation-queue-service")
+      >();
+    return {
+      ...actual,
+      get QUEUE_PAGE_READ_BUDGET() {
+        return pageBudget.value ?? actual.QUEUE_PAGE_READ_BUDGET;
+      },
+    };
+  }
+);
+
 import { expireCompanionReadiness } from "../../domains/i18n/runtime/companion-readiness";
 import { registerHook, unregisterHook } from "../../hooks";
 import type { HookHandler } from "../../hooks/types";
@@ -129,6 +150,7 @@ import type { CollectionsHandler } from "../../services/collections-handler";
 
 let current: TestNextly | undefined;
 afterEach(async () => {
+  pageBudget.value = undefined;
   lookup.fails.clear();
   draftRead.fails.clear();
   probe.fails.clear();
@@ -462,6 +484,9 @@ describe("the translation queue, per field", () => {
       `UPDATE dc_pages SET updated_at = updated_at - 60 WHERE id = '${visible}'`
     );
 
+    // The read budget is what ends a page of hidden-only rows: at two rows the
+    // page stops after them instead of reading on to the visible one.
+    pageBudget.value = 2;
     // A limit of two fills the first read with the two hidden-only rows: the
     // first page holds nothing, and its cursor moves on past them.
     const pages = await wholeQueue("locale=de&state=missing&limit=2");
