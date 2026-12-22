@@ -309,6 +309,27 @@ describe("an approval whose run never started", () => {
   }, 10_000);
 });
 
+describe("starting an approval that a permission change now blocks", () => {
+  it("says why and stops offering to start it", async () => {
+    read = () =>
+      Promise.resolve(
+        request({ state: "approved", running: false, ...DECIDED })
+      );
+    decision = () =>
+      Promise.reject(
+        refusal(403, "FORBIDDEN", { approvalBlocked: "permission" })
+      );
+    open();
+    await resultBox();
+    await userEvent.click(screen.getByRole("button", { name: "Start it now" }));
+    expect(
+      await screen.findByText("You can’t start this now")
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Start it now" })).toBeNull();
+    expect(calls).toEqual(["read req-1", "approve req-1"]);
+  });
+});
+
 describe("a decision made already", () => {
   it("shows the request as it stands, never an error, and says when the tap didn't count", async () => {
     decision = () => Promise.reject(refusal(409, "CONFLICT"));

@@ -585,7 +585,7 @@ function OwnRequest({
       {result === null ? null : (
         <ResultBox result={result} extra={extra} focusOn={answered} />
       )}
-      {view.state === "approved" && !view.running ? (
+      {view.state === "approved" && !view.running && state.blocked === null ? (
         // Approved, but its run was never taken up. Approving again resumes
         // it: the decision route runs an approval the same person left behind.
         <>

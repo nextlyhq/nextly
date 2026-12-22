@@ -15,6 +15,7 @@ import type { ApprovalPageView } from "@admin/services/approvalsApi";
 import { request, UNIT } from "./approval-request.fixture";
 import {
   blockedResult,
+  boxOf,
   headingOf,
   isDimmed,
   pastOf,
@@ -347,6 +348,80 @@ describe("a request out of date after part of it ran", () => {
     });
     expect(requestListOf(untouched)).toBeNull();
     expect(isDimmed(untouched)).toBe(true);
+  });
+});
+
+describe("a run the site stopped in the middle of", () => {
+  // Settled after a restart: the operation that was running has no saved
+  // result, so whether it wrote anything isn't known.
+  it("doesn't say nothing changed when it stopped during the first operation", () => {
+    const interrupted = twoParts({
+      state: "failed",
+      errorCode: "APPROVAL_RUN_INTERRUPTED",
+      result: [],
+    });
+    expect(resultOf(interrupted, TIMES)).toEqual({
+      tone: "warning",
+      title: "The site stopped before it finished",
+      lines: [
+        "It stopped while it was running, so some of it may have been done. Build agent has been told.",
+        "Approved by you on phone at 10:51. Check the Activity log before you ask again: what ran is recorded there.",
+      ],
+    });
+  });
+
+  it("counts what is known to have run, and doesn't vouch for the rest", () => {
+    const interrupted = twoParts({
+      state: "failed",
+      errorCode: "APPROVAL_RUN_INTERRUPTED",
+      result: [{ operation: "forms.purge", status: "done", exitCode: 0 }],
+    });
+    expect(resultOf(interrupted, TIMES)).toEqual({
+      tone: "warning",
+      title: "The site stopped before it finished",
+      lines: [
+        "18 of 40 form submissions were deleted, then the site stopped before it finished. The other 22 may or may not have been changed. Build agent has been told.",
+        "Approved by you on phone at 10:51. Check the Activity log before you ask again: what ran is recorded there.",
+      ],
+    });
+    expect(requestListOf(interrupted)).toEqual({
+      kind: "ran",
+      rows: [
+        { label: "Delete 18 form submissions", ran: true, mark: "Deleted" },
+        { label: "Delete 22 form submissions", ran: false, mark: "Not known" },
+      ],
+    });
+  });
+});
+
+describe("an approval that hasn't started and can't be started now", () => {
+  it("says why, without offering to say no or naming an end", () => {
+    const stalled = request({
+      state: "approved",
+      running: false,
+      decidedAt: "2026-12-21T10:51:00.000Z",
+      decidedVia: "phone",
+    });
+    expect(
+      boxOf(stalled, { reason: "permission" }, TIMES, "Harbor Café")
+    ).toEqual({
+      tone: "warning",
+      title: "You can’t start this now",
+      lines: [
+        "Your permissions changed after Build agent asked. You can no longer permanently delete form submissions. Nothing was changed.",
+        "It can’t be started until that changes. If this looks wrong, ask an owner of Harbor Café.",
+      ],
+    });
+    expect(
+      boxOf(stalled, { reason: "ai-access-off" }, TIMES, "Harbor Café")
+    ).toEqual({
+      tone: "warning",
+      title: "AI access is Off on this site",
+      lines: [
+        "An owner turned it Off after Build agent asked, so agents’ requests can’t be started now. Nothing was changed.",
+        "It can’t be started until that changes. An owner can turn AI access back on in Settings › AI › Access.",
+      ],
+    });
   });
 });
 
