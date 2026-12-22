@@ -16,7 +16,9 @@ import { request, UNIT } from "./approval-request.fixture";
 import {
   blockedResult,
   headingOf,
+  isDimmed,
   pastOf,
+  requestListOf,
   resultOf,
   tapNotUsed,
   type ApprovalTimes,
@@ -155,6 +157,26 @@ describe("the result box", () => {
     });
   });
 
+  it("says an approval whose run never started changed nothing, and can be started", () => {
+    const result = resultOf(
+      request({
+        state: "approved",
+        running: false,
+        decidedAt: "2026-12-21T10:51:00.000Z",
+        decidedVia: "phone",
+      }),
+      TIMES
+    );
+    expect(result).toEqual({
+      tone: "warning",
+      title: "It hasn’t started",
+      lines: [
+        "You approved this on phone at 10:51, but it hasn’t started, so nothing was changed yet.",
+        "Start it now to run it. Build agent is still waiting.",
+      ],
+    });
+  });
+
   it("says nothing was changed when it was not allowed", () => {
     expect(resultOf(request({ state: "refused" }), TIMES)).toEqual({
       tone: "refused",
@@ -262,6 +284,69 @@ describe("the result box", () => {
     expect(result?.lines).toEqual([
       "Something changed since Build agent asked: 43 submissions match now, not 40. Nothing was changed. Ask Build agent to make a new request.",
     ]);
+  });
+});
+
+describe("a request out of date after part of it ran", () => {
+  // The run stopped at an operation whose target changed: the one before it
+  // ran, and the stopped one's own earlier writes stay too.
+  const stopped = twoParts({
+    state: "out of date",
+    errorCode: "OPERATION_STOPPED_AT_CHANGED_TARGET",
+    result: [
+      { operation: "forms.purge", status: "done", exitCode: 0 },
+      {
+        operation: "forms.purge",
+        status: "refused",
+        exitCode: 1,
+        error: {
+          code: "OPERATION_STOPPED_AT_CHANGED_TARGET",
+          message: "3 of the submissions changed after it was asked.",
+        },
+      },
+    ],
+  });
+
+  it("says what ran before it stopped stays, rather than that nothing changed", () => {
+    expect(resultOf(stopped, TIMES)).toEqual({
+      tone: "warning",
+      title: "It stopped where something had changed",
+      lines: [
+        "Something changed since Build agent asked: 3 of the submissions changed after it was asked. It stopped there, and what ran before that stays. Build agent has been told.",
+        "Approved by you on phone at 10:51. What ran is in the Activity log. If you still want the rest, ask Build agent to make a new request.",
+      ],
+    });
+  });
+
+  it("lists which ran, the stopped one as part-way, and isn't quietened", () => {
+    expect(requestListOf(stopped)).toEqual({
+      kind: "ran",
+      rows: [
+        { label: "Delete 18 form submissions", ran: true, mark: "Deleted" },
+        {
+          label: "Delete 22 form submissions",
+          ran: true,
+          mark: "Stopped part-way",
+        },
+      ],
+    });
+    expect(isDimmed(stopped)).toBe(false);
+  });
+
+  it("stays quietened, with no list, when nothing ran before it changed", () => {
+    const untouched = twoParts({
+      state: "out of date",
+      result: [
+        {
+          operation: "forms.purge",
+          status: "refused",
+          exitCode: 1,
+          error: { code: "OPERATION_PLAN_CHANGED", message: "It changed." },
+        },
+      ],
+    });
+    expect(requestListOf(untouched)).toBeNull();
+    expect(isDimmed(untouched)).toBe(true);
   });
 });
 

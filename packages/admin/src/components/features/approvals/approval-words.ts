@@ -240,10 +240,23 @@ export interface RanRow {
   mark: string;
 }
 
-/** Each operation of the request, and whether its run went on. */
+/**
+ * The code an operation ends with when it stopped where its target had
+ * changed since the request was asked. Its writes before that point stay, so
+ * the request ends out of date with part of it done.
+ */
+const STOPPED_AT_CHANGED_TARGET = "OPERATION_STOPPED_AT_CHANGED_TARGET";
+
+/**
+ * Each operation of the request, and whether its run went on. One that
+ * stopped at a changed target counts as having run part-way: its earlier
+ * writes stay.
+ */
 function whichRan(view: ApprovalPageView): RanRow[] {
   return view.operations.map((operation, index) => {
-    const ran = wentOn(view.result?.[index]?.status);
+    const result = view.result?.[index];
+    const stoppedThere = result?.error?.code === STOPPED_AT_CHANGED_TARGET;
+    const ran = wentOn(result?.status) || stoppedThere;
     const { summary } = operation;
     const done = summary === null ? "Ran" : upperFirst(pastOf(summary.action));
     return {
@@ -252,9 +265,14 @@ function whichRan(view: ApprovalPageView): RanRow[] {
           ? `nextly ${operation.command.join(" ")}`
           : `${summary.action} ${counted(summary.count, summary.unit)}`,
       ran,
-      mark: ran ? done : "Not changed",
+      mark: stoppedThere ? "Stopped part-way" : ran ? done : "Not changed",
     };
   });
+}
+
+/** Whether any of the request's run went on, so some of its changes stay. */
+function keptChanges(view: ApprovalPageView): boolean {
+  return whichRan(view).some(row => row.ran);
 }
 
 /** Why a run stopped, as the end of "then it stopped: …". */
@@ -404,6 +422,19 @@ export function resultOf(
     case "waiting":
       return null;
     case "approved":
+      // Approved but never taken up: the site stopped between recording the
+      // approval and starting its run. Nothing ran, and approving again (the
+      // page's "Start it now") resumes it.
+      if (!view.running) {
+        return {
+          tone: "warning",
+          title: "It hasn’t started",
+          lines: [
+            `You approved this${whereAndWhen(view, times)}, but it hasn’t started, so nothing was changed yet.`,
+            `Start it now to run it. ${askerAtStart(view)} is still waiting.`,
+          ],
+        };
+      }
       return {
         tone: "running",
         title: "Running",
@@ -465,6 +496,18 @@ export function resultOf(
         view.agent === null
           ? "Make a new request from your command line."
           : `Ask ${view.agent} to make a new request.`;
+      // Part of it may have run before it stopped at a changed target, and
+      // what ran stays: saying nothing changed would have it asked for again.
+      if (keptChanges(view)) {
+        return {
+          tone: "warning",
+          title: "It stopped where something had changed",
+          lines: [
+            `Something changed since ${askerOf(view)} asked${what}. It stopped there, and what ran before that stays. ${askerAtStart(view)} has been told.`,
+            `${approvedBy(view, times)} What ran is in the Activity log. If you still want the rest, ${lowerFirst(next)}`,
+          ],
+        };
+      }
       return {
         tone: "warning",
         title: "This request is out of date",
@@ -502,12 +545,15 @@ export function tapNotUsed(
   return null;
 }
 
-/** Whether a request's words are dimmed: it ended without anything changing. */
-export function isDimmed(view: Pick<ApprovalPageView, "state">): boolean {
+/**
+ * Whether a request's words are quietened: it ended without anything
+ * changing. One out of date after part of it ran is not, since what ran stays.
+ */
+export function isDimmed(view: ApprovalPageView): boolean {
   return (
     view.state === "withdrawn" ||
     view.state === "expired" ||
-    view.state === "out of date"
+    (view.state === "out of date" && !keptChanges(view))
   );
 }
 
@@ -522,7 +568,7 @@ export function isDimmed(view: Pick<ApprovalPageView, "state">): boolean {
 export function requestListOf(
   view: ApprovalPageView
 ): { kind: "plan"; lines: string[] } | { kind: "ran"; rows: RanRow[] } | null {
-  if (view.state === "failed") {
+  if (view.state === "failed" || view.state === "out of date") {
     const rows = whichRan(view);
     return rows.some(row => row.ran) ? { kind: "ran", rows } : null;
   }
