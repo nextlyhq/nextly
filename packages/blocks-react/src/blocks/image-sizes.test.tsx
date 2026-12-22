@@ -1,6 +1,7 @@
 /**
  * An Image block on a published page offers copies sized to where it sits,
- * and the page's first block's images load first.
+ * and the page's first block's images, and any the author loads at once, load
+ * first.
  *
  * Rendered through the page renderer with the context a route builds, so the
  * slot each device draws comes from the site's breakpoints and the copies
@@ -68,7 +69,9 @@ async function render(
           ? { url: "/media/photo.jpg", width: 3000, height: 2000, alt: "" }
           : id === "small"
             ? { url: "/media/small.png", width: 600, height: 400, alt: "" }
-            : null,
+            : id === "logo"
+              ? { url: "/media/logo.webp", width: 236, height: 88, alt: "" }
+              : null,
     }),
     ...imageSizingFor(
       options.copies === false
@@ -79,7 +82,8 @@ async function render(
             // host is drawn as it is.
             if (!("id" in source)) return [];
             // Never wider than the original: the small one's stop at 320.
-            const own = source.id === "small" ? 600 : 3000;
+            const own =
+              source.id === "small" ? 600 : source.id === "logo" ? 236 : 3000;
             return KEPT.filter(width => width <= upTo && width <= own).map(
               width => ({
                 url: `/media/${source.id}-${width}.webp`,
@@ -220,5 +224,70 @@ describe("an Image block's sources", () => {
     const img = imgOf(html);
     expect(img.loading).toBe("eager");
     expect(img.fetchpriority).toBe("high");
+  });
+});
+
+describe("an image the author loads at once, sized by its height", () => {
+  /** A header logo as a site stores it: 48px tall, its width left to its proportions. */
+  const logo = (styles: unknown = { base: { base: { height: "48px" } } }) =>
+    ({
+      ...image("logo", {
+        mediaId: "logo",
+        loading: "eager",
+        href: "/",
+        whenClicked: "link",
+      }),
+      styles,
+    }) as BlockNode;
+
+  it("says it is drawn as wide as its height and proportions make it", async () => {
+    // 236 by 88 drawn 48px tall is 128.7px wide: 129px on every device, so a
+    // browser takes the 160px copy rather than the 236px original.
+    const { html, asked } = await render([box("intro", []), logo()]);
+    const img = imgOf(html);
+    expect(img.sizes).toBe(
+      "(max-width: 640px) 129px, (max-width: 1024px) 129px, 129px"
+    );
+    expect(img.srcset).toBe(
+      "/media/logo-96.webp 96w, /media/logo-160.webp 160w, /media/logo.webp 236w"
+    );
+    expect(asked.map(ask => ask.upTo)).toEqual([258]);
+  });
+
+  it("loads at once and first, outside the page's first block too", async () => {
+    const { html } = await render([box("intro", []), logo()]);
+    const img = imgOf(html);
+    expect(img.loading).toBe("eager");
+    expect(img.fetchpriority).toBe("high");
+    // React's own preload of it asks for it first as well, with the same sizes.
+    const preload = [...html.matchAll(/<link\b[^>]*rel="preload"[^>]*>/g)]
+      .map(([tag]) => tag)
+      .find(tag => tag.includes("logo"));
+    expect(preload).toBeDefined();
+    expect(preload).toMatch(/fetchPriority="high"/i);
+    expect(preload).toContain("129px");
+  });
+
+  it("is sized as before where its height is not the same everywhere", async () => {
+    // A height that changes on a phone is left unjudged, as a width is.
+    const { html } = await render([
+      box("intro", []),
+      logo({
+        base: { base: { height: "48px" }, mobile: { height: "32px" } },
+      }),
+    ]);
+    expect(imgOf(html).sizes).toBe(
+      "(max-width: 640px) 640px, (max-width: 1024px) 1024px, 1920px"
+    );
+  });
+
+  it("is sized as before where its height is a share of its container", async () => {
+    const { html } = await render([
+      box("intro", []),
+      logo({ base: { base: { height: "50%" } } }),
+    ]);
+    expect(imgOf(html).sizes).toBe(
+      "(max-width: 640px) 640px, (max-width: 1024px) 1024px, 1920px"
+    );
   });
 });

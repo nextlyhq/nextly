@@ -350,10 +350,20 @@ function recordOf(value: unknown): Record<string, unknown> | undefined {
  * where it is drawn wider, and so is one a minimum could widen. A width set in
  * pixels can be wider than the container, since CSS draws it so.
  */
-export function narrowForOwnSize(slot: ImageSlot, styles: unknown): ImageSlot {
+export function narrowForOwnSize(
+  slot: ImageSlot,
+  styles: unknown,
+  /**
+   * The picture's own width over its height, where it is known: a block that sets only its
+   * height is then drawn as wide as that height and these proportions make it.
+   */
+  proportions?: number
+): ImageSlot {
   if (sizedOutsideTheBase(styles)) return slot;
   const base = recordOf(recordOf(recordOf(styles)?.base)?.base);
-  if (base?.width === undefined && base?.maxWidth === undefined) return slot;
+  if (base?.width === undefined && base?.maxWidth === undefined) {
+    return narrowForOwnHeight(slot, styles, base, proportions);
+  }
   return {
     ...slot,
     devices: slot.devices.map(device => {
@@ -372,6 +382,64 @@ export function narrowForOwnSize(slot: ImageSlot, styles: unknown): ImageSlot {
       };
     }),
   };
+}
+
+/**
+ * A slot sized by the height a block sets for itself and the picture's proportions, as the browser
+ * draws a picture given a height and no width. Read only where that height holds on every device
+ * and in every state, and is a length rather than a share of the container, with no minimum
+ * height anywhere; otherwise the slot is left as it is.
+ */
+function narrowForOwnHeight(
+  slot: ImageSlot,
+  styles: unknown,
+  base: Record<string, unknown> | undefined,
+  proportions: number | undefined
+): ImageSlot {
+  if (proportions === undefined || !(proportions > 0)) return slot;
+  if (heightOutsideTheBase(styles)) return slot;
+  const height = fixedLength(base?.height);
+  if (height === undefined) return slot;
+  const drawn = Math.ceil(height * proportions);
+  return {
+    ...slot,
+    devices: slot.devices.map(device => ({
+      ...device,
+      // Where a class or a block default of the site's could size the block, its own height
+      // may only widen the slot, as its own width may.
+      width:
+        slot.siteSizesBlocks === true
+          ? Math.max(device.width, drawn)
+          : Math.min(device.width, drawn),
+    })),
+  };
+}
+
+/** A length in CSS pixels where it is one (`px` or `rem`), not a share of anything. */
+function fixedLength(value: unknown): number | undefined {
+  if (typeof value === "string" && value.trim().endsWith("%")) return undefined;
+  return lengthIn(value, 0);
+}
+
+/** The size properties a block's own height is judged by. */
+const OWN_HEIGHT = ["height", "maxHeight", "minHeight"] as const;
+
+/**
+ * Whether a block's height is set anywhere but its base breakpoint's resting state, or by a
+ * minimum anywhere, any of which can draw it taller, and so wider, than the base height says.
+ */
+function heightOutsideTheBase(styles: unknown): boolean {
+  return Object.entries(recordOf(styles) ?? {}).some(([state, byPoint]) =>
+    Object.entries(recordOf(byPoint) ?? {}).some(([id, stored]) => {
+      const values = recordOf(stored) ?? {};
+      if (values.minHeight !== undefined) return true;
+      const atRestingBase = state === "base" && id === "base";
+      return (
+        !atRestingBase &&
+        OWN_HEIGHT.some(property => values[property] !== undefined)
+      );
+    })
+  );
 }
 
 /** The size properties a block's own width is judged by. */

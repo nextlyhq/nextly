@@ -522,7 +522,9 @@ interface SizedPicture {
 /**
  * The `<img>` attributes a sized picture sets: its sources, and how soon it
  * loads, at once and first in the page's first block, as the author chose
- * otherwise.
+ * otherwise. A picture loaded at once is asked for first too, a header's logo
+ * as much as the first block's picture: React's own preload of it then asks
+ * for it first as well, rather than leaving a preload at the default priority.
  */
 function pictureAttributes(
   sized: SizedPicture,
@@ -539,9 +541,9 @@ function pictureAttributes(
     ...(sized.srcSet === undefined
       ? {}
       : { srcSet: sized.srcSet, sizes: sized.sizes }),
-    ...(sized.eager
+    ...(sized.eager || oneOf(loading, IMAGE_LOADING, "lazy") === "eager"
       ? { loading: "eager", fetchPriority: "high" }
-      : { loading: oneOf(loading, IMAGE_LOADING, "lazy") }),
+      : { loading: "lazy" }),
   };
 }
 
@@ -562,14 +564,21 @@ function withOriginal(
   }
 }
 
+/** The picture's width over its height, where its media record states both. */
+function proportionsOf(record: ResolvedMedia | null): number | undefined {
+  const width = record?.width;
+  const height = record?.height;
+  return typeof width === "number" &&
+    width > 0 &&
+    typeof height === "number" &&
+    height > 0
+    ? width / height
+    : undefined;
+}
+
 /** Whether a media record states the picture's width and height. */
 function hasDimensions(record: ResolvedMedia | null): boolean {
-  return (
-    typeof record?.width === "number" &&
-    record.width > 0 &&
-    typeof record.height === "number" &&
-    record.height > 0
-  );
+  return proportionsOf(record) !== undefined;
 }
 
 /**
@@ -613,7 +622,11 @@ async function sizedPicture(
   // its intrinsic width to the slot's, and a small picture drawn at its own
   // width would grow to fill its container.
   if (!hasDimensions(picture.record)) return original;
-  const drawn = narrowForOwnSize(slot, node?.styles);
+  const drawn = narrowForOwnSize(
+    slot,
+    node?.styles,
+    proportionsOf(picture.record)
+  );
   const upTo = copiesWantedUpTo(drawn);
   const copies = await ctx
     .imageCopies(picture.source, upTo)
