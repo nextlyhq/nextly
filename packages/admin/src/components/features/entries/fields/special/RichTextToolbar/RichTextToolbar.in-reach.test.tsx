@@ -1,0 +1,271 @@
+/**
+ * The rich-text toolbar within reach while writing: the toolbar stays at the top of the editor's
+ * scrolling area as a long text scrolls under it, selected text gets its own small toolbar beside
+ * it, and a field that takes images offers Insert image as a button of its own.
+ *
+ * The selection toolbar never takes the focus from the text: it appears as text is selected, its
+ * buttons act without moving the focus, Escape closes it, and Alt+F10 moves the focus into it on
+ * request, with Escape there giving the focus back to the text.
+ *
+ * @module components/entries/fields/special/RichTextToolbar/RichTextToolbar.in-reach.test
+ */
+import { TooltipProvider } from "@nextlyhq/ui";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import {
+  $getRoot,
+  $isTextNode,
+  COMMAND_PRIORITY_CRITICAL,
+  FORMAT_TEXT_COMMAND,
+  type LexicalEditor,
+} from "lexical";
+import type { RichTextFieldConfig } from "nextly/config";
+import { useForm } from "react-hook-form";
+import { beforeAll, describe, expect, it, vi } from "vitest";
+
+import { OPEN_IMAGE_DIALOG_COMMAND } from "../RichTextMediaPlugin";
+import { RichTextInput } from "../RichTextInput";
+
+// Lexical's selection code touches DOM APIs jsdom does not implement.
+beforeAll(() => {
+  Element.prototype.scrollIntoView = vi.fn();
+  window.matchMedia =
+    window.matchMedia ??
+    (vi.fn().mockReturnValue({
+      matches: false,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }) as unknown as typeof window.matchMedia);
+});
+
+const queryClient = new QueryClient({
+  defaultOptions: { queries: { retry: false } },
+});
+
+/** One paragraph of plain text, as stored. */
+const HELLO = {
+  root: {
+    type: "root",
+    version: 1,
+    direction: "ltr",
+    format: "",
+    indent: 0,
+    children: [
+      {
+        type: "paragraph",
+        version: 1,
+        direction: "ltr",
+        format: "",
+        indent: 0,
+        children: [
+          {
+            type: "text",
+            version: 1,
+            text: "Hello world",
+            detail: 0,
+            format: 0,
+            mode: "normal",
+            style: "",
+          },
+        ],
+      },
+    ],
+  },
+};
+
+function Harness({ features }: { features?: string[] }) {
+  const field = {
+    type: "richText",
+    name: "body",
+    ...(features ? { features } : {}),
+  } as unknown as RichTextFieldConfig;
+  const form = useForm<{ body: unknown }>({ defaultValues: { body: HELLO } });
+  return (
+    <QueryClientProvider client={queryClient}>
+      <TooltipProvider>
+        <RichTextInput name="body" field={field} control={form.control} />
+      </TooltipProvider>
+    </QueryClientProvider>
+  );
+}
+
+/** The editable surface and the editor Lexical keeps on it. */
+async function mount(features?: string[]) {
+  render(<Harness features={features} />);
+  const surface = await waitFor(() => {
+    const found = document.querySelector<HTMLElement>(
+      '[contenteditable="true"]'
+    );
+    if (!found) throw new Error("the editor has not mounted");
+    return found;
+  });
+  const editor = (surface as unknown as { __lexicalEditor: LexicalEditor })
+    .__lexicalEditor;
+  await waitFor(() => expect(surface.textContent).toContain("Hello world"));
+  // jsdom gives a contenteditable element no focus of its own; a browser does.
+  surface.tabIndex = 0;
+  return { surface, editor };
+}
+
+/** Select characters `from` to `to` of the text, or put the caret at `from`. */
+async function select(editor: LexicalEditor, from: number, to = from) {
+  await act(async () => {
+    editor.update(
+      () => {
+        const text = $getRoot().getFirstDescendant();
+        if ($isTextNode(text)) text.select(from, to);
+      },
+      { discrete: true }
+    );
+  });
+}
+
+const selectionToolbar = () =>
+  screen.queryByRole("toolbar", { name: "Format the selected text" });
+
+describe("the rich-text toolbar stays in view", () => {
+  it("stays at the top of the scrolling area, below the document's own bar", async () => {
+    await mount();
+    const toolbar = screen.getByRole("toolbar", { name: "Text formatting" });
+
+    expect(toolbar.className).toContain("sticky");
+    // Below the document editor's sticky bar where there is one, at the top elsewhere.
+    expect(toolbar.className).toContain("top-[var(--document-bar-height,0px)]");
+  });
+});
+
+describe("Insert image, as a button of its own", () => {
+  it("is offered where the field takes images, and opens the image picker", async () => {
+    const { editor } = await mount();
+    const opened = vi.fn(() => true);
+    const stop = editor.registerCommand(
+      OPEN_IMAGE_DIALOG_COMMAND,
+      opened,
+      COMMAND_PRIORITY_CRITICAL
+    );
+
+    const toolbar = within(
+      screen.getByRole("toolbar", { name: "Text formatting" })
+    );
+    fireEvent.click(toolbar.getByRole("button", { name: "Insert image" }));
+
+    expect(opened).toHaveBeenCalledTimes(1);
+    stop();
+  });
+
+  it("is not offered where the field takes no images", async () => {
+    await mount(["bold", "italic"]);
+    const toolbar = within(
+      screen.getByRole("toolbar", { name: "Text formatting" })
+    );
+
+    expect(toolbar.queryByRole("button", { name: "Insert image" })).toBeNull();
+  });
+});
+
+describe("the toolbar beside selected text", () => {
+  it("appears for selected text and not for a caret", async () => {
+    const { editor } = await mount();
+
+    await select(editor, 2);
+    expect(selectionToolbar()).toBeNull();
+
+    await select(editor, 0, 5);
+    const toolbar = await waitFor(() => {
+      const found = selectionToolbar();
+      if (!found) throw new Error("no toolbar beside the selection");
+      return found;
+    });
+    for (const name of ["Bold", "Italic", "Underline", "Link"]) {
+      expect(
+        within(toolbar).getByRole("button", { name: new RegExp(`^${name}`) })
+      ).toBeTruthy();
+    }
+  });
+
+  it("offers only what the field offers", async () => {
+    const { editor } = await mount(["bold"]);
+
+    await select(editor, 0, 5);
+    const toolbar = await waitFor(() => {
+      const found = selectionToolbar();
+      if (!found) throw new Error("no toolbar beside the selection");
+      return found;
+    });
+
+    expect(
+      within(toolbar)
+        .getAllByRole("button")
+        .map(button => button.getAttribute("aria-label"))
+    ).toEqual(["Bold"]);
+  });
+
+  it("formats the selected text without taking the focus from it", async () => {
+    const { surface, editor } = await mount();
+    act(() => surface.focus());
+    await select(editor, 0, 5);
+    const bold = await waitFor(() =>
+      within(selectionToolbar()!).getByRole("button", { name: /^Bold/ })
+    );
+
+    // A press that would move the focus is refused, so the text keeps it and its selection.
+    expect(fireEvent.mouseDown(bold)).toBe(false);
+    const formatted = vi.fn(() => false);
+    const stop = editor.registerCommand(
+      FORMAT_TEXT_COMMAND,
+      formatted,
+      COMMAND_PRIORITY_CRITICAL
+    );
+    fireEvent.click(bold);
+    stop();
+
+    expect(formatted).toHaveBeenCalledWith("bold", editor);
+    expect(document.activeElement).toBe(surface);
+  });
+
+  it("closes on Escape and leaves the selection as it was", async () => {
+    const { surface, editor } = await mount();
+    act(() => surface.focus());
+    await select(editor, 0, 5);
+    await waitFor(() => expect(selectionToolbar()).not.toBeNull());
+
+    fireEvent.keyDown(surface, { key: "Escape", code: "Escape" });
+
+    await waitFor(() => expect(selectionToolbar()).toBeNull());
+    expect(
+      editor.getEditorState().read(() => {
+        const text = $getRoot().getTextContent();
+        return text;
+      })
+    ).toBe("Hello world");
+    expect(document.activeElement).toBe(surface);
+  });
+
+  it("takes the focus only when asked with Alt+F10, and Escape gives it back to the text", async () => {
+    const { surface, editor } = await mount();
+    act(() => surface.focus());
+    await select(editor, 0, 5);
+    await waitFor(() => expect(selectionToolbar()).not.toBeNull());
+    expect(document.activeElement).toBe(surface);
+
+    fireEvent.keyDown(surface, { key: "F10", code: "F10", altKey: true });
+    const first = within(selectionToolbar()!).getAllByRole("button")[0]!;
+    await waitFor(() => expect(document.activeElement).toBe(first));
+
+    // One stop in the tab order, the arrows moving along it.
+    fireEvent.keyDown(first, { key: "ArrowRight", code: "ArrowRight" });
+    const second = within(selectionToolbar()!).getAllByRole("button")[1]!;
+    expect(document.activeElement).toBe(second);
+
+    fireEvent.keyDown(second, { key: "Escape", code: "Escape" });
+    await waitFor(() => expect(document.activeElement).toBe(surface));
+    await waitFor(() => expect(selectionToolbar()).toBeNull());
+  });
+});

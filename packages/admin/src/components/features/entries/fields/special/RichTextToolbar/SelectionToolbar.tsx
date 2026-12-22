@@ -1,0 +1,339 @@
+/**
+ * The small toolbar beside selected text: bold, italic, underline, strikethrough, inline code and
+ * link, as the field offers them, where the hand already is rather than at the top of a long text.
+ *
+ * It never takes the focus from the text. It appears as text is selected (not for a caret, and
+ * not inside a code block), its buttons refuse the press that would move the focus, so the text
+ * keeps it and its selection, and Escape closes it until the selection changes. Alt+F10 moves the
+ * focus into it on request, as editors with such a toolbar do; there it is one stop in the tab
+ * order with the arrows moving along it, and Escape gives the focus back to the text.
+ *
+ * Its state is the main toolbar's (`useToolbarState`), handed down, so the two never disagree on
+ * what the selection holds.
+ *
+ * @module components/entries/fields/special/RichTextToolbar/SelectionToolbar
+ */
+import { $isCodeNode } from "@lexical/code-core";
+import {
+  $getSelection,
+  $isRangeSelection,
+  BLUR_COMMAND,
+  COMMAND_PRIORITY_LOW,
+  KEY_DOWN_COMMAND,
+  KEY_ESCAPE_COMMAND,
+  mergeRegister,
+  type LexicalEditor,
+  type TextFormatType,
+} from "lexical";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type JSX,
+  type KeyboardEvent,
+  type MouseEvent,
+  type RefObject,
+} from "react";
+import { createPortal } from "react-dom";
+
+import {
+  Bold,
+  Code,
+  Italic,
+  Link,
+  Strikethrough,
+  Underline,
+} from "@admin/components/icons";
+
+import { ToolbarButton } from "./ToolbarButton";
+
+export interface SelectionToolbarProps {
+  editor: LexicalEditor;
+  /** The element the editable surface sits in, which the toolbar is placed against. */
+  anchor: HTMLElement | null;
+  hasFeature: (feature: string) => boolean;
+  formatText: (format: TextFormatType) => void;
+  toggleLink: () => void;
+  isBold: boolean;
+  isItalic: boolean;
+  isUnderline: boolean;
+  isStrikethrough: boolean;
+  isCode: boolean;
+  isLink: boolean;
+}
+
+/** Space between the selection and the toolbar above it, so it never covers the words. */
+const GAP = 8;
+
+/** A selection the toolbar is for, named by its two ends; none for a caret or no selection. */
+function selectedRange(): string | null {
+  const selection = $getSelection();
+  if (!$isRangeSelection(selection) || selection.isCollapsed()) return null;
+  if (selection.getTextContent().trim() === "") return null;
+  // Code keeps its own formatting: the toolbar's buttons do nothing useful there.
+  if ($isCodeNode(selection.anchor.getNode().getTopLevelElement())) return null;
+  const { anchor, focus } = selection;
+  return `${anchor.key}:${anchor.offset}-${focus.key}:${focus.offset}`;
+}
+
+/** Where the selection sits against `anchor`, or none where the browser gives no measure. */
+function selectionPlace(
+  anchor: HTMLElement,
+  height: number
+): { top: number; left: number } | null {
+  const range = window.getSelection()?.rangeCount
+    ? window.getSelection()!.getRangeAt(0)
+    : null;
+  if (!range || typeof range.getBoundingClientRect !== "function") return null;
+  const box = range.getBoundingClientRect();
+  const frame = anchor.getBoundingClientRect();
+  return {
+    top: Math.max(0, box.top - frame.top - height - GAP),
+    left: Math.max(0, box.left - frame.left),
+  };
+}
+
+/** A button of the toolbar: the feature it needs, and what it shows and does. */
+interface SelectionItem {
+  feature: string;
+  label: string;
+  shortcut?: string;
+  on: boolean;
+  act: () => void;
+  icon: JSX.Element;
+}
+
+/** The buttons the field offers, in the main toolbar's order. */
+function selectionItems(props: SelectionToolbarProps): SelectionItem[] {
+  const { formatText, toggleLink } = props;
+  const format = (
+    feature: TextFormatType,
+    label: string,
+    on: boolean,
+    icon: JSX.Element,
+    shortcut?: string
+  ): SelectionItem => ({
+    feature,
+    label,
+    on,
+    icon,
+    shortcut,
+    act: () => formatText(feature),
+  });
+  return [
+    format(
+      "bold",
+      "Bold",
+      props.isBold,
+      <Bold className="h-4 w-4" />,
+      "Ctrl+B"
+    ),
+    format(
+      "italic",
+      "Italic",
+      props.isItalic,
+      <Italic className="h-4 w-4" />,
+      "Ctrl+I"
+    ),
+    format(
+      "underline",
+      "Underline",
+      props.isUnderline,
+      <Underline className="h-4 w-4" />,
+      "Ctrl+U"
+    ),
+    format(
+      "strikethrough",
+      "Strikethrough",
+      props.isStrikethrough,
+      <Strikethrough className="h-4 w-4" />
+    ),
+    format("code", "Inline code", props.isCode, <Code className="h-4 w-4" />),
+    {
+      feature: "link",
+      label: "Link",
+      shortcut: "Ctrl+K",
+      on: props.isLink,
+      act: toggleLink,
+      icon: <Link className="h-4 w-4" />,
+    },
+  ].filter(item => props.hasFeature(item.feature));
+}
+
+/** The toolbar's buttons as drawn, in order. */
+function buttonsOf(toolbar: HTMLElement | null): HTMLButtonElement[] {
+  return Array.from(toolbar?.querySelectorAll("button") ?? []);
+}
+
+/** Where an arrow, Home or End moves from button `at` of `count`; none for another key. */
+function rovingTarget(
+  key: string,
+  at: number,
+  count: number
+): number | undefined {
+  const moves: Record<string, number> = {
+    ArrowRight: (at + 1) % count,
+    ArrowLeft: (at - 1 + count) % count,
+    Home: 0,
+    End: count - 1,
+  };
+  return moves[key];
+}
+
+/**
+ * The selection the toolbar is for, and the one Escape or leaving the text closed it for: it
+ * opens again for the next selection, never for the one closed. Escape closes it, Alt+F10 moves
+ * the focus into it, and leaving the text for anywhere but the toolbar closes it.
+ */
+function useSelectionToolbarState(
+  editor: LexicalEditor,
+  toolbarRef: RefObject<HTMLDivElement | null>,
+  setActive: (index: number) => void
+) {
+  const [range, setRange] = useState<string | null>(null);
+  const [closedFor, setClosedFor] = useState<string | null>(null);
+  const open = range !== null && range !== closedFor;
+  const openRef = useRef(open);
+  openRef.current = open;
+  // Set while Alt+F10 moves the focus in, so the text's blur that follows keeps the toolbar.
+  const movingIn = useRef(false);
+
+  useEffect(() => {
+    const closeShown = () =>
+      setClosedFor(editor.getEditorState().read(selectedRange));
+    const escape = () => {
+      if (!openRef.current) return false;
+      closeShown();
+      return true;
+    };
+    const moveIn = (event: globalThis.KeyboardEvent) => {
+      if (!openRef.current || !event.altKey || event.key !== "F10")
+        return false;
+      event.preventDefault();
+      setActive(0);
+      movingIn.current = true;
+      buttonsOf(toolbarRef.current)[0]?.focus();
+      movingIn.current = false;
+      return true;
+    };
+    const leave = (event: FocusEvent) => {
+      const next = event.relatedTarget;
+      const intoToolbar =
+        next instanceof Node && Boolean(toolbarRef.current?.contains(next));
+      if (!movingIn.current && !intoToolbar) closeShown();
+      return false;
+    };
+    return mergeRegister(
+      editor.registerUpdateListener(({ editorState }) =>
+        setRange(editorState.read(selectedRange))
+      ),
+      editor.registerCommand(KEY_ESCAPE_COMMAND, escape, COMMAND_PRIORITY_LOW),
+      editor.registerCommand(KEY_DOWN_COMMAND, moveIn, COMMAND_PRIORITY_LOW),
+      editor.registerCommand(BLUR_COMMAND, leave, COMMAND_PRIORITY_LOW)
+    );
+  }, [editor, toolbarRef, setActive]);
+
+  /** Close it for the selection now shown, and give the focus back to the text. */
+  const close = useCallback(() => {
+    setClosedFor(current => range ?? current);
+    // The text takes the focus back, then the editor puts its selection back in it.
+    editor.getRootElement()?.focus({ preventScroll: true });
+    editor.focus();
+  }, [editor, range]);
+
+  return { open, range, close };
+}
+
+/** Where the toolbar sits: above the selection, measured again as it or the page moves. */
+function useSelectionPlace(
+  shown: boolean,
+  anchor: HTMLElement | null,
+  range: string | null,
+  toolbarRef: RefObject<HTMLDivElement | null>
+) {
+  const [place, setPlace] = useState({ top: 0, left: 0 });
+  useLayoutEffect(() => {
+    if (!shown || !anchor) return;
+    const measure = () => {
+      const next = selectionPlace(
+        anchor,
+        toolbarRef.current?.offsetHeight ?? 0
+      );
+      if (next) setPlace(next);
+    };
+    measure();
+    window.addEventListener("resize", measure);
+    window.addEventListener("scroll", measure, true);
+    return () => {
+      window.removeEventListener("resize", measure);
+      window.removeEventListener("scroll", measure, true);
+    };
+  }, [shown, anchor, range, toolbarRef]);
+  return place;
+}
+
+/** A press that would move the focus, refused so the text keeps it and its selection. */
+const keepFocus = (event: MouseEvent<HTMLButtonElement>) =>
+  event.preventDefault();
+
+export function SelectionToolbar(
+  props: SelectionToolbarProps
+): JSX.Element | null {
+  const { editor, anchor } = props;
+  const toolbarRef = useRef<HTMLDivElement>(null);
+  const [active, setActive] = useState(0);
+  const { open, range, close } = useSelectionToolbarState(
+    editor,
+    toolbarRef,
+    setActive
+  );
+  const place = useSelectionPlace(open, anchor, range, toolbarRef);
+  const items = selectionItems(props);
+  if (!open || !anchor || items.length === 0) return null;
+
+  // One stop in the tab order; the arrows, Home and End move along it, Escape leaves it.
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const all = buttonsOf(toolbarRef.current);
+    const at = all.indexOf(document.activeElement as HTMLButtonElement);
+    const to = rovingTarget(event.key, at, all.length);
+    if (to !== undefined) {
+      event.preventDefault();
+      setActive(to);
+      all[to]?.focus();
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+    }
+  };
+  const stop = Math.min(active, items.length - 1);
+
+  return createPortal(
+    <div
+      ref={toolbarRef}
+      role="toolbar"
+      aria-label="Format the selected text"
+      aria-orientation="horizontal"
+      className="absolute z-30 flex items-center gap-0.5 rounded-md border border-border bg-background p-1 shadow-md"
+      style={{ top: place.top, left: place.left }}
+      onKeyDown={onKeyDown}
+    >
+      {items.map((item, index) => (
+        <ToolbarButton
+          key={item.feature}
+          onClick={item.act}
+          onMouseDown={keepFocus}
+          tabIndex={index === stop ? 0 : -1}
+          isActive={item.on}
+          tooltip={item.label}
+          shortcut={item.shortcut}
+        >
+          {item.icon}
+        </ToolbarButton>
+      ))}
+    </div>,
+    anchor
+  );
+}
