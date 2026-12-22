@@ -259,6 +259,7 @@ const SOURCE_MODULES: ReadonlyArray<{
       "narrowForOwnSize",
       "narrowToWidth",
       "rootImageSlot",
+      "setsHeightWithoutWidth",
       "siteSizesBlocks",
       "sizesFor",
     ],

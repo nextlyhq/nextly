@@ -268,6 +268,30 @@ describe("an image the author loads at once, sized by its height", () => {
     expect(preload).toContain("129px");
   });
 
+  it("keeps its proportions where it is drawn unlinked, so it is as wide as its sizes say", async () => {
+    // Its width and height attributes keep their place before the file arrives; its CSS width
+    // follows the height it is given, rather than staying the attribute's 236px.
+    const { html } = await render([
+      box("intro", []),
+      { ...logo(), props: { mediaId: "logo", loading: "eager", alt: "Logo" } },
+    ]);
+    const img = imgOf(html);
+    expect(img.style).toBe("width:auto");
+    expect(img.width).toBe("236");
+    expect(img.height).toBe("88");
+    expect(img.sizes).toBe(
+      "(max-width: 640px) 129px, (max-width: 1024px) 129px, 129px"
+    );
+  });
+
+  it("keeps the width it sets", async () => {
+    const { html } = await render([
+      box("intro", []),
+      logo({ base: { base: { height: "48px", width: "200px" } } }),
+    ]);
+    expect(imgOf(html).style).toBeUndefined();
+  });
+
   it("is sized as before where its height is not the same everywhere", async () => {
     // A height that changes on a phone is left unjudged, as a width is.
     const { html } = await render([

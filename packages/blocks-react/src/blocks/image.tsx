@@ -32,6 +32,7 @@ import {
   copiesWantedUpTo,
   type ImageCopy,
   narrowForOwnSize,
+  setsHeightWithoutWidth,
   sizesFor,
 } from "../image-slot";
 
@@ -233,6 +234,9 @@ export async function renderImage({
       {...(usable?.width === undefined ? {} : { width: usable.width })}
       {...(usable?.height === undefined ? {} : { height: usable.height })}
       {...(decorative ? { role: "presentation" } : {})}
+      {...(keepsProportions(node?.styles, caption, { link, enlarge })
+        ? { style: { width: "auto" } }
+        : {})}
     />
   );
   if (enlarge !== undefined) {
@@ -655,6 +659,22 @@ async function sizedPicture(
  * from the root (where the node's classes land), plus the part that fills
  * the box of the link or button it is wrapped in.
  */
+/**
+ * Whether the picture's width is left to its proportions: where it carries the block's own styles
+ * (no caption, link or lightbox moves them to a wrapper) and they set a height and no width. Its
+ * width attribute would otherwise hold it at the file's width under a smaller height, stretched,
+ * and wider than the `sizes` worked out from that height says. The attributes stay, so its place
+ * is still kept before the file arrives.
+ */
+function keepsProportions(
+  styles: unknown,
+  caption: string,
+  around: { link: LinkAttributes | undefined; enlarge: string | undefined }
+): boolean {
+  const wrapped = around.link !== undefined || around.enlarge !== undefined;
+  return caption === "" && !wrapped && setsHeightWithoutWidth(styles);
+}
+
 function pictureClass(
   className: string,
   caption: string,

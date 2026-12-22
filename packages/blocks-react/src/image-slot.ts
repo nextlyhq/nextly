@@ -421,6 +421,25 @@ function fixedLength(value: unknown): number | undefined {
   return lengthIn(value, 0);
 }
 
+/**
+ * Whether a block sets a height and no width anywhere: in any state or breakpoint, a height, and in
+ * none of them a width or a minimum width. A picture given a height and its width attribute keeps
+ * that attribute's width and is stretched; it keeps its proportions only with a width left to them.
+ */
+export function setsHeightWithoutWidth(styles: unknown): boolean {
+  let height = false;
+  for (const byPoint of Object.values(recordOf(styles) ?? {})) {
+    for (const stored of Object.values(recordOf(byPoint) ?? {})) {
+      const values = recordOf(stored) ?? {};
+      if (values.width !== undefined || values.minWidth !== undefined) {
+        return false;
+      }
+      if (values.height !== undefined) height = true;
+    }
+  }
+  return height;
+}
+
 /** The size properties a block's own height is judged by. */
 const OWN_HEIGHT = ["height", "maxHeight", "minHeight"] as const;
 
