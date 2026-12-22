@@ -542,7 +542,7 @@ describe.each(getConfiguredTestDialects())(
       expect(await shapeOf(t, table)).toEqual(before);
     });
 
-    it("a Builder save removing a translated field whose per-language column a removed plugin's index stands on alone: refused on SQLite before anything changes, and the column and the index go on the other dialects", async () => {
+    it("a Builder save removing a translated field whose per-language column a removed plugin's index stands on alone: refused on SQLite and MySQL before anything changes, and the column and the index go on PostgreSQL", async () => {
       const t = await bootBuilt();
       expect(await save(t, FIELDS, { localized: true })).toBeUndefined();
       const table = await tableHolding(t, BUILT_TABLE, "code");
@@ -567,6 +567,17 @@ describe.each(getConfiguredTestDialects())(
         for (const part of [INDEX, PLUGIN, "SQLite", "nothing was changed"]) {
           expect(message).toContain(part);
         }
+        expect({
+          main: await shapeOf(t, BUILT_TABLE),
+          translations: await shapeOf(t, table),
+        }).toEqual(before);
+      } else if (dialect === "mysql") {
+        // MySQL indexes the text column by a prefix, whose columns the check cannot read: refused,
+        // as any index it cannot tell the columns of is, rather than removed blind.
+        expect(NextlyError.is(saved), String(saved)).toBe(true);
+        expect((saved as NextlyError).publicMessage).toContain(
+          "cannot be told"
+        );
         expect({
           main: await shapeOf(t, BUILT_TABLE),
           translations: await shapeOf(t, table),
@@ -630,7 +641,7 @@ describe.each(getConfiguredTestDialects())(
     ])(
       "refuses a Single's save through $road that removes a text field whose per-language column a plugin's index is built on, before its migration file is written or run",
       async ({ send }) => {
-        const t = await start();
+        const t = await start([], [LISTED]);
         await dispatchSingles(
           "createSingle",
           {},
