@@ -19,7 +19,7 @@ import { settingsSiteOf } from "./started";
 import { settingsSummary } from "./summary";
 
 /**
- * The environment variable `nextly ai keys save` reads a key from, beside
+ * The environment variable a command line reads `ai.keys.save`'s key from, beside
  * `--key-stdin`: a key is never a flag or a `--data` key.
  */
 export const KEY_INPUT_VARIABLE = "NEXTLY_AI_KEY";
