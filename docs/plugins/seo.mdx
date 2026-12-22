@@ -705,8 +705,11 @@ import config from "../nextly.config";
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const nextly = await getNextly({ config });
+  // A trusted read, so `status` keeps drafts out of the sitemap.
   const { items: posts } = await nextly.find({
     collection: "posts",
+    overrideAccess: true,
+    status: "published",
     limit: 500,
   });
   const dates = await seoLastChanged({ collection: "posts", entries: posts });
@@ -724,19 +727,28 @@ import { seoLastChanged } from "@nextlyhq/plugin-seo";
 import config from "../nextly.config";
 
 const nextly = await getNextly({ config });
-const home = await nextly.findSingle({ slug: "home" });
+const home = await nextly.findSingle({ slug: "home", overrideAccess: true });
 export const homeChanged = await seoLastChanged({
   single: "home",
   entry: home,
 });
 
 // A post's head: `openGraph: { type: "article", modifiedTime }`.
-const post = await nextly.findByID({ collection: "posts", id: "post-id" });
+const post = await nextly.findByID({
+  collection: "posts",
+  id: "post-id",
+  overrideAccess: true,
+  status: "published",
+});
 export const modifiedTime =
   post === null
     ? undefined
     : await seoLastChanged({ collection: "posts", entry: post });
 ```
+
+The reads above are trusted (`overrideAccess: true`), as reads for a public sitemap or head can be;
+without it a read naming no `user` is judged as a signed-out visitor. The other way, letting visitors
+read the collection, is in [Build your front end in code](/docs/guides/build-your-front-end-in-code#a-list-page).
 
 Where the SEO plugin isn't running, each entry is dated by its own `updatedAt`. Where Nextly is
 unavailable while a page renders for production, `next build` included, it throws, as the page's
@@ -2324,6 +2336,15 @@ Each of these is logged, and the page is served with the rest. The nodes are wri
 by the same code as the plugin's, which escapes every character that could end the script element
 (`<`, `>`, `&` and the two line separators), so a value read from outside, a product name holding
 `</script>` included, stays text.
+
+Code `nodes` reaches is loaded with `nextly.config.ts`, an `await import()` inside the function
+included. The Nextly commands that read the config, `nextly generate:types` among them, compile it
+with every file of yours it reaches into one module, so a file you import inside `nodes`, and
+each package that file imports, is loaded when the config is, not when the function runs. Keep what
+it reaches loadable in plain Node: a module that runs only inside Next.js, one that imports
+`next/cache` or `server-only` for example, makes those commands fail. Read such data where the page
+is rendered instead, and hand the function what it needs, for example through a module of your own
+that the route fills.
 
 The function runs each time the plugin works out a page's answer. A route that gives
 [structured data hints](#what-a-route-tells-structured-data) has its head and its structured data
