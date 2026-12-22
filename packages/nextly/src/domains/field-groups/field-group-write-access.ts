@@ -57,7 +57,7 @@ import {
   lookupOncePerFieldGroup,
   type FieldGroupFieldsSource,
 } from "./live-read-access";
-import { instanceHeld, isStoredOne } from "./one-instance";
+import { instanceHeld, isStoredOne, namesNoInstance } from "./one-instance";
 import {
   instanceKey,
   oneInstanceKey,
@@ -730,6 +730,8 @@ export async function keepDeniedFieldGroupsInDraft(params: {
       // A removal removes the live instance, in every language: judged on it, as an instance the
       // change holds without its id would name no row whose translations could be read.
       stored: live,
+      // Kept, it stays as the change holds it: what the change already edited in it is not undone.
+      heldIn: stored,
       fields: params.fields,
       fieldGroupFields: params.fieldGroupFields,
       access: params.access,
@@ -799,6 +801,12 @@ async function storedInstanceKeys(
 async function keepProtectedStoredInstances(params: {
   data: Record<string, unknown>;
   stored: Record<string, unknown>;
+  /**
+   * The document the change replaces, where it is a held change: an instance a removal keeps is
+   * put back as this holds it, its live id kept, so the change's own edits to it stay and only
+   * the values the rules keep are judged against what it replaces. Absent, as stored.
+   */
+  heldIn?: Record<string, unknown>;
   fields: readonly FieldConfig[];
   fieldGroupFields: FieldGroupFieldsBySlug;
   access: FieldGroupWriteAccess;
@@ -823,7 +831,14 @@ async function keepProtectedStoredInstances(params: {
           params
         )
       : await keptInstanceList(name, sent, storedRows, slugOf, params);
-    if (kept !== undefined) params.data[name] = kept;
+    if (kept !== undefined) {
+      params.data[name] = asHeld(
+        kept,
+        params.heldIn?.[name],
+        storedRows,
+        slugOf
+      );
+    }
     await keepProtectedNestedInstances(
       params,
       keptPairs(params.data[name], storedRows, {
@@ -834,6 +849,35 @@ async function keepProtectedStoredInstances(params: {
       slugOf
     );
   }
+}
+
+/**
+ * `kept`, the value a removal keeps, with each stored instance it puts back as the held change
+ * holds it: the held instance of that id, or the field's one instance of that kind held without
+ * one, under the stored id. An instance the change no longer holds is put back as stored.
+ */
+function asHeld(
+  kept: unknown,
+  heldValue: unknown,
+  storedRows: readonly Record<string, unknown>[],
+  slugOf: (row: Record<string, unknown>) => string | undefined
+): unknown {
+  const heldRows = rowsOf(heldValue);
+  const held = (row: Record<string, unknown>): Record<string, unknown> => {
+    if (!storedRows.includes(row)) return row;
+    const same =
+      heldRows.find(h => typeof h.id === "string" && h.id === row.id) ??
+      (heldRows.length === 1 &&
+      namesNoInstance(heldRows[0]) &&
+      slugOf(heldRows[0]) === slugOf(row)
+        ? heldRows[0]
+        : undefined);
+    return same === undefined ? row : { ...same, id: row.id };
+  };
+  if (Array.isArray(kept)) {
+    return kept.map(row => (isRecord(row) ? held(row) : row));
+  }
+  return isRecord(kept) ? held(kept) : kept;
 }
 
 /**
@@ -855,6 +899,7 @@ async function keepProtectedNestedInstances(
       ...params,
       data: sentRow,
       stored: storedRow,
+      heldIn: undefined,
       fields: inner,
     });
   }

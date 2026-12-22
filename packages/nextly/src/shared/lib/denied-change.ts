@@ -377,9 +377,30 @@ function keepUnread(kept: unknown, stored: unknown, readable: unknown): void {
     if (Array.isArray(stored)) keepUnreadInRows(kept, stored, readable);
     return;
   }
-  if (isRecord(kept) && isRecord(stored) && sameFieldGroupType(kept, stored)) {
+  if (
+    isRecord(kept) &&
+    isRecord(stored) &&
+    sameFieldGroupType(kept, stored) &&
+    !anotherInstance(kept, stored)
+  ) {
     keepUnreadInRecord(kept, stored, readable);
   }
+}
+
+/**
+ * Whether the update sends another instance than the stored one, in whichever shape either came:
+ * both name the field group they are of and the id they are stored under, and the ids differ. Such
+ * an instance is a new one, which inherits nothing the stored one's writer was not shown. One
+ * that names no field group is a field's one instance, replaced in place under any id.
+ */
+function anotherInstance(
+  kept: Record<string, unknown>,
+  stored: Record<string, unknown>
+): boolean {
+  if (!readFieldGroupType(kept) || !readFieldGroupType(stored)) return false;
+  const id = rowId(kept);
+  const storedId = rowId(stored);
+  return id !== undefined && storedId !== undefined && id !== storedId;
 }
 
 /** Whether two records are of one field group, or either is of none: another's fields are not its. */
