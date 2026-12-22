@@ -74,7 +74,11 @@ describeEachDialectAndStorage(
           defineFieldGroup({
             slug: "card",
             localized: true,
-            fields: [text({ name: "words" })],
+            fields: [
+              text({ name: "words" }),
+              // Rows of its own, which a new card may bring without ids too.
+              repeater({ name: "bullets", fields: [text({ name: "line" })] }),
+            ],
           }),
           defineFieldGroup({
             slug: "note",
@@ -169,68 +173,94 @@ describeEachDialectAndStorage(
       }
     }
 
-    it("entry: a list row added twice without an id, by two held saves, goes live once with its text", async () => {
-      const path = await published("entry", 0);
-      const stored = (await by.read(path, "en", "&draft=1")).cards as Doc[];
-      await by.ok(
-        by.save(path, "en", { cards: [...stored, { words: "new" }] })
-      );
-      // The same list sent again as the script holds it, the new row still without an id.
-      await by.ok(
-        by.save(path, "en", { cards: [...stored, { words: "new" }] })
-      );
-      await by.ok(by.publish(path, { locales: ["en"], shared: true }));
-      expect(wordsOf((await by.read(path, "en")).cards)).toEqual([
-        "first",
-        "new",
-      ]);
-    });
+    // Each case on an entry and on a Single of its own (3 to 6).
+    for (const [kind, first] of [
+      ["entry", 0],
+      ["Single", 3],
+    ] as const) {
+      it(`${kind}: a list row added twice without an id, by two held saves, goes live once with its text`, async () => {
+        const path = await published(kind, first);
+        const stored = (await by.read(path, "en", "&draft=1")).cards as Doc[];
+        await by.ok(
+          by.save(path, "en", { cards: [...stored, { words: "new" }] })
+        );
+        // The same list sent again as the script holds it, the new row still without an id.
+        await by.ok(
+          by.save(path, "en", { cards: [...stored, { words: "new" }] })
+        );
+        await by.ok(by.publish(path, { locales: ["en"], shared: true }));
+        expect(wordsOf((await by.read(path, "en")).cards)).toEqual([
+          "first",
+          "new",
+        ]);
+      });
 
-    it("entry: a row of a list offering two field groups, sent without an id, keeps its text", async () => {
-      const path = await published("entry", 0);
-      await by.ok(
-        by.save(path, "en", {
-          mixed: [{ _componentType: "note", words: "a note" }],
-        })
-      );
-      await by.ok(by.publish(path, { locales: ["en"], shared: true }));
-      expect(wordsOf((await by.read(path, "en")).mixed)).toEqual(["a note"]);
-    });
+      it(`${kind}: a row of a list offering two field groups, sent without an id, keeps its text`, async () => {
+        const path = await published(kind, first + 1);
+        await by.ok(
+          by.save(path, "en", {
+            mixed: [{ _componentType: "note", words: "a note" }],
+          })
+        );
+        await by.ok(by.publish(path, { locales: ["en"], shared: true }));
+        expect(wordsOf((await by.read(path, "en")).mixed)).toEqual(["a note"]);
+      });
 
-    it("entry: unchanged rows of a repeater inside a field group, sent without ids, keep another language's text", async () => {
-      const path = await published("entry", 0);
-      await by.ok(
-        by.save(path, "en", {
-          hero: { bullets: [{ line: "one" }, { line: "two" }] },
-          status: "published",
-        })
-      );
-      const hero = (await by.read(path, "en")).hero as Doc;
-      const held = Array.isArray(hero) ? (hero[0] as Doc) : hero;
-      await by.ok(
-        by.save(path, "de", {
-          hero: {
-            ...held,
-            bullets: (held.bullets as Doc[]).map((row, index) => ({
-              ...row,
-              line: ["eins", "zwei"][index],
-            })),
-          },
-          status: "published",
-        })
-      );
-      // A script's held English save sends the bullets unchanged, without their ids.
-      await by.ok(
-        by.save(path, "en", {
-          hero: { ...held, bullets: [{ line: "one" }, { line: "two" }] },
-        })
-      );
-      await by.ok(by.publish(path, { locales: ["en"], shared: true }));
-      const german = (await by.read(path, "de")).hero as Doc;
-      const lines = (
-        (Array.isArray(german) ? (german[0] as Doc) : german).bullets as Doc[]
-      ).map(row => row.line);
-      expect(lines).toEqual(["eins", "zwei"]);
-    });
+      it(`${kind}: unchanged rows of a repeater inside a field group, sent without ids, keep another language's text`, async () => {
+        const path = await published(kind, first + 2);
+        await by.ok(
+          by.save(path, "en", {
+            hero: { bullets: [{ line: "one" }, { line: "two" }] },
+            status: "published",
+          })
+        );
+        const hero = (await by.read(path, "en")).hero as Doc;
+        const held = Array.isArray(hero) ? (hero[0] as Doc) : hero;
+        await by.ok(
+          by.save(path, "de", {
+            hero: {
+              ...held,
+              bullets: (held.bullets as Doc[]).map((row, index) => ({
+                ...row,
+                line: ["eins", "zwei"][index],
+              })),
+            },
+            status: "published",
+          })
+        );
+        // A script's held English save sends the bullets unchanged, without their ids.
+        await by.ok(
+          by.save(path, "en", {
+            hero: { ...held, bullets: [{ line: "one" }, { line: "two" }] },
+          })
+        );
+        await by.ok(by.publish(path, { locales: ["en"], shared: true }));
+        const linesIn = async (locale: string) => {
+          const read = (await by.read(path, locale)).hero as Doc;
+          return (
+            (Array.isArray(read) ? (read[0] as Doc) : read).bullets as Doc[]
+          ).map(row => row.line);
+        };
+        expect(await linesIn("de")).toEqual(["eins", "zwei"]);
+        // And the language published keeps its own.
+        expect(await linesIn("en")).toEqual(["one", "two"]);
+      });
+
+      it(`${kind}: a new card without an id, holding a new row without an id, goes live with both texts`, async () => {
+        const path = await published(kind, first + 3);
+        const stored = (await by.read(path, "en", "&draft=1")).cards as Doc[];
+        await by.ok(
+          by.save(path, "en", {
+            cards: [...stored, { words: "new", bullets: [{ line: "point" }] }],
+          })
+        );
+        await by.ok(by.publish(path, { locales: ["en"], shared: true }));
+        const cards = (await by.read(path, "en")).cards as Doc[];
+        expect(wordsOf(cards)).toEqual(["first", "new"]);
+        expect(
+          ((cards[1]?.bullets ?? []) as Doc[]).map(row => row.line)
+        ).toEqual(["point"]);
+      });
+    }
   }
 );
