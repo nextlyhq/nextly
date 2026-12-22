@@ -1,0 +1,67 @@
+import type { PluginContext } from "@nextlyhq/plugin-sdk";
+import { and, desc, gte, lt } from "@nextlyhq/plugin-sdk/db";
+
+import { settings } from "../schema/tables";
+
+import {
+  generationKey,
+  generationOf,
+  type SeenSet,
+  type SeenSetStore,
+} from "./provider-changes";
+
+/** The keys of every generation lie between these two, as text sorts. */
+const FIRST = generationKey(0);
+const PAST_LAST = "provider-set;";
+
+/** Whether a stored value is a seen set. */
+function isSeenSet(value: unknown): value is SeenSet {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    Array.isArray((value as { providers?: unknown }).providers)
+  );
+}
+
+/**
+ * The generations of providers the site's starts saw, kept as rows of the AI
+ * settings. A claim is an insert, which the settings' unique key lets only
+ * one start make for a generation; any failure to insert reads as another
+ * start having made it, so a start never records a change it didn't claim.
+ */
+export function seenSetStore(db: PluginContext["db"]): SeenSetStore {
+  const table = db.table(settings);
+  const inRange = and(gte(table.key, FIRST), lt(table.key, PAST_LAST));
+  return {
+    latest: async () => {
+      const row = await db
+        .select(settings)
+        .where(inRange)
+        .orderBy(desc(table.key))
+        .first();
+      if (row === null) return null;
+      const generation = generationOf(row.key);
+      if (generation === null || !isSeenSet(row.value)) return null;
+      return { generation, set: row.value };
+    },
+    claim: async (generation, set) => {
+      try {
+        await db.insert(settings, {
+          key: generationKey(generation),
+          value: set,
+          updatedBy: null,
+        });
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    prune: async generation => {
+      await db
+        .delete(settings)
+        .where(
+          and(gte(table.key, FIRST), lt(table.key, generationKey(generation)))
+        );
+    },
+  };
+}

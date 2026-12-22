@@ -34,6 +34,7 @@ import { registerRoles } from "./roles/register";
 import { createAIRuntime, type AIRunner, type AIRuntime } from "./runtime";
 import { aiSchema } from "./schema/definition";
 import { SCHEMA_VERSION } from "./schema/tables";
+import { registerSettings } from "./settings/register";
 import { registerSuggestions } from "./suggestions/register";
 import { registerTestMyKey } from "./test-my-key/register";
 
@@ -54,6 +55,7 @@ const FOLDERS: readonly FolderRegister[] = [
   registerBulk,
   registerTestMyKey,
   registerOperations,
+  registerSettings,
   registerAdmin,
 ];
 
