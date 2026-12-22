@@ -12,7 +12,8 @@
  *   address answers not found.
  *
  * Asserted on what each page SHOWS after the link's redirect, not on the
- * redirect alone.
+ * redirect alone, and each softly, so one failing page still lets the others
+ * be read.
  *
  * @module tests/share-preview-shows-the-draft.spec
  */
@@ -186,38 +187,44 @@ test.describe("a shared preview, opened signed out", () => {
     // draft post nowhere.
     const fresh = await visitor(browser);
     await fresh.goto(live.path);
-    await expect(heading(fresh)).toHaveText(`Live post ${run}`);
+    await expect.soft(heading(fresh)).toHaveText(`Live post ${run}`);
     await fresh.goto(draft.path);
-    await expect(heading(fresh)).not.toHaveText(`Draft post ${run}`);
+    await expect.soft(heading(fresh)).not.toHaveText(`Draft post ${run}`);
     await fresh.context().close();
 
     // The post's link shows the post's draft; the published post still
     // shows after it.
     const postViewer = await visitor(browser);
     await postViewer.goto(await linkTo(api, "posts", draft.id));
-    await expect(heading(postViewer)).toHaveText(`Draft post ${run}`);
+    await expect.soft(heading(postViewer)).toHaveText(`Draft post ${run}`);
     await postViewer.goto(live.path);
-    await expect(heading(postViewer)).toHaveText(`Live post ${run}`);
+    await expect.soft(heading(postViewer)).toHaveText(`Live post ${run}`);
     // Only that post's draft: another post's and a page's stay unseen.
     await postViewer.goto(otherPost.path);
-    await expect(heading(postViewer)).not.toHaveText(`Other draft post ${run}`);
+    await expect
+      .soft(heading(postViewer))
+      .not.toHaveText(`Other draft post ${run}`);
     await postViewer.goto(otherPage.path);
-    await expect(heading(postViewer)).not.toHaveText(`Other draft page ${run}`);
+    await expect
+      .soft(heading(postViewer))
+      .not.toHaveText(`Other draft page ${run}`);
     await postViewer.context().close();
 
     // The page's link shows the page's draft; the published post still
     // shows after it.
     const pageViewer = await visitor(browser);
     await pageViewer.goto(await linkTo(api, "pages", draftOne.id));
-    await expect(heading(pageViewer)).toHaveText(`Draft page ${run}`);
+    await expect.soft(heading(pageViewer)).toHaveText(`Draft page ${run}`);
     await pageViewer.goto(live.path);
-    await expect(heading(pageViewer)).toHaveText(`Live post ${run}`);
+    await expect.soft(heading(pageViewer)).toHaveText(`Live post ${run}`);
     // And the link reaches its own page only: another page's draft and a
     // post's draft stay unseen at their own paths.
     await pageViewer.goto(otherPage.path);
-    await expect(heading(pageViewer)).not.toHaveText(`Other draft page ${run}`);
+    await expect
+      .soft(heading(pageViewer))
+      .not.toHaveText(`Other draft page ${run}`);
     await pageViewer.goto(draft.path);
-    await expect(heading(pageViewer)).not.toHaveText(`Draft post ${run}`);
+    await expect.soft(heading(pageViewer)).not.toHaveText(`Draft post ${run}`);
     await pageViewer.context().close();
   });
 });
