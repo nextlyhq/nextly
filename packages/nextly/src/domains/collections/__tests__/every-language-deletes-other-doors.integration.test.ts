@@ -489,6 +489,38 @@ describe.each(getConfiguredTestDialects())(
         ).toEqual([true, false]);
       });
 
+      it("refuses a delete in a transaction where looking for the translation table fails", async () => {
+        const t = await boot(dialect);
+        const { englishOnly } = await seed(t, NOT_GERMAN);
+        forgetCompanionReadiness(t.adapter);
+        // The catalogue lookup on the transaction fails. The English-only
+        // entry is the one a delete judged as holding no translation would
+        // let go, so its staying shows the failure refused the delete
+        // rather than being read as "no translation table".
+        const companion = `dc_${NOT_GERMAN}_locales`;
+        const lookFor = t.adapter.tableExistsThrough.bind(t.adapter);
+        const failed = { lookups: 0 };
+        t.adapter.tableExistsThrough = async (executor, table, schema) => {
+          if (table === companion) {
+            failed.lookups++;
+            throw new Error("the catalogue could not be read");
+          }
+          return lookFor(executor, table, schema);
+        };
+        try {
+          const outcome = await deletedInTransaction(
+            t,
+            NOT_GERMAN,
+            englishOnly
+          ).catch(() => "threw");
+          expect(failed.lookups).toBeGreaterThan(0);
+          expect(outcome).not.toBe("deleted");
+        } finally {
+          t.adapter.tableExistsThrough = lookFor;
+        }
+        expect(await stillThere(t, NOT_GERMAN, englishOnly)).toBe(true);
+      });
+
       it("refuses deleting an entry that gains German content by the time its row is locked", async () => {
         const t = await boot(dialect);
         const englishOnly = await entryIn(t, NOT_GERMAN, "english", false);
