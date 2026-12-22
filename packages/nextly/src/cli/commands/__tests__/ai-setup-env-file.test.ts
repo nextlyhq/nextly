@@ -121,7 +121,7 @@ describe("writing a key into the env file", () => {
         writeKeyLine(root, "OPENAI_API_KEY", FAKE_KEY, noGit, {
           rename: from => {
             tried.push(from);
-            throw Object.assign(new Error("denied"), { code: "EACCES" });
+            throw Object.assign(new Error("denied"), { code: "EXDEV" });
           },
         });
       } catch (thrown) {
@@ -142,7 +142,9 @@ describe("writing a key into the env file", () => {
       rename: (from, to) => {
         if (refusals > 0) {
           refusals -= 1;
-          throw Object.assign(new Error("busy"), { code: "EBUSY" });
+          throw Object.assign(new Error("busy"), {
+            code: refusals === 1 ? "EACCES" : "EBUSY",
+          });
         }
         writeFileSync(to, readFileSync(from));
         rmSync(from);
@@ -167,5 +169,47 @@ describe("writing a key into the env file", () => {
     expect(error).toBeInstanceOf(CliError);
     expect((error as CliError).code).toBe("AI_SETUP_ENV_FILE_UNSAFE");
     expect(readdirSync(root)).toEqual([]);
+  });
+
+  it("reads git refusing a folder it calls of dubious ownership as unknown, and writes nothing", () => {
+    const bin = mkdtempSync(join(tmpdir(), "nextly-fake-git-"));
+    const git = join(bin, "git");
+    writeFileSync(
+      git,
+      [
+        "#!/bin/sh",
+        'if [ "$1" = "--version" ]; then echo "git version 2.0.0"; exit 0; fi',
+        "echo \"fatal: detected dubious ownership in repository at '$2'\" >&2",
+        "exit 128",
+        "",
+      ].join("\n"),
+      { mode: 0o755 }
+    );
+    try {
+      expect(gitKeepsIn(root, ".env", git)).toBe("unknown");
+    } finally {
+      rmSync(bin, { recursive: true, force: true });
+    }
+  });
+
+  it("reads a folder outside any repository as kept by no git", () => {
+    expect(gitKeepsIn(root, ".env")).toBeNull();
+  });
+
+  it("throws the write's own error, removing the file beside it, when that file can't be made", () => {
+    writeFileSync(join(root, ".env"), "A=1\n");
+    const stale = join(root, `.env.nextly-tmp-${process.pid}.local`);
+    writeFileSync(stale, "left over");
+    const error = (() => {
+      try {
+        writeKeyLine(root, "OPENAI_API_KEY", FAKE_KEY, noGit);
+      } catch (thrown) {
+        return thrown;
+      }
+      return undefined;
+    })();
+    expect((error as { code?: string }).code).toBe("EEXIST");
+    expect(readdirSync(root)).toEqual([".env"]);
+    expect(readFileSync(join(root, ".env"), "utf8")).toBe("A=1\n");
   });
 });

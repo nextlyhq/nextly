@@ -12,7 +12,7 @@
  * @experimental
  * @module cli/commands/ai-setup-env-file
  */
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   existsSync,
   lstatSync,
@@ -103,8 +103,11 @@ const NODE_FILE_SYSTEM: EnvFileSystem = {
 };
 
 /** How many times a rename refused as busy (Windows) is tried, and how long apart. */
-const RENAME_TRIES = 5;
+const RENAME_TRIES = 40;
 const RENAME_WAIT_MS = 50;
+
+/** The refusals a rename is tried again for: a file held for a moment (Windows, a scanner). */
+const BUSY_CODES: ReadonlySet<unknown> = new Set(["EPERM", "EBUSY", "EACCES"]);
 
 /** Waits `ms` without a timer, for a rename tried again on Windows. */
 function pause(ms: number): void {
@@ -113,7 +116,8 @@ function pause(ms: number): void {
 
 /**
  * Renames `from` over `to`, trying again a few times where Windows refuses
- * it as busy (`EPERM`, `EBUSY`: an editor or a virus scanner holding the
+ * it as busy (`EPERM`, `EBUSY`, `EACCES`, for about two seconds: an editor
+ * or a virus scanner holding the
  * file for a moment).
  */
 function renameOver(fs: EnvFileSystem, from: string, to: string): void {
@@ -123,7 +127,7 @@ function renameOver(fs: EnvFileSystem, from: string, to: string): void {
       return;
     } catch (error) {
       const code = (error as { code?: unknown } | null)?.code;
-      if (attempt >= RENAME_TRIES || (code !== "EPERM" && code !== "EBUSY")) {
+      if (attempt >= RENAME_TRIES || !BUSY_CODES.has(code)) {
         throw error;
       }
       pause(RENAME_WAIT_MS);
@@ -202,12 +206,17 @@ export function writeKeyLine(
   // Named so the ignore rules that cover env files cover it too (`.env*`,
   // `.env*.local`): it holds every secret the file does, for a moment.
   const temporary = join(dirname(path), `.env.nextly-tmp-${process.pid}.local`);
-  writeFileSync(temporary, after, { mode, flag: "wx" });
   try {
+    writeFileSync(temporary, after, { mode, flag: "wx" });
     renameOver(fs, temporary, path);
   } catch (error) {
-    // Never left behind: it holds the key.
-    rmSync(temporary, { force: true });
+    // Never left behind: it holds the key. A failure to remove it never
+    // hides why the write failed.
+    try {
+      rmSync(temporary, { force: true });
+    } catch {
+      // The first error is the one that says what went wrong.
+    }
     throw error;
   }
   return { file, change };
@@ -237,7 +246,17 @@ export function gitKeepsIn(
   } catch {
     return "unknown";
   }
-  if (!git(["rev-parse", "--is-inside-work-tree"])) return null;
+  // Outside a repository git says so; any other refusal (a folder another
+  // user owns, as WSL's /mnt/c, Docker or a network drive give, which git
+  // calls dubious ownership) leaves whether the file is ignored unknown.
+  const inside = spawnSync(
+    command,
+    ["-C", root, "rev-parse", "--is-inside-work-tree"],
+    { encoding: "utf8", env: { ...process.env, LC_ALL: "C" } }
+  );
+  if (inside.status !== 0) {
+    return /not a git repository/i.test(inside.stderr ?? "") ? null : "unknown";
+  }
   if (git(["ls-files", "--error-unmatch", "--", file])) return "tracked";
   return git(["check-ignore", "-q", "--", file]) ? null : "not-ignored";
 }
