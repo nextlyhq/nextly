@@ -78,6 +78,7 @@ Each switch starts at the kind's default and saves at once, for that person only
 | Translations out of date                                       | on         | on, daily summary          |
 | Email isn't sending (critical)                                 | always     | can't email this one       |
 | API key expiring, Someone took over your edit, Invite accepted | on         | can't email this one       |
+| Schema changed                                                 | on         | off; at most hourly if on  |
 
 - **In the app off** hides that kind's notices from your Inbox and its counts. They are still kept,
   and come back, read or unread as they were, when you turn it on again. Their email still goes if
@@ -395,6 +396,32 @@ written yet tells nobody. The translations list still shows "out of date" to eve
   so.
 
 Its email goes as a daily summary.
+
+### Who is told the live site's schema changed
+
+When a schema change is applied to your site's production database, every super admin gets a For
+you item for that hour: "Schema changed by Sara", or "Schema changed by a deploy" when no person
+applied it, with what changed ("Posts, and 2 more"). A database is production's when its own
+environment stamp says so, the one your site's first start or a deploy's first `nextly migrate`
+writes; the shell `nextly migrate` runs in doesn't decide it. In development nothing about schema
+changes ever reaches the Inbox.
+
+- Changes applied later in the same hour update that hour's item, "Schema changed by Sara and 1
+  other · 4 changes": back at the top, unread. The next hour starts a new item.
+- You are not told of your own changes: your item for the hour counts only what others changed,
+  and you get none for an hour whose changes were all yours. An API key's change counts as its
+  maker's.
+- A schema save in the admin, or a database sync your running site applies, is told as soon as it
+  is applied. A migration `nextly migrate` applies is told when your site next starts, or when a
+  request to the running site finds the schema changed under it: a site serving requests notices
+  within seconds, an idle one at its next request. A site looks back on the last 24 hours of changes
+  when it does, so a deploy that migrates hours before the site restarts still reaches you, in the
+  hour the migration was applied.
+- Only super admins receive it, and someone who stops being one stops seeing it. "What changed"
+  names a collection or Single by its label, and a migration by its file name.
+
+Its email is off by default; you can turn it on in your notification settings, and it then goes
+at most hourly, naming the items you haven't read.
 
 ### Done
 
