@@ -223,7 +223,10 @@ language moves every translation of its document when the release runs.
 Ask for published entries with the read's own `status` option:
 
 ```typescript
-import { nextly } from "nextly";
+import { nextly, type UserContext } from "nextly";
+
+// The signed-in person, from your session.
+declare const user: UserContext;
 
 // Public list page — only published posts. A trusted read returns drafts
 // too, so `status` is what keeps them off the page, a translation still in
