@@ -185,7 +185,10 @@ export class NextlyError extends Error {
     // useDefineForClassFields (ES2022 default) resets values set by super(),
     // so we cast to bypass the readonly modifier and assign after super().
     (this as { cause?: Error }).cause = opts.cause;
-    this.timestamp = new Date();
+    // The time from the monotonic clock: Next.js reads `new Date()` during a prerender as the
+    // page using the current time, and fails the render naming that rather than this error.
+    // `performance` is the clock it leaves for such bookkeeping.
+    this.timestamp = new Date(performance.timeOrigin + performance.now());
     this.statusCode = NextlyError.resolveStatusCode(opts);
 
     // Maintain proper stack trace in V8 environments.

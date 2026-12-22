@@ -9,6 +9,8 @@
  * one render is the set of writes that rebuild that page. Every claim below
  * about revalidation is a claim about that set.
  */
+import { createRequire } from "node:module";
+
 import {
   COMPONENT_INSTANCE_TYPE,
   DOCUMENT_FORMAT_VERSION,
@@ -35,6 +37,11 @@ const cached = vi.fn();
 const settled = vi.fn();
 const routeConfigs = vi.fn();
 
+/** Next.js's record of the render under way, as its server code sets it. */
+const { workUnitAsyncStorage } = createRequire(import.meta.url)(
+  "next/dist/server/app-render/work-unit-async-storage.external.js"
+) as { workUnitAsyncStorage: { run<T>(store: unknown, run: () => T): T } };
+
 vi.mock("nextly/runtime", async importActual => {
   const actual = await importActual<typeof import("nextly/runtime")>();
   return {
@@ -43,8 +50,13 @@ vi.mock("nextly/runtime", async importActual => {
       async (reader: () => Promise<unknown>, options: unknown) => {
         cached(options);
         // The real one runs the reader on a miss, so the double must too, or
-        // the assertions below would pass over a read that never happened.
-        const value = await reader();
+        // the assertions below would pass over a read that never happened;
+        // inside the cache's scope, as Next.js records a `"use cache"`
+        // function's render.
+        const value = await workUnitAsyncStorage.run(
+          { type: "cache" },
+          async () => await reader()
+        );
         settled(options);
         return value;
       }
@@ -1108,6 +1120,132 @@ describe("a page with no usable default", () => {
     expect(warn).toHaveBeenCalledWith(
       expect.stringContaining("could not be read")
     );
+  });
+
+  /**
+   * A provider whose settings read fails with `error`, rendered under `nodeEnv`, in a render
+   * Next.js names `type` where one is given.
+   */
+  async function withFailingSettings(
+    error: unknown,
+    nodeEnv: string,
+    type?: string
+  ) {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.stubEnv("NODE_ENV", nodeEnv);
+    const readDefault = vi.fn(async () => {
+      throw error;
+    });
+    const drawn = () =>
+      withRelease(false, () =>
+        render(
+          { page: { content: PAGE_BODY } },
+          { extra: { layouts: { readDefault, singles: [SETTINGS] } } }
+        )
+      );
+    try {
+      return type === undefined
+        ? await drawn()
+        : await workUnitAsyncStorage.run({ type }, drawn);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  }
+
+  /** The successful reads of the settings: what a page could be kept on. */
+  const keptSettings = () =>
+    settled.mock.calls
+      .map(call => call[0] as { tags: string[] })
+      .filter(read => read.tags.includes(settingsTag));
+
+  /** What a read of the settings throws when the database ends its connection. */
+  const outage = () =>
+    Object.assign(new Error("terminating connection"), { code: "57P01" });
+
+  it("fails the render in production when the database cannot answer, and stores no answer about the default", async () => {
+    await expect(
+      withFailingSettings(outage(), "production")
+    ).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
+    expect(
+      settled.mock.calls
+        .map(call => call[0] as { tags: string[] })
+        .filter(read => read.tags.includes(settingsTag))
+    ).toEqual([]);
+  });
+
+  // Kept for later visitors: a build, a page drawn again once due, one drawn the first time.
+  it("fails a production render Next.js may keep, when the database cannot answer", async () => {
+    await expect(
+      withFailingSettings(outage(), "production", "prerender")
+    ).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
+    expect(keptSettings()).toEqual([]);
+  });
+
+  // Nothing of a render drawn for one visit is kept: that visit is shown the page without them.
+  it("draws a production render for one visit without regions, says so, and keeps no answer", async () => {
+    const { html } = await withFailingSettings(
+      outage(),
+      "production",
+      "request"
+    );
+    expect(html).toContain("Page body");
+    expect(html).not.toContain("data-nextly-region");
+    expect(
+      vi
+        .mocked(console.warn)
+        .mock.calls.map(call => String(call[0]))
+        .filter(line => line.includes("could not be read"))
+    ).toHaveLength(1);
+    expect(keptSettings()).toEqual([]);
+  });
+
+  it("fails it where the outage is met by the bounded read alone", async () => {
+    // The first read fails for another reason, so the bounded one asks again.
+    const errors: unknown[] = [new Error("a provider's bug")];
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.stubEnv("NODE_ENV", "production");
+    const readDefault = vi.fn(async () => {
+      throw errors.shift() ?? outage();
+    });
+    try {
+      await expect(
+        withRelease(false, () =>
+          render(
+            { page: { content: PAGE_BODY } },
+            { extra: { layouts: { readDefault, singles: [SETTINGS] } } }
+          )
+        )
+      ).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(readDefault).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["a provider's bug in production", () => new Error("bug"), "production"],
+    ["an outage in development", outage, "development"],
+  ])(
+    "still draws the page without regions for %s",
+    async (_what, error, env) => {
+      const { html } = await withFailingSettings(error(), env);
+      expect(html).toContain("Page body");
+      expect(html).not.toContain("data-nextly-region");
+    }
+  );
+
+  it("still draws the page in production when its reads are used up before the default", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const { html } = await render(
+        { page: { content: PAGE_BODY } },
+        { extra: { maxQueries: 0 } }
+      );
+      expect(html).toContain("Page body");
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("keeps a sooner release bound", async () => {
