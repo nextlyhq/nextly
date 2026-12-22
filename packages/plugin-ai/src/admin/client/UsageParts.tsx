@@ -323,13 +323,20 @@ export function BudgetsSection({
 
 /** The ways the cost can be broken down. */
 const GROUPS = [
-  { by: "task", label: "Task" },
-  { by: "person", label: "Person" },
-  { by: "model", label: "Model" },
-  { by: "provider", label: "Provider" },
+  { by: "task", label: "Task", plural: "tasks" },
+  { by: "person", label: "Person", plural: "people" },
+  { by: "model", label: "Model", plural: "models" },
+  { by: "provider", label: "Provider", plural: "providers" },
 ] as const;
 
-type GroupBy = (typeof GROUPS)[number]["by"];
+/** How the cost is broken down: by task, person, model or provider. */
+export type GroupBy = (typeof GROUPS)[number]["by"];
+
+/** How many lines the grouping has in all, where the page shows fewer. */
+export interface MoreLines {
+  readonly shown: number;
+  readonly total: number;
+}
 
 /** The buttons choosing how the cost is broken down. */
 function GroupChoice({
@@ -414,26 +421,33 @@ function BreakdownRows({
 
 /** Where the cost went: the breakdown chosen, as a table with its caption and total. */
 export function WhereItWent({
+  by,
+  onBy,
   lines,
+  more,
   total,
   month,
   isNow,
   people,
   nameOf,
 }: {
+  by: GroupBy;
+  onBy: (by: GroupBy) => void;
   lines: readonly UsageLine[];
+  /** Set where the grouping has more lines than the page was sent. */
+  more: MoreLines | null;
   total: UsageCounts | undefined;
   month: string;
   isNow: boolean;
   people: Readonly<Record<string, string | null>>;
   nameOf: (provider: string) => string;
 }): JSX.Element {
-  const [by, setBy] = useState<GroupBy>("task");
-  const label = GROUPS.find(each => each.by === by)?.label ?? "Task";
+  const group = GROUPS.find(each => each.by === by) ?? GROUPS[0];
+  const label = group.label;
   return (
     <Panel>
       <div className="p-3">
-        <GroupChoice by={by} onBy={setBy} />
+        <GroupChoice by={by} onBy={onBy} />
       </div>
       <div className="overflow-x-auto">
         <table className="w-full text-sm">
@@ -483,6 +497,12 @@ export function WhereItWent({
           )}
         </table>
       </div>
+      {more === null ? null : (
+        <p className="border-t border-border px-4 py-3 text-sm text-muted-foreground">
+          Showing the first {count(more.shown)} of {count(more.total)}{" "}
+          {group.plural}. The CSV download has every line.
+        </p>
+      )}
     </Panel>
   );
 }

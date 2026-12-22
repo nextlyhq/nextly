@@ -45,10 +45,10 @@ An export to another site carries the never-send list, which names collections a
 
 Both ask for "Manage AI settings", and answer under `/admin/api/plugins/@nextlyhq/plugin-ai`:
 
-| Route                          | Does                                                                                                                                                                                     |
-| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /usage?month=YYYY-MM`     | a month's usage (the current UTC month by default) as `{ items, meta }`: a line per task, person, model and provider, paged with `?page=` and `?limit=`, and the month's whole in `meta` |
-| `GET /usage/csv?month=YYYY-MM` | the same month as a CSV download: each ledger row, and each monthly total for a month already rolled up                                                                                  |
+| Route                          | Does                                                                                                                                                                                                                                                   |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `GET /usage?month=YYYY-MM`     | a month's usage (the current UTC month by default) as `{ items, meta }`: a line per task, person, model and provider (`?by=task`, `person`, `model` or `provider` for one of them), paged with `?page=` and `?limit=`, and the month's whole in `meta` |
+| `GET /usage/csv?month=YYYY-MM` | the same month as a CSV download: each ledger row, and each monthly total for a month already rolled up                                                                                                                                                |
 
 Each amount is a whole number of micro-dollars (millionths of a dollar) in a field named `estimatedCostMicroUsd`, and `meta.note` says it is an estimate. For the current month, `meta.budgets` lists each budget's limit, what is used, the percentage, and which of the 80% and 100% marks it has reached.
 

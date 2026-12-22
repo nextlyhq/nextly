@@ -88,20 +88,37 @@ const SITE_USE: BudgetUse = {
 function answers(options: {
   budgets?: BudgetsAnswer;
   siteUse?: BudgetUse | null;
+  /** How many lines each grouping has in all, where more than are sent. */
+  totalOf?: Partial<Record<UsageLine["by"], number>>;
 }): void {
   const budgets: BudgetsAnswer = options.budgets ?? {
     site: { limitMicroUsd: 20_000_000, limitUsd: "20" },
     perPerson: null,
     tasks: [],
   };
-  const usage: UsageAnswer = {
-    items: LINES,
-    meta: {
-      month: MONTH,
-      monthTotal: { ...COUNTS, runs: 1_242, estimatedCostMicroUsd: 12_400_000 },
-      budgets: options.siteUse === null ? [] : [options.siteUse ?? SITE_USE],
-      note: "Every cost is estimated.",
-    },
+  // As the route answers: one grouping's lines when `by` names it, counted
+  // alone, with whether a next page holds more.
+  const usage = (path: string): UsageAnswer => {
+    const by = new URLSearchParams(path.split("?")[1]).get("by");
+    const items = LINES.filter(line => by === null || line.by === by);
+    const total =
+      (by === null ? undefined : options.totalOf?.[by as UsageLine["by"]]) ??
+      items.length;
+    return {
+      items,
+      meta: {
+        month: MONTH,
+        total,
+        hasNext: total > items.length,
+        monthTotal: {
+          ...COUNTS,
+          runs: 1_242,
+          estimatedCostMicroUsd: 12_400_000,
+        },
+        budgets: options.siteUse === null ? [] : [options.siteUse ?? SITE_USE],
+        note: "Every cost is estimated.",
+      },
+    };
   };
   const settings = {
     storedKeys: true,
@@ -111,7 +128,7 @@ function answers(options: {
   } as unknown as SettingsStatus;
   read.mockImplementation(({ path }) => {
     const data = path.startsWith("/usage")
-      ? usage
+      ? usage(path)
       : path === "/budgets"
         ? budgets
         : path === "/settings"
@@ -244,6 +261,25 @@ describe("the Usage page", () => {
       name: /Estimated cost by person/,
     });
     expect(within(people).getByText("Ada Lovelace")).toBeTruthy();
+  });
+
+  it("asks for the grouping chosen alone, and says when it has more lines than the page shows", () => {
+    answers({ totalOf: { model: 600 } });
+    renderIn("light", <AIUsagePage />);
+    expect(screen.queryByText(/Showing the first/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Model" }));
+    expect(
+      read.mock.calls.some(([options]) => options.path.includes("by=model"))
+    ).toBe(true);
+    const table = screen.getByRole("table", {
+      name: /Estimated cost by model/,
+    });
+    expect(within(table).getByText(/gpt-5-mini/)).toBeTruthy();
+    expect(
+      screen.getByText(
+        "Showing the first 1 of 600 models. The CSV download has every line."
+      )
+    ).toBeTruthy();
   });
 
   it("links the CSV of the month chosen, and leaves budgets and the meter out of an earlier month", () => {

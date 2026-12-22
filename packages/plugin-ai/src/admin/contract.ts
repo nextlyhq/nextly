@@ -58,8 +58,10 @@ export const AI_ROUTES = {
   role: (role: AIModelRole): string => `/roles/${role}`,
   budgets: "/budgets",
   prices: "/prices",
-  usage: (month: string): string =>
-    `/usage?month=${encodeURIComponent(month)}&limit=500`,
+  // One grouping at a time: each pages on its own, so a long one never
+  // pushes another past the first page.
+  usage: (month: string, by: UsageLine["by"]): string =>
+    `/usage?month=${encodeURIComponent(month)}&by=${by}&limit=500`,
   usageCsv: (month: string): string =>
     `/usage/csv?month=${encodeURIComponent(month)}`,
 } as const;
@@ -218,6 +220,10 @@ export interface UsageAnswer {
   readonly items: readonly UsageLine[];
   readonly meta: {
     readonly month: string;
+    /** How many lines the grouping asked for has in all, across its pages. */
+    readonly total: number;
+    /** Whether a next page holds more of them than this one sent. */
+    readonly hasNext: boolean;
     readonly monthTotal: UsageCounts;
     /** This month's budgets' use; null for a month that has ended. */
     readonly budgets: readonly BudgetUse[] | null;

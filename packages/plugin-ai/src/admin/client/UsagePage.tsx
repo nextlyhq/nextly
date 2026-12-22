@@ -52,6 +52,7 @@ import {
   PricesSection,
   UsageSummary,
   WhereItWent,
+  type GroupBy,
 } from "./UsageParts";
 import { currentMonth, providerName } from "./words";
 import { sendWrite } from "./writes";
@@ -161,15 +162,28 @@ function UsageReadFailure({
 }
 
 /** The routes the page reads: the month's usage, the budgets, the providers, the prices when wanted, and the people named. */
-function useUsageReads(month: string, pricesWanted: boolean) {
-  const usage = useAIRead<UsageAnswer>(AI_ROUTES.usage(month), { fresh: true });
+function useUsageReads(month: string, by: GroupBy, pricesWanted: boolean) {
+  // The month's whole, its budgets and the tasks a budget can name come with
+  // the task lines; the breakdown reads the grouping chosen, on its own pages.
+  // The same address when tasks are chosen, so it is read once.
+  const usage = useAIRead<UsageAnswer>(AI_ROUTES.usage(month, "task"), {
+    fresh: true,
+  });
+  const breakdown = useAIRead<UsageAnswer>(AI_ROUTES.usage(month, by), {
+    fresh: true,
+  });
   const budgets = useAIRead<BudgetsAnswer>(AI_ROUTES.budgets, { fresh: true });
   const settings = useAIRead<SettingsStatus>(AI_ROUTES.settings);
   const prices = useAIRead<PricesAnswer>(AI_ROUTES.prices, {
     enabled: pricesWanted,
     fresh: true,
   });
-  const lines = usage.data?.items ?? [];
+  const taskLines = usage.data?.items ?? [];
+  const lines = breakdown.data?.items ?? [];
+  const more =
+    breakdown.data?.meta.hasNext === true
+      ? { shown: lines.length, total: breakdown.data.meta.total }
+      : null;
   const personIds = peopleIn(lines);
   const people = useAIRead<PeopleView>(
     `${AI_ROUTES.people}?ids=${personIds.map(encodeURIComponent).join(",")}`,
@@ -180,7 +194,18 @@ function useUsageReads(month: string, pricesWanted: boolean) {
     const provider = providers.find(each => each.id === id);
     return provider === undefined ? id : providerName(id, provider.kind);
   };
-  return { usage, budgets, prices, people, lines, providers, nameOf };
+  return {
+    usage,
+    breakdown,
+    budgets,
+    prices,
+    people,
+    taskLines,
+    lines,
+    more,
+    providers,
+    nameOf,
+  };
 }
 
 /** A budget's dialog as the page holds it. */
@@ -251,9 +276,10 @@ export function AIUsagePage(): JSX.Element {
   const [showPrices, setShowPrices] = useState(false);
   const [budgetFor, setBudgetFor] = useState<BudgetTarget | null>(null);
   const [priceFor, setPriceFor] = useState<PriceRow | null>(null);
+  const [by, setBy] = useState<GroupBy>("task");
   const isNow = month === thisMonth;
-  const { usage, budgets, prices, people, lines, providers, nameOf } =
-    useUsageReads(month, showPrices || priceFor !== null);
+  const reads = useUsageReads(month, by, showPrices || priceFor !== null);
+  const { usage, budgets, prices, people, lines, providers, nameOf } = reads;
 
   const total = usage.data?.meta.monthTotal;
   const siteUse = usage.data?.meta.budgets?.find(use => use.budget === "site");
@@ -276,6 +302,7 @@ export function AIUsagePage(): JSX.Element {
       () => {
         budgets.refetch();
         usage.refetch();
+        reads.breakdown.refetch();
       }
     );
   };
@@ -324,7 +351,10 @@ export function AIUsagePage(): JSX.Element {
         ) : null}
         <Section id="ai-where" title="Where it went">
           <WhereItWent
+            by={by}
+            onBy={setBy}
             lines={lines}
+            more={reads.more}
             total={total}
             month={month}
             isNow={isNow}
@@ -349,7 +379,7 @@ export function AIUsagePage(): JSX.Element {
         budgetFor={budgetFor}
         priceFor={priceFor}
         budgets={budgets.data}
-        tasks={budgetTasks(lines, budgets.data)}
+        tasks={budgetTasks(reads.taskLines, budgets.data)}
         nameOf={nameOf}
         saveBudget={saveBudget}
         savePrice={savePrice}
