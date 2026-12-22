@@ -837,6 +837,8 @@ async function keepProtectedStoredInstances(params: {
         slugOf,
       });
     }
+    // Each kept instance's held self, so what is put back inside it is as the change holds it too.
+    const heldRows = rowsOf(params.heldIn?.[name]);
     await keepProtectedNestedInstances(
       params,
       keptPairs(params.data[name], storedRows, {
@@ -844,7 +846,10 @@ async function keepProtectedStoredInstances(params: {
         zone: many !== undefined,
         slugOf,
       }),
-      slugOf
+      {
+        slugOf,
+        heldOf: row => heldMatchOf(row, heldRows, { holdsOne, slugOf }),
+      }
     );
   }
 }
@@ -865,24 +870,40 @@ function asHeld(
     slugOf: (row: Record<string, unknown>) => string | undefined;
   }
 ): unknown {
-  const { holdsOne, slugOf } = field;
   const heldRows = rowsOf(heldValue);
   const held = (row: Record<string, unknown>): Record<string, unknown> => {
     if (!storedRows.includes(row)) return row;
-    const same =
-      heldRows.find(h => typeof h.id === "string" && h.id === row.id) ??
-      (holdsOne &&
-      heldRows.length === 1 &&
-      namesNoInstance(heldRows[0]) &&
-      slugOf(heldRows[0]) === slugOf(row)
-        ? heldRows[0]
-        : undefined);
+    const same = heldMatchOf(row, heldRows, field);
     return same === undefined ? row : { ...same, id: row.id };
   };
   if (Array.isArray(kept)) {
     return kept.map(row => (isRecord(row) ? held(row) : row));
   }
   return isRecord(kept) ? held(kept) : kept;
+}
+
+/**
+ * The held change's own instance for stored instance `row`: the held row under its id, or, where
+ * the field holds one instance, its one held without an id, of `row`'s kind. In a list, a row held
+ * without an id is a new row, and none is `row`'s.
+ */
+function heldMatchOf(
+  row: Record<string, unknown>,
+  heldRows: readonly Record<string, unknown>[],
+  field: {
+    holdsOne: boolean;
+    slugOf: (row: Record<string, unknown>) => string | undefined;
+  }
+): Record<string, unknown> | undefined {
+  const byId = heldRows.find(h => typeof h.id === "string" && h.id === row.id);
+  if (byId !== undefined) return byId;
+  const [only] = heldRows;
+  return field.holdsOne &&
+    heldRows.length === 1 &&
+    namesNoInstance(only) &&
+    field.slugOf(only) === field.slugOf(row)
+    ? only
+    : undefined;
 }
 
 /**
@@ -893,10 +914,16 @@ function asHeld(
 async function keepProtectedNestedInstances(
   params: Parameters<typeof keepProtectedStoredInstances>[0],
   pairs: Array<[Record<string, unknown>, Record<string, unknown>]>,
-  slugOf: (row: Record<string, unknown>) => string | undefined
+  field: {
+    slugOf: (row: Record<string, unknown>) => string | undefined;
+    /** The held change's own instance for a stored one, which what it holds is put back as. */
+    heldOf: (
+      row: Record<string, unknown>
+    ) => Record<string, unknown> | undefined;
+  }
 ): Promise<void> {
   for (const [sentRow, storedRow] of pairs) {
-    const slug = slugOf(storedRow);
+    const slug = field.slugOf(storedRow);
     const inner =
       slug === undefined ? undefined : params.fieldGroupFields.get(slug);
     if (!inner) continue;
@@ -904,7 +931,7 @@ async function keepProtectedNestedInstances(
       ...params,
       data: sentRow,
       stored: storedRow,
-      heldIn: undefined,
+      heldIn: field.heldOf(storedRow),
       fields: inner,
     });
   }
