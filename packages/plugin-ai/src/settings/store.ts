@@ -1,5 +1,5 @@
 import type { PluginContext } from "@nextlyhq/plugin-sdk";
-import { and, desc, gte, lt } from "@nextlyhq/plugin-sdk/db";
+import { and, desc, eq, gte, lt } from "@nextlyhq/plugin-sdk/db";
 
 import { settings } from "../schema/tables";
 
@@ -61,6 +61,9 @@ export function seenSetStore(db: PluginContext["db"]): SeenSetStore {
       } catch {
         return false;
       }
+    },
+    release: async generation => {
+      await db.delete(settings).where(eq(table.key, generationKey(generation)));
     },
     prune: async generation => {
       await db.delete(settings).where(keysBefore(generationKey(generation)));

@@ -48,6 +48,10 @@ function memoryStore(): SeenSetStore & { keys: () => string[] } {
       }
       return Promise.resolve();
     },
+    release: generation => {
+      rows.delete(generationKey(generation));
+      return Promise.resolve();
+    },
   };
 }
 
@@ -139,6 +143,31 @@ describe("noticing the config's providers at start", () => {
       removed: [{ id: "mistral", kind: "mistral" }],
     });
     expect(told.notify).not.toHaveBeenCalled();
+  });
+
+  it("gives the change back when its row couldn't be written, so the next start records it", async () => {
+    const store = memoryStore();
+    await noticeProviderChanges(store, options(OPENAI), deps());
+    const failing = deps();
+    failing.record.mockRejectedValueOnce(
+      new Error("The activity log is down.")
+    );
+    await expect(
+      noticeProviderChanges(store, options(OPENAI, MISTRAL), failing)
+    ).rejects.toThrow("The activity log is down.");
+    expect(failing.notify).not.toHaveBeenCalled();
+    // The claim is given back: the last seen is still the first set.
+    expect(store.keys()).toEqual([generationKey(1)]);
+
+    const next = deps();
+    expect(
+      await noticeProviderChanges(store, options(OPENAI, MISTRAL), next)
+    ).toBe("recorded");
+    expect(next.record).toHaveBeenCalledWith({
+      added: [{ id: "mistral", kind: "mistral" }],
+      readdressed: [],
+      removed: [],
+    });
   });
 
   it("records a change once when several instances start with it at once", async () => {

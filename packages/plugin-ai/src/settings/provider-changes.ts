@@ -56,6 +56,11 @@ export interface SeenSetStore {
   claim(generation: number, set: SeenSet): Promise<boolean>;
   /** Removes generations older than `generation`, best-effort. */
   prune(generation: number): Promise<void>;
+  /**
+   * Removes `generation` itself: the claim given back by a start that
+   * couldn't record its change, so the next start claims it again.
+   */
+  release(generation: number): Promise<void>;
 }
 
 /** What a start found. */
@@ -154,7 +159,15 @@ export async function noticeProviderChanges(
   const generation = latest.generation + 1;
   if (!(await store.claim(generation, now))) return "recorded-elsewhere";
   const change = changeBetween(latest.set, now);
-  await deps.record(change);
+  try {
+    await deps.record(change);
+  } catch (error) {
+    // Claimed but not recorded: give the claim back, or every later start
+    // would find this set already seen and the change would never be
+    // recorded. The failure itself is the caller's to report.
+    await store.release(generation);
+    throw error;
+  }
   if (change.added.length > 0 || change.readdressed.length > 0) {
     await deps.notify(change);
   }
