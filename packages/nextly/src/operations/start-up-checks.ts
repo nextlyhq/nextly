@@ -844,6 +844,94 @@ const secretMarkProblems: DefinitionCheck = op =>
         `its secret mark is ${quoted(op.printsSecret)}; it may only be true, or left out`,
       ];
 
+/** An environment variable's name as a secret input names it. */
+const ENV_NAME_PATTERN = /^[A-Z][A-Z0-9_]{0,99}$/;
+
+/** Whether `value` is an object whose fields can be read by name. */
+function isFieldRecord(value: unknown): value is Record<string, unknown> {
+  return isObject(value) && !Array.isArray(value);
+}
+
+/**
+ * The input's top-level fields and whether each takes text, as its JSON Schema publishes them;
+ * undefined where the schema publishes none, or fails to.
+ */
+function textFieldsOf(input: unknown): Map<string, boolean> | undefined {
+  try {
+    const standard = (input as { "~standard"?: unknown } | null)?.[
+      "~standard"
+    ] as
+      | {
+          jsonSchema?: {
+            input?: (options: { target: string }) => unknown;
+          };
+        }
+      | undefined;
+    const json = standard?.jsonSchema?.input?.({ target: "draft-2020-12" });
+    if (!isFieldRecord(json) || !isFieldRecord(json.properties))
+      return undefined;
+    return new Map(
+      Object.entries(json.properties).map(([name, field]) => [
+        name,
+        isFieldRecord(field) && field.type === "string",
+      ])
+    );
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The secret inputs: a list of a field and an environment variable each, each field once, a
+ * top-level text field of the input where its schema says, never taken as a word, and never on
+ * an operation chat apps may see, since a chat keeps what was said in it.
+ */
+const secretInputsProblems: DefinitionCheck = op => {
+  const secrets: unknown = op.secretInputs;
+  if (secrets === undefined) return [];
+  if (
+    !Array.isArray(secrets) ||
+    secrets.length === 0 ||
+    !secrets.every(
+      (entry: unknown) =>
+        isFieldRecord(entry) &&
+        isNonEmptyText(entry.field) &&
+        typeof entry.env === "string" &&
+        ENV_NAME_PATTERN.test(entry.env)
+    )
+  ) {
+    return [
+      `its secret inputs are ${quoted(secrets)}, not a list of { field, env } with an environment variable's name in upper case`,
+    ];
+  }
+  const fields = (secrets as { field: string }[]).map(entry => entry.field);
+  const problems: string[] = [];
+  if (new Set(fields).size !== fields.length) {
+    problems.push("it names one secret input twice");
+  }
+  if (
+    op.chatExposed === true ||
+    (Array.isArray(op.doors) && op.doors.includes("chat"))
+  ) {
+    problems.push(
+      "it takes a secret input and runs on the chat door, which keeps what was said in it"
+    );
+  }
+  const words = Array.isArray(op.positional) ? op.positional : [];
+  const shape = textFieldsOf(op.input);
+  for (const field of fields) {
+    if (words.includes(field)) {
+      problems.push(`it takes its secret input ${quoted(field)} as a word`);
+    }
+    if (shape !== undefined && shape.get(field) !== true) {
+      problems.push(
+        `its secret input ${quoted(field)} is not a top-level text field of its input`
+      );
+    }
+  }
+  return problems;
+};
+
 /** The mark of an act kept for a person: yes, or left out. */
 const personOnlyMarkProblems: DefinitionCheck = op =>
   op.personOnly === undefined || op.personOnly === true
@@ -936,6 +1024,7 @@ const DEFINITION_CHECKS: readonly DefinitionCheck[] = [
   handlerProblems,
   longProblems,
   secretMarkProblems,
+  secretInputsProblems,
   personOnlyMarkProblems,
   contentMarkProblems,
   positionalProblems,

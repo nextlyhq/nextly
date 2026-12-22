@@ -144,6 +144,18 @@ export interface OperationToolNameAlias {
   readonly removableFrom: string;
 }
 
+/**
+ * An input field that carries a secret, and the environment variable its command reads it from
+ * (`secretInputs`).
+ * @experimental
+ */
+export interface OperationSecretInput {
+  /** A top-level text field of the input. */
+  readonly field: string;
+  /** The environment variable the command reads it from: upper case, digits and underscores. */
+  readonly env: string;
+}
+
 /** One way to call an operation, which must parse against its input schema. */
 export interface OperationExample<Input> {
   readonly summary: string;
@@ -512,6 +524,16 @@ export interface OperationDefinition<
    * @experimental
    */
   readonly printsSecret?: true;
+  /**
+   * The input fields that carry a secret, such as a provider's key. Its command makes no flag and
+   * no `--data` key for one, since a command line's words reach shell history and the process
+   * list: it reads the field from standard input (`--<field>-stdin`) or from the environment
+   * variable named here, and refuses it anywhere else, without echoing it. A door never holds such
+   * a run for a person's approval (the request would keep the secret), and the chat door never
+   * serves it. Each names a top-level text field of the input. Left out on every other operation.
+   * @experimental
+   */
+  readonly secretInputs?: readonly OperationSecretInput[];
   /**
    * Set on an act kept for a person: approving or requesting changes in a workflow, publishing
    * without review, making a preview link, accepting a translation suggestion, a mark in a
