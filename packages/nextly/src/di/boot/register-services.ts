@@ -55,10 +55,6 @@ export async function registerServices(
   // same refusal at the migration phase.
   assertBootMigrationsNotRefused();
 
-  // A site's transaction bounds that are not usable fail the start, saying
-  // which, rather than every transaction as it opens.
-  transactionBoundsFrom(config.db?.transactionBounds);
-
   // Nothing awaits between the loop above finding no attempt in flight and
   // this line publishing one, so no other caller can start an attempt in
   // between. Run outside the transaction bounds of whoever's call started
@@ -133,6 +129,11 @@ async function runRegistrationAttempt(
     globalForReg.__nextly_servicesInTeardown = undefined;
     if (inTeardown !== undefined) container.withdraw(inTeardown.restored);
   }
+  // A site's transaction bounds that are not usable fail the start, saying
+  // which, rather than every transaction as it opens. After the teardown
+  // above, so an earlier registration's plugins are never left running
+  // beside a start that fails here.
+  transactionBoundsFrom(config.db?.transactionBounds);
   // Next.js / React version gate, here because every way of starting nextly
   // registers services through `registerServices()`, whose every attempt runs
   // this: `getNextly()`, a route handler's request-path boot and the CLI. nextly imports the supported

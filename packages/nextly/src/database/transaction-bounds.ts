@@ -58,6 +58,27 @@ function isBoundValue(value: unknown): value is number {
   );
 }
 
+/**
+ * A refused value as the log names it, never failing itself: a value no
+ * formatter can write (a BigInt for `JSON.stringify`, a circular object)
+ * must not replace the refusal it is part of.
+ */
+function describedValue(value: unknown): string {
+  if (value === null || typeof value === "object") {
+    return Object.prototype.toString.call(value);
+  }
+  if (typeof value === "function") return "a function";
+  if (typeof value === "string") return value;
+  if (
+    typeof value === "number" ||
+    typeof value === "bigint" ||
+    typeof value === "boolean"
+  ) {
+    return String(value);
+  }
+  return typeof value === "symbol" ? value.toString() : "undefined";
+}
+
 /** What a site may set for each bound, in milliseconds; 0 turns it off. */
 export interface TransactionBoundsConfig {
   idleMs?: number;
@@ -84,7 +105,7 @@ export function transactionBoundsFrom(
     if (!isBoundValue(value)) {
       throw NextlyError.configuration({
         logMessage: `db.transactionBounds.${key} must be a whole number of milliseconds from 0 to ${MAX_TRANSACTION_BOUND_MS} (0 turns the bound off).`,
-        logContext: { key, value: JSON.stringify(value) },
+        logContext: { key, value: describedValue(value) },
       });
     }
     bounds[key] = value;
@@ -109,7 +130,7 @@ function checkedBounds(bounds: TransactionBoundsConfig): TransactionBounds {
     if (!isBoundValue(value)) {
       throw NextlyError.invalidInput({
         message: `withTransactionBounds: ${key} must be a whole number of milliseconds from 0 to ${MAX_TRANSACTION_BOUND_MS} (0 turns the bound off).`,
-        logContext: { key, value: JSON.stringify(value) },
+        logContext: { key, value: describedValue(value) },
       });
     }
     checked[key] = value;

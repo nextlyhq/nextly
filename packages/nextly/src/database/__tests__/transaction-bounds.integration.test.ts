@@ -720,12 +720,14 @@ describe("transactions through REST and the Direct API keep the site's bounds (p
     await withTransactionBounds({ idleMs: 0 }, async () => {
       await boot();
     });
+    // The timer was set, and its transaction was ended by the site's idle
+    // bound: the server's own error, not any other failure.
+    expect(scheduledDuringStart).toBeDefined();
     const outcome = await settledWithin(
-      scheduledDuringStart ?? Promise.resolve("never scheduled"),
+      scheduledDuringStart as Promise<unknown>,
       20_000
     );
     expect(outcome.outcome).toBe("resolved");
-    expect(await scheduledDuringStart).not.toBe("committed");
-    expect(await scheduledDuringStart).not.toBe("never scheduled");
+    expect(await scheduledDuringStart).toMatchObject({ code: "25P03" });
   }, 60_000);
 });

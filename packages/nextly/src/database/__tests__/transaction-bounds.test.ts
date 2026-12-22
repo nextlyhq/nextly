@@ -41,7 +41,7 @@ describe("the site's transaction bounds", () => {
     });
   });
 
-  it.each([-1, 1.5, Number.NaN, 2_147_483_648, "1000"])(
+  it.each([-1, 1.5, Number.NaN, 2_147_483_648, "1000", 1n])(
     "refuse %s as a bound",
     value => {
       expect(() => transactionBoundsFrom({ idleMs: value as number })).toThrow(
@@ -255,11 +255,11 @@ describe("a caller's own bounds (withTransactionBounds)", () => {
     expect(untouched).toEqual(Array(4).fill(undefined));
   });
 
-  it.each([-1, 1.5, Number.NaN, 2_147_483_648])(
+  it.each([-1, 1.5, Number.NaN, 2_147_483_648, 1n, circularValue()])(
     "refuse %s as a bound",
     async value => {
       await expect(
-        withTransactionBounds({ idleMs: value }, async () => "never")
+        withTransactionBounds({ idleMs: value as number }, async () => "never")
       ).rejects.toThrow(expect.objectContaining({ code: "INVALID_INPUT" }));
     }
   );
@@ -345,4 +345,11 @@ function servicesUp(siteBounds?: { idleMs?: number; lockWaitMs?: number }) {
 function servicesDown() {
   registration.__nextly_isRegistered = registeredBefore;
   container.clear();
+}
+
+/** An object that refers to itself, which no JSON formatter can write. */
+function circularValue(): unknown {
+  const value: Record<string, unknown> = {};
+  value.self = value;
+  return value;
 }

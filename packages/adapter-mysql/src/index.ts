@@ -1190,8 +1190,8 @@ export class MySqlAdapter extends DrizzleAdapter {
           rollback: () => connection.query("ROLLBACK"),
           // Put back, then pooled; closed instead when it cannot be put back
           // or no ROLLBACK was confirmed (`returnTransactionConnection`).
-          release: dirty => {
-            void returnTransactionConnection(connection, dirty, restore);
+          release: async dirty => {
+            await returnTransactionConnection(connection, dirty, restore);
           },
           join: this.joinSteps(connection),
         };
