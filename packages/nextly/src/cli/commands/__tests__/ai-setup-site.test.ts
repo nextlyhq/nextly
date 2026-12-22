@@ -14,11 +14,7 @@
  * file or runs plugins add for a live site, saves a key where the config forbids it, sends a key
  * on a dry run, or runs Test my key there.
  */
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import type { AISettingsSummary } from "../../../domains/ai/ai-contract";
 import type { CommandContext } from "../../context";
@@ -126,14 +122,6 @@ const nobody: SetupAsker = {
   say: () => {},
 };
 
-let root: string;
-beforeEach(() => {
-  root = mkdtempSync(join(tmpdir(), "nextly-ai-live-"));
-});
-afterEach(() => {
-  rmSync(root, { recursive: true, force: true });
-});
-
 describe("nextly ai setup --site", () => {
   it("changes only the site's stored AI settings, through its operations, and says the rest is code and host work", async () => {
     const { site, runs } = liveSite(summary());
@@ -151,7 +139,11 @@ describe("nextly ai setup --site", () => {
       },
       { operation: "ai.budgets.set", input: { siteUsd: "20" }, dryRun: false },
     ]);
-    expect(readdirSync(root)).toEqual([]);
+    // The live path is given no file system at all, so no env file can be written; its report
+    // names none, and no package added.
+    expect(outcome.result?.key.file).toBeNull();
+    expect(outcome.result?.key.source).not.toBe("env-file");
+    expect(outcome.result?.package.added).toBe(false);
     expect(outcome.result?.target).toBe("site");
     expect(outcome.result?.test).toBeNull();
     expect(outcome.result?.nextSteps.join("\n")).toContain(
