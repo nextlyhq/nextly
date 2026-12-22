@@ -304,6 +304,7 @@ import {
   mayHideInside,
   reachesFieldGroup,
   unreadBy,
+  withNewRowDefaults,
   withStoredFieldGroups,
 } from "../../field-groups/field-group-write-access";
 import {
@@ -6537,7 +6538,13 @@ export class CollectionMutationService extends BaseService {
   private async promotedDocumentIssues(
     args: Pick<
       GoingLiveArgs,
-      "collectionName" | "entryId" | "locale" | "fields" | "user" | "reader"
+      | "collectionName"
+      | "entryId"
+      | "tableName"
+      | "locale"
+      | "fields"
+      | "user"
+      | "reader"
     > & {
       /** The companion already resolved for a batch; read when absent. */
       companion?: CompanionSchema | null;
@@ -6548,7 +6555,8 @@ export class CollectionMutationService extends BaseService {
     merged: Record<string, unknown>
   ): Promise<ValidationIssue[]> {
     return this.entryIssues({
-      data: merged,
+      // With the defaults each new field-group row takes as the promotion's save writes it.
+      data: await this.withNewInstanceDefaults(args, merged),
       fields: args.fields,
       collectionName: args.collectionName,
       mode: "update",
@@ -6567,6 +6575,46 @@ export class CollectionMutationService extends BaseService {
       goesLive: true,
       ...(args.batch === undefined ? {} : { batch: args.batch }),
       ...(args.tx === undefined ? {} : { tx: args.tx }),
+    });
+  }
+
+  /**
+   * `merged` as a promotion's save writes it: each field-group instance it puts in a row of its
+   * own for the first time takes its field group's defaults there, as any new instance does. Going
+   * live, a top-level instance is judged as its row stores it, so without them a required field
+   * with a default refused an instance the save would complete. One already stored is left as it
+   * is kept: told apart against the instances the entry holds now, by the save's own rule.
+   */
+  private async withNewInstanceDefaults(
+    args: Pick<
+      GoingLiveArgs,
+      "collectionName" | "entryId" | "tableName" | "fields"
+    > & { tx: TransactionContext | undefined },
+    merged: Record<string, unknown>
+  ): Promise<Record<string, unknown>> {
+    const fieldGroups = this.fieldGroupDataService;
+    const fields = args.fields as unknown as FieldConfig[];
+    if (fieldGroups === undefined || !fields.some(isFieldGroupField)) {
+      return merged;
+    }
+    const executor = args.tx?.getDrizzle();
+    const stored = await readStoredComponents({
+      collectionName: args.collectionName,
+      parentTable: args.tableName,
+      fields: args.fields,
+      ...(executor === undefined ? {} : { executor }),
+      fieldGroups,
+      entryIds: [args.entryId],
+      // Ids are the same in every language.
+      language: undefined,
+    });
+    return withNewRowDefaults({
+      document: merged,
+      stored: stored.get(args.entryId) ?? {},
+      fields,
+      fieldGroupFields: await resolveComponentFieldMap(fields, slug =>
+        fieldGroups.getComponentFields(slug, executor)
+      ),
     });
   }
 
@@ -12271,6 +12319,7 @@ export class CollectionMutationService extends BaseService {
           {
             collectionName: args.collectionName,
             entryId: args.entryId,
+            tableName: args.tableName,
             locale,
             user: args.caller.user,
             // Told only the issues on fields the caller may read.

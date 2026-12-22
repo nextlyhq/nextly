@@ -23,6 +23,7 @@ import {
   type UnreadValues,
 } from "../../shared/lib/denied-change";
 import { detachData } from "../../shared/lib/detach";
+import { applyFieldDefaults } from "../../shared/lib/field-defaults";
 import {
   anyFieldGroupHasAccessRule,
   applyFieldReadAccess,
@@ -56,7 +57,8 @@ import {
   lookupOncePerFieldGroup,
   type FieldGroupFieldsSource,
 } from "./live-read-access";
-import { instanceHeld, isStoredOne, namesNoInstance } from "./one-instance";
+import { instanceHeld, isStoredOne } from "./one-instance";
+import { instanceKey, recordStoredKey, rowStanding } from "./row-standing";
 import type { FieldGroupWriteAccess } from "./services/field-group-mutation-service";
 import {
   asComponentReferenceList,
@@ -731,36 +733,6 @@ export async function keepDeniedFieldGroupsInDraft(params: {
 }
 
 /**
- * A stored instance's identity: the identity of the stored instance holding it
- * ("" for one on the document), the field holding it, its field group, and its
- * id there. The save looks an instance up among the rows its own field holds
- * under its own parent row, so an id from another field, or from under another
- * instance, names no row here, and the instance is created.
- */
-function instanceKey(
-  parent: string,
-  field: string,
-  slug: string,
-  id: string
-): string {
-  return JSON.stringify([parent, field, slug, id]);
-}
-
-/**
- * The key a single field group's field has its stored instance under,
- * whatever id an instance is sent with: the save updates the row that field's
- * instance is, so any instance sent for it is that row. A dynamic zone's
- * blocks, even a single one, are matched by id.
- */
-function singleInstanceKey(
-  parent: string,
-  field: string,
-  slug: string
-): string {
-  return instanceKey(parent, field, slug, "");
-}
-
-/**
  * The instances `document` holds in their own tables, each by its identity,
  * to the id it is stored under; the one instance of a field that holds one,
  * of one field group or of several, has it under {@link singleInstanceKey}
@@ -779,15 +751,8 @@ async function storedInstanceKeys(
     detachData(document),
     fields,
     fieldGroupFields,
-    ({ instance, slug, field, alone, inline, outer }) => {
-      const parent = outer === undefined ? "" : identity.get(outer);
-      if (!inline && typeof instance.id === "string" && parent !== undefined) {
-        const key = instanceKey(parent, field, slug, instance.id);
-        identity.set(instance, key);
-        keys.set(key, instance.id);
-        if (alone)
-          keys.set(singleInstanceKey(parent, field, slug), instance.id);
-      }
+    reached => {
+      if (!reached.inline) recordStoredKey(keys, identity, reached);
       return Promise.resolve();
     },
     { declaredComponentDecides: true }
@@ -1246,50 +1211,58 @@ function standingOf(
       storedId: undefined,
     };
   }
-  // The stored row this instance's parent was matched to: none for a parent this
-  // write creates, under which every instance is created too, whatever id it
-  // carries.
-  const parent = outer === undefined ? "" : seen.identity.get(outer);
-  const match = matchedStored(existing, parent, reached);
-  if (match) seen.identity.set(instance, match.key);
-  const isNew = existing !== undefined && match === undefined;
+  const { match, newRow: isNew } = rowStanding(
+    reached,
+    existing,
+    seen.identity
+  );
   if (isNew) seen.created.add(instance);
   return { isNew, storedId: match?.id };
 }
 
 /**
- * The stored instance one in its own table is matched to under `parent`, by the id it carries or
- * as its field's one instance, with the identity the instances placed in it name as their parent;
- * none without stored instances, or under a parent that matched none.
+ * A copy of `document` in which each field-group instance the save will write as a new row holds
+ * its field group's declared defaults, as that save gives them; a stored row is left as it is
+ * kept, where a default never stands in for what it holds. Told from a stored one against
+ * `stored`, the live document, by the save's own rule (`rowStanding`).
  *
- * A field of one field group replaces its instance in place under whatever id it is sent; one of
- * several takes an instance sent under no id for its stored one where it is of that one's field
- * group, as every other pass of the save does (`isStoredOne`), and one under another id for
- * another instance.
+ * For a check that judges a document before the save that writes it: judged without them, a
+ * required field with a default refuses an instance the save would complete.
  */
-function matchedStored(
-  existing: ReadonlyMap<string, string> | undefined,
-  parent: string | undefined,
-  at: Pick<
-    FieldGroupInstanceVisit,
-    "instance" | "field" | "slug" | "single" | "alone"
-  >
-): { id: string; key: string } | undefined {
-  if (existing === undefined || parent === undefined) return undefined;
-  const { instance, field, slug } = at;
-  const byId =
-    typeof instance.id === "string"
-      ? existing.get(instanceKey(parent, field, slug, instance.id))
-      : undefined;
-  const asTheOne = at.single || (at.alone && namesNoInstance(instance));
-  const id =
-    byId ??
-    (asTheOne
-      ? existing.get(singleInstanceKey(parent, field, slug))
-      : undefined);
-  return id === undefined
-    ? undefined
-    : { id, key: instanceKey(parent, field, slug, id) };
+export async function withNewRowDefaults(params: {
+  document: Record<string, unknown>;
+  stored: Record<string, unknown>;
+  fields: readonly FieldConfig[];
+  fieldGroupFields: FieldGroupFieldsBySlug;
+}): Promise<Record<string, unknown>> {
+  const { fields, fieldGroupFields } = params;
+  const existing = await storedInstanceKeys(
+    params.stored,
+    fields,
+    fieldGroupFields
+  );
+  const filled = detachData(params.document);
+  const identity = new WeakMap<object, string>();
+  await forEachFieldGroupInstance(
+    filled,
+    fields,
+    fieldGroupFields,
+    reached => {
+      // One held inline is judged with its defaults wherever it is judged.
+      if (reached.inline) return Promise.resolve();
+      const own = fieldGroupFields.get(reached.slug);
+      if (own && rowStanding(reached, existing, identity).newRow) {
+        applyFieldDefaults(
+          reached.instance,
+          own,
+          getFieldFunctions("fieldGroup", reached.slug)
+        );
+      }
+      return Promise.resolve();
+    },
+    { declaredComponentDecides: true }
+  );
+  return filled;
 }
 
 /** The one judgment both passes make, over the instances the walk reaches. */

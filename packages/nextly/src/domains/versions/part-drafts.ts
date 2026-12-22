@@ -33,6 +33,7 @@ import {
   isAnother,
   withUnnamedFromLive,
 } from "../field-groups/one-instance";
+import { newRowsOf } from "../field-groups/row-standing";
 import { extractFieldGroupReferences } from "../field-groups/storage/field-group-field-type";
 import { resolveLocalizedFieldNames } from "../i18n/classify-fields";
 import { perLanguageFieldNames } from "../i18n/per-language-fields";
@@ -493,7 +494,10 @@ export function combinedDraft(
     combined[name] = assembleSharedStructure(
       structure,
       [inLanguage ? overlayOver(language[name], text, shape) : text],
-      shape
+      shape,
+      // A new row's text no part holds stays unset, as a change kept whole holds it: its save
+      // fills a default there. A stored row's reads as today, its live text or `null`.
+      newRowsOf(name, source.live[name], shape)
     );
   }
   return combined;
