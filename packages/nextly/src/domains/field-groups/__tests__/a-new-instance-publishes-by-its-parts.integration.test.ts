@@ -347,6 +347,55 @@ describeEachDialect("a new instance publishes by its parts", dialect => {
         });
       });
 
+      // The shared part published alone, with no language: the held card's required text is
+      // English's and stays held, so the card would go live without it. Refused, for an entry and
+      // a Single alike, and nothing of the held change goes live.
+      it.each(
+        HOLDERS.flatMap(what =>
+          (
+            [
+              "a field of one field group",
+              "a field offering several field groups",
+              "a list",
+            ] as const
+          ).map(field => ({ what, field }))
+        )
+      )(
+        "refuses $what's new card in $field published as the shared part alone, its required text held",
+        async ({ what, field }) => {
+          const path = await heldNewCard(what, { withCard: false });
+          const card = { id: randomUUID(), words: "new", note: "given" };
+          const name =
+            field === "a list"
+              ? "cards"
+              : field === "a field of one field group"
+                ? "lead"
+                : "block";
+          await by.ok(
+            by.save(path, "en", {
+              [name]:
+                name === "cards"
+                  ? [card]
+                  : name === "block"
+                    ? { _componentType: "card", ...card }
+                    : card,
+            })
+          );
+          const answer = await by.publish(path, { locales: [], shared: true });
+          expect(answer.status, JSON.stringify(answer.json)).toBe(400);
+          expect(JSON.stringify(answer.json)).toContain("REQUIRED");
+          expect(JSON.stringify(answer.json)).toContain("note");
+          const live = await by.read(path, "en");
+          expect([live[name]].flat().filter(Boolean)).toHaveLength(0);
+          const held = one((await by.read(path, "en", "&draft=1"))[name]);
+          expect(held).toMatchObject({
+            id: card.id,
+            words: "new",
+            note: "given",
+          });
+        }
+      );
+
       // Unpublished, then published again as the editor does it: never left offline.
       it.each(HOLDERS)(
         "publishes %s again once unpublished, its held card with it",
