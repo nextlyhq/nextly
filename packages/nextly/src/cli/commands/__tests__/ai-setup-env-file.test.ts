@@ -61,6 +61,36 @@ describe("writing a key into the env file", () => {
     }
   );
 
+  it("fills the last of two empty assignments, the one dotenv reads", () => {
+    writeFileSync(
+      join(root, ".env"),
+      "OPENAI_API_KEY=\nA=1\nOPENAI_API_KEY=\n"
+    );
+    writeKeyLine(root, "OPENAI_API_KEY", FAKE_KEY, noGit);
+    expect(readFileSync(join(root, ".env"), "utf8")).toBe(
+      `OPENAI_API_KEY=\nA=1\nOPENAI_API_KEY=${FAKE_KEY}\n`
+    );
+  });
+
+  it("refuses where the last assignment, the one dotenv reads, holds another value", () => {
+    writeFileSync(
+      join(root, ".env"),
+      "OPENAI_API_KEY=\nOPENAI_API_KEY=other\n"
+    );
+    const error = (() => {
+      try {
+        writeKeyLine(root, "OPENAI_API_KEY", FAKE_KEY, noGit);
+      } catch (thrown) {
+        return thrown;
+      }
+      return undefined;
+    })();
+    expect((error as CliError).code).toBe("AI_SETUP_ENV_VALUE_DIFFERS");
+    expect(readFileSync(join(root, ".env"), "utf8")).toBe(
+      "OPENAI_API_KEY=\nOPENAI_API_KEY=other\n"
+    );
+  });
+
   it("adds to a CRLF file with CRLF", () => {
     writeFileSync(join(root, ".env"), "A=1\r\n");
     writeKeyLine(root, "OPENAI_API_KEY", FAKE_KEY, noGit);

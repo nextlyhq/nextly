@@ -190,7 +190,12 @@ export function writeKeyLine(
   // The file's own line ending, kept: a Windows file stays CRLF.
   const eol = before.includes("\r\n") ? "\r\n" : "\n";
   const lines = before.split(/\r?\n/);
-  const at = lines.findIndex(line => lineFor(variable).test(line));
+  // The last assignment is the one that counts, as dotenv reads a file
+  // that names the variable twice: that one is filled or refused.
+  let at = -1;
+  lines.forEach((line, index) => {
+    if (lineFor(variable).test(line)) at = index;
+  });
   let after: string;
   let change: KeyWritten["change"];
   if (at >= 0) {
