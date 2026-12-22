@@ -12,14 +12,16 @@ import { providerOrigin } from "./catalog";
  *   own key, falls back to Vercel's keys unless that is turned off there.
  * - `local-model-best-effort`: a model run on this machine (`localhost`)
  *   follows a structured answer on a best-effort basis.
- *
- * Every address is https or `localhost` (the options refuse any other), so no
- * warning is needed for content travelling unencrypted.
+ * - `unencrypted-address`: an OpenAI-compatible service at a plain `http`
+ *   address that isn't this machine, so content travels to it unencrypted.
+ *   The options allow plain http only for such a service; every cloud
+ *   provider's address is https.
  */
 export type AIProviderWarning =
   | "free-tier-may-train"
   | "gateway-falls-back-to-vercel-keys"
-  | "local-model-best-effort";
+  | "local-model-best-effort"
+  | "unencrypted-address";
 
 /**
  * Whether a host is a model the owner runs themselves: this machine, named
@@ -49,6 +51,9 @@ export function providerWarnings(
   const url = new URL(providerOrigin(provider));
   if (provider.kind === "openai-compatible" && isOwnModel(url.hostname)) {
     warnings.push("local-model-best-effort");
+  }
+  if (url.protocol === "http:" && !isOwnModel(url.hostname)) {
+    warnings.push("unencrypted-address");
   }
   return warnings;
 }
