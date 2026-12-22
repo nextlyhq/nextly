@@ -355,6 +355,23 @@ describe("withoutRecordedPluginElements, for an index that goes with the column 
     ).toEqual(["plugin_title_idx"]);
   });
 
+  it("keeps an unowned index the file does not drop at all, though the file drops its column", () => {
+    const unowned = (statements: string[]) =>
+      (
+        withoutRecordedPluginElements({
+          live: snapshot(live()),
+          rows: [],
+          before: snapshot(before),
+          target: snapshot(target),
+          statements,
+          dialect: "sqlite",
+        }).tables[0]?.indexes ?? []
+      ).map(index => index.name);
+    expect(unowned(['ALTER TABLE "dc_posts" DROP COLUMN "title"'])).toEqual([
+      "plugin_title_idx",
+    ]);
+  });
+
   it("keeps it where a statement written by hand names it", () => {
     expect(
       judged("postgresql", [
