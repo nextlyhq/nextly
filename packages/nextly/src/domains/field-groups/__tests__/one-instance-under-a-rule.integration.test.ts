@@ -641,6 +641,29 @@ describeEachDialect("one instance under an update rule", dialect => {
         }
       );
 
+      // A removal its guarded value refuses keeps the instance as the held change holds it: what
+      // the change already edited in the instance stays, and only the guarded value is the live one.
+      it("keeps the held change's edits where its removal is refused", async () => {
+        const { by, at, path, ok, save, shown, live } = await boot(
+          kind,
+          "a field inside",
+          perLanguageStorage
+        );
+        await ok(save("refused", { words: "edited" }));
+        expect(await shown("en", true)).toEqual(
+          live("en", { words: "edited" })
+        );
+        await ok(
+          by.refused.send("PATCH", at(path, "en"), {
+            lead: null,
+            _overwrite: true,
+          })
+        );
+        expect(await shown("en", true)).toEqual(
+          live("en", { words: "edited" })
+        );
+      });
+
       it("stays empty where somebody who may change it emptied it", async () => {
         const { ok, save, publish, shown, live } = await boot(
           kind,
