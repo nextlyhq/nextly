@@ -13,6 +13,7 @@ import type {
   PluginListFilterDeclaration,
 } from "../admin-contributions";
 import {
+  contributionGates,
   contributionsForReader,
   listFiltersForReader,
   readerFilterVerdict,
@@ -538,5 +539,50 @@ describe("readerFilterVerdict", () => {
     }, onFailure);
     expect(await mayFilter("tickets", { a: { equals: 1 } })).toBe(false);
     expect(onFailure).toHaveBeenCalledWith("tickets", expect.any(Error));
+  });
+});
+
+describe("contributionGates", () => {
+  /** A plugin hosting three Settings pages: one gated, one any-of, one open. */
+  function hosting(name: string, enabled: boolean): PluginDefinition {
+    return {
+      name,
+      version: "1.0.0",
+      nextly: "*",
+      enabled,
+      contributes: {
+        admin: {
+          settingsGroups: [{ id: "ai", label: "AI" }],
+          settingsPages: [
+            {
+              group: "ai",
+              path: "models",
+              label: "Models",
+              component: "x#Models",
+              requiredPermission: "manage-ai-settings",
+            },
+            {
+              group: "ai",
+              path: "usage",
+              label: "Usage",
+              component: "x#Usage",
+              requiredPermission: ["manage-ai-settings", "read-ai-usage"],
+            },
+            { group: "ai", path: "open", label: "Open", component: "x#Open" },
+          ],
+        },
+      },
+    };
+  }
+
+  it("asks the permissions an enabled plugin's Settings pages need, so the reader's verdicts hold them", () => {
+    expect(contributionGates([hosting("@acme/ai", true)])).toEqual([
+      "manage-ai-settings",
+      ["manage-ai-settings", "read-ai-usage"],
+    ]);
+  });
+
+  it("asks none for a disabled plugin's pages, which no reader is sent", () => {
+    expect(contributionGates([hosting("@acme/ai", false)])).toEqual([]);
   });
 });

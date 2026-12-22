@@ -160,7 +160,9 @@ export const contributionsFixturePlugin = definePlugin({
         },
       ],
       // A group of its own in Settings, after People, holding one page, so
-      // the panel, the trail and the phone menu can be seen to host it.
+      // the panel, the trail and the phone menu can be seen to host it. The
+      // page asks a permission the suite's user holds, so the browser test
+      // also proves a gated page reaches a reader who may open it.
       settingsGroups: [
         { id: "fixture-settings", label: "Fixture settings", after: "people" },
       ],
@@ -170,6 +172,7 @@ export const contributionsFixturePlugin = definePlugin({
           path: "overview",
           label: "Fixture page",
           component: SETTINGS_PAGE,
+          requiredPermission: "read-posts",
         },
       ],
     },
