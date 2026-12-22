@@ -33,9 +33,28 @@ import { aiPlugin } from "../../plugin";
 const ORIGIN = "http://localhost";
 const CSRF = "c".repeat(64);
 
-/** The plugin whose task the suite runs, and the task's name. */
+/** The plugin whose tasks the suite runs, and the tasks' names. */
 export const TASK_OWNER = "@test/instructions";
 export const TASK_NAME = "describe";
+/** The same task, declared cacheable: a repeat of a run may be answered from the cache. */
+export const CACHED_TASK_NAME = "describe-cached";
+
+/** A task reading a post's title and body and answering `{ alt }`. */
+function describeTask(name: string, cacheable: boolean) {
+  return {
+    name,
+    version: 1,
+    title: "Describe",
+    description: "Describes a post.",
+    input: z.object({ hint: z.string() }),
+    output: z.object({ alt: z.string() }),
+    role: "fast" as const,
+    instructions: "Describe the entry in one sentence.",
+    reads: ["title", "body"],
+    resultGoesTo: "caller" as const,
+    cacheable,
+  };
+}
 
 /** What a call through core's handler answered. */
 export interface Answer {
@@ -72,8 +91,11 @@ export interface InstructionsTestSite {
     person: Person | null,
     body?: unknown
   ): Promise<Answer>;
-  /** The task's run on the post as the owner: its error's code, or null. */
-  run(): Promise<string | null>;
+  /**
+   * A run of `name` (the uncached task by default) on the post as the
+   * owner: its error's code, or null.
+   */
+  run(name?: string): Promise<string | null>;
   destroy(): Promise<void>;
 }
 
@@ -129,18 +151,8 @@ export async function startInstructionsSite(
           nextly: ">=0.0.0",
           contributes: {
             aiTasks: [
-              {
-                name: TASK_NAME,
-                version: 1,
-                title: "Describe",
-                description: "Describes a post.",
-                input: z.object({ hint: z.string() }),
-                output: z.object({ alt: z.string() }),
-                role: "fast" as const,
-                instructions: "Describe the entry in one sentence.",
-                reads: ["title", "body"],
-                resultGoesTo: "caller" as const,
-              },
+              describeTask(TASK_NAME, false),
+              describeTask(CACHED_TASK_NAME, true),
             ],
           },
         }),
@@ -262,11 +274,11 @@ export async function startInstructionsSite(
       route: (method, path, person, body) =>
         call(method, `plugins/${AI_PLUGIN_NAME}${path}`, person, body),
       api: call,
-      run: () =>
+      run: (name = TASK_NAME) =>
         started.nextly.ai
           .run({
             user: { id: ownerId },
-            task: { owner: TASK_OWNER, name: TASK_NAME },
+            task: { owner: TASK_OWNER, name },
             input: { hint: "for the menu board" },
             target: { collection: "posts", id: postId },
           })
