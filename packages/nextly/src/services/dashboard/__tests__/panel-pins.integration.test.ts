@@ -165,8 +165,9 @@ describe.each(getConfiguredTestDialects())(
       await expect(pins.pin(ana, other)).rejects.toThrow(
         `You can keep up to ${MAX_PINS_PER_READER} pins. Unpin one first.`
       );
-      // A pin already kept is not a new one.
+      // A pin already kept is not a new one: answered, and no second row.
       await expect(pins.pin(ana, posts)).resolves.toBeUndefined();
+      expect(await stored(t)).toHaveLength(MAX_PINS_PER_READER);
     });
 
     it("hides a collection its reader may no longer read, keeps the pin, and shows it again when access returns", async () => {
