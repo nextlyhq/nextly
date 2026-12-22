@@ -595,13 +595,9 @@ function removalOf(deletions: readonly Deletion[]): {
     if (deletion.kind === "table") {
       tablesRemoved.add(table);
     } else {
-      const columns = columnsRemoved.get(table) ?? new Set<string>();
-      columns.add(fold(deletion.column));
-      columnsRemoved.set(table, columns);
+      addColumn(columnsRemoved, table, deletion.column);
       if (deletion.dropped === true) {
-        const dropped = columnsDropped.get(table) ?? new Set<string>();
-        dropped.add(fold(deletion.column));
-        columnsDropped.set(table, dropped);
+        addColumn(columnsDropped, table, deletion.column);
       }
     }
   }
@@ -610,6 +606,18 @@ function removalOf(deletions: readonly Deletion[]): {
     columnsDropped.delete(table);
   }
   return { tablesRemoved, columnsRemoved, columnsDropped, written };
+}
+
+/** `column`, folded, added to `table`'s set in `columns`. */
+function addColumn(
+  columns: Map<string, Set<string>>,
+  table: string,
+  column: string
+): void {
+  columns.set(
+    table,
+    (columns.get(table) ?? new Set<string>()).add(fold(column))
+  );
 }
 
 /** The refusal of a change that takes `taken`, naming each element, its owner and its table. */
@@ -1017,13 +1025,30 @@ async function elementTaken(
   if (removed.size === 0 || element.kind === "column") return undefined;
   const found = await standsOnRemoved(args, element, schema, removed);
   if (found === undefined) return undefined;
-  // Only a column the change drops outright takes an index with it; one whose type changes stays.
-  const dropped = new Set(
+  return takenOrGoing(
+    args.sources,
+    element,
+    found,
+    droppedOf(removal, at, removed),
+    removedBy,
+    going
+  );
+}
+
+/**
+ * Of `removed` on table `at`, the columns the change drops outright: only such a column takes a
+ * removed plugin's index with it, and one whose type changes stays, with its index.
+ */
+function droppedOf(
+  removal: Removal,
+  at: string,
+  removed: ReadonlySet<string>
+): Set<string> {
+  return new Set(
     [...(removal.columnsDropped.get(at) ?? [])].filter(column =>
       removed.has(column)
     )
   );
-  return takenOrGoing(args.sources, element, found, dropped, removedBy, going);
 }
 
 /**
