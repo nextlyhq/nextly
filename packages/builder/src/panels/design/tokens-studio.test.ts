@@ -571,7 +571,7 @@ describe("variables, grouped as the Design panel shows them", () => {
       "Spacing",
       "Radius",
       "Shadows",
-      "Content width",
+      "Widths",
       "Other values",
     ]);
     // A font sits with the type, and only what belongs to no other group is

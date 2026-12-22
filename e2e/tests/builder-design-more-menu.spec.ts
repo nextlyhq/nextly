@@ -256,148 +256,158 @@ const CARRIED_DESIGN = {
   classes: [EYEBROW],
 };
 
+/**
+ * The design as the token file test found it, put back after it.
+ *
+ * In an after hook rather than a `finally`: Playwright gives its after hooks a
+ * budget of their own, so a test that spends its whole timeout still puts the
+ * design back, and the specs after it don't meet a site with no variables.
+ */
+let found: Awaited<ReturnType<typeof storedDesign>> | null = null;
+
+test.afterEach(async ({ page }) => {
+  if (found === null) return;
+  const design = found;
+  found = null;
+  await seedDesign(page, design);
+});
+
 test("a design token file carries text styles, Site text and the fluid range into a fresh site, and names a font it lacks", async ({
   page,
 }) => {
   test.setTimeout(240_000);
-  const before = await storedDesign(page);
-  try {
-    await seedDesign(page, CARRIED_DESIGN);
-    await page.setViewportSize({ width: 1280, height: 720 });
-    await openEditorWith(page, NODES, "more-text");
-    await openDesign(page);
+  found = await storedDesign(page);
+  await seedDesign(page, CARRIED_DESIGN);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await openEditorWith(page, NODES, "more-text");
+  await openDesign(page);
 
-    // Export: the token file holds the text style as a typography value
-    // and the shadow as a shadow value.
-    const saved = new Map<string, string>();
-    page.on("download", download => {
-      void download.path().then(path => {
-        if (path !== null) saved.set(download.suggestedFilename(), path);
-      });
+  // Export: the token file holds the text style as a typography value
+  // and the shadow as a shadow value.
+  const saved = new Map<string, string>();
+  page.on("download", download => {
+    void download.path().then(path => {
+      if (path !== null) saved.set(download.suggestedFilename(), path);
     });
-    await choose(page, "Export variables (.json)");
-    await expect
-      .poll(() => saved.has("variables.tokens.json"), { timeout: 20_000 })
-      .toBe(true);
-    const tokensFile = saved.get("variables.tokens.json") ?? "";
-    const file = JSON.parse(readFileSync(tokensFile, "utf8")) as Record<
-      string,
-      Record<string, Record<string, unknown>>
-    >;
-    expect(file.textStyles?.["e2e-eyebrow"]).toMatchObject({
-      $type: "typography",
-      $value: { fontSize: "{font-size.h2}" },
-    });
-    expect(file.shadow?.["e2e-lift"]).toMatchObject({ $type: "shadow" });
+  });
+  await choose(page, "Export variables (.json)");
+  await expect
+    .poll(() => saved.has("variables.tokens.json"), { timeout: 20_000 })
+    .toBe(true);
+  const tokensFile = saved.get("variables.tokens.json") ?? "";
+  const file = JSON.parse(readFileSync(tokensFile, "utf8")) as Record<
+    string,
+    Record<string, Record<string, unknown>>
+  >;
+  expect(file.textStyles?.["e2e-eyebrow"]).toMatchObject({
+    $type: "typography",
+    $value: { fontSize: "{font-size.h2}" },
+  });
+  expect(file.shadow?.["e2e-lift"]).toMatchObject({ $type: "shadow" });
 
-    // A fresh site: none of it stored.
-    await seedDesign(page, { tokens: null, classes: [] });
-    await openEditorWith(page, NODES, "more-text");
-    await openDesign(page);
-    const chooser = page.waitForEvent("filechooser");
-    await choose(page, "Import variables…");
-    await (await chooser).setFiles([tokensFile]);
+  // A fresh site: none of it stored.
+  await seedDesign(page, { tokens: null, classes: [] });
+  await openEditorWith(page, NODES, "more-text");
+  await openDesign(page);
+  const chooser = page.waitForEvent("filechooser");
+  await choose(page, "Import variables…");
+  await (await chooser).setFiles([tokensFile]);
 
-    const preview = page.getByRole("dialog", { name: "Import variables" });
-    await expect(preview).toBeVisible();
-    await expect(
-      preview.getByRole("heading", { name: "Text styles" })
-    ).toBeVisible();
-    await expect(preview).toContainText("Eyebrow");
-    await expect(preview).toContainText("Default text: Body, Heading 3");
-    await expect(preview).toContainText(
-      "Fluid sizes grow from 320px to 1440px wide"
-    );
-    const fonts = preview
-      .getByRole("heading", { name: "Fonts this site doesn't have" })
-      .locator("xpath=..");
-    await expect(fonts).toContainText("Brand Sans E2E");
-    await expect(fonts).toContainText(
-      "Upload its font file in Fonts to use it."
-    );
-    // The catalogue font is offered; it isn't added here, so the site's
-    // fonts stay as they were. The stand-in catalogue answers a development
-    // server only, so a production run sees the upload note instead.
-    const catalogueAnswers = process.env.E2E_SERVER !== "production";
-    const addFont = fonts.getByRole("button", {
-      name: "Add from Google Fonts: Fixture Serif",
-    });
-    if (catalogueAnswers) await expect(addFont).toBeVisible();
+  const preview = page.getByRole("dialog", { name: "Import variables" });
+  await expect(preview).toBeVisible();
+  await expect(
+    preview.getByRole("heading", { name: "Text styles" })
+  ).toBeVisible();
+  await expect(preview).toContainText("Eyebrow");
+  await expect(preview).toContainText("Default text: Body, Heading 3");
+  await expect(preview).toContainText(
+    "Fluid sizes grow from 320px to 1440px wide"
+  );
+  const fonts = preview
+    .getByRole("heading", { name: "Fonts this site doesn't have" })
+    .locator("xpath=..");
+  await expect(fonts).toContainText("Brand Sans E2E");
+  await expect(fonts).toContainText("Upload its font file in Fonts to use it.");
+  // The catalogue font is offered; it isn't added here, so the site's
+  // fonts stay as they were. The stand-in catalogue answers a development
+  // server only, so a production run sees the upload note instead.
+  const catalogueAnswers = process.env.E2E_SERVER !== "production";
+  const addFont = fonts.getByRole("button", {
+    name: "Add from Google Fonts: Fixture Serif",
+  });
+  if (catalogueAnswers) await expect(addFont).toBeVisible();
 
-    // The dialog sits whole inside the window, with no sideways scroll.
-    const box = await preview.boundingBox();
-    expect(box).not.toBeNull();
-    if (box !== null) {
-      expect(box.x).toBeGreaterThanOrEqual(0);
-      expect(box.y).toBeGreaterThanOrEqual(0);
-      expect(box.x + box.width).toBeLessThanOrEqual(1280);
-      expect(box.y + box.height).toBeLessThanOrEqual(720);
-    }
-    // Named rather than counted, so a failure says which element is wider
-    // than the room it is given.
-    expect(
-      await preview.evaluate(dialog =>
-        [dialog, ...dialog.querySelectorAll("*")]
-          .filter(
-            element =>
-              // Text kept for screen readers only is 1px wide by design.
-              element.clientWidth > 1 &&
-              element.scrollWidth > element.clientWidth + 1 &&
-              getComputedStyle(element).overflowX !== "visible"
-          )
-          .map(
-            element =>
-              `${element.tagName.toLowerCase()}.${String(element.className)} ` +
-              `${String(element.scrollWidth)}>${String(element.clientWidth)} ` +
-              `${getComputedStyle(element).overflowX} ` +
-              `"${(element.textContent ?? "").trim().slice(0, 40)}"`
-          )
-      )
-    ).toEqual([]);
-
-    for (const scheme of ["light", "dark"] as const) {
-      await page.emulateMedia({ colorScheme: scheme });
-      await spellMissingColourComponents(page);
-      await expectNoAxeViolations(page, { include: ".nx-vars-import" });
-    }
-
-    // From the keyboard: Tab reaches "Add from Google Fonts", then Import,
-    // and Enter imports.
-    const importButton = preview.getByRole("button", {
-      name: "Import",
-      exact: true,
-    });
-    if (catalogueAnswers) await reachByTab(page, addFont);
-    await reachByTab(page, importButton);
-    await page.keyboard.press("Enter");
-    await expect(
-      toastSaying(page, /^Imported \d+ variables? and 1 text style\./)
-    ).toBeVisible();
-
-    const carried = async () => {
-      const stored = await storedDesign(page);
-      const tokens = stored.tokens as Record<string, unknown> | null;
-      return {
-        siteText: tokens?.siteText ?? null,
-        fluidRange: tokens?.fluidRange ?? null,
-        textStyles: (stored.classes as { id: string }[]).map(entry => entry.id),
-      };
-    };
-    const imported = {
-      siteText: CARRIED_DESIGN.tokens.siteText,
-      fluidRange: CARRIED_DESIGN.tokens.fluidRange,
-      textStyles: [EYEBROW.id],
-    };
-    const fresh = { siteText: null, fluidRange: null, textStyles: [] };
-    await expect.poll(carried, { timeout: 20_000 }).toEqual(imported);
-
-    // Undo takes the import back, its variables and data and its text
-    // styles, and Redo makes it again.
-    await stepUntil(page, "Undo", carried, fresh);
-    await stepUntil(page, "Redo", carried, imported);
-  } finally {
-    await seedDesign(page, before);
+  // The dialog sits whole inside the window, with no sideways scroll.
+  const box = await preview.boundingBox();
+  expect(box).not.toBeNull();
+  if (box !== null) {
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.y).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(1280);
+    expect(box.y + box.height).toBeLessThanOrEqual(720);
   }
+  // Named rather than counted, so a failure says which element is wider
+  // than the room it is given.
+  expect(
+    await preview.evaluate(dialog =>
+      [dialog, ...dialog.querySelectorAll("*")]
+        .filter(
+          element =>
+            // Text kept for screen readers only is 1px wide by design.
+            element.clientWidth > 1 &&
+            element.scrollWidth > element.clientWidth + 1 &&
+            getComputedStyle(element).overflowX !== "visible"
+        )
+        .map(
+          element =>
+            `${element.tagName.toLowerCase()}.${String(element.className)} ` +
+            `${String(element.scrollWidth)}>${String(element.clientWidth)} ` +
+            `${getComputedStyle(element).overflowX} ` +
+            `"${(element.textContent ?? "").trim().slice(0, 40)}"`
+        )
+    )
+  ).toEqual([]);
+
+  for (const scheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await spellMissingColourComponents(page);
+    await expectNoAxeViolations(page, { include: ".nx-vars-import" });
+  }
+
+  // From the keyboard: Tab reaches "Add from Google Fonts", then Import,
+  // and Enter imports.
+  const importButton = preview.getByRole("button", {
+    name: "Import",
+    exact: true,
+  });
+  if (catalogueAnswers) await reachByTab(page, addFont);
+  await reachByTab(page, importButton);
+  await page.keyboard.press("Enter");
+  await expect(
+    toastSaying(page, /^Imported \d+ variables? and 1 text style\./)
+  ).toBeVisible();
+
+  const carried = async () => {
+    const stored = await storedDesign(page);
+    const tokens = stored.tokens as Record<string, unknown> | null;
+    return {
+      siteText: tokens?.siteText ?? null,
+      fluidRange: tokens?.fluidRange ?? null,
+      textStyles: (stored.classes as { id: string }[]).map(entry => entry.id),
+    };
+  };
+  const imported = {
+    siteText: CARRIED_DESIGN.tokens.siteText,
+    fluidRange: CARRIED_DESIGN.tokens.fluidRange,
+    textStyles: [EYEBROW.id],
+  };
+  const fresh = { siteText: null, fluidRange: null, textStyles: [] };
+  await expect.poll(carried, { timeout: 20_000 }).toEqual(imported);
+
+  // Undo takes the import back, its variables and data and its text
+  // styles, and Redo makes it again.
+  await stepUntil(page, "Undo", carried, fresh);
+  await stepUntil(page, "Redo", carried, imported);
 });
 
 test("an export for Figma lists the shadow it left out, and why", async ({
