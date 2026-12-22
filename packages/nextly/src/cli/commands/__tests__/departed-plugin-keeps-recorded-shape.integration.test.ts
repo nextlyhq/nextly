@@ -134,13 +134,34 @@ const notes = (fields: unknown[] = []) =>
 
 const RATED = { name: "rating", type: RATING };
 
-/** The configuration, the plugin's collection folded in while it is listed, on migration files. */
-function configOf(withPlugin: boolean, noteFields: unknown[] = []) {
+/** The app's own column on `users`, so the plugin is not the table's only contributor. */
+const appOnUsers: SchemaHook = ({ schema }) => {
+  schema.extendTable("users", {
+    columns: { krs_app_note: col.shortText({ nullable: true }) },
+  });
+};
+
+/**
+ * The configuration, the plugin's collection folded in while it is listed, on migration files;
+ * with `appHook`, the app's own hook adding to `users` too.
+ */
+function configOf(
+  withPlugin: boolean,
+  noteFields: unknown[] = [],
+  appHook = false
+) {
   const config = defineConfig({
     collections: [notes(noteFields), ...(withPlugin ? [EVENTS] : [])],
     ...(withPlugin ? { plugins: [THE_PLUGIN] as never } : {}),
   });
-  return { ...config, db: { ...config.db, migrationsDir: "./migrations" } };
+  return {
+    ...config,
+    db: {
+      ...config.db,
+      migrationsDir: "./migrations",
+      ...(appHook ? { schema: { extend: [appOnUsers] } } : {}),
+    },
+  };
 }
 
 for (const dialect of getConfiguredTestDialects()) {
@@ -207,15 +228,16 @@ for (const dialect of getConfiguredTestDialects()) {
 
     /** Migrated with the plugin listed, then the plugin taken out: its type no longer registered. */
     async function migratedThenTakenOut(
-      noteFields: unknown[] = []
+      noteFields: unknown[] = [],
+      appHook = false
     ): Promise<void> {
       mkdirSync(join(dir, "migrations"));
       listed();
-      loaded.config = configOf(true, noteFields);
+      loaded.config = configOf(true, noteFields, appHook);
       await migrateCreate("with_plugin");
       await migrate();
       clearFieldTypes();
-      loaded.config = configOf(false, noteFields);
+      loaded.config = configOf(false, noteFields, appHook);
     }
 
     /** The migration files, every dialect's, by name. */
@@ -342,31 +364,51 @@ for (const dialect of getConfiguredTestDialects()) {
       expect(columnType(after.get("users"), USER_COLUMN)).toBeDefined();
     }, 300_000);
 
-    // The plugin is the only contributor to `users`: the column stays recorded on the table, so an
-    // unrelated migration keeps it, and the plugin added back adds it no second time.
-    it("keeps its column on users across an unrelated migration, and plans no second add when the plugin comes back", async () => {
-      const LATER = [number({ name: "later" })];
-      await migratedThenTakenOut();
-      // An unrelated change, written and applied with the plugin gone.
-      loaded.config = configOf(false, LATER);
-      await migrateCreate("later_field", { acceptDataLoss: true });
-      await migrate();
-      expect(
-        columnType((await live("users")).get("users"), USER_COLUMN)
-      ).toBeDefined();
+    // Whether the plugin is the only contributor to `users` or the app adds its own column there,
+    // the kept column stays recorded on the table through every later migration: two unrelated
+    // ones, each written and applied with the plugin gone, the second reading the first's
+    // snapshot. The plugin added back then adds it no second time.
+    for (const appHook of [false, true]) {
+      it(`keeps its column on users through two later migrations, and adds it no second time when the plugin comes back (${appHook ? "beside the app's own column" : "its only contributor"})`, async () => {
+        const runs = [
+          [number({ name: "later" })],
+          [number({ name: "later" }), number({ name: "later_still" })],
+        ];
+        await migratedThenTakenOut([], appHook);
+        for (const [index, fields] of runs.entries()) {
+          loaded.config = configOf(false, fields, appHook);
+          const files = migrationFiles();
+          await migrateCreate(`later_${index}`, { acceptDataLoss: true });
+          // A file was written for the change, and it takes nothing of the plugin's.
+          const added = migrationFiles().filter(name => !files.includes(name));
+          expect(added.length, `run ${index}`).toBeGreaterThan(0);
+          for (const name of added) {
+            expect(
+              readFileSync(join(dir, "migrations", name), "utf8"),
+              `run ${index}: ${name}`
+            ).not.toContain(USER_COLUMN);
+          }
+          await migrateCheck();
+          await migrate();
+          expect(
+            columnType((await live("users")).get("users"), USER_COLUMN),
+            `run ${index}`
+          ).toBeDefined();
+        }
 
-      // The plugin added back, its type registered again: nothing to add, and the run applies.
-      listed();
-      loaded.config = configOf(true, LATER);
-      const files = migrationFiles();
-      await migrateCreate("plugin_back");
-      expect(migrationFiles()).toEqual(files);
-      await migrateCheck();
-      await migrate();
-      expect(
-        columnType((await live("users")).get("users"), USER_COLUMN)
-      ).toBeDefined();
-    }, 300_000);
+        // The plugin added back, its type registered again: nothing to add, and the run applies.
+        listed();
+        loaded.config = configOf(true, runs[1], appHook);
+        const files = migrationFiles();
+        await migrateCreate("plugin_back");
+        expect(migrationFiles()).toEqual(files);
+        await migrateCheck();
+        await migrate();
+        expect(
+          columnType((await live("users")).get("users"), USER_COLUMN)
+        ).toBeDefined();
+      }, 300_000);
+    }
 
     it("on a history written before the owners record, still reads those parts as removed", async () => {
       await migratedThenTakenOut();

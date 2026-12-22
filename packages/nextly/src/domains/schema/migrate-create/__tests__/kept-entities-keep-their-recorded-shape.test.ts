@@ -57,6 +57,17 @@ const EVENTS = defineCollection({
   ],
 });
 
+/** The same collection translated, its field of the plugin's type among the translated ones. */
+const TRANSLATED_EVENTS = defineCollection({
+  slug: "krs_events",
+  localized: true,
+  fields: [
+    // Kept on the main table, where the plugin's hook indexes it.
+    text({ name: "venue", localized: false, validation: { maxLength: 60 } }),
+    { name: "score", type: RATING, localized: true } as never,
+  ],
+});
+
 /** The plugin: its collection, its field type, and a hook adding to its collection's table. */
 const THE_PLUGIN = definePlugin({
   name: PLUGIN,
@@ -119,11 +130,15 @@ for (const dialect of ["postgresql", "mysql", "sqlite"] as const) {
     function configOf(options: {
       withPlugin: boolean;
       noteFields?: unknown[];
+      /** The plugin's collection translated (`TRANSLATED_EVENTS`). */
+      translated?: boolean;
     }): Parameters<typeof appMigrationInputs>[0]["config"] {
       return {
         collections: [
           notes(options.noteFields ?? []),
-          ...(options.withPlugin ? [EVENTS] : []),
+          ...(options.withPlugin
+            ? [options.translated === true ? TRANSLATED_EVENTS : EVENTS]
+            : []),
         ],
         singles: [],
         fieldGroups: [],
@@ -244,6 +259,29 @@ for (const dialect of ["postgresql", "mysql", "sqlite"] as const) {
           ]),
         })
       );
+      expect(plan.operations).toEqual([]);
+    });
+
+    it("plans no change to the translations table of a translated departed collection with a field of its own type", async () => {
+      registered();
+      await write(
+        configOf({ withPlugin: true, translated: true }),
+        "with_plugin"
+      );
+      // The translations table holds the field's column, written by its own file.
+      const companions = (await readdir(dir)).filter(name =>
+        name.includes("localization_krs_events")
+      );
+      expect(companions).toHaveLength(1);
+      expect(await readFile(join(dir, companions[0] ?? ""), "utf8")).toContain(
+        "score"
+      );
+
+      clearFieldTypes();
+      const plan = await planned(configOf({ withPlugin: false }));
+
+      expect(plan.hasCompanions).toBe(false);
+      expect(plan.retypesPlans).toEqual([]);
       expect(plan.operations).toEqual([]);
     });
 

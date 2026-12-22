@@ -19,10 +19,16 @@
  * so no migration drops it and no check reads it as a change. A snapshot written before the record
  * existed has none, and reads exactly as before: nothing is kept on its word.
  *
+ * Known limits. A plugin is told by its name, so one that renames itself reads as a departed
+ * plugin plus a new one: what the old name added stays recorded and kept under that name, and is
+ * never handed to the new one. And a CLI that predates the record writes no `owners` into the
+ * snapshots it writes, so every machine that writes migrations needs a CLI that knows the field.
+ *
  * @module domains/schema/migrate-create/plugin-owners
  */
 import {
   contributedElements,
+  dependsOnColumn,
   withKeptElements,
   type ElementKind,
   type KeptElement,
@@ -122,8 +128,10 @@ function holds(
 
 /**
  * The departed elements `desired` lacks that the previous side holds, each on a table `desired`
- * names, and, for an index or a foreign key, standing on columns the table keeps: one over a column
- * the change removes goes with it, as it does today, and is judged as that removal.
+ * names. One that goes with a column the change removes (`dependsOnColumn`: an index or foreign key
+ * on it, an index whose expression or predicate names it, a check that names it), or a foreign key
+ * whose referenced table the change removes, goes with it, as it does today, and is judged as that
+ * removal: kept, it would stand over a column or table that is gone.
  */
 function keptOf(
   departed: readonly KeptElement[],
@@ -140,21 +148,35 @@ function keptOf(
       holds(before.get(element.table), element.kind, element.name)
     );
   });
-  // The columns each table has once the kept columns are added, for the indexes and keys on them.
-  const columnsOf = (name: string) =>
-    new Set([
+  // The columns each table loses: on the previous side, and neither declared nor kept now.
+  const removedFrom = (name: string): string[] => {
+    const now = new Set([
       ...(after.get(name)?.columns ?? []).map(column => column.name),
       ...kept
         .filter(element => element.table === name && element.kind === "column")
         .map(element => element.name),
     ]);
+    return (before.get(name)?.columns ?? [])
+      .map(column => column.name)
+      .filter(column => !now.has(column));
+  };
   return kept.filter(element => {
-    if (element.kind !== "index" && element.kind !== "fk") return true;
-    const recorded = elementsOf(before.get(element.table), element.kind).find(
+    if (element.kind === "column") return true;
+    const table = before.get(element.table);
+    if (
+      removedFrom(element.table).some(column =>
+        dependsOnColumn(table, element, column)
+      )
+    ) {
+      return false;
+    }
+    if (element.kind !== "fk") return true;
+    const target = table?.foreignKeys?.find(
       each => each.name === element.name
-    );
-    const present = columnsOf(element.table);
-    return (recorded?.columns ?? []).every(column => present.has(column));
+    )?.referencesTable;
+    // Removed means on the previous side and not on the desired one: a table this comparison does
+    // not carry at all (a core table nothing contributes to) is not removed by it.
+    return target === undefined || !before.has(target) || after.has(target);
   });
 }
 

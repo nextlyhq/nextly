@@ -36,13 +36,17 @@ import { definePlugin } from "../../../../plugins/plugin-context";
 import type { SchemaHook } from "../../extension/draft";
 import { col } from "../../extension/dsl";
 import { planPending } from "../../pending/plan-pending";
+import type { TableSpec } from "../../pipeline/diff/types";
 import { appMigrationInputs } from "../app-migration-inputs";
+import { NO_APP_STREAM_TABLES } from "../app-stream";
 import { generateMigration } from "../generate";
+import { withDepartedPluginParts } from "../plugin-owners";
 import type { GenerateScope } from "../scope";
 import {
   parseSnapshotFile,
   SnapshotFileError,
   writeSnapshot,
+  type PluginOwners,
 } from "../snapshot-io";
 
 const PLUGIN = "@test/kpo";
@@ -322,23 +326,37 @@ for (const dialect of ["postgresql", "mysql", "sqlite"] as const) {
     // Whether the plugin was the core table's only contributor or the app adds there too, the
     // kept column stays recorded on the table: an unrelated migration written without the plugin
     // keeps it, and the plugin added back finds it there rather than adding it a second time.
+    // Whether the plugin was the core table's only contributor or the app adds there too, the
+    // kept column stays recorded on the table through every later migration: each one written
+    // without the plugin, its snapshot read back by the next, keeps it, and the plugin added back
+    // finds it there rather than adding it a second time.
     for (const appHook of [false, true]) {
-      it(`keeps its column on users across an unrelated migration, and plans no second add when it comes back (${appHook ? "beside the app's own column" : "its only contributor"})`, async () => {
+      it(`keeps its column on users through two later migrations, and plans no second add when it comes back (${appHook ? "beside the app's own column" : "its only contributor"})`, async () => {
         await write({ plugin: THE_PLUGIN, appHook }, "with_plugin");
 
-        await write({ appHook, noteExtra: true }, "unrelated");
-        const file = parseSnapshotFile((await newest()).content, "x");
-        expect(file.owners?.users?.[PLUGIN]?.columns).toEqual([USER_COLUMN]);
-        expect(file.contributions?.users?.columns).toContain(USER_COLUMN);
-        expect(
-          (await planned({ appHook, noteExtra: true })).operations
-        ).toEqual([]);
+        const runs: Shape[] = [
+          { appHook, noteExtra: true },
+          { appHook, noteExtra: true, other: { extra: false } },
+        ];
+        for (const [index, shape] of runs.entries()) {
+          await write(shape, `unrelated_${index}`);
+          const file = parseSnapshotFile((await newest()).content, "x");
+          expect(file.owners?.users?.[PLUGIN]?.columns, `run ${index}`).toEqual(
+            [USER_COLUMN]
+          );
+          expect(file.contributions?.users?.columns, `run ${index}`).toContain(
+            USER_COLUMN
+          );
+          expect(
+            file.snapshot.tables
+              .find(table => table.name === "users")
+              ?.columns.map(column => column.name),
+            `run ${index}`
+          ).toContain(USER_COLUMN);
+          expect((await planned(shape)).operations, `run ${index}`).toEqual([]);
+        }
 
-        const back = await planned({
-          plugin: THE_PLUGIN,
-          appHook,
-          noteExtra: true,
-        });
+        const back = await planned({ ...runs[1], plugin: THE_PLUGIN });
         expect(back.operations).toEqual([]);
       });
     }
@@ -397,3 +415,81 @@ for (const dialect of ["postgresql", "mysql", "sqlite"] as const) {
     });
   });
 }
+
+/**
+ * What a departed plugin's part goes with, judged on the snapshots alone (`withDepartedPluginParts`):
+ * a check or an index whose expression or predicate names a column the change removes, and a foreign
+ * key whose referenced table the change removes, go with them; what stands on what remains is kept.
+ */
+describe("a departed plugin's part goes with what it stands on", () => {
+  const column = (name: string) => ({ name, type: "text", nullable: true });
+  const NOTES_BEFORE: TableSpec = {
+    name: NOTES_TABLE,
+    columns: [column("id"), column("code"), column("title"), column("p_ref")],
+    indexes: [
+      {
+        name: "idx_p_expr",
+        columns: [],
+        unique: false,
+        expression: "lower(code)",
+      },
+      {
+        name: "idx_p_part",
+        columns: ["title"],
+        unique: false,
+        where: "code > 0",
+      },
+      { name: "idx_p_title", columns: ["title"], unique: false },
+    ],
+    checks: [
+      { name: "ck_p_code", sql: "code >= 0" },
+      { name: "ck_p_title", sql: "title <> ''" },
+    ],
+    foreignKeys: [
+      {
+        name: "fk_p_ref",
+        columns: ["p_ref"],
+        referencesTable: OTHER_TABLE,
+        referencesColumns: ["id"],
+        onDelete: "no action",
+        onUpdate: "no action",
+      },
+    ],
+  };
+  const OTHER: TableSpec = { name: OTHER_TABLE, columns: [column("id")] };
+  // The app removed `code` and the other collection; the plugin's parts are on nothing desired.
+  const NOTES_AFTER: TableSpec = {
+    name: NOTES_TABLE,
+    columns: [column("id"), column("title"), column("p_ref")],
+    indexes: [],
+    checks: [],
+    foreignKeys: [],
+  };
+  const owners: PluginOwners = {
+    [NOTES_TABLE]: {
+      [PLUGIN]: {
+        columns: ["p_ref"],
+        indexes: ["idx_p_expr", "idx_p_part", "idx_p_title"],
+        foreignKeys: ["fk_p_ref"],
+        checks: ["ck_p_code", "ck_p_title"],
+      },
+    },
+  };
+
+  it("keeps only what stands on columns and tables the change keeps", () => {
+    const snapshots = {
+      previous: { tables: [NOTES_BEFORE, OTHER] },
+      desired: { tables: [NOTES_AFTER] },
+      written: { tables: [NOTES_AFTER] },
+      contributions: {},
+    };
+    const kept = withDepartedPluginParts(snapshots, {
+      previousOwners: owners,
+      tables: { ...NO_APP_STREAM_TABLES, configuredPlugins: new Set() },
+    }).desired.tables[0];
+
+    expect(kept?.indexes?.map(index => index.name)).toEqual(["idx_p_title"]);
+    expect(kept?.checks?.map(check => check.name)).toEqual(["ck_p_title"]);
+    expect(kept?.foreignKeys).toEqual([]);
+  });
+});
