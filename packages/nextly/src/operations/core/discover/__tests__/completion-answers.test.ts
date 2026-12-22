@@ -93,6 +93,20 @@ describe("completion answers on the real program", () => {
     expect(offered([], "migrate:st")).toEqual(["migrate:status"]);
   });
 
+  it("lets a flag whose value is optional leave a following flag alone", () => {
+    // `--accept-data-loss [targets]`: `--back` is the next flag, not its value.
+    expect(offered(["migrate", "--accept-data-loss"], "--back")).toEqual([
+      "--backup-confirmed",
+    ]);
+    expect(
+      offered(["migrate", "--accept-data-loss", "--backup-confirmed"], "--acc")
+    ).toEqual(["--accept-data-loss"]);
+  });
+
+  it("lets a flag whose value is required take the next word, even one starting with -", () => {
+    expect(offered(["--cwd", "-odd-folder"], "sit")).toEqual(["sites"]);
+  });
+
   it("offers nothing after a flag that takes any value, so the shell completes a file", () => {
     expect(offered(["--cwd"], "")).toEqual([]);
   });
@@ -130,7 +144,7 @@ const SMALL: CompletionNode = {
     {
       names: ["-q", "--quiet"],
       summary: "Quiet",
-      takesValue: false,
+      value: "none",
       choices: [],
     },
   ],
@@ -153,7 +167,7 @@ const SMALL: CompletionNode = {
             {
               names: ["--kind"],
               summary: "Its kind",
-              takesValue: true,
+              value: "required",
               choices: ["chart"],
             },
           ],
@@ -171,7 +185,7 @@ const SMALL: CompletionNode = {
         {
           names: ["--kind"],
           summary: "Its kind",
-          takesValue: true,
+          value: "required",
           choices: ["chart"],
         },
       ],

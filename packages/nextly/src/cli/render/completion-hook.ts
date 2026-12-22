@@ -50,7 +50,8 @@ function flagOf(option: Option): CompletionFlag {
       (name): name is string => name !== undefined
     ),
     summary: option.description,
-    takesValue: option.required || option.optional,
+    // Kept apart: an optional value never takes a following flag, as Commander parses it.
+    value: option.required ? "required" : option.optional ? "optional" : "none",
     choices: option.argChoices ?? [],
   };
 }

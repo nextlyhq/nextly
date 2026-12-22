@@ -21,12 +21,16 @@ import { isControlCharacter, type CompletionShell } from "./completion-scripts";
  * A flag a command takes: its names (`-c`, `--config`), its help line, whether it takes a value,
  * and the fixed values that value may be, where it has any.
  *
+ * A required value (`--cwd <path>`) is always the next word, even one that starts with `-`; an
+ * optional one (`--accept-data-loss [targets]`) is the next word only where that word is not a
+ * flag itself, as the command line parses it.
+ *
  * @experimental
  */
 export interface CompletionFlag {
   readonly names: readonly string[];
   readonly summary: string;
-  readonly takesValue: boolean;
+  readonly value: "none" | "required" | "optional";
   readonly choices: readonly string[];
 }
 
@@ -139,9 +143,14 @@ function reached(path: readonly CompletionNode[]): CompletionNode {
   return path[path.length - 1];
 }
 
+/** Whether `word` is a flag rather than a value or a command word: `-` and more. */
+function isFlagWord(word: string): boolean {
+  return word.startsWith("-") && word.length > 1;
+}
+
 /**
- * The flag `word` names in `path` where the next word is its value: one that takes a value and
- * doesn't carry it already (`--mode=dev` does; `--mode dev` takes the next word).
+ * The flag `word` names in `path` where the next word may be its value: one that takes a value
+ * and doesn't carry it already (`--mode=dev` does; `--mode dev` takes the next word).
  */
 function takesNextWord(
   path: readonly CompletionNode[],
@@ -149,7 +158,19 @@ function takesNextWord(
 ): CompletionFlag | undefined {
   if (word.includes("=")) return undefined;
   const flag = flagNamed(path, word);
-  return flag?.takesValue === true ? flag : undefined;
+  return flag !== undefined && flag.value !== "none" ? flag : undefined;
+}
+
+/**
+ * Whether `word` is the value the flag before it waits for: any word for a required value; for an
+ * optional one, a word that isn't a flag itself.
+ */
+function isAwaitedValue(
+  pending: CompletionFlag | undefined,
+  word: string
+): boolean {
+  if (pending === undefined) return false;
+  return pending.value === "required" || !isFlagWord(word);
 }
 
 /**
@@ -159,16 +180,20 @@ function takesNextWord(
  */
 function step(at: Position, word: string): Position {
   if (at.ended) return { ...at, argument: at.argument + 1 };
-  if (at.pendingFlag !== undefined) return { ...at, pendingFlag: undefined };
-  if (word === "--") return { ...at, ended: true };
-  if (word.startsWith("-") && word.length > 1) {
-    return { ...at, pendingFlag: takesNextWord(at.path, word) };
+  if (isAwaitedValue(at.pendingFlag, word)) {
+    return { ...at, pendingFlag: undefined };
+  }
+  // An optional value not given: the word is read as itself.
+  const free: Position = { ...at, pendingFlag: undefined };
+  if (word === "--") return { ...free, ended: true };
+  if (isFlagWord(word)) {
+    return { ...free, pendingFlag: takesNextWord(free.path, word) };
   }
   const child =
-    at.argument === 0 ? childAnswering(reached(at.path), word) : undefined;
+    free.argument === 0 ? childAnswering(reached(free.path), word) : undefined;
   return child === undefined
-    ? { ...at, argument: at.argument + 1 }
-    : { ...at, path: [...at.path, child] };
+    ? { ...free, argument: free.argument + 1 }
+    : { ...free, path: [...free.path, child] };
 }
 
 /** Where `words` lead from `root`, a word at a time (`step`). */
@@ -278,8 +303,13 @@ export function completionAnswers(
   const { path } = position;
   const { current } = request;
   let answers: CompletionAnswer[];
-  if (position.pendingFlag !== undefined) {
-    answers = valuesFrom(position.pendingFlag.choices, current);
+  const pending = position.pendingFlag;
+  // A flag typed where an optional value could go is the next flag, not the value.
+  if (
+    pending !== undefined &&
+    (pending.value === "required" || !current.startsWith("-"))
+  ) {
+    answers = valuesFrom(pending.choices, current);
   } else if (position.ended) {
     answers = [];
   } else if (current.startsWith("-")) {

@@ -304,6 +304,44 @@ describe.skipIf(!installed("bash"))(
       },
       NEXTLY_RUN_TIMEOUT
     );
+
+    it(
+      "completes a flag's value written with = to the part bash replaces",
+      () => {
+        // bash splits at `=` too, and replaces only `p`: the line reads `--mode=production`
+        // rather than `--mode=--mode=production`.
+        expect(bashCompletes("nextly --mode=p")).toEqual(["production"]);
+      },
+      NEXTLY_RUN_TIMEOUT
+    );
+
+    it(
+      "keeps a quoted or escaped value one word",
+      () => {
+        // Split at its blank, the folder would be two words and `sit` an argument, with nothing
+        // offered.
+        expect(bashCompletes('nextly --cwd "/tmp/my project" sit')).toEqual([
+          "sites",
+        ]);
+        expect(bashCompletes("nextly --cwd '/tmp/my project' sit")).toEqual([
+          "sites",
+        ]);
+        expect(bashCompletes("nextly --cwd /tmp/my\\ project sit")).toEqual([
+          "sites",
+        ]);
+      },
+      NEXTLY_RUN_TIMEOUT * 3
+    );
+
+    it(
+      "lets a flag whose value is optional leave the next flag alone",
+      () => {
+        expect(
+          bashCompletes("nextly migrate --accept-data-loss --back")
+        ).toEqual(["--backup-confirmed"]);
+      },
+      NEXTLY_RUN_TIMEOUT
+    );
   }
 );
 
