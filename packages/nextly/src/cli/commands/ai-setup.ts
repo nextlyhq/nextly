@@ -595,30 +595,70 @@ async function addThenSetUp(
   options: AISetupOptions,
   deps: SetupDeps
 ): Promise<RunOutcome<AISetupReport>> {
-  // Every answer the rest needs, before anything is changed: with no one to
-  // ask, the plan needs --yes, which also takes the proposed models.
-  if (!deps.asker.canAsk && options.yes !== true && options.dryRun !== true) {
+  refuseMissingAddAnswers(options, deps.asker);
+  // The provider, where one is given, as the plugin's install option.
+  const asked = options.provider?.trim() || undefined;
+  const { option, plan } = await planTheAdd(deps, asked);
+  const pkg = await plannedPackage(plan);
+  // Already in the config, the add would change nothing and the run after it
+  // would find what this one found: stopped here, plainly.
+  if (alreadyAdded(plan)) throw aiSetupPluginNotFound(pkg);
+  for (const line of await planLines(plan)) deps.asker.say(line);
+  if (options.dryRun === true) {
+    return { exitCode: 0, result: addPlannedReport(pkg, plan, asked, options) };
+  }
+  const apply =
+    options.yes === true ||
+    (await deps.asker.confirm(`Add ${pkg} as planned?`));
+  if (!apply) {
+    deps.asker.say("Nothing was changed.");
+    return { exitCode: 0, result: addDeclinedReport(pkg, plan) };
+  }
+  // Read now, before the add's process starts, which shares no input.
+  const key =
+    options.keyStdin === true
+      ? deps.readStdin().replace(/\r?\n$/, "")
+      : undefined;
+  await applyTheAdd(deps, option);
+  deps.asker.say(`${pkg} is added.`);
+  // The rest in a process of its own, which loads the plugin just added: it
+  // names the provider in the config's words where the config names none.
+  return afterTheAdd(await deps.continueAfterAdd(asked, key), plan);
+}
+
+/**
+ * Every answer the add and the rest need, before anything is changed, where nothing can be
+ * asked: the plan's yes (`--yes`, which also takes the proposed models), and the provider, which
+ * the run after the add can't ask for either. A dry run needs neither.
+ */
+function refuseMissingAddAnswers(
+  options: AISetupOptions,
+  asker: SetupAsker
+): void {
+  if (asker.canAsk || options.dryRun === true) return;
+  if (options.yes !== true) {
     throw aiSetupAnswerNeeded(
       `whether to add ${THE_AI_PLUGIN} as its plan says`,
       "--yes to apply the plan (see it first with --dry-run)"
     );
   }
-  // With no one to ask after the add either, the provider is needed now,
-  // before anything changes: the run after the add can't ask for it.
-  if (
-    !deps.asker.canAsk &&
-    options.dryRun !== true &&
-    (options.provider?.trim() ?? "") === ""
-  ) {
+  if ((options.provider?.trim() ?? "") === "") {
     throw aiSetupAnswerNeeded(
       "which AI provider to use",
       "--provider <kind> (such as openai)"
     );
   }
-  // The provider, where one is given, as the plugin's install option; a
-  // plugin that takes no such option refuses it, and is added without it,
-  // the provider then named in the config by hand.
-  const asked = options.provider?.trim() || undefined;
+}
+
+/**
+ * The add's plan, with the provider as the plugin's install option where one is given; a plugin
+ * that takes no such option refuses it, and is planned without it, the provider then named in the
+ * config by hand. Answers the option the plan took, and the plan; a failed plan is refused.
+ */
+async function planTheAdd(
+  deps: SetupDeps,
+  asked: string | undefined
+): Promise<{ option: string | undefined; plan: unknown }> {
   let option = asked;
   let planned = await deps.planAdd(option);
   if (option !== undefined && refusedTheOption(planned)) {
@@ -628,86 +668,98 @@ async function addThenSetUp(
   if (planned.exitCode !== 0 || planned.result === undefined) {
     throw addProblem(planned.problem, planned.exitCode);
   }
-  const pkg = await plannedPackage(planned.result);
-  // Already in the config, the add would change nothing and the run after it
-  // would find what this one found: stopped here, plainly.
-  if (alreadyAdded(planned.result)) throw aiSetupPluginNotFound(pkg);
-  for (const line of await planLines(planned.result)) deps.asker.say(line);
-  if (options.dryRun === true) {
-    return {
-      exitCode: 0,
-      result: {
-        target: "local",
-        dryRun: true,
-        package: { added: false, plan: planned.result },
-        provider: asked === undefined ? null : { id: asked, kind: asked },
-        key: { variable: null, source: "none", file: null, change: null },
-        roles: [],
-        budget: {
-          offered: true,
-          siteUsd: budgetFromFlag(options.budget) ?? null,
-          change: "none",
-        },
-        test: null,
-        addToConfig: null,
-        nextSteps: [
-          `Once ${pkg} is added, setup names the provider (or gives the config lines to add where the plugin takes no provider option), reads its key, proposes a model for each role and offers a monthly site budget.`,
-        ],
-      },
-    };
-  }
-  const apply =
-    options.yes === true ||
-    (await deps.asker.confirm(`Add ${pkg} as planned?`));
-  if (!apply) {
-    deps.asker.say("Nothing was changed.");
-    return {
-      exitCode: 0,
-      result: {
-        target: "local",
-        dryRun: false,
-        package: { added: false, plan: planned.result },
-        provider: null,
-        key: { variable: null, source: "none", file: null, change: null },
-        roles: [],
-        budget: { offered: true, siteUsd: null, change: "none" },
-        test: null,
-        addToConfig: null,
-        nextSteps: [`Run \`nextly ai setup\` again to add ${pkg}.`],
-      },
-    };
-  }
-  // Read now, before the add's process starts, which shares no input.
-  const key =
-    options.keyStdin === true
-      ? deps.readStdin().replace(/\r?\n$/, "")
-      : undefined;
+  return { option, plan: planned.result };
+}
+
+/**
+ * The add applied with the option its plan took; refused at the apply, which put every file
+ * back, it is applied without it. A failed add is refused.
+ */
+async function applyTheAdd(
+  deps: SetupDeps,
+  option: string | undefined
+): Promise<void> {
   let applied = await deps.applyAdd(option);
   if (option !== undefined && refusedTheOption(applied)) {
-    // Refused at the apply, which put every file back: added without it.
     applied = await deps.applyAdd(undefined);
   }
   if (applied.exitCode !== 0)
     throw addProblem(applied.problem, applied.exitCode);
-  deps.asker.say(`${pkg} is added.`);
-  // The rest in a process of its own, which loads the plugin just added: it
-  // names the provider in the config's words where the config names none.
-  const rest = await deps.continueAfterAdd(asked, key);
-  if (rest.report === null) {
-    if (rest.problem !== undefined && rest.exitCode !== 0) {
-      return {
-        exitCode: rest.exitCode,
-        result: null,
-        errors: [addProblem(rest.problem, rest.exitCode)],
-      };
-    }
-    // The rest wrote to the terminal itself; its code is the run's.
-    return { exitCode: rest.exitCode, result: null, errors: [] };
-  }
+}
+
+/** A report that sets up nothing past the add: its plan, and what comes next. */
+function addOnlyReport(
+  plan: unknown,
+  over: Pick<AISetupReport, "dryRun" | "provider" | "budget" | "nextSteps">
+): AISetupReport {
+  // In the report's own field order, as every other report has it.
   return {
-    exitCode: rest.exitCode,
-    result: { ...rest.report, package: { added: true, plan: planned.result } },
+    target: "local",
+    dryRun: over.dryRun,
+    package: { added: false, plan },
+    provider: over.provider,
+    key: { variable: null, source: "none", file: null, change: null },
+    roles: [],
+    budget: over.budget,
+    test: null,
+    addToConfig: null,
+    nextSteps: over.nextSteps,
   };
+}
+
+/** A dry run's report where the plugin is still to be added: the add's plan, and what follows. */
+function addPlannedReport(
+  pkg: string,
+  plan: unknown,
+  asked: string | undefined,
+  options: AISetupOptions
+): AISetupReport {
+  return addOnlyReport(plan, {
+    dryRun: true,
+    provider: asked === undefined ? null : { id: asked, kind: asked },
+    budget: {
+      offered: true,
+      siteUsd: budgetFromFlag(options.budget) ?? null,
+      change: "none",
+    },
+    nextSteps: [
+      `Once ${pkg} is added, setup names the provider (or gives the config lines to add where the plugin takes no provider option), reads its key, proposes a model for each role and offers a monthly site budget.`,
+    ],
+  });
+}
+
+/** The report where the person declined the add: nothing changed. */
+function addDeclinedReport(pkg: string, plan: unknown): AISetupReport {
+  return addOnlyReport(plan, {
+    dryRun: false,
+    provider: null,
+    budget: { offered: true, siteUsd: null, change: "none" },
+    nextSteps: [`Run \`nextly ai setup\` again to add ${pkg}.`],
+  });
+}
+
+/**
+ * The run after the add as this run's outcome: its report, marked as having added the plugin;
+ * or, where it wrote to the terminal itself, its exit code, with its problem where it failed.
+ */
+function afterTheAdd(
+  rest: Awaited<ReturnType<SetupDeps["continueAfterAdd"]>>,
+  plan: unknown
+): RunOutcome<AISetupReport> {
+  if (rest.report !== null) {
+    return {
+      exitCode: rest.exitCode,
+      result: { ...rest.report, package: { added: true, plan } },
+    };
+  }
+  if (rest.problem !== undefined && rest.exitCode !== 0) {
+    return {
+      exitCode: rest.exitCode,
+      result: null,
+      errors: [addProblem(rest.problem, rest.exitCode)],
+    };
+  }
+  return { exitCode: rest.exitCode, result: null, errors: [] };
 }
 
 /**
