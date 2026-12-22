@@ -167,6 +167,12 @@ export interface NextlyServiceConfig {
      * than from any environment variable.
      */
     postgres?: { schema?: string };
+    /**
+     * Forwarded with the whole block: what every transaction opened through
+     * REST, the admin, plugin routes and the Direct API is held to
+     * (`database/transaction-bounds`).
+     */
+    transactionBounds?: { idleMs?: number; lockWaitMs?: number };
   };
 
   /**
