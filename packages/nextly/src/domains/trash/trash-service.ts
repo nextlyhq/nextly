@@ -50,6 +50,7 @@ import {
   COMPANION_LOCALE_COLUMN,
   COMPANION_PARENT_COLUMN,
 } from "../i18n/companion-columns";
+import { restoreAddressWork } from "../public-addresses/trash-address-calls";
 import { callerMayReadReleases } from "../releases/caller-may-read-releases";
 import {
   type ReleaseEventActor,
@@ -60,10 +61,14 @@ import { expandComponentFields } from "../webhooks/expand-component-fields";
 import { sensitiveFieldPaths } from "../webhooks/sensitive-fields";
 
 import { collectionOf, collectionsNowOf } from "./collections-now";
+import { deletedReaderOf, mayReadDeletedOf } from "./deleted-read";
 import { endMemberLives } from "./end-member-lives";
 import { keptValueAnswerable } from "./field-read-rule";
+import { requireGroupGranted } from "./group-permission";
+import { ID_CHUNK, idChunks } from "./id-chunks";
 import { TRASH_LABEL_FIELDS } from "./move-to-trash";
 import { referrerIntents } from "./referrers";
+import { restoreAddressDeps, restoreRefusalFor } from "./restore-addresses";
 import {
   restorePreflight,
   restoreTrashedEntry,
@@ -75,9 +80,6 @@ import {
   TRASH_EMPTY_ACTION,
   TRASH_RESTORE_ACTION,
 } from "./trash-actions";
-import { deletedReaderOf, mayReadDeletedOf } from "./deleted-read";
-import { requireGroupGranted } from "./group-permission";
-import { ID_CHUNK, idChunks } from "./id-chunks";
 import {
   deletedWithOf,
   collectionsHoldingItem,
@@ -1080,8 +1082,18 @@ export async function restoreFor(
   const readDocument = await entryService().eventDocumentReader(
     record.scopeSlug
   );
+  // Where a plugin keeps a record of who holds each public address, the
+  // restore re-claims what the entry and each entry put back with it hold.
+  const addressDeps = await restoreAddressDeps(await restoreAddressWork(), {
+    trashId: record.id,
+    slug: record.scopeSlug,
+    reader: readDocument,
+    deletedWith: kept?.stored.deletedWith ?? [],
+    readerOf: slug => entryService().eventDocumentReader(slug),
+  });
   const { result, document, members } = await restoreTrashedEntry(
     {
+      ...addressDeps,
       adapter: adapter(),
       collectionOf,
       fieldGroups,
@@ -1105,7 +1117,11 @@ export async function restoreFor(
       actor,
       actorName: caller.user?.name ?? null,
     }
-  );
+  ).catch(async (error: unknown) => {
+    // An address another page took meanwhile, named as far as the caller
+    // may be told, now that the restore has rolled back.
+    throw await restoreRefusalFor(error, caller, record.id);
+  });
   if (result.restored) {
     // The restore has committed: what follows is best-effort, and a failure
     // of it never turns a committed restore into an error its caller could

@@ -180,9 +180,10 @@ let warnedNoTrash = false;
  * with a read rule of its own is passed over: the list is shown to whoever
  * may read the collection, and the rule cannot be judged for a row that is
  * gone. The field is kept, so a list judges the label again under the
- * field's rules as they are when it is read.
+ * field's rules as they are when it is read. Exported for a restore's
+ * refusal, which names an entry by the same rule a list does.
  */
-function trashLabelOf(
+export function trashLabelOf(
   collection: string,
   document: Record<string, unknown>,
   fields: readonly CapturedField[]

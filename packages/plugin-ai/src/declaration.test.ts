@@ -9,7 +9,7 @@ import { checkPluginPackageDeclaration } from "@nextlyhq/plugin-sdk";
 import { describe, expect, it } from "vitest";
 
 import * as entry from "./index";
-import { ai } from "./index";
+import { ai, AI_PLUGIN_NAME } from "./index";
 import { providerVariables, usualHosts } from "./providers/catalog";
 
 const manifest = JSON.parse(
@@ -104,4 +104,30 @@ describe("the package's declared outbound hosts", () => {
       expect.arrayContaining([expect.stringContaining('"models.example.com"')])
     );
   });
+});
+
+describe("the package's install option", () => {
+  const options = () =>
+    ((manifest.nextly?.plugin ?? {}) as { options?: Record<string, unknown> })
+      .options ?? {};
+
+  it("is one optional provider, so a plain add still writes ai() with nothing to answer", () => {
+    expect(Object.keys(options())).toEqual(["provider"]);
+    expect(options().provider).toMatchObject({ required: false });
+  });
+
+  it.each(["openai", "anthropic", "google", "mistral", "gateway"] as const)(
+    "makes a plugin set up for %s from the call the install makes with it",
+    kind => {
+      // The install calls the export with each given option under its own
+      // name, so `--option provider=<kind>` calls ai({ provider: kind }).
+      const made = ai({ provider: kind });
+      expect(made.name).toBe(AI_PLUGIN_NAME);
+      // The description names every kind it takes, so the prompt and the
+      // catalogue never offer one the plugin would refuse.
+      expect(
+        String((options().provider as { description?: string }).description)
+      ).toContain(kind);
+    }
+  );
 });

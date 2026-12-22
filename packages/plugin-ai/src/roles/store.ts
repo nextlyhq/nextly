@@ -58,6 +58,16 @@ export interface RoleStore {
   set(change: RoleChange & { readonly mapping: unknown }): Promise<void>;
   /** Removes a role's saved mapping, refusing one the config sets. */
   clear(change: RoleChange): Promise<void>;
+  /**
+   * The checks a save makes before it writes, made alone and writing
+   * nothing: refuses a role the config sets, or a mapping that can't serve
+   * the role, as `set` would. For a plan, so a change refused at the run is
+   * refused before anything else is written.
+   */
+  check(change: {
+    readonly role: AIModelRole;
+    readonly mapping: unknown;
+  }): void;
 }
 
 function refused(
@@ -142,6 +152,11 @@ export function createRoleStore(
   };
 
   return {
+    check: change => {
+      notInConfig(change.role);
+      checkedMapping(change.role, change.mapping, kindOf);
+    },
+
     stored: async () => {
       const rows = await deps.db
         .select(settings)

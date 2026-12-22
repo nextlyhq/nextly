@@ -603,12 +603,10 @@ describe("one instance of several component types, live in a list", () => {
   // A field offering one field group still names each instance's and matches it by id: a block
   // under another id is a new row, as the save makes it, not the live block filled in.
   it("tells a new block of a field offering one field group by its id", async () => {
-    const offeringOne = {
-      type: "component",
-      name: "lead",
-      components: ["hero"],
-    };
-    const keys = await partKeysOf([offeringOne], { components });
+    // Named before it is passed, as `lead` above is: a field config carries keys, `components`
+    // among them, that the shape `partKeysOf` reads does not declare.
+    const onlyHero = { type: "component", name: "lead", components: ["hero"] };
+    const keys = await partKeysOf([onlyHero], { components });
     const another = { id: "i2", _componentType: "hero", size: 3 };
     expect(
       leadOf(

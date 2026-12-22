@@ -254,3 +254,63 @@ describe("ai(...)'s options", () => {
     expect(message).toContain("resourceName or its baseURL");
   });
 });
+
+// `ai({ provider: "openai" })` is what `nextly plugins add @nextlyhq/plugin-ai
+// --option provider=openai` writes: an install option is one plain value, so
+// the shorthand is the one spelling of a provider an install can write.
+describe("ai({ provider })", () => {
+  it.each(["openai", "anthropic", "google", "mistral", "gateway"])(
+    "reads %s as one provider of that kind, the same as providers: [{ kind }]",
+    kind => {
+      const short = resolveOptions({ provider: kind });
+      expect(short).toEqual(resolveOptions({ providers: [{ kind }] }));
+      expect(isSetUp(short)).toBe(true);
+    }
+  );
+
+  it("names the provider a role in the config can use", () => {
+    const resolved = resolveOptions({
+      provider: "openai",
+      roles: { fast: { provider: "openai", model: "gpt-5-mini" } },
+    });
+    expect(resolved.roles.fast).toEqual({
+      provider: "openai",
+      model: "gpt-5-mini",
+    });
+  });
+
+  // Azure, Bedrock and an OpenAI-compatible service each need an address or
+  // a name besides the kind, which one plain value cannot carry.
+  it.each([
+    ["Azure", "azure"],
+    ["Bedrock", "bedrock"],
+    ["an OpenAI-compatible service", "openai-compatible"],
+    ["an unknown kind", "telepathy"],
+    ["an empty value", ""],
+  ])("refuses %s, which the shorthand cannot say in full", (_label, kind) => {
+    expect(reasonOf(() => resolveOptions({ provider: kind }))).toBe(
+      "ai-options-invalid"
+    );
+  });
+
+  it("points a kind that needs more than its name at providers", () => {
+    let message = "";
+    try {
+      resolveOptions({ provider: "azure" });
+    } catch (error) {
+      message = error instanceof Error ? error.message : "";
+    }
+    expect(message).toContain('providers: [{ kind: "azure"');
+  });
+
+  it("refuses provider and providers together, since the two would say which providers twice", () => {
+    expect(
+      reasonOf(() =>
+        resolveOptions({
+          provider: "openai",
+          providers: [{ kind: "anthropic" }],
+        })
+      )
+    ).toBe("ai-provider-and-providers");
+  });
+});

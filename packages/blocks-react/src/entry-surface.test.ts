@@ -41,6 +41,7 @@ import * as componentSourceModule from "./component-source";
 import * as contextModule from "./context";
 import * as formSentModule from "./form-sent";
 import * as imageSlotModule from "./image-slot";
+import * as linkElementModule from "./link-element";
 import * as listCollectionsModule from "./list-collections";
 import * as outlineModule from "./outline";
 import * as richTextModule from "./rich-text";
@@ -243,6 +244,14 @@ const SOURCE_MODULES: ReadonlyArray<{
     // The event's name and the call that listens for it are public, for a
     // site's own script. Sending it is the Form block's alone.
     internal: ["dispatchFormSent"],
+  },
+  {
+    name: "link-element",
+    module: linkElementModule,
+    // The entry publishes only the link component's types, for a host
+    // drawing pages with its own. Which links move softly, and drawing them,
+    // are the blocks' own.
+    internal: ["drawLink", "softNavigable"],
   },
   {
     name: "image-slot",
@@ -1167,6 +1176,9 @@ describe("the next entry", () => {
       "createPublicContentPage",
       "createPublicSinglePage",
       "createSinglePage",
+      // Added deliberately: the site frame, the site's header and footer
+      // around a page written in code, drawn by the route's own drawing.
+      "createSiteFrame",
       // Added deliberately: what a page's design says about it, asked
       // outside a route by the route's own derivation, so a check or an
       // admin screen reads the values the published page is answered with.

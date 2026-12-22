@@ -91,6 +91,31 @@ export interface RestoreDeps {
   ): Promise<
     { document: Record<string, unknown>; locale?: string } | undefined
   >;
+  /**
+   * Puts the public addresses of the entry and of each entry its deletion
+   * took with it back in step, on the restore's transaction, once their rows
+   * are back and before anything is recorded as restored: throws where
+   * another page holds one now, which rolls the whole restore back. Supplied
+   * only where a plugin keeps a record of who holds each address; left out,
+   * the restore does no address work.
+   */
+  reclaimAddresses?(
+    tx: TransactionContext,
+    entries: readonly RestoredEntryRef[]
+  ): Promise<void>;
+}
+
+/**
+ * An entry a restore has written back, as its addresses are re-claimed: the
+ * entry itself (`member` false) or one its deletion took with it, by its
+ * collection's slug now, and whether the caller may be told which entry a
+ * member is (`nameable`), by the rule a restore's other refusals name one by.
+ */
+export interface RestoredEntryRef {
+  collection: string;
+  id: string;
+  member: boolean;
+  nameable: boolean;
 }
 
 /**

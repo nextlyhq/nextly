@@ -456,6 +456,8 @@ describe("the forms plugin as a provider", () => {
       name: "cf-turnstile-response",
       label: "Bot check",
       kind: "hidden",
+      // The page leaves the script an empty room after the field to draw in.
+      scriptRoom: true,
       provider: {
         "forms-bot-check": "turnstile",
         "forms-site-key": "site-1",
