@@ -263,6 +263,13 @@ export interface SaveComponentDataParams {
    * write, in which a text left out of a group or a row it sends is emptied.
    */
   sharedPartAlone?: boolean;
+  /**
+   * With {@link sharedPartAlone}: whether a language's change goes live in the same publish,
+   * carrying the text of the instances the shared part lays down. Left out, it is taken to; `false`
+   * where the shared part is published with no language, so a new instance's required translated
+   * field is judged here, as nothing else will give it.
+   */
+  languageGoesWith?: boolean;
 }
 
 /**
@@ -379,6 +386,8 @@ interface WriteScope {
   exact?: boolean;
   /** See {@link SaveComponentDataParams.sharedPartAlone}. */
   sharedPartAlone?: boolean;
+  /** See {@link SaveComponentDataParams.languageGoesWith}. */
+  languageGoesWith?: boolean;
   /**
    * Whether the instances written are placed, at any depth, in one put in place of a field's one
    * stored instance: each it creates stands in for what the stored one held, and is judged by its
@@ -565,7 +574,7 @@ function newWriteScope(
   access: FieldGroupWriteAccess,
   connection: Pick<
     WriteScope,
-    "locale" | "select" | "exact" | "sharedPartAlone"
+    "locale" | "select" | "exact" | "sharedPartAlone" | "languageGoesWith"
   >
 ): WriteScope {
   // One grants resolver for the whole write, read on its own connection, so
@@ -1461,6 +1470,7 @@ export class FieldGroupMutationService extends BaseService {
         tx.select<Record<string, unknown>>(tableName, options),
       exact: params.exact === true,
       sharedPartAlone: params.sharedPartAlone === true,
+      languageGoesWith: params.languageGoesWith !== false,
     };
     await writeScope.run(
       newWriteScope(tx.getDrizzle(), params.access, connection),
@@ -3192,7 +3202,13 @@ export class FieldGroupMutationService extends BaseService {
     refuseUnkeptInstanceId(instance);
     // The shared part alone holds no language's text: a new instance's empty translated values
     // there say nothing, and are left unset, so its defaults are its own (`textLeftToLanguages`).
-    const textLeft = await this.textLeftToLanguages(slug);
+    // Published with no language, nothing will give a new instance its text: its required
+    // translated fields are judged here, as an entry's publish judges them.
+    const textLeft =
+      judgedMode === "create" &&
+      writeScope.getStore()?.languageGoesWith === false
+        ? {}
+        : await this.textLeftToLanguages(slug);
     if (judgedMode === "create") withoutEmptyText(instance, textLeft);
     const restoredHashes = rules
       ? await refusingSilentChanges(
