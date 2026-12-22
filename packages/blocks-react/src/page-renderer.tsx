@@ -159,6 +159,17 @@ export interface PageRendererProps {
    */
   siteStyles?: SiteSheetInput | false;
   /**
+   * Where the site's font faces are served as a stylesheet of their own,
+   * from the name of their bytes (`SiteSheetArtifact.fonts.contentHash`).
+   * Given, the page links that stylesheet (`<link rel="stylesheet">`,
+   * hoisted into the head once per page) and the site sheet drawn inline
+   * carries no `@font-face`. Absent, the font faces stay in the inline
+   * sheet, as before.
+   *
+   * @experimental
+   */
+  fontsStylesheet?: (contentHash: string) => string;
+  /**
    * Shown in place of an asynchronous block until its output arrives.
    *
    * Given, each asynchronous block streams in a Suspense boundary of its own.
@@ -352,6 +363,8 @@ export function pruneRenderedPlaceholders(
  *   site's predicate, or the reconciliation is over a value it never saw.
  * - `fonts` and `tokens` are the sheet's alone: it emits `@font-face` and the
  *   token blocks, and the page compile emits neither and reads neither.
+ *   `fontsLinked` too: it decides only whether the sheet carries its font
+ *   faces or leaves them to the linked stylesheet (`fontsStylesheet`).
  */
 interface SiteInputRoles {
   breakpoints: "reconciled-here";
@@ -362,6 +375,7 @@ interface SiteInputRoles {
   previewStates: "reconciled-here";
   mayFetchUrl: "reconciled-elsewhere";
   fonts: "sheet-only";
+  fontsLinked: "sheet-only";
   tokens: "sheet-only";
 }
 
@@ -731,6 +745,7 @@ export function PageRenderer({
   styleContext,
   customCss,
   siteStyles,
+  fontsStylesheet,
   nodeAttribute,
   keepAsyncOutputs,
   blockFallback,
@@ -1105,6 +1120,8 @@ export function PageRenderer({
   // fetch predicate while each stayed self-consistent.
   const siteSheetInput = {
     ...siteInput,
+    // Left to the linked stylesheet where the page links one.
+    ...(fontsStylesheet === undefined ? {} : { fontsLinked: true }),
     // The RESOLVED values, the same objects the page context above was
     // given. Spreading `siteInput` alone would leave each consumer
     // computing its own answer, which is the defect this closes.
@@ -1175,11 +1192,22 @@ export function PageRenderer({
         ? css === ""
           ? undefined
           : keptSiteSheet(
-              { siteInput, styleContext, fetchPolicyId, parts: undefined },
+              {
+                siteInput,
+                styleContext,
+                fetchPolicyId,
+                parts: undefined,
+                fontsLinked: fontsStylesheet !== undefined,
+              },
               () => compileSiteTokenSheet(siteSheetInput)
             )
         : keptPageSiteSheet(
-            { siteInput, styleContext, fetchPolicyId },
+            {
+              siteInput,
+              styleContext,
+              fetchPolicyId,
+              fontsLinked: fontsStylesheet !== undefined,
+            },
             { ...siteSheetInput, breakpoints: siteBreakpoints },
             // The parts of the types this page draws, over the composed tree
             // the page sheet reads, so the classes in the shared sheet route a
@@ -1187,8 +1215,19 @@ export function PageRenderer({
             blockPartsFor(doc, resolver, pageStyleContext?.blockParts)
           );
 
+  const fontsHref =
+    fontsStylesheet !== undefined && siteSheet?.fonts?.contentHash
+      ? fontsStylesheet(siteSheet.fonts.contentHash)
+      : undefined;
+
   return (
     <div className={rootClassName}>
+      {fontsHref !== undefined ? (
+        // The font faces' own stylesheet, named by its bytes, before the site
+        // sheet whose families it declares. Hoisted into the head and kept to
+        // one per page by React, whichever part draws it.
+        <link rel="stylesheet" href={fontsHref} precedence="default" />
+      ) : null}
       {siteSheet?.css ? (
         // FIRST, because order is the cascade: the site sheet carries font
         // faces, tokens and block-type defaults, and the page's own sheet is
@@ -1406,6 +1445,8 @@ interface SiteSheetKey {
   readonly fetchPolicyId: string | undefined;
   /** The parts of the types drawn, as text, or none for the token tier. */
   readonly parts: string | undefined;
+  /** Whether the font faces are linked, and so left out of the sheet. */
+  readonly fontsLinked: boolean;
 }
 
 interface KeptSiteSheet extends SiteSheetKey {
@@ -1450,7 +1491,8 @@ function keptSiteSheet(
       entry.siteInput === key.siteInput &&
       sameFields(entry.styleContext, key.styleContext) &&
       entry.fetchPolicyId === key.fetchPolicyId &&
-      entry.parts === key.parts
+      entry.parts === key.parts &&
+      entry.fontsLinked === key.fontsLinked
   );
   if (found !== undefined) return found.sheet;
   const sheet = compile();

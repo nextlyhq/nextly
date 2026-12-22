@@ -98,6 +98,33 @@ describe("what the shared sheet carries", () => {
     expect(css).toContain("Inter");
   });
 
+  it("hands its font faces over apart, for a page that links them", () => {
+    const fonts = [{ family: "Inter", src: [{ url: "/fonts/inter.woff2" }] }];
+    const inline = sheet({ fonts });
+    const linked = sheet({ fonts, fontsLinked: true });
+
+    // The same rules, from the one emitter, whichever way they reach the page.
+    expect(inline.fonts?.css).toContain("@font-face");
+    expect(linked.fonts).toEqual(inline.fonts);
+    expect(inline.css).toContain(inline.fonts?.css ?? "missing");
+    // Linked: the sheet carries no font face, and everything else as before.
+    expect(linked.css).not.toContain("@font-face");
+    expect(linked.css).toBe(
+      inline.css.replace(`${inline.fonts?.css ?? ""}\n`, "")
+    );
+    expect(linked.contentHash).not.toBe(inline.contentHash);
+    // Named by its own bytes: another face, another name.
+    const other = sheet({
+      fonts: [{ family: "Lora", src: [{ url: "/fonts/lora.woff2" }] }],
+    });
+    expect(other.fonts?.contentHash).not.toBe(inline.fonts?.contentHash);
+    expect(inline.fonts?.contentHash).toMatch(/^[0-9a-z]+$/);
+  });
+
+  it("names no fonts stylesheet where the site self-hosts no font", () => {
+    expect(sheet().fonts).toEqual({ css: "", contentHash: "" });
+  });
+
   it("carries no node-level styling, which belongs to a page", () => {
     // The synthetic nodes exist only to make each type present. If one of them ever contributed a
     // rule, the shared sheet would carry a page's content.

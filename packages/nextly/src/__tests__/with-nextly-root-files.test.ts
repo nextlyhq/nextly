@@ -23,6 +23,9 @@ const sources = (rules: Rewrite[]) => rules.map(rule => rule.source);
 /** The source of the IndexNow key file's rewrite. */
 const KEY_FILE = "/:key([0-9a-f]{32}).txt";
 
+/** The source of the forward of the site's generated files under `/_site/`. */
+const SITE_FILES = "/_site/:path*";
+
 /** The sources of the feed files' rewrites. */
 const FEED_FILES = ["/feed.xml", "/:section/feed.xml"];
 
@@ -44,6 +47,7 @@ describe("withNextly serves the site's root files from plugins", () => {
         source: "/:key([0-9a-f]{32}).txt",
         destination: "/admin/api/indexnow-key/:key",
       },
+      { source: "/_site/:path*", destination: "/admin/api/_site/:path*" },
       { source: "/feed.xml", destination: "/admin/api/feed-files/feed.xml" },
       {
         source: "/:section/feed.xml",
@@ -96,7 +100,7 @@ describe("withNextly serves the site's root files from plugins", () => {
     );
     expect(fromPhases.beforeFiles).toEqual([own]);
     expect(fromPhases.afterFiles[0]).toEqual(own);
-    expect(fromPhases.afterFiles).toHaveLength(10);
+    expect(fromPhases.afterFiles).toHaveLength(11);
     expect(fromPhases.fallback).toEqual([own]);
   });
 
@@ -114,6 +118,7 @@ describe("withNextly serves the site's root files from plugins", () => {
       "/llms.txt",
       "/llms-full.txt",
       KEY_FILE,
+      SITE_FILES,
       ...FEED_FILES,
       ...FOLDER_LLMS_FILES,
     ]);
@@ -145,6 +150,7 @@ describe("withNextly serves the site's root files from plugins", () => {
       "/llms.txt",
       "/llms-full.txt",
       KEY_FILE,
+      SITE_FILES,
       // The site's own feed pattern keeps a folder's feed.xml; the root's is
       // not one it matches.
       "/feed.xml",
@@ -166,6 +172,37 @@ describe("withNextly serves the site's root files from plugins", () => {
     const { afterFiles } = await rewritesOf(withNextly(config));
 
     expect(afterFiles[0]).toEqual({ source: "/old", destination: "/docs/new" });
+  });
+});
+
+describe("withNextly forwards the site's generated files under /_site/", () => {
+  it("forwards every address under /_site/ to the API handler's root routes, after the site's own files", async () => {
+    const { afterFiles, beforeFiles } = await rewritesOf(withNextly({}));
+    const forward = afterFiles.find(rule => rule.source === SITE_FILES);
+    expect(forward).toEqual({
+      source: "/_site/:path*",
+      destination: "/admin/api/_site/:path*",
+    });
+    // Checked after the site's own pages and public/ files, never before.
+    expect(sources(beforeFiles)).not.toContain(SITE_FILES);
+    // As Next matches it: the stylesheet's address is forwarded whole.
+    const matches = await import(
+      "next/dist/shared/lib/router/utils/path-match"
+    );
+    const match = matches.getPathMatch(SITE_FILES)("/_site/fonts.abc123.css");
+    expect(match).toEqual({ path: ["fonts.abc123.css"] });
+  });
+
+  it("leaves /_site/ to a site that rewrites such addresses itself", async () => {
+    const theirs = {
+      source: "/_site/:file",
+      destination: "/api/site-files/:file",
+    };
+    const { afterFiles } = await rewritesOf(
+      withNextly({ rewrites: async () => [theirs] })
+    );
+    expect(afterFiles[0]).toEqual(theirs);
+    expect(sources(afterFiles)).not.toContain(SITE_FILES);
   });
 });
 

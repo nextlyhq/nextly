@@ -431,6 +431,19 @@ const ROOT_FILES = [
 ] as const;
 
 /**
+ * The neutral prefix a site's own generated files are served under, such as
+ * a stylesheet a plugin writes for every page: forwarded, path and all, to
+ * the API handler, where a plugin route mounted at the root under `/_site/`
+ * answers. Core knows nothing of what is served there. Like the root files,
+ * the site's own (a `public/_site` file, a page, a rewrite of its own) comes
+ * first; an `app/_site` folder is private to Next and serves nothing.
+ */
+const SITE_FILES_SOURCE = "/_site/:path*";
+
+/** An address under {@link SITE_FILES_SOURCE}, to ask whether the site rewrites them itself. */
+const SITE_FILES_SAMPLE = "/_site/file.css";
+
+/**
  * The IndexNow key file: a key of 32 lower-case hex characters, served at the
  * site's root, where the protocol requires it to prove the whole host. Like
  * the files above, the site's own (a `public/` file, a route, a rewrite of
@@ -720,6 +733,20 @@ function withRootFileRewrites(
             destination: `${apiRoute}${KEY_FILE_ROUTE_PREFIX}/:key`,
           },
         ];
+    // The site's generated files under `/_site/`, on the same terms: left to
+    // a site that rewrites such an address itself.
+    const siteFileRewrites = all.some(
+      rule =>
+        typeof rule.source === "string" &&
+        matches(rule.source, SITE_FILES_SAMPLE)
+    )
+      ? []
+      : [
+          {
+            source: SITE_FILES_SOURCE,
+            destination: `${apiRoute}/_site/:path*`,
+          },
+        ];
     // The feed files, on the same terms: the root's left to a site that
     // rewrites it itself, each folder's to a site that rewrites that folder's,
     // and all of them where the site turns them off.
@@ -743,6 +770,7 @@ function withRootFileRewrites(
         ...(phases.afterFiles ?? []),
         ...rootRewrites,
         ...keyFileRewrites,
+        ...siteFileRewrites,
         ...feedFileRewrites,
         ...llmsFileRewrites,
       ],
