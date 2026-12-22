@@ -1728,21 +1728,35 @@ describe.each(getConfiguredTestDialects())(
     it("records an entry an emptying removes with its group under its collection's slug, renamed since the delete", async () => {
       const t = await boot(dialect);
       const { author, book } = await authorWithBook(t);
+      const chapter = await make(t, CHAPTERS, {
+        heading: "One",
+        ofBook: book,
+      });
       await t.nextly.delete({ collection: AUTHORS, id: author });
       // Renamed as the Schema Builder renames it; the rename moves the
       // collection's activity rows to the new slug, so the emptying's row for
-      // the book joins them there.
+      // the chapter joins them there.
       await new DynamicCollectionRegistryService(
         t.adapter,
         SILENT
-      ).updateCollectionMetadata(BOOKS, { slug: RENAMED });
+      ).updateCollectionMetadata(CHAPTERS, { slug: RENAMED });
+      // A person, who gets a row of their own for each entry; trusted code is
+      // counted into one System row instead.
+      const emptier = await userWhoMay(t, "trashgrp-renamed-emptier", "read", [
+        AUTHORS,
+      ]);
+      await grantTo(t, emptier, "empty", [AUTHORS, BOOKS, RENAMED]);
       const before = new Set(
         (await t.adapter.select<{ id: unknown }>("activity_log")).map(row =>
           String(row.id)
         )
       );
 
-      await t.nextly.trash.empty({ collection: AUTHORS });
+      await t.nextly.trash.empty({
+        collection: AUTHORS,
+        user: { id: emptier },
+        overrideAccess: false,
+      });
 
       const written = (
         await t.adapter.select<{
@@ -1757,7 +1771,8 @@ describe.each(getConfiguredTestDialects())(
       expect(written).toEqual(
         [
           [AUTHORS, author],
-          [RENAMED, book],
+          [BOOKS, book],
+          [RENAMED, chapter],
         ].sort()
       );
     });
