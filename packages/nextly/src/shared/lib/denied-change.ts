@@ -335,8 +335,15 @@ async function withUnread(
   unread: UnreadValues
 ): Promise<Record<string, unknown>> {
   // The document as a read serves it, so a rule judges each stored value the
-  // way a read serves it: the schema decides what opens, at every level.
-  const stored = unread.openStored(unread.stored);
+  // way a read serves it: the schema decides what opens, at every level. Each
+  // value lined up with the shape the update sends it in, as the stored values
+  // are lined up above: a field's one instance comes by itself or in a list of
+  // one, and in two shapes the value it hides would read as one taken out.
+  const opened = unread.openStored(unread.stored);
+  const stored: Record<string, unknown> = { ...opened };
+  for (const key of Object.keys(update)) {
+    if (hasOwn(opened, key)) stored[key] = inShapeOf(opened[key], update[key]);
+  }
   // Copies, since what is put back must reach neither the row nor the caller's own values.
   const kept = detachData(update);
   const views = [stored, overlayRecord(stored, kept)].map(detachData);
@@ -390,7 +397,8 @@ function keepUnreadInRecord(
       continue;
     }
     const hidden = hiddenPart(stored[key], judged);
-    if (hidden !== undefined) assign(kept, key, detachData(hidden));
+    // Put back as it is stored, whatever shape it was lined up in to compare.
+    if (hidden !== undefined) assign(kept, key, detachData(asStored(hidden)));
   }
 }
 
