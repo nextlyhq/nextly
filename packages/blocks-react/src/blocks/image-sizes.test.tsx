@@ -54,7 +54,11 @@ const box = (
 
 async function render(
   nodes: BlockNode[],
-  options: { copies?: boolean } = {}
+  options: {
+    copies?: boolean;
+    /** Whether the site's block defaults for the Image block set a size or a proportion. */
+    imageBaseShaped?: boolean;
+  } = {}
 ): Promise<{ html: string; asked: { source: unknown; upTo: number }[] }> {
   const asked: { source: unknown; upTo: number }[] = [];
   const document: BlockDocument = {
@@ -94,7 +98,9 @@ async function render(
       BREAKPOINTS,
       nodes,
       // The default gap between columns, so a row divides its slot.
-      true
+      true,
+      false,
+      options.imageBaseShaped === true
     ),
   };
   const stream = await renderToReadableStream(
@@ -289,6 +295,65 @@ describe("an image the author loads at once, sized by its height", () => {
       box("intro", []),
       logo({ base: { base: { height: "48px", width: "200px" } } }),
     ]);
+    expect(imgOf(html).style).toBeUndefined();
+  });
+
+  // Where anything but its own height could set its width, the picture is sized as before and its
+  // width is left to the stylesheet: a guess too small would draw it blurry.
+  const UNNARROWED =
+    "(max-width: 640px) 640px, (max-width: 1024px) 1024px, 1920px";
+
+  it("is sized as before where an aspect ratio of its own sets its width", async () => {
+    const { html } = await render([
+      box("intro", []),
+      logo({ base: { base: { height: "48px", aspectRatio: "2 / 1" } } }),
+    ]);
+    expect(imgOf(html).sizes).toBe(UNNARROWED);
+    expect(imgOf(html).style).toBeUndefined();
+  });
+
+  it("is sized as before where a caption's figure carries its height", async () => {
+    const { html } = await render([
+      box("intro", []),
+      {
+        ...logo(),
+        props: {
+          mediaId: "logo",
+          loading: "eager",
+          alt: "Logo",
+          caption: "Our logo",
+        },
+      },
+    ]);
+    expect(imgOf(html).sizes).toBe(UNNARROWED);
+    expect(imgOf(html).style).toBeUndefined();
+  });
+
+  it("is sized as before where a named class may set its width", async () => {
+    const { html } = await render([
+      box("intro", []),
+      {
+        ...logo(),
+        props: { mediaId: "logo", loading: "eager", alt: "Logo" },
+        classes: ["wide"],
+      },
+    ]);
+    expect(imgOf(html).sizes).toBe(UNNARROWED);
+    expect(imgOf(html).style).toBeUndefined();
+  });
+
+  it("is sized as before where the site's Image defaults set a size", async () => {
+    const { html } = await render(
+      [
+        box("intro", []),
+        {
+          ...logo(),
+          props: { mediaId: "logo", loading: "eager", alt: "Logo" },
+        },
+      ],
+      { imageBaseShaped: true }
+    );
+    expect(imgOf(html).sizes).toBe(UNNARROWED);
     expect(imgOf(html).style).toBeUndefined();
   });
 

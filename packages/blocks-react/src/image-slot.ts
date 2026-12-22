@@ -88,6 +88,11 @@ export interface ImageSlot {
    * styles say, so no block narrows the slot by its own size.
    */
   readonly siteSizesBlocks?: boolean;
+  /**
+   * Whether the site's defaults for the Image block set a size or a proportion
+   * ({@link imageBaseShaped}); where they do, no picture is sized by its height alone.
+   */
+  readonly imageBaseShaped?: boolean;
 }
 
 /** The slot of a block at the top of a page: each device's whole width. */
@@ -254,7 +259,12 @@ export function imageSizingFor(
    * Whether the site's named classes or block defaults size blocks
    * ({@link siteSizesBlocks}); where they do, no block narrows by its size.
    */
-  sizedBySite = false
+  sizedBySite = false,
+  /**
+   * Whether the site's defaults for the Image block set a size or a proportion
+   * ({@link imageBaseShaped}); where they do, no picture is sized by its height alone.
+   */
+  imageBaseShapedBySite = false
 ): {
   imageCopies?: ImageCopies;
   imageSlot?: ImageSlot;
@@ -268,6 +278,7 @@ export function imageSizingFor(
       ...rootImageSlot(breakpoints),
       ...(defaultColumnGap ? { columnsDivide: true } : {}),
       ...(sizedBySite ? { siteSizesBlocks: true } : {}),
+      ...(imageBaseShapedBySite ? { imageBaseShaped: true } : {}),
     },
     ...(firstBlockId === undefined ? {} : { firstBlockId }),
   };
@@ -350,20 +361,10 @@ function recordOf(value: unknown): Record<string, unknown> | undefined {
  * where it is drawn wider, and so is one a minimum could widen. A width set in
  * pixels can be wider than the container, since CSS draws it so.
  */
-export function narrowForOwnSize(
-  slot: ImageSlot,
-  styles: unknown,
-  /**
-   * The picture's own width over its height, where it is known: a block that sets only its
-   * height is then drawn as wide as that height and these proportions make it.
-   */
-  proportions?: number
-): ImageSlot {
+export function narrowForOwnSize(slot: ImageSlot, styles: unknown): ImageSlot {
   if (sizedOutsideTheBase(styles)) return slot;
   const base = recordOf(recordOf(recordOf(styles)?.base)?.base);
-  if (base?.width === undefined && base?.maxWidth === undefined) {
-    return narrowForOwnHeight(slot, styles, base, proportions);
-  }
+  if (base?.width === undefined && base?.maxWidth === undefined) return slot;
   return {
     ...slot,
     devices: slot.devices.map(device => {
@@ -384,33 +385,53 @@ export function narrowForOwnSize(
   };
 }
 
+/** The properties that set a block's width or proportion, besides the width it is given. */
+const SHAPING = [
+  "width",
+  "minWidth",
+  "maxWidth",
+  "aspectRatio",
+  "minHeight",
+] as const;
+
 /**
- * A slot sized by the height a block sets for itself and the picture's proportions, as the browser
- * draws a picture given a height and no width. Read only where that height holds on every device
- * and in every state, and is a length rather than a share of the container, with no minimum
- * height anywhere; otherwise the slot is left as it is.
+ * The height a block's own styles set and nothing else could size it by: a length (not a share of
+ * its container) at the base breakpoint in its resting state, no height in any other state or
+ * breakpoint, and no width, minimum or maximum width, aspect ratio or minimum height anywhere.
+ * Undefined otherwise. With its proportions, such a height alone decides how wide a picture is.
  */
-function narrowForOwnHeight(
+export function ownHeightAlone(styles: unknown): number | undefined {
+  const byState = recordOf(styles) ?? {};
+  for (const [state, byPoint] of Object.entries(byState)) {
+    for (const [id, stored] of Object.entries(recordOf(byPoint) ?? {})) {
+      const values = recordOf(stored) ?? {};
+      if (SHAPING.some(property => values[property] !== undefined)) {
+        return undefined;
+      }
+      const atRestingBase = state === "base" && id === "base";
+      if (
+        !atRestingBase &&
+        (values.height !== undefined || values.maxHeight !== undefined)
+      ) {
+        return undefined;
+      }
+    }
+  }
+  return fixedLength(recordOf(recordOf(byState.base)?.base)?.height);
+}
+
+/** A slot as wide as a picture `height` tall with these proportions draws, never wider than it was. */
+export function narrowToHeight(
   slot: ImageSlot,
-  styles: unknown,
-  base: Record<string, unknown> | undefined,
-  proportions: number | undefined
+  height: number,
+  proportions: number
 ): ImageSlot {
-  if (proportions === undefined || !(proportions > 0)) return slot;
-  if (heightOutsideTheBase(styles)) return slot;
-  const height = fixedLength(base?.height);
-  if (height === undefined) return slot;
   const drawn = Math.ceil(height * proportions);
   return {
     ...slot,
     devices: slot.devices.map(device => ({
       ...device,
-      // Where a class or a block default of the site's could size the block, its own height
-      // may only widen the slot, as its own width may.
-      width:
-        slot.siteSizesBlocks === true
-          ? Math.max(device.width, drawn)
-          : Math.min(device.width, drawn),
+      width: Math.min(device.width, drawn),
     })),
   };
 }
@@ -422,40 +443,18 @@ function fixedLength(value: unknown): number | undefined {
 }
 
 /**
- * Whether a block sets a height and no width anywhere: in any state or breakpoint, a height, and in
- * none of them a width or a minimum width. A picture given a height and its width attribute keeps
- * that attribute's width and is stretched; it keeps its proportions only with a width left to them.
+ * Whether the site's own defaults for the Image block set a size or a proportion of their own, any
+ * of which a block's height alone cannot see. Read from what the site's sheet is compiled from.
  */
-export function setsHeightWithoutWidth(styles: unknown): boolean {
-  let height = false;
-  for (const byPoint of Object.values(recordOf(styles) ?? {})) {
-    for (const stored of Object.values(recordOf(byPoint) ?? {})) {
+export function imageBaseShaped(
+  site: { readonly blockBases?: Readonly<Record<string, unknown>> } | undefined
+): boolean {
+  const base = site?.blockBases?.["core/image"];
+  return Object.values(recordOf(base) ?? {}).some(byPoint =>
+    Object.values(recordOf(byPoint) ?? {}).some(stored => {
       const values = recordOf(stored) ?? {};
-      if (values.width !== undefined || values.minWidth !== undefined) {
-        return false;
-      }
-      if (values.height !== undefined) height = true;
-    }
-  }
-  return height;
-}
-
-/** The size properties a block's own height is judged by. */
-const OWN_HEIGHT = ["height", "maxHeight", "minHeight"] as const;
-
-/**
- * Whether a block's height is set anywhere but its base breakpoint's resting state, or by a
- * minimum anywhere, any of which can draw it taller, and so wider, than the base height says.
- */
-function heightOutsideTheBase(styles: unknown): boolean {
-  return Object.entries(recordOf(styles) ?? {}).some(([state, byPoint]) =>
-    Object.entries(recordOf(byPoint) ?? {}).some(([id, stored]) => {
-      const values = recordOf(stored) ?? {};
-      if (values.minHeight !== undefined) return true;
-      const atRestingBase = state === "base" && id === "base";
-      return (
-        !atRestingBase &&
-        OWN_HEIGHT.some(property => values[property] !== undefined)
+      return [...SHAPING, "height", "maxHeight"].some(
+        property => values[property] !== undefined
       );
     })
   );

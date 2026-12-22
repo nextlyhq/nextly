@@ -32,7 +32,8 @@ import {
   copiesWantedUpTo,
   type ImageCopy,
   narrowForOwnSize,
-  setsHeightWithoutWidth,
+  narrowToHeight,
+  ownHeightAlone,
   sizesFor,
 } from "../image-slot";
 
@@ -178,8 +179,14 @@ export async function renderImage({
     return emptyPicture({ ctx, node, className, partClass, missing });
   }
   const { record: usable } = picture;
+  const caption = text(props.caption);
+  // Where a click enlarges the picture, the id of the lightbox it opens.
+  const enlarge = lightboxOf(props, node, ctx);
+  // The height that alone decides the picture's width, where nothing else can: read once, for both
+  // the copies offered and the width left to its proportions, so the two never disagree.
+  const heightAlone = drawnByHeightAlone(node, ctx, { caption, enlarge });
   // Sized to where it sits, where the site keeps copies; as it is otherwise.
-  const sized = await sizedPicture(picture, ctx, node, fetchable);
+  const sized = await sizedPicture(picture, ctx, node, fetchable, heightAlone);
 
   const decorative = flag(props.decorative);
   // Three states, not two, and `text()` collapses two of them: it answers `""`
@@ -199,7 +206,6 @@ export async function renderImage({
     : isAuthoredText(props.alt)
       ? text(props.alt)
       : (usable?.alt ?? "");
-  const caption = text(props.caption);
   // Where the picture links, read as the button reads it; the alt text is
   // what names the link. Only while a click follows it: an Image set to
   // Nothing or Enlarge keeps its link stored for when the author switches
@@ -210,9 +216,6 @@ export async function renderImage({
           ctx.resolveEntryPath(collection, id, claim)
         )
       : undefined;
-  // Where a click enlarges the picture, the id of the lightbox it opens.
-  const enlarge = lightboxOf(props, node, ctx);
-
   const image = (
     <img
       /*
@@ -234,9 +237,10 @@ export async function renderImage({
       {...(usable?.width === undefined ? {} : { width: usable.width })}
       {...(usable?.height === undefined ? {} : { height: usable.height })}
       {...(decorative ? { role: "presentation" } : {})}
-      {...(keepsProportions(node?.styles, caption, { link, enlarge })
-        ? { style: { width: "auto" } }
-        : {})}
+      // Its width left to its proportions under the height it is given, where that height alone
+      // decides it: its width attribute would otherwise hold it at the file's width, stretched,
+      // wider than the copies offered for it. The attributes stay, so its place is still kept.
+      {...(heightAlone === undefined ? {} : { style: { width: "auto" } })}
     />
   );
   if (enlarge !== undefined) {
@@ -613,7 +617,9 @@ async function sizedPicture(
   picture: Picture,
   ctx: PageContext | undefined,
   node: BlockNode | undefined,
-  fetchable: (value: unknown) => string | undefined
+  fetchable: (value: unknown) => string | undefined,
+  /** The height that alone decides its width, where one does (`drawnByHeightAlone`). */
+  heightAlone: number | undefined
 ): Promise<SizedPicture> {
   const slot = ctx?.imageSlot;
   const original: SizedPicture = {
@@ -626,11 +632,11 @@ async function sizedPicture(
   // its intrinsic width to the slot's, and a small picture drawn at its own
   // width would grow to fill its container.
   if (!hasDimensions(picture.record)) return original;
-  const drawn = narrowForOwnSize(
-    slot,
-    node?.styles,
-    proportionsOf(picture.record)
-  );
+  const proportions = proportionsOf(picture.record);
+  const drawn =
+    heightAlone !== undefined && proportions !== undefined
+      ? narrowToHeight(slot, heightAlone, proportions)
+      : narrowForOwnSize(slot, node?.styles);
   const upTo = copiesWantedUpTo(drawn);
   const copies = await ctx
     .imageCopies(picture.source, upTo)
@@ -660,19 +666,27 @@ async function sizedPicture(
  * the box of the link or button it is wrapped in.
  */
 /**
- * Whether the picture's width is left to its proportions: where it carries the block's own styles
- * (no caption, link or lightbox moves them to a wrapper) and they set a height and no width. Its
- * width attribute would otherwise hold it at the file's width under a smaller height, stretched,
- * and wider than the `sizes` worked out from that height says. The attributes stay, so its place
- * is still kept before the file arrives.
+ * The height that alone decides how wide the picture is drawn, or none where anything else could.
+ * Only certain cases count, since a width guessed too small draws the picture blurry: no caption
+ * (its figure would carry the height) and no lightbox button around it; no named class or custom
+ * CSS of the block's own, nor site defaults for the Image block or site classes that size blocks;
+ * and in the block's own styles a length of height at rest and nothing that sets a width or a
+ * proportion (`ownHeightAlone`). A link around it is drawn to the height and the picture fills it.
  */
-function keepsProportions(
-  styles: unknown,
-  caption: string,
-  around: { link: LinkAttributes | undefined; enlarge: string | undefined }
-): boolean {
-  const wrapped = around.link !== undefined || around.enlarge !== undefined;
-  return caption === "" && !wrapped && setsHeightWithoutWidth(styles);
+function drawnByHeightAlone(
+  node: BlockNode | undefined,
+  ctx: PageContext | undefined,
+  around: { caption: string; enlarge: string | undefined }
+): number | undefined {
+  if (around.caption !== "" || around.enlarge !== undefined) return undefined;
+  if ((node?.classes?.length ?? 0) > 0 || Boolean(node?.customCss)) {
+    return undefined;
+  }
+  const slot = ctx?.imageSlot;
+  if (slot?.siteSizesBlocks === true || slot?.imageBaseShaped === true) {
+    return undefined;
+  }
+  return ownHeightAlone(node?.styles);
 }
 
 function pictureClass(

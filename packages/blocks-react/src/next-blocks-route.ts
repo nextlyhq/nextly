@@ -49,6 +49,7 @@ import { resolveLucideIcon } from "./icons/lucide";
 import {
   hasDefaultColumnGap,
   imageSizingFor,
+  imageBaseShaped,
   siteSizesBlocks,
   type ImageCopies,
 } from "./image-slot";
@@ -888,7 +889,10 @@ export function blocksRouteConfig(
             hasDefaultColumnGap(siteStyles?.tokens),
             // A block's own width bounds its images only where no class or
             // block default of the site's can draw it wider.
-            siteSizesBlocks(siteStyles)
+            siteSizesBlocks(siteStyles),
+            // A picture's own height bounds it only where the site's Image
+            // defaults set no size or proportion of their own.
+            imageBaseShaped(siteStyles)
           ),
         },
         blocks: resolver,
