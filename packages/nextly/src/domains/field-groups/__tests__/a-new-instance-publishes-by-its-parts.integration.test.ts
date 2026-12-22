@@ -12,6 +12,8 @@ process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
   "test-secret-must-be-at-least-32-characters-long!!";
 
+import { randomUUID } from "node:crypto";
+
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { superAdminUser } from "../../../__tests__/fixtures/permission-holders";
@@ -51,6 +53,10 @@ describeEachDialect("a new instance publishes by its parts", dialect => {
         fields: [
           text({ name: "title" }),
           fieldGroup({ name: "lead", component: "card" }),
+          // A field offering several field groups, a list, and one holding no translated text.
+          fieldGroup({ name: "block", components: ["card", "tile"] }),
+          fieldGroup({ name: "cards", component: "card", repeatable: true }),
+          fieldGroup({ name: "plain", component: "panel" }),
         ],
       };
 
@@ -69,6 +75,14 @@ describeEachDialect("a new instance publishes by its parts", dialect => {
                 text({ name: "note", required: true }),
               ],
             }),
+            defineFieldGroup({
+              slug: "tile",
+              fields: [text({ name: "words" })],
+            }),
+            defineFieldGroup({
+              slug: "panel",
+              fields: [text({ name: "words" })],
+            }),
           ],
           collections: [defineCollection({ slug: "parts_pages", ...shape })],
           singles: [defineSingle({ slug: "parts_home", ...shape })],
@@ -86,7 +100,10 @@ describeEachDialect("a new instance publishes by its parts", dialect => {
       });
 
       /** A published entry, or the Single, whose held change adds the card, every value given in English. */
-      async function heldNewCard(what: Holder = "an entry"): Promise<string> {
+      async function heldNewCard(
+        what: Holder = "an entry",
+        options: { withCard?: boolean } = {}
+      ): Promise<string> {
         let path = "singles/parts_home";
         if (what === "an entry") {
           const created = await by.ok(
@@ -104,10 +121,14 @@ describeEachDialect("a new instance publishes by its parts", dialect => {
             by.save(path, "en", {
               title: "one",
               lead: null,
+              block: null,
+              cards: [],
+              plain: null,
               status: "published",
             })
           );
         }
+        if (options.withCard === false) return path;
         await by.ok(
           by.save(path, "en", { lead: { words: "new", note: "given" } })
         );
@@ -133,6 +154,91 @@ describeEachDialect("a new instance publishes by its parts", dialect => {
           words: "new",
           note: "given",
           kind: "plain",
+        });
+      });
+
+      // Two languages hold text for the same new instance, saved in either order, published at once:
+      // one instance goes live, each language's text on it. A field of one field group matches any
+      // id, so the cases are a field offering several field groups and a list.
+      it.each(
+        HOLDERS.flatMap(what =>
+          (["English first", "German first"] as const).map(order => ({
+            what,
+            order,
+          }))
+        )
+      )(
+        "puts one new instance live with both languages' text, $what, $order",
+        async ({ what, order }) => {
+          const path = await heldNewCard(what, { withCard: false });
+          // German needs a translation of its own before it can hold text.
+          await by.ok(
+            by.save(path, "de", { title: "eins", status: "published" })
+          );
+          const saveIn = async (locale: "en" | "de") => {
+            const held = await by.read(path, locale, "&draft=1");
+            const block = one(held.block) ?? {
+              _componentType: "card",
+            };
+            const rows = (held.cards as Doc[] | undefined) ?? [];
+            const row = rows[0] ?? { id: randomUUID() };
+            await by.ok(
+              by.save(path, locale, {
+                block: {
+                  ...block,
+                  words: `block ${locale}`,
+                  note: locale,
+                  kind: "plain",
+                },
+                cards: [
+                  {
+                    ...row,
+                    words: `row ${locale}`,
+                    note: locale,
+                    kind: "plain",
+                  },
+                ],
+              })
+            );
+          };
+          for (const locale of order === "English first"
+            ? (["en", "de"] as const)
+            : (["de", "en"] as const)) {
+            await saveIn(locale);
+          }
+          const answer = await by.publish(path, { locales: "all" });
+          expect(answer.status, JSON.stringify(answer.json)).toBeLessThan(300);
+          for (const locale of ["en", "de"] as const) {
+            const read = await by.read(path, locale);
+            const blocks = Array.isArray(read.block)
+              ? read.block
+              : [read.block];
+            expect(blocks.filter(Boolean)).toHaveLength(1);
+            expect(one(read.block)).toMatchObject({
+              words: `block ${locale}`,
+              note: locale,
+            });
+            const rows = read.cards as Doc[];
+            expect(rows).toHaveLength(1);
+            expect(rows[0]).toMatchObject({
+              words: `row ${locale}`,
+              note: locale,
+            });
+          }
+        }
+      );
+
+      // A field group holding no translated text, added and published by its parts.
+      it("puts a new instance holding no translated text live by its parts", async () => {
+        const path = await heldNewCard("an entry", { withCard: false });
+        await by.ok(by.save(path, "en", { plain: { words: "shared" } }));
+        const answer = await by.publish(path, {
+          locales: ["en"],
+          shared: true,
+        });
+        expect(answer.status, JSON.stringify(answer.json)).toBeLessThan(300);
+        expect(one((await by.read(path, "en")).plain)).toMatchObject({
+          words: "shared",
         });
       });
 
