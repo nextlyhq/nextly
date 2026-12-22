@@ -26,13 +26,18 @@ It needs "Manage AI settings": at first, only Admin holds it.
 
 ## The key and the environment file
 
-The key is written into the file Next.js reads for local secrets: **`.env.local` where the project has one, else `.env`**. Setup:
+The key is written into the file Next.js reads for local secrets: **`.env.local` where the project has one, else `.env`**. Two cases change which file that is, so the key lands where it is read:
+
+- where a file Next.js reads ahead of that one (such as `.env.development.local`) already has a line for the variable, that file is the one filled, since its line is the one read;
+- in test mode (`--mode test`, or `NODE_ENV=test`), where Next.js reads no `.env.local`, the key goes into `.env.test.local`; with no such file, setup writes nothing and gives the line to add by hand.
+
+A file with a quoted value running over several lines can't be edited with certainty either: setup writes nothing and gives the line to add. Setup:
 
 - adds one `NAME=key` line where the variable has none;
 - fills an empty `NAME=` line in place (as `nextly plugins add` writes one);
 - never overwrites a line that holds another value: it stops and names the file and the variable;
 - leaves every other line as it is;
-- refuses a file git tracks or doesn't ignore, one whose ignore status can't be told because git can't be run, and a link that leads out of the project.
+- refuses a file git tracks or doesn't ignore, one whose ignore status can't be told because git can't be run, and a link that leads out of the project. A tracked file needs more than an ignore line: `git rm --cached <file>` stops git keeping it.
 
 A key is never a command-line argument, which your shell's history and the process list would keep: `--key` and `--api-key` are refused. No mode prints a key, nor any part of one.
 

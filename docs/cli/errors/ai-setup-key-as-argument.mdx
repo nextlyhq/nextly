@@ -12,7 +12,7 @@ description: "`nextly ai setup` was given a key as a command-line argument (`--k
 ## Fix
 
 - Set the provider's key variable (such as `OPENAI_API_KEY`) in your environment, and run `nextly ai setup` again: it is read from there.
-- Or pipe the key in from a secret manager: `op read "op://Private/OpenAI/key" | nextly ai setup --key-stdin`. Never keep it in a file inside the project to pipe it from.
+- Or pipe the key in from a secret manager: `op read "op://Private/OpenAI/key" | nextly ai setup --provider openai --yes --key-stdin` (piped, nothing can be asked, so the answers go as flags). Never keep it in a file inside the project to pipe it from.
 - Or leave both out at a terminal, and paste the key at the hidden prompt.
 - If the key reached your shell history, replace it with the provider.
 

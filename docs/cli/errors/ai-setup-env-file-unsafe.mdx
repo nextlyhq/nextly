@@ -7,7 +7,7 @@ description: "`nextly ai setup` would have written a key into an environment fil
 
 `nextly ai setup` would have written a key into an environment file that git tracks or doesn't ignore, or that is a link out of the project, so nothing was written.
 
-`nextly ai setup` writes the key into the project's local environment file: `.env.local` where there is one, else `.env`. It refuses a file git tracks or doesn't ignore, since a key in a file git keeps is a key in the repository's history, and a link that leads out of the project.
+`nextly ai setup` writes the key into the environment file Next.js reads the variable from: `.env.local` where there is one, else `.env`; a file read ahead of it that already has a line for the variable (such as `.env.development.local`); or, in test mode, `.env.test.local`. It refuses a file git tracks or doesn't ignore, since a key in a file git keeps is a key in the repository's history, and a link that leads out of the project.
 
 ## Fix
 
