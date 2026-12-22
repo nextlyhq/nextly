@@ -13,7 +13,7 @@ nextly ai setup
 
 In order, each step skipped where it is already done:
 
-1. **The package.** Where the project doesn't have `@nextlyhq/plugin-ai`, it asks which provider to use, shows `nextly plugins add`'s own plan, and once you approve it, adds the package as `nextly plugins add` does, putting every file back if any step fails.
+1. **The package.** Where the project doesn't have `@nextlyhq/plugin-ai`, it asks which provider to use, shows `nextly plugins add`'s own plan, and once you approve it, adds the package as `nextly plugins add` does, putting every file back if any step fails. Where the package doesn't take the provider as an install option yet, it is added without one, and setup prints the line that names the provider in `nextly.config.ts` (such as `ai({ providers: [{ kind: "openai" }] })`, in place of `ai()` in `plugins`) and stops with `2`: add the line, then run setup again.
 2. **The key.** Where the provider's variable (such as `OPENAI_API_KEY`) is set in your environment, it is used and nothing is written. Otherwise you paste the key at a hidden prompt, and it is written into the project's local environment file.
 3. **A model for each role**, from the package's dated proposals for the provider. A role your config sets, or one already saved in the AI settings, is left as it is.
 4. **A monthly site budget**, in US dollars of estimated cost. None is set unless you give one.
