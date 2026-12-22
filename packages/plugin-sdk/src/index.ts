@@ -665,7 +665,9 @@ export type {
  *   the plugin declared (`contributes.schema`) and its dependencies' tables;
  *   `PluginTransaction` — the handle `ctx.db.transaction` passes its work;
  *   `PluginTransactionBounds` — what `ctx.db.withTransactionBounds` bounds
- *   each transaction by;
+ *   each transaction by, in place of the site's `db.transactionBounds`
+ *   (0 turns one off; intended to be stable, experimental until the
+ *   site-wide bounds have served a release);
  *   `PluginInsert` — what `ctx.db.insert` takes for a table;
  *   `PluginRawDatabase` — `ctx.db.raw`, the Drizzle fluent builder and a
  *   transaction, with no ownership check, or the live instance for a plugin

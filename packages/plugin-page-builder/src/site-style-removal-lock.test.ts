@@ -77,7 +77,7 @@ function emptyDocuments(): StoredDocuments {
     },
     singles: async () => [],
     rowsAfter: async () => ({ items: [], hasNext: false }),
-    rowForms: async () => [],
+    rowsForms: async () => new Map(),
     singleForms: async () => [],
   };
 }

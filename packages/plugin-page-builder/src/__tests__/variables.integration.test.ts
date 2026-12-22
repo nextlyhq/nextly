@@ -250,7 +250,7 @@ const NO_DOCUMENTS: StoredDocuments = {
   collections: async () => [],
   singles: async () => [],
   rowsAfter: async () => ({ items: [], hasNext: false }),
-  rowForms: async () => [],
+  rowsForms: async () => new Map(),
   singleForms: async () => [],
 };
 

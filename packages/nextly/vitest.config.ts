@@ -162,7 +162,12 @@ export default defineConfig({
     ],
     globals: true,
     environment: "node",
-    setupFiles: ["./src/__tests__/setup.ts"],
+    // The globals a Next.js server sets at boot first, so a suite loading
+    // Next.js's server modules finds them; then the suite's own setup.
+    setupFiles: [
+      "./src/__tests__/next-server-globals.ts",
+      "./src/__tests__/setup.ts",
+    ],
     // Capped below the (cores - 1) default: the pre-push gate runs this suite
     // alongside admin's on the same machine, and every worker competing for
     // every core made route/service tests exceed their timeouts — flaking the

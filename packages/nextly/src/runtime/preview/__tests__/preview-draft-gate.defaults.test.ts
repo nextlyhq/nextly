@@ -41,6 +41,8 @@ vi.mock("../preview-route-defaults", () => ({
     opened: () => Promise.resolve(true),
     live: () => Promise.resolve(true),
   },
+  // Where a link's document is served, as the preview route redirects to it.
+  defaultRedirectTo: () => Promise.resolve("/about"),
   defaultSecret: () => TEST_SECRET,
   defaultGeneration: () => Promise.resolve(generation),
   defaultCookies: () =>
