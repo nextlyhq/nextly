@@ -181,8 +181,15 @@ export function adminViewRoutes(options: ResolvedOptions): PluginRoute[] {
       requiredPermission: MANAGE_AI_SETTINGS,
       handler: async (req, ctx) => {
         const ids = peopleIds(req);
+        // Read with the plugin's own trust: this route's permission is the
+        // policy, and it hands back names alone (no email, no role), for the
+        // people its pages already name by id. Asked as the reader, the host
+        // would also want `read-users`, which a manager of AI settings may
+        // not hold, and every name would be refused.
         const found =
-          ids.length === 0 ? [] : await ctx.services.users.listUsersByIds(ids);
+          ids.length === 0
+            ? []
+            : await ctx.services.users.listUsersByIds(ids, { as: "system" });
         const people: Record<string, string | null> = {};
         for (const id of ids) people[id] = null;
         for (const person of found) people[String(person.id)] = person.name;

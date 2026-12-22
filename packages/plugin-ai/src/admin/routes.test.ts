@@ -56,10 +56,21 @@ function context(options: {
     },
     services: {
       users: {
-        listUsersByIds: (ids: string[]) =>
-          Promise.resolve(
-            (options.people ?? []).filter(person => ids.includes(person.id))
-          ),
+        // As the host's facade answers: a call that names no caller is a
+        // signed-out visitor's, and is refused.
+        listUsersByIds: (
+          ids: string[],
+          opts?: { as?: string; user?: unknown }
+        ) =>
+          opts?.as === undefined && opts?.user === undefined
+            ? Promise.reject(
+                Object.assign(new Error("Authentication required."), {
+                  code: "AUTH_REQUIRED",
+                })
+              )
+            : Promise.resolve(
+                (options.people ?? []).filter(person => ids.includes(person.id))
+              ),
       },
     },
   } as unknown as PluginRouteContext;
