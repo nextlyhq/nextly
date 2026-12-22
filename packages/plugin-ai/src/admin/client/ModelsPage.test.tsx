@@ -437,6 +437,33 @@ describe("the Models page", () => {
     }
   });
 
+  it("takes a fallback model typed by name, for a provider whose list doesn't name it", async () => {
+    write.mockResolvedValue({ message: "Saved.", item: {} });
+    renderIn("light", <AIModelsPage />);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Change the model for Writer" })
+    );
+    fireEvent.change(screen.getByLabelText("Fallback model (optional)"), {
+      target: { value: "\u0000otheropenai" },
+    });
+    fireEvent.change(screen.getByLabelText("Fallback model name"), {
+      target: { value: "my-own-deployment" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(write).toHaveBeenCalledWith({
+        plugin: "@nextlyhq/plugin-ai",
+        path: "/roles/writer",
+        method: "PUT",
+        body: {
+          provider: "anthropic",
+          model: "claude-sonnet-4-5",
+          fallback: { provider: "openai", model: "my-own-deployment" },
+        },
+      })
+    );
+  });
+
   it("opens the Add provider guide, which adds nothing itself", () => {
     renderIn("light", <AIModelsPage />);
     fireEvent.click(screen.getByRole("button", { name: "Add provider" }));
