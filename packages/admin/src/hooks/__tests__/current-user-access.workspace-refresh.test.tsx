@@ -10,7 +10,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { useEffect } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AdminBranding } from "@admin/types/branding";
 
@@ -82,6 +82,10 @@ function renderGuard() {
 
 afterEach(() => {
   vi.clearAllMocks();
+});
+// Counted from each test's own start: Testing Library unmounts the previous
+// test's tree in a cleanup that runs after this file's own afterEach.
+beforeEach(() => {
   mounts.mounted = 0;
   mounts.unmounted = 0;
 });
