@@ -127,6 +127,13 @@ describeEachDialect("one instance, sent back", dialect => {
               slug: "note",
               fields: [text({ name: "words" })],
             }),
+            // Named by an object a JSON value holds: its own field is no field of that JSON.
+            defineFieldGroup({
+              slug: "card",
+              fields: [
+                fieldGroup({ name: "lead", components: ["quote", "note"] }),
+              ],
+            }),
           ],
           collections: [defineCollection({ slug: "pages", ...options })],
           singles: [defineSingle({ slug: "home", ...options })],
@@ -540,38 +547,59 @@ describeEachDialect("one instance, sent back", dialect => {
         );
       });
 
+      /**
+       * A JSON value with an object that names a field group changed to a list of one: at its top,
+       * or inside an object naming a field group whose own field of that name offers several. Either
+       * way the value is JSON's, and the list of one is not the object.
+       */
+      const JSON_CHANGES: [string, unknown, unknown][] = [
+        ["at its top", quote("first"), [quote("first")]],
+        [
+          "inside it",
+          { _componentType: "card", lead: quote("first") },
+          { _componentType: "card", lead: [quote("first")] },
+        ],
+      ];
+
       // A publisher the rule refuses may not put a JSON value changed from an object to a list of
       // one live: only a field offering several field groups holds its instance in either shape.
-      it("refuses to publish a JSON value changed from an object to a list of one", async () => {
-        const { path, code } = await boot({ drafts: true });
-        const { ok, send } = await documentRequests(t!);
-        const like = quote("first");
-        await ok(
-          send("PATCH", path, { extra: like, ...published, _overwrite: true })
-        );
-        await ok(send("PATCH", path, { extra: [like], _overwrite: true }));
-        await userWhoMay(t!, JSON_EDITOR, "read", ["pages", "home"]);
-        await grantTo(t!, JSON_EDITOR, "update", ["pages", "home"]);
-        await grantTo(t!, JSON_EDITOR, "publish", ["pages", "home"]);
-        const editor = await documentRequests(t!, JSON_EDITOR);
-        const { status } = await editor.send("PATCH", path, {
-          ...published,
-          _overwrite: true,
-        });
-        expect(status).toBe(400);
-        expect((await code.read()).extra).toEqual(like);
-      });
+      it.each(JSON_CHANGES)(
+        "refuses to publish a JSON value changed from an object to a list of one %s",
+        async (_where, like, changed) => {
+          const { path, code } = await boot({ drafts: true });
+          const { ok, send } = await documentRequests(t!);
+          await ok(
+            send("PATCH", path, { extra: like, ...published, _overwrite: true })
+          );
+          await ok(send("PATCH", path, { extra: changed, _overwrite: true }));
+          await userWhoMay(t!, JSON_EDITOR, "read", ["pages", "home"]);
+          await grantTo(t!, JSON_EDITOR, "update", ["pages", "home"]);
+          await grantTo(t!, JSON_EDITOR, "publish", ["pages", "home"]);
+          const editor = await documentRequests(t!, JSON_EDITOR);
+          const { status } = await editor.send("PATCH", path, {
+            ...published,
+            _overwrite: true,
+          });
+          expect(status).toBe(400);
+          expect((await code.read()).extra).toEqual(like);
+        }
+      );
 
       // Only a field offering several field groups holds its instance in either shape.
-      it.each([
-        ["waiting", {}],
-        ["published", published],
-      ])(
-        "records a version of a JSON value changed from an object to a list of one, %s",
-        async (_how, more) => {
+      it.each(
+        JSON_CHANGES.flatMap(([where, like, changed]) =>
+          (
+            [
+              ["waiting", {}],
+              ["published", published],
+            ] as const
+          ).map(([how, more]) => [where, how, like, changed, more] as const)
+        )
+      )(
+        "records a version of a JSON value changed from an object to a list of one %s, %s",
+        async (_where, _how, like, changed, more) => {
           const { path } = await boot({ drafts: true });
           const { ok, send } = await documentRequests(t!);
-          const like = quote("first");
           const versions = async () =>
             (
               await t!.adapter.select<{ versionNo: number | null }>(
@@ -584,7 +612,7 @@ describeEachDialect("one instance, sent back", dialect => {
           );
           const before = await versions();
           await ok(
-            send("PATCH", path, { extra: [like], ...more, _overwrite: true })
+            send("PATCH", path, { extra: changed, ...more, _overwrite: true })
           );
           expect(await versions()).toBe(before + 1);
         }

@@ -113,6 +113,25 @@ describe("resolvePromotedDocument", () => {
     expect(out.title).toBe("new");
   });
 
+  // Inside a JSON value, an object that names a field group is still JSON: its fields are not that
+  // field group's, though the definitions say the group's own field of that name offers several.
+  it("refuses a denied JSON value changed inside an object that names a field group", async () => {
+    const hero = { [currentFieldGroupTypeKey]: "hero", heading: "Hello" };
+    const card = (lead: unknown) => ({
+      [currentFieldGroupTypeKey]: "card",
+      lead,
+    });
+    await expect(
+      resolve({
+        before: { title: "new", extra: card([hero]) },
+        live: { title: "old", extra: card(hero) },
+        applyRules: denies("extra"),
+        oneOfSeveral: (owner, path) =>
+          owner === "card" && path.join(".") === "lead",
+      })
+    ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+  });
+
   it("refuses when the promotion CHANGES a denied field", async () => {
     await expect(
       resolve({
