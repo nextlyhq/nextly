@@ -1069,7 +1069,9 @@ jobs:
     env:
       TURBO_TOKEN: ${{ secrets.TURBO_REMOTE_CACHE_SIGNATURE_KEY != '' && secrets.TURBO_TOKEN || '' }}
       TURBO_REMOTE_CACHE_SIGNATURE_KEY: ${{ secrets.TURBO_REMOTE_CACHE_SIGNATURE_KEY }}
-    timeout-minutes: 30
+    # The whole suite's Test step runs for close to 30 minutes on a hosted
+    # runner, so the limit leaves it room to finish on a slower one.
+    timeout-minutes: 60
 
     steps:
       - name: Checkout
@@ -3537,7 +3539,9 @@ jobs:
     needs: [changes]
     if: needs.changes.outputs.inert != 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # The limit leaves the build and every command's timings room to finish on
+    # a slower runner, so a run ends with its result rather than cut off.
+    timeout-minutes: 40
 
     steps:
       - name: Checkout
