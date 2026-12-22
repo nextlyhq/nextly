@@ -46,6 +46,7 @@ vi.mock("../../utils/config-loader", async importOriginal => ({
 
 import { createScratchDatabase } from "../../../__tests__/helpers/fresh-database";
 import { defineCollection, defineConfig, number, text } from "../../../config";
+import type { SchemaHook } from "../../../domains/schema/extension/draft";
 import { col } from "../../../domains/schema/extension/dsl";
 import {
   clearFieldTypes,
@@ -101,7 +102,9 @@ const THE_PLUGIN = definePlugin({
     ],
     schema: {
       extend: [
-        ({ schema }) => {
+        // Typed here: the literal is cast whole (its collection's field names a type the config
+        // surface does not list), so the hook takes no type from it.
+        (({ schema }) => {
           schema.extendTable(EVENTS_TABLE, {
             columns: { [HOOK_COLUMN]: col.shortText({ nullable: true }) },
             indexes: [{ columns: ["venue"], name: HOOK_INDEX }],
@@ -112,7 +115,7 @@ const THE_PLUGIN = definePlugin({
           schema.extendTable("users", {
             columns: { [USER_COLUMN]: col.shortText({ nullable: true }) },
           });
-        },
+        }) satisfies SchemaHook,
       ],
     },
   },
