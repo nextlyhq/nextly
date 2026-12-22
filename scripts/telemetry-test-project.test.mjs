@@ -94,6 +94,7 @@ const LAUNCHERS = {
   "scripts/consumer-types.mjs": "marks", // the packed create-nextly-app
   "scripts/installed-cache-components-app.mjs": "marks", // `next start` on an app with a packed nextly
   "scripts/check-cli-startup.mjs": "off", // times the built CLI with usage data off
+  "scripts/scaffold-first-deploy-check.mjs": "off", // a scaffolded project's own CLI, usage data off
 };
 
 /** Scripts the tripwire below matches that start neither: why, for each. */
@@ -239,6 +240,10 @@ describe("launchers under scripts/", () => {
 
   it("scripts/check-cli-startup.mjs runs the CLI with usage data off", () => {
     expect(read("scripts/check-cli-startup.mjs")).toMatch(/NEXTLY_TELEMETRY_DISABLED: "1"/);
+  });
+
+  it("scripts/scaffold-first-deploy-check.mjs runs the project's CLI with usage data off", () => {
+    expect(read("scripts/scaffold-first-deploy-check.mjs")).toMatch(/NEXTLY_TELEMETRY_DISABLED: "1"/);
   });
 
   it("every script that may start the playground or a CLI is sorted into a list", () => {

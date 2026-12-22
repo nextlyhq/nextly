@@ -28,6 +28,7 @@ import {
 } from "@nextly/auth/middleware";
 import type { DispatchRequest } from "@nextly/services/dispatcher";
 
+import { getAdminSearch } from "./api/admin-search";
 import { handleCliSignInRequest } from "./api/cli-sign-in-wiring";
 import { serveCommandDoor } from "./api/command-door/route";
 import { handleContentEventsRequest } from "./api/content-events";
@@ -37,6 +38,7 @@ import { listJobsRoute } from "./api/jobs-list-route";
 import { runJobsRoute } from "./api/jobs-run-route";
 import { withLanguageCodeDeprecation } from "./api/language-code-deprecation";
 import { getMyPreferences, patchMyPreferences } from "./api/me-preferences";
+import { getMyRecentItems, postMyRecentItem } from "./api/me-recent";
 import { getPluginPanelNumbers } from "./api/plugin-panel-numbers";
 import {
   listPreviewLinks,
@@ -247,6 +249,8 @@ export const DIRECT_DISPATCH_SERVICES: ReadonlySet<string> = new Set<string>([
   "rolesScreen",
   // The signed-in person's own preferences (`/api/me/preferences`).
   "mePreferences",
+  // The signed-in person's own recent items (`/api/me/recent`).
+  "meRecent",
   // Deleted entries; its handler authenticates, the service decides access.
   "trash",
   // The Email hub's Activity reads (`/api/email-deliveries`).
@@ -656,6 +660,14 @@ async function serveServiceRequest(
       ? patchMyPreferences(req)
       : getMyPreferences(req);
   }
+  // The person's recent items, answered the same way and for the same
+  // reasons: the handler signs the person in, refuses an API key, and reads
+  // its own bounded body.
+  if (service === "meRecent") {
+    return method === "postMyRecentItem"
+      ? postMyRecentItem(req)
+      : getMyRecentItems(req);
+  }
 
   // ==================== AUTHENTICATION & AUTHORIZATION ====================
   // Check if endpoint is public
@@ -951,6 +963,20 @@ async function handleGet(req: Request, params: string[]): Promise<Response> {
     params[1] === "content-menu"
   ) {
     return withinBuiltInLimit(() => getContentMenu(req));
+  }
+  // The admin's search of entries and Singles by title, for a person's
+  // session only: the handler signs the person in and refuses an API key
+  // itself, so it is matched here, before the gate, as the content menu is.
+  if (
+    params.length === 1 &&
+    params[0] === "admin-search" &&
+    req.method === "GET"
+  ) {
+    // One language list from start to end, as every REST read: the search
+    // reads titles in the site's default language as it is now.
+    return withinBuiltInLimit(() =>
+      withCurrentLanguages(() => getAdminSearch(req))
+    );
   }
   if (params[0] === "admin-meta") {
     return withinBuiltInLimit(() => handleAdminMetaRequest());

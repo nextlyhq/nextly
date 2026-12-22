@@ -70,6 +70,12 @@ vi.mock("@admin/hooks/useCurrentUserPermissions", () => ({
     content: { isLoading: false, error: null, hasAnswer: true },
   }),
 }));
+// Entries found by title, answered at once with none: these cases are about
+// what the lists say when nothing matches, which waits for that answer.
+vi.mock("@admin/hooks/queries/useAdminSearch", async importOriginal => ({
+  ...(await importOriginal<object>()),
+  useAdminSearch: () => ({ rows: [], searching: false }),
+}));
 vi.mock("@admin/lib/navigation/useDocumentAddress", () => ({
   useDocumentAddress:
     () =>

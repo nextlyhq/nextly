@@ -68,6 +68,8 @@ export const apiKeys = mysqlTable(
     updatedAt: datetime("updated_at")
       .notNull()
       .default(sql`CURRENT_TIMESTAMP`),
+    // The agent mark: see postgres.ts. MySQL keeps it as tinyint(1).
+    forAgent: boolean("for_agent").notNull().default(false),
   },
   t => [
     uniqueIndex("api_keys_key_hash_unique").on(t.keyHash),

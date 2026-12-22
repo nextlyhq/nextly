@@ -8,7 +8,7 @@
  *
  * The other row previews are here too, each drawn as what it previews: a
  * spacing's bar as long as its value, a radius as a corner wearing it, a
- * shadow on a small card, and the content width against the screen's.
+ * shadow on a small card, and a width against the screen's.
  *
  * @module variable-swatch
  */
@@ -161,8 +161,8 @@ export function ShadowCard({ value }: { value: string }): React.JSX.Element {
 }
 
 /**
- * The content width as a bar inside the screen's: the share of the canvas's
- * width the content takes, all of it where the content is wider.
+ * A width as a bar inside the screen's: the share of the canvas's width the
+ * content takes, all of it where the content is wider.
  */
 export function ContentWidthBar({
   px,
