@@ -4221,6 +4221,43 @@
       "crap_moderate": {
         "count": 1
       }
+    },
+    "scripts/check-doc-samples/audit.mjs": {
+      "complexity_critical": {
+        "count": 1
+      },
+      "crap_critical": {
+        "count": 1
+      }
+    },
+    "scripts/check-doc-samples/baseline.mjs": {
+      "complexity_critical": {
+        "count": 1
+      },
+      "complexity_moderate": {
+        "count": 1
+      },
+      "crap_critical": {
+        "count": 1
+      }
+    },
+    "scripts/check-doc-samples/classify.mjs": {
+      "complexity_moderate": {
+        "count": 2
+      }
+    },
+    "scripts/check-doc-samples/compile.mjs": {
+      "complexity_high": {
+        "count": 1
+      },
+      "crap_high": {
+        "count": 1
+      }
+    },
+    "scripts/check-doc-samples/samples.mjs": {
+      "complexity_moderate": {
+        "count": 1
+      }
     }
   },
   "runtime_coverage_findings": [],

@@ -1007,16 +1007,34 @@ export class PostgresAdapter extends DrizzleAdapter {
     // transaction, so it is destroyed rather than pooled: the next request
     // handed it would otherwise write into a transaction nobody commits.
     let discard: Error | true | undefined;
-    // A bounded transaction's session may be ended by the server while no
-    // statement runs on it (`idle_in_transaction_session_timeout`), and
-    // node-postgres reports that as an `error` event on the checked-out
-    // client, which has no listener while checked out: unheard, it would end
-    // the process. Heard here, the transaction's next statement fails, and
-    // the client is destroyed rather than pooled.
-    const sessionEnded = (error: Error) => {
-      discard = error;
+    // A transaction's session may be ended while no statement runs on it: by
+    // the server (`idle_in_transaction_session_timeout`, from these bounds or
+    // set on the database or its role) or by `pg_terminate_backend`. node-postgres
+    // reports that as an `error` event on the checked-out client, which has no
+    // listener while checked out: unheard, it would end the process. Heard
+    // here for every transaction, bounded or not, so the transaction's next
+    // statement fails instead, and the client is destroyed rather than pooled.
+    // Destroyed at once, not once the callback returns: work that never goes on
+    // after its session ended would otherwise keep the client checked out, and
+    // closing the pool waits for every client checked out.
+    let released = false;
+    const release = (error?: Error | true) => {
+      if (released) return;
+      released = true;
+      client.release(error);
     };
-    if (bounds?.idleMs !== undefined) client.on("error", sessionEnded);
+    // The error the server ended the session with, which names why (an idle
+    // bound, 25P03; an operator, 57P01). node-postgres fails every later
+    // statement with a plain "not queryable" error instead, so a transaction
+    // that failed after its session ended reports this one: a caller reading
+    // the database's code learns what ended it.
+    let sessionError: Error | undefined;
+    const sessionEnded = (error: Error) => {
+      sessionError ??= error;
+      discard = error;
+      release(error);
+    };
+    client.on("error", sessionEnded);
     const settled = await this.settleOutermost(
       {
         context: this.createTransactionContext(client),
@@ -1051,14 +1069,16 @@ export class PostgresAdapter extends DrizzleAdapter {
       callback,
       options
     );
-    if (bounds?.idleMs !== undefined) {
-      client.removeListener("error", sessionEnded);
-    }
+    client.removeListener("error", sessionEnded);
+    const outcome =
+      !settled.committed && sessionError !== undefined
+        ? { ...settled, error: sessionError }
+        : settled;
     // node-postgres destroys a client released with an error or `true`, and
     // pools one released with nothing. Released before anything held runs,
     // so an effect that opens a transaction takes one client, not two.
-    client.release(discard);
-    return settled;
+    release(discard);
+    return outcome;
   }
 
   /**
