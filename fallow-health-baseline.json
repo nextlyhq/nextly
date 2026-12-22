@@ -1024,6 +1024,19 @@
         "count": 1
       }
     },
+    "packages/admin/src/lib/rich-text/inline-editor/build.ts": {
+      "crap_high": {
+        "count": 1
+      },
+      "crap_moderate": {
+        "count": 3
+      }
+    },
+    "packages/admin/src/lib/rich-text/inline-editor/word-lists.ts": {
+      "crap_high": {
+        "count": 1
+      }
+    },
     "packages/admin/src/lib/sidebar-landing.ts": {
       "crap_moderate": {
         "count": 1
