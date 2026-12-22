@@ -23,9 +23,6 @@ import type { AISettingsSummary } from "nextly/ai-contract";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { aiPlugin } from "../../plugin";
-import { pipelineSiteOf } from "../../pipeline/register";
-import { pipelineRunner } from "../../pipeline/runner";
-import type { AIRuntime } from "../../runtime";
 
 /** Obviously fake keys: the server's for OpenAI, and one saved for Anthropic. */
 const SERVER_KEY = "sk-FAKE-server-key-000000000000Aa11";
@@ -42,7 +39,12 @@ describe.each(getConfiguredTestDialects())(
   (dialect: TestDialect) => {
     let site: TestNextly;
     let plugin: ReturnType<typeof aiPlugin>;
-    let runtime: AIRuntime | undefined;
+    // Stands in for core's plugin transport (`ctx.fetch`), which the plugin is
+    // handed at its start and sends every provider request through: nothing
+    // in this suite may reach a provider, so each request is refused.
+    const transport = vi.fn((_input: unknown, _init?: unknown) =>
+      Promise.reject(new Error("a provider was reached"))
+    );
     let ownerId = "";
     let editorId = "";
 
@@ -68,12 +70,9 @@ describe.each(getConfiguredTestDialects())(
       const fetch = vi
         .spyOn(globalThis, "fetch")
         .mockRejectedValue(new Error("the summary sent a request"));
-      // The transport core hands the plugin, through which every provider
-      // request goes: refused and counted too.
-      const transport = vi.fn(() =>
-        Promise.reject(new Error("the summary reached a provider"))
-      );
-      runtime?.useTransport(transport);
+      // The transport core hands the plugin at its start, through which every
+      // provider request goes, is swapped for `transport` (refused, counted).
+      transport.mockClear();
       try {
         return (
           await site.nextly.ai.status({ user: { id: ownerId }, settings: true })
@@ -91,13 +90,22 @@ describe.each(getConfiguredTestDialects())(
       // Whatever the machine's own shell sets: Anthropic's key is the one
       // the suite saves, so none may come from the environment.
       vi.stubEnv("ANTHROPIC_API_KEY", undefined);
-      plugin = aiPlugin(
-        { providers: [{ kind: "openai" }, { kind: "anthropic" }] },
-        started => {
-          runtime = started;
-          return pipelineRunner(started, { site: pipelineSiteOf(started) });
-        }
-      );
+      plugin = aiPlugin({
+        providers: [{ kind: "openai" }, { kind: "anthropic" }],
+      });
+      const init = plugin.init;
+      plugin = {
+        ...plugin,
+        init: ctx =>
+          init?.(
+            new Proxy(ctx, {
+              get: (target, name, receiver) =>
+                name === "fetch"
+                  ? transport
+                  : Reflect.get(target, name, receiver),
+            })
+          ),
+      };
       site = await createTestNextly({
         ...(dialect === "sqlite" ? {} : { dialect }),
         seedPublic: true,
