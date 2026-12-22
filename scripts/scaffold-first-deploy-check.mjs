@@ -21,8 +21,10 @@
  *   is pending, failed, unfinished or edited since it was applied; and a production boot,
  *   which refuses a plugin that `nextly plugins install` has not recorded, completes.
  * - "each collection and Single takes a write and reads it back": through the Direct API, on
- *   that production boot, comparing every field written with the value read back. A collection marked `internal` is written only by its plugin's own
- *   code, inside the work it records, so it is left to the schema comparison above.
+ *   that production boot, comparing every field written with the value read back. A
+ *   collection marked `internal` is written only by its plugin's own code, inside the work it
+ *   records, and one its plugin has retired takes no write at all (`RETIRED_COLLECTIONS`):
+ *   both are left to the schema comparison above.
  * - "the search index was built last": only where the project ships
  *   `scripts/build-search-index.mjs`, which no start does today.
  *
@@ -98,12 +100,47 @@ export const PLUGIN_RULES = {
  */
 export function missingRuleCollections(plugins, collections) {
   const slugs = new Set(collections.map(c => c.slug));
-  return Object.entries(PLUGIN_RULES)
+  return Object.entries({ ...PLUGIN_RULES, ...RETIRED_COLLECTIONS })
     .filter(([slug, rule]) => plugins.includes(rule.plugin) && !slugs.has(slug))
     .map(
       ([slug, rule]) =>
         `${rule.plugin} is registered and has no collection "${slug}", which this check holds a rule for`
     );
+}
+
+/**
+ * Collections their plugin keeps declared as storage only and answers no write for, by
+ * collection, with the plugin and why. Each one's table is still compared with its declaration
+ * by the schema check; the write check leaves it out and says so, since a write is refused by
+ * design. Where the plugin is registered and the collection is gone, the check fails
+ * (`missingRuleCollections`), so an entry is taken out once its plugin stops declaring it.
+ */
+export const RETIRED_COLLECTIONS = {
+  // Page Builder: once the header & footer sets are carried over to each page's own header and
+  // footer, `layouts` is kept as storage for the carry-over, and every write to it is answered
+  // "not found" (`header-footer-sets-retired`).
+  layouts: {
+    plugin: "@nextlyhq/plugin-page-builder",
+    why: "the header & footer sets are retired: the collection takes no write",
+  },
+};
+
+/**
+ * The collections the write check writes, and those it leaves to the schema comparison: the
+ * ones marked `internal`, written only by their plugin's own code, and the ones their plugin
+ * has retired (`RETIRED_COLLECTIONS`).
+ */
+export function collectionsToWrite(collections) {
+  const retired = collections.filter(c =>
+    Object.hasOwn(RETIRED_COLLECTIONS, c.slug)
+  );
+  const internal = collections.filter(
+    c => c.internal === true && !retired.includes(c)
+  );
+  const writable = collections.filter(
+    c => !internal.includes(c) && !retired.includes(c)
+  );
+  return { writable, internal, retired };
 }
 
 /**
@@ -559,7 +596,11 @@ async function singleRoundTrip(runtime, single) {
 /** Each collection and Single written through the Direct API and read back. */
 async function directApiProblems(runtime, loaded, expected) {
   const collections = loaded.config.collections ?? [];
-  const writable = collections.filter(c => c.internal !== true);
+  const { writable, internal, retired } = collectionsToWrite(collections);
+  for (const collection of retired)
+    note(
+      `${collection.slug}: not written, ${RETIRED_COLLECTIONS[collection.slug].why}`
+    );
   const singles = loaded.config.singles ?? [];
   const problems = missingRuleCollections(
     (loaded.config.plugins ?? []).map(p => p.name),
@@ -592,7 +633,7 @@ async function directApiProblems(runtime, loaded, expected) {
     }
   }
   note(
-    `wrote and read ${Object.keys(made).length} collection entries and ${singles.length} Singles; ${collections.length - writable.length} internal collections left to the schema comparison`
+    `wrote and read ${Object.keys(made).length} collection entries and ${singles.length} Singles; ${internal.length} internal and ${retired.length} retired collections left to the schema comparison`
   );
   return problems;
 }

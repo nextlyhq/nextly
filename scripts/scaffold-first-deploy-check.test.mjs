@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import {
+  collectionsToWrite,
   entryFor,
   missingRuleCollections,
   expectedPlugins,
@@ -91,6 +92,34 @@ describe("the entry written to a collection", () => {
   });
 });
 
+describe("the collections the write check writes", () => {
+  it("leaves out an internal collection and one its plugin retired, and writes the rest", () => {
+    const collections = [
+      { slug: "pages" },
+      { slug: "layouts" },
+      { slug: "form-uploads", internal: true },
+    ];
+
+    const { writable, internal, retired } = collectionsToWrite(collections);
+
+    expect(writable.map(c => c.slug)).toEqual(["pages"]);
+    expect(internal.map(c => c.slug)).toEqual(["form-uploads"]);
+    expect(retired.map(c => c.slug)).toEqual(["layouts"]);
+  });
+
+  it("asks for a retired collection where its plugin is registered", () => {
+    expect(
+      missingRuleCollections(
+        ["@nextlyhq/plugin-page-builder"],
+        [{ slug: "templates" }]
+      )
+    ).toContain(
+      '@nextlyhq/plugin-page-builder is registered and has no collection "layouts", which this check holds a rule for'
+    );
+    expect(missingRuleCollections([], [])).toEqual([]);
+  });
+});
+
 describe("a plugin rule's collection", () => {
   it("must be there when its plugin is registered", () => {
     expect(
@@ -108,7 +137,12 @@ describe("a plugin rule's collection", () => {
     expect(
       missingRuleCollections(
         ["@nextlyhq/plugin-form-builder", "@nextlyhq/plugin-page-builder"],
-        [{ slug: "forms" }, { slug: "form-submissions" }, { slug: "templates" }]
+        [
+          { slug: "forms" },
+          { slug: "form-submissions" },
+          { slug: "templates" },
+          { slug: "layouts" },
+        ]
       )
     ).toEqual([]);
   });
