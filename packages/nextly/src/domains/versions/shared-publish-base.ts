@@ -261,6 +261,8 @@ const CONFLICT_MESSAGES: Record<
   SharedFieldsConflictPublicData["reason"],
   string
 > = {
+  "restored-text-not-placed":
+    "An earlier restore of this group can't be published as it is. Restore the version again, or type the text in and save, then publish.",
   "shared-fields-out-of-date":
     "Shared values were published by someone else after this change began. Take the live values for them, then publish.",
   "shared-edits-unordered":
@@ -283,6 +285,11 @@ export async function sharedValuesConflict(
     fields: readonly string[];
     live: Record<string, unknown>;
     reason?: SharedFieldsConflictPublicData["reason"];
+    /**
+     * The languages a refusal over restored text is over: logged here, and told by
+     * `leftOverAnswered` once the publish's transaction has ended.
+     */
+    locales?: readonly string[];
   }
 ): Promise<NextlyError> {
   const reason = args.reason ?? "shared-fields-out-of-date";
@@ -305,6 +312,7 @@ export async function sharedValuesConflict(
       slug: args.slug,
       entryId: args.entryId,
       fields: args.fields,
+      ...(args.locales ? { locales: args.locales } : {}),
     },
   });
 }

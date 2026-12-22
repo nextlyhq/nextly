@@ -119,10 +119,9 @@ export const Posts = defineCollection({
     opensIn: "form",
     // Where a post previews: the address its `(frontend)/[[...slug]]` route
     // serves it at, so the editor's Preview, beside the form or in a tab,
-    // shows the post as its template draws it. That route draws published
-    // posts only: its draft gate speaks for pages, so a post never published
-    // previews as not found, and a published post's unpublished edits are
-    // not in its preview.
+    // shows the post as its template draws it. The route's draft gate grants
+    // a preview link's own post there, its working draft, never published or
+    // not; every other post stays published.
     preview: { url: previewUrlFromTemplate("/blog/{slug}") },
   },
 });

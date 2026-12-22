@@ -24,11 +24,25 @@ const SECTION = {
 };
 
 describe("what a removal takes out, and putting it back", () => {
+  // Several taken at once are said as taken one after another, in list order: each place is in
+  // the section the ones before it left, which is the one contract putting them back reads.
   it("says each entry taken, as stored, with its place in the list and in the order", () => {
     expect(takenFrom(SECTION, new Set(["t-b", "t-c"]))).toEqual([
       { id: "t-b", entry: entry("t-b"), at: 1, orderAt: 1 },
-      { id: "t-c", entry: entry("t-c"), at: 3, orderAt: 0 },
+      { id: "t-c", entry: entry("t-c"), at: 2, orderAt: 0 },
     ]);
+  });
+
+  it("puts back several taken in one removal exactly where they were", () => {
+    const section = {
+      tokens: ["t-a", "t-b", "t-c", "t-d"].map(id => entry(id)),
+      order: ["t-a", "t-b", "t-c", "t-d"],
+    };
+    const gone = new Set(["t-a", "t-c"]);
+    const taken = takenFrom(section, gone);
+    expect(withTakenBack(withoutVariables(section, gone), taken)).toEqual(
+      section
+    );
   });
 
   it("says a colour the order does not name has no place in it", () => {

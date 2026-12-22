@@ -37,6 +37,7 @@ import type {
 } from "../context";
 import { PageRenderer } from "../page-renderer";
 import { createBlockResolver } from "../resolver";
+import { resolvePageStyles } from "../styles";
 
 import { coreBlocks } from "./index";
 import { pageStops } from "./list-pages";
@@ -413,6 +414,98 @@ describe("a named query's list split into pages, rendered", () => {
     });
     expect(titles(drawnPage)).toHaveLength(10);
     expect(drawnPage.querySelector("nav")).toBeNull();
+  });
+});
+
+// The row as the page's own stylesheet draws it: the current page set apart from every other link,
+// under the pointer too, and the row across the whole list, whatever columns its entries are in.
+describe("the page row's look", () => {
+  /** Page 2 of a list of 25 posts, drawn with the stylesheet the page compiles for it. */
+  async function styled(): Promise<HTMLElement> {
+    const document = page(list("news", NEWS));
+    const host = await drawn(document, {
+      data: posts(25).provider,
+      listPage: listPage("news", 2),
+    });
+    const css =
+      resolvePageStyles(
+        document,
+        undefined,
+        {
+          breakpoints: {
+            viewport: [{ id: "base", label: "Desktop" }],
+            container: [],
+          },
+        },
+        createBlockResolver(coreBlocks)
+      ).css ?? "";
+    window.document.head.innerHTML = `<style>${css}</style>`;
+    window.document.body.replaceChildren(host);
+    return host;
+  }
+
+  /** Every style rule of the page's sheet, grouping rules opened, in the order they cascade. */
+  function rules(): CSSStyleRule[] {
+    const flat: CSSStyleRule[] = [];
+    const walk = (list: CSSRuleList) => {
+      for (const rule of Array.from(list)) {
+        if (rule instanceof CSSStyleRule) flat.push(rule);
+        else if ("cssRules" in rule) walk((rule as CSSGroupingRule).cssRules);
+      }
+    };
+    for (const sheet of Array.from(window.document.styleSheets)) {
+      walk(sheet.cssRules);
+    }
+    return flat;
+  }
+
+  /**
+   * The value of `property` the cascade leaves on `element`, hovered or not. Every rule a block's
+   * part has is one class, and a state adds nothing to it (`:where()`), so the last rule that
+   * matches and sets the property is the one that wins.
+   */
+  function cascaded(
+    element: Element,
+    property: string,
+    hovered = false
+  ): string {
+    let value = "";
+    for (const rule of rules()) {
+      const selector = hovered
+        ? rule.selectorText.replaceAll(":where(:hover)", "")
+        : rule.selectorText;
+      let matches = false;
+      try {
+        matches = element.matches(selector);
+      } catch {
+        // A selector this DOM cannot read styles nothing tested here.
+      }
+      const set = rule.style.getPropertyValue(property);
+      if (matches && set !== "") value = set;
+    }
+    return value;
+  }
+
+  it("sets the current page apart from the other links, hovered or not", async () => {
+    const host = await styled();
+    const current = host.querySelector('nav a[aria-current="page"]')!;
+    const other = host.querySelector('nav a[aria-label="Page 1"]')!;
+    for (const hovered of [false, true]) {
+      const look = (link: Element) =>
+        ["background-color", "color"].map(property =>
+          cascaded(link, property, hovered)
+        );
+      expect(look(current)).not.toEqual(look(other));
+      expect(cascaded(current, "background-color", hovered)).toContain(
+        "primary"
+      );
+    }
+  });
+
+  it("lays the row across every column of the list", async () => {
+    const host = await styled();
+    const nav = host.querySelector('nav[aria-label="Pages"]') as HTMLElement;
+    expect(nav.style.getPropertyValue("grid-column")).toBe("1 / -1");
   });
 });
 

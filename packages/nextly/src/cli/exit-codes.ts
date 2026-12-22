@@ -27,6 +27,11 @@ const SHARED_EXIT_CODES = `0 done or nothing to do · 1 failed or refused · ${S
 
 /** The codes particular commands add, before the local owner rule's. */
 const OWN_EXIT_CODES: Readonly<Record<string, readonly string[]>> = {
+  // `aiTestOutcome`: a failed check ends the test with 2, with its report;
+  // a test that couldn't run (AI not set up or turned off) ends with 1.
+  "ai test": [
+    "2 a check failed: a key, a model or a budget, each named with what to do",
+  ],
   // `migrateExitCode`: an edited applied file is told apart from any other
   // failure.
   migrate: ["2 an applied migration file was edited since it ran"],

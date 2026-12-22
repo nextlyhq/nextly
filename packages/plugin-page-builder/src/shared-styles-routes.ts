@@ -87,6 +87,7 @@ import {
   type SharedStyleUseItem,
 } from "./library-contract";
 import {
+  formsOfRows,
   REMOVAL_COUNT_MS,
   RESCAN_PAGE_SIZE,
   refuseStoredUses,
@@ -1076,8 +1077,8 @@ export function namedSingleReader(
 
 /**
  * The slice of the Direct API the rescan reads stored documents through: a
- * list read for the rows, and the by-id and by-slug reads every other form is
- * read by.
+ * list read for the rows, and for a page of rows' published forms in a
+ * language, and the by-id and by-slug reads every other form is read by.
  */
 export interface RescanDirectApi
   extends Pick<ClassUsageDirectApi, "findByID" | "findSingle"> {
@@ -1090,6 +1091,8 @@ export interface RescanDirectApi
     page: number;
     depth: number;
     overrideAccess: boolean;
+    locale?: string;
+    fallbackLocale?: false;
   }): Promise<{ items: unknown[]; meta: { hasNext: boolean } }>;
 }
 
@@ -1213,10 +1216,39 @@ export function storedDocumentsOf(
       return { items: page.items, hasNext: page.meta.hasNext };
     },
     // The listed form is the row already in hand, so it is not read again.
-    rowForms: (type, id) =>
-      formsOf(
-        { scope: "collection", entity: type.slug, entityKey: id },
-        forms().filter(form => !isListedForm(form))
+    rowsForms: (type, ids) =>
+      formsOfRows(
+        ids,
+        forms().filter(form => !isListedForm(form)),
+        {
+          // The published form of every row at once. As the system and naming no status, the list
+          // read applies no lifecycle filter, so it answers each row the by-id read would: in the
+          // form's language with its fallback off.
+          published: async form =>
+            (
+              await nextly.find({
+                collection: type.slug,
+                where: { id: { in: [...ids] } },
+                select: rescanSelect(type.paths),
+                sort: "id",
+                limit: ids.length,
+                page: 1,
+                depth: 0,
+                overrideAccess: true,
+                ...(form.locale === ""
+                  ? {}
+                  : { locale: form.locale, fallbackLocale: false as const }),
+              })
+            ).items,
+          // A working draft is overlaid by the by-id read alone.
+          draft: async (id, form) =>
+            (
+              await formsOf(
+                { scope: "collection", entity: type.slug, entityKey: id },
+                [form]
+              )
+            )[0],
+        }
       ),
     singleForms: type =>
       formsOf({ scope: "single", entity: type.slug, entityKey: "" }, forms()),

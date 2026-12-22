@@ -35,6 +35,14 @@ const stats = vi.hoisted(() => ({
 vi.mock("@admin/hooks/queries/useDashboardStats", () => ({
   useDashboardStats: () => stats.current,
 }));
+// A reader the server lets change the schema: the empty content widget offers
+// "Launch Initial Entry", a link to the schema builder, to them alone.
+vi.mock("@admin/context/providers/BrandingProvider", async importOriginal => ({
+  ...(await importOriginal<
+    typeof import("@admin/context/providers/BrandingProvider")
+  >()),
+  useBranding: () => ({ showBuilder: true, mayChangeSchema: true }),
+}));
 
 const { Login } = await import("../features/auth-login");
 const { ContentStatusWidget } = await import(

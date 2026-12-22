@@ -43,6 +43,7 @@ import {
   type DashboardLogger,
   type TableProbe,
 } from "../../dashboard/table-presence";
+import { instanceHeld } from "../../field-groups/one-instance";
 import { quoteIdent } from "../../schema/pipeline/sql-templates/identifier-quoting";
 import { quoteSqlLiteral } from "../../schema/utils/sql-literal";
 import {
@@ -432,6 +433,12 @@ function withTexts<T extends ProvenanceWrite>(write: T): WriteWithTexts<T> {
     field => shapes.has(field) && write.values[field] !== undefined
   );
   const values: Record<string, unknown> = { ...write.values };
+  // A container is known by the same fingerprint in whichever shape its one instance was sent.
+  for (const field of containers) {
+    if (shapes.get(field)?.kind === "group") {
+      values[field] = instanceHeld(values[field]);
+    }
+  }
   const claims: Record<string, ProvenanceClaim> = { ...write.claims };
   const texts = new Set<string>();
   const kept = new Set<string>();

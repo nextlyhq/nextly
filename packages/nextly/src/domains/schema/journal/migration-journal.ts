@@ -28,6 +28,7 @@ import type {
 } from "../pipeline/pushschema-pipeline-interfaces";
 
 import { appliedByOfCaller } from "./applied-by";
+import { afterSchemaChangeApplied } from "./schema-change-notice";
 
 type Dialect = "postgresql" | "mysql" | "sqlite";
 
@@ -163,6 +164,12 @@ export class DrizzleMigrationJournal implements MigrationJournal {
           renamesApplied: args.summary?.renamed,
           durationMs,
         });
+        // Once the row says applied, the super admins hear of the change on a
+        // production database. It reads the journal, so it follows the row,
+        // reaching back to when this apply began however long it ran.
+        await afterSchemaChangeApplied(
+          startMs === undefined ? {} : { startedAt: new Date(startMs) }
+        );
       } else {
         const errorMessage = truncateErrorMessage(stringifyError(args.error));
         await this.repo.markFailed(journalId, {

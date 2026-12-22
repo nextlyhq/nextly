@@ -1,7 +1,7 @@
 import { NextlyError } from "@nextlyhq/plugin-sdk";
 import { describe, expect, it } from "vitest";
 
-import { resolveOptions } from "./options";
+import { isSetUp, resolveOptions } from "./options";
 
 /** The reason a refusal names, so each case checks it refused for its own reason. */
 function reasonOf(run: () => unknown): unknown {
@@ -30,7 +30,7 @@ describe("ai(...)'s options", () => {
   });
 
   it.each([
-    ["no providers", { providers: [] }],
+    ["an empty providers list", { providers: [] }],
     ["an unknown kind", { providers: [{ kind: "telepathy" }] }],
     // A key written into the config itself would sit in the repository: only
     // the name of the variable holding it is accepted.
@@ -194,6 +194,33 @@ describe("ai(...)'s options", () => {
       "https://proxy.example/v1",
       "http://localhost:11434/v1",
     ]);
+  });
+
+  // How `nextly plugins add` writes the plugin, with no options, and the
+  // same with an empty object: added, not set up, and nothing refused.
+  it.each([
+    ["no options at all", undefined],
+    ["options with no providers", {}],
+    ["options with keys saving turned off", { storedKeys: false }],
+  ])("takes %s as the plugin added but not set up", (_label, options) => {
+    const resolved = resolveOptions(options);
+    expect(resolved.providers).toEqual([]);
+    expect(resolved.roles).toEqual({});
+    expect(isSetUp(resolved)).toBe(false);
+    // The control: one provider named is set up.
+    expect(isSetUp(resolveOptions({ providers: [{ kind: "openai" }] }))).toBe(
+      true
+    );
+  });
+
+  it("refuses a role while no provider is named, since it names one that isn't configured", () => {
+    expect(
+      reasonOf(() =>
+        resolveOptions({
+          roles: { fast: { provider: "openai", model: "gpt-5-mini" } },
+        })
+      )
+    ).toBe("ai-role-provider-unknown");
   });
 
   it("refuses two providers with one id", () => {

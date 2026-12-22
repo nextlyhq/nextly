@@ -55,6 +55,7 @@ describe("the local owner rule's classification", () => {
   it("acts as a person for the commands that work on the site's data", () => {
     expect(paths.filter(name => kindOf(name) === "person").sort()).toEqual(
       [
+        "ai test",
         "events abandon",
         "events report",
         "i18n:restore",
@@ -95,9 +96,16 @@ describe("the local owner rule's classification", () => {
       paths.filter(name => kindOf(name) === "person").sort()
     );
     // A command that deletes or rewrites data needs a permission of its own; the workflow and
-    // trash commands judge each collection and Single themselves.
+    // trash commands judge each collection and Single themselves, and `ai test` is judged by
+    // core's key test, with the permission the package that provides AI names.
     for (const [name, needs] of Object.entries(COMMAND_NEEDS)) {
-      if (name.startsWith("workflow:") || name.startsWith("trash ")) continue;
+      if (
+        name.startsWith("workflow:") ||
+        name.startsWith("trash ") ||
+        name === "ai test"
+      ) {
+        continue;
+      }
       expect(needs({ collection: "posts" }, {}), name).not.toEqual([]);
     }
   });
