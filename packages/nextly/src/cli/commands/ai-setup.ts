@@ -199,7 +199,7 @@ export interface AISetupReport {
     /** Setup always offers one; none is set by default. */
     readonly offered: true;
     readonly siteUsd: string | null;
-    readonly change: "set" | "kept" | "none";
+    readonly change: "set" | "pending" | "kept" | "none";
   };
   /** Test my key's report; null where it didn't run. */
   readonly test: AIKeyTestReport | null;
@@ -908,11 +908,32 @@ export async function setUpOnLiveSite(
   }
   // Every answer settled and every change planned: only now is anything sent.
   const key = (await settledKey.write?.()) ?? settledKey.key;
+  // A change held for a person's approval hasn't run: it is reported as
+  // pending, never as set.
+  const pending = new Set<SettingsChange>();
   if (!dryRun) {
     for (const change of changes) {
-      noteHeld(await site.run(change.operation, change.input, false), held);
+      const answer = await site.run(change.operation, change.input, false);
+      if (answer.status === "held") pending.add(change);
+      noteHeld(answer, held);
     }
   }
+  const wasHeld = (operation: string, role?: string) =>
+    [...pending].some(
+      change =>
+        change.operation === operation &&
+        (role === undefined ||
+          (change.input as { role?: string }).role === role)
+    );
+  const shownRoles = roles.map(role =>
+    role.change === "set" && wasHeld(AI_SETTINGS_OPERATIONS.setRole, role.role)
+      ? { ...role, change: "pending" as const }
+      : role
+  );
+  const shownBudget =
+    budget.change === "set" && wasHeld(AI_SETTINGS_OPERATIONS.setBudgets)
+      ? { ...budget, change: "pending" as const }
+      : budget;
   const variable = key.variable ?? "the provider's key variable";
   return {
     // 5: a change waits for a person's approval, as every run on a site says it.
@@ -924,8 +945,8 @@ export async function setUpOnLiveSite(
       package: { added: false, plan: null },
       provider: { id: provider.id, kind: provider.kind },
       key,
-      roles,
-      budget: { offered: true, ...budget },
+      roles: shownRoles,
+      budget: { offered: true, ...shownBudget },
       test: null,
       addToConfig: null,
       nextSteps: [
@@ -972,18 +993,20 @@ export function setupLines(report: AISetupReport): string[] {
           ? report.dryRun
             ? "would be set"
             : "set"
-          : role.change === "kept"
-            ? "kept"
-            : role.change === "config"
-              ? "set in config"
-              : "";
+          : role.change === "pending"
+            ? "waiting for approval"
+            : role.change === "kept"
+              ? "kept"
+              : role.change === "config"
+                ? "set in config"
+                : "";
       lines.push(
         `  ${role.role.padEnd(10)} ${what}${how === "" ? "" : `  (${how})`}`
       );
     }
   }
   lines.push(
-    `Site budget: ${report.budget.siteUsd === null ? "none" : `$${report.budget.siteUsd} a month`}${report.budget.change === "kept" ? " (kept)" : ""}`
+    `Site budget: ${report.budget.siteUsd === null ? "none" : `$${report.budget.siteUsd} a month`}${report.budget.change === "kept" ? " (kept)" : report.budget.change === "pending" ? " (waiting for approval)" : ""}`
   );
   if (report.test !== null) {
     for (const check of report.test.checks) {

@@ -46,11 +46,12 @@ export interface SetupRole {
   readonly provider: string | null;
   readonly model: string | null;
   /**
-   * `set` by this run; `kept`, saved before; `config`, set in the config,
+   * `set` by this run; `pending`, asked for by this run and waiting for a
+   * person's approval on a live site; `kept`, saved before; `config`, set in the config,
    * which setup never changes; `none`, no model for it (the provider
    * proposes none).
    */
-  readonly change: "set" | "kept" | "config" | "none";
+  readonly change: "set" | "pending" | "kept" | "config" | "none";
 }
 
 /**

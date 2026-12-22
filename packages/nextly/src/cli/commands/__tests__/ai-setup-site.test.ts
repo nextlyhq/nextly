@@ -273,6 +273,10 @@ describe("nextly ai setup --site", () => {
       { asker: nobody, env: {}, readStdin: () => "", site }
     );
     expect(outcome.exitCode).toBe(5);
+    // Held for approval, so not set: reported as waiting.
+    expect(
+      outcome.result?.roles.find(role => role.role === "fast")?.change
+    ).toBe("pending");
     expect(outcome.result?.nextSteps[0]).toContain(
       "https://staging.example.com/admin/approvals/r1"
     );
