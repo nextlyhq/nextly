@@ -200,8 +200,11 @@ describe("completion answers on a small tree", () => {
     expect(offered([], "widget", SMALL)).toEqual(["widgets"]);
   });
 
-  it("offers nothing after `--`", () => {
-    expect(offered(["widgets", "new", "--"], "", SMALL)).toEqual([]);
+  it("offers nothing after `--`, where a command would come otherwise", () => {
+    // Under a group, so what `--` stops is visible: without it, the group's verbs.
+    expect(offered(["widgets"], "", SMALL)).toEqual(["new"]);
+    expect(offered(["widgets", "--"], "", SMALL)).toEqual([]);
+    expect(offered(["--"], "--q", SMALL)).toEqual([]);
   });
 
   it("offers a flag's value choices after the flag, then commands again", () => {

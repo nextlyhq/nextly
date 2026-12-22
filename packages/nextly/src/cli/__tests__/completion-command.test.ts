@@ -172,12 +172,13 @@ describe("nextly completion <shell>", () => {
   );
 
   it(
-    "refuses a shell it has no script for",
+    "refuses a shell it has no script for, naming the four it has",
     async () => {
       const run = await runNextly(["completion", "tcsh"], empty);
       expect(run.status).toBe(1);
       expect(run.stdout).toBe("");
-      expect(run.stderr).toContain("tcsh");
+      // Naming the four it has a script for.
+      expect(run.stderr).toContain('"bash"|"zsh"|"fish"|"powershell"');
     },
     NEXTLY_RUN_TIMEOUT
   );
