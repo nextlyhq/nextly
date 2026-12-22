@@ -5,7 +5,7 @@ import type React from "react";
 import { useCallback } from "react";
 
 import { EditApiKeyForm } from "@admin/components/features/api-keys/EditApiKeyForm";
-import type { EditApiKeyFormValues } from "@admin/components/features/api-keys/EditApiKeyForm";
+import type { EditApiKeySubmission } from "@admin/components/features/api-keys/EditApiKeyForm";
 import { SettingsLayout } from "@admin/components/features/settings/SettingsLayout";
 import { PageContainer } from "@admin/components/layout/page-container";
 import { PageErrorFallback } from "@admin/components/shared/error-fallbacks";
@@ -43,13 +43,18 @@ const EditApiKeyContent: React.FC<{ id: string }> = ({ id }) => {
   useDocumentTitle(apiKey?.name);
 
   const handleSubmit = useCallback(
-    (values: EditApiKeyFormValues) => {
+    (values: EditApiKeySubmission) => {
       doUpdate(
         {
           id,
           data: {
             name: values.name,
             description: values.description || null,
+            // Sent only when this admin moved the switch, so a rename never
+            // records the mark as changed, nor undoes another admin's.
+            ...(values.forAgent === undefined
+              ? {}
+              : { forAgent: values.forAgent }),
           },
         },
         {

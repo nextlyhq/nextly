@@ -66,12 +66,14 @@ import { EditorOutline } from "@admin/components/shared/loading-frame/outlines";
 import { useMonoFaceReady } from "@admin/components/shared/loading-frame/use-mono-face-ready";
 import { PluginSlot } from "@admin/components/shared/plugin-slot";
 import { QueryErrorBoundary } from "@admin/components/shared/query-error-boundary";
+import { WayBackLink } from "@admin/components/shared/way-back-link";
 import { Link } from "@admin/components/ui/link";
 import { ROUTES, buildRoute } from "@admin/constants/routes";
 import { useEntryReadStart } from "@admin/hooks/queries/entry-read-start";
 import { useCollectionSchema } from "@admin/hooks/queries/useCollections";
 import { useEntry } from "@admin/hooks/queries/useEntry";
 import { usePlaceStartupReads } from "@admin/hooks/queries/usePluginRoute";
+import { useRecordOpen } from "@admin/hooks/queries/useRecentItems";
 import { useStartReleasesContaining } from "@admin/hooks/queries/useReleasesContaining";
 import {
   useStoredEntry,
@@ -90,6 +92,7 @@ import { apiErrorMessage, isApiError } from "@admin/lib/api/parseApiError";
 import { labelInSentence } from "@admin/lib/collection-label";
 import type { ShownCopy } from "@admin/lib/document-version";
 import { navigateTo } from "@admin/lib/navigation";
+import { useContentTrail } from "@admin/lib/navigation/content-trail";
 import {
   getComponent,
   type CustomEditViewProps,
@@ -134,15 +137,19 @@ function EditEntryBreadcrumbs({
   collectionLabel: string;
   entryTitle: string;
 }) {
+  // Where the entry sits, by the one trail model, as the default editor's.
+  const trail = useContentTrail({
+    kind: "entry",
+    collection: collectionSlug,
+    plural: collectionLabel,
+    listHref: buildRoute(ROUTES.COLLECTION_ENTRIES, { slug: collectionSlug }),
+    title: entryTitle,
+  });
   return (
     <Breadcrumbs
       items={[
-        { label: "Dashboard", href: ROUTES.DASHBOARD, isDashboard: true },
-        {
-          label: collectionLabel,
-          href: buildRoute(ROUTES.COLLECTION_ENTRIES, { slug: collectionSlug }),
-        },
-        { label: entryTitle },
+        ...trail.steps.map(step => ({ ...step })),
+        { label: trail.current },
       ]}
     />
   );
@@ -377,6 +384,13 @@ export default function EditEntryPage({
       ? { targetType: "collection", targetSlug: slug, entryId: id }
       : null
   );
+  // Recorded as the person's most recent item once the entry is on screen,
+  // so Recent and ⌘K bring them back to it.
+  useRecordOpen(
+    entry && id && slug
+      ? { targetType: "entry", targetSlug: slug, entryId: id }
+      : null
+  );
   // Schedule…, on the Publish split: on its own at a time, with a release or
   // in a new one. A release of its own is named after the entry as it is
   // SAVED, the version the release ships, so a title typed and not yet saved
@@ -597,9 +611,7 @@ export default function EditEntryPage({
           </AlertDescription>
         </Alert>
         <div className="mt-6">
-          <Link href={ROUTES.BUILDER_COLLECTIONS}>
-            <Button variant="outline">← Back to Collections</Button>
-          </Link>
+          <WayBackLink list="collections" />
         </div>
       </PageContainer>
     );
@@ -706,9 +718,7 @@ export default function EditEntryPage({
           </AlertDescription>
         </Alert>
         <div className="mt-6">
-          <Link href={ROUTES.BUILDER_COLLECTIONS}>
-            <Button variant="outline">← Back to Collections</Button>
-          </Link>
+          <WayBackLink list="collections" />
         </div>
       </PageContainer>
     );

@@ -11,9 +11,11 @@
  */
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import type { FieldConfig } from "nextly/config";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { UseFormReturn } from "react-hook-form";
 
+import { unansweredFieldsOf } from "@admin/components/features/entries/unanswered-fields";
 import { useCurrentUserId } from "@admin/hooks/useCurrentUserId";
 import {
   documentRecordingKey,
@@ -32,6 +34,7 @@ import {
   versionOf,
   type StaleVersion,
 } from "@admin/lib/document-version";
+import { takenInto } from "@admin/lib/form/emptied-fields";
 import {
   versionApi,
   type AutosaveDetail,
@@ -156,11 +159,18 @@ function holdsStored(
   point: AutosaveDetail,
   stored: unknown,
   locale: string | null,
-  defaultLocale: string | null
+  defaultLocale: string | null,
+  whole: WholeValues
 ): boolean {
   if (!recordedIn(point, locale, defaultLocale)) return false;
-  return canonicalJson(pointValues(point.snapshot)) === canonicalJson(stored);
+  // A recording leaves out the fields the document's answer didn't name and
+  // nobody changed: those alone are no difference.
+  const values = whole(pointValues(point.snapshot) as Record<string, unknown>);
+  return canonicalJson(values) === canonicalJson(stored);
 }
+
+/** A point's values with the unanswered fields it leaves out (`UnansweredFields.whole`). */
+type WholeValues = ReturnType<typeof unansweredFieldsOf>["whole"];
 
 /**
  * A point's values: its snapshot without the version its edits began from,
@@ -198,10 +208,11 @@ function holdsEarlierWork(
   point: AutosaveDetail | null | undefined,
   stored: Parameters<typeof holdsStored>[1],
   locale: string | null,
-  defaultLocale: string | null
+  defaultLocale: string | null,
+  whole: WholeValues
 ): boolean {
   if (!point || holdsNoValues(point)) return false;
-  return !holdsStored(point, stored, locale, defaultLocale);
+  return !holdsStored(point, stored, locale, defaultLocale, whole);
 }
 
 /**
@@ -295,6 +306,8 @@ function rememberPutOff(documentKey: string, at: string): void {
   rememberTabPreference(putOffKey(documentKey), at);
 }
 
+const NO_FIELDS: readonly FieldConfig[] = [];
+
 export interface UseAutosaveRecoveryOptions {
   /** The document to read a recovery point for, or `null` when there is none. */
   scope: VersionScope | null;
@@ -311,6 +324,11 @@ export interface UseAutosaveRecoveryOptions {
    * recovery point recorded in another language is never judged equal to it.
    */
   locale?: string | null;
+  /**
+   * The document's declared fields, by which an offer says how many of them
+   * it would empty.
+   */
+  fields?: readonly FieldConfig[];
   /**
    * How many saves this editor has made. A save deletes the author's recovery
    * point on the server, so after one, an offer still on screen is for work the
@@ -348,6 +366,13 @@ export interface AutosaveRecoveryOffer {
   changedSince?: StaleVersion;
   /** The point was saved without its starting version. */
   startingVersionUnknown: boolean;
+  /**
+   * How many fields that hold something now the point holds empty; absent
+   * where there are none. With any, only the author's own Restore takes the
+   * point in: Save leaves it on offer, since a cleared field and a text an
+   * editor lost look the same here.
+   */
+  emptiedFields?: number;
 }
 
 /** What came of a checked restore; see `restoreChecked`. */
@@ -530,7 +555,8 @@ function useRestoreOffer({
      */
     // Without the version it began from, which is not a value of the form:
     // the editor judges the next save by it instead.
-    form.reset(pointValues(offer.snapshot) as Record<string, unknown>, {
+    const values = pointValues(offer.snapshot) as Record<string, unknown>;
+    form.reset(unansweredFieldsOf(form).whole(values), {
       keepDefaultValues: true,
     });
     onRestored?.(offer.startedFrom);
@@ -586,7 +612,9 @@ function offerOf(
   isPutOff: (identity: string) => boolean,
   stored: Parameters<typeof holdsStored>[1],
   locale: string | null,
-  defaultLocale: string | null
+  defaultLocale: string | null,
+  fields: readonly FieldConfig[],
+  whole: WholeValues
 ): AutosaveRecoveryOffer | null {
   if (dismissed || !data) return null;
   // Discarded, or edits undone back to the stored document: nothing to offer.
@@ -600,11 +628,13 @@ function offerOf(
   // A recovery point holding what the document already stores is no unsaved
   // work: an author who undid back to the saved document left one behind,
   // and offering it back on every load restores nothing.
-  if (holdsStored(data, stored, locale, defaultLocale)) return null;
+  if (holdsStored(data, stored, locale, defaultLocale, whole)) return null;
   const startedFrom = versionOf(data.snapshot);
+  // Restored as counted: what the point leaves out of a group or a row stays.
+  const taken = takenInto(stored, data.snapshot, fields);
   return {
     savedAt,
-    snapshot: data.snapshot,
+    snapshot: taken.values,
     // Written since the point began, by anyone, the author included, or by
     // a write the server cannot name: offered, and said to be from an older
     // version. Not withheld when the later writes were all the author's
@@ -615,6 +645,7 @@ function offerOf(
     ...(startedFrom === undefined ? {} : { startedFrom }),
     ...(data.changedSince ? { changedSince: data.changedSince } : {}),
     startingVersionUnknown: data.startingVersionUnknown === true,
+    ...(taken.emptied === 0 ? {} : { emptiedFields: taken.emptied }),
   };
 }
 
@@ -750,6 +781,7 @@ export function useAutosaveRecovery({
   scope,
   form,
   locale = null,
+  fields = NO_FIELDS,
   savedCount = 0,
   onRestored,
 }: UseAutosaveRecoveryOptions): UseAutosaveRecoveryResult {
@@ -825,6 +857,7 @@ export function useAutosaveRecovery({
 
   // The document as stored, which the form was loaded with.
   const stored = form.formState.defaultValues;
+  const { whole } = unansweredFieldsOf(form);
 
   // A document with no address is answered without asking: there is nothing to
   // read, and that is a final answer rather than a pending one.
@@ -846,8 +879,17 @@ export function useAutosaveRecovery({
   // after a `return`.
   const offer = useMemo(
     () =>
-      offerOf(data, dismissed, isPutOff, stored, locale, defaultLocale ?? null),
-    [dismissed, data, stored, locale, defaultLocale, isPutOff]
+      offerOf(
+        data,
+        dismissed,
+        isPutOff,
+        stored,
+        locale,
+        defaultLocale ?? null,
+        fields,
+        whole
+      ),
+    [dismissed, data, stored, locale, defaultLocale, isPutOff, fields, whole]
   );
 
   // Taken, not put off: the form holds the work now, so nothing is offered,
@@ -860,9 +902,17 @@ export function useAutosaveRecovery({
   // above is drawn by.
   const offers = useCallback(
     (point: AutosaveDetail | null) =>
-      offerOf(point, false, isPutOff, stored, locale, defaultLocale ?? null) !==
-      null,
-    [isPutOff, stored, locale, defaultLocale]
+      offerOf(
+        point,
+        false,
+        isPutOff,
+        stored,
+        locale,
+        defaultLocale ?? null,
+        fields,
+        whole
+      ) !== null,
+    [isPutOff, stored, locale, defaultLocale, fields, whole]
   );
   const { restore, restoreChecked, take } = useRestoreOffer({
     offer,
@@ -889,7 +939,7 @@ export function useAutosaveRecovery({
   }, [queryClient, queryKey]);
 
   useHoldWhileUnanswered(scope, { answered, isError, isPending }, () =>
-    holdsEarlierWork(data, stored, locale, defaultLocale ?? null)
+    holdsEarlierWork(data, stored, locale, defaultLocale ?? null, whole)
   );
 
   return {

@@ -103,8 +103,7 @@ export function fieldGroupCreatePayload(
   return {
     slug: address,
     label: settings.singularName.trim(),
-    // Already normalised by the dialog, the one boundary both this request
-    // and the manifest projection read from.
+    // Already normalised by the dialog, the one boundary this request reads from.
     description: settings.description,
     admin: {
       category: settings.category?.trim() || undefined,

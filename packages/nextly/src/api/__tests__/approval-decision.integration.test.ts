@@ -72,7 +72,10 @@ import {
   approvalLongRuns,
   approvalRunKind,
 } from "../../domains/agent-access/approvals/approval-run-kind";
-import type { ApprovedRunDeps } from "../../domains/agent-access/approvals/run-approved";
+import {
+  runApproved,
+  type ApprovedRunDeps,
+} from "../../domains/agent-access/approvals/run-approved";
 import type { ApprovalItem } from "../../domains/agent-access/approvals/types";
 import type { AIAccessLevel } from "../../domains/ai/ai-contract";
 import { forgetAILock, recordAILock } from "../../domains/ai/ai-switch";
@@ -722,7 +725,13 @@ for (const dialect of getConfiguredTestDialects()) {
 
       const refused = await decide(first.id, "cy", { approve: true });
       expect(refused.status).toBe(403);
-      expect(codeOf(refused)).toBe("FORBIDDEN");
+      // Its own words, which the page shows, and why, which the page reads.
+      expect(refused.body.error).toMatchObject({
+        code: "FORBIDDEN",
+        message:
+          "You no longer have permission for what this request asks, so it can't be approved. You can still refuse it.",
+        data: { approvalBlocked: "permission" },
+      });
       expect((await requests.get(first.id))?.state).toBe("waiting");
       expect(star.run).not.toHaveBeenCalled();
       expect(await stateOf(postId)).toBe("draft");
@@ -743,13 +752,129 @@ for (const dialect of getConfiguredTestDialects()) {
 
       const refused = await decide(first, "ada", { approve: true });
       expect(refused.status).toBe(403);
-      expect(codeOf(refused)).toBe("RUN_REFUSED_AI_ACCESS_OFF");
+      expect(refused.body.error).toMatchObject({
+        code: "RUN_REFUSED_AI_ACCESS_OFF",
+        message:
+          "This request can't be approved while AI access is Off, so nothing was changed. You can still refuse it.",
+        data: { approvalBlocked: "ai-access-off" },
+      });
       expect((await requests.get(first))?.state).toBe("waiting");
       expect(star.run).not.toHaveBeenCalled();
 
       const declined = await decide(second, "ada", { approve: false });
       expect(declined.status).toBe(200);
       expect((await requests.get(second))?.state).toBe("refused");
+    });
+
+    it("refuses an approval while AI is turned off where the site is deployed, saying so apart from Off, and still takes a refusal", async () => {
+      const first = await held(await post("Locked since"), tokens["ada-pass"]);
+      const second = await held(
+        await post("Locked since, too"),
+        tokens["ada-pass"]
+      );
+      // The configuration's `ai: "off"`, as the deploy sets it.
+      recordAILock({ environment: {}, configuration: true });
+
+      const refused = await decide(first, "ada", { approve: true });
+      expect(refused.status).toBe(403);
+      expect(refused.body.error).toMatchObject({
+        code: "RUN_REFUSED_AI_ACCESS_OFF",
+        message:
+          "This request can't be approved while AI is turned off where the site is deployed, so nothing was changed. You can still refuse it.",
+        data: { approvalBlocked: "ai-access-locked" },
+      });
+      expect((await requests.get(first))?.state).toBe("waiting");
+      expect(star.run).not.toHaveBeenCalled();
+
+      const declined = await decide(second, "ada", { approve: false });
+      expect(declined.status).toBe(200);
+      expect((await requests.get(second))?.state).toBe("refused");
+    });
+
+    /**
+     * Another runner takes request `id` up and runs it just as this one's
+     * run reads it, so this run finds nothing to answer with: the first read
+     * of `id` after a decision runs it elsewhere and answers null. Returns
+     * the call that puts the reads back.
+     */
+    function anotherRunnerTakesItUp(id: string): () => void {
+      const get = requests.get.bind(requests);
+      const decideOnce = requests.decide.bind(requests);
+      let armed = false;
+      const decided = vi
+        .spyOn(requests, "decide")
+        .mockImplementation(async (asked, decision) => {
+          const answer = await decideOnce(asked, decision);
+          armed = true;
+          return answer;
+        });
+      const read = vi.spyOn(requests, "get").mockImplementation(async asked => {
+        if (armed && asked === id) {
+          armed = false;
+          await runApproved(deps, id);
+          return null;
+        }
+        return get(asked);
+      });
+      return () => {
+        decided.mockRestore();
+        read.mockRestore();
+      };
+    }
+
+    it("answers an approval as the request now stands when its run found nothing to take up, not as the decision left it", async () => {
+      const postId = await post("Run elsewhere");
+      const id = await held(postId, tokens["ada-pass"]);
+      const restore = anotherRunnerTakesItUp(id);
+
+      const approved = await decide(id, "ada", { approve: true });
+      restore();
+
+      expect(approved.status).toBe(200);
+      expect(approved.body).toMatchObject({
+        message: "Approved. It ran.",
+        item: { id, state: "ran", running: false },
+      });
+      expect(star.run).toHaveBeenCalledTimes(1);
+      expect(await stateOf(postId)).toBe("starred");
+    });
+
+    it("answers an approval taken up again as the request now stands when its run found nothing to take up", async () => {
+      const postId = await post("Left behind, then run elsewhere");
+      const id = await held(postId, tokens["ada-pass"]);
+      // The decision is recorded, and the process ends before its run.
+      await requests.decide(id, { approve: true, by: "ada", via: "browser" });
+      const restore = anotherRunnerTakesItUp(id);
+
+      const again = await decide(id, "ada", { approve: true });
+      restore();
+
+      expect(again.status).toBe(200);
+      expect(again.body).toMatchObject({
+        message: "Approved. It ran.",
+        item: { id, state: "ran" },
+      });
+      expect(star.run).toHaveBeenCalledTimes(1);
+    });
+
+    it("tells the page when a withdrawn request was taken back, and no time for one still waiting", async () => {
+      const waiting = await holdFor("ada", "ada", [
+        await itemFor(await post("Still waiting")),
+      ]);
+      expect((await read(waiting.id, "ada")).body).toMatchObject({
+        state: "waiting",
+        withdrawnAt: null,
+      });
+
+      const taken = await holdFor("ada", "ada", [
+        await itemFor(await post("Taken back")),
+      ]);
+      clock += 5 * 60 * 1000;
+      await requests.withdraw(taken.id, { familyId: ids.ada });
+      expect((await read(taken.id, "ada")).body).toMatchObject({
+        state: "withdrawn",
+        withdrawnAt: new Date(clock).toISOString(),
+      });
     });
 
     it("refuses a decision body holding anything but approve, and decides nothing", async () => {

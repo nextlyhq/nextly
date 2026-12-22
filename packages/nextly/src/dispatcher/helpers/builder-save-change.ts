@@ -33,7 +33,6 @@ import {
   type PushReason,
   refuseMovesOffTheFile,
 } from "../../domains/schema/field-moves/moves-road";
-import { loadUiSchema } from "../../domains/schema/ui-schema/loader";
 import { NextlyError } from "../../errors/nextly-error";
 import type { UiSchemaEntity } from "../../schemas/_zod/ui-schema";
 import type { FieldDefinition } from "../../schemas/dynamic-collections";
@@ -298,10 +297,10 @@ async function entitySaveOf(
   deps: CollectionSaveDeps,
   change: Parameters<typeof writeBuilderSchemaChange>[2]
 ): Promise<CollectionSave> {
-  const definition = await loadUiSchema({
-    projectRoot: deps.projectRoot,
-    uiSchemaFile: deps.config.db.uiSchemaFile,
-  });
+  const { definitionBeforeSave } = await import(
+    "../../domains/schema/builder-save/definition-before"
+  );
+  const definition = await definitionBeforeSave(deps);
   const row = {
     labels: change.stored.labels,
     fields: change.stored.fields as unknown as FieldDefinition[],

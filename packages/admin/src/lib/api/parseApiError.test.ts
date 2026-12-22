@@ -285,4 +285,19 @@ describe("apiErrorMessage", () => {
       );
     });
   });
+
+  // A host can refuse a request before the server runs, in plain text: Vercel
+  // answers a body over its limit with `413 FUNCTION_PAYLOAD_TOO_LARGE`. It is
+  // the server's own "request too large", so it reads as the server's code.
+  describe("a 413 the host answers in plain text", () => {
+    it("reads as the server's PAYLOAD_TOO_LARGE, not an unexpected answer", () => {
+      const err = parseApiError(null, 413);
+
+      expect(err).toMatchObject({
+        status: 413,
+        code: "PAYLOAD_TOO_LARGE",
+        message: "The request is too large.",
+      });
+    });
+  });
 });

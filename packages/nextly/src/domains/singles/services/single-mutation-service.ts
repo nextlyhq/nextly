@@ -33,6 +33,7 @@ import {
 import type { AuthenticatedScope } from "../../../auth/authenticated-scope";
 import { actorForWrite, type RequestActor } from "../../../auth/request-actor";
 import { isFieldGroupField } from "../../../collections/fields/guards";
+import type { FieldConfig } from "../../../collections/fields/types";
 import { lockingReads } from "../../../database/locking-reads";
 import {
   asNotMigrated,
@@ -197,15 +198,24 @@ import type {
 } from "../../data/restore-write/types";
 import { refuseWriteIfRemovedFromCode } from "../../dynamic-collections/services/removed-from-code-writes";
 import {
+  answeredFieldGroups,
+  answerWithFieldGroups,
+  type AnsweredFieldGroups,
+} from "../../field-groups/answered-field-groups";
+import {
   directComponentFields,
   type DirectField,
 } from "../../field-groups/direct-component-fields";
 import {
+  judgesStoredValues,
   keepDeniedAtStoredOnUpdate,
   keepDeniedFieldGroupsInDraft,
+  keepDeniedInCleanedPart,
+  keepDeniedInDraft,
   unreadBy,
   withStoredFieldGroups,
 } from "../../field-groups/field-group-write-access";
+import { liveFieldGroupReadPass } from "../../field-groups/live-read-access";
 import { passwordReachOf } from "../../field-groups/password-reach";
 import { readComponentSubtrees } from "../../field-groups/read-component-subtrees";
 import { fieldGroupWriteAccessOf } from "../../field-groups/services/field-group-mutation-service";
@@ -293,6 +303,15 @@ import {
   type SharedStructureShape,
   splitSharedStructure,
 } from "../../i18n/shared-structure";
+import {
+  answerWithTexts,
+  besideWritten,
+  NO_TRANSLATION,
+  readStoredTranslation,
+  textsBeforeHooks,
+  withTranslation,
+  type StoredTranslation,
+} from "../../i18n/stored-translation";
 import { stopReleasesHolding } from "../../releases/early-stop";
 import { liveColumnNames } from "../../schema/pipeline/diff/introspect-live";
 import {
@@ -354,6 +373,8 @@ import {
   type RewriteLiveShared,
 } from "../../versions/field-rewrite-copies";
 import { languagesHoldingWorkingDrafts } from "../../versions/held-working-drafts";
+import { leftOverAnswered } from "../../versions/left-over-refusal";
+import { leftOverText } from "../../versions/left-over-text";
 import { recordOverwriteIfAsked } from "../../versions/overwrite-record";
 import {
   combinedDraft,
@@ -368,17 +389,22 @@ import {
   withPendingChange,
 } from "../../versions/part-drafts";
 import {
+  leftOverRefused,
   languagesTold,
   pendingChangesInSaveOrder,
 } from "../../versions/publish-all-plan";
 import { hasLifecycle } from "../../versions/recorded-status";
-import { removePendingChangeJudged } from "../../versions/remove-pending-change";
+import {
+  clearLeftOverText,
+  removePendingChangeJudged,
+} from "../../versions/remove-pending-change";
 import type { ComponentSchemas } from "../../versions/restore-snapshot";
 import { resolveComponentSchemas } from "../../versions/restore-version";
 import {
   restoredFromOf,
   type FieldSources,
 } from "../../versions/restored-from";
+import { shapeDraftSnapshot } from "../../versions/shape-draft-snapshot";
 import {
   outOfDateSharedFields,
   recordSharedBase,
@@ -998,30 +1024,17 @@ export class SingleMutationService extends BaseService {
   }
 
   /**
-   * The Single in the language a save of it writes, its containers' text with
-   * their structure, as its editors are shown it: with the change it holds in
-   * that language, where it keeps one, and none of its password hashes.
+   * `stored`, the Single in the language a save of it writes, as its editors
+   * are shown it: with the change it holds in that language, where it keeps
+   * one, and none of its password hashes.
    */
   private async asItsEditorsSeeIt(args: {
     slug: string;
     singleMeta: DynamicSingleRecord;
     stored: Record<string, unknown>;
-    companion: CompanionSchema | null;
-    writeLocale: string | undefined;
     locale: string | undefined;
   }): Promise<Record<string, unknown>> {
     const { singleMeta, stored } = args;
-    const documentId = String(stored.id);
-    const inLanguage =
-      (await this.storedContainersForWrite({
-        stored,
-        fields: singleMeta.fields,
-        // The text a component held inside a container keeps per language, too.
-        companion: await withComponentShapesOf(args.companion),
-        writeLocale: args.writeLocale,
-        documentId,
-        mainTableName: singleMeta.tableName,
-      })) ?? stored;
     const fields = singleMeta.fields ?? [];
     // By the rule every read of "the draft" uses, so a pending change no read
     // shows (one held before the Single could no longer hold it) lends the
@@ -1043,12 +1056,16 @@ export class SingleMutationService extends BaseService {
     const seen = overlay?.overlay
       ? await withPendingChange(
           new VersionsRepository(this.adapter),
-          { scopeKind: "single", scopeSlug: args.slug, entryId: documentId },
+          {
+            scopeKind: "single",
+            scopeSlug: args.slug,
+            entryId: String(stored.id),
+          },
           overlay.draftLocale,
-          inLanguage,
+          stored,
           singleMeta.fields
         )
-      : inLanguage;
+      : stored;
     const shown = detachData(seen);
     stripPasswordFieldValues(
       shown,
@@ -1056,6 +1073,70 @@ export class SingleMutationService extends BaseService {
       await passwordReachOf(singleMeta.fields, this.fieldGroupDataService)
     );
     return shown;
+  }
+
+  /**
+   * A save's answer in the shape a read gives the same caller: without the
+   * fields they may not read, those inside its field groups included.
+   */
+  private async shapeAnswer(
+    answer: Record<string, unknown>,
+    slug: string,
+    fields: FieldConfig[],
+    options: UpdateSingleOptions
+  ): Promise<void> {
+    if (options.overrideAccess && !options.routeAuthorized) return;
+    const grants = callerAccessGrants(
+      options.user,
+      options.authenticatedScope,
+      undefined,
+      this.fieldRuleVisitor
+    );
+    await applyFieldReadAccess({
+      kind: "single",
+      slug,
+      entry: answer,
+      user: options.user,
+      grants,
+    });
+    const shapeFieldGroups = await liveFieldGroupReadPass(
+      fields,
+      this.fieldGroupDataService
+    );
+    await shapeFieldGroups?.(answer, {
+      user: options.user,
+      authenticatedScope: options.authenticatedScope,
+      grants,
+    });
+  }
+
+  /**
+   * A pending change of a Single as a read of it answers: shaped to its current
+   * fields by the rule the read shapes it by, and marked as one.
+   *
+   * `liveTimes`, the live row by field name, where the change is kept by part:
+   * a read lays it over the live Single, whose times it then shows.
+   */
+  private heldAsRead(
+    held: Record<string, unknown>,
+    singleMeta: DynamicSingleRecord,
+    componentSchemas: ComponentSchemas | null | undefined,
+    liveTimes: Record<string, unknown> | undefined
+  ): SingleDocument {
+    const snapshot = { ...held };
+    for (const key of liveTimes ? SYSTEM_TIMESTAMP_KEYS : []) {
+      if (liveTimes && key in liveTimes) snapshot[key] = liveTimes[key];
+    }
+    const shaped = shapeDraftSnapshot({
+      // A copy: the hooks and the answer change what they are handed.
+      snapshot: structuredClone(snapshot),
+      fields: singleMeta.fields,
+      componentSchemas: componentSchemas ?? undefined,
+      hasSlug: singleMeta.fields.some(f => f.name === "slug"),
+      hasTitle: singleMeta.fields.some(f => f.name === "title"),
+      rehydrateSystemTimestampsToDate: false,
+    });
+    return { ...shaped, _isWorkingDraft: true } as unknown as SingleDocument;
   }
 
   /**
@@ -1077,14 +1158,13 @@ export class SingleMutationService extends BaseService {
     companion: CompanionSchema | null,
     writeLocale: string | undefined,
     tx?: { getDrizzle<T = unknown>(): T }
-  ): Promise<Record<string, unknown>> {
-    if (!companion || writeLocale === undefined) return {};
-    const row: Record<string, unknown> = { id };
-    await populateCompanionFields({
+  ): Promise<StoredTranslation> {
+    if (!companion || writeLocale === undefined) return NO_TRANSLATION;
+    return readStoredTranslation({
       db: (tx ?? this.adapter).getDrizzle<
-        Parameters<typeof populateCompanionFields>[0]["db"]
+        Parameters<typeof readStoredTranslation>[0]["db"]
       >(),
-      companionTable: companion.table,
+      companion,
       readiness:
         tx === undefined
           ? await resolveCompanionSchemaReadiness(this.adapter, companion)
@@ -1092,17 +1172,9 @@ export class SingleMutationService extends BaseService {
               this.adapter,
               companion.companionTableName
             ),
-      localizedFields: companion.localizedFields,
-      rows: [row],
-      localeChain: [writeLocale],
+      id,
+      language: writeLocale,
     });
-    // A field the read filled is set on `row`, its value `undefined` where the
-    // language holds none; nothing is set where there was nothing to read.
-    const values: Record<string, unknown> = {};
-    for (const field of companion.localizedFields) {
-      if (field.name in row) values[field.name] = row[field.name];
-    }
-    return values;
   }
 
   private translationsOf(
@@ -1653,6 +1725,15 @@ export class SingleMutationService extends BaseService {
      * is refused rather than removing that document's draft.
      */
     entryId?: string;
+    /** The grants an API key carries, which `user`'s field rules are asked with. */
+    authenticatedScope?: AuthenticatedScope;
+    /**
+     * A trusted caller, whose own discard no field rule judges. Absence of a user is not trust: the
+     * rules then answer for a visitor, as on every other write.
+     */
+    overrideAccess?: boolean;
+    /** The route let the caller in, which answers for no field: the rules still judge each. */
+    routeAuthorized?: boolean;
     /**
      * The version the pending change was read at (`_rev`) and the overwrite
      * choice (`_overwrite`): discarding a colleague's newer change from an
@@ -1691,6 +1772,12 @@ export class SingleMutationService extends BaseService {
     // Set by a refusal inside the transaction, answered once it rolls back.
     const judging = await this.pendingChangeJudging(params, singleMeta);
     const stale: PendingChangeStale = { holder: {}, judging };
+    // Resolved before the transaction: they take a pooled connection.
+    const grants = await resolvedCallerGrants(
+      params.user,
+      params.authenticatedScope,
+      this.fieldRuleVisitor
+    );
 
     // The drafts it removed, counted by the delete made under the lock.
     return this.adapter
@@ -1727,6 +1814,51 @@ export class SingleMutationService extends BaseService {
           () => this.refuseIfPendingChangeMoved(tx, judging, entryId, stale),
           { main: undefined, language: undefined }
         );
+        await clearLeftOverText(tx, discardedRef, {
+          keys: () =>
+            partKeysOf(singleMeta.fields, { executor: tx.getDrizzle() }),
+          keepDenied: async (cleaned, values, names) => {
+            const fields = singleMeta.fields;
+            const trusted = params.overrideAccess && !params.routeAuthorized;
+            await keepDeniedInCleanedPart({
+              cleaned,
+              stored: values,
+              names,
+              fields,
+              fieldGroupFields: this.fieldGroupDataService
+                ? await resolveComponentFieldMap(fields, slug =>
+                    this.fieldGroupDataService!.getComponentFields(
+                      slug,
+                      tx.getDrizzle()
+                    )
+                  )
+                : new Map<string, FieldConfig[]>(),
+              access: {
+                ...fieldGroupWriteAccessOf(
+                  {
+                    user: params.user,
+                    authenticatedScope: params.authenticatedScope,
+                    overrideAccess: trusted,
+                  },
+                  this.fieldRuleVisitor
+                ),
+                grants,
+              },
+              ownRules: document =>
+                applyFieldWriteAccess({
+                  kind: "single",
+                  slug: params.slug,
+                  data: document,
+                  operation: "update",
+                  user: params.user,
+                  authenticatedScope: params.authenticatedScope,
+                  overrideAccess: trusted,
+                  id: entryId,
+                  grants,
+                }),
+            });
+          },
+        });
         // The author's unsaved work recorded in the discarded language goes
         // with it; their work recorded in another language stays.
         // Only where a pending change was removed: a discard that found none
@@ -3390,7 +3522,8 @@ export class SingleMutationService extends BaseService {
       // for, its translated values included, rather than its own row alone.
       const hookOriginal = {
         ...existingDeserialized,
-        ...(await this.translationIn(existingDoc.id, companion, writeLocale)),
+        ...(await this.translationIn(existingDoc.id, companion, writeLocale))
+          .values,
         // The links its many-to-many fields hold, which neither its row nor
         // its translations have a column for (a translated one reads null
         // there), so a hook comparing old with new sees them as stored.
@@ -3473,6 +3606,37 @@ export class SingleMutationService extends BaseService {
         ...fieldGroupWriteAccessOf(options, this.fieldRuleVisitor),
         grants: writeGrants,
       };
+      // The Single as stored in the language this save writes, for both passes
+      // below: its row alone holds a container's structure without its text,
+      // so a text its writer may not change was put back as nothing. A copy,
+      // since the write goes on with what is put back from it.
+      const storedInLanguage = judgesStoredValues(
+        { kind: "single", slug },
+        fieldConfigs,
+        singleWriteAccess.overrideAccess
+      )
+        ? detachData(
+            (await this.storedContainersForWrite({
+              stored: existingDeserialized,
+              fields: fieldConfigs,
+              // The text a component held inside a container keeps per
+              // language, too.
+              companion: await withComponentShapesOf(companion),
+              writeLocale,
+              documentId: String(documentId),
+              mainTableName: singleMeta.tableName,
+            })) ?? existingDeserialized
+          )
+        : existingDeserialized;
+      // Without its passwords, as an entry's: one put back here by a rule would
+      // be taken for a new password below, which keeps the stored one itself.
+      if (storedInLanguage !== existingDeserialized) {
+        stripPasswordFieldValues(
+          storedInLanguage,
+          fieldConfigs,
+          await passwordReachOf(fieldConfigs, this.fieldGroupDataService)
+        );
+      }
       // The Single's row alone carries no field-group instance, so what an
       // update removes is read here or judged against nothing: in the write's
       // own language, and in each other one, since a removal removes all.
@@ -3480,7 +3644,7 @@ export class SingleMutationService extends BaseService {
       // a pooled read would wait on the connection it holds.
       const storedFieldGroupsIn = (locale?: string, executor?: unknown) =>
         withStoredFieldGroups({
-          stored: existingDeserialized,
+          stored: storedInLanguage,
           parentTable: singleMeta.tableName,
           fields: fieldConfigs,
           source: this.fieldGroupDataService,
@@ -3497,9 +3661,7 @@ export class SingleMutationService extends BaseService {
           this.asItsEditorsSeeIt({
             slug,
             singleMeta,
-            stored: existingDeserialized,
-            companion,
-            writeLocale,
+            stored: storedInLanguage,
             locale: options.locale,
           }),
         fields: fieldConfigs,
@@ -4075,6 +4237,14 @@ export class SingleMutationService extends BaseService {
       // durable, and a later save committed in between would be handed to
       // this one's hooks as its own.
       let writtenTranslation: Record<string, unknown> = {};
+      // What the language holds beside what this save wrote, for its answer.
+      let answeredTranslation = NO_TRANSLATION;
+      // What it answers of its field groups, read likewise. Empty for a held
+      // save, whose answer holds them itself.
+      let answeredGroups: AnsweredFieldGroups = {};
+      // The pending change a held save stored, as a read of it answers, by the
+      // attempt that commits; none for a save written to the live row.
+      const held: { answer?: SingleDocument } = {};
       // Verify every localized field group in this payload can actually be written
       // BEFORE the transaction opens. Inside it the probes would borrow a second
       // connection while the transaction holds one, which on a small pool means
@@ -4149,6 +4319,9 @@ export class SingleMutationService extends BaseService {
         // phases into units of their own, as `assemblesSaveDocuments` is.
         // fallow-ignore-next-line complexity
         updatedRows = await transact(async tx => {
+          delete held.answer;
+          // The field groups as its history read them, where this attempt keeps one.
+          let groupsForHistory: AnsweredFieldGroups | undefined;
           // The Single's translated fields, a container placing a component read with its
           // component's fields on this transaction (`withComponentShapes`): what its write is
           // split by and its value put back together by below.
@@ -4805,15 +4978,18 @@ export class SingleMutationService extends BaseService {
                     singleDraftLocale
                   )
                 : undefined;
+            // Which part each key belongs to, read once for all that asks it.
+            const promoteKeys =
+              promoteParts && holdsPendingChange(promoteParts)
+                ? await partKeysOf(fieldConfigs, { executor: tx.getDrizzle() })
+                : undefined;
             // A structured field's held share is laid over the Single as read
             // before this write, in the language it publishes.
             const pendingDraft = promoteParts
-              ? holdsPendingChange(promoteParts)
+              ? promoteKeys
                 ? {
                     snapshot: combinedDraft({}, promoteParts, {
-                      keys: await partKeysOf(fieldConfigs, {
-                        executor: tx.getDrizzle(),
-                      }),
+                      keys: promoteKeys,
                       // Part drafts are read only for a language's slot.
                       live:
                         typeof singleDraftLocale === "string"
@@ -4891,6 +5067,45 @@ export class SingleMutationService extends BaseService {
                     companion,
                     singleDraftLocale ?? null
                   );
+                const leftOver = promoteKeys
+                  ? await leftOverText(promoteParts?.shared, {
+                      keys: promoteKeys,
+                      parts: () => promoteRepo.findAllWorkingDrafts(promoteRef),
+                      liveIn: async locale =>
+                        existingDoc
+                          ? withLiveStructures(
+                              tx,
+                              this.adapter,
+                              existingDoc,
+                              companion,
+                              locale,
+                              {
+                                fieldGroupDataService:
+                                  this.fieldGroupDataService,
+                                singleMeta,
+                              }
+                            )
+                          : {},
+                    })
+                  : [];
+                if (leftOver.length > 0) {
+                  throw await sharedValuesConflict({
+                    kind: "single",
+                    slug,
+                    entryId: existingDoc.id,
+                    ...leftOverRefused(leftOver, live),
+                    user: options.user,
+                    // As the refusal over out-of-date values below is told.
+                    overrideAccess:
+                      options.overrideAccess && !options.routeAuthorized,
+                    authenticatedScope: options.authenticatedScope,
+                    grants: this.sharedConflictGrants(
+                      tx,
+                      options,
+                      promoteGrants
+                    ),
+                  });
+                }
                 // Judged as the publish writes it: the stored change with
                 // the request merged over it, as the gate above judges it.
                 // A request that retypes the live value of a field the
@@ -6138,6 +6353,43 @@ export class SingleMutationService extends BaseService {
                 singleComponentSchemas
               );
             }
+            // Every value the writer may not change inside a container, kept
+            // as this draft's predecessor holds it: the pass before this
+            // transaction kept it as it is live, which would undo what
+            // somebody who may change it has waiting there.
+            await keepDeniedInDraft({
+              draft: pending,
+              replaces,
+              names: [...suppliedFieldNames],
+              putBack: existingDraft && {
+                live: storedForAccess,
+                paths: storedPaths,
+                values: storedValues,
+              },
+              judged: judgesStoredValues(
+                { kind: "single", slug },
+                fieldConfigs,
+                singleWriteAccess.overrideAccess
+              ),
+              applyRules: document =>
+                applyFieldWriteAccess({
+                  kind: "single",
+                  slug,
+                  data: document,
+                  operation: "update",
+                  user: options.user,
+                  authenticatedScope: options.authenticatedScope,
+                  overrideAccess: options.overrideAccess,
+                  id: documentId,
+                  // Inside the write's transaction.
+                  grants: callerAccessGrants(
+                    options.user,
+                    options.authenticatedScope,
+                    tx.getDrizzle(),
+                    this.fieldRuleVisitor
+                  ),
+                }),
+            });
             // The held field-group values, judged by their own rules before
             // anything is recorded, each denied one kept at what this draft
             // replaces: no save judges a held instance, and a later
@@ -6362,6 +6614,19 @@ export class SingleMutationService extends BaseService {
             );
             heldDocument = pending;
             priorHeldDocument = existingDraft ? replaces : undefined;
+            // Read over the live Single where the change is kept by part, so
+            // its times are the live ones there, as the editor's read has them.
+            const liveTimes = draftsKeptByPart()
+              ? convertTimestampsToCamelCase({
+                  ...(existingDoc as Record<string, unknown>),
+                })
+              : undefined;
+            held.answer = this.heldAsRead(
+              pending,
+              singleMeta,
+              singleComponentSchemas,
+              liveTimes
+            );
             await this.recordSingleSave(tx, slug, existingDoc.id, options, {
               locale: singleDraftLocale,
               toState: "draft",
@@ -6534,6 +6799,7 @@ export class SingleMutationService extends BaseService {
                   }
                 ),
             });
+            groupsForHistory = components;
             // A component subtree read as the write locale is locale-specific
             // state too, so a component-only translation edit is not mistaken
             // for a shared-field write and left unrestorable.
@@ -7154,26 +7420,51 @@ export class SingleMutationService extends BaseService {
             before: previousDoc ?? undefined,
           });
           // After the in-transaction phase, whose writes go through this `tx`
-          // too, so the after-hooks see what the transaction commits; read
-          // only where there are after-hooks to hand it to. Decoded as the
+          // too, so the after-hooks and the answer have what the transaction
+          // commits; a held save answers with its pending change. Decoded as the
           // document is: a group or other JSON value comes back from the
           // translations table as stored, and laid over the decoded document
           // as such it would reach the hooks and the answer as text.
-          writtenTranslation = this.hookRegistry.hasHooks(
+          const hasAfterHooks = this.hookRegistry.hasHooks(
             "afterUpdate",
             hookCollection
-          )
-            ? this.queryService.deserializeJsonFields(
-                // The language's values alone, decoded as a document's are.
-                (await this.translationIn(
+          );
+          const stored =
+            held.answer && !hasAfterHooks
+              ? NO_TRANSLATION
+              : await this.translationIn(
                   existingDoc.id,
                   companion,
                   writeLocale,
                   tx
-                )) as SingleDocument,
-                fieldConfigs
-              )
-            : {};
+                );
+          const translation = {
+            ...stored,
+            // The language's values alone, decoded as a document's are.
+            values: this.queryService.deserializeJsonFields(
+              stored.values as SingleDocument,
+              fieldConfigs
+            ),
+          };
+          writtenTranslation = hasAfterHooks ? translation.values : {};
+          answeredTranslation = held.answer
+            ? NO_TRANSLATION
+            : besideWritten(translation, companionData);
+          answeredGroups = held.answer
+            ? {}
+            : await answeredFieldGroups({
+                alreadyRead: groupsForHistory,
+                writtenSince:
+                  inTransactionHandlers.length > 0 ||
+                  onWrittenOf(options) !== undefined,
+                fieldGroupDataService: this.fieldGroupDataService,
+                tx,
+                entryId: existingDoc.id,
+                parentTable: singleMeta.tableName,
+                fieldConfigs,
+                locale: snapshotLocale,
+                logContext: { slug },
+              });
 
           // What the gate's verdict started is finished on this transaction, now the save is
           // written and before it commits; a gate that finds what it judged has changed throws,
@@ -7187,6 +7478,14 @@ export class SingleMutationService extends BaseService {
         // the chain before the unwrap below: that answer's cause is the rule's
         // own error, which the unwrap would otherwise throw in its place.
         rethrowIfRuleCouldNotRun(error);
+        const leftOver = await leftOverAnswered(error, {
+          kind: "single",
+          slug,
+          user: options.user,
+          overrideAccess: options.overrideAccess && !options.routeAuthorized,
+          authenticatedScope: options.authenticatedScope,
+        });
+        if (leftOver) throw leftOver;
         // A component validation failure (NextlyError) thrown inside the
         // transaction callback is re-wrapped as a database error by the adapter;
         // recover it from the cause so an invalid component update still yields
@@ -7252,6 +7551,14 @@ export class SingleMutationService extends BaseService {
         fieldConfigs
       );
 
+      // The containers' text as the save left it in the answer, before the
+      // field hooks and the Single's own hook may reshape it: what a hook
+      // changes there stays its answer.
+      const textsBefore = textsBeforeHooks(
+        updatedDoc,
+        answeredTranslation.inside
+      );
+
       // 10.1. Field-level afterChange hooks observe the PERSISTED values —
       // run before response expansion so hooks see stored IDs, not the
       // populated media/relationship objects the response returns.
@@ -7268,68 +7575,76 @@ export class SingleMutationService extends BaseService {
         })
       );
 
-      // 10.5. Expand upload fields with full media data.
-      //
-      // Carries the same caller as the relationship expansion below. Media is a
-      // system table with no collection config, so a write that narrowed its bypass
-      // has refused that target like any other, and this expansion is the only
-      // one that reads it. The two are not alternatives: a Single holding
-      // uploads and no relationship field returns before the expansion below
-      // does anything, so a bound applied only there reaches nothing.
-      updatedDoc = await this.queryService.expandUploadFields(
-        updatedDoc,
-        fieldConfigs,
-        expansionAccess(options)
-      );
+      const expanded = async (document: SingleDocument) => {
+        // 10.5. Expand upload fields with full media data.
+        //
+        // Carries the same caller as the relationship expansion below. Media is a
+        // system table with no collection config, so a write that narrowed its bypass
+        // has refused that target like any other, and this expansion is the only
+        // one that reads it. The two are not alternatives: a Single holding
+        // uploads and no relationship field returns before the expansion below
+        // does anything, so a bound applied only there reaches nothing.
+        const withMedia = await this.queryService.expandUploadFields(
+          document,
+          fieldConfigs,
+          expansionAccess(options)
+        );
 
-      // 10.6. Expand relationship fields with full related entry data.
-      //
-      // The rows this pulls in belong to another collection and carry that
-      // collection's field rules. A writer supplied a relationship id, not the
-      // related row's protected fields, so returning them here would answer a
-      // question the same caller's GET refuses — the write path is not a way
-      // around the rule.
-      //
-      // Enforced for every caller the access gate applies to, which is what the
-      // read path does. A caller with no identity is judged as one — the same
-      // answer their read would get — and only a trusted write bypasses it,
-      // through `overrideAccess` rather than through an absent user.
-      updatedDoc = await this.queryService.expandRelationshipFields(
-        updatedDoc,
-        fieldConfigs,
-        // The write response has no depth option of its own; expansion applies
-        // its own default.
-        undefined,
-        {
-          enforceFieldAccess: true,
-          user: options.user,
-          overrideAccess: options.overrideAccess,
-          // Narrows that bypass per RELATED collection. Absent means unchanged;
-          // dropping it here would silently restore the full bypass.
-          trusted: assumedBound(options.trusted),
-          authenticatedScope: options.authenticatedScope,
-          // The language just written: a target collection's read rule may
-          // scope reads by one of its own localized fields, and that filter
-          // needs to name a language to be applied at all.
-          locale: this.localization
-            ? resolveRequestedLocale(this.localization, options.locale)
-            : undefined,
-          // A trusted write sees the row it just wrote regardless of
-          // lifecycle; an untrusted one gets the published default, the
-          // same answer its own GET would give.
-          // The row this write just produced, read back at its own lifecycle.
-          // Withheld from a BOUNDED caller because it propagates into
-          // relationship expansion, where an explicit `"all"` is honoured
-          // before the narrowed override is consulted — so the bound would be
-          // defeated by a status that was never asked for.
-          status:
-            options.overrideAccess === true && !narrows(options.trusted)
-              ? "all"
+        // 10.6. Expand relationship fields with full related entry data.
+        //
+        // The rows this pulls in belong to another collection and carry that
+        // collection's field rules. A writer supplied a relationship id, not the
+        // related row's protected fields, so returning them here would answer a
+        // question the same caller's GET refuses — the write path is not a way
+        // around the rule.
+        //
+        // Enforced for every caller the access gate applies to, which is what the
+        // read path does. A caller with no identity is judged as one — the same
+        // answer their read would get — and only a trusted write bypasses it,
+        // through `overrideAccess` rather than through an absent user.
+        return this.queryService.expandRelationshipFields(
+          withMedia,
+          fieldConfigs,
+          // The write response has no depth option of its own; expansion applies
+          // its own default.
+          undefined,
+          {
+            enforceFieldAccess: true,
+            user: options.user,
+            overrideAccess: options.overrideAccess,
+            // Narrows that bypass per RELATED collection. Absent means unchanged;
+            // dropping it here would silently restore the full bypass.
+            trusted: assumedBound(options.trusted),
+            authenticatedScope: options.authenticatedScope,
+            // The language just written: a target collection's read rule may
+            // scope reads by one of its own localized fields, and that filter
+            // needs to name a language to be applied at all.
+            locale: this.localization
+              ? resolveRequestedLocale(this.localization, options.locale)
               : undefined,
-        },
-        false,
-        // Its many-to-many links are in junctions named from its table.
-        singleMeta.tableName
+            // A trusted write sees the row it just wrote regardless of
+            // lifecycle; an untrusted one gets the published default, the
+            // same answer its own GET would give.
+            // The row this write just produced, read back at its own lifecycle.
+            // Withheld from a BOUNDED caller because it propagates into
+            // relationship expansion, where an explicit `"all"` is honoured
+            // before the narrowed override is consulted — so the bound would be
+            // defeated by a status that was never asked for.
+            status:
+              options.overrideAccess === true && !narrows(options.trusted)
+                ? "all"
+                : undefined,
+          },
+          false,
+          // Its many-to-many links are in junctions named from its table.
+          singleMeta.tableName
+        );
+      };
+      updatedDoc = await expanded(
+        withTranslation(
+          updatedDoc,
+          answeredTranslation.values
+        ) as SingleDocument
       );
 
       // 11. Execute afterChange hooks (afterUpdate equivalent for Singles)
@@ -7361,6 +7676,17 @@ export class SingleMutationService extends BaseService {
         }
       }
 
+      // A held save left the live row as it was, which its hooks were told of:
+      // what it answers is the pending change it stored, as an entry's does.
+      if (held.answer) {
+        updatedDoc = await expanded(
+          this.queryService.deserializeJsonFields(held.answer, fieldConfigs)
+        );
+      }
+      answerWithTexts(updatedDoc, answeredTranslation.inside, textsBefore);
+      // Everything that takes values out of the answer comes after this.
+      answerWithFieldGroups(updatedDoc, answeredGroups);
+
       this.logger.info("Single document updated", { slug, id: updatedDoc.id });
 
       // Redact the response: drop write-only password hashes, the columns
@@ -7376,14 +7702,7 @@ export class SingleMutationService extends BaseService {
         await passwordReachOf(fieldConfigs, this.fieldGroupDataService)
       );
       stripServerOnlyColumns(updatedDoc, singleMeta.tableName);
-      await applyFieldReadAccess({
-        kind: "single",
-        slug,
-        entry: updatedDoc,
-        user: options.user,
-        overrideAccess: options.overrideAccess && !options.routeAuthorized,
-        visitor: this.fieldRuleVisitor,
-      });
+      await this.shapeAnswer(updatedDoc, slug, fieldConfigs, options);
 
       setDocumentVersion(updatedDoc, writtenVersion);
 

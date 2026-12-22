@@ -858,6 +858,10 @@ const LEDGER: Record<string, Entry> = {
     "personal",
     "Folded groups, the last list opened and the editor panel are the person's own view."
   ),
+  "meRecent.*": exempt(
+    "personal",
+    "The entries and Singles a person opened last are their own view."
+  ),
   // Telemetry is this machine's own setting, kept in a file beside the
   // project, and its operations open no database.
   "telemetry.enable": exempt(

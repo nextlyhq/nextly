@@ -373,6 +373,16 @@ number({ name: "price", required: true, min: 0, admin: { step: 0.01 } });
 number({ name: "rating", min: 1, max: 5, admin: { step: 1 } });
 ```
 
+A number is a whole number unless you give it `dbType: "decimal"`. PostgreSQL and MySQL store
+such a decimal exactly, to its `precision` and `scale`. SQLite keeps it as a floating-point
+number: inside a field group, one with more than 13 digits or below 0.001 can come back spelled
+a little differently (`98765432109876.7` as `"98765432109876.703"`), and a very small one with
+an exponent (`0.000012` as `"1.2e-05"`).
+
+Inside a field group, a decimal is read as text (`"1.250000"`), so that the read loses no
+digit. A save takes the text back as well as a number, and the same number written another way
+is no change. Its `min` and `max` are only as exact as an ordinary number.
+
 ---
 
 ### checkbox
@@ -779,6 +789,8 @@ group({
 | `defaultValue`     | `Record<string, unknown> \| (data) => …` | —       | Default values for nested fields (named groups only).                                       |
 | `admin.hideGutter` | `boolean`                                | `false` | Remove the left-side visual gutter.                                                         |
 
+For now the config needs a `name` for every group; support for groups without one, as shown below, is coming.
+
 ```typescript
 // Presentational group — no data nesting; fields stored at parent level
 group({
@@ -831,6 +843,16 @@ fieldGroup({
 | `maxRows`             | `number`   | —       | Max instances when `repeatable: true`.                                                    |
 | `admin.initCollapsed` | `boolean`  | `false` | Start instances collapsed.                                                                |
 | `admin.isSortable`    | `boolean`  | `true`  | Drag-and-drop reorder when `repeatable: true`.                                            |
+
+A field with `components` that isn't `repeatable` holds one field group, which names its own type:
+
+```typescript
+fieldGroup({ name: "lead", components: ["hero", "cta"] });
+// Read:  lead: [{ id: "…", _componentType: "hero", heading: "Hello" }]   an empty one reads as []
+// Write: lead: { id: "…", _componentType: "hero", heading: "Hello" }     or the list, as it was read
+```
+
+Save either shape; `null` and `[]` both empty the field. A list of more than one, or one that names no type the field offers, is refused with the field's name. Send the `id` you read: without it, a save of the same type updates the stored field group here, but in a `repeatable` field it adds a new row, and the text other languages had in the old one goes with it.
 
 **Gotchas:** `component` and `components` are mutually exclusive; you'll get a startup error if both are set. Field groups nest to any depth; one placed inside itself is refused (see [Field group nesting](/docs/configuration/field-groups#field-group-nesting)).
 

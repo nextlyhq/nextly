@@ -91,9 +91,10 @@ const slug = typeof doc.slug === "string" ? doc.slug : undefined;
   **A shared cache entry is only safe if the read is public for EVERY reader.**
   Two independent things can make it not so, and each needs its own answer:
 
-  - **drafts** — `find()` defaults to `overrideAccess: true`, a trusted server
-    read, so a slug filter alone can return an unpublished row. `status:
-    "published"` is enforced even on a trusted read and fixes this one.
+  - **drafts** — a shared read is a trusted one (`overrideAccess: true`; a
+    call is checked as a signed-out visitor without it), so a slug filter
+    alone can return an unpublished row. `status: "published"` is enforced
+    even on a trusted read and fixes this one.
   - **access rules** — a code-defined `access.read` on the collection that
     decides on the caller (their roles, their permissions, whether they are
     signed in at all), or an API key's narrowed scope. `status` does NOT
@@ -102,10 +103,9 @@ const slug = typeof doc.slug === "string" ? doc.slug : undefined;
     query above.
 
   - **field-level read rules** — a field can carry its own `access.read` even
-    when the collection declares none. The shared branch below reads with the
-    Direct API's default `overrideAccess: true`, which bypasses field rules
-    too, so the cached row holds every field and the entry serves fields the
-    schema meant to redact. A collection with ANY field-level read rule takes
+    when the collection declares none. The shared branch below reads with
+    `overrideAccess: true`, which bypasses field rules too, so the cached row
+    holds every field and the entry serves fields the schema meant to redact. A collection with ANY field-level read rule takes
     the per-caller branch — or selects only fields known to be public.
 
   So the decision is: **does this collection declare a read rule, on the
@@ -123,6 +123,7 @@ const slug = typeof doc.slug === "string" ? doc.slug : undefined;
       (
         await nextly.find({
           collection: "posts",
+          overrideAccess: true,
           where: { slug: { equals: slug } },
           status: "published",
           limit: 1,

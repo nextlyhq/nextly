@@ -28,6 +28,7 @@ import {
 } from "@nextly/auth/middleware";
 import type { DispatchRequest } from "@nextly/services/dispatcher";
 
+import { getAdminSearch } from "./api/admin-search";
 import { handleCliSignInRequest } from "./api/cli-sign-in-wiring";
 import { serveCommandDoor } from "./api/command-door/route";
 import { handleContentEventsRequest } from "./api/content-events";
@@ -37,6 +38,7 @@ import { listJobsRoute } from "./api/jobs-list-route";
 import { runJobsRoute } from "./api/jobs-run-route";
 import { withLanguageCodeDeprecation } from "./api/language-code-deprecation";
 import { getMyPreferences, patchMyPreferences } from "./api/me-preferences";
+import { getMyRecentItems, postMyRecentItem } from "./api/me-recent";
 import { getPluginPanelNumbers } from "./api/plugin-panel-numbers";
 import {
   listPreviewLinks,
@@ -68,6 +70,7 @@ import {
   isSampleContentPath,
   sampleContentNotShipped,
 } from "./database/seeders/sample-content";
+import { withTransactionBoundsDefault } from "./database/transaction-bounds";
 import { container } from "./di/container";
 import { handleEmailDeliveryRequest } from "./dispatcher/handlers/email-dispatcher";
 import {
@@ -111,7 +114,6 @@ import {
   ensureServicesInitialized,
   setHandlerConfig,
 } from "./route-handler";
-import { handleDevSchemaRequest } from "./route-handler/dev-schema-handler";
 import {
   answerConditional,
   markConditional,
@@ -248,6 +250,8 @@ export const DIRECT_DISPATCH_SERVICES: ReadonlySet<string> = new Set<string>([
   "rolesScreen",
   // The signed-in person's own preferences (`/api/me/preferences`).
   "mePreferences",
+  // The signed-in person's own recent items (`/api/me/recent`).
+  "meRecent",
   // Deleted entries; its handler authenticates, the service decides access.
   "trash",
   // The Email hub's Activity reads (`/api/email-deliveries`).
@@ -657,6 +661,14 @@ async function serveServiceRequest(
       ? patchMyPreferences(req)
       : getMyPreferences(req);
   }
+  // The person's recent items, answered the same way and for the same
+  // reasons: the handler signs the person in, refuses an API key, and reads
+  // its own bounded body.
+  if (service === "meRecent") {
+    return method === "postMyRecentItem"
+      ? postMyRecentItem(req)
+      : getMyRecentItems(req);
+  }
 
   // ==================== AUTHENTICATION & AUTHORIZATION ====================
   // Check if endpoint is public
@@ -953,6 +965,20 @@ async function handleGet(req: Request, params: string[]): Promise<Response> {
   ) {
     return withinBuiltInLimit(() => getContentMenu(req));
   }
+  // The admin's search of entries and Singles by title, for a person's
+  // session only: the handler signs the person in and refuses an API key
+  // itself, so it is matched here, before the gate, as the content menu is.
+  if (
+    params.length === 1 &&
+    params[0] === "admin-search" &&
+    req.method === "GET"
+  ) {
+    // One language list from start to end, as every REST read: the search
+    // reads titles in the site's default language as it is now.
+    return withinBuiltInLimit(() =>
+      withCurrentLanguages(() => getAdminSearch(req))
+    );
+  }
   if (params[0] === "admin-meta") {
     return withinBuiltInLimit(() => handleAdminMetaRequest());
   }
@@ -979,11 +1005,6 @@ function isWidgetPreviewsPath(params: string[]): boolean {
 }
 
 async function handlePost(req: Request, params: string[]) {
-  if (params[0] === "_dev" && isDevServerRuntime()) {
-    return withinBuiltInLimit(() =>
-      handleDevSchemaRequest(req, params, "POST")
-    );
-  }
   return handleServiceRequest(req, params, "POST");
 }
 
@@ -999,11 +1020,6 @@ async function handlePatch(req: Request, params: string[]) {
 }
 
 async function handleDelete(req: Request, params: string[]) {
-  if (params[0] === "_dev" && isDevServerRuntime()) {
-    return withinBuiltInLimit(() =>
-      handleDevSchemaRequest(req, params, "DELETE")
-    );
-  }
   return handleServiceRequest(req, params, "DELETE");
 }
 
@@ -1208,8 +1224,12 @@ export function createDynamicHandlers(options?: {
         // One memo of access lookups per request, so every gate, rule and
         // field rule the request reaches asks the database about its caller
         // once rather than each time.
+        // And every transaction it opens held to the request bounds, so a
+        // save whose process stops part way never keeps its locks for good.
         return await runWithAccessMemo(() =>
-          runWithRestLimitGate(gate, handler)
+          withTransactionBoundsDefault(() =>
+            runWithRestLimitGate(gate, handler)
+          )
         );
       } finally {
         flattenedInRequest = currentFlattenedErrors();

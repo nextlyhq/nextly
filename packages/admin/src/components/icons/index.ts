@@ -105,6 +105,7 @@ export {
   Highlighter, // Rich text editor: text highlight
   HelpCircle,
   History, // Entry header: version history
+  Hourglass, // Approval page: a request that ran out of time
   Home,
   Image,
   Inbox, // Collection Settings: icon picker

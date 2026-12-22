@@ -187,6 +187,7 @@ When an error carries `error.data.retryAfterSeconds` the runtime also sets `Retr
 | `403`  | `ACTION_NOT_AVAILABLE`                        | A plugin's action asked of an entry its rule does not hold for, or outside its collections.                                                                                                                                                                                                                                                                                                   |
 | `403`  | `AI_ACCESS_LEVEL_EXCEEDED`                    | An agent pass asked the command door for a run above what the site's AI access level lets agents run.                                                                                                                                                                                                                                                                                         |
 | `403`  | `AGENT_PASS_AI_ACCESS_OFF`                    | An agent pass asked for while the site's AI access is Off, or while `NEXTLY_AI=off` or the config's `ai: "off"` holds it there. The message names the switch.                                                                                                                                                                                                                                 |
+| `403`  | `AGENT_KEY_AI_ACCESS_OFF`                     | An API key marked as an agent's, used while the site's AI access is Off, or while `NEXTLY_AI=off` or the config's `ai: "off"` holds it there. The message names the switch. |
 | `403`  | `OPERATION_KEPT_FOR_PERSON`                   | An agent pass or an API key asked the command door for an act kept for a person, such as approving in a workflow.                                                                                                                                                                                                                                                                             |
 | `403`  | `RUN_REFUSED_AI_ACCESS_OFF`                   | A run the command door's approval rules refused while the site's AI access is Off, or held there by `NEXTLY_AI=off` or the config's `ai: "off"`, whoever asked. The door answers `404` while Off first, so this is seen only when a run reaches the rules.                                                                                                                                    |
 | `403`  | `CALLER_NOT_ON_DOOR`                          | The approval rules were asked about a caller through a door it never comes through. No Nextly door asks this way; report it.                                                                                                                                                                                                                                                                  |
@@ -242,6 +243,11 @@ curl -X PATCH "http://localhost:3000/admin/api/collections/posts/entries/abc-123
 
 The answer carries the new `_rev`, which the next save sends. Code that reads a document once and
 then saves it several times takes `_rev` from each save's answer.
+
+A save answers with the document as it is stored then, in the language it saved: its field groups as
+well, each instance with its `id`. Send those ids back when you save the list again, since an instance
+without one is stored as a new one. In a translated document the other languages' texts belong to the
+instance, so a new one starts with them empty: send the ids you read to keep them. Fields you may not read, and passwords, are left out, as in a read.
 
 Every update must say which version it changes. One that sends neither `_rev` nor
 `"_overwrite": true` (see [Choosing to overwrite](#choosing-to-overwrite)) is refused, and nothing
@@ -400,10 +406,10 @@ The catch-all dispatches every URL under `/admin/api/` to one of these endpoint 
 | `DELETE`        | `/admin/api/roles/{id}/children/{childId}`             | Remove child role.                                                                                                                                                                                   | `update-roles`                                                  |
 | `GET`           | `/admin/api/roles/{id}/parents`                        | List ancestor roles.                                                                                                                                                                                 | `read-roles`                                                    |
 | `GET`           | `/admin/api/permissions`                               | List permissions.                                                                                                                                                                                    | `read-permissions` (or `read-roles`)                            |
-| `POST`          | `/admin/api/permissions`                               | Create permission.                                                                                                                                                                                   | `create-permissions`                                            |
+| `POST`          | `/admin/api/permissions`                               | Create permission.                                                                                                                                                                                   | `create-permissions` or `manage-permissions`                    |
 | `GET`           | `/admin/api/permissions/{id}`                          | Get permission.                                                                                                                                                                                      | `read-permissions` (or `read-roles`)                            |
-| `PATCH`         | `/admin/api/permissions/{id}`                          | Update permission.                                                                                                                                                                                   | `update-permissions`                                            |
-| `DELETE`        | `/admin/api/permissions/{id}`                          | Delete permission.                                                                                                                                                                                   | `delete-permissions`                                            |
+| `PATCH`         | `/admin/api/permissions/{id}`                          | Update permission.                                                                                                                                                                                   | `update-permissions` or `manage-permissions`                    |
+| `DELETE`        | `/admin/api/permissions/{id}`                          | Delete permission.                                                                                                                                                                                   | `delete-permissions` or `manage-permissions`                    |
 | `GET`           | `/admin/api/collections`                               | List collection definitions.                                                                                                                                                                         | Authenticated                                                   |
 | `POST`          | `/admin/api/collections`                               | Create collection (Schema Builder).                                                                                                                                                                  | `create-settings`, `update-settings` and `delete-settings`      |
 | `GET`           | `/admin/api/collections/{slug}`                        | Get collection definition.                                                                                                                                                                           | `read-{slug}`                                                   |
@@ -465,10 +471,10 @@ The catch-all dispatches every URL under `/admin/api/` to one of these endpoint 
 | `PATCH`         | `/admin/api/user-fields/{id}`                          | Update user field.                                                                                                                                                                                   | `update-settings`                                               |
 | `DELETE`        | `/admin/api/user-fields/{id}`                          | Delete user field.                                                                                                                                                                                   | `delete-settings`                                               |
 | `GET`           | `/admin/api/api-keys`                                  | List every API key, to anyone who may read keys.                                                                                                                                                     | Cookie, or an API key with `read-api-keys` or `update-api-keys` |
-| `POST`          | `/admin/api/api-keys`                                  | Create API key.                                                                                                                                                                                      | Cookie (session-only)                                           |
+| `POST`          | `/admin/api/api-keys`                                  | Create API key; `"forAgent": true` marks it as an agent's.                                                                                                                                            | Cookie (session-only)                                           |
 | `GET`           | `/admin/api/api-keys/abilities?tokenType=…&roleId=…`   | **Experimental.** What a key you create now, of this type (and role, for `role-based`), would be able to do: `{ items: [{ slug, action, resource }], meta }`. Refused as creating that key would be. | Cookie (session-only)                                           |
 | `GET`           | `/admin/api/api-keys/{id}`                             | Get API key metadata.                                                                                                                                                                                | Cookie, or an API key with `read-api-keys` or `update-api-keys` |
-| `PATCH`         | `/admin/api/api-keys/{id}`                             | Update any key's name/description.                                                                                                                                                                   | Cookie (session-only)                                           |
+| `PATCH`         | `/admin/api/api-keys/{id}`                             | Update any key's name, description or agent mark (`forAgent`).                                                                                                                                       | Cookie (session-only)                                           |
 | `DELETE`        | `/admin/api/api-keys/{id}`                             | Revoke any API key.                                                                                                                                                                                  | Cookie (session-only)                                           |
 | `GET`           | `/admin/api/dashboard/stats`                           | Admin dashboard stats.                                                                                                                                                                               | Cookie                                                          |
 | `GET`           | `/admin/api/dashboard/recent-entries`                  | Recent activity.                                                                                                                                                                                     | Cookie                                                          |
@@ -647,6 +653,31 @@ curl -X POST "http://localhost:3000/admin/api/collections/posts/entries" \
   "item": { "id": "...", "title": "New Post", "status": "draft" }
 }
 ```
+
+Publishing needs a title, also in a collection whose config declares no `title` field: send one with a
+create or an update that sets `"status":"published"`, unless the entry has one already. A create that
+sends no `title` takes the entry's `name`, if it has one. Without either, nothing is written and the
+answer is a `400`:
+
+```json
+{
+  "error": {
+    "code": "VALIDATION_ERROR",
+    "message": "Validation failed.",
+    "requestId": "req_xxx",
+    "data": {
+      "errors": [
+        { "path": "title", "code": "REQUIRED", "message": "Title is required." }
+      ]
+    }
+  }
+}
+```
+
+A bulk update that publishes lists each untitled entry in its `errors` and publishes the others. Where a
+collection declares its own `title`, that field's rules apply instead, and a collection without
+Draft/Published makes a title itself
+([System fields](/docs/configuration/collections#conditionally-auto-injected-declared-definition-wins)).
 
 Update (PATCH a single field set; everything not in the body is left alone), with the `_rev`
 your last read returned (see [Versions and conflicts](#versions-and-conflicts)):

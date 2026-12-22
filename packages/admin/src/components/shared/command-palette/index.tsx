@@ -2,6 +2,7 @@
 
 import {
   CommandDialog,
+  commandDefaultFilter,
   CommandEmpty,
   CommandGroup,
   CommandInput,
@@ -28,9 +29,17 @@ import {
   usePluginMenuAction,
 } from "@admin/components/layout/sidebar/plugin-user-menu";
 import { ROUTES } from "@admin/constants/routes";
+import { useAdminSearch } from "@admin/hooks/queries/useAdminSearch";
+import {
+  recentTargetOf,
+  useRecentItems,
+  useRecordPick,
+} from "@admin/hooks/queries/useRecentItems";
 import { useCurrentUserPermissions } from "@admin/hooks/useCurrentUserPermissions";
 import { navigateTo } from "@admin/lib/navigation";
+import { useDocumentAddress } from "@admin/lib/navigation/useDocumentAddress";
 
+import { EntrySearchResults, isFoundRowValue } from "./EntrySearchResults";
 import { openableSettingsHrefs, type PaletteRow } from "./palette-results";
 import {
   adminPaletteMounted,
@@ -41,6 +50,11 @@ import {
   subscribePalette,
   takeReturnFocus,
 } from "./palette-store";
+import {
+  RECENTLY_VISITED_IN_PALETTE,
+  recentlyVisitedRows,
+  recentRowId,
+} from "./recently-visited";
 import { usePaletteResults } from "./use-palette-results";
 import { UserSearchResults } from "./UserSearchResults";
 
@@ -228,6 +242,16 @@ function PaletteDialog(): JSX.Element {
       <CommandDialog
         open={open}
         onOpenChange={handleOpenChange}
+        commandProps={{
+          // Entries found by title keep the order the server answered: one
+          // score for all of them, so none is dropped, the palette's stable
+          // sort keeps them in turn, and their group sorts first. Every other
+          // row is scored by the palette's own matching.
+          filter: (value, search, keywords) =>
+            isFoundRowValue(value)
+              ? 1
+              : commandDefaultFilter(value, search, keywords),
+        }}
         // Read after the dialog's name ("Command palette", the kit's default),
         // so a screen reader hears what the palette offers before the field.
         description="Go to a collection, a Single, a page or a person, or run an action, and press Enter to choose it."
@@ -289,8 +313,33 @@ function PaletteResultsList({
 }): JSX.Element {
   const results = usePaletteResults();
   const { hasPermission } = useCurrentUserPermissions();
+  // Entries found by title, asked here once: their rows are drawn by
+  // `EntrySearchResults`, and while the search is out the list says nothing
+  // was found neither on screen nor to a screen reader.
+  const found = useAdminSearch(search);
+  // The person's recently visited items, for the empty box: read again each
+  // time the palette opens (this is drawn only while it is open), so an item
+  // deleted or retitled since shows as it is now; drawn only while nothing
+  // is typed.
+  const recent = useRecentItems({ readOnMount: true });
+  const addressOf = useDocumentAddress();
+  const recordPick = useRecordPick();
+  const recentItems =
+    search === ""
+      ? (recent.data ?? []).slice(0, RECENTLY_VISITED_IN_PALETTE)
+      : [];
+  const recentRows = recentlyVisitedRows(
+    recentItems,
+    addressOf,
+    slug =>
+      results.collections.find(row => row.id === `collection:${slug}`)?.label
+  );
   const pick = (row: PaletteRow) =>
     onSelect(() => {
+      // A recently visited item is recorded again as it is opened, whatever
+      // it opens in.
+      const picked = recentItems.find(item => recentRowId(item) === row.id);
+      if (picked !== undefined) recordPick(recentTargetOf(picked));
       if (row.pluginAction) {
         onPluginAction(row.pluginAction);
       } else if (row.external) {
@@ -300,9 +349,11 @@ function PaletteResultsList({
         navigateTo(row.href);
       }
     });
-  // Entries found by title get their own heading first, once the admin can
-  // search titles; recently visited items fill the empty box.
+  // Entries found by title are drawn above these, under their own heading
+  // (`EntrySearchResults`), once text is typed; recently visited items lead
+  // the empty box. The two never show together.
   const groups: { heading: string; rows: PaletteRow[] }[] = [
+    { heading: "Recently visited", rows: recentRows },
     { heading: "Collections", rows: results.collections },
     { heading: "Singles", rows: results.singles },
     { heading: "Pages", rows: results.pages },
@@ -313,15 +364,16 @@ function PaletteResultsList({
   return (
     <>
       <CommandList>
-        {/* "Nothing matched" only once every collection and Single is in: one
-          still arriving, or on a page that failed, may be the one searched. */}
-        <CommandEmpty>
-          {lists.failed
-            ? "No results among what loaded."
-            : lists.complete
-              ? "No results found."
-              : "Still loading collections and Singles…"}
-        </CommandEmpty>
+        <PaletteEmptyNotice lists={lists} searching={found.searching} />
+        {/* Entries and Singles found by title, first, once text is typed:
+          the server's search, as this reader. */}
+        {search.trim() !== "" && (
+          <EntrySearchResults
+            search={search}
+            rows={found.rows}
+            onSelect={onSelect}
+          />
+        )}
         {drawn.map((group, index) => (
           <PaletteGroup
             key={group.heading}
@@ -356,6 +408,32 @@ function PaletteResultsList({
         </div>
       )}
     </>
+  );
+}
+
+/**
+ * What the list says when nothing matches. Nothing at all while entries are
+ * still being searched for the text: it shows, and is said, once that search
+ * is answered or has failed. "Nothing matched" only once every collection and
+ * Single is in: one still arriving, or on a page that failed, may be the one
+ * searched.
+ */
+function PaletteEmptyNotice({
+  lists,
+  searching,
+}: {
+  lists: { complete: boolean; failed: boolean };
+  searching: boolean;
+}): JSX.Element | null {
+  if (searching) return null;
+  return (
+    <CommandEmpty>
+      {lists.failed
+        ? "No results among what loaded."
+        : lists.complete
+          ? "No results found."
+          : "Still loading collections and Singles…"}
+    </CommandEmpty>
   );
 }
 

@@ -706,7 +706,12 @@ function useKeepableOffer(
   );
 }
 
-/** The offer the save chip may make, as the banner would make it. */
+/**
+ * The offer the save chip may make, as the banner would make it: and Save with
+ * it, which keeps the changes the chip offers. None for changes that would
+ * empty fields, so the banner above the view makes that offer, with how many,
+ * and only Restore takes them in.
+ */
 function useChipRecoveryOffer(
   recovery: UseAutosaveRecoveryResult,
   viewingVersion: ViewedVersion | null
@@ -715,7 +720,7 @@ function useChipRecoveryOffer(
   const { restore, dismiss, discard } = recovery;
   return useMemo(
     () =>
-      offer === null
+      offer === null || offer.emptiedFields !== undefined
         ? null
         : {
             savedAt: offer.savedAt,

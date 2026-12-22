@@ -109,6 +109,8 @@ export const OPERATIONS_WITHOUT_PERMISSION: Readonly<
   // never a site's data, and write nothing.
   "commands.list": "project",
   info: "project",
+  // Prints a shell's completion script made from Nextly's own command list; reads no project file.
+  completion: "project",
   "migrations.create": "project",
   "plugins.add": "project",
   // Reads the plugin catalogue shipped with Nextly and the project's configuration, no site data.

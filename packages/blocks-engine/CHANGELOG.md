@@ -1,5 +1,177 @@
 # @nextlyhq/blocks-engine
 
+## 0.0.2-alpha.105
+
+### Patch Changes
+
+- [#6349](https://github.com/nextlyhq/nextly/pull/6349) [`56b62ad`](https://github.com/nextlyhq/nextly/commit/56b62ad439f538711096cf77cf1063c3e6e94bbc) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - A deploy no longer hangs on the page builder's address claims. `nextly migrate` and `nextly plugins install` boot the site only to run plugin hooks, and they now skip the start-up passes over the address store; the next start that serves runs them. A pass that waited on something it would not get kept a database transaction open with the claims locked, every other build and start queued behind it, and the command waited for it without end. Every pass transaction is now bounded on PostgreSQL: 5 s idle, and 10 s waiting for a lock in a start that serves. A build waits for a lock as long as the build holding it keeps working, so a slow pass against a distant database never fails another build's. The database itself keeps these bounds, so they also end a transaction whose process has stopped running, such as a serverless function frozen after its response. A shutdown waits for the passes at most 10 s.
+
+  A `next build` whose passes cannot settle the claims, for example because another build holds them, tries once more and then fails with a message naming what was held, instead of prerendering addresses that would answer not found. On PostgreSQL, a transaction whose session is ended (by a timeout set on the database, or by an operator) now fails, where it could end the process. Plugins can read what a start began for from `ctx.startPurpose`: `serve`, `build` or `plugin-hooks`.
+
+- [#6337](https://github.com/nextlyhq/nextly/pull/6337) [`c2c06d8`](https://github.com/nextlyhq/nextly/commit/c2c06d839ca5d74468243b5f9689b044fec41d3e) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - An entry or Single with a decimal number inside a field group can be saved again. Such a value (`dbType: "decimal"`) is read as text, and sending it back as it was read was refused with "must be a number", even when only the title had changed. In the admin, Save said "Not saved" until every decimal was typed again.
+
+  A save now takes that text, at every depth, and passes it to the database as written. The same number written another way, such as `1.25` and `"1.250000"`, is no change: it records no version and holds up no publish. On SQLite, this includes very small numbers such as `0.000012`, which it reads as `"1.2e-05"`: they couldn't be saved again either. A text that isn't a plain decimal is still refused, and the field's minimum and maximum still apply.
+
+  On MySQL, a number field's minimum or maximum beyond 9007199254740991, or below -9007199254740991, was ignored; it's checked now.
+
+- [#6351](https://github.com/nextlyhq/nextly/pull/6351) [`1c792c0`](https://github.com/nextlyhq/nextly/commit/1c792c014d6e0f536398146cf6380cacedb6dd1e) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - A field group keeps the values in its own groups and repeaters when the document is saved. A save that sent a field group placed directly on an entry or a Single, as the admin's form does when only the title was changed, emptied two things inside a group or repeater of that field group, whatever the group or repeater is called, on sites of one language too: a `password` field, and a protected value, one whose `update` rule refuses the person who saves. Nothing said so. A password in a group or repeater of a Single itself also stopped working after a save by somebody who may not change it. And a client that sent a repeater of a field group back unchanged, but without its rows' `id`, lost the text those rows have in the other languages.
+
+  What was emptied stays empty after you update. Set each such password again. Somebody who may change a protected value types it again, or restores a version from before that save and publishes it; a restore brings back everything that version held.
+
+  If your code sends a repeater of a field group without its rows' `id`, a row that holds a password and has another value changed is now refused with `ROW_ID_REQUIRED`, as everywhere else. Send each row's `id` from your last read. The admin always sends it, except for a repeater that declares a field of its own named `id`.
+
+- [#6339](https://github.com/nextlyhq/nextly/pull/6339) [`d40edfe`](https://github.com/nextlyhq/nextly/commit/d40edfed2c9bcaeb7e27f166ff6e5b6713a44177) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - The pages an email link opens, such as a password reset or an invitation, now work before their JavaScript has loaded, and without JavaScript. Pressing the button there failed with a server error, because the accounts plugin told the browser to send no referrer, and a browser then leaves out where the form came from, which Next.js requires. `linkPageMetadata` and `linkPageHeaders` from `@nextlyhq/plugin-accounts/next` now send `strict-origin`, which tells others the site's address, never the page's own with the link's token.
+
+  A site that uses both has nothing to change. Set the header with `linkPageHeaders` in `next.config`: the tag from `linkPageMetadata` alone makes the form work, but the page's first loads can still carry its full address, token included, to the site's own server. A site that set `no-referrer` on such a page by hand, or wrote that value into a type, should use `strict-origin` instead.
+
+- [#6341](https://github.com/nextlyhq/nextly/pull/6341) [`6df0ff6`](https://github.com/nextlyhq/nextly/commit/6df0ff65bcd37685b483b7a2f4e459fc90120586) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - The accounts plugin can take a link's token out of the address of the page an email link opens, such as a password reset or an invitation, with the new `linkTokens: "cookie"` option. It is off by default (`"address"`), so nothing changes for a site until it asks: its link pages read the token from their address, as the README said, and would find none once it moved.
+
+  With the option on, on a site whose `proxy.ts` hands requests to Nextly, the plugin answers a visitor arriving from the link with a redirect to the same page on the site's origin without the token, keeps it for 10 minutes in an HTTP-only cookie of that page's own, and gives the page its `Referrer-Policy: strict-origin`. The page, its scripts and everything it loads then never hold the token; the one request that opens the link still carries it, so the site's own server sees it once, in that request and its access log. The plugin's server actions and REST endpoints read the cookie when the form or body sends no token and no code, and clear it once the confirmation went through.
+
+  To turn it on, change each link page to read its token with `linkPageToken(options, page, await searchParams)` from `@nextlyhq/plugin-accounts/next` and send it in the form's hidden `token` field (it works with the option off too), show its `message` in place of the form when it is `null`, and then pass `linkTokens: "cookie"` to `accounts()`.
+
+- [#6356](https://github.com/nextlyhq/nextly/pull/6356) [`e4678ac`](https://github.com/nextlyhq/nextly/commit/e4678ac9fe00f52639a38ef465cb81eadb6e2130) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - In the Page Builder, adding a Collection list no longer moves your typing focus onto the list when its collections arrive. Keys you type elsewhere in the meantime, in a setting's field or in a block's text on the page, stay where you are typing: a Backspace there no longer deletes the new list, a letter no longer switches the left panel, and a space no longer picks a collection for it.
+
+- [#6353](https://github.com/nextlyhq/nextly/pull/6353) [`e11d1c1`](https://github.com/nextlyhq/nextly/commit/e11d1c1a5b76cc46d9cf4800ff5d81807284ccbb) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - Saving an entry or a Single now answers with its field groups too. They were left out of the answer, though a save kept as a draft always had them. So the admin showed every field group empty right after a save, until it had read the page again. Changing a group in that moment emptied its other fields, and adding to a list that looked empty replaced everything in it.
+
+  A new instance in a list now has its id at once. Saving again keeps it, along with its text in other languages; before, a second save without the id stored it as a new one.
+
+  A save that left out a repeater or a group answered with its rows but without their texts. If that answer was sent back, or if somebody unpublished a document in the admin and saved again before the page had read it, those texts were deleted, without a message. The answer now holds every repeater and group whole, for entries and Singles. A Single's answer also has the translated fields the save didn't name.
+
+  Through the API, a create, an update and a saved Single answer with the field groups as a read of them would, in the language you saved. Fields you may not read and passwords are left out. A bulk update and a duplicated entry do the same. Hooks, webhooks and events get what they always did.
+
+  So these answers have new fields. If your API client refuses fields it does not know, or uses types written from an earlier answer, add the field groups there. Nothing was removed or renamed.
+
+- [#6173](https://github.com/nextlyhq/nextly/pull/6173) [`2bf6b46`](https://github.com/nextlyhq/nextly/commit/2bf6b4637ddf5b972ece5718eb39863a1485df26) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - An admin can mark an API key as an agent's key when making or editing it (Settings › API keys), and the keys list shows the mark. A marked key's calls count as an agent's: the activity log records them as an agent acting for the key, while AI access is Off (or `NEXTLY_AI=off` or the config's `ai: "off"` holds it there) the key is refused with `AGENT_KEY_AI_ACCESS_OFF`, naming the switch, and on the command door it is held to the AI access level as an agent pass is. It is still an API key, so it never approves or requests changes in a workflow, publishes without review, makes preview links, accepts a suggested translation or marks history. Every existing key stays an ordinary key; run `nextly migrate` to add the mark's column to an existing database, and until then keys keep working as before.
+
+- [#6358](https://github.com/nextlyhq/nextly/pull/6358) [`51235e2`](https://github.com/nextlyhq/nextly/commit/51235e20303d21688f917c5935153587df4655f4) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - When an SEO import stops part-way, it puts back only a page that is still as the import wrote it. A page someone saved after the import wrote it keeps that save, even where it kept the imported value, and the import says part of it is still in place rather than that nothing was imported. A page whose save failed as it answered, and which has changed since, is left as it is and reported the same way, since it can't be told whether the change was the import's. A page whose SEO fields include one kept once for every language still can't be imported in two of its languages in one run: the second is refused as changed since the dry run, and the first is put back.
+
+- [#6359](https://github.com/nextlyhq/nextly/pull/6359) [`c106203`](https://github.com/nextlyhq/nextly/commit/c1062031a5130610aff7b112a28cf100e605d297) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - The installer's connection test now says a MySQL login was refused when mysql2 stops it with `PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED`, as it does over an unencrypted connection for every wrong password on a MySQL 8 server with the default `caching_sha2_password` login. Before, the person was told only that the installer couldn't connect. The driver can't tell a wrong password from a right one the server hasn't cached yet, so the message gives both readings and names only the server: either the user name or password is wrong, or this is the first login since the server started, which needs TLS (or `allowPublicKeyRetrieval=true` in the connection string, on a network you trust) until the server has cached it. The installer never turns that option on itself.
+
+- [#6121](https://github.com/nextlyhq/nextly/pull/6121) [`c97f8b2`](https://github.com/nextlyhq/nextly/commit/c97f8b26103ac38a6b09bd15030d9817a108d32f) Thanks [@zeshan-rx](https://github.com/zeshan-rx)! - Design › Spacing now has a Widths group. Content width comes first, marked as the site default, and "+ Add width" adds your own widths by name. A new site also starts with Reading width, 720px. In Style, pick a width for a block and it's never wider than that, still narrows on smaller screens, and sits in the center unless you've placed it yourself. Existing sites look the same: your Content width moves into the group with the value it had, and nothing is added.
+
+- [#6198](https://github.com/nextlyhq/nextly/pull/6198) [`aa18bd5`](https://github.com/nextlyhq/nextly/commit/aa18bd58006263b1d615e1676b9fd239fef4ccb1) Thanks [@aqib-rx](https://github.com/aqib-rx)! - The command palette finds entries and Singles by title. From two characters typed, up to eight whose title contains the text are listed first under "Entries", titles starting with it before the rest, each with its collection or Single and, where it keeps drafts, its status; Enter opens the highlighted one where its collection opens it. The search runs as the person asking, through the same read as their lists, so it never lists a title they could not open. It is served by `GET /api/admin-search?q=`, for a signed-in session only.
+
+- [#6364](https://github.com/nextlyhq/nextly/pull/6364) [`60a1013`](https://github.com/nextlyhq/nextly/commit/60a10132bea2f9c797c4b3ab6caf0672c1363bbd) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - The site's command door now serves the operations a plugin declares, and lists them: a call naming one, from a person's sign-in or an agent pass, runs through the same checks as Nextly's own (its input, the door, the person's permission, the AI access level and the approval rules). A plugin turned off or removed leaves the door's list at the site's next start. The `nextly` command line does not offer them as commands yet.
+
+- [#6199](https://github.com/nextlyhq/nextly/pull/6199) [`2e2a652`](https://github.com/nextlyhq/nextly/commit/2e2a65296e9136ffe19fcbfbef6821e2d8c072a3) Thanks [@aqib-rx](https://github.com/aqib-rx)! - The Content panel and the command palette bring back the entries and Singles you opened last, on any device.
+  - Each entry or Single you open in its editor becomes your most recent, kept on the server with your last 20. The Content panel shows "Recent" with your last three, newest first, by title; the command palette lists "Recently visited", your last five, before you type. Picking one opens it where its collection opens entries, and records it again.
+  - Items you may no longer read, and deleted ones, never show, titles included. Deleting an entry, a collection or a Single deletes everyone's records of it; deleting a person deletes theirs.
+  - New routes: `GET /admin/api/me/recent` (your newest items you may read, `?limit=` 1 to 20, 5 by default) and `POST /admin/api/me/recent` (records an open). Both answer only the signed-in person; an API key is refused.
+  - New core table `nextly_recent_items`, on PostgreSQL, MySQL and SQLite: run `nextly migrate` to create it. Until then nothing is recorded and Recent stays hidden.
+
+## 0.0.2-alpha.104
+
+### Patch Changes
+
+- [#6332](https://github.com/nextlyhq/nextly/pull/6332) [`4b53dba`](https://github.com/nextlyhq/nextly/commit/4b53dba0967fffef4a3896e226b40fed840af7d3) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - A list inside a group keeps its texts when a text field beside it is taken out of the group. Removing, renaming or sharing such a field, or changing its type, made every text in the list read as empty at once, for visitors too and in every language, and the next publish stored that.
+
+  Texts that only read as empty are back after the update, with nothing to do. A change somebody saved while they read as empty holds them empty, even if only the title was changed. If it isn't published yet, discard the draft or type the texts in again before you publish. If it is, open the history, restore a version saved before, and publish it.
+
+  Webhooks: the events of a Single now also carry the shared values, such as numbers and dates, of field groups inside its groups. Before, they carried only the texts there.
+
+- [#6330](https://github.com/nextlyhq/nextly/pull/6330) [`a284719`](https://github.com/nextlyhq/nextly/commit/a284719239c57d94250d49421d6777857b739ae9) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - A save keeps a field the editor isn't shown. Where a field has its own read rule, such as an internal note or a price only admins may see, the entry and Single forms showed it empty, or with its default, and sent that with every save. Changing only the title then emptied the note, the price or the link, and turned a switch off. This affects a field directly on the entry or Single, for anyone who may change it but not read it.
+
+  The form now sends a field the server left out of its answer only once you have changed it. A required one no longer holds your save; the server still checks it. Recovery points leave such a field out, and restoring one recorded before this update doesn't empty it.
+
+  Saving several times in a row, or typing on right after a save, no longer empties a field group you haven't changed. A save's answer can leave such a group out, and until the page had read the content again, a later save sent it empty. A field you empty while a save is still on its way now stays emptied.
+
+  On SQLite and MySQL, publishing a Single's draft that holds a date no longer fails with an internal error. It failed where the publish didn't send the date again: in the admin's "choose what to publish" on a site with several languages, for every language at once, and over the API with the status alone. A translated date is now stored as a save stores it, too.
+
+  Not covered yet: a field with its own read rule inside a repeater's row or a list of field groups. A save still replaces its value. The fix for those follows. A field group you change again right after a save, before the page has read the content again, can still lose its other values.
+
+- [#6324](https://github.com/nextlyhq/nextly/pull/6324) [`811638b`](https://github.com/nextlyhq/nextly/commit/811638bf3d61a2f16ff1350c484d7ab6d8609bda) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - After a save kept as a pending change, the form of a live Single starts only from an answer that is that pending change. Given any other answer, such as the live content from an older server, it keeps what it sent, so it no longer shows empty fields that "Publish changes" would put live.
+
+- [#6331](https://github.com/nextlyhq/nextly/pull/6331) [`61f996b`](https://github.com/nextlyhq/nextly/commit/61f996b3b77b6e46cfdf45d9de92d2669bee3c22) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - A Single keeps the texts its editor may see but not change. With an `update` rule and no `read` rule on a translated text inside a group or a list, a save by somebody the rule refuses emptied that text in the language being saved, without a word, even if they had only changed the title. On a Single with drafts the change waited with the text empty, and its publish was refused.
+
+  An edit that somebody who may change the text has waiting also stays, when somebody who may not saves something else in the same change. A list's row they took out stays out, and one they added or moved stays as they left it. Not yet for a list of field groups placed directly on the Single.
+
+  Where a text was emptied, open the history, restore a version saved before, and publish it. A change that already waits with the text empty keeps it empty: discard the draft, or have somebody who may change the text type it in again before they publish.
+
+- [#6329](https://github.com/nextlyhq/nextly/pull/6329) [`b9e5ba9`](https://github.com/nextlyhq/nextly/commit/b9e5ba90b01daf561aeaef417b16fa382c1fd730) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - `nextly migrate` and `nextly db:sync` leave the changes waiting on a published entry or Single as they were saved. After a text field had been taken out of a group, they took such a change for one an earlier release had stored. A build then stopped, asking for a confirmed backup to "split pending changes into shared and language drafts". Once that was confirmed, publishing the change could empty the numbers, dates, choices, relationships and images of that group in every language, or was refused over the group's list.
+
+  Changes an earlier release really stored that way are still brought up to date, and still ask for a backup first.
+
+  If your build stopped with that message, update and deploy again.
+
+  If the backup was confirmed, update, put the field back and deploy. Then open the history of each entry or Single that had unpublished changes, restore the version saved before that, and publish it, in every language that had changes. Restoring while the field is still out brings back everything but that field's own text.
+
+- [#6326](https://github.com/nextlyhq/nextly/pull/6326) [`9cc99cf`](https://github.com/nextlyhq/nextly/commit/9cc99cf0909cea082e8bbbf179e588cc6eb07b21) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - On MySQL, two requests for a document somebody is already editing, arriving at the same moment, are both told who has it. One of them used to fail, and the editor opened with "We could not check whether anyone else is editing this document" until it asked again.
+
+  A claim or a renewal that the database turns back because two of them collided is run again by itself. A takeover run again is recorded once in the history, and the person who lost the document is told once.
+
+- [#6327](https://github.com/nextlyhq/nextly/pull/6327) [`d1bd766`](https://github.com/nextlyhq/nextly/commit/d1bd76628d4ad077cc61843e44882baa39f3ca26) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - Settings chosen in the Schema Builder reach every database the project is deployed to. The icon, menu group, order or stored hooks could be missing from `ui-schema.json` although the migration had them. `nextly migrate` then stopped with "settings changed with no migration", and a migration written from that file cleared them on the live site.
+
+  **Projects with such a file work after the update, with no command to run.** A setting the newest migration records and the file doesn't mention is kept, and the migrate commands print a line naming it. To clear one, write its empty value into the file, such as `"icon": ""`.
+
+  If a migration already cleared an icon, choose it again in the Schema Builder, save, commit and deploy. A menu group, order, "hidden" or title field comes back when you put it into the entity's `admin` in `ui-schema.json` and run `nextly migrate:create`.
+
+  The first `nextly migrate` of a project with a field group from the Schema Builder no longer asks for consent to delete data.
+
+  A field group's category now reaches the deployed site, with the field group's next save.
+
+  Renaming a field in the Schema Builder takes the title field and the list columns along, and removing one lets it go from both.
+
+  A collection, Single or field group without an icon stays without one after a save in the Schema Builder. Until now a save of its fields stored the icon that was only shown in its place.
+
+  Setting a collection's number of kept versions back to the default now reaches the deployed site. If yours still keeps the earlier number, the next change you save in the collection's settings corrects it.
+
+  **For API calls:** an update of a Single or a field group changes only the `admin` settings it sends. To clear one, send its empty value: `""`, or `false` for `hidden`. An update that sends `versions` without `versionsMaxPerDoc` leaves the limit as it is; send `null` for the default.
+
+## 0.0.2-alpha.103
+
+### Patch Changes
+
+- [#6315](https://github.com/nextlyhq/nextly/pull/6315) [`aa807a3`](https://github.com/nextlyhq/nextly/commit/aa807a3f0a54aacf3620790e1abd7eae0369cbcb) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - In the page builder, a press on Publish or Save held for a moment, as people press a button, now counts just after the buttons' words change. Before, a press made straight from a field you had just typed in could do nothing.
+
+- [#6276](https://github.com/nextlyhq/nextly/pull/6276) [`1e25468`](https://github.com/nextlyhq/nextly/commit/1e254682310b15cc317299a2a7bc5c9806063fb8) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - A linked Box, Card or Column opens its link from anywhere on it, also where a picture, a title or any other block inside has a position, an overlap order, an opacity, a filter, a blend mode or a transform. Those blocks were drawn over the link and took the click, so on such a card only the empty areas followed it. Buttons, links, form fields, enlarging pictures and linked boxes inside keep their own clicks, and a block that scrolls can now be scrolled in any linked card. The note under a card's Link that an effect makes only part of it clickable is gone, as none does; one says when a block inside scrolls and so keeps its clicks. A picture or words inside that had a position and an overlap order no longer show a Hover look of their own, as the other blocks in a linked card never did: give the Hover look to the card.
+
+- [#6318](https://github.com/nextlyhq/nextly/pull/6318) [`c0c4cb2`](https://github.com/nextlyhq/nextly/commit/c0c4cb2c2860203e9e4c13e4bbe1a2cc61e64153) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - Saving a live Single in the editor, and then publishing it, no longer empties its live content.
+
+  **What could be lost, at least since 0.0.2-alpha.95:** the live texts of a Single, those in its groups and repeaters included, and in some cases the title as well. On sites that set up no languages, other fields, such as the author, went too. Collection entries were not affected.
+
+  **When:** a change to a live Single was saved as a pending change. The form then showed empty fields and the old values of shared fields, such as the author, and could record that by itself. "Publish changes" in that form put the empty fields live.
+
+  **Until you update:** after saving a Single, reload the page before you publish. Saving, reloading and then publishing kept every value. If the page offers unsaved changes after the reload, don't restore them: they can be the empty fields. After updating, such an offer says how many fields it would empty.
+
+  **How to find and restore lost values:** update first, then restore. Look for live Singles with empty texts or an empty title. In their history, restore the version before that publish, check it, then publish. Where the history no longer goes back that far, the values have to be entered again.
+
+  **For code that uses the API:** a save that is held as a pending change of a live Single now answers with that pending change, marked `_isWorkingDraft`, instead of the live content. Collection entries already worked this way. `afterChange` hooks are unchanged: they are handed the live content.
+
+- [#6308](https://github.com/nextlyhq/nextly/pull/6308) [`deee942`](https://github.com/nextlyhq/nextly/commit/deee9422e6a3136b0e1be3bad8003a1cca45a89e) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - A failure while Nextly registers the collections and Singles in your code is now reported even where its text mentions "duplicate" or "already exists". Where the collection or Single was there already, such a failure was taken for a registration made earlier and stayed hidden. Nextly now recognises a duplicate by the code the database gives, not by the words, which change with the server's language and version.
+
+  If a start stops on such an error for the first time after this update, the problem was there before. The error names the collection or Single: fix what it says, or run `nextly migrate` if it names a missing table or column, and start again.
+
+- [#6317](https://github.com/nextlyhq/nextly/pull/6317) [`6c83dfb`](https://github.com/nextlyhq/nextly/commit/6c83dfb9dcdad2bc724e75e5f6f47cc54aaf1db2) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - Publishing a pending change of a shared field no longer empties the live text inside groups and repeaters.
+
+  **What could be lost, since 0.0.2-alpha.82:**
+  - In a live entry: the translated values inside its groups and repeaters. That includes an SEO block: its title, its description and its settings, `noindex` among them, so a page hidden from search engines may have become visible to them.
+  - In a live entry or a Single: the translated values of a group or a repeater that sits inside a field group.
+
+  Sites with one language, and sites that set up no languages, are affected too. In these cases, titles and other fields outside groups and repeaters kept their values. A Single could lose those as well, in another way: see the note about saving a Single.
+
+  **When:** a change of a shared field, such as a layout, an author or a relationship, was saved as a pending change, and then
+  - only "Shared fields" were published;
+  - or the save had sent that one field alone, as code, a plugin, an import or the API may, and it was then published with the status alone, from the list, by a release, or by choosing languages;
+  - or a header or footer was saved and then published while editing it in place on a page. The built-in header and footer hold no such values, so this concerns only sites that added a group or repeater to them;
+  - or the change had been saved in a second language and was published together with the shared fields. That emptied the default language's values.
+
+  For an entry, saving and then publishing in the editor with "Publish" or "Publish changes" kept every value. For a Single it could empty them: see the note about saving a Single.
+
+  **How to find and restore lost values:** update first, then restore. Look for entries and Singles whose group or repeater texts are empty. In their history, the version saved before that publish still holds them. Restore that version, or copy the values from it, then publish. Where the history no longer goes back that far, the values have to be entered again.
+
+  **Publishes that were refused and now work:**
+  - Publishing from the list, by somebody who may only publish, or by any write that names the status alone, was refused with "must be a list" where an entry has a repeater.
+  - The first publish of an entry was refused over a required text inside a group or repeater, although it was filled in, when languages were chosen or a release published it.
+
+- [#6249](https://github.com/nextlyhq/nextly/pull/6249) [`39ea100`](https://github.com/nextlyhq/nextly/commit/39ea1005b10457f2b8816a57985c4cd984510939) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - A heading that wears a text style of its own can look different after this release. The text style's look now replaces the one the heading's level has under Site text (such as Heading 3), instead of being laid over it, so the heading's case, font, size and line height can change. What the text style leaves unset comes from the text around the heading, as it does wherever else the text style is used: a heading whose style sets no size can become as small as that text. To put such a heading right, set the missing size or font in its text style. Headings without a text style of their own stay as they are. The heading's own defaults, bold and no outer margin, still apply. Published pages are restyled the next time they are read.
+
+- [#6319](https://github.com/nextlyhq/nextly/pull/6319) [`e65feee`](https://github.com/nextlyhq/nextly/commit/e65feeeaf623c9b616da8d160f7e408088cc7975) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - Unsaved changes from an earlier visit say when restoring them would empty fields that are filled in, and how many: "Restoring them would empty 7 fields that are filled in now." **Keep current content** comes first, and **Restore** is still there.
+
+  In the Visual Page Builder, Save stored such changes by itself. It no longer does: they stay on offer until you restore them or save other changes, as on the ordinary page. Unsaved changes that empty nothing are saved as before.
+
+  Restoring unsaved changes in the Visual Page Builder keeps the texts of a group that those changes say nothing about. They could be emptied by the next Save.
+
 ## 0.0.2-alpha.102
 
 ### Patch Changes

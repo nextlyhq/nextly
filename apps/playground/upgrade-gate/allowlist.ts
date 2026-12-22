@@ -236,6 +236,10 @@ const MEDIA_ADMIN_THUMBNAILS_ADDED =
 const WEBHOOK_URL_PREFIX_ADDED =
   "The webhooks table gains a nullable column for the start of each endpoint's address (scheme, host and at most its path's first word), which screens, alerts and logs name it by now that the address itself is stored sealed. It is new, and the same `nextly migrate` fills it and seals each stored address with NEXTLY_SECRET, which opens back to the address it held, so no address is lost.";
 
+/** Why an API key gains the mark that it is an agent's key. */
+const API_KEY_AGENT_MARK_ADDED =
+  "The API keys table gains each key's mark that an admin made it for an agent, a flag that is not null and defaults to off. Adding it gives every key an installation holds the value off and changes no value it had, so every existing key keeps working exactly as before until an admin marks it.";
+
 /** Why the webhooks table gains each endpoint's staging switch. */
 const WEBHOOK_STAGING_SWITCH_ADDED =
   "The webhooks table gains each endpoint's “Send from this staging site” switch, a flag that is not null and defaults to off. Adding it gives every endpoint an installation holds the value off and changes no value it had; a production site sends as it did, and a staging site sends a webhook only once a person switches it on there.";
@@ -284,6 +288,21 @@ const DESIGN_CHANGES_KEPT =
   'The site style gains a nullable column holding the design changes waiting for "Publish design changes". It is new and NULL on the site style an installation holds, which reads as no changes waiting, so the published design and every value it held stay as they were.';
 
 export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
+  {
+    operation: "add column api_keys.for_agent: boolean not null default false",
+    dialects: ["postgresql"],
+    reason: API_KEY_AGENT_MARK_ADDED,
+  },
+  {
+    operation: "add column api_keys.for_agent: tinyint(1) not null default 0",
+    dialects: ["mysql"],
+    reason: API_KEY_AGENT_MARK_ADDED,
+  },
+  {
+    operation: "add column api_keys.for_agent: integer not null default false",
+    dialects: ["sqlite"],
+    reason: API_KEY_AGENT_MARK_ADDED,
+  },
   {
     operation: "create table nextly_trash",
     reason: TRASH_CREATED,

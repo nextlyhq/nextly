@@ -10,8 +10,9 @@
  *   entry it removed as a delete of that entry, as a bulk delete records each
  *   entry it deletes (`recordMutationActivity`): its actor, its collection,
  *   its id and the label the trash kept as its title, never a value it held.
- *   The row's `trash` fact, `emptied`, tells it apart from the delete that
- *   moved the entry into the trash.
+ *   Each entry its deletion took with it, which goes for good with it, gets
+ *   its own row too. The row's `trash` fact, `emptied`, tells it apart from
+ *   the delete that moved the entry into the trash.
  * - The daily clean-up records each batch it removed as one System row
  *   (`system-run`, `trash-purge`): how many entries, counted by collection.
  *
@@ -28,22 +29,31 @@ import {
 } from "../audit/system-run";
 import { recordEntryActivity } from "../webhooks/record-mutation-event";
 
-import type { TrashListItem } from "./trash-records";
+import type { DeletedWithEntry, TrashListItem } from "./trash-records";
 
 /** The title the clean-up's row carries. */
 const PURGE_TITLE = "Trash clean-up";
 
 /**
  * Record the entries an emptying removed, as `actor`, on the batch's
- * transaction `tx`: one delete row per entry, as a bulk delete writes them.
- * Who gets a row is the content trail's rule, asked rather than restated: a
- * person or a key gets their own, the site's code its one System row per
- * start, and a write inside a system run is counted into the run.
+ * transaction `tx`: one delete row per entry, as a bulk delete writes them,
+ * and one for each entry its deletion took with it (`deletedWith`, by record
+ * id), which goes for good with it. Who gets a row is the content trail's
+ * rule, asked rather than restated: a person or a key gets their own, the
+ * site's code its one System row per start, and a write inside a system run
+ * is counted into the run.
  */
 export async function recordEmptied(
   tx: TransactionContext,
   removed: readonly TrashListItem[],
-  actor: RequestActor
+  actor: RequestActor,
+  deletedWith: ReadonlyMap<string, readonly DeletedWithEntry[]>,
+  /**
+   * The slug each entry's collection has now: a rename since the delete
+   * moved that collection's activity rows to it, so these join them. One
+   * gone since, or not looked up, is recorded under the slug it was kept by.
+   */
+  slugsNow: ReadonlyMap<DeletedWithEntry, string | undefined> = new Map()
 ): Promise<void> {
   for (const item of removed) {
     await recordEntryActivity(tx, {
@@ -57,6 +67,18 @@ export async function recordEmptied(
       trash: "emptied",
       actor,
     });
+    // Each entry it took, under its collection's slug now, with no title:
+    // the trash kept no label for it, and none of its values.
+    for (const member of deletedWith.get(item.id) ?? []) {
+      await recordEntryActivity(tx, {
+        action: "delete",
+        collection: slugsNow.get(member) ?? member.collection,
+        entryId: member.entryId,
+        data: {},
+        trash: "emptied",
+        actor,
+      });
+    }
   }
 }
 
