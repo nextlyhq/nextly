@@ -52,6 +52,7 @@ import { NextlyError } from "../../../errors/nextly-error";
 import type { CacheRevalidator } from "../../../revalidation/types";
 import { MEDIA_USAGE_TABLE } from "../../../schemas/media-usage/table-name";
 import { REVIEW_STATES_TABLE } from "../../../schemas/review-states";
+import { TRASH_TABLE } from "../../../schemas/trash/table-name";
 import { TRANSLATION_PROVENANCE_TABLE } from "../../../schemas/translation-provenance/table-name";
 import { TRANSLATION_SOURCES_TABLE } from "../../../schemas/translation-sources/table-name";
 import { TRANSLATION_SUGGESTIONS_TABLE } from "../../../schemas/translation-suggestions/table-name";
@@ -1729,18 +1730,20 @@ describe.each(getConfiguredTestDialects())(
       const { author } = await authorWithBook(t);
       await t.nextly.delete({ collection: AUTHORS, id: author });
       const later = await make(t, AUTHORS, { name: "Later" });
-      // Another author is trashed as the removal's transaction opens, after
-      // the emptying judged which records it takes.
-      const transaction = t.adapter.transaction.bind(t.adapter);
+      // Another author is trashed right after the emptying reads which records
+      // it takes (its first read of the trash), before anything is removed: a
+      // removal that read the trash again by the query would take it too.
+      const select = t.adapter.select.bind(t.adapter);
       let raced = false;
       const opened = vi
-        .spyOn(t.adapter, "transaction")
-        .mockImplementation(async (...args) => {
-          if (!raced) {
+        .spyOn(t.adapter, "select")
+        .mockImplementation(async (...args: Parameters<typeof select>) => {
+          const rows = await select(...args);
+          if (!raced && args[0] === TRASH_TABLE) {
             raced = true;
             await t.nextly.delete({ collection: AUTHORS, id: later });
           }
-          return transaction(...args);
+          return rows;
         });
 
       try {
