@@ -148,6 +148,24 @@ describe("writing a key into the env file", () => {
     expect(readFileSync(join(root, ".env.local"), "utf8")).toBe("");
   });
 
+  it("finds the loader's colon form of an assignment in a file read first, and fills it there", () => {
+    writeFileSync(join(root, ".env.local"), "");
+    writeFileSync(join(root, ".env.development.local"), "OPENAI_API_KEY: \n");
+    const written = writeKeyLine(
+      root,
+      "OPENAI_API_KEY",
+      FAKE_KEY,
+      noGit,
+      undefined,
+      [".env.development.local", ".env.local"]
+    );
+    expect(written).toEqual({
+      file: ".env.development.local",
+      change: "filled",
+    });
+    expect(readFileSync(join(root, ".env.local"), "utf8")).toBe("");
+  });
+
   it("adds to a CRLF file with CRLF", () => {
     writeFileSync(join(root, ".env"), "A=1\r\n");
     writeKeyLine(root, "OPENAI_API_KEY", FAKE_KEY, noGit);

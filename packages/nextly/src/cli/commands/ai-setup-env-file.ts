@@ -47,9 +47,14 @@ export function localEnvFile(root: string): ".env.local" | ".env" {
   return existsSync(join(root, ".env.local")) ? ".env.local" : ".env";
 }
 
-/** The line that sets `variable`, as an env file writes it, `export` allowed. */
-function lineFor(variable: string): RegExp {
-  return new RegExp(`^\\s*(?:export\\s+)?${variable}\\s*=(.*)$`);
+/**
+ * Whether `line` assigns `variable`, as the loader reads it: dotenv's own
+ * grammar (`NAME=value`, `export NAME=value`, `NAME: value`), so a form the
+ * loader takes is never missed. Read a line at a time only once the file has
+ * no value over several lines (`refuseUncertain`).
+ */
+function assigns(line: string, variable: string): boolean {
+  return Object.hasOwn(parse(line), variable);
 }
 
 /**
@@ -164,7 +169,7 @@ function fileToWrite(
     if (!existsSync(path)) return false;
     const text = readFileSync(path, "utf8");
     refuseUncertain(text, name, variable);
-    return text.split(/\r?\n/).some(line => lineFor(variable).test(line));
+    return text.split(/\r?\n/).some(line => assigns(line, variable));
   });
   return shadowing ?? local;
 }
@@ -198,9 +203,8 @@ function destinationFor(
  */
 function hasMultilineValue(text: string): boolean {
   return text.split(/\r?\n/).some(line => {
-    const opened = /^\s*(?:export\s+)?[A-Za-z_][\w.-]*\s*=\s*(["'`])(.*)$/.exec(
-      line
-    );
+    const opened =
+      /^\s*(?:export\s+)?[A-Za-z_][\w.-]*\s*(?:=|:)\s*(["'`])(.*)$/.exec(line);
     if (opened === null) return false;
     const [, quote, rest] = opened;
     return !(rest ?? "").includes(quote ?? "");
@@ -247,7 +251,7 @@ export function writeKeyLine(
   // that names the variable twice: that one is filled or refused.
   let at = -1;
   lines.forEach((line, index) => {
-    if (lineFor(variable).test(line)) at = index;
+    if (assigns(line, variable)) at = index;
   });
   let after: string;
   let change: KeyWritten["change"];
