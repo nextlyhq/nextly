@@ -2,7 +2,8 @@
  * Client-side registry of plugin-contributed admin pages.
  *
  * Plugin pages are namespaced under `/admin/plugins/<slug>/<path>` to avoid
- * collisions with core routes (mirrors the P4 API namespacing, `/plugins/
+ * collisions with core routes, and the pages plugins host in Settings sit at
+ * `/admin/settings/<group>/<path>` under a group no core page's address uses (mirrors the P4 API namespacing, `/plugins/
  * <name>` beneath the handler's mount). The registry is consulted by
  * `resolveRoute` (after exact matches,
  * before dynamic matches). Components are resolved client-side via the string-
@@ -18,6 +19,8 @@ import { pluginPageAddress } from "nextly/config";
 
 import type { ActiveNavSection } from "@admin/constants/nav-sections";
 
+import type { HostedSettings } from "./hosted-settings";
+
 export interface RegisteredPluginPage {
   /** Full namespaced admin path: `/admin/plugins/<slug>/<path>`. */
   fullPath: string;
@@ -31,9 +34,21 @@ export interface RegisteredPluginPage {
    * nowhere, which lights no rail entry; absent is read the same way.
    */
   section?: ActiveNavSection;
+  /**
+   * For a page a plugin hosts in Settings, what its trail names after
+   * Settings: its group's heading and its own label, as the menu draws them.
+   */
+  settings?: { group: string; label: string };
 }
 
 const registry = new Map<string, RegisteredPluginPage>();
+
+/**
+ * The Settings groups the registered plugins host pages in, so an address
+ * under one that matches no page is told apart from one under a group no
+ * installed plugin hosts.
+ */
+const hostedGroups = new Set<string>();
 
 /** Where every plugin page's address starts, ahead of its slug. */
 const PLUGIN_PAGE_PREFIX = "/admin/plugins/";
@@ -90,6 +105,32 @@ export function registerPluginPages(
   }
 }
 
+/**
+ * Register the pages plugins host in Settings, each at its own address
+ * (`/admin/settings/<group>/<path>`), lighting the Settings entry, and note
+ * the groups they are hosted in. Read from `hostedSettings`, the reduction
+ * the Settings menu draws, so the router opens exactly the pages it lists.
+ */
+export function registerPluginSettingsPages(
+  hosted: Pick<HostedSettings, "groups" | "pages">
+): void {
+  for (const group of hosted.groups) hostedGroups.add(group.id);
+  for (const page of hosted.pages) {
+    registry.set(page.href, {
+      fullPath: page.href,
+      component: page.component,
+      requiredPermission: page.requiredPermission,
+      section: "settings",
+      settings: { group: page.groupLabel, label: page.label },
+    });
+  }
+}
+
+/** Whether a registered plugin hosts pages in the Settings group `id`. */
+export function isHostedSettingsGroup(id: string): boolean {
+  return hostedGroups.has(id);
+}
+
 /** Look up a registered plugin page by full pathname (exact match). */
 export function matchPluginPage(
   pathname: string
@@ -120,6 +161,7 @@ export function arePluginPagesKnown(): boolean {
 /** Clear all registered plugin pages (rebuild on admin-meta change / tests). */
 export function clearPluginPages(): void {
   registry.clear();
+  hostedGroups.clear();
 }
 
 /** All registered plugin pages (debugging/introspection). */

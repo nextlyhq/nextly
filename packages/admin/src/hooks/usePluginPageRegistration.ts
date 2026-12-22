@@ -1,13 +1,16 @@
 import { useEffect, useRef } from "react";
 
+import { SETTINGS_NAV } from "@admin/components/layout/sidebar/lib/settings-nav";
 import { pluginSurfaceSection } from "@admin/lib/navigation/section-resolvers";
 import {
   clearDocumentViews,
   registerDocumentViews,
 } from "@admin/lib/plugins/document-view-registry";
+import { hostedSettings } from "@admin/lib/plugins/hosted-settings";
 import {
   arePluginPagesKnown,
   registerPluginPages,
+  registerPluginSettingsPages,
   clearPluginPages,
   pluginPagePath,
   setPluginPagesKnown,
@@ -72,6 +75,30 @@ function registerPluginDocumentViews(plugin: PluginMetadata): string[] {
 }
 
 /**
+ * Registers the pages plugins host in Settings and returns their signature
+ * entries. Their trail's words are part of it: a group renamed by the plugin
+ * that declares it re-resolves the open page, as a moved page does.
+ */
+function registerHostedSettings(
+  plugins: PluginMetadata[] | undefined
+): string[] {
+  const hosted = hostedSettings(plugins, SETTINGS_NAV);
+  registerPluginSettingsPages(hosted);
+  return [
+    ...hosted.groups.map(group => JSON.stringify(["settings-group", group.id])),
+    ...hosted.pages.map(page =>
+      JSON.stringify([
+        page.href,
+        page.component,
+        page.requiredPermission ?? "",
+        page.groupLabel,
+        page.label,
+      ])
+    ),
+  ];
+}
+
+/**
  * Registers plugin-contributed admin pages into the client route registry
  * whenever the admin-meta plugin list changes.
  *
@@ -107,6 +134,7 @@ export function usePluginPageRegistration(
       registeredRoutes.push(...registerPluginRoutes(plugin, slug));
       registeredRoutes.push(...registerPluginDocumentViews(plugin));
     }
+    registeredRoutes.push(...registerHostedSettings(plugins));
 
     // Plugin routes register here, in an effect that runs after admin-meta
     // loads — later than `useRouter`'s one-time initial route resolution. On a

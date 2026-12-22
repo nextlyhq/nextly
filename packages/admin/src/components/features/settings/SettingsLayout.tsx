@@ -10,7 +10,7 @@ import {
   type BreadcrumbItem,
 } from "@admin/components/shared/breadcrumbs";
 import { ROUTES } from "@admin/constants/routes";
-import { contentTrail } from "@admin/lib/navigation/content-trail";
+import { contentTrail } from "@admin/lib/navigation/content-trail-model";
 
 interface SettingsLayoutProps {
   /** The page's name, rendered as its `h1`. */
@@ -32,23 +32,43 @@ interface SettingsLayoutProps {
 }
 
 /**
- * A settings page's trail, by the one trail model: Settings, the page's
- * parent where it has one, then the page; the settings root is Settings alone.
+ * A settings page's trail, by the one trail model: Settings, the heading of
+ * the group a page a plugin hosts is listed under, the page's parent where it
+ * has one, then the page; the settings root is Settings alone.
  */
 function settingsTrailItems(
   crumb: string | undefined,
-  parentCrumb: { label: string; href: string } | undefined
+  parentCrumb: { label: string; href: string } | undefined,
+  group?: string
 ): BreadcrumbItem[] {
   const trail = contentTrail(
     {
       kind: "settings",
       settingsHref: ROUTES.SETTINGS,
+      ...(group === undefined ? {} : { group }),
       ...(parentCrumb ? { parent: parentCrumb } : {}),
       ...(crumb ? { current: crumb } : {}),
     },
     undefined
   );
   return [...trail.steps.map(step => ({ ...step })), { label: trail.current }];
+}
+
+/**
+ * The trail of a page a plugin hosts in Settings, drawn by its host: Settings,
+ * the heading of the group the menu lists it under, then the page, by the one
+ * trail model core's settings pages are drawn by.
+ */
+export function HostedSettingsTrail({
+  group,
+  label,
+}: {
+  /** The group's heading, as the Settings menu draws it. */
+  group: string;
+  /** The page's label, as the Settings menu lists it. */
+  label: string;
+}): React.JSX.Element {
+  return <Breadcrumbs items={settingsTrailItems(label, undefined, group)} />;
 }
 
 /**

@@ -3,6 +3,11 @@ import React from "react";
 import { NotFoundPage } from "@admin/components/shared/not-found-page";
 import { PluginPageHold } from "@admin/components/shared/plugin-page-hold";
 import { PluginPageHost } from "@admin/components/shared/plugin-page-host";
+import { HostedSettingsPageHost } from "@admin/components/shared/plugin-page-host/hosted-settings-page-host";
+import {
+  PLUGIN_SETTINGS_MISSING_SCREEN,
+  PluginSettingsMissingPage,
+} from "@admin/components/shared/plugin-settings-missing-page";
 
 import { NO_RAIL_SECTION } from "../constants/nav-sections";
 import { ROUTES } from "../constants/routes";
@@ -12,10 +17,13 @@ import type { CarriedRouteSection } from "../types/route-section";
 
 import { pluginPageScreen, type ScreenName } from "./navigation/screen-names";
 import { routedDocumentView } from "./plugins/document-view-registry";
+import { hostedSettingsGroupOf } from "./plugins/hosted-settings";
 import {
   arePluginPagesKnown,
+  isHostedSettingsGroup,
   isPluginPageAddress,
   matchPluginPage,
+  type RegisteredPluginPage,
 } from "./plugins/plugin-route-registry";
 import { routePatternRegex } from "./route-pattern";
 import { setRoutePreloader } from "./route-preload";
@@ -254,6 +262,78 @@ export function startRouteCode(route: Pick<RouteResult, "Component">): void {
   }
 }
 
+/**
+ * A registered plugin page's route, rendered via `PluginSlot` inside the
+ * host; RBAC and layout are applied by RootLayout from its type and
+ * permission. A page hosted in Settings has its trail drawn by the host, as a
+ * core settings page's is drawn by its layout, and is named by its label.
+ */
+function pluginPageRoute(
+  pluginPage: RegisteredPluginPage,
+  rawSearch: string
+): RouteResult {
+  const { settings } = pluginPage;
+  return {
+    Component: (props: PageProps) =>
+      settings
+        ? React.createElement(HostedSettingsPageHost, {
+            ...props,
+            componentPath: pluginPage.component,
+            group: settings.group,
+            label: settings.label,
+          })
+        : React.createElement(PluginPageHost, {
+            ...props,
+            componentPath: pluginPage.component,
+          }),
+    params: {},
+    searchParams: parseSearchParams(rawSearch),
+    routeType: "private",
+    requiredPermission: pluginPage.requiredPermission,
+    pluginComponentPath: pluginPage.component,
+    // Registered with the section its place lights; a page placed nowhere
+    // lights none.
+    section: pluginPage.section ?? NO_RAIL_SECTION,
+    // A plugin declares no name for its other pages; the host names one from
+    // what it already holds, the plugin's menu label for it or its address.
+    screenName: settings ? settings.label : pluginPageScreen,
+  };
+}
+
+/**
+ * The route of an address shaped as a page hosted in Settings
+ * (`/admin/settings/<group>/<path>`) that no registered page answers:
+ *
+ * - before plugin pages are known, a hold, as a plugin page's address has,
+ *   lighting Settings, which it is in whichever plugin hosts it;
+ * - once known, under a group no installed plugin hosts, the page saying it
+ *   needs a plugin that isn't installed, naming it where it can: an address
+ *   reached by a link from somewhere else, never from the menu;
+ * - under a group an installed plugin hosts, nothing here: it is not found.
+ */
+function unregisteredHostedSettingsRoute(
+  pathname: string,
+  rawSearch: string
+): RouteResult | undefined {
+  const group = hostedSettingsGroupOf(pathname);
+  if (group === undefined) return undefined;
+  const base = {
+    params: {},
+    searchParams: parseSearchParams(rawSearch),
+    routeType: "private",
+    section: "settings",
+  } as const;
+  if (!arePluginPagesKnown()) {
+    return { ...base, Component: () => React.createElement(PluginPageHold) };
+  }
+  if (isHostedSettingsGroup(group)) return undefined;
+  return {
+    ...base,
+    Component: () => React.createElement(PluginSettingsMissingPage, { group }),
+    screenName: PLUGIN_SETTINGS_MISSING_SCREEN,
+  };
+}
+
 export function resolveRoute(pathname: string, rawSearch: string): RouteResult {
   // Exact match
   if (registry[pathname]) {
@@ -275,26 +355,14 @@ export function resolveRoute(pathname: string, rawSearch: string): RouteResult {
   // routes so a catch-all can never shadow it. Rendered via PluginSlot inside
   // the host; RBAC + layout applied by RootLayout from routeType/permission.
   const pluginPage = matchPluginPage(pathname);
-  if (pluginPage) {
-    return {
-      Component: (props: PageProps) =>
-        React.createElement(PluginPageHost, {
-          ...props,
-          componentPath: pluginPage.component,
-        }),
-      params: {},
-      searchParams: parseSearchParams(rawSearch),
-      routeType: "private",
-      requiredPermission: pluginPage.requiredPermission,
-      pluginComponentPath: pluginPage.component,
-      // Registered with the section its place lights; a page placed nowhere
-      // lights none.
-      section: pluginPage.section ?? NO_RAIL_SECTION,
-      // A plugin declares no name for its page; the host names it from what
-      // it already holds, the plugin's menu label for it or its address.
-      screenName: pluginPageScreen,
-    };
-  }
+  if (pluginPage) return pluginPageRoute(pluginPage, rawSearch);
+
+  // An address shaped as a page hosted in Settings that no registered page
+  // answers: held until plugin pages are known, then the page saying which
+  // plugin it needs. No core route answers such an address: its group is one
+  // no core Settings page's address uses.
+  const hostedSettings = unregisteredHostedSettingsRoute(pathname, rawSearch);
+  if (hostedSettings) return hostedSettings;
 
   // A plugin page's address before plugin pages are known: it may yet be one,
   // so it is held rather than called missing. Before the dynamic routes, as a
