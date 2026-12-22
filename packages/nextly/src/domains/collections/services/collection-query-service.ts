@@ -51,7 +51,6 @@ import {
   asNotMigrated,
   collectionNotMigrated,
 } from "../../../database/with-db-errors";
-import { container } from "../../../di/container";
 import { errorEnvelopeFields } from "../../../errors/from-service-envelope";
 import { NextlyError } from "../../../errors/nextly-error";
 import type { ValidationPublicData } from "../../../errors/public-data";
@@ -210,6 +209,7 @@ import {
 } from "../../i18n/runtime/companion-readiness";
 import { withComponentShapes } from "../../i18n/runtime/component-shapes";
 import type { TranslationQueueWorkFilter } from "../../i18n/translation-queue-states";
+import { callerMayReadReleases } from "../../releases/caller-may-read-releases";
 import { inReleaseCondition } from "../../releases/in-release-condition";
 import {
   NO_DECISIONS,
@@ -219,7 +219,6 @@ import {
   NO_RELEASE_VISIBILITY,
   type ReleaseVisibility,
 } from "../../releases/release-visibility";
-import type { ReleasesService } from "../../releases/services/releases-service";
 import {
   DEFAULT_DECIMAL_SCALE,
   getColumnDescriptor,
@@ -3583,28 +3582,18 @@ export class CollectionQueryService extends BaseService {
 
   /**
    * Whether this read's caller may read releases, asked of the releases
-   * service, which owns that decision.
-   *
-   * A trusted read has already decided who is asking. Without the releases
-   * service there is no one to ask, and the answer is no: a filter on release
-   * contents is refused rather than run unjudged.
+   * service, which owns that decision (`callerMayReadReleases`): without it,
+   * a filter on release contents is refused rather than run unjudged.
    */
-  private async mayReadReleases(params: {
+  private mayReadReleases(params: {
     overrideAccess?: boolean;
     accessUser?: UserContext;
     authenticatedScope?: AuthenticatedScope;
   }): Promise<boolean> {
-    if (params.overrideAccess === true) return true;
-    if (!container.has("releasesService")) return false;
-    const user = params.accessUser;
-    return container.get<ReleasesService>("releasesService").mayRead({
-      userId: user?.id ?? null,
-      // Forwarded so a code-defined rule judges the real person, as every
-      // other constructor of a release actor does.
-      ...(user?.roles !== undefined && { userRoles: user.roles }),
-      ...(params.authenticatedScope !== undefined && {
-        authenticatedScope: params.authenticatedScope,
-      }),
+    return callerMayReadReleases({
+      overrideAccess: params.overrideAccess,
+      user: params.accessUser,
+      authenticatedScope: params.authenticatedScope,
     });
   }
 

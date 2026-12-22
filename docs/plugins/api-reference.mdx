@@ -234,7 +234,15 @@ ctx.db.raw.transaction(work: (tx: DatabaseInstance) => Promise<T>): Promise<T>;
 
 ctx.services.collections.withTransaction(work: (tx: PluginCollectionTransaction) => Promise<T>): Promise<T>;
 // tx is an opaque token for createEntryInTransaction / updateEntryInTransaction / deleteEntryInTransaction
+
+ctx.db.withTransactionBounds(bounds: PluginTransactionBounds, work: () => Promise<T>): Promise<T>; // @experimental
+// bounds: { idleMs?: number; lockWaitMs?: number }, whole milliseconds; 0 turns one off, one left out keeps the
+// site's db.transactionBounds (30 s idle, 40 s lock wait by default). Every transaction work opens takes them,
+// the core services' included. The same scope as withTransactionBounds from nextly. Called inside a transaction
+// already open (an in-transaction hook), it holds that transaction to them from then until it ends.
 ```
+
+Every save through REST, the admin, plugin routes and the Direct API is held to the site's transaction limits. A hook that keeps its save's transaction open on purpose, waiting on another service, runs inside `ctx.db.withTransactionBounds({ idleMs: 0 }, …)`. See [Transactions and their time limits](/docs/database/transactions).
 
 ### Secure-by-default services
 

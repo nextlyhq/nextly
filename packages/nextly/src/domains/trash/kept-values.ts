@@ -10,7 +10,7 @@
  *
  * @module domains/trash/kept-values
  */
-import type { KeptRow, KeptValue } from "../../schemas/trash";
+import type { KeptRow, KeptValue, TrashedEntry } from "../../schemas/trash";
 
 /** One value, tagged with how to give it back. */
 function keepValue(value: unknown): KeptValue {
@@ -55,4 +55,18 @@ export function rowGivenBack(kept: KeptRow): Record<string, unknown> {
 export function keptColumn(kept: KeptRow, column: string): unknown {
   const value = kept[column];
   return value === undefined ? undefined : givenBack(value);
+}
+
+/** A kept column as text: a string or a number as itself, else nothing. */
+export function textOf(value: unknown): string {
+  if (typeof value === "string") return value;
+  return typeof value === "number" ? `${value}` : "";
+}
+
+/** The kept rows of `table` in `stored`, or none. */
+export function keptRowsOf(
+  stored: Pick<TrashedEntry, "tables">,
+  table: string
+): KeptRow[] {
+  return stored.tables.find(kept => kept.table === table)?.rows ?? [];
 }

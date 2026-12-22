@@ -155,10 +155,13 @@ const TRACING_INCLUDES_LINE = `  // Files Nextly loads at request time that the 
  * static files from `public/uploads` (`nextlyUploadHeaders`): nosniff, and
  * on an SVG the policy that stops it running script when opened directly.
  * Uploads are kept outside `public/` by default, so these apply only to a
- * site that keeps them there.
+ * site that keeps them there. The same call sends the admin's pages'
+ * refusal to be framed by another site, which the comment names so the
+ * developer reading the file knows what removing the line would drop.
  */
 const UPLOAD_HEADERS_LINES = `  // Uploads served as static files carry the headers Nextly sends for them:
-  // nosniff, and on an SVG the policy that stops it running script.
+  // nosniff, and on an SVG the policy that stops it running script. The
+  // admin's pages refuse to be framed by another site (X-Frame-Options).
   async headers() {
     return nextlyUploadHeaders();
   },`;
