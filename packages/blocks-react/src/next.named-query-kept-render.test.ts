@@ -14,6 +14,7 @@ import { createRequire } from "node:module";
 import {
   defineNamedQuery,
   param,
+  type ListNamedQuery,
   type NamedQueryDefinition,
 } from "@nextlyhq/blocks-engine";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -60,7 +61,8 @@ const trustedReadRefused = () =>
 /** How a list's read is asked, beside its query. */
 interface Asked {
   readonly name?: string;
-  readonly params?: Record<string, unknown>;
+  /** The values a list asks with, typed as a list stores them. */
+  readonly params?: ListNamedQuery["params"];
   readonly counted?: boolean;
   readonly reads?: number;
 }
