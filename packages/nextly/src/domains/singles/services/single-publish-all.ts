@@ -155,6 +155,7 @@ import {
 } from "../../versions/document-revision";
 import { draftComponentValues } from "../../versions/draft-components";
 import { schemaDraftSplit } from "../../versions/draft-split-eligibility";
+import { leftOverAnswered } from "../../versions/left-over-refusal";
 import { recordOverwriteIfAsked } from "../../versions/overwrite-record";
 import {
   draftSlotParts,
@@ -729,17 +730,11 @@ export class SinglePublishAllService extends BaseService {
           : undefined,
       };
     } catch (error) {
-      if (refused.denied) return refused.denied;
-      const staleRefusal = await this.staleRefusal(slug, options, stale);
-      if (staleRefusal) return staleRefusal;
-      const gone = this.translationsGoneRefusal(slug, translationsTable, error);
-      if (gone) throw gone;
-      throw await publishAllFailure(
-        error,
-        singleNotMigrated(this.singleRegistryService, slug, {
-          trusted: fieldTrustOf(options),
-        })
-      );
+      return this.answeredAfterRollback(error, slug, options, {
+        denied: refused.denied,
+        stale,
+        translationsTable,
+      });
     }
   }
 
@@ -1101,17 +1096,11 @@ export class SinglePublishAllService extends BaseService {
           : undefined,
       };
     } catch (error) {
-      if (refused.denied) return refused.denied;
-      const staleRefusal = await this.staleRefusal(slug, options, stale);
-      if (staleRefusal) return staleRefusal;
-      const gone = this.translationsGoneRefusal(slug, translationsTable, error);
-      if (gone) throw gone;
-      throw await publishAllFailure(
-        error,
-        singleNotMigrated(this.singleRegistryService, slug, {
-          trusted: fieldTrustOf(options),
-        })
-      );
+      return this.answeredAfterRollback(error, slug, options, {
+        denied: refused.denied,
+        stale,
+        translationsTable,
+      });
     }
   }
 
@@ -1686,6 +1675,44 @@ export class SinglePublishAllService extends BaseService {
       // A Single has no setting requiring every language to hold its own values.
       requireEveryLanguage: false,
     };
+  }
+
+  /**
+   * The answer to a move of the Single's languages whose transaction rolled back: the refusal it
+   * ended on, told now that no transaction holds a connection, or the failure thrown as its own.
+   */
+  private async answeredAfterRollback(
+    error: unknown,
+    slug: string,
+    options: PublishAllSingleLocalesOptions,
+    ended: {
+      denied: SingleResult<PublishAllSingleResult> | undefined;
+      stale: PublishAllStale;
+      translationsTable: Parameters<
+        SinglePublishAllService["translationsGoneRefusal"]
+      >[1];
+    }
+  ): Promise<SingleResult<PublishAllSingleResult>> {
+    if (ended.denied) return ended.denied;
+    const stale = await this.staleRefusal(slug, options, ended.stale);
+    if (stale) return stale;
+    const leftOver = await leftOverAnswered(error, {
+      kind: "single",
+      slug,
+      user: options.user,
+      overrideAccess: options.overrideAccess && !options.routeAuthorized,
+      authenticatedScope: options.authenticatedScope,
+    });
+    const refusal =
+      leftOver ??
+      this.translationsGoneRefusal(slug, ended.translationsTable, error);
+    if (refusal) throw refusal;
+    throw await publishAllFailure(
+      error,
+      singleNotMigrated(this.singleRegistryService, slug, {
+        trusted: fieldTrustOf(options),
+      })
+    );
   }
 
   /**

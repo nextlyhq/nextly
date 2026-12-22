@@ -12,10 +12,9 @@
  */
 import type { FieldConfig } from "../../collections/fields/types";
 import { addressableFields } from "../../shared/addressable-fields";
-import { decimalByValue, sameDecimal } from "../../shared/lib/decimal-text";
+import { decimalByValue } from "../../shared/lib/decimal-text";
 import { storedAtThisLevel } from "../../shared/lib/field-level-registry";
 
-import { componentRowContentEntries } from "./storage/component-row-content";
 import {
   extractFieldGroupReferences,
   isFieldGroupFieldType,
@@ -108,57 +107,4 @@ export function withDecimalsByValue(
     all.set(field.name, then ? value => then(decimals(value)) : decimals);
   }
   return all;
-}
-
-/** A field of a field group, by the group's slug and its own name. */
-interface FieldOfGroup {
-  readonly group: string;
-  readonly name: string;
-}
-
-/**
- * Where two copies of a document differ only in how numbers are written, each
- * directly in a field group's instance: those fields, for their group's
- * definition to say whether they are decimals. Null where anything else
- * differs, which is every save that changes something.
- */
-export function writtenOtherwise(
-  a: unknown,
-  b: unknown
-): readonly FieldOfGroup[] | null {
-  const found: FieldOfGroup[] = [];
-  const same = (one: unknown, other: unknown, at?: FieldOfGroup): boolean => {
-    if (Array.isArray(one) || Array.isArray(other)) {
-      return (
-        Array.isArray(one) &&
-        Array.isArray(other) &&
-        one.length === other.length &&
-        one.every((item, index) => same(item, other[index]))
-      );
-    }
-    if (isRecord(one) && isRecord(other)) {
-      const left = new Map(componentRowContentEntries(one));
-      const right = new Map(componentRowContentEntries(other));
-      const group = readFieldGroupType(one);
-      return [...new Set([...left.keys(), ...right.keys()])].every(name =>
-        same(
-          left.get(name),
-          right.get(name),
-          group === undefined ? undefined : { group, name }
-        )
-      );
-    }
-    if (JSON.stringify(one) === JSON.stringify(other)) return true;
-    if (at === undefined || !sameDecimal(one, other)) return false;
-    found.push(at);
-    return true;
-  };
-  return same(a, b) ? found : null;
-}
-
-/** A plain object, and not a date, which is compared as the text it is stored as. */
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return (
-    value !== null && typeof value === "object" && !(value instanceof Date)
-  );
 }
