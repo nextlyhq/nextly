@@ -53,6 +53,42 @@ describe("a held removal its guarded value refuses", () => {
     expect(draft.lead).toEqual(quote({ words: "edited", shut: "kept" }));
   });
 
+  // A nested field group is kept the same way, inside the instance the change holds.
+  it("keeps a nested instance as the held change holds it", async () => {
+    registerFieldFunctions("fieldGroup", "badge", [
+      { name: "shut", access: { update: () => false } },
+    ] as never);
+    const cardFields = [
+      { name: "title", type: "text" },
+      { name: "badge", type: "component", component: "badge" },
+    ] as unknown as FieldConfig[];
+    const badge = (words: string) => ({ id: "b1", words, shut: "kept" });
+    const draft: Record<string, unknown> = {
+      lead: { id: "c1", title: "t", badge: null },
+    };
+    await keepDeniedFieldGroupsInDraft({
+      draft,
+      replaces: { lead: { id: "c1", title: "t", badge: badge("edited") } },
+      live: { lead: { id: "c1", title: "t", badge: badge("published") } },
+      names: ["lead"],
+      fields: [
+        { name: "lead", type: "component", component: "card" },
+      ] as unknown as FieldConfig[],
+      fieldGroupFields: new Map([
+        ["card", cardFields],
+        ["badge", quoteFields],
+      ]),
+      access: {
+        overrideAccess: false,
+        user: { id: "u1" },
+        grants: () => Promise.resolve({ permissions: [], roles: [] }),
+      } as never,
+    });
+    expect((draft.lead as Record<string, unknown>).badge).toEqual(
+      badge("edited")
+    );
+  });
+
   // In a list, a row held without an id is a new row, never a stored one: each stored row a
   // removal keeps is put back as itself.
   it("puts back each stored row of a list as itself, not a new row held without an id", async () => {
