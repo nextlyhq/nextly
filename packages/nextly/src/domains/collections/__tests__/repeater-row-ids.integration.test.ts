@@ -340,10 +340,11 @@ describe.each(getConfiguredTestDialects())(
         });
         const rows = rowsOf((await stored(id)).lines);
 
-        // Neither row is the stored one at its place, so each takes a fresh
-        // id rather than the other's.
-        const storedIds = new Set(before.map(row => row.id));
-        expect(rows.every(row => !storedIds.has(row.id))).toBe(true);
+        // Each row, moved but unchanged, is the stored row it is identical
+        // to, so it keeps that row's id and never takes the other's.
+        const idOf = (label: unknown) =>
+          before.find(row => row.label === label)?.id;
+        expect(rows.map(row => row.id)).toEqual([idOf("b"), idOf("a")]);
         expect(distinctIds(rows.map(row => row.id))).toBe(true);
       });
 
