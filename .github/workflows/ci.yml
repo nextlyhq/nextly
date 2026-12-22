@@ -3519,6 +3519,29 @@ jobs:
           pnpm exec vitest run --dir scripts --reporter=verbose
           scripts/cli-entry.cli.test.mjs
 
+      # The scripts `nextly completion` prints are each parsed by their own shell. The runners
+      # carry bash and PowerShell; zsh and fish are installed here, on Linux. A failed install is
+      # tried once more after refreshing the package lists, then fails this step by name, apart
+      # from the tests. NEXTLY_REQUIRE_SHELLS makes a shell it names that is still missing fail
+      # its test rather than skip it, so a lost install can't read as a pass.
+      - name: Install zsh and fish for the completion script suite
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: |
+          sudo apt-get install -y --no-install-recommends zsh fish || {
+            echo "Installing zsh and fish failed; refreshing the package lists and trying once more."
+            sleep 10
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends zsh fish
+          }
+
+      - name: Completion script suite (each script parses in its shell)
+        if: ${{ !cancelled() }}
+        env:
+          NEXTLY_REQUIRE_SHELLS: ${{ runner.os == 'Linux' && 'bash zsh fish pwsh' || 'pwsh' }}
+        run: >
+          pnpm --filter nextly exec vitest run --reporter=verbose
+          src/cli/__tests__/completion-scripts-parse.test.ts
+
   # `nextly --version`, `nextly --help`, an unknown command and every command's
   # `--help` answer within 500 ms: the median of 10 runs of the built bin,
   # started with node directly on this runner (scripts/check-cli-startup.mjs).
