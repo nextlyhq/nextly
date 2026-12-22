@@ -1,12 +1,18 @@
 import { describe, expect, it } from "vitest";
 
+import type { UnitAddress } from "../pipeline/unit-address";
+
 import {
   byQueueOrder,
   classifyQueueFields,
   decodeQueueCursor,
+  defaultTextOf,
   encodeQueueCursor,
+  hasNestedTexts,
+  queueUnitState,
   readableInRead,
   standsAfter,
+  unitLabel,
   type QueueCursor,
 } from "./translation-queue-service";
 
@@ -474,5 +480,101 @@ describe("the queue's field classification", () => {
       labelOf: name => (name === "metaTitle" ? "Meta title" : name),
     });
     expect(fields[0].label).toBe("Meta title");
+  });
+});
+
+describe("a translation unit's state in the queue", () => {
+  it("is missing where it holds nothing and the default language holds text", () => {
+    expect(queueUnitState({ value: "" }, "Hello", "missing")).toBe("missing");
+    expect(queueUnitState({ value: null }, "Hello", "all")).toBe("missing");
+  });
+
+  it("is no work where the default language holds nothing either", () => {
+    expect(queueUnitState({ value: "" }, "", "all")).toBeNull();
+    expect(queueUnitState({ value: undefined }, undefined, "all")).toBeNull();
+  });
+
+  it("is out of date where its record says so, whatever it holds", () => {
+    expect(
+      queueUnitState({ value: "Hallo", outOfDate: true }, "Hello", "outOfDate")
+    ).toBe("outOfDate");
+  });
+
+  it("is kept only under the work asked for", () => {
+    expect(queueUnitState({ value: "" }, "Hello", "outOfDate")).toBeNull();
+    expect(
+      queueUnitState({ value: "x", outOfDate: true }, "Hello", "missing")
+    ).toBeNull();
+  });
+
+  it("is not missing where a draft stands in for its field", () => {
+    expect(queueUnitState({ value: "" }, "Hello", "all", true)).toBeNull();
+  });
+});
+
+describe("a unit's default-language text", () => {
+  const address: UnitAddress = [{ field: "seo" }, { field: "description" }];
+
+  it("is read at the unit's place in the default language's value", () => {
+    expect(
+      defaultTextOf(
+        { seo: { en: { description: "How", headline: "H" }, de: {} } },
+        "en",
+        address
+      )
+    ).toBe("How");
+  });
+
+  it("is nothing where the read left the default language out", () => {
+    expect(defaultTextOf({ seo: { de: {} } }, "en", address)).toBeUndefined();
+  });
+
+  it("is nothing where the read withheld the text inside the value", () => {
+    // The group is there and the text is not: the read left it out.
+    expect(
+      defaultTextOf({ seo: { en: { headline: "H" } } }, "en", address)
+    ).toBeUndefined();
+  });
+});
+
+describe("a unit's label", () => {
+  const fields = [
+    {
+      name: "seo",
+      label: "SEO",
+      type: "group",
+      fields: [{ name: "description", label: "Description" }],
+    },
+    { name: "steps", type: "repeater", fields: [{ name: "label" }] },
+  ];
+
+  it("joins the labels on the way down", () => {
+    expect(
+      unitLabel(fields, [{ field: "seo" }, { field: "description" }])
+    ).toBe("SEO › Description");
+  });
+
+  it("passes over a row and shows a field with no label by its name", () => {
+    expect(
+      unitLabel(fields, [{ field: "steps" }, { row: "r1" }, { field: "label" }])
+    ).toBe("steps › label");
+  });
+});
+
+describe("whether a kind's texts nest", () => {
+  it("is so for a group, a repeater, a component or a blocks field", () => {
+    for (const type of ["group", "repeater", "component", "json"]) {
+      expect(hasNestedTexts([{ name: "x", type }])).toBe(true);
+    }
+  });
+
+  it("is not so for top-level texts alone", () => {
+    expect(
+      hasNestedTexts([
+        { name: "title", type: "text" },
+        { name: "body", type: "richText" },
+      ])
+    ).toBe(false);
+    expect(hasNestedTexts(undefined)).toBe(false);
   });
 });

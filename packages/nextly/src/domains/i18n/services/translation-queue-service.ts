@@ -14,8 +14,13 @@
  */
 
 import { isBlank } from "../companion-join";
+import type { TranslationUnit } from "../pipeline/document-units";
+import type { UnitAddress } from "../pipeline/unit-address";
+import { unitValueIn, unitWithheld } from "../pipeline/unit-value";
 import type {
   QueueField,
+  QueueUnit,
+  QueueUnitState,
   TranslationQueueWork,
 } from "../translation-queue-states";
 
@@ -281,4 +286,149 @@ export function classifyQueueFields(args: {
     fields.push(field);
   }
   return fields;
+}
+
+/**
+ * A translation unit's state in the queue, or `null` where it is no work asked for.
+ *
+ * - `outOfDate`: its record says the text it was made from moved since.
+ * - `missing`: it holds no text in the worked-on language while the default language holds one,
+ *   by the same non-blank rule the per-field classification reads. A blank source is not missing
+ *   work.
+ *
+ * The unit itself comes from the units read, which lists only the texts the caller may read; the
+ * default-language text is the caller's too ({@link defaultTextOf}).
+ */
+export function queueUnitState(
+  unit: Pick<TranslationUnit, "value" | "outOfDate">,
+  defaultText: unknown,
+  work: TranslationQueueWork,
+  /** Whether a draft stands in for the text's field in the worked-on language. */
+  drafted = false
+): QueueUnitState | null {
+  // A text a draft holds is not missing: someone has words waiting to go live there.
+  const state: QueueUnitState | null =
+    unit.outOfDate === true
+      ? "outOfDate"
+      : !drafted && isBlank(unit.value) && !isBlank(defaultText)
+        ? "missing"
+        : null;
+  if (state === null) return null;
+  return work === "all" || work === state ? state : null;
+}
+
+/**
+ * The text at `address` in the default language, as the caller's read of every language holds
+ * it (`perLanguage`, the read's `_allLocales`): nothing where the read left it out, so a text the
+ * caller may not read there is never a source to be missing from.
+ */
+export function defaultTextOf(
+  perLanguage: Readonly<Record<string, Readonly<Record<string, unknown>>>>,
+  defaultLocale: string,
+  address: UnitAddress
+): unknown {
+  const field = address[0].field;
+  const values = perLanguage[field];
+  if (values === undefined || !Object.hasOwn(values, defaultLocale)) {
+    return undefined;
+  }
+  const held = { [field]: values[defaultLocale] };
+  if (unitWithheld(held, address)) return undefined;
+  const at = unitValueIn(held, address);
+  return at.found ? at.value : undefined;
+}
+
+/** A schema field, as far as its name, label and nested fields are read here. */
+interface SchemaField {
+  name?: unknown;
+  label?: unknown;
+  fields?: unknown;
+}
+
+/**
+ * The labels of the fields on the way down to a unit, joined: "SEO › Description". A row or a
+ * block on the way names no label of its own; a field the schema does not name is shown by its
+ * name.
+ */
+export function unitLabel(
+  fields: readonly unknown[] | undefined,
+  address: UnitAddress
+): string {
+  const labels: string[] = [];
+  let level: readonly unknown[] = fields ?? [];
+  for (const segment of address) {
+    if (!("field" in segment)) continue;
+    const found = level.find(
+      (f): f is SchemaField =>
+        typeof f === "object" &&
+        f !== null &&
+        (f as SchemaField).name === segment.field
+    );
+    const label = found?.label;
+    labels.push(
+      typeof label === "string" && label.trim() !== "" ? label : segment.field
+    );
+    level = Array.isArray(found?.fields) ? (found.fields as unknown[]) : [];
+  }
+  return labels.join(" › ");
+}
+
+/**
+ * The queue's units of one document: its translation units that are the work asked for, each
+ * with its state and label. The units are the units read's own answer, so the queue lists no text
+ * that read would not, and every text that read marks missing or out of date.
+ */
+export function queueUnitsOf(args: {
+  units: readonly TranslationUnit[];
+  work: TranslationQueueWork;
+  defaultLocale: string;
+  perLanguage: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
+  fields: readonly unknown[] | undefined;
+  /** The top-level fields a draft stands in for in the worked-on language. */
+  drafted?: ReadonlySet<string>;
+}): QueueUnit[] {
+  const out: QueueUnit[] = [];
+  for (const unit of args.units) {
+    const state = queueUnitState(
+      unit,
+      defaultTextOf(args.perLanguage, args.defaultLocale, unit.address),
+      args.work,
+      args.drafted?.has(unit.address[0].field) ?? false
+    );
+    if (state === null) continue;
+    out.push({
+      path: unit.path,
+      label: unitLabel(args.fields, unit.address),
+      state,
+      // A missing text has no value here to have come from anywhere: the
+      // record a text without one of its own inherits is its field's.
+      ...(state === "missing" || unit.origin === undefined
+        ? {}
+        : { origin: unit.origin }),
+    });
+  }
+  return out;
+}
+
+/** The field types whose value holds texts of their own: a group, a row, a component, blocks. */
+const NESTING_TYPES = new Set(["group", "repeater", "component", "json"]);
+
+/**
+ * Whether a kind's fields hold translatable texts below the top level: a group, a repeater, a
+ * component or a blocks field among them.
+ *
+ * The queue's SQL condition compares each top-level field's value whole, so a text missing inside
+ * one of these, beside others that are written, is invisible to it. For such a kind the queue
+ * reads its documents without that condition and lets each document's units decide its work. A
+ * kind counted here that holds no nested text costs reads, never a wrong answer.
+ */
+export function hasNestedTexts(
+  fields: readonly unknown[] | undefined
+): boolean {
+  return (fields ?? []).some(
+    field =>
+      typeof field === "object" &&
+      field !== null &&
+      NESTING_TYPES.has(String((field as { type?: unknown }).type))
+  );
 }

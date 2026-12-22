@@ -34,6 +34,7 @@ import {
   mayUpdateInEach,
   type TranslatedDocument,
 } from "../domains/i18n/pipeline/document-access";
+import { translationUnits } from "../domains/i18n/pipeline/units";
 import {
   documentLanguageKey,
   fieldProvenanceOf,
@@ -47,6 +48,8 @@ import {
   classifyQueueFields,
   decodeQueueCursor,
   encodeQueueCursor,
+  hasNestedTexts,
+  queueUnitsOf,
   readableInRead,
   type QueueCursor,
 } from "../domains/i18n/services/translation-queue-service";
@@ -66,6 +69,7 @@ import {
 import {
   TRANSLATION_QUEUE_WORK,
   type QueueDocument,
+  type QueueUnit,
   type TranslationQueueResponse,
   type TranslationQueueWork,
 } from "../domains/i18n/translation-queue-states";
@@ -259,6 +263,22 @@ function draftedByPendingChange(
  * collection's row and a Single's document are classified, so neither drifts
  * from the other.
  */
+/**
+ * The fields of `locale` a draft stands in for, in the document: its held drafts where they were
+ * read, else the fields its language's pending change leaves blank. One answer for the fields and
+ * the units alike, so a text a draft holds is missing work for neither.
+ */
+function draftedFieldsOf(
+  doc: Record<string, unknown>,
+  locale: string,
+  drafted: Record<string, FieldAnswer> | undefined
+): Record<string, FieldAnswer> | undefined {
+  return (
+    drafted ??
+    draftedByPendingChange(perLanguageOf(doc), locale, overviewOf(doc, locale))
+  );
+}
+
 function fieldsOfDocument(args: {
   work: TranslationQueueWork;
   locale: string;
@@ -277,8 +297,8 @@ function fieldsOfDocument(args: {
   labelOf: (name: string) => string;
 }): ReturnType<typeof classifyQueueFields> {
   const { work, locale, defaultLocale, doc, drafted, labelOf } = args;
-  const overview = overviewOf(doc, locale);
   const perLanguage = perLanguageOf(doc);
+  const overview = overviewOf(doc, locale);
   return classifyQueueFields({
     work,
     locale,
@@ -288,7 +308,7 @@ function fieldsOfDocument(args: {
     // row: what it kept beside the row is what the caller may read.
     mayRead: readableInRead(perLanguage),
     provenance: overview?.fields,
-    drafted: drafted ?? draftedByPendingChange(perLanguage, locale, overview),
+    drafted: draftedFieldsOf(doc, locale, drafted),
     documentOutOfDate: overview?.stale === true,
     labelOf,
   });
@@ -377,6 +397,51 @@ function companionFor(
  *   - limit:  1..200 (default: 50) — at most this many documents per source per page
  *   - cursor: the previous answer's `meta.nextCursor`, as it was given
  */
+/**
+ * One document's queue units: its translation units, read as the caller by the units read, that
+ * are the work asked for. The same reading the translation page lists a document's texts by, so a
+ * text inside a group, a row or a component is a unit of its own and one the caller may not read
+ * is none. `null` where the read failed: the source is then named as not consulted, as any failed
+ * read of it is, and no document of it reads as having no work.
+ */
+async function unitsOfDocument(args: {
+  document: TranslatedDocument;
+  caller: ReadCaller;
+  request: Request;
+  locale: string;
+  work: TranslationQueueWork;
+  defaultLocale: string;
+  /** The queue's own read of the document, every language beside it. */
+  doc: Record<string, unknown>;
+  fields: readonly unknown[] | undefined;
+  /** The fields a draft stands in for ({@link draftedFieldsOf}). */
+  drafted: Record<string, FieldAnswer> | undefined;
+}): Promise<QueueUnit[] | null> {
+  try {
+    const { units } = await translationUnits(
+      args.document,
+      {
+        user: args.caller.user,
+        ...(args.caller.authenticatedScope === undefined
+          ? {}
+          : { authenticatedScope: args.caller.authenticatedScope }),
+        request: args.request,
+      },
+      { locale: args.locale }
+    );
+    return queueUnitsOf({
+      units,
+      work: args.work,
+      defaultLocale: args.defaultLocale,
+      perLanguage: perLanguageOf(args.doc),
+      fields: args.fields,
+      drafted: new Set(Object.keys(args.drafted ?? {})),
+    });
+  } catch {
+    return null;
+  }
+}
+
 export const getTranslationQueue = withErrorHandler(async (req: Request) => {
   const { auth, searchParams, requested } = await authenticatedLocaleRead(
     req,
@@ -454,6 +519,7 @@ export const getTranslationQueue = withErrorHandler(async (req: Request) => {
         };
       }
       const record = bySlug.get(coll.slug);
+      const nested = hasNestedTexts(record?.fields);
       const result = await handler
         .listEntries({
           collectionName: coll.slug,
@@ -466,8 +532,11 @@ export const getTranslationQueue = withErrorHandler(async (req: Request) => {
           // re-check, as the worklist's read does. The read that follows still
           // applies the collection's field-level rules against the real user.
           routeAuthorized: true,
-          // The queue's own condition, which no caller's filter can carry.
-          translationQueueFilter: { locale, work },
+          // The queue's own condition, which no caller's filter can carry. A
+          // kind whose texts nest is read without it: the condition compares
+          // each top-level value whole and cannot see a text missing inside
+          // one, so each document's units decide its work instead.
+          ...(nested ? {} : { translationQueueFilter: { locale, work } }),
           ...(position === undefined
             ? {}
             : { where: seekAfter(position) as never }),
@@ -576,6 +645,7 @@ export const getTranslationQueue = withErrorHandler(async (req: Request) => {
         };
       }
       const documents: QueueDocument[] = [];
+      let unitsFailed = false;
       for (const doc of docs) {
         const id = worklistId(doc);
         const fields = fieldsOfDocument({
@@ -586,9 +656,28 @@ export const getTranslationQueue = withErrorHandler(async (req: Request) => {
           drafted: shown.get(documentLanguageKey(id, locale)),
           labelOf: name => labelOfField(record?.fields, name),
         });
-        // A document whose only work is in fields the caller may not read has
+        const units = await unitsOfDocument({
+          document: { kind: "collection", slug: coll.slug, id },
+          caller,
+          request: req,
+          locale,
+          work,
+          defaultLocale,
+          doc,
+          fields: record?.fields,
+          drafted: draftedFieldsOf(
+            doc,
+            locale,
+            shown.get(documentLanguageKey(id, locale))
+          ),
+        });
+        if (units === null) {
+          unitsFailed = true;
+          break;
+        }
+        // A document whose only work is in texts the caller may not read has
         // no work here, and is not counted either (see `remaining` below).
-        if (fields.length === 0) continue;
+        if (fields.length === 0 && units.length === 0) continue;
         documents.push({
           kind: "collection",
           collection: coll.slug,
@@ -600,7 +689,19 @@ export const getTranslationQueue = withErrorHandler(async (req: Request) => {
           ),
           updatedAt: worklistUpdatedAt(doc.updatedAt ?? doc.updated_at),
           fields,
+          units,
         });
+      }
+      // A document's units that could not be read are not "no units": the
+      // source is named as unconsulted, as a failed read is.
+      if (unitsFailed) {
+        return {
+          slug: coll.slug,
+          failed: true,
+          documents: [],
+          readCount: 0,
+          remaining: null,
+        };
       }
       const last = rowsRead.last;
       return {
@@ -622,10 +723,14 @@ export const getTranslationQueue = withErrorHandler(async (req: Request) => {
         // caller who may update the document — one standing on a later page
         // is beyond these equalities, and counted, the total would name work
         // no page offers this caller.
+        // A kind read without the queue's condition counts every document
+        // its read finds, work or none, so its total is never shown: this
+        // page's documents stand in for it, as they do for a count refused.
         remaining:
           typeof result.data.totalDocs !== "number"
             ? null
-            : countShowsOnlyReadableWork(coll.slug) &&
+            : !nested &&
+                countShowsOnlyReadableWork(coll.slug) &&
                 !countMayNameHeldDrafts &&
                 documents.length === docs.length &&
                 docs.length === rowsRead.count
@@ -653,6 +758,7 @@ export const getTranslationQueue = withErrorHandler(async (req: Request) => {
     done: cursor?.singlesDone ?? [],
     adapter,
     provenancePresent,
+    request: req,
   });
 
   // A collection whose stamp-column probe failed was not read, and nothing was
@@ -879,6 +985,8 @@ async function singleWork(args: {
   done: readonly string[];
   adapter: ReturnType<typeof getAdapterFromDI>;
   provenancePresent: boolean;
+  /** The request asked, which the units read is asked with. */
+  request: Request;
 }): Promise<{
   documents: QueueDocument[];
   failed: string[];
@@ -894,6 +1002,7 @@ async function singleWork(args: {
     done,
     adapter,
     provenancePresent,
+    request,
   } = args;
   const registry = getService("singleRegistryService");
   const singleEntries = getService("singleEntryService");
@@ -1045,7 +1154,26 @@ async function singleWork(args: {
         drafted: shown.get(documentLanguageKey(id, locale)),
         labelOf: name => labelOfField(single.fields, name),
       });
-      if (fields.length === 0) return null;
+      const units = await unitsOfDocument({
+        document: { kind: "single", slug: single.slug },
+        caller,
+        request,
+        locale,
+        work,
+        defaultLocale,
+        doc,
+        fields: single.fields,
+        drafted: draftedFieldsOf(
+          doc,
+          locale,
+          shown.get(documentLanguageKey(id, locale))
+        ),
+      });
+      if (units === null) {
+        failed.push(single.slug);
+        return "failed";
+      }
+      if (fields.length === 0 && units.length === 0) return null;
       return {
         kind: "single",
         collection: single.slug,
@@ -1054,6 +1182,7 @@ async function singleWork(args: {
         title: single.label,
         updatedAt: worklistUpdatedAt(doc.updatedAt ?? doc.updated_at),
         fields,
+        units,
       };
     }
   );

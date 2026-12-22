@@ -46,6 +46,31 @@ export interface QueueField {
 }
 
 /** One document's work in one language, as the queue's answer carries it. */
+/**
+ * The state a queue unit can be in: its text is absent in the worked-on language while the
+ * default language holds one, or its record says the text it was made from moved since.
+ *
+ * @experimental
+ */
+export type QueueUnitState = "missing" | "outOfDate";
+
+/**
+ * One translatable text of one document, at any depth: a top-level field's text, or one inside
+ * a group, a repeater row or a component, named by its path. The units are the document's
+ * translation units (as the units read answers them) that are missing or out of date.
+ *
+ * @experimental
+ */
+export interface QueueUnit {
+  /** The text's path: the way down to it from the document's field, a row by its saved id. */
+  path: string;
+  /** The labels of the fields on the way down, for a person reading the list. */
+  label: string;
+  state: QueueUnitState;
+  /** Where the text in the worked-on language came from, where that is recorded. */
+  origin?: string;
+}
+
 export interface QueueDocument {
   kind: "collection" | "single";
   collection: string;
@@ -54,6 +79,13 @@ export interface QueueDocument {
   title: string;
   updatedAt: string;
   fields: QueueField[];
+  /**
+   * Each missing or out-of-date text of the document, at any depth, by the same reading the
+   * document's translation units are read by.
+   *
+   * @experimental
+   */
+  units?: QueueUnit[];
 }
 
 /**

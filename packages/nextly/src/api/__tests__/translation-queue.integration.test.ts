@@ -533,9 +533,10 @@ describe("the translation queue, per field", () => {
     await adapter.executeQuery(
       `UPDATE dc_pages SET updated_at = 1767225590 WHERE id = '${middle}'`
     );
-    // A read hook hands each page back oldest first.
+    // A read hook hands each page back oldest first. A read of one document
+    // (the queue reads each listed document's texts) is handed back as it is.
     const turnAround: HookHandler = ctx =>
-      [...(ctx.data as Record<string, unknown>[])].reverse();
+      Array.isArray(ctx.data) ? [...ctx.data].reverse() : ctx.data;
     registerHook("afterRead", "pages", turnAround);
 
     try {
@@ -571,9 +572,10 @@ describe("the translation queue, per field", () => {
     await adapter.executeQuery(
       `UPDATE dc_pages SET updated_at = 1767225590 WHERE id = '${middle}'`
     );
-    // A read hook hands back only the first row of each page.
+    // A read hook hands back only the first row of each page. A read of one
+    // document is handed back as it is.
     const firstOnly: HookHandler = ctx =>
-      (ctx.data as Record<string, unknown>[]).slice(0, 1);
+      Array.isArray(ctx.data) ? ctx.data.slice(0, 1) : ctx.data;
     registerHook("afterRead", "pages", firstOnly);
 
     try {
