@@ -22,6 +22,7 @@ import { SLUG_PATTERN } from "../shared/slug-pattern";
 import {
   DOORS,
   RISK_LEVELS,
+  SECRET_NOT_READ,
   SHARED_EXIT_CODES,
   type OperationDefinition,
   type OperationEffects,
@@ -1054,9 +1055,43 @@ async function examplesProblems(op: OperationDefinition): Promise<string[]> {
       continue;
     }
     const problem = exampleResultProblem(example.summary, result);
-    if (problem) problems.push(problem);
+    if (problem) {
+      problems.push(problem);
+      continue;
+    }
+    const dryRunProblem = await dryRunPlaceholderProblem(op, example);
+    if (dryRunProblem) problems.push(dryRunProblem);
   }
   return problems;
+}
+
+/**
+ * Why `example`, with each secret field holding what a dry run sends in its place
+ * (`SECRET_NOT_READ`), no longer parses, on an operation with a dry run: a schema that refuses
+ * the placeholder (a minimum length, a pattern) would refuse every dry run of it, whatever the
+ * secret. Asked of the input schema itself, with an example that parses otherwise.
+ */
+async function dryRunPlaceholderProblem(
+  op: OperationDefinition,
+  example: OperationDefinition["examples"][number]
+): Promise<string | undefined> {
+  const secrets = op.secretInputs ?? [];
+  if (op.dryRun !== true || secrets.length === 0 || !isObject(example.input)) {
+    return undefined;
+  }
+  const input: Record<string, unknown> = { ...example.input };
+  for (const secret of secrets) input[secret.field] = SECRET_NOT_READ;
+  const fields = secrets.map(secret => quoted(secret.field)).join(", ");
+  let result: unknown;
+  try {
+    result = await op.input["~standard"].validate(input);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : quoted(error);
+    return `its example "${example.summary}" could not be checked with its secret inputs (${fields}) as a dry run sends them: ${reason}`;
+  }
+  return isObject(result) && "issues" in result && result.issues !== undefined
+    ? `its secret inputs (${fields}) refuse ${quoted(SECRET_NOT_READ)}, what a dry run sends in their place (checked with example "${example.summary}"), so every dry run of it would be refused`
+    : undefined;
 }
 
 /**

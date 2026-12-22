@@ -145,6 +145,14 @@ export interface OperationToolNameAlias {
 }
 
 /**
+ * What a secret field holds on a dry run, which reads no secret and sends none: a placeholder,
+ * never a value anyone gave. A dry-run operation's input schema must accept it in each secret
+ * field, which the start-up checks hold, or every dry run of it would be refused.
+ * @experimental
+ */
+export const SECRET_NOT_READ = "(not read on a dry run)";
+
+/**
  * An input field that carries a secret, and the environment variable its command reads it from
  * (`secretInputs`).
  * @experimental
@@ -530,7 +538,9 @@ export interface OperationDefinition<
    * list: it reads the field from standard input (`--<field>-stdin`) or from the environment
    * variable named here, and refuses it anywhere else, without echoing it. A door never holds such
    * a run for a person's approval (the request would keep the secret), and the chat door never
-   * serves it. Each names a top-level text field of the input. Left out on every other operation.
+   * serves it. Each names a top-level text field of the input. On an operation with a dry run,
+   * each field must accept `SECRET_NOT_READ`, what a dry run sends in its place. Left out on every
+   * other operation.
    * @experimental
    */
   readonly secretInputs?: readonly OperationSecretInput[];

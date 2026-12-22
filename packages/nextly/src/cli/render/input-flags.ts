@@ -24,9 +24,10 @@ import { readFileSync } from "node:fs";
 import { InvalidArgumentError, Option, type Command } from "commander";
 
 import { NextlyError } from "../../errors/nextly-error";
-import type {
-  OperationDefinition,
-  OperationSecretInput,
+import {
+  SECRET_NOT_READ,
+  type OperationDefinition,
+  type OperationSecretInput,
 } from "../../operations/definition";
 
 /** The help line of `--data`, and of each field flag, by its field. */
@@ -36,13 +37,6 @@ export const INPUT_FLAG_HELP = Object.freeze({
   secret: (name: string, env: string): string =>
     `Read "${name}" from standard input (it is secret: never a flag or in --data; ${env} works too)`,
 });
-
-/**
- * What a secret field holds on a dry run, which reads no secret and sends
- * none: a placeholder, never a value anyone gave.
- * @experimental
- */
-export const SECRET_NOT_READ = "(not read on a dry run)";
 
 /** The kinds of value a field flag takes. */
 type FieldKind = "string" | "number" | "boolean";
