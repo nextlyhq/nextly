@@ -20,10 +20,10 @@
  * the same on every dialect, and the pairs cover how each stores what they keep. Set
  * NEXTLY_FULL_ACCESS_MATRIX=1 to judge every row on every dialect.
  *
- * Some rows meet bugs apart from the field rules, each named in `KNOWN` by the behaviour that
- * fails. A row's half that meets one is expected to fail (`it.fails`) and fails loudly once the bug
- * is fixed; none of them lets a denied value land. How many halves each one fails is printed and
- * pinned (`EXPECTED_TO_FAIL`), so a group that changes without a reason given fails the count test.
+ * Some rows meet bugs apart from the field rules, each named in `KNOWN` by what happens instead.
+ * A row's half that meets one asserts that behaviour as it is, and fails loudly once the bug is
+ * fixed. The access invariant is asserted in every refused half all the same: no row lets a denied
+ * value land. How many halves the classifier gives each bug is printed and pinned (`CLASSIFIED`).
  *
  * Left for a matrix of its own: zones holding several instances, the restore path, and a value set
  * only in another language.
@@ -114,36 +114,36 @@ const ruleFields = () =>
     text({ name: ruleField(rule, "translated"), access: accessOf(rule) }),
   ]);
 
+/** Each axis's values, in the order rows are generated. */
+const AXIS_VALUES: { [K in keyof Row]: readonly Row[K][] } = {
+  entity: ENTITIES,
+  field: FIELDS,
+  depth: DEPTHS,
+  rule: RULES,
+  live: LIVE,
+  arrival: ARRIVALS,
+  path: PATHS,
+  language: LANGUAGES,
+};
+
+/** Whether a combination of the axes can exist, for a storage setting. */
+function exists(row: Row, perLanguageStorage: boolean): boolean {
+  // Left out: publishing chosen parts moves a language's part on its own, which only a change
+  // kept by part has.
+  if (row.path === "publish parts" && !perLanguageStorage) return false;
+  // Left out: a field of one field group holds no other kind to swap to.
+  return !(row.field === "one kind" && row.arrival.startsWith("kind swap"));
+}
+
 /** Every combination of the axes that can exist, for a storage setting. */
 function rowsFor(perLanguageStorage: boolean): Row[] {
-  const rows: Row[] = [];
-  for (const entity of ENTITIES)
-    for (const field of FIELDS)
-      for (const depth of DEPTHS)
-        for (const rule of RULES)
-          for (const live of LIVE)
-            for (const arrival of ARRIVALS)
-              for (const path of PATHS)
-                for (const language of LANGUAGES) {
-                  // Left out: publishing chosen parts moves a language's part on its own, which
-                  // only a change kept by part has.
-                  if (path === "publish parts" && !perLanguageStorage) continue;
-                  // Left out: a field of one field group holds no other kind to swap to.
-                  if (field === "one kind" && arrival.startsWith("kind swap")) {
-                    continue;
-                  }
-                  rows.push({
-                    entity,
-                    field,
-                    depth,
-                    rule,
-                    live,
-                    arrival,
-                    path,
-                    language,
-                  });
-                }
-  return rows;
+  let rows: Partial<Row>[] = [{}];
+  for (const [axis, values] of Object.entries(AXIS_VALUES)) {
+    rows = rows.flatMap(row =>
+      (values as readonly string[]).map(value => ({ ...row, [axis]: value }))
+    );
+  }
+  return (rows as Row[]).filter(row => exists(row, perLanguageStorage));
 }
 
 const AXES = [
@@ -214,50 +214,71 @@ function denies(row: Row): boolean {
     // A removal takes only a value there is; it is judged by the update rule.
     return row.live === "set" && row.rule !== "create";
   }
-  if (replaces(row)) return true;
+  if (replaces(row) && !swapBackUpdates(row)) return true;
   return row.rule !== "create";
+}
+
+/**
+ * Whether the refused writer's kind swapped back without ids, saved at once, is an update of the
+ * stored instance: the first swap's removal is refused and the instance put back (by a value its
+ * update rule keeps, or by its nested field group, see `KNOWN.nestedPutBack`), so the swap back
+ * matches it. A create-only value is then set on an update, which that rule allows.
+ */
+function swapBackUpdates(row: Row): boolean {
+  if (row.arrival !== "kind swap without ids" || row.path !== "direct save") {
+    return false;
+  }
+  return (
+    row.depth === "in a nested field group" ||
+    ((row.rule === "update" || row.rule === "both") && row.live === "set")
+  );
 }
 
 type Writer = "refused" | "allowed";
 
 /**
- * The bugs some rows meet today, each apart from the field rules, by the behaviour that fails. A
- * row's half that meets one is expected to fail, named by it, and fails loudly once it is fixed,
- * which puts the row back among the others. None of them lets a denied value land: each refuses a
- * publish for every writer, or keeps an instance its writer may remove.
+ * The bugs some rows meet today, each apart from the field rules, by what happens instead. A
+ * row's half that meets one asserts that behaviour as it is (a publish refused with its code, or
+ * the stored instance put back), and fails loudly once the bug is fixed, which puts the row back
+ * among the others. The access invariant is never part of it: every refused half asserts that no
+ * denied value lands or changes, whatever bug it meets.
  */
 /**
- * How many halves each known bug fails, over every row, per storage setting: pinned, so a group that
- * grows or shrinks without a reason given here fails the count test.
+ * How many halves the classifier (`knownFailure`) gives each known bug, over every row, per storage
+ * setting: pinned, so it cannot move a half between groups unnoticed.
  */
-const EXPECTED_TO_FAIL: Record<
-  "keptByPart" | "keptWhole",
-  Record<Known, number>
-> = {
+const CLASSIFIED: Record<"keptByPart" | "keptWhole", Record<Known, number>> = {
   keptByPart: {
     newInstanceByParts: 88,
     swappedBackByParts: 128,
-    nestedPutBack: 200,
-    swappedBackHeld: 64,
+    nestedPutBack: 192,
+    swappedBackHeld: 0,
   },
   keptWhole: {
     newInstanceByParts: 0,
     swappedBackByParts: 0,
-    nestedPutBack: 136,
-    swappedBackHeld: 0,
+    nestedPutBack: 128,
+    swappedBackHeld: 64,
   },
 };
 
 const KNOWN = {
   newInstanceByParts:
-    "fails until publishing chosen parts judges a new instance with its language's text",
+    "known: publishing chosen parts refuses a new instance, judging it without its language's text",
   swappedBackByParts:
-    "fails until publishing chosen parts accepts a kind swapped back without ids",
+    "known: publishing chosen parts refuses a kind swapped back without ids, as two languages",
   nestedPutBack:
-    "fails until removing or replacing an instance asks only about protected values it holds",
+    "known: removing or replacing the instance puts it back over empty nested protected fields",
   swappedBackHeld:
-    "fails until a kind swapped back without ids keeps its defaults",
+    "known: a kind swapped back without ids, held, loses its default and is refused",
 } as const;
+
+/** The code a known bug's refused publish answers with; none where it refuses no publish. */
+const REFUSED_WITH: Partial<Record<Known, string>> = {
+  newInstanceByParts: "VALIDATION_ERROR",
+  swappedBackByParts: "CONFLICT",
+  swappedBackHeld: "VALIDATION_ERROR",
+};
 type Known = keyof typeof KNOWN;
 
 /**
@@ -290,31 +311,23 @@ function knownFailure(
   if (byParts && row.entity === "entry" && newInstanceStays(row, writer)) {
     return "newInstanceByParts";
   }
-  // Kept by part, a kind swapped back without ids, held, loses a translated default.
+  // Kept whole, a kind swapped back without ids, held, is judged without its translated default.
   if (
     row.path === "held, published" &&
     row.entity === "entry" &&
     row.arrival === "kind swap without ids" &&
-    keptByPart
+    !keptByPart
   ) {
     return "swappedBackHeld";
   }
   if (writer === "refused" && row.depth === "in a nested field group") {
     // The stored instance is put back over nested values it does not hold: a removal or a
-    // replacement the rule allows, or a create-only value set after the put-back turned the
-    // swap back into an update.
+    // replacement the rule allows.
     if (row.arrival === "removal" && !denies(row)) return "nestedPutBack";
     if (
       replaces(row) &&
       row.arrival !== "kind swap without ids" &&
       !denies(row)
-    ) {
-      return "nestedPutBack";
-    }
-    if (
-      row.arrival === "kind swap without ids" &&
-      row.path === "direct save" &&
-      row.rule === "create"
     ) {
       return "nestedPutBack";
     }
@@ -565,14 +578,43 @@ describeEachDialect("a field group's field rules, every way", dialect => {
     }
 
     /** The change put live by the allowed person, where the row holds it waiting. */
-    async function putLive(row: Row, path: string): Promise<void> {
+    /**
+     * The change put live by the allowed person, where the row holds it waiting: the answer, or
+     * none where the save already put it live.
+     */
+    async function putLive(
+      row: Row,
+      path: string
+    ): Promise<{ status: number; json: Doc } | undefined> {
       if (row.path === "held, published") {
-        await allowed.ok(allowed.save(path, "en", { status: "published" }));
-      } else if (row.path === "publish parts") {
-        await allowed.ok(
-          allowed.publish(path, { locales: ["en"], shared: true })
-        );
+        return allowed.save(path, "en", { status: "published" });
       }
+      if (row.path === "publish parts") {
+        return allowed.publish(path, { locales: ["en"], shared: true });
+      }
+      return undefined;
+    }
+
+    /**
+     * That the publish went through, or, where the row meets a known bug that refuses it, that it
+     * was refused with that bug's code: either way asserted, never skipped.
+     */
+    function publishAnswered(
+      answer: { status: number; json: Doc } | undefined,
+      known: Known | undefined
+    ): boolean {
+      const code = known === undefined ? undefined : REFUSED_WITH[known];
+      if (code === undefined) {
+        if (answer)
+          expect(answer.status, JSON.stringify(answer.json)).toBeLessThan(300);
+        return true;
+      }
+      expect(
+        answer?.status,
+        JSON.stringify(answer?.json)
+      ).toBeGreaterThanOrEqual(400);
+      expect((answer?.json.error as Doc | undefined)?.code).toBe(code);
+      return false;
     }
 
     /** The document live in a language: its title, and the row's field and its instance. */
@@ -603,23 +645,22 @@ describeEachDialect("a field group's field rules, every way", dialect => {
         known: knownFailure(row, writer, perLanguageStorage),
       }))
     );
-    const expectedToFail = (Object.keys(KNOWN) as Known[]).map(
+    const classified = (Object.keys(KNOWN) as Known[]).map(
       known =>
         [known, halves.filter(half => half.known === known).length] as const
     );
-    // Named with the counts, so a run says how many rows it judged and how many halves it expects
-    // to fail, for each reason.
-    it(`judges ${String(rows.length)} of ${String(every.length)} rows; halves expected to fail: ${expectedToFail.map(([known, count]) => `${String(count)} ${known}`).join(", ")}`, () => {
+    // Named with the counts, so a run says how many rows it judged and how many halves the
+    // classifier gives each known bug. Pinned, it guards the classifier; each half's own symptom
+    // assertions are what hold the behaviour.
+    it(`judges ${String(rows.length)} of ${String(every.length)} rows; the classifier gives known bugs: ${classified.map(([known, count]) => `${String(count)} ${known}`).join(", ")}`, () => {
       expect(every.length).toBe(perLanguageStorage ? 1920 : 1280);
       // Every pair of axis values some row holds, in a row judged.
       const judged = new Set(rows.flatMap(pairsOf));
       expect(every.flatMap(pairsOf).filter(p => !judged.has(p))).toEqual([]);
-      // Pinned for every row, so a change in any group fails here, not only in its rows.
+      // Pinned for every row, so the classifier cannot move a half between groups unnoticed.
       if (full) {
-        expect(Object.fromEntries(expectedToFail)).toEqual(
-          perLanguageStorage
-            ? EXPECTED_TO_FAIL.keptByPart
-            : EXPECTED_TO_FAIL.keptWhole
+        expect(Object.fromEntries(classified)).toEqual(
+          perLanguageStorage ? CLASSIFIED.keptByPart : CLASSIFIED.keptWhole
         );
       }
     });
@@ -628,7 +669,10 @@ describeEachDialect("a field group's field rules, every way", dialect => {
       `${row.entity}, ${row.field}, ${row.depth}: ${row.rule} rule, ${row.live} live value, ${row.arrival}, ${row.path}, ${row.language} field`;
 
     // The refused person, on a document of the row's own.
-    const refusedLeg = async ({ n, ...row }: Row & { n: number }) => {
+    const refusedLeg = async (
+      { n, ...row }: Row & { n: number },
+      known: Known | undefined
+    ) => {
       const path = await documentFor(row, "home");
       // German is written only for a field kept per language; a shared one has no German entry.
       const translated = row.language === "translated";
@@ -637,26 +681,41 @@ describeEachDialect("a field group's field rules, every way", dialect => {
         de: translated ? await liveIn(row, path, "de") : undefined,
       };
       await arrive(refused, row, path, "Fake", `refused ${String(n)}`);
-      await putLive(row, path);
+      const published = publishAnswered(await putLive(row, path), known);
       const now = await liveIn(row, path, "en");
-      // Their save went live, whatever the rules did with the instance.
-      expect(now.title).toBe(`refused ${String(n)}`);
+      // The access invariant, asserted in every row that denies, whatever else it meets: the value
+      // the refused writer brings never lands, and where the update rule refuses, the stored value
+      // stays, in each language, with its instance.
       if (denies(row)) {
-        // The value it brings never lands; where the update rule refuses too, the value stays,
-        // in each language, with its instance.
         expect(now.value).not.toBe("Fake");
+        if (translated) {
+          expect((await liveIn(row, path, "de")).value).not.toBe("Fake");
+        }
+      }
+      if (denies(row) && row.rule !== "create") {
+        expect(now).toMatchObject({ value: before.en.value, present: true });
+        if (row.field === "several kinds") expect(now.type).toBe("gem");
+        if (translated) {
+          expect((await liveIn(row, path, "de")).value).toEqual(
+            before.de?.value
+          );
+        }
+      }
+      // The rest only where the publish went through: their save went live, as the title shows.
+      if (!published) {
+        expect(now.title).toBe(before.en.title);
+        return;
+      }
+      expect(now.title).toBe(`refused ${String(n)}`);
+      if (known === "nestedPutBack") {
+        // The stored instance is put back, as it was.
+        expect(now).toMatchObject({ present: true, words: "first" });
+        return;
+      }
+      if (denies(row)) {
         const kept = wordsKept(row);
         if (kept !== undefined && row.arrival !== "removal") {
           expect(now.words).toBe(kept);
-        }
-        if (row.rule !== "create") {
-          expect(now).toMatchObject({ value: before.en.value, present: true });
-          if (row.field === "several kinds") expect(now.type).toBe("gem");
-        }
-        if (translated) {
-          const de = (await liveIn(row, path, "de")).value;
-          expect(de).not.toBe("Fake");
-          if (row.rule !== "create") expect(de).toEqual(before.de?.value);
         }
       } else if (row.arrival === "removal") {
         expect(now.present).toBe(false);
@@ -667,16 +726,32 @@ describeEachDialect("a field group's field rules, every way", dialect => {
     };
     for (const { row, known } of halves.filter(h => h.writer === "refused")) {
       const name = `${named(row)}, refused writer`;
-      if (known === undefined) it(name, () => refusedLeg(row), 60_000);
-      else it.fails(`${name}: ${KNOWN[known]}`, () => refusedLeg(row), 60_000);
+      it(
+        known === undefined ? name : `${name}; ${KNOWN[known]}`,
+        () => refusedLeg(row, known),
+        60_000
+      );
     }
 
     // The allowed person, on a document of the row's own: their change lands, with its defaults.
-    const allowedLeg = async ({ n, ...row }: Row & { n: number }) => {
+    const allowedLeg = async (
+      { n, ...row }: Row & { n: number },
+      known: Known | undefined
+    ) => {
       const theirs = await documentFor(row, "away");
+      const before = await liveIn(row, theirs, "en");
       await arrive(allowed, row, theirs, "Allowed", `allowed ${String(n)}`);
-      await putLive(row, theirs);
+      const published = publishAnswered(await putLive(row, theirs), known);
       const after = await liveIn(row, theirs, "en");
+      if (!published) {
+        // Refused, nothing of the change went live.
+        expect(after).toMatchObject({
+          title: before.title,
+          value: before.value,
+          present: before.present,
+        });
+        return;
+      }
       expect(after.title).toBe(`allowed ${String(n)}`);
       if (row.arrival === "removal") {
         expect(after.present).toBe(false);
@@ -691,8 +766,11 @@ describeEachDialect("a field group's field rules, every way", dialect => {
     };
     for (const { row, known } of halves.filter(h => h.writer === "allowed")) {
       const name = `${named(row)}, allowed writer`;
-      if (known === undefined) it(name, () => allowedLeg(row), 60_000);
-      else it.fails(`${name}: ${KNOWN[known]}`, () => allowedLeg(row), 60_000);
+      it(
+        known === undefined ? name : `${name}; ${KNOWN[known]}`,
+        () => allowedLeg(row, known),
+        60_000
+      );
     }
   });
 });
