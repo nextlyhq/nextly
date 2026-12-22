@@ -388,5 +388,6 @@
   "AI_SETUP_ENV_VALUE_DIFFERS": "`nextly ai setup` found the provider's key variable already holding another value in the project's environment file, which it never overwrites, so nothing was written.",
   "AI_SETUP_PROVIDER_NEEDS_CONFIG": "`nextly ai setup` was asked for a provider it can't set up with a key alone, or one the site's config doesn't name, so it printed the config to add and changed nothing more.",
   "AI_SETUP_TURNED_OFF": "`nextly ai setup` ran on a site where AI is turned off, by `NEXTLY_AI=off` or `ai: \"off\"` in its config, so nothing was changed.",
-  "AI_SETUP_SITE_HAS_NO_AI": "`nextly ai setup` or `nextly ai status` reached a site that offers no AI settings: it has no AI package, or one older than its settings."
+  "AI_SETUP_SITE_HAS_NO_AI": "`nextly ai setup` or `nextly ai status` reached a site that offers no AI settings: it has no AI package, or one older than its settings.",
+  "AI_SETUP_FLAG_INVALID": "`nextly ai setup` was given a `--role` or `--budget` it can't read, so it stopped before anything was changed."
 }

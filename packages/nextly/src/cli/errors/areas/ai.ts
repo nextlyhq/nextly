@@ -316,6 +316,10 @@ export const AI_CODES = defineCodes({
     cause:
       "`nextly ai setup` was asked for a provider it can't set up with a key alone, or one the site's config doesn't name, so it printed the config to add and changed nothing more.",
   },
+  AI_SETUP_FLAG_INVALID: {
+    cause:
+      "`nextly ai setup` was given a `--role` or `--budget` it can't read, so it stopped before anything was changed.",
+  },
   AI_SETUP_TURNED_OFF: {
     cause:
       '`nextly ai setup` ran on a site where AI is turned off, by `NEXTLY_AI=off` or `ai: "off"` in its config, so nothing was changed.',
@@ -389,6 +393,15 @@ export function aiSetupProviderNeedsConfig(
     what: `${what} Nothing more was changed.`,
     why: "A provider, and the address it is reached at, are named in the site's config: setup fills in keys, role models and a budget, never the config's providers.",
     next: `Add this to nextly.config.ts, then run \`nextly ai setup\` again:\n${lines.join("\n")}`,
+  });
+}
+
+/** A `--role` or `--budget` setup can't read, naming the flag and what it takes. */
+export function aiSetupFlagInvalid(flag: string, takes: string): CliError {
+  return new CliError("AI_SETUP_FLAG_INVALID", {
+    what: `${SETUP} can't read the ${flag} it was given, so nothing was changed.`,
+    why: `${flag} takes ${takes}.`,
+    next: `Give ${flag} as it takes, or leave it out to be asked, then run \`nextly ai setup\` again.`,
   });
 }
 

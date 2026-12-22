@@ -13,6 +13,7 @@ import {
   aiSetupAnswerNeeded,
   aiSetupEnvFileUnsafe,
   aiSetupEnvValueDiffers,
+  aiSetupFlagInvalid,
   aiSetupKeyAsArgument,
   aiSetupKeyShape,
   aiSetupProviderNeedsConfig,
@@ -196,6 +197,11 @@ export const AI_CASES = {
     aiSetupProviderNeedsConfig(
       "azure needs its address or account in the config, which setup doesn't write.",
       providerConfigLines("azure")
+    ),
+  AI_SETUP_FLAG_INVALID: () =>
+    aiSetupFlagInvalid(
+      "--budget",
+      "a dollar amount, such as 20 or 12.50: the monthly site budget in US dollars of estimated cost"
     ),
   AI_SETUP_TURNED_OFF: () => aiSetupTurnedOff(),
   AI_SETUP_SITE_HAS_NO_AI: () =>

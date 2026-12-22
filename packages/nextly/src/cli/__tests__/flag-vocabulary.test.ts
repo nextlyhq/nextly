@@ -65,6 +65,9 @@ const RETIRED: Record<string, string[]> = {
   ],
   prune: ["--force"],
   "generate:widget": ["--force"],
+  // Never offered: declared only so a key given as an argument is refused
+  // naming the flag, where an unknown option's refusal would echo `--key=<key>`.
+  "ai setup": ["--key <key>", "--api-key <key>"],
 };
 
 /** The program's options, every one of which every command accepts. */

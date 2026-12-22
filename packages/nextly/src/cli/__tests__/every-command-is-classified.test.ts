@@ -55,6 +55,8 @@ describe("the local owner rule's classification", () => {
   it("acts as a person for the commands that work on the site's data", () => {
     expect(paths.filter(name => kindOf(name) === "person").sort()).toEqual(
       [
+        "ai setup",
+        "ai status",
         "ai test",
         "events abandon",
         "events report",

@@ -44,8 +44,11 @@ import {
   type SetupDeps,
 } from "../ai-setup";
 
-/** An obviously fake key, never a real provider's. */
-const FAKE_KEY = "sk-FAKE-setup-key-000000000000AbCd";
+/**
+ * An obviously fake key, never a real provider's: random letters after its
+ * prefix, so no run of 8 of its characters is also a word the output says.
+ */
+const FAKE_KEY = "sk-FAKE-q7Zr2xW9mN4pL8vT3bY6cA1d";
 
 const NO_ROLES: AISettingsSummary["roles"] = {
   fast: null,
@@ -389,10 +392,10 @@ describe("nextly ai setup with no one to ask", () => {
     await expect(
       runSetup({ role: ["sideways=x"] }, h.deps)
     ).rejects.toMatchObject({
-      code: "INVALID_INPUT",
+      code: "AI_SETUP_FLAG_INVALID",
     });
     await expect(runSetup({ budget: "lots" }, h.deps)).rejects.toMatchObject({
-      code: "INVALID_INPUT",
+      code: "AI_SETUP_FLAG_INVALID",
     });
     expect(h.adds).toEqual([]);
   });

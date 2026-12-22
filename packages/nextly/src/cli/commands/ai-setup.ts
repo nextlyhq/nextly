@@ -68,6 +68,7 @@ import { runTargetOf } from "../door-client/target";
 import { CliError, printCliError } from "../errors";
 import {
   aiSetupAnswerNeeded,
+  aiSetupFlagInvalid,
   aiSetupKeyAsArgument,
   aiSetupKeyShape,
   aiSetupProviderNeedsConfig,
@@ -302,10 +303,10 @@ export function rolesFromFlags(
     const model = at < 0 ? "" : each.slice(at + 1).trim();
     const known = AI_MODEL_ROLES.find(name => name === role.trim());
     if (known === undefined || model === "" || model.length > 200) {
-      throw NextlyError.invalidInput({
-        message: `--role takes <role>=<model>, with a role of ${AI_MODEL_ROLES.join(", ")}: "${printable(each).slice(0, 80)}" isn't one.`,
-        logContext: { reason: "ai-setup-role-flag" },
-      });
+      throw aiSetupFlagInvalid(
+        "--role",
+        `<role>=<model>, with a role of ${AI_MODEL_ROLES.join(", ")}`
+      );
     }
     roles[known] = model;
   }
@@ -319,11 +320,10 @@ export function budgetFromFlag(
   if (given === undefined || given === false) return undefined;
   const text = given.trim();
   if (!/^\d{1,9}(\.\d{1,2})?$/.test(text)) {
-    throw NextlyError.invalidInput({
-      message:
-        "--budget takes a dollar amount, such as 20 or 12.50: the monthly site budget in US dollars of estimated cost.",
-      logContext: { reason: "ai-setup-budget-flag" },
-    });
+    throw aiSetupFlagInvalid(
+      "--budget",
+      "a dollar amount, such as 20 or 12.50: the monthly site budget in US dollars of estimated cost"
+    );
   }
   return text;
 }
@@ -1103,6 +1103,7 @@ const REFUSALS: ReadonlySet<string> = new Set([
   "AI_SETUP_KEY_AS_ARGUMENT",
   "AI_SETUP_ANSWER_NEEDED",
   "AI_SETUP_KEY_SHAPE",
+  "AI_SETUP_FLAG_INVALID",
   "AI_SETUP_ENV_FILE_UNSAFE",
   "AI_SETUP_ENV_VALUE_DIFFERS",
   "AI_SETUP_PROVIDER_NEEDS_CONFIG",
@@ -1187,7 +1188,8 @@ function projectHasPackage(
 /** The flags a run in its own process is given, as this run was. */
 function forwardedFlags(
   options: AISetupOptions,
-  context: CommandContext
+  context: CommandContext,
+  asker: SetupAsker
 ): string[] {
   return [
     "--cwd",
@@ -1200,6 +1202,8 @@ function forwardedFlags(
     ...(options.budget === false ? ["--no-budget"] : []),
     ...(options.test === false ? ["--no-test"] : []),
     ...(options.yes === true ? ["--yes"] : []),
+    // Asking nothing here means asking nothing there either.
+    ...(asker.canAsk ? [] : ["--non-interactive"]),
   ];
 }
 
@@ -1244,7 +1248,7 @@ function realDeps(
         "setup",
         "--provider",
         provider,
-        ...forwardedFlags(options, context),
+        ...forwardedFlags(options, context, asker),
         ...(key === undefined ? [] : ["--key-stdin"]),
       ];
       const { inItsOwnProcess } = await import("./plugins-update/own-process");

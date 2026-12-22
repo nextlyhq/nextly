@@ -37,6 +37,7 @@
     "ai-setup-answer-needed",
     "ai-setup-env-file-unsafe",
     "ai-setup-env-value-differs",
+    "ai-setup-flag-invalid",
     "ai-setup-key-as-argument",
     "ai-setup-key-shape",
     "ai-setup-provider-needs-config",
