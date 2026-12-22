@@ -389,28 +389,25 @@ The frame draws the site's header and footer, and its variables, fonts and CSS, 
 page. They are chosen, read, cached and refreshed exactly as for a builder page: publishing the
 header, or changing the site's default, reaches the coded page too.
 
-| Prop              | Values                                         | Default            | What it does                                                                                                                                                                |
-| ----------------- | ---------------------------------------------- | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `header`          | `"default"`, `"none"`, `{ component: "slug" }` | `"default"`        | The site's default header, no header, or a published header component by its slug. A slug that names no published component draws the default, and the server log names it. |
-| `footer`          | the same                                       | `"default"`        | The same, for the footer.                                                                                                                                                   |
-| `path`            | the page's own address                         | none               | Marks the menu's link to this page as the current page (`aria-current="page"`). Without it, no link is marked.                                                              |
-| `locale`          | a language code                                | the route's locale | The language the header and footer are drawn in.                                                                                                                            |
-| `main`            | `true` / `false`                               | `true`             | Draws your page inside `<main id="main-content">` with the skip link first. Set `false` where your own layout draws the `<main>`, as for the page route above.              |
-| `skipLinkLabel`   | a string, or one per language                  | "Skip to content"  | The skip link's words.                                                                                                                                                      |
-| `whenUnavailable` | `"keep-last-good"` / `"draw-content"`          | `"keep-last-good"` | What happens while Nextly can't be reached. See below.                                                                                                                      |
+| Prop              | Values                                         | Default                  | What it does                                                                                                                                                                                                                       |
+| ----------------- | ---------------------------------------------- | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `header`          | `"default"`, `"none"`, `{ component: "slug" }` | `"default"`              | The site's default header, no header, or a published header component by its slug. A slug that names no published component draws the default, and the server log names it.                                                        |
+| `footer`          | the same                                       | `"default"`              | The same, for the footer.                                                                                                                                                                                                          |
+| `path`            | the page's own address                         | none                     | Marks the menu's link to this page as the current page (`aria-current="page"`). Without it, no link is marked.                                                                                                                     |
+| `locale`          | a language code                                | the route's locale       | The language the header and footer are drawn in.                                                                                                                                                                                   |
+| `main`            | `true` / `false`                               | the route's `main` (off) | Draws your page inside `<main id="main-content">` with the skip link first. Where not given, the page route's own `main` decides, so one setting covers the route and the frame and a layout with its own `<main>` never gets two. |
+| `skipLinkLabel`   | a string, or one per language                  | "Skip to content"        | The skip link's words.                                                                                                                                                                                                             |
+| `whenUnavailable` | `"draw-content"` / `"keep-last-good"`          | `"draw-content"`         | What happens when the header and footer can't be drawn. See below.                                                                                                                                                                 |
 
 Blocks in the header that show the page's own fields (its title, say) show nothing on a coded
 page, since a coded page isn't an entry.
 
-### While Nextly can't be reached
+### When the header and footer can't be drawn
 
-- **`"keep-last-good"`** (the default): a page Next.js keeps, a static page or one revalidated on
-  a schedule, fails to render in production instead of being kept without its header, so visitors
-  keep getting its last good version. A page drawn on every visit has no last good version, so it
-  is drawn without the header and footer for that visit.
-- **`"draw-content"`**: the page is always drawn without the header and footer, and the server
-  log says why. Use it on pages that are drawn on every visit (`no-store`), such as an account
-  page.
+The frame never takes your page down. When it can't draw the header and footer, because Nextly can't be reached or anything else in the frame fails, it draws your page's own content without them and logs why (at most once a minute).
+
+- **`"draw-content"`** (the default): the page shows its content without the header and footer. A page Next.js keeps (a static page, one revalidated on a schedule, or one built by `next build`) is kept that way for at most a minute, so it gets its header back soon after Nextly is back. A page drawn on every visit keeps nothing.
+- **`"keep-last-good"`**: while the site is serving, a page Next.js keeps fails to render instead, so Next.js goes on serving the page's last good version, header included. If there is no last good version yet, for example a page drawn for the first time since a deploy, the visitor gets an error page for that moment. `next build`, and a page drawn on every visit, draw the content as `"draw-content"` does: a build never fails because Nextly was away.
 
 ### Code from Settings > Code
 

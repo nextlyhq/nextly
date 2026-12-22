@@ -576,7 +576,11 @@ function drawLinked(
     reading: headingReadingOf(ctx),
   });
   return (
-    <Tag className={classes} {...{ [LINKED_ATTRIBUTE]: "" }}>
+    <Tag
+      className={classes}
+      {...mainLandmarkAttributes(Tag, ctx)}
+      {...{ [LINKED_ATTRIBUTE]: "" }}
+    >
       <a {...link} {...{ [STRETCHED_LINK_ATTRIBUTE]: "" }}>
         <span>{name}</span>
       </a>
@@ -611,9 +615,22 @@ export function renderContainer(
   const classes = withRevision(withContentWidth(className, props), args);
   // The children's images are sized to the width this container leaves them.
   return (
-    <Tag className={classes}>
+    <Tag className={classes} {...mainLandmarkAttributes(Tag, ctx)}>
       {firstBackground(args)}
       {renderSlot("children", childImageContext(ctx, node))}
     </Tag>
   );
+}
+
+/**
+ * A container drawn as the page's `<main>` takes the id the route's skip link
+ * points at (`PageContext.mainLandmarkId`), and a tab index that lets the
+ * link move focus there; any other tag, or a page with no skip link, none.
+ */
+function mainLandmarkAttributes(
+  tag: string,
+  ctx: PageContext
+): { id?: string; tabIndex?: number } {
+  if (tag !== "main" || ctx.mainLandmarkId === undefined) return {};
+  return { id: ctx.mainLandmarkId, tabIndex: -1 };
 }

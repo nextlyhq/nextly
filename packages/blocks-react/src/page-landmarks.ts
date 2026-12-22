@@ -12,13 +12,17 @@
  *
  * @module page-landmarks
  */
-import { walkNodes, type BlockDocument } from "@nextlyhq/blocks-engine";
+import {
+  walkNodes,
+  type BlockDocument,
+  type DefinitionsById,
+} from "@nextlyhq/blocks-engine";
 import { createElement, Fragment, type ReactElement } from "react";
 
 import type { PreparedDocument } from "./prepare-document";
 
 /** The id the skip link points at, on the `<main>` it draws. */
-const MAIN_CONTENT_ID = "main-content";
+export const MAIN_CONTENT_ID = "main-content";
 
 /** The skip link's words where the site gives none. */
 const DEFAULT_SKIP_LINK_LABEL = "Skip to content";
@@ -52,16 +56,31 @@ export function skipLinkWords(
 
 /**
  * Whether a drawn document holds a `main` of its own: a block anywhere in it
- * whose `as` is `"main"`, as the Section and Container blocks offer.
+ * whose `as` is `"main"`, as the Section and Container blocks offer. Asked of
+ * the composed tree where there is one; else of the stored nodes and every
+ * component definition they place, so a `main` inside a placed component is
+ * found either way.
  */
 export function holdsOwnMain(
   document: BlockDocument,
-  prepared: PreparedDocument | null | undefined
+  prepared: PreparedDocument | null | undefined,
+  definitions?: DefinitionsById
 ): boolean {
+  const trees =
+    prepared != null
+      ? [prepared.presented.nodes]
+      : [
+          document.nodes,
+          ...[...(definitions?.values() ?? [])].map(
+            definition => definition.nodes
+          ),
+        ];
   let found = false;
-  walkNodes(prepared?.presented.nodes ?? document.nodes, node => {
-    if (node.props.as === "main") found = true;
-  });
+  for (const nodes of trees) {
+    walkNodes(nodes, node => {
+      if (node.props.as === "main") found = true;
+    });
+  }
   return found;
 }
 
@@ -71,8 +90,12 @@ export function holdsOwnMain(
  * Hoisted and deduped to one copy per page, as the sticky header's is.
  */
 const SKIP_LINK_CSS = [
-  ".nx-skip-link{position:absolute;left:0.5rem;top:0.5rem;z-index:2147483647;padding:0.5rem 1rem;background:Canvas;color:LinkText;transform:translateY(-200%)}",
-  ".nx-skip-link:focus{transform:none}",
+  // Out of sight, still read and reachable: the standard visually hidden
+  // rule, which no positioned wrapper or clipped parent can show by mistake.
+  ".nx-skip-link:not(:focus):not(:focus-visible){position:absolute;width:1px;height:1px;margin:-1px;padding:0;border:0;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap}",
+  // Focused, drawn at the top left above everything, so a sighted keyboard
+  // user sees where it goes.
+  ".nx-skip-link:focus,.nx-skip-link:focus-visible{position:fixed;left:0.5rem;top:0.5rem;z-index:2147483647;padding:0.5rem 1rem;background:Canvas;color:LinkText}",
 ].join("");
 
 /** The skip link, first of what the page draws. */
@@ -97,6 +120,11 @@ function skipLink(words: string): ReactElement {
 export interface MainLandmark {
   /** The words the skip link says. */
   readonly skipLinkWords: string;
+  /**
+   * Whether the content is drawn inside the `<main>`: true unless the page's
+   * own blocks draw it, when the skip link points at theirs.
+   */
+  readonly wrap?: boolean;
 }
 
 /**
@@ -110,6 +138,7 @@ export function withMainLandmark(
   main: MainLandmark | undefined
 ): ReactElement[] {
   if (main === undefined) return [...parts];
+  if (main.wrap === false) return [skipLink(main.skipLinkWords), ...parts];
   return [
     skipLink(main.skipLinkWords),
     ...parts.map((part, index) =>

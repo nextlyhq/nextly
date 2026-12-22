@@ -44,6 +44,9 @@ vi.mock("nextly/runtime", async importActual => {
       }
     ),
     releaseBoundedRevalidate: vi.fn(async () => 42),
+    // The start a frame waits for where its route reads through no reader of
+    // its own; a case stands in a failing one.
+    requireNextlyOnceStarted: vi.fn(async () => ({})),
     bindingFieldShapes: vi.fn(async () => [{ name: "title", type: "text" }]),
     createPublicReader: (
       ...[source, binding]: Parameters<typeof actual.createPublicReader>
@@ -56,7 +59,8 @@ vi.mock("nextly/runtime", async importActual => {
 });
 
 const { createBlocksPage, createSiteFrame } = await import("./next");
-const { nextlyTags } = await import("nextly/runtime");
+const { resetFrameWarnings } = await import("./next-site-frame");
+const { nextlyTags, requireNextlyOnceStarted } = await import("nextly/runtime");
 
 const SETTINGS = "page-builder-settings";
 const LAYOUTS = "layouts";
@@ -264,11 +268,18 @@ const SKIP = '<a class="nx-skip-link" href="#main-content">Skip to content</a>';
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
+  resetFrameWarnings();
 });
+
+/** The degraded render's own read: the one that keeps it for a minute. */
+const keptBriefly = () =>
+  cached.mock.calls
+    .map(call => call[0] as { keyParts: string[]; revalidate?: number })
+    .filter(options => options.keyParts.includes("nextly-frame-degraded"));
 
 describe("the site frame around a page written in code", () => {
   it("draws the site's header, the page inside one main with the skip link first, then the footer", async () => {
-    const html = await framed();
+    const html = await framed({ main: true });
     expect(count(html, MAIN)).toBe(1);
     expect(count(html, SKIP)).toBe(1);
     const skip = html.indexOf(SKIP);
@@ -294,8 +305,26 @@ describe("the site frame around a page written in code", () => {
     expect(html).toContain("Coded page");
   });
 
+  it("follows the route's own main, off unless it is on, so a layout's own main is the only one", async () => {
+    // The blog template's shape: the route's main off, the layout's own
+    // `<main id="main-content">` around the page.
+    const { SiteFrame } = createSiteFrame(PAGES() as never);
+    const inLayout = renderToStaticMarkup(
+      <main id="main-content">
+        {(await SiteFrame({ children: <p>Coded page</p> })) as ReactElement}
+      </main>
+    );
+    expect(count(inLayout, "<main")).toBe(1);
+    expect(count(inLayout, 'id="main-content"')).toBe(1);
+    expect(inLayout).not.toContain("nx-skip-link");
+    // A route with main on turns it on for the frame too.
+    const routeOn = await framed({}, PAGES(siteReader(), { main: true }));
+    expect(count(routeOn, MAIN)).toBe(1);
+  });
+
   it("says the skip link in the page's language where given one per language", async () => {
     const html = await framed({
+      main: true,
       locale: "de",
       skipLinkLabel: { en: "Skip to content", de: "Zum Inhalt springen" },
     });
@@ -366,7 +395,7 @@ describe("the site frame around a page written in code", () => {
 
   it("places the site sheet once, with a header, a footer and the page", async () => {
     const html = await framed();
-    expect(count(html, "data-nx-site-sheet")).toBeLessThanOrEqual(1);
+    expect(count(html, "data-nx-site-sheet")).toBe(1);
   });
 });
 
@@ -385,24 +414,88 @@ describe("the site frame while Nextly is unavailable", () => {
       },
     });
 
-  it("fails a production render Next.js may keep, so the last good page stays", async () => {
-    vi.spyOn(console, "warn").mockImplementation(() => {});
-    vi.stubEnv("NODE_ENV", "production");
-    await expect(framed({}, failingPages())).rejects.toMatchObject({
-      code: "SERVICE_UNAVAILABLE",
-    });
-  });
-
-  it('draws the content inside main, with no header or footer, for whenUnavailable="draw-content"', async () => {
+  it("never takes the page down: it draws the content without the frame, kept for a minute", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     vi.stubEnv("NODE_ENV", "production");
-    const html = await framed(
-      { whenUnavailable: "draw-content" },
-      failingPages()
-    );
+    const html = await framed({ main: true }, failingPages());
     expect(html).toContain(`${MAIN}<p id="coded">Coded page</p></main>`);
     expect(html).not.toContain("<header");
     expect(html).not.toContain("<footer");
+    expect(keptBriefly().map(read => read.revalidate)).toEqual([60]);
+    expect(
+      warn.mock.calls
+        .map(call => String(call[0]))
+        .filter(line => line.includes("[site frame]"))
+    ).toHaveLength(1);
+  });
+
+  it("keeps the last good page with keep-last-good, failing a production render Next.js may keep", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.stubEnv("NODE_ENV", "production");
+    await expect(
+      framed({ whenUnavailable: "keep-last-good" }, failingPages())
+    ).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
+  });
+
+  it("never fails a build with keep-last-good: next build draws the content", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("NEXT_PHASE", "phase-production-build");
+    const html = await framed(
+      { whenUnavailable: "keep-last-good" },
+      failingPages()
+    );
+    expect(html).toContain("Coded page");
+    expect(html).not.toContain("<header");
+  });
+
+  it("draws the content of a render for one visit with keep-last-good, which has no last good page", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.stubEnv("NODE_ENV", "production");
+    const html = await workUnitAsyncStorage.run({ type: "request" }, () =>
+      framed({ whenUnavailable: "keep-last-good" }, failingPages())
+    );
+    expect(html).toContain("Coded page");
+  });
+
+  it("draws the content when the component lookup itself meets the outage", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.stubEnv("NODE_ENV", "production");
+    const reader = siteReader();
+    reader.find.mockImplementation(async (args: FindArgs) => {
+      if (args.collection === "components" && args.where?.slug !== undefined) {
+        throw outage();
+      }
+      return await siteReader().find(args);
+    });
+    const html = await framed(
+      { header: { component: "promo-header" } },
+      PAGES(reader)
+    );
+    expect(html).toContain("Coded page");
+    expect(keptBriefly()).toHaveLength(1);
+  });
+
+  it("draws the content when Nextly never started, rather than crashing the page", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.mocked(requireNextlyOnceStarted).mockRejectedValueOnce(
+      new Error("Nextly services not initialized")
+    );
+    const pages = { ...PAGES(), nextly: undefined };
+    const html = await framed({}, pages as never);
+    expect(html).toContain("Coded page");
+    expect(
+      warn.mock.calls.some(call =>
+        String(call[0]).includes("Nextly services not initialized")
+      )
+    ).toBe(true);
+  });
+
+  it("says so at most once a minute, however many pages fail", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.stubEnv("NODE_ENV", "production");
+    await framed({}, failingPages());
+    await framed({}, failingPages());
     expect(
       warn.mock.calls
         .map(call => String(call[0]))
@@ -430,7 +523,13 @@ describe("the page route's main landmark", () => {
     expect(html).not.toContain("nx-skip-link");
   });
 
-  it("draws no second main for a page whose blocks draw their own", async () => {
+  it("draws one main and the skip link with no header or footer to draw", async () => {
+    const html = await routed(PAGE, { main: true, layouts: undefined });
+    expect(count(html, MAIN)).toBe(1);
+    expect(count(html, SKIP)).toBe(1);
+  });
+
+  it("draws no second main for a page whose blocks draw their own, and points the skip link at theirs", async () => {
     const html = await routed(
       doc([
         {
@@ -445,5 +544,8 @@ describe("the page route's main landmark", () => {
     );
     expect(count(html, "<main")).toBe(1);
     expect(html).not.toContain(MAIN);
+    // The skip link stays, and the block's own main is its target.
+    expect(count(html, SKIP)).toBe(1);
+    expect(html).toMatch(/<main[^>]*id="main-content"[^>]*tabindex="-1"/);
   });
 });

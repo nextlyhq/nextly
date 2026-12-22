@@ -102,6 +102,7 @@ import {
 } from "./next-readers";
 import { metadataValuesOf, derivePageSeo } from "./next-seo";
 import {
+  MAIN_CONTENT_ID,
   holdsOwnMain,
   skipLinkWords,
   withMainLandmark,
@@ -860,6 +861,9 @@ export function blocksRouteParts(
         forms: forms?.page,
         // The frame's page has no entry to name its address: its own `path`.
         pageAddress: drawn.path,
+        // Where the route draws a skip link, the id a block's own `main`
+        // takes, so the link reaches it.
+        ...(bound.main === true ? { mainLandmarkId: MAIN_CONTENT_ID } : {}),
       });
 
       // Each self-hosted font drawn at its file's current version, read
@@ -1026,13 +1030,16 @@ export function blocksRouteParts(
             formsFor: forms?.region,
             // The main landmark and skip link where the route asks for
             // them, and the page's own blocks draw no `main` of their own.
+            // A page whose own blocks draw a `main` keeps it, and the skip
+            // link points at it (`mainLandmarkId`); no second one is drawn.
             main:
-              bound.main === true && !holdsOwnMain(document, page.prepared)
+              bound.main === true
                 ? {
                     skipLinkWords: skipLinkWords(
                       bound.skipLinkLabel,
                       context.locale
                     ),
+                    wrap: !holdsOwnMain(document, page.prepared, definitions),
                   }
                 : undefined,
           }),

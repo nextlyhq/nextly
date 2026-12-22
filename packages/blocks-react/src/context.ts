@@ -765,6 +765,14 @@ export interface PageContext {
    */
   entryCollection?: string;
   /**
+   * The id the route's skip link points at, where the route draws one
+   * (`main: true`): a Section or Container drawn as the page's own `<main>`
+   * takes it, so the link still reaches the content.
+   *
+   * @experimental
+   */
+  mainLandmarkId?: string;
+  /**
    * The page's own address where no entry names it: a page written in code,
    * drawn inside the site frame with its `path`. A menu marks the link to it
    * as the current page by it, by the same rule it marks an entry's
