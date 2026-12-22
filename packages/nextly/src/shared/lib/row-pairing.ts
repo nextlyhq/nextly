@@ -101,10 +101,10 @@ export function pairRowsById(
  * The second rule, besides ids: a row sent without an id is the IDENTICAL stored row, at any
  * position, not named by a sent id. The stored row at its own place is tried first, else the
  * first such one in order: the position does not matter, since the two rows are the same. It is
- * safe because nothing can move: the row holds exactly what the stored row holds
- * (`same`, by default `sameApartFromIds`, every value equal once the ids rows are given are set
- * aside, and a key one side lacks makes them unequal), so pairing them changes no value of any
- * row. A row sent back unchanged without its id keeps its id and is not doubled beside the stored
+ * safe because nothing can move: every value the row carries is the stored row's (`same`, by
+ * default `sameApartFromIds`: equal once the ids rows are given are set aside; a value the row
+ * leaves out, one its writer may not read among them, is not compared, and the save judges
+ * leaving it out as it judges any omission), so pairing them changes no value of any row. A row sent back unchanged without its id keeps its id and is not doubled beside the stored
  * row the field rules keep, while a changed row, or a new one, is new. Saving a repeater's row ids
  * (`assignRepeaterRowIds`) and keeping a row's passwords (`carryStoredPasswords`) answer the same
  * question through this rule and this comparison. `free` says which stored rows no sent row has

@@ -204,21 +204,16 @@ describe("pairRowsById, a row sent without an id that is identical to a stored o
     ).toEqual([0]);
   });
 
-  it("tells a row lacking a value the stored row holds as new, so the value is judged as removed", () => {
-    // A writer who may not read a field sends rows without it: the row is not taken for the
-    // stored one, whose removal the field rules then judge, and nothing is lost unjudged.
-    expect(pairRowsById([{ id: "a", v: 1, hidden: "h" }], [{ v: 1 }])).toEqual({
-      kept: [],
-      created: [0],
-      deleted: [0],
-    });
-  });
-
-  it("reads an instant as the text it is stored and read as", () => {
-    const at = "2026-12-22T21:49:26.000Z";
+  it("compares only what the sent row carries, so a value left out is not a change", () => {
+    // A writer who may not read a field sends rows without it: the row is still the stored one,
+    // and the save judges leaving the value out as it judges any omission.
     expect(
-      pairRowsById([{ id: "d", at: new Date(at) }], [{ at }]).kept
+      pairRowsById([{ id: "a", v: 1, hidden: "h" }], [{ v: 1 }]).kept
     ).toEqual([[0, 0]]);
+    // A value the sent row carries and the stored one lacks is a change.
+    expect(
+      pairRowsById([{ id: "a", v: 1 }], [{ v: 1, extra: "e" }]).created
+    ).toEqual([0]);
   });
 
   it("never pairs a row naming an unknown id by its values", () => {

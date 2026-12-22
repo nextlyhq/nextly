@@ -1392,9 +1392,9 @@ function giveUnchangedInstancesTheirIds(params: {
       if (typeof row !== "object" || row === null || rowId(row) !== undefined) {
         return;
       }
-      // Compared with the stored instance as stored: one lacking a value the stored one holds,
-      // a value its writer may not read among them, is not that instance, so the stored one's
-      // removal is judged, and it is kept where its writer may not remove what it holds.
+      // Compared with the instance as live holds it in the save's language (`stored`), in what
+      // the sent instance carries: a value its writer may not read is not sent back, and the
+      // write keeps it, so a list resent by a writer who cannot see a field never grows.
       const at = identicalStoredRow(
         row,
         index,

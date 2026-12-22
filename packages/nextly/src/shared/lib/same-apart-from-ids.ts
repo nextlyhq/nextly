@@ -43,7 +43,7 @@ interface Copying {
 
 /**
  * Whether a sent row holds what the stored one does, once the system's row
- * ids are set aside. `fields` are the row's own fields; without them the
+ * ids are set aside, and only in what the sent row carries (`asSentHoldsIt`). `fields` are the row's own fields; without them the
  * row's own `id` and the `id` of every row of a list it holds, at any depth,
  * are set aside, as the pairing of rows reads ids (`rowId`), for a row or an
  * instance whose fields are not known. `instanceFields` opens inline field-group instances, so the row ids
@@ -57,10 +57,33 @@ export function sameApartFromIds(
   instanceFields?: InstanceFieldsOf
 ): boolean {
   const copying: Copying = { instanceFields };
+  const sentCopy = withoutRowIds(sent, fields, copying);
   return deepEqual(
-    withoutRowIds(sent, fields, copying),
-    withoutRowIds(stored, fields, copying)
+    sentCopy,
+    asSentHoldsIt(withoutRowIds(stored, fields, copying), sentCopy)
   );
+}
+
+/**
+ * The stored value narrowed to the keys the sent one carries, at every depth: a value a writer
+ * leaves out of a row (one they may not read, or one they do not send) is not compared, so the
+ * row is still the stored one, and the save judges leaving it out as it judges any omission. A
+ * key the sent row carries and the stored one lacks, a list of another length, or another value,
+ * still tells the two apart.
+ */
+function asSentHoldsIt(stored: unknown, sent: unknown): unknown {
+  if (Array.isArray(stored) && Array.isArray(sent)) {
+    return stored.length === sent.length
+      ? stored.map((row, index) => asSentHoldsIt(row, sent[index]))
+      : stored;
+  }
+  if (!isRecord(stored) || !isRecord(sent)) return stored;
+  const out = Object.create(null) as Record<string, unknown>;
+  for (const key of Object.keys(sent)) {
+    if (Object.hasOwn(stored, key))
+      out[key] = asSentHoldsIt(stored[key], sent[key]);
+  }
+  return out;
 }
 
 /** The named fields of one level, layout containers opened onto it. */

@@ -1,10 +1,10 @@
 /**
  * A list of field-group instances sent back as it was read, its ids stripped, by a writer who may
- * not change one of its fields. Each row identical to a stored row is that row, so the list keeps
- * its rows and their ids rather than doubling beside the rows the field rules keep; an edited row
- * is new. Where the writer may not even read the field, the rows they send lack its value and are
- * identical to no stored row: each is new, and each stored row, holding a value they may not
- * remove, is kept, so nothing they never saw is lost.
+ * not change one of its fields. Each row identical to a stored row, in the values it carries, is
+ * that row, so the list keeps its rows and their ids rather than doubling beside the rows the
+ * field rules keep; an edited row is new. Where the writer may not even read the field, the rows
+ * they send leave its value out, which is not compared: each row is still the stored one, keeps
+ * the value its writer never saw, and the list never grows, however often it is sent back.
  */
 // Set before the harness boots: signing API keys reads it once.
 process.env.NEXTLY_SECRET =
@@ -147,19 +147,14 @@ describeEachDialect("a list sent back without ids", dialect => {
       expect(after).toHaveLength(3);
     });
 
-    it("takes a row lacking a value its writer may not read for no stored row, and loses nothing", async () => {
+    it("keeps every row, its id and the value its writer may not read, save after save", async () => {
       const { path, stored, before } = await page("notes");
-      const sent = await sendBack(path, "notes", rows => rows);
-      // What the writer was shown holds no secret, so no row they send is a stored one.
-      expect(sent.every(row => row.secret == null)).toBe(true);
-      const after = await stored();
-      // Each stored row, holding a secret the writer may not remove, is kept under its id; the
-      // rows sent are new, and hold no secret.
-      for (const row of before) expect(after).toContainEqual(row);
-      expect(after.filter(row => !before.some(b => b.id === row.id))).toEqual([
-        expect.objectContaining({ words: "x", secret: null }),
-        expect.objectContaining({ words: "y", secret: null }),
-      ]);
+      for (const _ of [1, 2]) {
+        const sent = await sendBack(path, "notes", rows => rows);
+        // What the writer was shown holds no secret.
+        expect(sent.every(row => row.secret == null)).toBe(true);
+        expect(await stored()).toEqual(before);
+      }
     });
   });
 });

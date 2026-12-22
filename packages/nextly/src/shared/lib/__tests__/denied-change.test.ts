@@ -81,6 +81,88 @@ function resolve(
 }
 
 describe("resolvePromotedDocument", () => {
+  describe("rows lined up by id", () => {
+    const a = { id: "a", text: "A" };
+    const b = { id: "b", text: "B" };
+
+    it("refuses a reorder of a list its publisher may not change at all", async () => {
+      await expect(
+        resolve({
+          before: { lines: [b, a] },
+          live: { lines: [a, b] },
+          applyRules: denies("lines"),
+        })
+      ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    });
+
+    it("refuses a reorder of a list inside a group its publisher may not change", async () => {
+      await expect(
+        resolve({
+          before: { box: { lines: [b, a] } },
+          live: { box: { lines: [a, b] } },
+          applyRules: denies("box"),
+        })
+      ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    });
+
+    it("lets a publisher denied one field of each row reorder the rows", async () => {
+      const denySecret = (document: Record<string, unknown>) => {
+        for (const row of (document.lines ?? []) as Record<string, unknown>[]) {
+          delete row.secret;
+        }
+        return Promise.resolve();
+      };
+      const x = { id: "x", secret: 1 };
+      const y = { id: "y", secret: 2 };
+      await expect(
+        resolve({
+          before: { lines: [y, x] },
+          live: { lines: [x, y] },
+          applyRules: denySecret,
+        })
+      ).resolves.toEqual({ lines: [y, x] });
+    });
+
+    it("judges the pending change against live lined up with it, not with the caller's order", async () => {
+      // The pending change swaps the two rows' secrets; the caller, who may not write `secret`,
+      // sends the rows in the other order. Lined up with the caller's order, both secrets would
+      // read as unchanged.
+      const denySecret = (document: Record<string, unknown>) => {
+        for (const row of (document.lines ?? []) as Record<string, unknown>[]) {
+          delete row.secret;
+        }
+        return Promise.resolve();
+      };
+      const live = {
+        lines: [
+          { id: "a", secret: 1 },
+          { id: "b", secret: 2 },
+        ],
+      };
+      const pending = {
+        lines: [
+          { id: "a", secret: 2 },
+          { id: "b", secret: 1 },
+        ],
+      };
+      const sent = { lines: [{ id: "b" }, { id: "a" }] };
+      await expect(
+        resolve({
+          before: {
+            lines: [
+              { id: "b", secret: 1 },
+              { id: "a", secret: 2 },
+            ],
+          },
+          live,
+          pending,
+          callerSupplied: sent,
+          applyRules: denySecret,
+        })
+      ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    });
+  });
+
   it("returns the promotion unchanged when nothing is denied", async () => {
     const out = await resolve({
       before: { title: "new", body: "new body" },

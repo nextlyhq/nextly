@@ -210,11 +210,25 @@ export async function resolvePromotedDocument(
   // Judged against live with each list's rows lined up with `before`'s by id (`liveLinedUp`): a
   // path is a position, so a row that only moved would otherwise be judged against whichever live
   // row sits at its index. The document the publish writes is built from live as it is, below.
-  const linedUp = liveLinedUp(input.live, input.before) as Record<
-    string,
-    unknown
-  >;
+  // Lining rows up hides their order, so each list whose kept rows changed order is recorded: a
+  // path the rules deny whole, at or above such a list, is refused for the order alone.
+  const reordered = new Set<string>();
+  const linedUp = liveLinedUp(
+    input.live,
+    input.before,
+    "",
+    reordered
+  ) as Record<string, unknown>;
   const judged: PromotionAccessInput = { ...input, live: linedUp };
+  // The pending change's own values are judged against live lined up with the pending change,
+  // whose rows the caller's payload may have put in another order (`before`).
+  const livePending =
+    input.pending === undefined
+      ? undefined
+      : (liveLinedUp(input.live, input.pending, "", reordered) as Record<
+          string,
+          unknown
+        >);
   let permittedLinedUp = permittedLive;
   if (!isDeepStrictEqual(linedUp, input.live)) {
     permittedLinedUp = detachData(linedUp);
@@ -235,11 +249,19 @@ export async function resolvePromotedDocument(
   // The pending change judged on its own, with one exemption (`allowedAsProduced`): a plain value
   // the document the publish writes allows, though the draft's own siblings denied it.
   if (input.pending && permittedPending) {
-    await addPendingDenials(judged, permittedPending, persisted, denied);
+    await addPendingDenials(
+      { ...input, live: livePending ?? input.live },
+      permittedPending,
+      persisted,
+      denied
+    );
   }
-  const refusals = [...denied].flatMap(path =>
-    refusedLeaves(judged, path, credited)
-  );
+  const refusals = [...denied].flatMap(path => [
+    ...refusedLeaves(judged, path, credited, livePending),
+    ...(reorderedUnder(path, reordered) && !pathExists(credited, path)
+      ? [path]
+      : []),
+  ]);
   if (refusals.length > 0) refuse(input, refusals);
 
   return persisted;
@@ -481,8 +503,10 @@ function isStoredRow(
   stored: readonly unknown[]
 ): (row: unknown, storedRow: unknown) => boolean {
   if (stored.some(row => rowId(row) !== undefined)) {
+    // By its own id, or, sent without one, as the stored row it is identical to in what it
+    // carries (`identicalStoredRow`): a value hidden from its writer stays with that row.
     return (row, storedRow) =>
-      rowId(row) !== undefined && rowId(row) === rowId(storedRow);
+      rowId(row) === undefined || rowId(row) === rowId(storedRow);
   }
   return (row, storedRow) =>
     isRecord(row) &&
@@ -776,14 +800,35 @@ function collectDenied(
 function refusedLeaves(
   input: PromotionAccessInput,
   path: string,
-  credited: Record<string, unknown> | undefined
+  credited: Record<string, unknown> | undefined,
+  livePending: Record<string, unknown> | undefined
 ): string[] {
   const leaves = new Set([
     ...leafPaths(valueAt(input.before, path), path),
     ...leafPaths(valueAt(input.live, path), path),
     ...(input.pending ? leafPaths(valueAt(input.pending, path), path) : []),
+    ...(livePending ? leafPaths(valueAt(livePending, path), path) : []),
   ]);
-  return [...leaves].filter(leaf => isRefusal(input, leaf, credited));
+  return [...leaves].filter(leaf =>
+    isRefusal(input, leaf, credited, livePending)
+  );
+}
+
+/**
+ * Whether a list whose kept rows changed order (`liveLinedUp`) sits at `path` or below it: a
+ * container the rules deny whole may not have its rows reordered either.
+ */
+function reorderedUnder(path: string, reordered: ReadonlySet<string>): boolean {
+  for (const list of reordered) {
+    if (
+      list === path ||
+      list.startsWith(`${path}.`) ||
+      list.startsWith(`${path}[`)
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -798,16 +843,19 @@ function refusedLeaves(
 function isRefusal(
   input: PromotionAccessInput,
   leaf: string,
-  credited: Record<string, unknown> | undefined
+  credited: Record<string, unknown> | undefined,
+  livePending: Record<string, unknown> | undefined
 ): boolean {
   if (isStoreBookkeeping(leaf, input.authoredFieldNames)) return false;
   if (pathExists(credited, leaf)) return false;
+  // The pending change against live lined up with it; `before` against live lined up with it.
   const promoted = input.pending ?? input.before;
-  // A leaf the promoted document lacks and live holds empty changes nothing: removing a row or an
-  // instance takes only the values it holds.
+  const live = input.pending ? (livePending ?? input.live) : input.live;
+  // A leaf the promoted document lacks and live holds no value at (`undefined` and `null` alike)
+  // changes nothing: removing a row or an instance takes only the values it holds.
   return !sameStoredValue(
     valueAt(promoted, leaf) ?? null,
-    valueAt(input.live, leaf) ?? null
+    valueAt(live, leaf) ?? null
   );
 }
 
@@ -817,33 +865,58 @@ function isRefusal(
  * and each live row `before` no longer names after them all, where its removal is judged. A list
  * whose live rows carry no ids is left in its order, as those pair by place.
  */
-function liveLinedUp(live: unknown, before: unknown): unknown {
+function liveLinedUp(
+  live: unknown,
+  before: unknown,
+  path: string,
+  reordered: Set<string>
+): unknown {
   if (Array.isArray(live) && Array.isArray(before)) {
-    if (!live.some(row => rowId(row) !== undefined)) {
-      return live.map((row, index) =>
-        index < before.length ? liveLinedUp(row, before[index]) : row
-      );
-    }
-    const pairs = pairRowsById(live, before);
-    const liveOf = new Map(pairs.kept.map(([stored, sent]) => [sent, stored]));
-    const rows = before.map((row, index) => {
-      const at = liveOf.get(index);
-      return at === undefined ? {} : liveLinedUp(live[at], row);
-    });
-    return [...rows, ...pairs.deleted.map(index => live[index])];
+    return listLinedUp(live, before, path, reordered);
   }
   if (isRecord(live) && isRecord(before)) {
     const out: Record<string, unknown> = {};
     for (const key of Object.keys(live)) {
+      const at = path ? `${path}.${key}` : key;
       assign(
         out,
         key,
-        hasOwn(before, key) ? liveLinedUp(live[key], before[key]) : live[key]
+        hasOwn(before, key)
+          ? liveLinedUp(live[key], before[key], at, reordered)
+          : live[key]
       );
     }
     return out;
   }
   return live;
+}
+
+/** {@link liveLinedUp} for one list, recording it in `reordered` where its kept rows moved. */
+function listLinedUp(
+  live: readonly unknown[],
+  before: readonly unknown[],
+  path: string,
+  reordered: Set<string>
+): unknown[] {
+  const lineUp = (row: unknown, index: number) =>
+    liveLinedUp(row, before[index], `${path}[${index}]`, reordered);
+  if (!live.some(row => rowId(row) !== undefined)) {
+    return live.map((row, index) =>
+      index < before.length ? lineUp(row, index) : row
+    );
+  }
+  const pairs = pairRowsById(live, before);
+  // The kept rows, in `before`'s order, sit in live in another: the list was reordered.
+  const order = pairs.kept.map(([stored]) => stored);
+  if (order.some((stored, at) => at > 0 && stored < order[at - 1])) {
+    reordered.add(path);
+  }
+  const liveOf = new Map(pairs.kept.map(([stored, sent]) => [sent, stored]));
+  const rows = before.map((_, index) => {
+    const at = liveOf.get(index);
+    return at === undefined ? {} : lineUp(live[at], index);
+  });
+  return [...rows, ...pairs.deleted.map(index => live[index])];
 }
 
 /**
