@@ -47,7 +47,7 @@
  * @module cli/commands/ai-setup
  */
 import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { isAbsolute, relative, resolve } from "node:path";
 
 import type { Command } from "commander";
 
@@ -71,6 +71,7 @@ import type { OperationRunOutcome } from "../../operations/run/request";
 import { createContext, type CommandContext } from "../context";
 import type { SiteRunAnswer } from "../door-client/site-run";
 import { runTargetOf } from "../door-client/target";
+import { environmentFilesRead } from "../environment";
 import { CliError, printCliError } from "../errors";
 import {
   aiSetupAnswerNeeded,
@@ -286,6 +287,12 @@ export interface SetupDeps {
   onSite<T>(dryRun: boolean, work: (site: SetupSite) => Promise<T>): Promise<T>;
   /** Whether git tracks `file` (relative to the root), or doesn't ignore it; null with no git repository. */
   gitKeeps: GitKeeps;
+  /**
+   * The env files the run's environment loader read, relative to the root,
+   * highest precedence first: a file above the local one that assigns the
+   * key's variable is the one written.
+   */
+  envFiles(): readonly string[];
 }
 
 // ─── Answers from flags ─────────────────────────────────────────────────────
@@ -501,8 +508,13 @@ async function settleKey(
   return {
     key: { variable, source: "env-file", file: null, change: null },
     write: () => {
-      const written = writeKeyLine(deps.root, variable, given, file =>
-        deps.gitKeeps(file)
+      const written = writeKeyLine(
+        deps.root,
+        variable,
+        given,
+        file => deps.gitKeeps(file),
+        undefined,
+        deps.envFiles()
       );
       // This process's environment too, so the site started here, and Test
       // my key, read the key just written, as the next start reads the file.
@@ -1427,6 +1439,11 @@ function realDeps(
         }
       ),
     gitKeeps: file => gitKeepsIn(root, file),
+    // The loader's own list, in its own order: one reading of precedence.
+    envFiles: () =>
+      environmentFilesRead()
+        .map(path => relative(root, path))
+        .filter(name => !name.startsWith("..") && !isAbsolute(name)),
   };
 }
 

@@ -265,6 +265,7 @@ function harness(
         },
       }),
     gitKeeps: over.gitKeeps ?? (() => null),
+    envFiles: () => [],
   };
   return { deps, runs, adds, tests: () => tests, env };
 }

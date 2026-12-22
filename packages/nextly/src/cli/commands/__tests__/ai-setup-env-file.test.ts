@@ -54,6 +54,60 @@ describe("writing a key into the env file", () => {
     );
   });
 
+  it("fills an empty assignment in a file read before the local one, which would win at every start", () => {
+    writeFileSync(join(root, ".env.local"), "A=1\n");
+    writeFileSync(join(root, ".env.development.local"), "OPENAI_API_KEY=\n");
+    const written = writeKeyLine(
+      root,
+      "OPENAI_API_KEY",
+      FAKE_KEY,
+      noGit,
+      undefined,
+      [".env.development.local", ".env.local", ".env"]
+    );
+    expect(written).toEqual({
+      file: ".env.development.local",
+      change: "filled",
+    });
+    expect(readFileSync(join(root, ".env.development.local"), "utf8")).toBe(
+      `OPENAI_API_KEY=${FAKE_KEY}\n`
+    );
+    expect(readFileSync(join(root, ".env.local"), "utf8")).toBe("A=1\n");
+  });
+
+  it("refuses where a file read before the local one holds another value, naming it", () => {
+    writeFileSync(join(root, ".env"), "");
+    writeFileSync(join(root, ".env.development"), "OPENAI_API_KEY=other\n");
+    const error = (() => {
+      try {
+        writeKeyLine(root, "OPENAI_API_KEY", FAKE_KEY, noGit, undefined, [
+          ".env.development",
+          ".env",
+        ]);
+      } catch (thrown) {
+        return thrown;
+      }
+      return undefined;
+    })();
+    expect((error as CliError).code).toBe("AI_SETUP_ENV_VALUE_DIFFERS");
+    expect((error as CliError).what).toContain(".env.development");
+    expect(readFileSync(join(root, ".env"), "utf8")).toBe("");
+  });
+
+  it("writes the local file where only a file read after it assigns the variable", () => {
+    writeFileSync(join(root, ".env.local"), "");
+    writeFileSync(join(root, ".env"), "OPENAI_API_KEY=\n");
+    const written = writeKeyLine(
+      root,
+      "OPENAI_API_KEY",
+      FAKE_KEY,
+      noGit,
+      undefined,
+      [".env.local", ".env"]
+    );
+    expect(written.file).toBe(".env.local");
+  });
+
   it("makes a new file the owner's alone", () => {
     writeKeyLine(root, "OPENAI_API_KEY", FAKE_KEY, noGit);
     expect(statSync(join(root, ".env")).mode & 0o777).toBe(0o600);

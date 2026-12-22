@@ -132,6 +132,35 @@ function renameOver(fs: EnvFileSystem, from: string, to: string): void {
 }
 
 /**
+ * The env file the key is written to: the project's local one, unless a
+ * file read before it (`precedence`: the files the run's environment loader
+ * read, highest first, as `environmentFilesRead` gives them) assigns the
+ * variable, even empty. That file's assignment wins at every start, so it is
+ * the one written, under the same rules (an empty value filled in place,
+ * another refused); writing below it would report a key the site never
+ * reads.
+ */
+function fileToWrite(
+  root: string,
+  variable: string,
+  precedence: readonly string[]
+): string {
+  const local = localEnvFile(root);
+  const at = precedence.indexOf(local);
+  // Read before the local file: those listed ahead of it, or, where it isn't
+  // listed (a `.env` not yet made, the last in precedence), every one.
+  const above = at === -1 ? precedence : precedence.slice(0, at);
+  const shadowing = above.find(name => {
+    const path = join(root, name);
+    if (!existsSync(path)) return false;
+    return readFileSync(path, "utf8")
+      .split(/\r?\n/)
+      .some(line => lineFor(variable).test(line));
+  });
+  return shadowing ?? local;
+}
+
+/**
  * Writes `variable=key` into the project's local env file: fills an empty
  * `variable=` line in place, adds one at the end where there is none, and
  * refuses where the line holds another value. Every other line is left as
@@ -144,9 +173,10 @@ export function writeKeyLine(
   variable: string,
   key: string,
   gitKeeps: GitKeeps,
-  fs: EnvFileSystem = NODE_FILE_SYSTEM
+  fs: EnvFileSystem = NODE_FILE_SYSTEM,
+  precedence: readonly string[] = []
 ): KeyWritten {
-  const file = localEnvFile(root);
+  const file = fileToWrite(root, variable, precedence);
   checkEnvFile(root, file, gitKeeps);
   const path = join(root, file);
   const before = existsSync(path) ? readFileSync(path, "utf8") : "";
