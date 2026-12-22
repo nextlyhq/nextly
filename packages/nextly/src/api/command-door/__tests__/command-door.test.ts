@@ -42,7 +42,11 @@ import {
   type LimitStore,
 } from "../../../domains/limits/limit-store";
 import { createMemoryLimitStore } from "../../../domains/limits/memory-limit-store";
-import { readOperation } from "../../../operations/__tests__/fixtures";
+import type { ApprovalRequests } from "../../../domains/agent-access/approvals/approval-requests";
+import {
+  readOperation,
+  writeOperation,
+} from "../../../operations/__tests__/fixtures";
 import {
   queuedStubRun,
   STUB_EXPORT,
@@ -140,6 +144,8 @@ async function doorAt(
     core?: readonly OperationDefinition[];
     /** The site's run record; one holding a single queued run unless said. */
     runs?: OperationRunRecord;
+    /** The site's approval requests, where the test holds runs for approval. */
+    approvals?: () => ApprovalRequests;
   } = {}
 ): Promise<Door> {
   const credentialStore = memoryCliCredentialStore();
@@ -263,6 +269,9 @@ async function doorAt(
       phoneSignInAllowed: () => options.phoneSignIn !== false,
       operations: () => Promise.resolve(operations),
       runs: () => options.runs ?? runRecord(),
+      ...(options.approvals === undefined
+        ? {}
+        : { approvals: options.approvals }),
       // Who holds every permission: this suite is about the door, and the
       // run path's own check is held on a database elsewhere.
       actorFor: caller =>
@@ -817,6 +826,71 @@ describe("the command door's runs", () => {
     }
     // Ten refused keys in a row: the address now waits, valid key or not.
     expect((await door.call("POST", bearer(GOOD_KEY))).status).toBe(429);
+  });
+});
+
+/** An obviously fake key: never a real provider's. */
+const FAKE_KEY = "FAKE-door-key-0000000000000000";
+
+/** An operation that takes a secret input, at `level`, answering only that it ran. */
+function secretSave(level: "change" | "critical") {
+  return writeOperation({
+    id: "fixture.keys-save",
+    command: ["fixture", "keys-save"],
+    input: z.object({ provider: z.string(), key: z.string().min(8) }),
+    output: z.object({ saved: z.boolean() }),
+    examples: [
+      {
+        summary: "Save a key",
+        input: { provider: "openai", key: "YOUR-KEY-HERE" },
+      },
+    ],
+    level,
+    secretInputs: [{ field: "key", env: "FIXTURE_KEY" }],
+    run: () => Promise.resolve({ saved: true }),
+  });
+}
+
+describe("the command door and a secret input", () => {
+  it("runs it and answers without echoing it, keeping it out of the Activity row", async () => {
+    const door = await doorAt("full", { core: [secretSave("change")] });
+    const response = await door.call("POST", bearer(door.signIn), undefined, {
+      operation: "fixture.keys-save",
+      input: { provider: "openai", key: FAKE_KEY },
+    });
+    expect(response.status).toBe(200);
+    const text = await response.text();
+    expect(JSON.parse(text)).toMatchObject({ result: { saved: true } });
+    expect(text).not.toContain(FAKE_KEY);
+    expect(JSON.stringify(door.rows)).not.toContain(FAKE_KEY);
+  });
+
+  it("refuses bad input naming the field, never what was sent", async () => {
+    const door = await doorAt("full", { core: [secretSave("change")] });
+    const response = await door.call("POST", bearer(door.signIn), undefined, {
+      operation: "fixture.keys-save",
+      input: { provider: "openai", key: "FAKE" },
+    });
+    expect(response.status).toBe(400);
+    expect(await response.text()).not.toContain('"FAKE"');
+  });
+
+  it("never holds such a run for approval, so no request keeps the secret", async () => {
+    const hold = vi.fn(() => Promise.reject(new Error("must not be held")));
+    // Only `hold` is reached by a run; the rest of the requests' service is never asked here.
+    const approvals = { hold } as unknown as ApprovalRequests;
+    const door = await doorAt("full", {
+      core: [secretSave("critical")],
+      siteState: { ...STAGING_SITE, environment: "production" },
+      approvals: () => approvals,
+    });
+    const response = await door.call("POST", bearer(door.signIn), undefined, {
+      operation: "fixture.keys-save",
+      input: { provider: "openai", key: FAKE_KEY },
+    });
+    expect(response.status).toBe(403);
+    expect(hold).not.toHaveBeenCalled();
+    expect(await response.text()).not.toContain(FAKE_KEY);
   });
 });
 

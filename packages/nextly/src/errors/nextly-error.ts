@@ -879,6 +879,12 @@ export class NextlyError extends Error {
     /** See {@link ValidationPublicData.described}. */
     described?: ValidationPublicData["described"];
     cause?: Error;
+    /**
+     * What the log says, where the generic public message would leave a
+     * reader of the log with nothing: a refusal no request receives, as a
+     * start refused over its configuration is.
+     */
+    logMessage?: string;
     logContext?: Record<string, unknown>;
   }): NextlyError {
     return new NextlyError({
@@ -889,6 +895,7 @@ export class NextlyError extends Error {
         ...(opts.described === undefined ? {} : { described: opts.described }),
       },
       cause: opts.cause,
+      ...(opts.logMessage === undefined ? {} : { logMessage: opts.logMessage }),
       logContext: opts.logContext,
     });
   }

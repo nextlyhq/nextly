@@ -6,6 +6,7 @@ import { PluginMenuItems } from "@admin/components/features/dashboard/PluginMenu
 import * as Icons from "@admin/components/icons";
 import { Link } from "@admin/components/ui/link";
 import { ROUTES, buildRoute } from "@admin/constants/routes";
+import { useSettingsNav } from "@admin/hooks/useSettingsNav";
 import { contentIcon } from "@admin/lib/content-icons";
 import { CHANGE_SETTINGS } from "@admin/lib/permissions/system-policy";
 import { cn } from "@admin/lib/utils";
@@ -69,6 +70,7 @@ export function SubSidebarContent({
   pluginCollectionsForSection,
   showBuilder,
 }: SubSidebarContentProps): JSX.Element | null {
+  const settingsNav = useSettingsNav();
   if (selectedMain === "media") {
     return <MediaSidebarContent />;
   }
@@ -186,11 +188,12 @@ export function SubSidebarContent({
   }
 
   if (selectedMain === "settings") {
-    const groups = visibleSettingsNav({
-      hasPermission,
-      canAccessApiKeys,
-      canAccessWebhooks,
-    });
+    // With the pages plugins host in Settings placed in their groups, each
+    // gated as its route is.
+    const groups = visibleSettingsNav(
+      { hasPermission, canAccessApiKeys, canAccessWebhooks },
+      settingsNav
+    );
 
     return (
       <div className="space-y-8 px-4 py-6">

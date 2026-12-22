@@ -445,6 +445,7 @@ import {
   withTranslation,
   type StoredTranslation,
 } from "../../i18n/stored-translation";
+import { releaseTakenAddresses } from "../../public-addresses/trash-address-calls";
 import { stopReleasesHolding } from "../../releases/early-stop";
 import { poolCanSpareOne } from "../../schema/busy-table/watch-connection";
 import { liveColumnNames } from "../../schema/pipeline/diff/introspect-live";
@@ -12425,6 +12426,11 @@ export class CollectionMutationService extends BaseService {
     args: {
       /** The change, carrying the one shared state the publish leaves. */
       change: PendingChange;
+      /**
+       * The default language's change where it goes live with this one, the shared part's: the
+       * text a new instance's translated fields hold, which the shared part's change does not.
+       */
+      withLanguage?: PendingChange;
       context: ReleaseWriteContext;
       restoreContext: RestoreSchemaContext;
       collection: unknown;
@@ -12474,6 +12480,17 @@ export class CollectionMutationService extends BaseService {
           componentFieldData: { ...context.componentFieldData },
           manyToManyData: { ...context.manyToManyData },
         });
+        // Judged with the default language's text where it goes live with the shared part: a new
+        // instance's translated fields are held there, not in the shared part, and go live with it.
+        // The shared part is still written without any.
+        const judged =
+          sharedKeys && args.withLanguage
+            ? combinedDraft(
+                {},
+                { shared: args.change, language: args.withLanguage },
+                { keys: sharedKeys, live: args.live }
+              )
+            : change.snapshot;
         // The document the change leaves, as `updateEntry` assembles it: the
         // change's restored input with the caller's payload over it.
         const merged = this.promotedDocumentOf(
@@ -12484,7 +12501,7 @@ export class CollectionMutationService extends BaseService {
             ...parts(),
           },
           buildRestorePayload(
-            change.snapshot,
+            judged,
             context.fields as unknown as FieldConfig[],
             args.restoreContext
           ).payload
@@ -15500,6 +15517,10 @@ export class CollectionMutationService extends BaseService {
         promotions.push(
           await this.pendingChangePromotion(tx, {
             change,
+            withLanguage:
+              change.locale === SHARED_DRAFT_SLOT
+                ? args.changes.find(other => other.locale === defaultLocale)
+                : undefined,
             context: promotion.context,
             restoreContext: promotion.restoreContext,
             collection: args.collection,
@@ -23791,7 +23812,6 @@ export class CollectionMutationService extends BaseService {
     );
   }
 
-
   /**
    * Whether the companion table `companionTableName` is there to read:
    * remembered, or looked for. Inside a transaction it is looked for in the
@@ -25473,6 +25493,11 @@ export class CollectionMutationService extends BaseService {
           await sweepTaken(tx, takenAlongEntries, tables, (collection, id) =>
             this.forgetTranslationRecords(tx, collection, id)
           );
+          // And every public address they held: the database deleted them
+          // without a save of theirs, so no participant let their claims go.
+          // Before the entry's own in-transaction phase, so its handlers see
+          // a record without them.
+          await releaseTakenAddresses(tx, takenAlongEntries);
           // And the record of where its translated values came from, in every
           // language and part.
           await this.forgetTranslationRecords(
@@ -30655,6 +30680,9 @@ export class CollectionMutationService extends BaseService {
         documentTables,
         (collection, id) => this.forgetTranslationRecords(tx, collection, id)
       );
+      // And their public addresses; see the single-delete path. A failure
+      // stops the batch: its shared transaction cannot undo one entry alone.
+      await releaseTakenAddresses(tx, takenAlongEntries);
       // Where its translated values came from; see the single-delete path.
       await this.forgetTranslationRecords(tx, params.collectionName, entryId);
 

@@ -585,7 +585,11 @@ export function withRowIds(
   newId: () => string = randomUUID
 ): Record<string, unknown> {
   let out = document;
-  const named = addressableFields(fields).filter(isNamedPartField);
+  // Read as `unknown`, as `partKeysOf` reads them, so the guard narrows each to a field
+  // stored under a name. The walk already returns only those, a field with no name being one that
+  // lays out others, which it descends through; the guard says so to the type checker as well.
+  const reached: readonly unknown[] = addressableFields(fields);
+  const named = reached.filter(isNamedPartField);
   for (const field of named) {
     // A field-group list: a field naming one field group or several, repeatable.
     const { single, many } = extractFieldGroupReferences(field);

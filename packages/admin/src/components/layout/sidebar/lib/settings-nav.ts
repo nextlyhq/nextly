@@ -10,6 +10,7 @@
  * permission.
  */
 import { Workflow } from "lucide-react";
+import type { ElementType } from "react";
 
 import { WORKFLOW_SETTINGS_READ } from "@admin/components/features/settings/workflows/workflow-permissions";
 import {
@@ -18,16 +19,23 @@ import {
   Languages,
   ListTodo,
   Mail,
+  Package,
   Server,
   Settings,
   ShieldAlert,
   Users,
   Webhook,
 } from "@admin/components/icons";
+import { iconByName } from "@admin/components/icons/icon-by-name";
 import { EMAIL_HUB_PERMISSIONS } from "@admin/constants/email-hub";
 import { API_KEYS_LIST_PERMISSIONS } from "@admin/constants/navigation";
 import { ROUTES } from "@admin/constants/routes";
 import { READ_SETTINGS } from "@admin/lib/permissions/system-policy";
+import type {
+  HostedSettings,
+  HostedSettingsGroup,
+  HostedSettingsPage,
+} from "@admin/lib/plugins/hosted-settings";
 
 /**
  * What a destination needs before it is shown.
@@ -41,12 +49,18 @@ import { READ_SETTINGS } from "@admin/lib/permissions/system-policy";
 export type SettingsNavGate =
   | { kind: "permission"; permission: string }
   | { kind: "anyOf"; permissions: readonly string[] }
-  | { kind: "capability"; capability: "apiKeys" | "webhooks" };
+  | { kind: "capability"; capability: "apiKeys" | "webhooks" }
+  /**
+   * Shown to every signed-in reader: a page a plugin hosts in Settings that
+   * names no `requiredPermission`, which its route does not guard either.
+   */
+  | { kind: "signedIn" };
 
 export interface SettingsNavItem {
   id: string;
   label: string;
-  icon: typeof Settings;
+  /** Core's icons, or the one a plugin names for a page it hosts. */
+  icon: ElementType<{ className?: string }>;
   href: string;
   gate: SettingsNavGate;
   /**
@@ -231,6 +245,8 @@ export function isSettingsNavItemVisible(
       return item.gate.capability === "apiKeys"
         ? access.canAccessApiKeys
         : access.canAccessWebhooks;
+    case "signedIn":
+      return true;
   }
 }
 
@@ -323,5 +339,108 @@ function gateSlugs(gate: SettingsNavGate): readonly string[] {
       return gate.permissions;
     case "capability":
       return gate.capability === "apiKeys" ? API_KEY_SLUGS : WEBHOOK_SLUGS;
+    case "signedIn":
+      return [];
   }
+}
+
+/**
+ * The panel with the groups and pages plugins host in Settings
+ * (`hostedSettings`) placed in it.
+ *
+ * A page joins the group of its id: after core's own destinations where core
+ * has the group, so core keeps its order and a plugin cannot push a core page
+ * down. A group core does not have is placed after the group its `after`
+ * names, core's or another hosted one, or, naming none the panel has, after
+ * core's last group; several placed after one group keep the order they were
+ * first declared in. A hosted group's heading and place come from the plugin
+ * that declared it first, so a second plugin joining it changes neither.
+ *
+ * Each page's item is gated on the permission its route asks
+ * (`requiredPermission`), so the panel offers it exactly to the readers its
+ * page opens for.
+ */
+export function settingsNavWithHosted(
+  hosted: Pick<HostedSettings, "groups" | "pages">,
+  nav: readonly SettingsNavGroup[] = SETTINGS_NAV
+): SettingsNavGroup[] {
+  const coreIds = new Set(nav.map(group => group.id));
+  const fresh = hosted.groups.filter(group => !coreIds.has(group.id));
+  // Each new group under the group it follows. One following a group the
+  // panel does not have is never reached from it, and is placed after core's
+  // groups below with those that follow none.
+  const placedAfter = new Map<string, HostedSettingsGroup[]>();
+  for (const group of fresh) {
+    if (group.after === undefined) continue;
+    placedAfter.set(group.after, [
+      ...(placedAfter.get(group.after) ?? []),
+      group,
+    ]);
+  }
+
+  const itemsOf = (id: string): SettingsNavItem[] =>
+    hosted.pages.filter(page => page.group === id).map(hostedNavItem);
+  const ordered: SettingsNavGroup[] = [];
+  const placed = new Set<string>();
+  const place = (group: SettingsNavGroup): void => {
+    if (placed.has(group.id)) return;
+    placed.add(group.id);
+    ordered.push({ ...group, items: [...group.items, ...itemsOf(group.id)] });
+    for (const next of placedAfter.get(group.id) ?? []) {
+      place({ id: next.id, label: next.label, items: [] });
+    }
+  };
+  for (const group of nav) place(group);
+  // After core's groups: first each group following none the panel has, in
+  // the order first declared, each with the groups that follow it, so a group
+  // naming one declared later (by its own plugin or another) still follows
+  // it; then groups following one another in a ring, which reach no group
+  // above, in the order declared, rather than not at all.
+  const known = new Set([...coreIds, ...fresh.map(group => group.id)]);
+  const followsNone = (group: HostedSettingsGroup): boolean =>
+    group.after === undefined ||
+    group.after === group.id ||
+    !known.has(group.after);
+  for (const group of [
+    ...fresh.filter(followsNone),
+    ...fresh.filter(group => !followsNone(group)),
+  ]) {
+    place({ id: group.id, label: group.label, items: [] });
+  }
+  return ordered;
+}
+
+/**
+ * Whether the reader may open any page plugins host in Settings, by the
+ * panel's own gate: the hosted pages alone, placed in no core group. The
+ * rail's Settings entry is those pages' only way in, so it is shown for them
+ * as it is for core's destinations.
+ */
+export function canOpenHostedSettings(
+  hosted: Pick<HostedSettings, "groups" | "pages">,
+  access: SettingsNavAccess
+): boolean {
+  return (
+    visibleSettingsNav(access, settingsNavWithHosted(hosted, [])).length > 0
+  );
+}
+
+/** A hosted page as the panel lists it. */
+function hostedNavItem(page: HostedSettingsPage): SettingsNavItem {
+  return {
+    id: `hosted:${page.href}`,
+    label: page.label,
+    icon:
+      (page.icon === undefined ? undefined : iconByName(page.icon)) ?? Package,
+    href: page.href,
+    gate: hostedGate(page.requiredPermission),
+  };
+}
+
+/** The gate a hosted page's `requiredPermission` asks, as its route does. */
+function hostedGate(required: string | string[] | undefined): SettingsNavGate {
+  if (required === undefined) return { kind: "signedIn" };
+  return typeof required === "string"
+    ? { kind: "permission", permission: required }
+    : { kind: "anyOf", permissions: required };
 }

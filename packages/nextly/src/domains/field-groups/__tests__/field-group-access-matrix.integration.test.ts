@@ -249,13 +249,11 @@ type Writer = "refused" | "allowed";
  */
 const CLASSIFIED: Record<"keptByPart" | "keptWhole", Record<Known, number>> = {
   keptByPart: {
-    newInstanceByParts: 88,
     swappedBackByParts: 128,
     nestedPutBack: 192,
     swappedBackHeld: 0,
   },
   keptWhole: {
-    newInstanceByParts: 0,
     swappedBackByParts: 0,
     nestedPutBack: 128,
     swappedBackHeld: 64,
@@ -263,8 +261,6 @@ const CLASSIFIED: Record<"keptByPart" | "keptWhole", Record<Known, number>> = {
 };
 
 const KNOWN = {
-  newInstanceByParts:
-    "known: publishing chosen parts refuses a new instance, judging it without its language's text",
   swappedBackByParts:
     "known: publishing chosen parts refuses a kind swapped back without ids, as two languages",
   nestedPutBack:
@@ -275,27 +271,10 @@ const KNOWN = {
 
 /** The code a known bug's refused publish answers with; none where it refuses no publish. */
 const REFUSED_WITH: Partial<Record<Known, string>> = {
-  newInstanceByParts: "VALIDATION_ERROR",
   swappedBackByParts: "CONFLICT",
   swappedBackHeld: "VALIDATION_ERROR",
 };
 type Known = keyof typeof KNOWN;
-
-/**
- * Whether the writer's change leaves a new instance in place of the stored one. A refused writer's
- * replacement is put back where the stored one holds a value its update rule keeps, and wherever it
- * holds a nested field group, whose fields carry every rule (see `KNOWN.nestedPutBack`).
- */
-function newInstanceStays(row: Row, writer: Writer): boolean {
-  if (!replaces({ ...row, path: "direct save" })) return false;
-  if (row.arrival === "kind swap without ids") return false;
-  if (writer === "allowed") return true;
-  if (row.depth === "in a nested field group") return false;
-  return !(
-    (row.rule === "update" || row.rule === "both") &&
-    row.live === "set"
-  );
-}
 
 /** The known bug the writer's half of the row meets, if any. */
 function knownFailure(
@@ -307,10 +286,6 @@ function knownFailure(
   // Refused for every writer, as if more than one language were publishing.
   if (byParts && row.arrival === "kind swap without ids")
     return "swappedBackByParts";
-  // An entry's publish by parts judges the shared part's change without its language's text.
-  if (byParts && row.entity === "entry" && newInstanceStays(row, writer)) {
-    return "newInstanceByParts";
-  }
   // Kept whole, a kind swapped back without ids, held, is judged without its translated default.
   if (
     row.path === "held, published" &&

@@ -51,6 +51,18 @@ export const en = {
   "nextly.status.noAccess.title.page": "You don't have access to this page",
   "nextly.status.noAccess.description":
     "Your account doesn't have permission to open it. If you need it, ask an admin.",
+  "nextly.status.pluginMissing.label": "Plugin not installed",
+  "nextly.status.pluginMissing.title":
+    "This page needs a plugin that isn't installed on this site",
+  "nextly.status.pluginMissing.description":
+    "Once the plugin that adds it is installed, this page opens here.",
+  "nextly.status.pluginMissing.descriptionNamed":
+    "It comes with the {plugin} plugin. Once that is installed, this page opens here.",
+  "nextly.status.pluginDisabled.label": "Plugin disabled",
+  "nextly.status.pluginDisabled.title":
+    "This page needs a plugin that is disabled on this site",
+  "nextly.status.pluginDisabled.description":
+    "It comes with the {plugin} plugin, which is turned off. Once it is turned on, this page opens here.",
   "nextly.pagination.label": "Pagination",
   "nextly.pagination.first": "Go to first page",
   "nextly.pagination.previous": "Go to previous page",

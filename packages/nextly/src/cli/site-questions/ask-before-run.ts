@@ -67,6 +67,7 @@ export type QuestionedOperation = Pick<
   | "content"
   | "permission"
   | "input"
+  | "secretInputs"
 >;
 
 /** The run asked about: its operation, the saved site, its input, and its flags. */
@@ -164,7 +165,12 @@ async function shownRun(
   }
   return {
     level: await levelHere(run.operation, run.input),
-    lines: summaryLines(run.operation.command, host, run.input),
+    lines: summaryLines(
+      run.operation.command,
+      host,
+      run.input,
+      (run.operation.secretInputs ?? []).map(secret => secret.field)
+    ),
   };
 }
 
