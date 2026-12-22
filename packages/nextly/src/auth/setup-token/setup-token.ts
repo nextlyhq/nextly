@@ -138,7 +138,7 @@ export function setupTokenLine(token: string, address: string): string {
   return (
     `${SETUP_TOKEN_LOG_PREFIX} ${token} — open ${address} and enter it to ` +
     "create the first administrator. Valid for 24 hours and for one setup. " +
-    "Lost it? Run `nextly setup-token` against this database for a new one."
+    "Lost it? Run `nextly setup token --reveal` against this database for a new one."
   );
 }
 
@@ -292,7 +292,8 @@ export async function ensureSetupTokenAtBoot(input: {
 /** What a replacement did, for the command to print. */
 export type ReplaceTokenOutcome =
   | { kind: "operator-token" }
-  | { kind: "printed"; line: string };
+  /** `token` is the new token itself, so a command can choose whether to print it. */
+  | { kind: "printed"; line: string; token: string };
 
 /**
  * Replace the generated token and return the line with the new one, for a
@@ -331,6 +332,7 @@ export async function replaceSetupToken(input: {
       return {
         kind: "printed",
         line: setupTokenLine(token, setupAddress(env)),
+        token,
       };
     }
   }

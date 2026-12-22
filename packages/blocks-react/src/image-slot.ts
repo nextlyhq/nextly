@@ -88,6 +88,11 @@ export interface ImageSlot {
    * styles say, so no block narrows the slot by its own size.
    */
   readonly siteSizesBlocks?: boolean;
+  /**
+   * Whether the site's defaults for the Image block set a size or a proportion
+   * ({@link imageBaseShaped}); where they do, no picture is sized by its height alone.
+   */
+  readonly imageBaseShaped?: boolean;
 }
 
 /** The slot of a block at the top of a page: each device's whole width. */
@@ -254,7 +259,12 @@ export function imageSizingFor(
    * Whether the site's named classes or block defaults size blocks
    * ({@link siteSizesBlocks}); where they do, no block narrows by its size.
    */
-  sizedBySite = false
+  sizedBySite = false,
+  /**
+   * Whether the site's defaults for the Image block set a size or a proportion
+   * ({@link imageBaseShaped}); where they do, no picture is sized by its height alone.
+   */
+  imageBaseShapedBySite = false
 ): {
   imageCopies?: ImageCopies;
   imageSlot?: ImageSlot;
@@ -268,6 +278,7 @@ export function imageSizingFor(
       ...rootImageSlot(breakpoints),
       ...(defaultColumnGap ? { columnsDivide: true } : {}),
       ...(sizedBySite ? { siteSizesBlocks: true } : {}),
+      ...(imageBaseShapedBySite ? { imageBaseShaped: true } : {}),
     },
     ...(firstBlockId === undefined ? {} : { firstBlockId }),
   };
@@ -372,6 +383,81 @@ export function narrowForOwnSize(slot: ImageSlot, styles: unknown): ImageSlot {
       };
     }),
   };
+}
+
+/** The properties that set a block's width or proportion, besides the width it is given. */
+const SHAPING = [
+  "width",
+  "minWidth",
+  "maxWidth",
+  "aspectRatio",
+  "minHeight",
+] as const;
+
+/**
+ * The height a block's own styles set and nothing else could size it by: a length (not a share of
+ * its container) at the base breakpoint in its resting state, no height in any other state or
+ * breakpoint, and no width, minimum or maximum width, aspect ratio or minimum height anywhere.
+ * Undefined otherwise. With its proportions, such a height alone decides how wide a picture is.
+ */
+export function ownHeightAlone(styles: unknown): number | undefined {
+  const byState = recordOf(styles) ?? {};
+  for (const [state, byPoint] of Object.entries(byState)) {
+    for (const [id, stored] of Object.entries(recordOf(byPoint) ?? {})) {
+      const values = recordOf(stored) ?? {};
+      if (SHAPING.some(property => values[property] !== undefined)) {
+        return undefined;
+      }
+      const atRestingBase = state === "base" && id === "base";
+      if (
+        !atRestingBase &&
+        (values.height !== undefined || values.maxHeight !== undefined)
+      ) {
+        return undefined;
+      }
+    }
+  }
+  return fixedLength(recordOf(recordOf(byState.base)?.base)?.height);
+}
+
+/** A slot as wide as a picture `height` tall with these proportions draws, never wider than it was. */
+export function narrowToHeight(
+  slot: ImageSlot,
+  height: number,
+  proportions: number
+): ImageSlot {
+  const drawn = Math.ceil(height * proportions);
+  return {
+    ...slot,
+    devices: slot.devices.map(device => ({
+      ...device,
+      width: Math.min(device.width, drawn),
+    })),
+  };
+}
+
+/** A length in CSS pixels where it is one (`px` or `rem`), not a share of anything. */
+function fixedLength(value: unknown): number | undefined {
+  if (typeof value === "string" && value.trim().endsWith("%")) return undefined;
+  return lengthIn(value, 0);
+}
+
+/**
+ * Whether the site's own defaults for the Image block set a size or a proportion of their own, any
+ * of which a block's height alone cannot see. Read from what the site's sheet is compiled from.
+ */
+export function imageBaseShaped(
+  site: { readonly blockBases?: Readonly<Record<string, unknown>> } | undefined
+): boolean {
+  const base = site?.blockBases?.["core/image"];
+  return Object.values(recordOf(base) ?? {}).some(byPoint =>
+    Object.values(recordOf(byPoint) ?? {}).some(stored => {
+      const values = recordOf(stored) ?? {};
+      return [...SHAPING, "height", "maxHeight"].some(
+        property => values[property] !== undefined
+      );
+    })
+  );
 }
 
 /** The size properties a block's own width is judged by. */

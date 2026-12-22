@@ -71,6 +71,7 @@ import {
   type AdapterLogger,
   type PoolConfig,
   type SslConfig,
+  type TransactionBounds,
 } from "@nextlyhq/adapter-drizzle/types";
 import {
   acceptsForShare,
@@ -419,6 +420,23 @@ function errnoOf(error: unknown): number | undefined {
  * ```
  */
 export class MySqlAdapter extends DrizzleAdapter {
+  /**
+   * What each open transaction changed on its connection's session, to put
+   * back before the connection returns to the pool: kept by connection, so a
+   * bound sent on the transaction later (`applyBoundsInOpenTransaction`)
+   * records into the same restore its release reads.
+   */
+  private readonly sessionRestores = new WeakMap<
+    PoolConnection,
+    NonNullable<SessionRestore>
+  >();
+
+  /** The connection each transaction context runs on. */
+  private readonly contextConnections = new WeakMap<
+    TransactionContext,
+    PoolConnection
+  >();
+
   // getDrizzle memoization: drizzle v1's constructor builds a relational
   // query builder per table in the relations config (~40 tables), and the
   // service layer resolves an instance on every db access — construct once
@@ -944,6 +962,9 @@ export class MySqlAdapter extends DrizzleAdapter {
     const pool = this.ensurePool();
     // A checkout, taken from the pool like `executeQuery`'s queries are.
     this.notePoolAccess();
+    // Read before the checkout, in the calling flow (`withTransactionBounds`):
+    // MySQL keeps its lock-wait bound; it has no idle bound to keep.
+    const bounds = this.transactionBounds();
     const connection = await pool.getConnection();
     // Set when the ROLLBACK failed (`returnTransactionConnection`).
     let rollbackFailed = false;
@@ -951,12 +972,14 @@ export class MySqlAdapter extends DrizzleAdapter {
     // transaction has ended. Filled in as each change lands, so a setup that
     // fails part way still puts back what it had already changed.
     const restore: NonNullable<SessionRestore> = {};
+    this.sessionRestores.set(connection, restore);
     const settled = await this.settleOutermost(
       {
         context: this.createTransactionContext(connection),
         join: this.joinSteps(connection),
         openedAt,
-        begin: () => this.beginTransaction(connection, options, restore),
+        begin: () =>
+          this.beginTransaction(connection, options, restore, bounds),
         commit: async () => {
           await connection.query("COMMIT");
         },
@@ -1144,16 +1167,31 @@ export class MySqlAdapter extends DrizzleAdapter {
     return this.joiningHandle(
       onClient(callbackPool),
       async () => {
+        // Read in the calling flow, before the checkout, as `runAttempt`
+        // reads them: a transaction opened through the handle (a service's,
+        // a repository's, a plugin's raw handle) is held to the same bound.
+        const bounds = this.transactionBounds();
         const connection = await pool.getConnection();
+        // What the bound changed on the session, put back before the
+        // connection returns to the pool, as `runAttempt` does.
+        const restore: NonNullable<SessionRestore> = {};
+        try {
+          await this.setLockWait(connection, bounds?.lockWaitMs, restore);
+        } catch (error) {
+          connection.destroy();
+          throw error;
+        }
+        this.sessionRestores.set(connection, restore);
         return {
           drizzle: onClient(
             (connection as unknown as { connection: CallbackConnection })
               .connection
           ),
           rollback: () => connection.query("ROLLBACK"),
-          release: dirty => {
-            if (dirty) connection.destroy();
-            else connection.release();
+          // Put back, then pooled; closed instead when it cannot be put back
+          // or no ROLLBACK was confirmed (`returnTransactionConnection`).
+          release: async dirty => {
+            await returnTransactionConnection(connection, dirty, restore);
           },
           join: this.joinSteps(connection),
         };
@@ -1313,7 +1351,8 @@ export class MySqlAdapter extends DrizzleAdapter {
   private async beginTransaction(
     connection: PoolConnection,
     options: TransactionOptions | undefined,
-    changed: NonNullable<SessionRestore>
+    changed: NonNullable<SessionRestore>,
+    bounds?: TransactionBounds
   ): Promise<void> {
     // Set isolation level if specified (must be done before BEGIN)
     if (options?.isolationLevel) {
@@ -1337,25 +1376,76 @@ export class MySqlAdapter extends DrizzleAdapter {
     // Begin the transaction
     await connection.query("START TRANSACTION");
 
-    // Set lock wait timeout if specified
-    if (options?.timeoutMs) {
+    // Set lock wait timeout if specified: the transaction's own, else the
+    // scope's lock-wait bound (`withTransactionBounds`), put back the same way
+    // once the transaction ends, so a pooled connection never keeps it.
+    await this.setLockWait(
+      connection,
+      options?.timeoutMs ?? bounds?.lockWaitMs,
+      changed
+    );
+
+    if (options?.strictSqlMode) {
+      await this.enterStrictMode(connection, changed);
+    }
+  }
+
+  /**
+   * The open transaction's lock wait from now on: the bound named, put back
+   * with the session's own value when the connection is returned; `0`, the
+   * session's own value again at once (MySQL keeps no idle bound).
+   */
+  protected override async applyBoundsInOpenTransaction(
+    context: TransactionContext,
+    bounds: TransactionBounds
+  ): Promise<void> {
+    const connection = this.contextConnections.get(context);
+    if (connection === undefined || bounds.lockWaitMs === undefined) return;
+    let restore = this.sessionRestores.get(connection);
+    if (restore === undefined) {
+      restore = {};
+      this.sessionRestores.set(connection, restore);
+    }
+    if (bounds.lockWaitMs > 0) {
+      await this.setLockWait(connection, bounds.lockWaitMs, restore);
+      return;
+    }
+    // An integer read from the server, never caller input.
+    if (typeof restore.lockWaitTimeout === "number") {
+      await connection.query(
+        `SET SESSION innodb_lock_wait_timeout = ${restore.lockWaitTimeout}`
+      );
+    }
+  }
+
+  /**
+   * Bounds how long a statement on `connection` waits for a lock, in whole
+   * seconds, and records the session's own value in `changed` for
+   * `restoreSession` to put back once the transaction has ended. Nothing for
+   * no bound or 0, which leave the session's own setting; and once a value
+   * is recorded it is never read again, so a later change inside the same
+   * transaction still puts back the session's first.
+   */
+  private async setLockWait(
+    connection: PoolConnection,
+    lockWaitMs: number | undefined,
+    changed: NonNullable<SessionRestore>
+  ): Promise<void> {
+    if (!lockWaitMs) return;
+    if (changed.lockWaitTimeout === undefined) {
       // Read first, so the session's own value can be put back once the
       // transaction has ended (`SessionRestore`).
       const [rows] = await connection.query<RowDataPacket[]>(
         "SELECT @@SESSION.innodb_lock_wait_timeout AS timeout"
       );
       const previous = Number(rows[0]?.timeout);
-      // MySQL uses seconds for lock_wait_timeout
-      const timeoutSeconds = Math.ceil(options.timeoutMs / 1000);
-      await connection.query(
-        `SET SESSION innodb_lock_wait_timeout = ${timeoutSeconds}`
-      );
       changed.lockWaitTimeout = Number.isInteger(previous) ? previous : null;
     }
-
-    if (options?.strictSqlMode) {
-      await this.enterStrictMode(connection, changed);
-    }
+    // MySQL uses seconds for lock_wait_timeout
+    const timeoutSeconds = Math.ceil(lockWaitMs / 1000);
+    await connection.query(
+      `SET SESSION innodb_lock_wait_timeout = ${timeoutSeconds}`
+    );
   }
 
   /**
@@ -1696,7 +1786,7 @@ export class MySqlAdapter extends DrizzleAdapter {
         : drizzle({ client: txConnection })
     );
     const txDb = txHandles.bare;
-    return {
+    const context: TransactionContext = {
       drizzleWithRelations: txHandles.withRelations,
 
       execute: async <T = unknown>(
@@ -1904,6 +1994,10 @@ export class MySqlAdapter extends DrizzleAdapter {
           })
         : {}),
     };
+    // So a bound sent on the open transaction later finds its connection
+    // (`applyBoundsInOpenTransaction`).
+    this.contextConnections.set(context, connection);
+    return context;
   }
 
   /**

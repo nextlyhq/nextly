@@ -24,6 +24,7 @@ export function LoadedWithAnswer<T>({
   module,
   what,
   countedAt,
+  waiting = null,
   children,
 }: {
   module: RetryableModule<T>;
@@ -31,6 +32,8 @@ export function LoadedWithAnswer<T>({
   what: string;
   /** When the answer was last counted (`dataUpdatedAt`). */
   countedAt: number;
+  /** Drawn while the module is on its way, and not once fetching it failed. */
+  waiting?: React.ReactNode;
   children: (value: T) => React.ReactNode;
 }): React.ReactNode {
   const { state, retry } = useRetryableModule(module, what);
@@ -40,5 +43,6 @@ export function LoadedWithAnswer<T>({
     triedAt.current = countedAt;
     retry();
   }, [state.status, countedAt, retry]);
-  return state.status === "ok" ? children(state.value) : null;
+  if (state.status === "ok") return children(state.value);
+  return state.status === "loading" ? waiting : null;
 }

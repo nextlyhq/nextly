@@ -238,8 +238,11 @@ export function survivesGating(
   if (plan?.visible === true) return true;
   // A resolution carrying conditions expands a gated instance at any depth,
   // as `expandInstance` does at the page's own level, and hands the gate to
-  // the roots that replace it.
-  if (run.carryConditions && node.type === COMPONENT_INSTANCE_TYPE) return true;
+  // the roots that replace it. Any other gated node is composed too, keeping
+  // its own gate: the reader decides it and draws what it holds where it
+  // passes, so what it holds must be composed — fresh ids, instances expanded
+  // — like anything else that is drawn.
+  if (run.carryConditions) return true;
   return !isConditionGated(node);
 }
 

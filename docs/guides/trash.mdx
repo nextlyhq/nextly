@@ -30,6 +30,18 @@ Restoring brings the entry back:
 
 The site's `entry.created` event fires for a restore, with one extra field, `restoredFrom: "trash"`. A plain create never carries that field.
 
+### Entries deleted with it
+
+A relation made in the Schema Builder can delete its entries with their target (`onDelete: cascade`). Deleting the target then takes those entries with it, and the trash keeps them in the target's own record. One restore brings the whole group back together; emptying the record removes them all for good.
+
+A group is deleted, restored and emptied whole, so each needs the permission on every collection in it, not only the target's:
+
+- **Deleting** the target needs `delete-<collection>` on every collection it would take entries of. A rule that allows the delete of only some entries does not allow it here.
+- **Restoring** the group needs `restore-<collection>` on every collection in it.
+- **Emptying** it needs `empty-<collection>` on every collection in it. The activity log records each entry removed, those taken with the target included.
+
+Without one of them, nothing is changed: the delete leaves every entry where it is, and a refused restore or emptying leaves the whole group in the trash. The refusal does not name the collections, since you may not be allowed to read one of them. For the other collections of a group, only the `restore-` and `empty-` permissions the trash made itself count: one made by hand or by a review workflow's step (see [Who may do what](#who-may-do-what)) counts as not held, so the group's restore or emptying is refused, without naming it, until that permission is renamed or deleted. A dry run of an emptying counts the entries taken with each target only in collections you may read, and says there are more where there are. The preset roles are not affected: Admin and Editor hold these permissions on each collection opened to them, as they hold `delete` there (see [Who may do what](#who-may-do-what)).
+
 ### When a value it held is taken
 
 While the entry was in the trash, another entry may have taken one of its unique values, typically its slug. In that case **the restore writes nothing**, and the entry stays in the trash. The restore names each field that is taken, and its value where you may read it.

@@ -59,14 +59,13 @@ import {
   currentReadLock,
   type FieldGroupDefinition,
 } from "./capture-incoming";
+import { ID_CHUNK } from "./id-chunks";
 import { keepRow } from "./kept-values";
 import { keepLanguageRevisions } from "./language-revisions";
+import { idFolding } from "./restore-relations";
 
 /** The table the pins features hold on a document's versions are kept in. */
 const VERSION_PINS_TABLE = "nextly_version_pins";
-
-/** Ids asked about in one statement, as the delete's own walk asks them. */
-const ID_CHUNK = 200;
 
 /** A field as the capture reads it: its name, type and options. */
 export interface CapturedField {
@@ -370,6 +369,7 @@ export async function captureEntry(
       entryId: input.entryId,
       tableExists: input.tableExists,
       fieldGroups: input.fieldGroups,
+      fold: idFolding(input.dialect),
     }),
   };
 }

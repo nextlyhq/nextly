@@ -16,6 +16,7 @@ import type {
 
 import {
   TRASH_TABLE,
+  type DeletedWithMember,
   type TrashedEntry,
   type TrashKind,
 } from "../../schemas/trash";
@@ -40,8 +41,65 @@ export interface TrashRecord {
   purgeAt: Date;
 }
 
-/** A record as a list shows it: everything but its stored rows. */
-export type TrashListItem = Omit<TrashRecord, "stored">;
+/**
+ * A record as a list shows it: everything but its stored rows. `deletedWith` is how many other
+ * entries its deletion took with it, which go for good with it, of the collections the caller may
+ * read; `deletedWithMore` that it took others besides, of collections they may not. Both are set
+ * where an answer is asked for before an emptying, and absent elsewhere.
+ */
+export type TrashListItem = Omit<TrashRecord, "stored"> & {
+  deletedWith?: number;
+  deletedWithMore?: true;
+};
+
+/** An entry a record's deletion took with it, as who may act on it is judged: where it is. */
+export type DeletedWithEntry = Pick<
+  DeletedWithMember,
+  "collection" | "collectionId" | "entryId"
+>;
+
+/** How many records one read of their stored rows takes. */
+const MEMBERS_CHUNK = 100;
+
+/**
+ * The entries each record of `ids` keeps beside its own, taken with it by its deletion
+ * (`TrashedEntry.deletedWith`), each by its collection and id: read from the stored rows, in
+ * chunks, only for the records named. A record keeping none is left out.
+ */
+export async function deletedWithOf(
+  db: Pick<DrizzleAdapter, "select">,
+  ids: readonly string[]
+): Promise<Map<string, DeletedWithEntry[]>> {
+  const members = new Map<string, DeletedWithEntry[]>();
+  for (let start = 0; start < ids.length; start += MEMBERS_CHUNK) {
+    const rows = await db.select<{ id: string; stored: unknown }>(TRASH_TABLE, {
+      columns: ["id", "stored"],
+      where: {
+        and: [
+          {
+            column: "id",
+            op: "IN",
+            value: ids.slice(start, start + MEMBERS_CHUNK),
+          },
+        ],
+      },
+    });
+    for (const row of rows) {
+      const stored = (
+        typeof row.stored === "string" ? JSON.parse(row.stored) : row.stored
+      ) as Partial<TrashedEntry> | null;
+      const kept = (stored?.deletedWith ?? []).map(member => ({
+        collection: member.collection,
+        ...(member.collectionId === undefined
+          ? {}
+          : { collectionId: member.collectionId }),
+        entryId: member.entryId,
+      }));
+      if (kept.length > 0) members.set(String(row.id), kept);
+    }
+  }
+  return members;
+}
 
 /** The columns a list reads: never the stored rows, which can be large. */
 const LIST_COLUMNS = [
