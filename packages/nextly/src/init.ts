@@ -45,7 +45,10 @@ import {
   isServicesRegistered,
   registrationInFlight,
 } from "./di/service-access";
-import { refuseStartWaitInsideTransaction } from "./di/start-wait-guard";
+import {
+  isStartWaitRefusal,
+  refuseStartWaitInsideTransaction,
+} from "./di/start-wait-guard";
 import { installLegacyFieldGroupsNamespaceGuard } from "./direct-api/legacy-field-groups-namespace";
 import { requireNextly as getDirectAPI } from "./direct-api/nextly";
 import type { RegistryReadAdapter } from "./domains/field-groups/services/field-group-stored-tables";
@@ -813,7 +816,10 @@ export async function getCachedNextly(): Promise<Nextly> {
     // Recorded, so a reader can tell later that Nextly could not be started
     // (`errors/unavailable`), whatever the error's own shape says. A value
     // that is not an object cannot be recorded, so it is made an error
-    // carrying it first.
+    // carrying it first. The start-wait guard's refusal is a caller's
+    // mistake, not a start that failed, and is thrown as it is: recorded, it
+    // would read as Nextly unavailable while the start itself succeeds.
+    if (isStartWaitRefusal(error)) throw error;
     if (typeof error === "object" && error !== null) {
       markStartFailure(error);
       throw error;

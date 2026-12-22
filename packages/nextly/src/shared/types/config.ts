@@ -1361,7 +1361,11 @@ export interface SanitizedNextlyConfig {
   typescript: Required<TypeScriptConfig>;
 
   /** Database configuration with defaults applied. */
-  db: Required<DatabaseConfig>;
+  // Every setting filled, except the transaction bounds: a type a consumer
+  // may build by hand stays as it was before they were added, and
+  // `sanitizeConfig` still fills them.
+  db: Required<Omit<DatabaseConfig, "transactionBounds">> &
+    Pick<DatabaseConfig, "transactionBounds">;
 
   /**
    * Rate limiting configuration.

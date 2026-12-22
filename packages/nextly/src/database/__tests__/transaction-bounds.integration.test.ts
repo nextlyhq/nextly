@@ -674,6 +674,36 @@ describe("transactions through REST and the Direct API keep the site's bounds (p
     ).resolves.toBe("next");
   }, 60_000);
 
+  // A standalone handler (`nextly/api/...`, the media routes among them)
+  // goes through `withErrorHandler`, not `createDynamicHandlers`: its
+  // transactions are bounded all the same, by that wrapper alone.
+  it("bounds a transaction a standalone handler opens, through withErrorHandler alone", async () => {
+    const { t } = await boot();
+    const adapter = t.getService("adapter") as unknown as DrizzleAdapter;
+    const service = new ProbeService(adapter, {
+      info: () => undefined,
+      warn: () => undefined,
+      error: () => undefined,
+      debug: () => undefined,
+    } as never);
+    // No scope of the test's own around it: what bounds it is the wrapper's.
+    const route = withErrorHandler(async (_request: Request) => {
+      await service.run(async tx => {
+        const execute = (tx as { execute(q: unknown): Promise<unknown> })
+          .execute;
+        await execute.call(tx, sql.raw("SELECT 1"));
+        await sleep(IDLE_MS * 2);
+        await execute.call(tx, sql.raw("SELECT 1"));
+      });
+      return new Response("saved");
+    });
+    const response = await route(new Request("http://localhost/api/media/m1"));
+    expect(response.status).toBe(503);
+    expect(
+      ((await response.json()) as { error: { code: string } }).error.code
+    ).toBe("SERVICE_UNAVAILABLE");
+  }, 60_000);
+
   // The opt-out the docs give an in-transaction hook, entered inside the
   // save's transaction, holds that transaction from then on.
   it("commits a save whose hook opts out inside the save's own transaction", async () => {

@@ -40,6 +40,19 @@ function insideTransaction(): boolean {
  * @throws NextlyError `INTERNAL_ERROR` outside production when it would wait
  *   inside a transaction
  */
+/** The reason the refusal carries, which {@link isStartWaitRefusal} reads. */
+const START_WAIT_REFUSAL = "start-awaited-inside-transaction";
+
+/**
+ * Whether `error` is this guard's refusal: a caller's mistake, not a start
+ * that failed, so a start-failure record must leave it out.
+ */
+export function isStartWaitRefusal(error: unknown): boolean {
+  return (
+    NextlyError.is(error) && error.logContext?.reason === START_WAIT_REFUSAL
+  );
+}
+
 export function refuseStartWaitInsideTransaction(caller: string): void {
   if (!insideTransaction()) return;
   const logMessage = `${caller} waits for Nextly's start, and it was called inside an open transaction: the transaction would sit idle holding its locks until the start finishes. Wait for the start first, then open the transaction.`;
@@ -55,7 +68,7 @@ export function refuseStartWaitInsideTransaction(caller: string): void {
   }
   throw NextlyError.internal({
     logContext: {
-      reason: "start-awaited-inside-transaction",
+      reason: START_WAIT_REFUSAL,
       caller,
       detail: logMessage,
     },
