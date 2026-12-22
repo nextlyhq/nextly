@@ -37,6 +37,7 @@ import type { OperationRunOutcome } from "../../../operations/run/request";
 import { CliError } from "../../errors";
 import { createLogger } from "../../utils/logger";
 import {
+  installedProviderOf,
   runAISetupCommand,
   runSetup,
   type AISetupOptions,
@@ -197,11 +198,14 @@ function harness(
     stdin?: string;
     gitKeeps?: SetupDeps["gitKeeps"];
     manage?: boolean;
+    /** A project with no database yet: starting the site fails. */
+    noDatabase?: boolean;
   } = {}
 ) {
   const runs: { operation: string; input: unknown; dryRun: boolean }[] = [];
   const adds: string[] = [];
   let tests = 0;
+  let sites = 0;
   const env = over.env ?? {};
   /** One run of the add, recorded with its option, refused as the add refuses an option it doesn't take. */
   const addRun = (
@@ -234,14 +238,19 @@ function harness(
       return over.stdin;
     },
     root,
+    aiPluginInstalled: async () => over.hasPackage !== false,
     planAdd: async provider => addRun("plan", provider, { planned: true }),
     applyAdd: async provider => addRun("apply", provider, {}),
     continueAfterAdd: async provider => {
       adds.push(provider === undefined ? "continue" : `continue ${provider}`);
       return { exitCode: 0, report: null, problem: undefined };
     },
-    onSite: async (_dryRun, work) =>
-      work({
+    onSite: async (_dryRun, work) => {
+      sites += 1;
+      if (over.noDatabase === true) {
+        throw new Error("the site was started, and it has no database");
+      }
+      return work({
         person: "Uma",
         status: async () =>
           over.hasPackage === false
@@ -263,11 +272,12 @@ function harness(
           tests += 1;
           return PASSED;
         },
-      }),
+      });
+    },
     gitKeeps: over.gitKeeps ?? (() => null),
     envFiles: () => [],
   };
-  return { deps, runs, adds, tests: () => tests, env };
+  return { deps, runs, adds, tests: () => tests, sites: () => sites, env };
 }
 
 /** The project's files and what each holds. */
@@ -335,6 +345,18 @@ describe("nextly ai setup at a terminal", () => {
     await runSetup({}, h.deps);
     expect(asked).toEqual(["confirm: Add the AI plugin as planned?"]);
     expect(h.adds).toEqual(["plan", "apply", "continue"]);
+  });
+
+  it("adds the AI plugin on a project with no database, starting no site, and says what comes next", async () => {
+    const { asker } = scripted({}, false);
+    const h = harness(asker, { hasPackage: false, noDatabase: true });
+    const outcome = await runSetup({ yes: true, dryRun: true }, h.deps);
+    expect(h.sites()).toBe(0);
+    expect(h.adds).toEqual(["plan"]);
+    expect(outcome.exitCode).toBe(0);
+    expect(outcome.result?.nextSteps.join("\n")).toContain(
+      "names the provider"
+    );
   });
 
   it("gives --provider to the add as its install option where the plugin takes it", async () => {
@@ -815,4 +837,37 @@ describe("nextly ai setup's output", () => {
       }
     }
   );
+});
+
+describe("finding the installed plugin that provides AI, from the packages alone", () => {
+  /** A project depending on `name`, installed with `declaration` under `nextly`. */
+  function installed(name: string, declaration: Record<string, unknown>) {
+    writeFileSync(
+      join(root, "package.json"),
+      JSON.stringify({ dependencies: { [name]: "1.0.0" } })
+    );
+    const dir = join(root, "node_modules", ...name.split("/"));
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, "package.json"),
+      JSON.stringify({ name, version: "1.0.0", nextly: declaration })
+    );
+  }
+
+  const DECLARED = {
+    format: 1,
+    core: ">=0.0.1",
+    databases: ["sqlite"],
+    plugin: { export: "ai", call: true },
+  };
+
+  it("finds a dependency whose manifest says it provides ai, whatever it is called", async () => {
+    installed("@acme/any-ai", { ...DECLARED, provides: ["ai"] });
+    expect(await installedProviderOf(root, "ai")).toBe(true);
+  });
+
+  it("finds none where no installed manifest says so", async () => {
+    installed("@acme/plugin-ai", DECLARED);
+    expect(await installedProviderOf(root, "ai")).toBe(false);
+  });
 });
