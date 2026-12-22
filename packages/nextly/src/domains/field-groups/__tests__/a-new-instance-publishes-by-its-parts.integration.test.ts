@@ -157,6 +157,74 @@ describeEachDialect("a new instance publishes by its parts", dialect => {
         });
       });
 
+      // The shared draft saved after the language's: the shared part still goes first, laying the
+      // card down for English to write its text onto.
+      it.each(
+        HOLDERS.flatMap(what =>
+          [
+            ["English and the shared part", { locales: ["en"], shared: true }],
+            ["every language", { locales: "all" }],
+          ].map(([how, parts]) => ({ what, how, parts }))
+        )
+      )(
+        "puts $what's card live, the shared draft saved last, publishing $how",
+        async ({ what, parts }) => {
+          const path = await heldNewCard(what);
+          // A shared value saved in another language: the shared draft alone is saved again.
+          await by.ok(by.save(path, "de", { plain: { words: "later" } }));
+          const answer = await by.publish(path, parts as unknown as Doc);
+          expect(answer.status, JSON.stringify(answer.json)).toBeLessThan(300);
+          const read = await by.read(path, "en");
+          expect(one(read.lead)).toMatchObject({
+            words: "new",
+            note: "given",
+            kind: "plain",
+          });
+          expect(one(read.plain)).toMatchObject({ words: "later" });
+        }
+      );
+
+      // The held change gives the new card an id another entry's card already holds: it goes live
+      // under an id of its own, and the other card is left as it was.
+      it.each(HOLDERS)(
+        "puts %s's card live when its id is another card's",
+        async what => {
+          const other = await by.ok(
+            by.send(
+              "POST",
+              "collections/parts_pages/entries?locale=en&fallback-locale=none",
+              {
+                title: "other",
+                status: "published",
+                lead: { words: "theirs", note: "kept" },
+              }
+            )
+          );
+          const otherPath = `collections/parts_pages/entries/${String(other.id)}`;
+          const taken = one((await by.read(otherPath, "en")).lead)?.id;
+          expect(typeof taken).toBe("string");
+          const path = await heldNewCard(what, { withCard: false });
+          await by.ok(
+            by.save(path, "en", {
+              lead: { id: taken, words: "new", note: "given" },
+            })
+          );
+          const answer = await by.publish(path, {
+            locales: ["en"],
+            shared: true,
+          });
+          expect(answer.status, JSON.stringify(answer.json)).toBeLessThan(300);
+          const card = await live(path);
+          expect(card).toMatchObject({ words: "new", note: "given" });
+          expect(card?.id).not.toBe(taken);
+          expect(await live(otherPath)).toMatchObject({
+            id: taken,
+            words: "theirs",
+            note: "kept",
+          });
+        }
+      );
+
       // Two languages hold text for the same new instance, saved in either order, published at once:
       // one instance goes live, each language's text on it. A field of one field group matches any
       // id, so the cases are a field offering several field groups and a list.
