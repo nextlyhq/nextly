@@ -655,7 +655,11 @@
       // How many workers run nextly's integration files. Passed through
       // rather than hashed: the worker count changes how long a run takes,
       // not its results, and strict environment mode would otherwise drop it.
-      "passThroughEnv": ["NEXTLY_INTEGRATION_WORKERS"]
+      // NEXTLY_TRACE_OUT: the folder the mutation trace writes its file to,
+      // for comparing two commits (src/__tests__/mutation-trace.integration.test.ts).
+      // Passed through for the same reason: it says where the trace goes, not
+      // what any test checks.
+      "passThroughEnv": ["NEXTLY_INTEGRATION_WORKERS", "NEXTLY_TRACE_OUT"]
     },
 
     // test:e2e - Drive the admin in a real browser (see e2e/README.md)

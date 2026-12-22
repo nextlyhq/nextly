@@ -61,6 +61,10 @@ export const apiKeys = sqliteTable(
     updatedAt: integer("updated_at", { mode: "timestamp" })
       .notNull()
       .$defaultFn(() => new Date()),
+    // The agent mark: see postgres.ts. SQLite keeps it as an integer 0 or 1.
+    forAgent: integer("for_agent", { mode: "boolean" })
+      .notNull()
+      .default(false),
   },
   t => [
     uniqueIndex("api_keys_key_hash_unique").on(t.keyHash),

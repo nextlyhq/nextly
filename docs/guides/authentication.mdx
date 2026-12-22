@@ -372,6 +372,14 @@ Keys can be time-bound (set an expiry date) and revoked at any time. The full ke
 
 A key acts with its creator's authority, so it is refused while its creator is deactivated and works again once they are reactivated. The instance that deactivates the account refuses its keys at once, and every other instance within ten seconds, the same bound as the account's sessions. A key is a credential of its own: an administrator setting the creator's password ends their sessions but not their keys.
 
+### A key for an agent
+
+Mark a key made for an AI agent as an **Agent's key**, on the create or edit form (or `"forAgent": true` in the key routes' body). The keys list shows the mark, and the Activity log records when a key is marked or the mark is taken off.
+
+A marked key's calls count as an agent's. The Activity log records each as an agent acting for the key. While AI access is Off, or `NEXTLY_AI=off` or the config's `ai: "off"` holds it there, the key is refused on every call with `AGENT_KEY_AI_ACCESS_OFF`, naming the switch, and `nextly.access.checkApiKey` calls it not valid. An AI run the key started stops at its next step once AI access is turned Off. `checkApiKey` answers `forAgent` for a valid key. Above Off, through the command line's site door, it follows the AI access level as an agent does. It is still an API key: it never approves or requests changes in a workflow, publishes without review, makes preview links, accepts a suggested translation or marks history. A key left unmarked behaves as before, so a key an agent uses should be marked.
+
+The mark is a label, not a lock. Anyone who may create or update API keys (`create-api-keys`, `update-api-keys`) can set it or take it off, even while AI access is Off, and the Activity log records each change. Give those permissions only to people you trust to decide which keys are an agent's.
+
 ### How verification works
 
 When a request includes a `Bearer` token, the auth middleware:
