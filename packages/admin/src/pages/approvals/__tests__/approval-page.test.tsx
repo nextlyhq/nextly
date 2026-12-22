@@ -12,6 +12,7 @@
  * answer shown as an error, a refused approval that takes "Don't allow"
  * away too, and focus left on a button that is gone.
  */
+import { QueryClient } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -392,6 +393,150 @@ describe("a request for an API key", () => {
       screen.queryByRole("region", { name: "Your new API key" })
     ).toBeNull();
     expect(screen.queryByText(SECRET)).toBeNull();
+  });
+
+  /**
+   * Where the key shown once may go, besides the screen. It lives in the page's own state: never in
+   * the page's title or address, never in the admin's query client (whose cache outlives the page),
+   * and never on screen once the page moves to another request or is opened again.
+   *
+   * What separates a correct page from a plausible broken one: a page keeping each request's state
+   * by its id would show the key again as soon as its address came back to that request, before the
+   * request is read again; a key kept anywhere outside the page (a module, a query, the address)
+   * would come back on a page opened again. Each assertion of absence below is made while the key is
+   * on screen, or just after it was, so it is not satisfied merely by a page that never showed one.
+   */
+  describe("the key shown once, kept to the page", () => {
+    /** The part of the key no encoding or truncation of it would leave out. */
+    const SECRET_PART = "ThisIsTheSecretPartOfTheKey";
+
+    /** A client that keeps every answer for as long as it lives, as the admin's own does. */
+    function keepingClient(): QueryClient {
+      return new QueryClient({
+        defaultOptions: {
+          queries: { retry: false, gcTime: Infinity },
+          mutations: { retry: false, gcTime: Infinity },
+        },
+      });
+    }
+
+    /** The page for `id`, drawn with `client`, approved: answers once the key is on screen. */
+    async function approvedWithKey(
+      client: QueryClient,
+      id = "req-1"
+    ): Promise<ReturnType<typeof render>> {
+      read = () => Promise.resolve(keyRequest({ id }));
+      decision = () =>
+        Promise.resolve({
+          ...keyRequest({ id, state: "ran", ...DECIDED }),
+          handOver: { key: SECRET },
+        });
+      const page = render(<ApprovalPage params={{ id }} />, {
+        queryClient: client,
+      });
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Approve" })
+      );
+      expect(await screen.findByText(SECRET)).toBeInTheDocument();
+      return page;
+    }
+
+    /** Everything `client` holds: each query's key and state, and each mutation's. */
+    function heldBy(client: QueryClient): string {
+      return JSON.stringify({
+        queries: client
+          .getQueryCache()
+          .getAll()
+          .map(query => ({ key: query.queryKey, state: query.state })),
+        mutations: client
+          .getMutationCache()
+          .getAll()
+          .map(mutation => ({
+            key: mutation.options.mutationKey ?? null,
+            state: mutation.state,
+          })),
+      });
+    }
+
+    it("drops the key the moment the page moves to another request, and shows none on coming back", async () => {
+      const page = await approvedWithKey(keepingClient());
+
+      // Another request, not yet read: nothing of the first is left on screen.
+      const other = later<ApprovalRead>();
+      read = () => other.promise;
+      page.rerender(<ApprovalPage params={{ id: "req-2" }} />);
+      expect(screen.queryByText(SECRET)).toBeNull();
+      expect(screen.getByText("Loading the request…")).toBeInTheDocument();
+
+      // Back to the first before the other was read: its key is not brought back.
+      const again = later<ApprovalRead>();
+      read = () => again.promise;
+      page.rerender(<ApprovalPage params={{ id: "req-1" }} />);
+      expect(screen.queryByText(SECRET)).toBeNull();
+      expect(screen.getByText("Loading the request…")).toBeInTheDocument();
+
+      await act(async () => {
+        other.settle(keyRequest({ id: "req-2" }));
+        again.settle(keyRequest({ id: "req-1", state: "ran", ...DECIDED }));
+      });
+      expect(await resultBox()).toHaveTextContent(
+        "The key is shown only once, when you approve."
+      );
+      expect(screen.queryByText(SECRET)).toBeNull();
+      expect(document.body.textContent).not.toContain(SECRET_PART);
+    });
+
+    it("shows no key on a page opened again for the same request, the admin's client kept", async () => {
+      const client = keepingClient();
+      const page = await approvedWithKey(client);
+
+      page.unmount();
+      expect(document.body.textContent).not.toContain(SECRET_PART);
+
+      read = () => Promise.resolve(keyRequest({ state: "ran", ...DECIDED }));
+      render(<ApprovalPage params={{ id: "req-1" }} />, {
+        queryClient: client,
+      });
+      expect(await resultBox()).toHaveTextContent(
+        "The key is shown only once, when you approve."
+      );
+      expect(
+        screen.queryByRole("region", { name: "Your new API key" })
+      ).toBeNull();
+      expect(document.body.textContent).not.toContain(SECRET_PART);
+    });
+
+    it("never puts the key in the page's title or address, shown or copied", async () => {
+      Object.defineProperty(navigator, "clipboard", {
+        value: { writeText: () => Promise.resolve() },
+        configurable: true,
+      });
+      await approvedWithKey(keepingClient());
+
+      const where = () =>
+        [
+          document.title,
+          window.location.href,
+          decodeURIComponent(window.location.href),
+          JSON.stringify(window.history.state ?? null),
+        ].join("\n");
+      expect(where()).not.toContain(SECRET_PART);
+
+      await userEvent.click(
+        screen.getByRole("button", { name: "Copy the key" })
+      );
+      expect(
+        await screen.findByRole("button", { name: "Copied" })
+      ).toBeInTheDocument();
+      expect(where()).not.toContain(SECRET_PART);
+    });
+
+    it("keeps the key out of every query and mutation the admin's client holds", async () => {
+      const client = keepingClient();
+      await approvedWithKey(client);
+
+      expect(heldBy(client)).not.toContain(SECRET_PART);
+    });
   });
 });
 

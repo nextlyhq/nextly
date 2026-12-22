@@ -224,6 +224,10 @@ export function useApprovalRequest(id: string): {
   }, []);
 
   useEffect(() => {
+    // A page whose address moved to another request keeps nothing of the one
+    // it showed, so coming back to that one shows it as read again, never as
+    // it was on screen: a key shown once is gone for good.
+    setShown(previous => (previous?.id === id ? previous : null));
     let current = true;
     readApproval(id).then(
       read => {
