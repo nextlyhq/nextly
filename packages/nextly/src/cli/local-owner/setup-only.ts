@@ -58,6 +58,9 @@ export type CommandKind =
  */
 export const COMMAND_KINDS: Readonly<Record<string, CommandKind>> = {
   add: "setup",
+  ai: "setup",
+  // Sends requests to the site's AI providers as the person, who must hold "Manage AI settings".
+  "ai test": "person",
   build: "setup",
   codemods: "setup",
   "codemods run": "setup",

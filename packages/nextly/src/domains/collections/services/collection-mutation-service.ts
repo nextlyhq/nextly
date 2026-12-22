@@ -300,6 +300,7 @@ import {
   applyInlineFieldGroupWriteAccess,
   keepDeniedAtStoredOnUpdate,
   keepDeniedFieldGroupsInDraft,
+  keepDeniedInCleanedPart,
   mayHideInside,
   reachesFieldGroup,
   unreadBy,
@@ -503,6 +504,7 @@ import {
 } from "../../versions/draft-overlay";
 import {
   BEFORE_RESTORE_LABEL,
+  shapeDefinitionsIn,
   storeDraftSave,
 } from "../../versions/draft-save";
 import {
@@ -536,6 +538,8 @@ import {
   type RewriteCopiesDecided,
 } from "../../versions/field-rewrite-copies";
 import { languagesHoldingWorkingDrafts } from "../../versions/held-working-drafts";
+import { sharedConflictAnswered } from "../../versions/left-over-refusal";
+import { leftOverText } from "../../versions/left-over-text";
 import { recordOverwriteIfAsked } from "../../versions/overwrite-record";
 import {
   combinedDraft,
@@ -561,6 +565,7 @@ import {
   nameVerdict,
   type PendingChange,
   languageChangesAlone,
+  leftOverRefused,
   pendingChangesInSaveOrder,
   type PendingStructure,
   promotionBlockers,
@@ -572,7 +577,10 @@ import {
   withVerdictState,
 } from "../../versions/publish-all-plan";
 import { hasLifecycle } from "../../versions/recorded-status";
-import { removePendingChangeJudged } from "../../versions/remove-pending-change";
+import {
+  clearLeftOverText,
+  removePendingChangeJudged,
+} from "../../versions/remove-pending-change";
 import {
   buildRestorePayload,
   type ComponentSchemas,
@@ -590,7 +598,6 @@ import {
   readableFieldNames,
   recordSharedBase,
   releaseSharedBase,
-  sharedValuesConflict,
   snapshotRecord,
   takenLiveValues,
   type TakenLiveValues,
@@ -7372,6 +7379,15 @@ export class CollectionMutationService extends BaseService {
      * authorization stays the caller's concern.
      */
     updateUnderLock?: { authenticatedScope?: AuthenticatedScope };
+    /** The grants an API key carries, which `user`'s field rules are asked with. */
+    authenticatedScope?: AuthenticatedScope;
+    /**
+     * A trusted caller, whose own discard no field rule judges. Absence of a user is not trust: the
+     * rules then answer for a visitor, as on every other write.
+     */
+    overrideAccess?: boolean;
+    /** The route let the caller in, which answers for no field: the rules still judge each. */
+    routeAuthorized?: boolean;
     /**
      * The version the pending change was read at (`_rev`) and the overwrite
      * choice (`_overwrite`): discarding a colleague's newer change from an
@@ -7396,6 +7412,10 @@ export class CollectionMutationService extends BaseService {
     );
     const tableName = collectionTableName(collection, params.collectionName);
     const judging = await this.pendingChangeJudging(params, collection);
+    // Resolved before the transaction: they take a pooled connection.
+    const authenticatedScope =
+      params.authenticatedScope ?? params.updateUnderLock?.authenticatedScope;
+    const grants = await this.resolvedGrants(params.user, authenticatedScope);
     // Set by a refusal inside the transaction, answered once it rolls back.
     const staleWrite: StaleWriteHolder = {};
     // The drafts it removed, counted by the delete made under the lock.
@@ -7472,6 +7492,52 @@ export class CollectionMutationService extends BaseService {
           () => this.refuseIfPendingChangeMoved(tx, judging, staleWrite),
           { main: undefined, language: undefined }
         );
+        await clearLeftOverText(tx, discardedRef, {
+          keys: () =>
+            partKeysOf(collectionFields(collection), {
+              executor: tx.getDrizzle(),
+            }),
+          keepDenied: async (cleaned, values, names) => {
+            const fields = collectionFields(
+              collection
+            ) as unknown as FieldConfig[];
+            const trusted = params.overrideAccess && !params.routeAuthorized;
+            await keepDeniedInCleanedPart({
+              cleaned,
+              stored: values,
+              names,
+              fields,
+              fieldGroupFields: this.fieldGroupDataService
+                ? await resolveComponentFieldMap(fields, slug =>
+                    this.fieldGroupDataService!.getComponentFields(
+                      slug,
+                      tx.getDrizzle()
+                    )
+                  )
+                : new Map<string, FieldConfig[]>(),
+              access: {
+                ...this.fieldGroupAccess({
+                  user: params.user,
+                  authenticatedScope,
+                  overrideAccess: trusted,
+                }),
+                grants,
+              },
+              ownRules: document =>
+                applyFieldWriteAccess({
+                  kind: "collection",
+                  slug: params.collectionName,
+                  data: document,
+                  operation: "update",
+                  user: params.user,
+                  authenticatedScope,
+                  overrideAccess: trusted,
+                  id: params.entryId,
+                  grants,
+                }),
+            });
+          },
+        });
         // The author's unsaved work recorded in the discarded language goes
         // with it, so the editor no longer offers to restore what they threw
         // away. Their work recorded in another language stays.
@@ -14575,7 +14641,7 @@ export class CollectionMutationService extends BaseService {
       // fields, built here, after the transaction: the caller's field read
       // rules resolve grants on a pooled connection.
       const refusal = outOfDateShared
-        ? await sharedValuesConflict({
+        ? await sharedConflictAnswered({
             kind: "collection",
             slug: params.collectionName,
             entryId: params.entryId,
@@ -17647,6 +17713,10 @@ export class CollectionMutationService extends BaseService {
           slug => args.componentSchemas?.get(slug)?.fields
         )
       ),
+      definitions: shapeDefinitionsIn(
+        args.fields as unknown as FieldConfig[],
+        slug => args.componentSchemas?.get(slug)?.fields
+      ),
       slug: args.collectionName,
       locale: args.locale,
     });
@@ -19645,9 +19715,7 @@ export class CollectionMutationService extends BaseService {
     };
     // The shared fields a pending change may not publish, and the live
     // document they were judged against; see `SharedValuesOutOfDateError`.
-    let outOfDateShared:
-      | { fields: string[]; live: Record<string, unknown> }
-      | undefined;
+    let outOfDateShared: Parameters<RefuseSharedFields>[0] | undefined;
     // A write refused under the row lock: a promotion, for what its stored
     // relations hold once locked, or a conditional write, for a value no
     // longer the one its writer read; read after the transaction, as above.
@@ -21367,15 +21435,18 @@ export class CollectionMutationService extends BaseService {
                     promotesShared
                   )
                 : undefined;
+            // Which part each key belongs to, read once for all that asks it.
+            const promoteKeys =
+              promoteParts && holdsPendingChange(promoteParts)
+                ? await partKeysOf(fields, { executor: tx.getDrizzle() })
+                : undefined;
             // A structured field's held share is laid over the live document
             // read before this write, in the language it publishes.
             const workingDraft = promoteParts
-              ? holdsPendingChange(promoteParts)
+              ? promoteKeys
                 ? {
                     snapshot: combinedDraft({}, promoteParts, {
-                      keys: await partKeysOf(fields, {
-                        executor: tx.getDrizzle(),
-                      }),
+                      keys: promoteKeys,
                       live: previousDocument ?? {},
                     }),
                   }
@@ -21420,6 +21491,28 @@ export class CollectionMutationService extends BaseService {
                     ),
                     locale: draftLocaleKey,
                   });
+                const leftOver = promoteKeys
+                  ? await leftOverText(promoteParts?.shared, {
+                      keys: promoteKeys,
+                      parts: () => promoteRepo.findAllWorkingDrafts(promoteRef),
+                      liveIn: async locale =>
+                        (
+                          await this.languageDocumentsOnTx(tx, {
+                            row: preUpdateRow as Record<string, unknown>,
+                            collectionName: params.collectionName,
+                            entryId: params.entryId,
+                            tableName,
+                            fields,
+                            manyToManyFields,
+                            locales: [locale],
+                          })
+                        ).get(locale) ?? {},
+                    })
+                  : [];
+                if (leftOver.length > 0) {
+                  outOfDateShared = leftOverRefused(leftOver, live);
+                  throw new SharedValuesOutOfDateError();
+                }
                 const stale = await outOfDateSharedFields(tx, {
                   ref: {
                     scopeKind: "collection",
@@ -23172,12 +23265,11 @@ export class CollectionMutationService extends BaseService {
         return errorToServiceResult(
           // After the transaction: the caller's field rules resolve grants
           // on a pooled connection.
-          await sharedValuesConflict({
+          await sharedConflictAnswered({
             kind: "collection",
             slug: params.collectionName,
             entryId: params.entryId,
-            fields: outOfDateShared.fields,
-            live: outOfDateShared.live,
+            ...outOfDateShared,
             user: params.user,
             overrideAccess: params.overrideAccess && !params.routeAuthorized,
             authenticatedScope: params.authenticatedScope,

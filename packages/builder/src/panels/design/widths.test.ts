@@ -10,8 +10,14 @@ import {
 } from "@nextlyhq/blocks-engine";
 import { describe, expect, it } from "vitest";
 
-import { lengthFamilyOf, variableGroups } from "./tokens-studio";
+import {
+  lengthFamilyOf,
+  typeScaleProperty,
+  variableGroups,
+  writeTokenValue,
+} from "./tokens-studio";
 import { moveVariable, variablePlace } from "./tokens-studio-order";
+import { valueFieldFor } from "./variable-value-controls";
 import { isSiteDefaultWidth, isWidth } from "./widths";
 
 const dim = (name: string, light: string): SiteToken => ({
@@ -76,8 +82,81 @@ describe("what counts as a width", () => {
   });
 
   it("has one site default, Content width", () => {
-    expect(isSiteDefaultWidth({ name: "content.width" })).toBe(true);
-    expect(isSiteDefaultWidth({ name: "content.wide" })).toBe(false);
+    expect(isSiteDefaultWidth({ identity: "content.width" })).toBe(true);
+    expect(isSiteDefaultWidth({ identity: "content.wide" })).toBe(false);
+  });
+
+  it("knows Content width by its identity: renamed it still is, another of its name is not", () => {
+    // The page reads the width stored under the identity, whatever its name.
+    const tokens: SiteTokenSet = {
+      tokens: [
+        { ...dim("content.width", "90rem"), id: "content.wide" },
+        dim("content.reading-width", "720px"),
+        { ...dim("content.main", "72rem"), id: "content.width" },
+      ],
+    };
+    expect(listed(tokens, "content")).toEqual([
+      "content.width",
+      "content.wide",
+      "content.reading-width",
+    ]);
+    // It moves nowhere, and the one that only has its name moves freely.
+    expect(moveVariable(tokens, "content.width", { by: 1 })).toBeUndefined();
+    const moved = moveVariable(tokens, "content.wide", { by: 1 });
+    expect(moved === undefined ? [] : listed(moved, "content")).toEqual([
+      "content.width",
+      "content.reading-width",
+      "content.wide",
+    ]);
+  });
+});
+
+describe("a width whose code name starts as a line height's", () => {
+  /** A type size, and a width that shares its last word. */
+  const ARTICLE: SiteTokenSet = {
+    tokens: [
+      dim("font-size.article", "18px"),
+      { ...dim("line-height.article", "720px"), purpose: "width" },
+    ],
+  };
+
+  it("stays in Widths, and is not paired with the type size of its name", () => {
+    expect(listed(ARTICLE, "content")).toEqual(["line-height.article"]);
+    const sizes = variableGroups(ARTICLE).find(each => each.group === "type");
+    expect(sizes?.entries.map(entry => entry.lineHeight)).toEqual([undefined]);
+    // The same name saying nothing is the size's line height, as before.
+    const paired = variableGroups({
+      tokens: [
+        dim("font-size.article", "18px"),
+        dim("line-height.article", "28px"),
+      ],
+    }).find(each => each.group === "type");
+    expect(paired?.entries.map(entry => entry.lineHeight?.name)).toEqual([
+      "line-height.article",
+    ]);
+  });
+
+  it("is no line height to its editor, so it is edited as any width is", () => {
+    const width = ARTICLE.tokens[1] as SiteToken;
+    const plain = {
+      ...dim("content.article", "720px"),
+      purpose: "width",
+    } as const;
+    expect(typeScaleProperty(width)).toBeUndefined();
+    expect(valueFieldFor(width)).toBe(valueFieldFor(plain));
+    expect(typeScaleProperty(dim("line-height.article", "28px"))).toBe(
+      "line-height"
+    );
+  });
+
+  it("stays a width when a number is typed: px, as every length reads one", () => {
+    const wrote = writeTokenValue(ARTICLE, 1, "light", "800");
+    expect("tokens" in wrote ? wrote.tokens.tokens[1] : wrote).toEqual({
+      name: "line-height.article",
+      kind: "dimension",
+      values: { light: "800px" },
+      purpose: "width",
+    });
   });
 });
 

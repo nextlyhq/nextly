@@ -25,11 +25,13 @@ import {
 import type { AuthContext } from "../../auth/middleware";
 import type {
   AIAgent,
+  AIKeyTestReport,
   AIRunTarget,
   AIStatus,
   AITaskStatus,
   AIUsageListener,
 } from "../../domains/ai/ai-contract";
+import { testAIKeys, type AIKeyTestArgs } from "../../domains/ai/ai-key-test";
 import type {
   AICaller,
   AIEmbedArgs,
@@ -161,6 +163,14 @@ export interface AINamespace {
    */
   checkBulkJob(args?: AICallerArgs): Promise<void>;
   /**
+   * @experimental Test the site's AI keys: each configured provider's key and
+   * each role's model, with the smallest request that proves it, reported in
+   * plain words. Needs "Manage AI settings", the person's own; refused, with
+   * nothing sent, otherwise. `startedBy` is attribution only, as for
+   * {@link AINamespace.run}.
+   */
+  test(args?: AICallerArgs & AIKeyTestArgs): Promise<AIKeyTestReport>;
+  /**
    * Hear every AI run's usage event, inside this process. Returns the
    * function that stops it.
    */
@@ -276,6 +286,8 @@ export function createAINamespace(ctx: NextlyContext): AINamespace {
         // derives what the run records, as attribution and never authority.
         startedBy: args.startedBy,
         jobId: args.jobId,
+        // Passed on as asked; core acts on it nowhere.
+        fresh: args.fresh,
       }),
     stream: async args =>
       aiService().stream(await modelCallerOf(args), {
@@ -287,6 +299,8 @@ export function createAINamespace(ctx: NextlyContext): AINamespace {
         // derives what the run records, as attribution and never authority.
         startedBy: args.startedBy,
         jobId: args.jobId,
+        // Passed on as asked; core acts on it nowhere.
+        fresh: args.fresh,
       }),
     embed: async args =>
       aiService().embed(await modelCallerOf(args), {
@@ -294,6 +308,10 @@ export function createAINamespace(ctx: NextlyContext): AINamespace {
         agent: args.agent ?? null,
       }),
     checkBulkJob: async args => aiService().checkBulkJob(callerOf(args)),
+    // Made as a run's caller is, since a test sends to models too; core's
+    // key test holds the permission check every door shares.
+    test: async (args = {}) =>
+      testAIKeys(await modelCallerOf(args), { startedBy: args.startedBy }),
     onUsage: listener => onAIUsage(listener),
   };
 }

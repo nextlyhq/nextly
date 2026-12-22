@@ -370,5 +370,16 @@
   "AI_MODEL_NOT_PRICED": "A monthly AI budget applies to an AI task, and a model its role may call has no price, so its cost couldn't be estimated and it was refused before anything was read or sent to a model.",
   "SITE_RUN_DECLINED": "A change on a live site was not confirmed at the terminal: its question was answered no or left unanswered, or the site's name was typed wrong, so nothing was sent to run.",
   "YES_NOT_ACCEPTED": "--yes was given for a question it never answers: consent to remove content or media on a live site, or a live site's question about an agent's run, so nothing was sent to run.",
-  "SITE_RUN_CONFIRMATION_REQUIRED": "A change on a live site, run on your own sign-in, asks before it is sent, and no terminal could ask it (output that isn't a terminal, CI, or --non-interactive) and --yes was not given, so nothing was sent to run."
+  "SITE_RUN_CONFIRMATION_REQUIRED": "A change on a live site, run on your own sign-in, asks before it is sent, and no terminal could ask it (output that isn't a terminal, CI, or --non-interactive) and --yes was not given, so nothing was sent to run.",
+  "AI_KEY_REFUSED": "A key test found an AI provider refusing its key: the key is revoked, mistyped, or not one the provider accepts.",
+  "AI_KEY_MISSING": "A key test found no key for an AI provider that needs one: its variable isn't set where the site runs, and no key is saved in the AI settings.",
+  "AI_KEY_UNREADABLE": "A key test found a key saved in the AI settings that can no longer be opened, because the site's secret changed since it was saved.",
+  "AI_MODEL_UNKNOWN": "A key test found an AI provider that doesn't know the model a role names: the name is mistyped, or the model was retired.",
+  "AI_MODEL_NO_ACCESS": "A key test found that an AI provider's key may not use the model a role names, though the provider accepts the key.",
+  "AI_RATE_LIMITED": "A key test found an AI provider limiting the requests its key may make, so the check wasn't answered.",
+  "AI_PROVIDER_QUOTA_USED_UP": "A key test found an AI provider saying the account behind its key has no credit left, so the check wasn't answered.",
+  "AI_STRUCTURED_OUTPUT_UNSUPPORTED": "A key test found that the model a role names didn't answer in the shape asked: it doesn't do structured output, which the fast and writer roles need.",
+  "AI_NOT_CONFIGURED": "`nextly ai test` ran on a site with no AI: no package provides it, or AI is turned off for the site.",
+  "AI_KEY_TEST_UNAVAILABLE": "`nextly ai test` ran with an AI package older than the key test, which can't test keys.",
+  "AI_VISION_UNSUPPORTED": "A key test found that the model the vision role names didn't name the colour of a tiny image it was sent: it doesn't take images in, or ignored the image."
 }

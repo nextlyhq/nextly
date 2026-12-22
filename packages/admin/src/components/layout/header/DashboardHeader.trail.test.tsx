@@ -1,7 +1,10 @@
 /**
  * The top bar's left slot shows where the open document sits: Content, then
- * its list, then the document itself, each step but the last a link. On a bar
- * narrower than 600px it shows only the way back to the list.
+ * the group the Content menu lists it under, if any, then its list, then the
+ * document itself. Only a step with a page of its own is a link: the list is,
+ * Content and a group are not. On a bar narrower than 600px it shows only the
+ * way back: the list where there is one, else Content, a button that opens the
+ * menu on its Content panel.
  *
  * The trail is registered by the editor that is open and drawn by the top bar,
  * so each case renders both, as the dashboard does. jsdom evaluates no CSS, so
@@ -11,7 +14,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { useForm } from "react-hook-form";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   DocumentTrail,
@@ -20,6 +23,14 @@ import {
 
 // The plugins the admin lists, set per case.
 const branding = vi.hoisted(() => ({ plugins: [] as unknown[] }));
+// The Content menu's headings, as the server arranges them, set per case.
+const menu = vi.hoisted(() => ({ groups: [] as unknown[] }));
+vi.mock("@admin/hooks/queries/useContentMenu", async importOriginal => ({
+  ...(await importOriginal<
+    typeof import("@admin/hooks/queries/useContentMenu")
+  >()),
+  useContentMenuGroups: () => ({ data: menu.groups, isPending: false }),
+}));
 
 // The collections the sidebar lists, as its read answers them.
 vi.mock("@admin/hooks/queries/useCollections", async importOriginal => ({
@@ -114,14 +125,30 @@ function Editor({
   );
 }
 
-function renderHeader(editor: ReactElement | null) {
+function renderHeader(editor: ReactElement | null, onOpenMenu?: () => void) {
   return render(
     <HeaderTrailProvider>
-      <DashboardHeader />
+      <DashboardHeader {...(onOpenMenu ? { onOpenMenu } : {})} />
       {editor}
     </HeaderTrailProvider>
   );
 }
+
+/** The trail's steps as read, separators left out. */
+const stepsOf = () =>
+  within(trail())
+    .getAllByRole("listitem")
+    .map(item => item.textContent?.replace("/", "").trim());
+
+/** Posts, listed under the Content menu's "Blog" group. */
+const POSTS_IN_BLOG = [
+  {
+    kind: "group",
+    key: "blog",
+    name: "Blog",
+    items: [{ kind: "collection", slug: "posts" }],
+  },
+];
 
 const ENTRY: TrailFor = {
   kind: "entry",
@@ -134,39 +161,141 @@ const ENTRY: TrailFor = {
 const trail = () => screen.getByRole("navigation", { name: "Breadcrumb" });
 
 describe("the top bar's trail", () => {
-  it("names an entry's place: Content, its collection, then the entry", () => {
+  beforeEach(() => {
+    menu.groups = [];
+  });
+
+  it("names an entry's place: Content, its collection, then the entry, only the list a link", () => {
+    menu.groups = [];
     renderHeader(<Editor trail={ENTRY} title="Spring is here" />);
 
+    expect(stepsOf()).toEqual(["Content", "Blog posts", "Spring is here"]);
+    // Content forwards and has no page of its own: not a link.
     const links = within(trail()).getAllByRole("link");
-    expect(links.map(link => link.textContent)).toEqual([
-      "Content",
-      "Blog posts",
-    ]);
-    expect(links[0]).toHaveAttribute("href", "/admin/content");
-    expect(links[1]).toHaveAttribute("href", "/admin/collections/posts");
+    expect(links.map(link => link.textContent)).toEqual(["Blog posts"]);
+    expect(links[0]).toHaveAttribute("href", "/admin/collections/posts");
     // The last step is the page itself, named and not a link.
     const here = within(trail()).getByText("Spring is here");
     expect(here).toHaveAttribute("aria-current", "page");
     expect(here.closest("a")).toBeNull();
   });
 
-  it("names a Single's place: Content, then the Single", () => {
+  it("names an entry's place with its group, which is no link either", () => {
+    menu.groups = POSTS_IN_BLOG;
+    renderHeader(<Editor trail={ENTRY} title="Spring is here" />);
+
+    expect(stepsOf()).toEqual([
+      "Content",
+      "Blog",
+      "Blog posts",
+      "Spring is here",
+    ]);
+    expect(
+      within(trail())
+        .getAllByRole("link")
+        .map(link => link.textContent)
+    ).toEqual(["Blog posts"]);
+  });
+
+  it("holds a long group name to 10rem, cut short with its whole name as a tooltip, so the title keeps the bar", () => {
+    const long = "Quarterly investor relations announcements and filings";
+    menu.groups = [{ ...POSTS_IN_BLOG[0], name: long }];
+    renderHeader(<Editor trail={ENTRY} title="Spring is here" />);
+
+    const group = within(trail()).getByText(long);
+    // jsdom lays nothing out, so the widths' rules are read instead.
+    expect(group.className).toMatch(/(^|\s)truncate(\s|$)/);
+    const step = group.closest("li")!;
+    expect(step.className).toMatch(/(^|\s)max-w-40(\s|$)/);
+    expect(group.closest("[title]")).toHaveAttribute("title", long);
+    // The group gives way first, down to a floor of a few letters; Content
+    // last, at a thousandth of its weight.
+    expect(step.className).toMatch(/(^|\s)shrink(\s|$)/);
+    expect(step.className).toMatch(/(^|\s)min-w-12(\s|$)/);
+    const content = within(trail()).getByText("Content", { selector: "span" });
+    expect(content.closest("li")?.className).toMatch(
+      /(^|\s)shrink-\[0\.001\](\s|$)/
+    );
+    // The title, what the trail is for, keeps a floor.
+    const here = within(trail()).getByText("Spring is here");
+    expect(here.closest("li")?.className).toMatch(/(^|\s)min-w-16(\s|$)/);
+  });
+
+  it("names a Single's place: Content, its group, then the Single by its name, with no link", () => {
+    menu.groups = [
+      {
+        kind: "group",
+        key: "site",
+        name: "Site",
+        items: [{ kind: "single", slug: "homepage" }],
+      },
+    ];
+    renderHeader(
+      <Editor
+        trail={{ kind: "single", slug: "homepage", label: "Homepage" }}
+        title="Welcome to our site"
+      />
+    );
+
+    // The Single's name, not what its title field says.
+    expect(stepsOf()).toEqual(["Content", "Site", "Homepage"]);
+    expect(within(trail()).queryAllByRole("link")).toEqual([]);
+    const here = within(trail()).getByText("Homepage");
+    expect(here).toHaveAttribute("aria-current", "page");
+    // Its whole name as a tooltip, where the bar cuts it short.
+    expect(here).toHaveAttribute("title", "Homepage");
+  });
+
+  it("makes a Single's way back on a narrow bar Content, a button that opens the menu", () => {
+    menu.groups = [];
+    const openMenu = vi.fn();
     renderHeader(
       <Editor
         trail={{ kind: "single", slug: "homepage", label: "Homepage" }}
         title="Homepage"
-      />
+      />,
+      openMenu
     );
 
-    const links = within(trail()).getAllByRole("link");
-    expect(links.map(link => link.textContent)).toEqual(["Content"]);
-    // Content names the Single being left: Content may otherwise open this
-    // same Single, the reader's last list, and the trail would lead back here.
-    expect(links[0]).toHaveAttribute("href", "/admin/content?leaving=homepage");
-    expect(within(trail()).getByText("Homepage")).toHaveAttribute(
-      "aria-current",
-      "page"
-    );
+    // Shown only on a narrow bar, named after Content.
+    const back = within(trail()).getByRole("button", { name: "Content" });
+    expect(back.className).toContain("@max-[37.5rem]/topbar:");
+    fireEvent.click(back);
+    expect(openMenu).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps Content plain text where the window shows the rail and its panel, however narrow the bar", () => {
+    menu.groups = [];
+    // A window at least 1024px wide, where the Content panel is on screen.
+    const usual = window.matchMedia;
+    window.matchMedia = (query: string) =>
+      ({
+        ...usual(query),
+        matches: query === "(min-width: 1024px)",
+      }) as MediaQueryList;
+    try {
+      renderHeader(
+        <Editor
+          trail={{ kind: "single", slug: "homepage", label: "Homepage" }}
+          title="Homepage"
+        />,
+        vi.fn()
+      );
+
+      expect(
+        within(trail()).queryByRole("button", { name: "Content" })
+      ).toBeNull();
+      const content = within(trail()).getByText("Content");
+      // The one step a narrow bar keeps, as text, with the page set aside.
+      expect(content.closest("li")?.className).not.toContain(
+        "@max-[37.5rem]/topbar:hidden"
+      );
+      expect(
+        within(trail()).getByText("Homepage").closest("li")?.className
+      ).toContain("@max-[37.5rem]/topbar:hidden");
+    } finally {
+      window.matchMedia = usual;
+    }
   });
 
   it("calls a document being created New <singular>", () => {
@@ -217,11 +346,10 @@ describe("the top bar's trail", () => {
     ];
     try {
       renderHeader(<Editor trail={ENTRY} title="Spring is here" />);
+      // Content, as plain text: the list is the one step with a page.
+      expect(stepsOf()).toEqual(["Content", "Blog posts", "Spring is here"]);
       const links = within(trail()).getAllByRole("link");
-      expect(links.map(link => link.textContent)).toEqual([
-        "Content",
-        "Blog posts",
-      ]);
+      expect(links.map(link => link.textContent)).toEqual(["Blog posts"]);
     } finally {
       branding.plugins = [];
     }
@@ -297,7 +425,8 @@ describe("the top bar's trail", () => {
 
     // Under 600px the bar keeps only that link, with a chevron before it.
     const narrowHidden = "@max-[37.5rem]/topbar:hidden";
-    const content = within(trail()).getByRole("link", { name: "Content" });
+    // Content is plain text, set aside on a narrow bar with the rest.
+    const content = within(trail()).getByText("Content", { selector: "span" });
     expect(content.closest("li")?.className).toContain(narrowHidden);
     expect(
       within(trail()).getByText("Spring is here").closest("li")?.className
@@ -326,8 +455,13 @@ describe("the top bar's trail", () => {
     expect(toList).toHaveAttribute("title", long);
     // Its floor is a 24px target, not its words' width, so it still shrinks.
     expect(toList.className).toMatch(/(^|\s)min-w-6(\s|$)/);
+    // The step shrinks too, after the title (a hundredth of its weight), and
+    // never below its own link and "/" (`min-w-12`), which would otherwise be
+    // drawn over the title; under 600px of bar it may shrink fully.
     const step = toList.closest("li")!;
-    expect(step.className).toMatch(/(^|\s)min-w-0(\s|$)/);
+    expect(step.className).toMatch(/(^|\s)min-w-12(\s|$)/);
+    expect(step.className).toMatch(/(^|\s)shrink-\[0\.01\](\s|$)/);
+    expect(step.className).toContain("@max-[37.5rem]/topbar:min-w-0");
     expect(step.className).not.toMatch(/(^|\s)shrink-0(\s|$)/);
     expect(within(toList).getByText(long).className).toMatch(
       /(^|\s)truncate(\s|$)/
@@ -390,7 +524,8 @@ describe("the top bar's trail", () => {
     const toList = within(trail()).getByRole("link", { name: "Blog posts" });
     expect(within(toList).getByText("Blog posts")).toHaveClass("sr-only");
     expect(toList.querySelector("svg")).not.toHaveClass("hidden");
-    const content = within(trail()).getByRole("link", { name: "Content" });
+    // Content is plain text, set aside with the rest.
+    const content = within(trail()).getByText("Content", { selector: "span" });
     expect(content.closest("li")).toHaveClass("hidden");
     expect(
       within(trail()).getByText("Spring is here").closest("li")
@@ -402,7 +537,7 @@ describe("the top bar's trail", () => {
     const toList = within(trail()).getByRole("link", { name: "Blog posts" });
     expect(within(toList).getByText("Blog posts")).not.toHaveClass("sr-only");
     expect(
-      within(trail()).getByRole("link", { name: "Content" }).closest("li")
+      within(trail()).getByText("Content", { selector: "span" }).closest("li")
     ).not.toHaveClass("hidden");
   });
 });

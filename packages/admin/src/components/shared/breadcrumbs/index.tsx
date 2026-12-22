@@ -24,6 +24,12 @@ export interface BreadcrumbItem {
    * Custom icon to show before the label
    */
   icon?: React.ReactNode;
+  /**
+   * It opens the menu on its Content panel: a trail's Content step, which has
+   * no page of its own. Plain text on a wide bar, and on a narrow one the way
+   * back where no step has a page.
+   */
+  opensMenu?: boolean;
 }
 
 export interface BreadcrumbsProps {
@@ -66,11 +72,14 @@ export function Breadcrumbs({
     return (
       <TopBarPlace name="start">
         <BarTrail
-          steps={items.slice(0, -1).map(({ label, href, onClick }) => ({
-            label,
-            ...(href === undefined ? {} : { href }),
-            ...(onClick === undefined ? {} : { onClick }),
-          }))}
+          steps={items
+            .slice(0, -1)
+            .map(({ label, href, onClick, opensMenu }) => ({
+              label,
+              ...(href === undefined ? {} : { href }),
+              ...(onClick === undefined ? {} : { onClick }),
+              ...(opensMenu ? { opensMenu } : {}),
+            }))}
           current={current?.label ?? null}
         />
       </TopBarPlace>

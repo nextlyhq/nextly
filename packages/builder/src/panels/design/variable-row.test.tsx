@@ -785,6 +785,14 @@ describe("a width", () => {
         values: { light: "720px" },
       },
       { name: "content.width", kind: "dimension", values: { light: "72rem" } },
+      // A width by what it says it is for, not by its code name.
+      {
+        name: "size.article",
+        label: "Article",
+        kind: "dimension",
+        purpose: "width",
+        values: { light: "60rem" },
+      },
     ],
   };
 
@@ -807,6 +815,7 @@ describe("a width", () => {
     for (const [name, size] of [
       [/^Content width,/, "1152px"],
       [/^Reading width,/, "720px"],
+      [/^Article,/, "960px"],
     ] as const) {
       const width = row(name);
       expect(width.querySelector(".nx-vars__width-content")).not.toBeNull();
