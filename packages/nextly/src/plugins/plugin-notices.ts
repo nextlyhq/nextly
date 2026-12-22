@@ -357,10 +357,6 @@ async function recipientsOf(
   return people;
 }
 
-/**
- * Refuse a record addressed the other intent's way: an alert names nobody and
- * takes no transaction, and a For-you item names its people.
- */
 /** Whether `value` is one an alert may give `onRepeat`. */
 function isAlertRepeat(value: unknown): value is "replace" | "reopen" {
   return value === "replace" || value === "reopen";
@@ -387,6 +383,10 @@ function repeatOf(
   return { onRepeat: repeat };
 }
 
+/**
+ * Refuse a record addressed the other intent's way: an alert names nobody and
+ * takes no transaction, and a For-you item names its people.
+ */
 function assertAddressing(kind: NoticeKind<unknown>, input: RecordInput): void {
   // A record is never written in the plugin's transaction: whom it reaches is
   // read on the pool, which on a pool of one connection would wait for the
