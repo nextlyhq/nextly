@@ -256,17 +256,31 @@ function checkedBody(
 }
 
 /**
+ * Whether the host-like `token` found at `at` in `text` reads as a file name
+ * rather than a host: it ends in a file ending, and nothing around it makes
+ * it a host. Each file ending is a real top-level domain too, so a token after
+ * an `@` (an address) or before a `/` or `:` (a path or a port) is a host
+ * whatever its ending.
+ */
+function readsAsFileName(text: string, token: string, at: number): boolean {
+  const ending = token.slice(token.lastIndexOf(".") + 1).toLowerCase();
+  if (!FILE_ENDINGS.has(ending)) return false;
+  const before = text[at - 1];
+  const after = text[at + token.length];
+  return before !== "@" && after !== "/" && after !== ":";
+}
+
+/**
  * Whether `text` holds anything a mail client would make a link of: a URL
  * scheme, `www.`, or a host name other than the site's own (an address's
  * included), a file name such as `nextly.config.ts` aside.
  */
 export function hasLink(text: string, ownHosts: ReadonlySet<string>): boolean {
   if (SCHEME.test(text) || WWW.test(text)) return true;
-  for (const [token] of text.matchAll(HOST_LIKE)) {
-    const host = token.toLowerCase();
-    const ending = host.slice(host.lastIndexOf(".") + 1);
-    if (FILE_ENDINGS.has(ending)) continue;
-    if (!ownHosts.has(host)) return true;
+  for (const match of text.matchAll(HOST_LIKE)) {
+    const [token] = match;
+    if (readsAsFileName(text, token, match.index)) continue;
+    if (!ownHosts.has(token.toLowerCase())) return true;
   }
   return false;
 }

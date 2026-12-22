@@ -533,6 +533,12 @@ describe("a plugin's email to the site's owners", () => {
       "pay.evil.co.uk/reset",
       "write to someone@evil.example",
       "ftp://files.example",
+      // A file ending is a real top-level domain too: an address at one, or
+      // one followed by a path or a port, is a link whatever its ending.
+      "support@readme.md",
+      "write to help@config.json",
+      "open readme.md/reset",
+      "readme.md:8080",
     ])("refuses %j", text => {
       expect(hasLink(text, OWN)).toBe(true);
     });
