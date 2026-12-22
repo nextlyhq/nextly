@@ -26,6 +26,9 @@ describe("the limits on the owner's instructions", () => {
     expect(textProblem("instruction", "a".repeat(2_150))).toBe(
       "An instruction can be at most 2,000 characters. Shorten it by 150."
     );
+    expect(textProblem("text", "a".repeat(2_001))).toBe(
+      "The text can be at most 2,000 characters. Shorten it by 1."
+    );
   });
 
   it("counts a character outside the Basic Multilingual Plane as one", () => {

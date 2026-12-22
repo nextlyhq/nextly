@@ -40,13 +40,17 @@ const KIND_LABELS: Record<InstructionKind, string> = {
   instruction: "Instruction",
 };
 
-/** The text's check: the brand voice's words for a brand voice, else an instruction's. */
+/**
+ * The text's check, in the words of the kind the write names. An update
+ * that changes the text alone names none, and is held to the same limit.
+ */
 function checkText(value: unknown, data: Record<string, unknown>) {
   // A row with no text (the protected terms) has nothing to check here.
   if (value === undefined || value === null) return true;
+  const kind = data["kind"];
   return (
     textProblem(
-      data["kind"] === "brand-voice" ? "brand-voice" : "instruction",
+      kind === "brand-voice" || kind === "instruction" ? kind : "text",
       value
     ) ?? true
   );

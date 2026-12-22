@@ -304,9 +304,12 @@ describe.each(getConfiguredTestDialects())(
               person,
               body
             );
-            expect(answer.status, `${method} ${path}: ${answer.text}`).toBe(
-              403
-            );
+            // Refused: 403, or 404 where the collection's read rule hides
+            // the entry before its write is judged.
+            expect(
+              [403, 404],
+              `${method} ${path}: ${answer.status} ${answer.text}`
+            ).toContain(answer.status);
           }
           // Nor does core's REST API hand the rows to anyone but the routes.
           const listed = await t.api(
@@ -362,23 +365,28 @@ describe.each(getConfiguredTestDialects())(
         );
 
         // The collection holds a write that comes another way to the same
-        // limit, in the same words.
+        // limit: in the brand voice's words where the write names its kind,
+        // and as the text where it changes the text alone.
         const id = String(
           before.find(row => row["partKey"] === "brand-voice")?.["id"]
         );
-        const direct = await t.site.nextly
-          .update({
-            collection: AI_INSTRUCTIONS_SLUG,
-            id,
-            data: { text: "c".repeat(2_001), _overwrite: true },
-            overrideAccess: true,
-          })
-          .then(
-            () => "stored",
-            (error: unknown) => JSON.stringify(error)
-          );
-        expect(direct).toContain(
+        const direct = (data: Record<string, unknown>) =>
+          t.site.nextly
+            .update({
+              collection: AI_INSTRUCTIONS_SLUG,
+              id,
+              data: { ...data, text: "c".repeat(2_001), _overwrite: true },
+              overrideAccess: true,
+            })
+            .then(
+              () => "stored",
+              (error: unknown) => JSON.stringify(error)
+            );
+        expect(await direct({ kind: "brand-voice" })).toContain(
           "Brand voice can be at most 2,000 characters. Shorten it by 1."
+        );
+        expect(await direct({})).toContain(
+          "The text can be at most 2,000 characters. Shorten it by 1."
         );
 
         expect(await rows(t)).toEqual(before);

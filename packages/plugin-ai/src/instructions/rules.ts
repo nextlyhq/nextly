@@ -96,16 +96,25 @@ export function storedText(text: string): string {
   return text.replace(/\r\n?/g, "\n").trim();
 }
 
+/** What a text is, as its messages name it. */
+const TEXT_NAMES = {
+  "brand-voice": "Brand voice",
+  instruction: "An instruction",
+  // A write that changes the text alone (an update naming no kind), as the
+  // collection's own check sees one: named without guessing which it is.
+  text: "The text",
+} as const;
+
 /**
  * The brand voice or an instruction refused, in the words a person reads,
  * or null when it may be stored. An instruction says what to do, so it may
  * not be empty; an empty brand voice is no brand voice.
  */
 export function textProblem(
-  kind: "brand-voice" | "instruction",
+  kind: keyof typeof TEXT_NAMES,
   text: unknown
 ): string | null {
-  const what = kind === "brand-voice" ? "Brand voice" : "An instruction";
+  const what = TEXT_NAMES[kind];
   if (typeof text !== "string") return `${what} must be text.`;
   const stored = storedText(text);
   if (kind === "instruction" && stored === "") {
