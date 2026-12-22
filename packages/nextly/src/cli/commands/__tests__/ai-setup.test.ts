@@ -37,7 +37,6 @@ import type { OperationRunOutcome } from "../../../operations/run/request";
 import { CliError } from "../../errors";
 import { createLogger } from "../../utils/logger";
 import {
-  projectHasPackage,
   runAISetupCommand,
   runSetup,
   type AISetupOptions,
@@ -60,6 +59,34 @@ const NO_ROLES: AISettingsSummary["roles"] = {
   image: null,
 };
 
+/** The kinds the stand-in AI plugin offers, in its own words. */
+const KINDS: AISettingsSummary["kinds"] = [
+  {
+    kind: "openai",
+    keyOnly: true,
+    configLines: [
+      'import { ai } from "@nextlyhq/plugin-ai";',
+      'ai({ providers: [{ kind: "openai" }] }),',
+    ],
+  },
+  {
+    kind: "mistral",
+    keyOnly: true,
+    configLines: [
+      'import { ai } from "@nextlyhq/plugin-ai";',
+      'ai({ providers: [{ kind: "mistral" }] }),',
+    ],
+  },
+  {
+    kind: "azure",
+    keyOnly: false,
+    configLines: [
+      'import { ai } from "@nextlyhq/plugin-ai";',
+      'ai({ providers: [{ kind: "azure", resourceName: "<your-resource>" }] }),',
+    ],
+  },
+];
+
 /** A site with the AI package and OpenAI named in the config, no key yet. */
 function summary(over: Partial<AISettingsSummary> = {}): AISettingsSummary {
   return {
@@ -72,6 +99,7 @@ function summary(over: Partial<AISettingsSummary> = {}): AISettingsSummary {
         proposed: { fast: "gpt-fast", writer: "gpt-writer" },
       },
     ],
+    kinds: KINDS,
     roles: NO_ROLES,
     storedKeys: true,
     budgets: [],
@@ -96,6 +124,8 @@ function status(
     },
     permissions: { use: true, bulk: true, manage },
     tasks: [],
+    // As core's status names it for one who lacks it: the plugin's own permission.
+    ...(manage ? {} : { settingsPermission: "manage-ai-settings" }),
     ...(settings === undefined ? {} : { settings }),
   };
 }
@@ -159,6 +189,7 @@ function harness(
   asker: SetupAsker,
   over: {
     settings?: AISettingsSummary;
+    /** Whether a plugin provides AI, as the site's capability registry says; one does unless said. */
     hasPackage?: boolean;
     /** Whether the AI package takes the provider as its install option; it does unless said. */
     takesProviderOption?: boolean;
@@ -173,9 +204,15 @@ function harness(
   let tests = 0;
   const env = over.env ?? {};
   /** One run of the add, recorded with its option, refused as the add refuses an option it doesn't take. */
-  const addRun = (what: string, withOption: boolean, result: unknown) => {
-    adds.push(withOption ? `${what} --option provider` : what);
-    if (withOption && over.takesProviderOption === false) {
+  const addRun = (
+    what: string,
+    provider: string | undefined,
+    result: unknown
+  ) => {
+    adds.push(
+      provider === undefined ? what : `${what} ${provider} --option provider`
+    );
+    if (provider !== undefined && over.takesProviderOption === false) {
       return {
         exitCode: 1,
         result: null,
@@ -197,20 +234,23 @@ function harness(
       return over.stdin;
     },
     root,
-    hasPackage: () => over.hasPackage ?? true,
-    planAdd: async (provider, withOption) =>
-      addRun(`plan ${provider}`, withOption, { planned: true }),
-    applyAdd: async (provider, withOption) =>
-      addRun(`apply ${provider}`, withOption, {}),
+    planAdd: async provider => addRun("plan", provider, { planned: true }),
+    applyAdd: async provider => addRun("apply", provider, {}),
     continueAfterAdd: async provider => {
-      adds.push(`continue ${provider}`);
+      adds.push(provider === undefined ? "continue" : `continue ${provider}`);
       return { exitCode: 0, report: null, problem: undefined };
     },
     onSite: async (_dryRun, work) =>
       work({
         person: "Uma",
         status: async () =>
-          status(over.settings ?? summary(), over.manage ?? true),
+          over.hasPackage === false
+            ? {
+                ...status(undefined, over.manage ?? true),
+                configured: false,
+                reason: "no-ai-package",
+              }
+            : status(over.settings ?? summary(), over.manage ?? true),
         run: async (operation, input, dryRun): Promise<OperationRunOutcome> => {
           runs.push({ operation, input, dryRun });
           return {
@@ -286,75 +326,82 @@ describe("nextly ai setup at a terminal", () => {
     );
   });
 
-  it("adds the package first when it is missing: the provider asked, the add's plan approved, then the rest in its own process", async () => {
+  it("adds the AI plugin first where the site's capability registry says none provides AI: the add's plan approved, then the rest in its own process", async () => {
     const { asker, asked } = scripted({
-      "Which AI provider?": "anthropic",
-      "Add @nextlyhq/plugin-ai as planned?": true,
+      "Add the AI plugin as planned?": true,
     });
     const h = harness(asker, { hasPackage: false });
     await runSetup({}, h.deps);
-    expect(asked).toEqual([
-      "select [openai, anthropic, google, mistral, gateway, other]: Which AI provider?",
-      "confirm: Add @nextlyhq/plugin-ai as planned?",
-    ]);
-    expect(h.adds).toEqual([
-      "plan anthropic --option provider",
-      "apply anthropic --option provider",
-      "continue anthropic",
-    ]);
+    expect(asked).toEqual(["confirm: Add the AI plugin as planned?"]);
+    expect(h.adds).toEqual(["plan", "apply", "continue"]);
   });
 
-  it("adds a package that takes no provider option without it, prints the config line, and stops with 2", async () => {
+  it("gives --provider to the add as its install option where the plugin takes it", async () => {
     const { asker } = scripted({}, false);
-    const h = harness(asker, { hasPackage: false, takesProviderOption: false });
-    const outcome = await runSetup({ provider: "openai", yes: true }, h.deps);
+    const h = harness(asker, { hasPackage: false });
+    await runSetup({ provider: "openai", yes: true }, h.deps);
     expect(h.adds).toEqual([
       "plan openai --option provider",
-      "plan openai",
-      "apply openai",
+      "apply openai --option provider",
+      "continue openai",
     ]);
-    expect(outcome.exitCode).toBe(2);
-    expect(outcome.result?.package.added).toBe(true);
-    expect(outcome.result?.addToConfig).toEqual([
-      'ai({ providers: [{ kind: "openai" }] }),',
-    ]);
-    expect(outcome.result?.nextSteps.join("\n")).toContain("nextly.config.ts");
-    expect(h.runs).toEqual([]);
   });
 
-  it("names the config line on a dry run where the package takes no provider option", async () => {
+  it("adds a plugin that takes no provider option without it, and goes on in its own process", async () => {
+    const { asker } = scripted({}, false);
+    const h = harness(asker, { hasPackage: false, takesProviderOption: false });
+    await runSetup({ provider: "openai", yes: true }, h.deps);
+    expect(h.adds).toEqual([
+      "plan openai --option provider",
+      "plan",
+      "apply",
+      "continue openai",
+    ]);
+  });
+
+  it("plans without the option on a dry run where the plugin takes none, and stops", async () => {
     const { asker } = scripted({}, false);
     const h = harness(asker, { hasPackage: false, takesProviderOption: false });
     const outcome = await runSetup(
       { provider: "mistral", dryRun: true },
       h.deps
     );
-    expect(h.adds).toEqual(["plan mistral --option provider", "plan mistral"]);
+    expect(h.adds).toEqual(["plan mistral --option provider", "plan"]);
     expect(outcome.exitCode).toBe(0);
-    expect(outcome.result?.addToConfig).toEqual([
-      'ai({ providers: [{ kind: "mistral" }] }),',
+  });
+
+  it("names the provider where the config names none, in the plugin's own lines, and stops with 2", async () => {
+    const { asker } = scripted({}, false);
+    const h = harness(asker, { settings: summary({ providers: [] }) });
+    const outcome = await runSetup({ provider: "openai", yes: true }, h.deps);
+    expect(outcome.exitCode).toBe(2);
+    expect(outcome.result?.addToConfig).toEqual(KINDS[0]?.configLines);
+    expect(outcome.result?.nextSteps.join("\n")).toContain("nextly.config.ts");
+    expect(h.runs).toEqual([]);
+  });
+
+  it("asks which provider to name, among the kinds the plugin offers", async () => {
+    const { asker, asked } = scripted({ "Which AI provider?": "azure" });
+    const h = harness(asker, { settings: summary({ providers: [] }) });
+    const outcome = await runSetup({}, h.deps);
+    expect(asked).toEqual([
+      "select [openai, mistral, azure]: Which AI provider?",
     ]);
+    expect(outcome.result?.addToConfig).toEqual(KINDS[2]?.configLines);
+    expect(outcome.result?.nextSteps.join("\n")).toContain(
+      "Fill in its address or account"
+    );
   });
 
   it("stops at a declined plan, changing nothing", async () => {
     const { asker } = scripted({
-      "Which AI provider?": "openai",
-      "Add @nextlyhq/plugin-ai as planned?": false,
+      "Add the AI plugin as planned?": false,
     });
     const h = harness(asker, { hasPackage: false });
     const outcome = await runSetup({}, h.deps);
     expect(outcome.exitCode).toBe(0);
-    expect(h.adds).toEqual(["plan openai --option provider"]);
+    expect(h.adds).toEqual(["plan"]);
     expect(files()).toEqual({});
-  });
-
-  it("names the config lines for a provider that needs more than a key, and changes nothing", async () => {
-    const { asker } = scripted({ "Which AI provider?": "other" });
-    const h = harness(asker, { hasPackage: false });
-    const error = await refusalOf(runSetup({}, h.deps));
-    expect(error.code).toBe("AI_SETUP_PROVIDER_NEEDS_CONFIG");
-    expect(error.next).toContain('kind: "openai-compatible"');
-    expect(h.adds).toEqual([]);
   });
 
   it("sets no budget by default: Enter at the offer is none", async () => {
@@ -402,12 +449,12 @@ describe("nextly ai setup with no one to ask", () => {
     });
   });
 
-  it("stops before anything changes without a provider, naming --provider", async () => {
-    const h = harness(nobody(), { hasPackage: false });
+  it("stops without a provider to name, naming --provider and the kinds the plugin offers", async () => {
+    const h = harness(nobody(), { settings: summary({ providers: [] }) });
     const error = await refusalOf(runSetup({ yes: true }, h.deps));
     expect(error.code).toBe("AI_SETUP_ANSWER_NEEDED");
-    expect(error.next).toContain("--provider");
-    expect(h.adds).toEqual([]);
+    expect(error.next).toContain("--provider <openai|mistral|azure>");
+    expect(h.runs).toEqual([]);
   });
 
   it("stops before anything changes without --yes for the add's plan", async () => {
@@ -627,9 +674,9 @@ describe("nextly ai setup on a site", () => {
     expect(error.what).toContain("manage-ai-settings");
   });
 
-  it("names the config line for a package with no provider named", async () => {
+  it("refuses a provider the config doesn't name, in the plugin's own lines for it", async () => {
     const { asker } = scripted({}, false);
-    const h = harness(asker, { settings: summary({ providers: [] }) });
+    const h = harness(asker, { env: { OPENAI_API_KEY: FAKE_KEY } });
     const error = await refusalOf(
       runSetup({ yes: true, provider: "mistral" }, h.deps)
     );
@@ -722,34 +769,4 @@ describe("nextly ai setup's output", () => {
       }
     }
   );
-});
-
-describe("whether the project has the AI package", () => {
-  /** A project listing the package, with its config at `path` naming it. */
-  function project(path: string) {
-    writeFileSync(
-      join(root, "package.json"),
-      JSON.stringify({ dependencies: { "@nextlyhq/plugin-ai": "0.0.1" } })
-    );
-    mkdirSync(join(root, path, ".."), { recursive: true });
-    writeFileSync(
-      join(root, path),
-      'import { ai } from "@nextlyhq/plugin-ai";\nexport default { plugins: [ai({ providers: [{ kind: "openai" }] })] };\n'
-    );
-  }
-
-  it.each([
-    "nextly.config.ts",
-    "src/nextly.config.ts",
-    "config/nextly.config.ts",
-  ])("finds the config where the loader looks: %s", path => {
-    project(path);
-    expect(projectHasPackage(root, undefined)).toBe(true);
-  });
-
-  it("reads the config given by --config, from the project's folder", () => {
-    project("settings/site.config.ts");
-    expect(projectHasPackage(root, "settings/site.config.ts")).toBe(true);
-    expect(projectHasPackage(root, undefined)).toBe(false);
-  });
 });

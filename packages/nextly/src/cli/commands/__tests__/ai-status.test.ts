@@ -38,6 +38,13 @@ const SUMMARY: AISettingsSummary = {
       proposed: { fast: "gpt-fast" },
     },
   ],
+  kinds: [
+    {
+      kind: "openai",
+      keyOnly: true,
+      configLines: ['ai({ providers: [{ kind: "openai" }] }),'],
+    },
+  ],
   roles: {
     fast: {
       provider: "openai",
@@ -223,7 +230,8 @@ describe("nextly ai status", () => {
     const report = await statusFor(stub, ["use-ai"]);
     const { text } = await show("text", async () => report);
     expect(report.settings).toBeNull();
-    expect(report.settingsLeftOut).toBe("needs manage-ai-settings");
+    expect(report.settingsLeftOut).toBe("needs-permission");
+    expect(report.settingsPermission).toBe("manage-ai-settings");
     expect(text).toContain('need "manage-ai-settings"');
     expect(stub.settings).not.toHaveBeenCalled();
   });

@@ -64,6 +64,15 @@ export const AI_SETTINGS_SUMMARY_SCHEMA = z.strictObject({
       })
     )
     .max(50),
+  kinds: z
+    .array(
+      z.strictObject({
+        kind: NAME,
+        keyOnly: z.boolean(),
+        configLines: z.array(z.string().min(1).max(500)).max(20),
+      })
+    )
+    .max(50),
   roles: z.strictObject(
     Object.fromEntries(
       AI_MODEL_ROLES.map(role => [role, ROLE.nullable()])
@@ -104,8 +113,19 @@ export async function withAISettings(
   deps: AISettingsSummaryDeps = PROCESS_DEPS
 ): Promise<AIStatus> {
   // Preconditions, before the provider is asked anything.
-  if (!status.configured || !status.permissions.manage) return status;
+  if (!status.configured) return status;
   const provider = deps.provider();
+  if (!status.permissions.manage) {
+    // Which permission they lack, as the provider names it: its declared
+    // permissions are read, nothing is asked of it.
+    const manage = provider?.permissions.manage;
+    return manage === undefined
+      ? status
+      : {
+          ...status,
+          settingsPermission: `${manage.action}-${manage.resource}`,
+        };
+  }
   if (provider?.settings === undefined) return status;
   const parsed = AI_SETTINGS_SUMMARY_SCHEMA.safeParse(
     await provider.settings()

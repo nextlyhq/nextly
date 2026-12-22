@@ -556,6 +556,21 @@ export interface AISettingsProvider {
   readonly proposed: Partial<Record<AIModelRole, string>>;
 }
 
+/**
+ * @experimental A kind of provider the AI package can be configured with,
+ * as setup offers it: whether it needs only a key (setup sets it up end to
+ * end), and the lines that name it in the site's config, which setup
+ * prints for the person to add. The package's own words: core holds no
+ * provider names or config of its own.
+ */
+export interface AISettingsProviderKind {
+  readonly kind: string;
+  /** Whether a key is all it needs; otherwise its address or account goes in the config too. */
+  readonly keyOnly: boolean;
+  /** The lines that name it in the site's config: an import, then the `plugins` entry. */
+  readonly configLines: readonly string[];
+}
+
 /** @experimental A role's model in the settings summary, and where it was set. */
 export interface AISettingsRole {
   readonly provider: string;
@@ -593,6 +608,8 @@ export interface AISettingsBudget {
  */
 export interface AISettingsSummary {
   readonly providers: readonly AISettingsProvider[];
+  /** The kinds of provider the package can be configured with, for setup to offer. */
+  readonly kinds: readonly AISettingsProviderKind[];
   /** Each role's model; null for a role no model serves. */
   readonly roles: Readonly<Record<AIModelRole, AISettingsRole | null>>;
   /** Whether keys may be saved in the AI settings; false when the config turned it off. */
@@ -603,6 +620,66 @@ export interface AISettingsSummary {
   /** What the site spent on AI this month, in millionths of a US dollar of estimated cost. */
   readonly spentMicroUsd: number;
 }
+
+/**
+ * @experimental The operations the package that provides AI implements for
+ * its settings, by the IDs core runs them by (`nextly ai setup` and
+ * `nextly ai status`, on this machine's door and a live site's command
+ * door). Their inputs are the `AI...Input` shapes below.
+ */
+export const AI_SETTINGS_OPERATIONS = Object.freeze({
+  /** The settings summary; input `{}`, output {@link AISettingsSummary}. */
+  show: "ai.settings",
+  /** A role's model; input {@link AISetRoleInput}. */
+  setRole: "ai.roles.set",
+  /** Clears a role's saved model; input {@link AIClearRoleInput}. */
+  clearRole: "ai.roles.clear",
+  /** The site's and each person's monthly budget; input {@link AISetBudgetsInput}. */
+  setBudgets: "ai.budgets.set",
+  /** Saves a provider's key, sealed; input {@link AISaveKeyInput}, its `key` a secret input. */
+  saveKey: "ai.keys.save",
+  /** Removes a provider's saved key; input {@link AIRemoveKeyInput}. */
+  removeKey: "ai.keys.remove",
+} as const);
+
+/** @experimental `ai.roles.set`'s input. */
+export interface AISetRoleInput {
+  readonly role: AIModelRole;
+  readonly provider: string;
+  readonly model: string;
+  readonly fallback?: { readonly provider: string; readonly model: string };
+}
+
+/** @experimental `ai.roles.clear`'s input. */
+export interface AIClearRoleInput {
+  readonly role: AIModelRole;
+}
+
+/**
+ * @experimental `ai.budgets.set`'s input: each a dollar amount as text, or
+ * `"none"` to remove it; one left out is kept.
+ */
+export interface AISetBudgetsInput {
+  readonly siteUsd?: string;
+  readonly perPersonUsd?: string;
+}
+
+/** @experimental `ai.keys.save`'s input; `key` is a secret input, read from {@link AI_KEY_INPUT_VARIABLE} or standard input. */
+export interface AISaveKeyInput {
+  readonly provider: string;
+  readonly key: string;
+}
+
+/** @experimental `ai.keys.remove`'s input. */
+export interface AIRemoveKeyInput {
+  readonly provider: string;
+}
+
+/**
+ * @experimental The environment variable a command line reads
+ * `ai.keys.save`'s key from, beside standard input: a key is never a flag.
+ */
+export const AI_KEY_INPUT_VARIABLE = "NEXTLY_AI_KEY";
 
 /** @experimental What core hands the provider for a key test. */
 export interface AIKeyTestRequest {
@@ -696,6 +773,12 @@ export interface AIStatus {
    * settings, and the provider can give one. Never a key.
    */
   settings?: AISettingsSummary;
+  /**
+   * @experimental Where the status was asked for the settings and the caller
+   * may not see them: the permission they need, spelled as stored, as the
+   * package that provides AI names it.
+   */
+  settingsPermission?: string;
 }
 
 /** @experimental How a run ended. */

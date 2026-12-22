@@ -20,7 +20,6 @@ import {
   aiSetupSiteHasNoAI,
   aiSetupTurnedOff,
 } from "../../errors/areas/ai";
-import { providerConfigLines } from "../../commands/ai-setup";
 
 import type { ErrorCases } from "./types";
 
@@ -196,7 +195,11 @@ export const AI_CASES = {
   AI_SETUP_PROVIDER_NEEDS_CONFIG: () =>
     aiSetupProviderNeedsConfig(
       "azure needs its address or account in the config, which setup doesn't write.",
-      providerConfigLines("azure")
+      [
+        'import { ai } from "@nextlyhq/plugin-ai";',
+        "// in defineConfig({ plugins: [...] }):",
+        'ai({ providers: [{ kind: "azure", resourceName: "<your-resource>" }] }),',
+      ]
     ),
   AI_SETUP_FLAG_INVALID: () =>
     aiSetupFlagInvalid(

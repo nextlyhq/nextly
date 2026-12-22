@@ -29,6 +29,13 @@ const SUMMARY: AISettingsSummary = {
       proposed: { fast: "gpt-small" },
     },
   ],
+  kinds: [
+    {
+      kind: "openai",
+      keyOnly: true,
+      configLines: ['ai({ providers: [{ kind: "openai" }] }),'],
+    },
+  ],
   roles: {
     fast: {
       provider: "openai",
@@ -107,6 +114,8 @@ describe("the AI settings summary on a status", () => {
     const answered = await withAISettings(status, { provider: () => provider });
     expect(answered).not.toHaveProperty("settings");
     expect(provider.settings).not.toHaveBeenCalled();
+    // The permission they lack, as the provider names it.
+    expect(answered.settingsPermission).toBe("manage-ai-settings");
   });
 
   it("is left out while AI is turned off, and the provider isn't asked", async () => {

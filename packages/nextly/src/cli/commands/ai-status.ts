@@ -38,7 +38,10 @@ import type {
   AIStatus,
   AITaskStatus,
 } from "../../domains/ai/ai-contract";
-import { AI_MODEL_ROLES } from "../../domains/ai/ai-contract";
+import {
+  AI_MODEL_ROLES,
+  AI_SETTINGS_OPERATIONS,
+} from "../../domains/ai/ai-contract";
 import { AI_SETTINGS_SUMMARY_SCHEMA } from "../../domains/ai/ai-settings-summary";
 import { NextlyError } from "../../errors/nextly-error";
 import { createContext, type CommandContext } from "../context";
@@ -71,9 +74,6 @@ const COMMAND = ["ai", "status"] as const;
 /** The operation the command will be on the list, as its `--json` names it. */
 const OPERATION = { id: "ai.status", version: 1 } as const;
 
-/** The permission the settings summary needs, as the AI package spells it. */
-const MANAGE_AI_SETTINGS = "manage-ai-settings";
-
 /**
  * What `nextly ai status` reports: core's status for the person, and the
  * settings summary where they may see it. Never a key, nor any part of one.
@@ -97,14 +97,18 @@ export interface AIStatusReport {
   readonly settings: AISettingsSummary | null;
   /**
    * Why the summary is left out, when it is: AI not configured, the person
-   * may not manage AI's settings (naming the permission), or a package too
-   * old to give one.
+   * lacks the permission it needs, or a package too old to give one.
    */
   readonly settingsLeftOut:
     | "not-configured"
-    | `needs ${typeof MANAGE_AI_SETTINGS}`
+    | "needs-permission"
     | "package-too-old"
     | null;
+  /**
+   * The permission the summary needs, where the person lacks it: as the
+   * package that provides AI names it; null where it wasn't told.
+   */
+  readonly settingsPermission: string | null;
 }
 
 /** Core's status for a person, with the summary where they may see it, as a report. */
@@ -112,7 +116,7 @@ export function statusReport(status: AIStatus): AIStatusReport {
   const settingsLeftOut = !status.configured
     ? "not-configured"
     : !status.permissions.manage
-      ? (`needs ${MANAGE_AI_SETTINGS}` as const)
+      ? ("needs-permission" as const)
       : status.settings === undefined
         ? "package-too-old"
         : null;
@@ -126,6 +130,7 @@ export function statusReport(status: AIStatus): AIStatusReport {
     tasks: status.tasks,
     settings: status.settings ?? null,
     settingsLeftOut,
+    settingsPermission: status.settingsPermission ?? null,
   };
 }
 
@@ -251,9 +256,9 @@ export function statusLines(report: AIStatusReport): string[] {
   }
   const lines = [`AI${where}: configured`];
   if (report.settings !== null) lines.push(...settingsLines(report.settings));
-  else if (report.settingsLeftOut === `needs ${MANAGE_AI_SETTINGS}`) {
+  else if (report.settingsLeftOut === "needs-permission") {
     lines.push(
-      `Providers, keys, roles and budgets need "${MANAGE_AI_SETTINGS}", which you don't hold.`
+      `Providers, keys, roles and budgets need ${report.settingsPermission === null ? "the AI settings' permission" : `"${report.settingsPermission}"`}, which you don't hold.`
     );
   } else if (report.settingsLeftOut === "package-too-old") {
     lines.push(
@@ -559,19 +564,22 @@ export async function statusOnSite(
     permissions: null,
     tasks: null,
   };
-  if (!site.offers("ai.settings")) {
+  if (!site.offers(AI_SETTINGS_OPERATIONS.show)) {
     // No AI package, or one from before its settings' operations: the door
     // can't tell them apart, and either way there is nothing to read.
     throw aiSetupSiteHasNoAI(site.host, COMMAND.join(" "));
   }
   try {
-    const summary = siteSummary(await site.run("ai.settings", {}, false));
+    const summary = siteSummary(
+      await site.run(AI_SETTINGS_OPERATIONS.show, {}, false)
+    );
     return {
       ...base,
       configured: true,
       reason: null,
       settings: summary,
       settingsLeftOut: null,
+      settingsPermission: null,
     };
   } catch (error) {
     if (
@@ -583,7 +591,9 @@ export async function statusOnSite(
         configured: true,
         reason: null,
         settings: null,
-        settingsLeftOut: `needs ${MANAGE_AI_SETTINGS}`,
+        settingsLeftOut: "needs-permission",
+        // The site named it in its refusal; it isn't read from there.
+        settingsPermission: null,
       };
     }
     throw error;

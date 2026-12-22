@@ -41,6 +41,13 @@ function summary(over: Partial<AISettingsSummary> = {}): AISettingsSummary {
         proposed: { fast: "gpt-fast" },
       },
     ],
+    kinds: [
+      {
+        kind: "openai",
+        keyOnly: true,
+        configLines: ['ai({ providers: [{ kind: "openai" }] }),'],
+      },
+    ],
     roles: {
       fast: null,
       writer: null,
@@ -148,7 +155,7 @@ describe("nextly ai setup --site", () => {
     expect(outcome.result?.target).toBe("site");
     expect(outcome.result?.test).toBeNull();
     expect(outcome.result?.nextSteps.join("\n")).toContain(
-      "Adding @nextlyhq/plugin-ai and setting provider keys are done in code and in your host"
+      "Adding the AI plugin and setting provider keys are done in code and in your host"
     );
   });
 
@@ -231,6 +238,20 @@ describe("nextly ai setup --site", () => {
     expect(JSON.stringify(outcome)).not.toContain(FAKE_KEY.slice(-8));
   });
 
+  it("names the provider where the site's config names none, and stops with 2", async () => {
+    const { site, runs } = liveSite(summary({ providers: [] }));
+    const outcome = await setUpOnLiveSite(
+      { yes: true, provider: "openai" },
+      { asker: nobody, env: {}, readStdin: () => "", site }
+    );
+    expect(outcome.exitCode).toBe(2);
+    expect(outcome.result?.target).toBe("site");
+    expect(outcome.result?.addToConfig).toEqual([
+      'ai({ providers: [{ kind: "openai" }] }),',
+    ]);
+    expect(runs.map(run => run.operation)).toEqual(["ai.settings"]);
+  });
+
   it("refuses a site with no AI settings, naming what to do, and runs nothing", async () => {
     const { site, runs } = liveSite(summary(), { offered: [] });
     const error = await setUpOnLiveSite(
@@ -296,7 +317,7 @@ describe("nextly ai status --site", () => {
     const report = await statusOnSite("staging", context, async () => site);
     expect(report).toMatchObject({
       settings: null,
-      settingsLeftOut: "needs manage-ai-settings",
+      settingsLeftOut: "needs-permission",
     });
   });
 });
