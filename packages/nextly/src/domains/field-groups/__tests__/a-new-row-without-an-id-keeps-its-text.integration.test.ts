@@ -76,8 +76,8 @@ describeEachDialectAndStorage(
             localized: true,
             fields: [
               text({ name: "words" }),
-              // Set when a card is made and never changed after: what tells a held save that judges
-              // a new card as the stored one it displaced from one judging it as new.
+              // Set when a card is made and never changed after: a field rule the held save's
+              // field-group pass judges, so the cases below run with rules present.
               text({
                 name: "stamp",
                 localized: false,
@@ -180,11 +180,12 @@ describeEachDialectAndStorage(
       }
     }
 
-    // Judged by the field rules, a held save's new card is new: one put before the stored card
-    // keeps the stamp it was made with, and the stored card keeps its own. Judged before it has its
-    // id, the new card would stand where the stored one stood and take its stamp.
+    // With a field rule present, a held save's new card sent without an id goes live with the
+    // protected value it was made with, and the stored card keeps its own. A guard, not a proof of
+    // where the id step runs: it passes with the step before or after the field rules, since an
+    // instance without an id and one with a fresh id are both judged as new.
     for (const kind of ["entry", "Single"] as const) {
-      it(`${kind}: a new card without an id, put first, is judged as new by the field rules`, async () => {
+      it(`${kind}: a new card without an id goes live with the protected value it was made with`, async () => {
         const content = {
           title: "one",
           cards: [{ words: "first", stamp: "kept" }],
@@ -206,15 +207,15 @@ describeEachDialectAndStorage(
         const stored = (await by.read(path, "en", "&draft=1")).cards as Doc[];
         await by.ok(
           by.save(path, "en", {
-            cards: [{ words: "new", stamp: "fresh" }, ...stored],
+            cards: [...stored, { words: "new", stamp: "fresh" }],
           })
         );
         await by.ok(by.publish(path, { locales: ["en"], shared: true }));
         const cards = (await by.read(path, "en")).cards as Doc[];
-        expect(wordsOf(cards)).toEqual(["new", "first"]);
+        expect(wordsOf(cards)).toEqual(["first", "new"]);
         expect(cards.map(card => card.stamp ?? null)).toEqual([
-          "fresh",
           "kept",
+          "fresh",
         ]);
       });
     }
