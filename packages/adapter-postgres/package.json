@@ -47,12 +47,12 @@
   "devDependencies": {
     "@nextlyhq/tsconfig": "workspace:*",
     "@types/pg": "^8.23.1",
-    "@vercel/functions": "4.0.0",
+    "@vercel/functions": "4.0.5",
     "@vitest/coverage-v8": "^5.1.2",
     "@vitest/ui": "^5.1.2",
     "pg": "^8.23.1",
-    "tsdown": "^0.23.1",
-    "typescript": "7.0.2",
+    "tsdown": "^0.23.11",
+    "typescript": "7.1.2",
     "vitest": "^5.1.2"
   },
   "keywords": [
