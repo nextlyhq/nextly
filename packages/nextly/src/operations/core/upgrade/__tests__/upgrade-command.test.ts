@@ -226,9 +226,9 @@ describe("nextly upgrade", () => {
 
 describe("the declaration of nextly upgrade", () => {
   const program = createProgram();
-  const upgrade = commandAt(program, ["upgrade"]);
 
   it("is the list's command, taking an optional release and its flags", () => {
+    const upgrade = commandAt(program, ["upgrade"]);
     expect(builtOperationOf(upgrade)?.id).toBe("upgrade");
     expect(
       upgrade.registeredArguments.map(each => [each.name(), each.required])

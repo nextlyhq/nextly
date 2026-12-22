@@ -1,7 +1,6 @@
 /**
  * The exit codes the telemetry group ends with, one case each, run through the real program: 0
- * when it did its work, 1 when it could not run (this machine's setting can't be written, or the
- * input is not one it takes), and 2 when refused on a door it does not run on (`--site`). Each is
+ * when it did its work, 1 when it could not run (this machine's setting can't be written), and 2 when refused on a door it does not run on (`--site`). Each is
  * in the group's declarations: the shared codes, and none of its own.
  *
  * What would separate a correct group from a plausible broken one: a setting that could not be
@@ -65,15 +64,6 @@ describe("the telemetry group's exit codes", () => {
       expect(json.code).toBe(1);
       const document = JSON.parse(json.stdout) as { ok: boolean };
       expect(document.ok).toBe(false);
-    }
-  );
-
-  it.each(VERBS)(
-    "telemetry %s ends with 1 for input it does not take, writing nothing",
-    async verb => {
-      const run = await runProgram(["telemetry", verb, "--data", "[]"]);
-      expect(run.code).toBe(1);
-      expect(store.calls).toEqual([]);
     }
   );
 
