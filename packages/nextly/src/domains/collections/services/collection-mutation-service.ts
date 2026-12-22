@@ -12426,6 +12426,11 @@ export class CollectionMutationService extends BaseService {
     args: {
       /** The change, carrying the one shared state the publish leaves. */
       change: PendingChange;
+      /**
+       * The default language's change where it goes live with this one, the shared part's: the
+       * text a new instance's translated fields hold, which the shared part's change does not.
+       */
+      withLanguage?: PendingChange;
       context: ReleaseWriteContext;
       restoreContext: RestoreSchemaContext;
       collection: unknown;
@@ -12475,6 +12480,17 @@ export class CollectionMutationService extends BaseService {
           componentFieldData: { ...context.componentFieldData },
           manyToManyData: { ...context.manyToManyData },
         });
+        // Judged with the default language's text where it goes live with the shared part: a new
+        // instance's translated fields are held there, not in the shared part, and go live with it.
+        // The shared part is still written without any.
+        const judged =
+          sharedKeys && args.withLanguage
+            ? combinedDraft(
+                {},
+                { shared: args.change, language: args.withLanguage },
+                { keys: sharedKeys, live: args.live }
+              )
+            : change.snapshot;
         // The document the change leaves, as `updateEntry` assembles it: the
         // change's restored input with the caller's payload over it.
         const merged = this.promotedDocumentOf(
@@ -12485,7 +12501,7 @@ export class CollectionMutationService extends BaseService {
             ...parts(),
           },
           buildRestorePayload(
-            change.snapshot,
+            judged,
             context.fields as unknown as FieldConfig[],
             args.restoreContext
           ).payload
@@ -15501,6 +15517,10 @@ export class CollectionMutationService extends BaseService {
         promotions.push(
           await this.pendingChangePromotion(tx, {
             change,
+            withLanguage:
+              change.locale === SHARED_DRAFT_SLOT
+                ? args.changes.find(other => other.locale === defaultLocale)
+                : undefined,
             context: promotion.context,
             restoreContext: promotion.restoreContext,
             collection: args.collection,

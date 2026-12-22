@@ -151,6 +151,7 @@ describe("the flag vocabulary", () => {
 const WRITES = [
   "add",
   "ai setup",
+  "api-keys request",
   "approvals reject",
   "build",
   "db:sync",
@@ -211,6 +212,7 @@ const READS = [
   // Reads core's AI status and the AI settings' summary; sends nothing to a provider.
   "ai status",
   "ai test",
+  "api-keys",
   "approvals",
   "approvals get",
   "approvals list",

@@ -46,7 +46,7 @@ const EXPECTED_GROUPS: Readonly<Record<string, ApprovalGroup>> = {
   "roles.create": "people-roles-and-keys",
   "roles.update": "people-roles-and-keys",
   "roles.delete": "people-roles-and-keys",
-  "keys.create": "people-roles-and-keys",
+  "api-keys.request": "people-roles-and-keys",
   "keys.update": "people-roles-and-keys",
   "keys.revoke": "people-roles-and-keys",
   // Data leaving the site, and security.
