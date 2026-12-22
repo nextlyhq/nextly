@@ -56,9 +56,10 @@ function targetOf(
   const check = checkRoleModel(kind, role, target.model);
   if (check.verdict === "refused") return undefined;
   // A model the list doesn't know loses its untested mark once Test my key
-  // has passed it.
+  // has passed it for this role: a pass for another role it serves proves
+  // nothing of this one.
   const tested =
-    check.verdict === "untested" && passed.has(testedName(target))
+    check.verdict === "untested" && passed.has(testedName(target, role))
       ? "tested"
       : check.verdict;
   return { provider: target.provider, model: target.model, tested };

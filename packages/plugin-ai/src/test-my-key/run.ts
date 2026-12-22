@@ -35,10 +35,11 @@ import {
   keyMissing,
   keyUnreadable,
   NOT_IN_SHAPE,
+  NOT_SEEN,
   type CheckFailure,
   type FailedCheck,
 } from "./failure";
-import { tinyImage, TINY_IMAGE_TYPE } from "./image";
+import { namesTinyImageColour, tinyImage, TINY_IMAGE_TYPE } from "./image";
 import { imageRoleCheck } from "./image-role";
 
 /**
@@ -74,7 +75,7 @@ const STRUCTURED_SHAPE = jsonSchema<{ ok: boolean }>({
 });
 const STRUCTURED_ANSWER = z.object({ ok: z.boolean() });
 
-/** What the "vision" role is asked about the tiny image. */
+/** What the "vision" role is asked about the tiny image, whose answer must name its colour. */
 const VISION_PROMPT = "Name the main colour of this image in one word.";
 
 /** What the "embedding" role is asked to embed. */
@@ -159,7 +160,9 @@ async function ask(
       ...common,
     });
     return {
-      answered: result.text.trim().length > 0,
+      // A model that saw the image names its colour; any other answer, a
+      // refusal or another colour, didn't see it.
+      answered: namesTinyImageColour(result.text),
       tokensIn: result.usage.inputTokens ?? 0,
       tokensOut: result.usage.outputTokens ?? 0,
     };
@@ -392,7 +395,10 @@ async function checkRole(
     if (!asked.answered) {
       const costMicroUsd = await record(context, line, used, "failed");
       return {
-        ...failed(base, failureOf(NOT_IN_SHAPE, at, false)),
+        ...failed(
+          base,
+          failureOf(role === "vision" ? NOT_SEEN : NOT_IN_SHAPE, at, false)
+        ),
         ms,
         costMicroUsd,
       };
@@ -553,22 +559,21 @@ export async function runKeyTest(
       runtime.options.storedKeys
     )
   );
-  const passed = roleChecks.filter(
-    check =>
-      check.result === "passed" &&
-      check.role !== "image" &&
-      check.model !== null
+  // Each model that answered a role's check, with that role: it is tested
+  // for that role alone. The image role's check asks no model.
+  const passed = roleChecks.flatMap(check =>
+    check.result === "passed" &&
+    check.role !== null &&
+    check.role !== "image" &&
+    check.model !== null
+      ? [{ provider: check.provider, model: check.model, role: check.role }]
+      : []
   );
   if (context.ledger !== undefined && passed.length > 0) {
     // Best-effort: a mark that can't be saved leaves the report as it is.
-    await noteTestedModels(
-      context.ledger.db,
-      passed.map(check => ({
-        provider: check.provider,
-        model: check.model ?? "",
-      })),
-      request.personId
-    ).catch(() => undefined);
+    await noteTestedModels(context.ledger.db, passed, request.personId).catch(
+      () => undefined
+    );
   }
   return { checks: [...providerChecks, ...roleChecks] };
 }
