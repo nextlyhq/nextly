@@ -435,3 +435,161 @@ describe("a structured field's shares", () => {
     });
   });
 });
+
+/**
+ * A field offering several component types holds one instance where it is not repeatable. The live
+ * document, as a read gives it, holds that instance in a list, and a save gives the instance
+ * itself. The broken implementation these separate takes the list for a value without text: the
+ * other language's form then opens empty, a held text is passed over, and a save of the title
+ * counts as a change of the shared part.
+ */
+describe("one instance of several component types, live in a list", () => {
+  const lead = {
+    type: "component",
+    name: "lead",
+    components: ["hero", "cta"],
+  };
+  const components = (slug: string) =>
+    slug === "hero"
+      ? [
+          { type: "text", name: "title" },
+          { type: "number", name: "size" },
+        ]
+      : slug === "cta"
+        ? [{ type: "text", name: "label" }]
+        : undefined;
+  const keysOf = () =>
+    partKeysOf([{ type: "text", name: "title" }, lead], { components });
+  const hero = (title: string, size = 1) => ({
+    id: "i1",
+    _componentType: "hero",
+    title,
+    size,
+  });
+  const structure = { id: "i1", _componentType: "hero", size: 1 };
+  const row = (snapshot: Record<string, unknown>) =>
+    ({ snapshot }) as unknown as VersionRow;
+  const leadOf = (document: Record<string, unknown>): unknown =>
+    Array.isArray(document.lead) ? document.lead[0] : document.lead;
+
+  it("shows a language its own live text where only the shared part is held", async () => {
+    const combined = combinedDraft(
+      {},
+      { shared: row({ lead: structure }) },
+      { keys: await keysOf(), live: { lead: [hero("Hola")] } }
+    );
+    expect(leadOf(combined)).toEqual(hero("Hola"));
+  });
+
+  it("lays a language's held text on the live instance", async () => {
+    const combined = combinedDraft(
+      {},
+      { language: row({ lead: { title: "Hola 2" } }) },
+      { keys: await keysOf(), live: { lead: [hero("Hola")] } }
+    );
+    expect(leadOf(combined)).toEqual(hero("Hola 2"));
+  });
+
+  // An earlier release left a value out of the shared part where a rule kept it from the person who
+  // saved. Broken by showing it as empty, which the next save of the form then sends.
+  it.each([
+    ["not named in the shared part, as it is live", {}, 1],
+    ["emptied in the shared part, as empty", { size: null }, null],
+    ["changed in the shared part, as changed", { size: 2 }, 2],
+  ])("shows a shared value %s", async (_what, size, shown) => {
+    const { size: _size, ...unnamed } = structure;
+    const combined = combinedDraft(
+      {},
+      { shared: row({ lead: { ...unnamed, ...size } }) },
+      { keys: await keysOf(), live: { lead: [hero("Hola")] } }
+    );
+    expect(leadOf(combined)).toEqual({ ...hero("Hola"), size: shown });
+  });
+
+  it("gives an instance of another kind, or another one, nothing of the live one", async () => {
+    const keys = await keysOf();
+    const live = { lead: [hero("Hola")] };
+    for (const lead of [
+      { id: "i2", _componentType: "hero" },
+      { id: "i1", _componentType: "cta" },
+    ]) {
+      const combined = combinedDraft(
+        {},
+        { shared: row({ lead }) },
+        { keys, live }
+      );
+      const { size, title } = leadOf(combined) as Record<string, unknown>;
+      expect([size ?? null, title ?? null]).toEqual([null, null]);
+    }
+  });
+
+  // Shared parts stored by an earlier release hold the list, one language's text included.
+  it("never shows a language the text a held shared part carries from another", async () => {
+    const shared = row({ lead: [hero("Hello")] });
+    const keys = await keysOf();
+    const live = { lead: [hero("Hola")] };
+    expect(
+      leadOf(
+        combinedDraft(
+          {},
+          { shared, language: row({ lead: { title: "Hola 2" } }) },
+          { keys, live }
+        )
+      )
+    ).toEqual(hero("Hola 2"));
+    expect(leadOf(combinedDraft({}, { shared }, { keys, live }))).toEqual(
+      hero("Hola")
+    );
+    expect(
+      leadOf(combinedDraft({}, { shared }, { keys, live: { lead: [] } }))
+    ).toMatchObject({ _componentType: "hero", title: null });
+  });
+
+  it("changes neither part where a save sends the instance the list holds", async () => {
+    const changed = async (after: unknown) =>
+      partsWritten({
+        locale: "es",
+        touched: new Set(["lead"]),
+        keys: await keysOf(),
+        values: { before: { lead: [hero("Hola")] }, after: { lead: after } },
+      });
+    expect(await changed(hero("Hola"))).toEqual({ locales: [], shared: false });
+    // The controls: its text is the language's, its size and its going are everyone's.
+    expect(await changed(hero("Hola 2"))).toEqual({
+      locales: ["es"],
+      shared: false,
+    });
+    expect(await changed(hero("Hola", 2))).toEqual({
+      locales: [],
+      shared: true,
+    });
+    expect((await changed(null)).shared).toBe(true);
+  });
+
+  it("holds a restored list as the shared part without its text, and the text as the language's", async () => {
+    const written = new Map<string | null, Record<string, unknown>>();
+    const repo = {
+      upsertWorkingDraft: (draft: {
+        locale: string | null;
+        snapshot: Record<string, unknown>;
+      }) => {
+        written.set(draft.locale, draft.snapshot);
+        return Promise.resolve();
+      },
+    } as unknown as VersionsRepository;
+    await storePartDrafts(repo, {
+      ref: { scopeKind: "single", scopeSlug: "site", entryId: "1" },
+      locale: "es",
+      document: { title: "Uno", lead: [hero("Hola 2", 2)] },
+      before: { title: "Uno", lead: [hero("Hola")] },
+      touched: new Set(["title", "lead"]),
+      keys: await keysOf(),
+      existing: {},
+    });
+    expect(leadOf(written.get(null)!)).toEqual({ ...structure, size: 2 });
+    expect(written.get("es")).toEqual({
+      title: "Uno",
+      lead: { title: "Hola 2" },
+    });
+  });
+});

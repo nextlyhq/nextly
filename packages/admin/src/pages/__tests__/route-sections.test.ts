@@ -23,15 +23,17 @@ import { routeConfig } from "../registry";
  * The pages that belong to no rail entry, named one by one: the person's own
  * account page and their Inbox each sit on their own, lighting nothing (the
  * Inbox is reached from its button at the rail's foot, not from a rail
- * entry), and the two pages approving a command line's sign-in, reached only
- * from the link `nextly login` prints. Any other route answering "no section"
- * is a mistake these tests still catch.
+ * entry), the two pages approving a command line's sign-in, reached only
+ * from the link `nextly login` prints, and the approval page, reached only
+ * from the link a held run prints. Any other route answering "no section" is
+ * a mistake these tests still catch.
  */
 const ROUTES_IN_NO_SECTION: ReadonlySet<string> = new Set([
   ROUTES.ACCOUNT,
   ROUTES.INBOX,
   ROUTES.CLI_SIGN_IN,
   ROUTES.CLI_SIGN_IN_CODE,
+  ROUTES.APPROVAL,
 ]);
 
 const privateRoutes = Object.entries(routeConfig).filter(

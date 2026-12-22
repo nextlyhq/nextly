@@ -1,0 +1,24 @@
+---
+title: AI_KEY_TEST_UNAVAILABLE
+description: "`nextly ai test` ran with an AI package older than the key test, which can't test keys."
+---
+
+## Cause
+
+`nextly ai test` ran with an AI package older than the key test, which can't test keys.
+
+Nextly asks the package that provides AI to test its keys. A version of `@nextlyhq/plugin-ai` from before the key test can't.
+
+## Fix
+
+- Upgrade `@nextlyhq/plugin-ai` and Nextly together to the same version.
+- Run `nextly ai test` again.
+
+## Example
+
+```text
+✗ This version of the AI package can't test keys. Upgrade it and Nextly together.
+  Why:  Nextly asks the package that provides AI to test its keys, and a package from before the key test has no way to.
+  Next: Upgrade `@nextlyhq/plugin-ai` and Nextly together to the same version, then run `nextly ai test` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-key-test-unavailable  (AI_KEY_TEST_UNAVAILABLE)
+```

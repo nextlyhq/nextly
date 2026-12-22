@@ -175,12 +175,34 @@ export function errorFromServiceEnvelope(
   cause?: Error
 ): NextlyError {
   const { refusalReason } = envelope;
+  // Taken off the envelope rather than from each boundary's argument list. The
+  // envelope IS what the services attached the thrown error to, and it is the
+  // one value every boundary already hands this function, so reading it here
+  // covers all of them — the REST dispatcher, the singles route, the plugin
+  // facade, the bulk-by-query paths and the version writes — instead of each
+  // remembering to forward it. An explicit argument wins when given, for the
+  // caller that has the error but no envelope to carry it. Resolved once, here,
+  // so the error chained as `cause` and the one whose details are carried below
+  // are always the same error.
+  const original = cause ?? originalErrorOf(envelope);
+  // The thrower's own log details, carried onto the rebuilt error. The original
+  // is chained as `cause`, but `toLogJSON` serializes a cause as its name,
+  // message and stack only, and outside a request no collector records the
+  // flattened error, so a plugin hook's `NextlyError.notFound({ logContext })`
+  // reached a Direct API caller's log as a bare "Not found." with its reason
+  // gone. Merged UNDER the boundary's keys and the gate's reason, which are the
+  // more specific of the two where both name a key. Log-only: the public
+  // message, code, status and public data are built from the envelope alone.
+  const boundaryContext = {
+    ...logContextOf(original),
+    ...logContext,
+  };
   const rebuilt = rebuildFromEnvelope(
     envelope,
     refusalReason === undefined
-      ? logContext
-      : { ...logContext, reason: refusalReason },
-    cause
+      ? boundaryContext
+      : { ...boundaryContext, reason: refusalReason },
+    original
   );
   // The refusal reaches its caller here, so it is recorded here, once.
   recordServiceRefusal(envelope);
@@ -188,24 +210,28 @@ export function errorFromServiceEnvelope(
   // through this function: a busy read in a post-commit step reaches it from a
   // collection write and a Single write alike, already flattened to a code.
   return envelope.committed === true
-    ? afterCommittedWrite(rebuilt, logContext)
+    ? // The carried details too: the committed-write error wraps the rebuilt
+      // one as its cause, so its own context is the only one its log shows.
+      afterCommittedWrite(rebuilt, boundaryContext)
     : rebuilt;
+}
+
+/**
+ * The log details a thrown error carries, when it is a `NextlyError` that
+ * attached any. Any other error has none to carry; its message and stack still
+ * reach the log through the rebuilt error's `cause`.
+ */
+function logContextOf(error: Error | undefined): Record<string, unknown> {
+  return NextlyError.is(error) ? (error.logContext ?? {}) : {};
 }
 
 function rebuildFromEnvelope(
   envelope: ServiceErrorEnvelope,
   logContext: Record<string, unknown>,
-  cause: Error | undefined
+  // The error the envelope was built from, already resolved by
+  // `errorFromServiceEnvelope`, which is the only caller.
+  original: Error | undefined
 ): NextlyError {
-  // Taken off the envelope rather than from each boundary's argument list. The
-  // envelope IS what the services attached the thrown error to, and it is the
-  // one value every boundary already hands this function, so reading it here
-  // covers all of them — the REST dispatcher, the singles route, the plugin
-  // facade, the bulk-by-query paths and the version writes — instead of each
-  // remembering to forward it. An explicit argument wins when given, for the
-  // caller that has the error but no envelope to carry it.
-  const original = cause ?? originalErrorOf(envelope);
-
   // Read from the canonical map rather than repeated literals: this converter
   // exists so one place decides how a status and a code correspond, and a
   // literal here would drift the moment that map changed.

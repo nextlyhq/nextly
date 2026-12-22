@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest";
 import { resolveOptions } from "../options";
 
 import { resolveRoles } from "./resolve";
+import { testedFrom, testedName } from "./tested";
 
 const providers = [{ kind: "openai" as const }, { kind: "anthropic" as const }];
 
@@ -68,6 +69,57 @@ describe("a role set in the config and in the AI settings", () => {
         fast: { provider: "openai", model: "gpt-7-preview" },
       }).fast
     ).toMatchObject({ tested: "untested" });
+  });
+
+  it("drops the untested mark of a model Test my key passed for that role, and of no other", () => {
+    const options = resolveOptions({ providers });
+    const passed = new Set([
+      testedName({ provider: "openai", model: "gpt-7-preview" }, "fast"),
+    ]);
+    const resolved = resolveRoles(
+      options,
+      {
+        fast: {
+          provider: "openai",
+          model: "gpt-7-preview",
+          fallback: { provider: "anthropic", model: "claude-next" },
+        },
+        // The same model on another role: its pass for "fast" proves
+        // nothing of "vision".
+        vision: { provider: "openai", model: "gpt-7-preview" },
+        writer: { provider: "openai", model: "gpt-6.2-sol" },
+      },
+      passed
+    );
+    expect(resolved.fast).toMatchObject({
+      tested: "tested",
+      fallback: { tested: "untested" },
+    });
+    expect(resolved.vision).toMatchObject({ tested: "untested" });
+    // A model the list knows stays known.
+    expect(resolved.writer).toMatchObject({ tested: "known" });
+  });
+
+  it("reads a pass kept without its role as tested for no role", () => {
+    // A row kept before passes named their role: which role it passed for
+    // can't be told, so it marks none; one with its role marks that role.
+    const passed = testedFrom([
+      ["openai", "gpt-7-preview"],
+      ["openai", "gpt-8-preview", "writer"],
+      "not a pass",
+    ]);
+    const options = resolveOptions({ providers });
+    const resolved = resolveRoles(
+      options,
+      {
+        fast: { provider: "openai", model: "gpt-7-preview" },
+        writer: { provider: "openai", model: "gpt-8-preview" },
+      },
+      passed
+    );
+    expect(resolved.fast).toMatchObject({ tested: "untested" });
+    expect(resolved.writer).toMatchObject({ tested: "tested" });
+    expect(testedFrom("not a list")).toEqual(new Set());
   });
 });
 

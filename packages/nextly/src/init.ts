@@ -50,6 +50,7 @@ import { installLegacyFieldGroupsNamespaceGuard } from "./direct-api/legacy-fiel
 import { requireNextly as getDirectAPI } from "./direct-api/nextly";
 import type { RegistryReadAdapter } from "./domains/field-groups/services/field-group-stored-tables";
 import { recordBuildSchemaVersion } from "./domains/schema/build-schema-version";
+import { schemaChangeCatchUpsSettled } from "./domains/schema/journal/catch-up-in-flight";
 import { NextlyError } from "./errors/nextly-error";
 import {
   bootApplyEnabled,
@@ -180,6 +181,9 @@ function afterThisStart(task: () => Promise<void>): Promise<void> {
  */
 export async function startSettled(): Promise<void> {
   await globalForInit.__nextly_postInitTasks;
+  // A read during the start may have begun the super admins' schema-change
+  // catch-up without waiting for it (`withCurrentSchema`).
+  await schemaChangeCatchUpsSettled();
 }
 
 // ============================================================

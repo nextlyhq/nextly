@@ -15,6 +15,7 @@ import {
 } from "@nextlyhq/blocks-engine";
 import {
   cachedFind,
+  failKeptRender,
   nextlyTags,
   releaseBoundedRevalidate,
   nextlySingleTags,
@@ -211,6 +212,23 @@ export function namedQueryHostFor(args: {
         namedQueryFailureLine(
           failure,
           `"${context.collection}" page "${context.slug}"`
+        )
+      );
+    },
+    // A render kept for later visitors (a build, a page drawn again once due) fails for every
+    // failed run, whatever failed: a list kept empty in place of its rows is the harm either way.
+    // Next.js keeps serving the page's last good render, and a build fails naming the query, the
+    // list and the page. Rows the run read that visitors may not see (`rows-hidden`) are no
+    // failure of the read, and draw the empty state, as a run with no rows does. A render drawn
+    // for one visit draws the empty state, which no later visitor is served.
+    failRender: failure => {
+      if (failure.code === "rows-hidden") return;
+      failKeptRender(
+        failure.error,
+        namedQueryFailureLine(
+          failure,
+          `"${context.collection}" page "${context.slug}"`,
+          "so the page is not rendered: a page kept for later visitors never keeps a list empty for rows it could not read"
         )
       );
     },

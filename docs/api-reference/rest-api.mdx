@@ -246,7 +246,8 @@ then saves it several times takes `_rev` from each save's answer.
 
 A save answers with the document as it is stored then, in the language it saved: its field groups as
 well, each instance with its `id`. Send those ids back when you save the list again, since an instance
-without one is stored as a new one. Fields you may not read, and passwords, are left out, as in a read.
+without one is stored as a new one. In a translated document the other languages' texts belong to the
+instance, so a new one starts with them empty: send the ids you read to keep them. Fields you may not read, and passwords, are left out, as in a read.
 
 Every update must say which version it changes. One that sends neither `_rev` nor
 `"_overwrite": true` (see [Choosing to overwrite](#choosing-to-overwrite)) is refused, and nothing

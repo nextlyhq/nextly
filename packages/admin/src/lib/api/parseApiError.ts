@@ -36,6 +36,17 @@ export function parseApiError(json: unknown, status: number): ApiError {
     return error;
   }
 
+  // A host can refuse a request before the server runs, in plain text: Vercel
+  // answers a body over its limit with `413 FUNCTION_PAYLOAD_TOO_LARGE`. It is
+  // the server's own "request too large", so it reads as the server's code and
+  // wording rather than as an answer nothing here understands.
+  if (status === 413) {
+    const error = new Error("The request is too large.") as ApiError;
+    error.status = status;
+    error.code = "PAYLOAD_TOO_LARGE";
+    return error;
+  }
+
   if (process.env.NODE_ENV !== "production") {
     console.warn("Non-canonical error response", json);
   }

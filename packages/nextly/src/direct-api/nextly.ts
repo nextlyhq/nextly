@@ -1354,6 +1354,7 @@ export const nextly = {
     embed: async args => (await requireNextlyOnceStarted()).ai.embed(args),
     checkBulkJob: async (args?) =>
       (await requireNextlyOnceStarted()).ai.checkBulkJob(args),
+    test: async (args?) => (await requireNextlyOnceStarted()).ai.test(args),
     onUsage: listener => onAIUsage(listener),
   } satisfies AINamespace,
 

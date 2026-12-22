@@ -577,6 +577,13 @@ export interface SecurityConfig {
     json?: string | number;
     multipart?: string | number;
     fileSize?: string | number;
+    /**
+     * The largest request body the host lets through, which the admin states
+     * and checks before an upload, lowering `fileSize` where it is smaller.
+     * On Vercel (where `VERCEL=1` is set) it is 4.5 MB without this; set it
+     * for a plan or a proxy with another limit.
+     */
+    requestBody?: string | number;
     fileCount?: number;
     fieldCount?: number;
     fieldSize?: string | number;

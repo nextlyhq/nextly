@@ -19,6 +19,7 @@ import {
   type CacheHandlerContext,
 } from "./build-output";
 import { holdFailedRecord, retryFailedRecordsAtRead } from "./record-retry";
+import { resumeDataTags } from "./resume-data-tags";
 import { markIncrementalHandlerInUse } from "./shared-handlers";
 import {
   expireTags,
@@ -322,6 +323,9 @@ export default class NextlyIncrementalCacheHandler {
       ctx
     );
     if (!built) return undefined;
+    // The reads the copy holds for its resumption, which its own header can
+    // miss: a route's fallback shell is filled from another page of the route.
+    const readTags = resumeDataTags(built.value);
     // A build copy naming a content tag is served only once what expired
     // since the build can be asked: before the ledger is published, a write
     // another process recorded would go unseen, and the stale page could be
@@ -330,6 +334,7 @@ export default class NextlyIncrementalCacheHandler {
     // it is served at once; every later read asks about those tags as well.
     const contentTags = [
       ...headerTags(built.value),
+      ...readTags,
       ...(ctx?.tags ?? []),
     ].filter(tag => !tag.startsWith(NEXT_IMPLICIT_TAG_PREFIX));
     if (contentTags.length > 0 && !(await expiriesCanBeAsked())) {
@@ -343,7 +348,7 @@ export default class NextlyIncrementalCacheHandler {
       value: built.value,
       lastModified: built.lastModified,
       begunAt: built.lastModified,
-      tags: [],
+      tags: readTags,
       cacheControl: built.cacheControl ?? ctx?.cacheControl,
     };
     entries().set(key, entry, sizeOf(built.value));
@@ -363,7 +368,9 @@ export default class NextlyIncrementalCacheHandler {
           value: data,
           lastModified: Date.now(),
           begunAt: fillBegan(key),
-          tags: ctx?.tags ?? [],
+          // Read once here rather than on every get: a page's postponed
+          // state is compressed, and its reads' tags never change.
+          tags: [...(ctx?.tags ?? []), ...resumeDataTags(data)],
           cacheControl: ctx?.cacheControl,
         },
         sizeOf(data)

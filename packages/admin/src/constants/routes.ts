@@ -26,6 +26,9 @@ export const ROUTES = {
   // browser `nextly login` opens, and by the code `nextly login --device` shows.
   CLI_SIGN_IN: "/admin/cli-sign-in",
   CLI_SIGN_IN_CODE: "/admin/cli-sign-in/code",
+  // Where a person approves or refuses what an agent, or their own command
+  // line, asked to do on the site (experimental): the link a held run prints.
+  APPROVAL: "/admin/approvals/[id]",
 
   // Media routes
   MEDIA: "/admin/media",
