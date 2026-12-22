@@ -58,6 +58,8 @@ export type {
   ContentPageConfig,
 } from "./next-page-config";
 export type { BlocksLayoutsProvider } from "./next-layouts";
+// How a soft link prefetches (`BlocksPageConfig.linkPrefetch`).
+export type { LinkPrefetch } from "./next-link";
 export type { BindingSourcesArgs } from "./next-read-sources";
 export { readBindingSources } from "./next-read-sources";
 export {

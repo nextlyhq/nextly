@@ -55,7 +55,8 @@ const KEY: ApiKeyMeta = {
   keyPrefix: "nx_live_abcdefgh",
   tokenType: "full-access",
   role: null,
-  expiresAt: null,
+  // A key that ends: one that never ends can't be marked as an agent's.
+  expiresAt: "2027-01-21T10:00:00.000Z",
   lastUsedAt: null,
   isActive: true,
   forAgent: false,

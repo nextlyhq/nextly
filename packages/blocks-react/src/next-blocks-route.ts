@@ -23,6 +23,7 @@ import {
 import {
   cacheComponentsEnabled,
   cachedFind,
+  isDraftModeRequest,
   nextlyTags,
   releaseBoundedRevalidate,
   nextlySingleTags,
@@ -57,6 +58,7 @@ import {
   siteSizesBlocks,
   type ImageCopies,
 } from "./image-slot";
+import type { LinkComponent } from "./link-element";
 import { routeCustomCss } from "./next-custom-css";
 import {
   drawnDocumentOf,
@@ -72,6 +74,7 @@ import {
 import { withFontVersions } from "./next-font-versions";
 import { routedFormsFor } from "./next-forms";
 import { checkedLayoutsProvider } from "./next-layouts";
+import { nextLinkFor } from "./next-link";
 import {
   MEDIA_TAG_COLLECTION,
   inRequestLanguage,
@@ -482,6 +485,8 @@ export function blocksRouteParts(
     // Read off `bound` where the page is drawn, never forwarded.
     main: _main,
     skipLinkLabel: _skipLinkLabel,
+    links: _links,
+    linkPrefetch: _linkPrefetch,
     notFound,
     ...routeConfig
   } = bound;
@@ -863,6 +868,9 @@ export function blocksRouteParts(
         resolveEntryLinks: entryPaths.links,
         // The published page draws the Lucide set, vendored with this package.
         resolveIcon: resolveLucideIcon,
+        // Links to the site's own pages move without a reload where the site
+        // turned it on (`softLinkOf`).
+        ...(await softLinkOf(bound, () => showsDrafts(config, entry, context))),
         // A list whose source is a named query runs it as a visitor reads.
         namedQueries: namedQueryHostFor({
           config,
@@ -1058,6 +1066,44 @@ export function blocksRouteParts(
       );
     }
   }
+}
+
+/**
+ * The link component a page's blocks draw links to the site's own pages
+ * with, where the route turned soft links on (`links: "soft"`), prefetching
+ * as `linkPrefetch` says. A page that shows drafts (`showsDrafts`) never
+ * prefetches: it is drawn for its author alone, so each prefetch would be a
+ * render for that one person.
+ */
+async function softLinkOf(
+  bound: Pick<BlocksPageConfig, "links" | "linkPrefetch">,
+  drafts: () => Promise<boolean>
+): Promise<{ readonly link?: LinkComponent }> {
+  if (bound.links !== "soft") return {};
+  return {
+    link: nextLinkFor(
+      (await drafts()) ? false : (bound.linkPrefetch ?? "auto")
+    ),
+  };
+}
+
+/**
+ * Whether the page drawn shows drafts: a published page's pending changes
+ * (its working draft), a page never published, a page drawing the drafts of
+ * what it embeds, or any page drawn in a draft-mode request.
+ */
+async function showsDrafts(
+  config: BlocksPageConfig,
+  entry: ContentEntry,
+  context: RenderContext
+): Promise<boolean> {
+  if (entry[WORKING_DRAFT_KEY] === true || entry.status === "draft") {
+    return true;
+  }
+  if ((await embeddedDraftsFor(config, entry, context)).kind !== "published") {
+    return true;
+  }
+  return await isDraftModeRequest();
 }
 
 /**

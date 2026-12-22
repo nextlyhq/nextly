@@ -41,6 +41,7 @@ import type { ReactElement } from "react";
 
 import type { BlockRenderArgs, ListPageContext, PageContext } from "../context";
 import { LIST_ACTION_ATTRIBUTE, LIST_REF_ATTRIBUTE } from "../editor-markers";
+import type { LinkComponent } from "../link-element";
 import { registeredBlocks } from "../resolver";
 
 import { COLLECTIONS } from "./categories";
@@ -382,11 +383,13 @@ function pageLinks(
   paging: ListPageContext | undefined,
   read: Pick<ListRead, "outcome" | "matching">,
   props: CollectionLoopProps,
-  partClass: BlockRenderArgs<CollectionLoopProps>["partClass"]
+  partClass: BlockRenderArgs<CollectionLoopProps>["partClass"],
+  linkComponent: LinkComponent | undefined
 ): ReactElement | null {
   if (paging === undefined || read.outcome.failed) return null;
   return (
     <ListPages
+      {...(linkComponent === undefined ? {} : { linkComponent })}
       page={paging.page}
       pages={
         // The route's own count where it served this page by one, so the
@@ -461,7 +464,7 @@ export async function renderCollectionLoop({
         nodeId: node.id,
         hasItem: hasItem(node),
       },
-      pageLinks(paging, named, props, partClass)
+      pageLinks(paging, named, props, partClass, ctx.link)
     );
   }
   // A cleared text field persists as an empty string, which is a collection
@@ -557,7 +560,8 @@ export async function renderCollectionLoop({
     paging,
     { outcome, ...(matching === undefined ? {} : { matching }) },
     props,
-    partClass
+    partClass,
+    ctx.link
   );
   return drawList(
     read,

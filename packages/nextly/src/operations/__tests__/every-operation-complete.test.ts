@@ -99,6 +99,60 @@ describe("the completeness check", () => {
     ).toEqual([]);
   });
 
+  /** A page-only act that hands a secret over, as complete as one can be. */
+  function pageOnlyAct(
+    overrides: Partial<OperationDefinition> = {}
+  ): OperationDefinition {
+    return writeOperation({
+      id: "keys.ask",
+      command: ["keys", "ask"],
+      level: "critical",
+      doors: ["site"],
+      permission: { kind: "permission", name: "create-api-keys" },
+      pageOnly: true,
+      handsOver: true,
+      ...overrides,
+    });
+  }
+
+  it("passes a page-only act that hands a secret over, and one that hands none (control)", async () => {
+    expect(await problemsOf(pageOnlyAct())).toEqual([]);
+    expect(await problemsOf(pageOnlyAct({ handsOver: undefined }))).toEqual([]);
+  });
+
+  it.each<[string, Partial<OperationDefinition>, string]>([
+    [
+      "on a door besides the site's",
+      { doors: ["local", "site"] },
+      "its one door is the site's",
+    ],
+    ["below critical", { level: "change" }, "so it is critical"],
+    ["long-running", { long: true }, "so it is not long-running"],
+    ["without a plan", { plan: undefined }, "it has no plan()"],
+    [
+      "seen by chat apps",
+      { doors: ["site", "chat"], chatExposed: true },
+      "chat apps never see it",
+    ],
+    ["kept for a person", { personOnly: true }, "it is kept for a person"],
+    [
+      "handing a secret over without the page-only mark",
+      { pageOnly: undefined },
+      "is not marked page-only",
+    ],
+    [
+      "handing a secret over from a plugin",
+      { source: { kind: "plugin", name: "@nextlyhq/plugin-seo" } },
+      "only Nextly's own operations may",
+    ],
+  ])(
+    "refuses a page-only act %s, naming why",
+    async (_case, overrides, refusal) => {
+      const problems = await problemsOf(pageOnlyAct(overrides));
+      expect(problems.some(problem => problem.includes(refusal))).toBe(true);
+    }
+  );
+
   it.each(Object.entries(REQUIRED_FACTS))(
     "refuses a declaration without its %s, for that reason alone",
     async (fact, refusal) => {

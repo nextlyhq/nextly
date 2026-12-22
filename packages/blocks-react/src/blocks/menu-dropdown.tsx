@@ -31,7 +31,9 @@
  *
  * @module blocks/menu-dropdown
  */
-import type { ReactElement } from "react";
+import { createElement, type ReactElement } from "react";
+
+import { drawLink, type LinkComponent } from "../link-element";
 
 import type { MenuMark } from "./menu-marks";
 import type { LinkAttributes } from "./props";
@@ -289,23 +291,25 @@ function MenuAnchor({
   drawn,
   partClass,
   labelMark,
+  linkComponent,
 }: {
   readonly drawn: DrawnMenuLink;
   readonly partClass: (name: string) => string;
   readonly labelMark: MenuLabelMark;
+  readonly linkComponent: LinkComponent | undefined;
 }): ReactElement {
-  return (
-    <a
-      {...drawn.link}
-      {...labelMark?.(drawn.id)}
-      className={markedClass(partClass("link"), drawn.mark, partClass)}
-      // The page being read, for a screen reader; "Current page link" is a look
-      // only, since the page is not the one the link leads to.
-      {...(drawn.mark === "current" ? { "aria-current": "page" as const } : {})}
-    >
-      {drawn.label}
-    </a>
-  );
+  const attributes = {
+    ...labelMark?.(drawn.id),
+    className: markedClass(partClass("link"), drawn.mark, partClass),
+    // The page being read, for a screen reader; "Current page link" is a look
+    // only, since the page is not the one the link leads to.
+    ...(drawn.mark === "current" ? { "aria-current": "page" as const } : {}),
+  };
+  // A link with nowhere to go stays an anchor with no address, as before; a
+  // page of the site moves without a reload where the route turned it on.
+  return drawn.link === undefined
+    ? createElement("a", attributes, drawn.label)
+    : drawLink(linkComponent, { ...drawn.link, ...attributes }, drawn.label);
 }
 
 /**
@@ -322,17 +326,25 @@ export function MenuItem({
   index,
   partClass,
   labelMark,
+  linkComponent,
 }: {
   readonly item: DrawnMenuItem;
   readonly stem: string;
   readonly index: number;
   readonly partClass: (name: string) => string;
   readonly labelMark: MenuLabelMark;
+  /** The route's link component, for a page of the site (`link-element`). */
+  readonly linkComponent?: LinkComponent;
 }): ReactElement {
   if (children.length === 0) {
     return (
       <li className={partClass("item")}>
-        <MenuAnchor drawn={top} partClass={partClass} labelMark={labelMark} />
+        <MenuAnchor
+          drawn={top}
+          partClass={partClass}
+          labelMark={labelMark}
+          linkComponent={linkComponent}
+        />
       </li>
     );
   }
@@ -359,7 +371,12 @@ export function MenuItem({
         {MENU_DROPDOWN_CSS}
       </style>
       {hasLink ? (
-        <MenuAnchor drawn={top} partClass={partClass} labelMark={labelMark} />
+        <MenuAnchor
+          drawn={top}
+          partClass={partClass}
+          labelMark={labelMark}
+          linkComponent={linkComponent}
+        />
       ) : null}
       <button
         type="button"
@@ -405,6 +422,7 @@ export function MenuItem({
               drawn={child}
               partClass={partClass}
               labelMark={labelMark}
+              linkComponent={linkComponent}
             />
           </li>
         ))}

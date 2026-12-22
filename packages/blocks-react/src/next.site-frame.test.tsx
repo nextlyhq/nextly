@@ -16,7 +16,7 @@ import {
   type AnyBlockDefinition,
   type BlockDocument,
 } from "@nextlyhq/blocks-engine";
-import type { ReactElement } from "react";
+import { createElement, type ReactElement, type ReactNode } from "react";
 import { renderToReadableStream, renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -69,6 +69,17 @@ vi.mock("nextly/runtime", async importActual => {
       }),
   };
 });
+
+// `next/link` marks the links it draws, so the frame can be read for which
+// moved softly. Only a route given `links: "soft"` draws any.
+vi.mock("next/link", () => ({
+  default: ({
+    prefetch: _prefetch,
+    children,
+    ...rest
+  }: Record<string, unknown> & { children?: ReactNode }) =>
+    createElement("a", { ...rest, "data-next-link": "" }, children),
+}));
 
 /** What each routed page's forms were worked out as, in drawing order. */
 const formsDrawn: { page: { returnTo: string } }[] = [];
@@ -289,8 +300,11 @@ async function framed(
  * The frame as HTML, waiting for blocks that draw asynchronously (a menu
  * reading its links), as a server streams them.
  */
-async function framedStreamed(props: Record<string, unknown>): Promise<string> {
-  const { SiteFrame } = createSiteFrame(PAGES() as never);
+async function framedStreamed(
+  props: Record<string, unknown>,
+  pages = PAGES()
+): Promise<string> {
+  const { SiteFrame } = createSiteFrame(pages as never);
   const element = await SiteFrame({
     children: <p id="coded">Coded page</p>,
     ...props,
@@ -464,6 +478,17 @@ describe("the site frame around a page written in code", () => {
     expect(formsDrawn.map(forms => forms.page.returnTo)).toEqual([
       "/de/account",
     ]);
+  });
+
+  it("moves a header's links to the site's pages without a reload where the route turned it on", async () => {
+    const html = await framedStreamed(
+      { header: { component: "menu-header" }, path: "/account/orders" },
+      PAGES(siteReader(), { links: "soft" })
+    );
+    const orders =
+      html.match(/<a [^>]*href="\/account\/orders"[^>]*>/)?.[0] ?? "";
+    expect(orders).toContain("data-next-link");
+    expect(orders).toContain('aria-current="page"');
   });
 
   it("draws a header block bound to the page as for an empty field, since a coded page is no entry", async () => {

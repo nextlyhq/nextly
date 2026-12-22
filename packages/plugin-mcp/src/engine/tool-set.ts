@@ -155,9 +155,17 @@ export interface ToolSet<Caller> {
   serve(server: Server, binding: ToolBinding<Caller>): void;
 }
 
-/** Whether `operation` is marked for agents and runs on `door`. */
+/**
+ * Whether `operation` is marked for agents, runs on `door`, and takes no
+ * secret input: a secret given in a chat stays in the chat's history, and in
+ * whatever the chat app keeps of it.
+ */
 function servedOn(operation: AgentOperation, door: Door): boolean {
-  return operation.chatExposed && operation.doors.includes(door);
+  return (
+    operation.chatExposed &&
+    operation.doors.includes(door) &&
+    (operation.secretInputs ?? []).length === 0
+  );
 }
 
 /** The operation's summary without a closing full stop, as a title. */

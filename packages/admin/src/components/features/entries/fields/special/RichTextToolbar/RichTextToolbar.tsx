@@ -12,7 +12,6 @@
 
 import { useLexicalComposerContext } from "@lexical/react/LexicalComposerContext";
 import {
-  Button,
   Select,
   SelectContent,
   SelectItem,
@@ -24,12 +23,13 @@ import {
   TooltipTrigger,
 } from "@nextlyhq/ui";
 import { UNDO_COMMAND, REDO_COMMAND } from "lexical";
-import type { JSX } from "react";
+import { useRef, type JSX } from "react";
 
 import {
   ALargeSmall,
   Baseline,
   Bold,
+  Image,
   Italic,
   Paintbrush,
   Redo,
@@ -42,9 +42,12 @@ import { cn } from "@admin/lib/utils";
 
 import { AlignmentDropdown } from "./AlignmentDropdown";
 import { BlockTypeDropdown } from "./BlockTypeDropdown";
+import { ColourSwatch } from "./ColourSwatch";
 import { FormattingDropdown } from "./FormattingDropdown";
 import { InsertDropdown } from "./InsertDropdown";
+import { SelectionToolbar } from "./SelectionToolbar";
 import { ToolbarButton } from "./ToolbarButton";
+import { useCaretClearOfToolbar } from "./useCaretClearOfToolbar";
 import { useToolbarState } from "./useToolbarState";
 
 // ============================================================
@@ -95,6 +98,12 @@ export interface RichTextToolbarProps {
    * Whether the toolbar is disabled.
    */
   disabled?: boolean;
+
+  /**
+   * The element the editable surface sits in: the toolbar beside selected text is placed
+   * against it. None draws no such toolbar.
+   */
+  selectionAnchor?: HTMLElement | null;
 }
 
 // ============================================================
@@ -104,6 +113,7 @@ export interface RichTextToolbarProps {
 export function RichTextToolbar({
   features = [],
   disabled = false,
+  selectionAnchor = null,
 }: RichTextToolbarProps): JSX.Element {
   const [editor] = useLexicalComposerContext();
   const {
@@ -120,8 +130,6 @@ export function RichTextToolbar({
     fontSize,
     fontColor,
     bgColor,
-    fontColorRef,
-    bgColorRef,
     canUndo,
     canRedo,
     hasFeature,
@@ -153,13 +161,21 @@ export function RichTextToolbar({
     hasAlignment,
     hasMedia,
   } = useToolbarState(editor, features);
+  // The toolbar stays at the top of the scrolling area, so the caret is kept below it.
+  const toolbarRef = useRef<HTMLDivElement>(null);
+  useCaretClearOfToolbar(editor, toolbarRef);
 
   return (
     <div
+      // Stays at the top of the scrolling area while a long text scrolls under it: below the
+      // document editor's own sticky bar, whose height it publishes, and at the very top where
+      // there is none. Opaque and above the text, so the words pass behind it.
       className={cn(
+        "sticky top-[var(--document-bar-height,0px)] z-20 rounded-t-md bg-background",
         "flex items-center gap-0.5 p-1  border-b border-border flex-wrap",
         disabled && "opacity-50 pointer-events-none"
       )}
+      ref={toolbarRef}
       role="toolbar"
       aria-label="Text formatting"
     >
@@ -216,6 +232,10 @@ export function RichTextToolbar({
                     <SelectTrigger
                       size="default"
                       className="h-8 w-[130px] text-xs gap-1"
+                      // Named for what it chooses: the value it shows, or
+                      // its placeholder, says nothing of that to a screen
+                      // reader, and the tooltip names nothing until it opens.
+                      aria-label="Font family"
                     >
                       <Type className="h-3.5 w-3.5 shrink-0" />
                       <SelectValue placeholder="Font" />
@@ -251,6 +271,8 @@ export function RichTextToolbar({
                     <SelectTrigger
                       size="default"
                       className="h-8 w-[80px] text-xs gap-1"
+                      // Named as the font choice beside it is.
+                      aria-label="Font size"
                     >
                       <ALargeSmall className="h-3.5 w-3.5 shrink-0" />
                       <SelectValue placeholder="Size" />
@@ -311,73 +333,25 @@ export function RichTextToolbar({
           )}
 
           {hasFeature("fontColor") && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  className="h-8 w-8 relative"
-                  onClick={() => fontColorRef.current?.click()}
-                  disabled={disabled}
-                  aria-label="Text Color"
-                >
-                  <Baseline className="h-4 w-4" />
-                  <span
-                    className="absolute bottom-1 left-1.5 right-1.5 h-1 rounded-sm"
-                    style={{ backgroundColor: fontColor }}
-                  />
-                  <input
-                    ref={fontColorRef}
-                    type="color"
-                    // The button around it is the control: a pointer lands on
-                    // this input, which opens the picker, and the keyboard
-                    // reaches it through the button. Hidden from assistive
-                    // technology so the button is not announced as holding a
-                    // second, unnamed control.
-                    aria-hidden="true"
-                    value={fontColor}
-                    onChange={e => applyFontColor(e.target.value)}
-                    className="absolute inset-0 opacity-0 w-full h-full cursor-pointer"
-                    tabIndex={-1}
-                  />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent side="bottom">Text Color</TooltipContent>
-            </Tooltip>
+            <ColourSwatch
+              label="Text Color"
+              icon={<Baseline className="h-4 w-4" />}
+              value={fontColor}
+              onChange={applyFontColor}
+              disabled={disabled}
+              swatchClassName=""
+            />
           )}
 
           {hasFeature("bgColor") && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  className="h-8 w-8 relative"
-                  onClick={() => bgColorRef.current?.click()}
-                  disabled={disabled}
-                  aria-label="Background Color"
-                >
-                  <Paintbrush className="h-4 w-4" />
-                  <span
-                    className="absolute bottom-1 left-1.5 right-1.5 h-1 rounded-sm  border border-border"
-                    style={{ backgroundColor: bgColor }}
-                  />
-                  <input
-                    ref={bgColorRef}
-                    type="color"
-                    // Hidden as the text colour input above is.
-                    aria-hidden="true"
-                    value={bgColor}
-                    onChange={e => applyBgColor(e.target.value)}
-                    className="absolute inset-0 opacity-0 w-full h-full cursor-pointer"
-                    tabIndex={-1}
-                  />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent side="bottom">Background Color</TooltipContent>
-            </Tooltip>
+            <ColourSwatch
+              label="Background Color"
+              icon={<Paintbrush className="h-4 w-4" />}
+              value={bgColor}
+              onChange={applyBgColor}
+              disabled={disabled}
+              swatchClassName="border border-border"
+            />
           )}
         </>
       )}
@@ -410,10 +384,20 @@ export function RichTextToolbar({
         </>
       )}
 
-      {/* Insert Dropdown */}
+      {/* Insert Dropdown, with Insert image beside it as a button of its own: the commonest
+          thing added, one press away rather than inside the menu (which still lists it). */}
       {hasMedia && (
         <>
           <Separator orientation="vertical" className="h-6 mx-1" />
+          {hasFeature("upload") && (
+            <ToolbarButton
+              onClick={insertImage}
+              disabled={disabled}
+              tooltip="Insert image"
+            >
+              <Image className="h-4 w-4" />
+            </ToolbarButton>
+          )}
           <InsertDropdown
             disabled={disabled}
             isLink={isLink}
@@ -439,6 +423,24 @@ export function RichTextToolbar({
       >
         <RemoveFormatting className="h-4 w-4" />
       </ToolbarButton>
+
+      {/* Beside selected text, from the same state as this toolbar. */}
+      {disabled ? null : (
+        <SelectionToolbar
+          editor={editor}
+          anchor={selectionAnchor}
+          ceilingRef={toolbarRef}
+          hasFeature={hasFeature}
+          formatText={formatText}
+          toggleLink={toggleLink}
+          isBold={isBold}
+          isItalic={isItalic}
+          isUnderline={isUnderline}
+          isStrikethrough={isStrikethrough}
+          isCode={isCode}
+          isLink={isLink}
+        />
+      )}
     </div>
   );
 }

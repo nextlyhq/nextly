@@ -61,8 +61,11 @@ import { expandComponentFields } from "../webhooks/expand-component-fields";
 import { sensitiveFieldPaths } from "../webhooks/sensitive-fields";
 
 import { collectionOf, collectionsNowOf } from "./collections-now";
+import { deletedReaderOf, mayReadDeletedOf } from "./deleted-read";
 import { endMemberLives } from "./end-member-lives";
 import { keptValueAnswerable } from "./field-read-rule";
+import { requireGroupGranted } from "./group-permission";
+import { ID_CHUNK, idChunks } from "./id-chunks";
 import { TRASH_LABEL_FIELDS } from "./move-to-trash";
 import { referrerIntents } from "./referrers";
 import { restoreAddressDeps, restoreRefusalFor } from "./restore-addresses";
@@ -77,9 +80,6 @@ import {
   TRASH_EMPTY_ACTION,
   TRASH_RESTORE_ACTION,
 } from "./trash-actions";
-import { deletedReaderOf, mayReadDeletedOf } from "./deleted-read";
-import { requireGroupGranted } from "./group-permission";
-import { ID_CHUNK, idChunks } from "./id-chunks";
 import {
   deletedWithOf,
   collectionsHoldingItem,
