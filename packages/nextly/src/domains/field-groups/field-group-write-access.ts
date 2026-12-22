@@ -1302,14 +1302,14 @@ function standingOf(
   // A new row all the same: what it holds inline is created with it, as the save creates it.
   const newRow = existing !== undefined && match === undefined;
   if (newRow) seen.created.add(instance);
-  if (newRow && replacesTheOne) seen.replaced.add(instance);
-  // Put in place of the stored instance, a new row judged by its create rules and, as the stored
-  // one is, by its update rules too: one rule for the instance and what it holds inline.
-  return {
-    isNew: newRow,
-    storedId: match?.id,
-    asUpdateToo: newRow && replacesTheOne,
-  };
+  // Put in place of the stored instance, or placed at any depth in one that was: a new row judged
+  // by its create rules and, as what the stored one held is, by its update rules too. One rule for
+  // the instance, what it holds inline, and the field groups stored in tables of their own in it.
+  const asUpdateToo =
+    newRow &&
+    (replacesTheOne || (outer !== undefined && seen.replaced.has(outer)));
+  if (asUpdateToo) seen.replaced.add(instance);
+  return { isNew: newRow, storedId: match?.id, asUpdateToo };
 }
 
 /**

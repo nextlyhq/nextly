@@ -378,9 +378,50 @@ interface WriteScope {
   exact?: boolean;
   /** See {@link SaveComponentDataParams.sharedPartAlone}. */
   sharedPartAlone?: boolean;
+  /**
+   * Whether the instances written are placed, at any depth, in one put in place of a field's one
+   * stored instance: each it creates stands in for what the stored one held, and is judged by its
+   * field group's update rules as well as its create rules (`asUnderReplacement`).
+   */
+  underReplacement?: boolean;
 }
 
 const writeScope = new AsyncLocalStorage<WriteScope>();
+
+/**
+ * `work`, the write of what an instance holds in tables of its own, with every instance it creates
+ * judged by its update rules too where that instance `replaced` a field's one stored instance, or
+ * stands in one that did: a value its update rule keeps from the writer cannot be put there by
+ * replacing the instance holding it.
+ */
+function asUnderReplacement<T>(
+  replaced: boolean,
+  work: () => Promise<T>
+): Promise<T> {
+  const scope = writeScope.getStore();
+  if (!replaced || scope === undefined || scope.underReplacement === true) {
+    return work();
+  }
+  return writeScope.run({ ...scope, underReplacement: true }, work);
+}
+
+/**
+ * The operation an instance's field rules are asked about besides `mode`, the one it is written
+ * as: `rulesAs` where the save path names one, and "update" for a row created under a replacement
+ * (`asUnderReplacement`), which stands in for what the stored instance held. A restore's write
+ * judges each instance as it writes it.
+ */
+function rulesModeOf(
+  mode: "create" | "update",
+  rulesAs: "update" | undefined
+): "create" | "update" {
+  const scope = writeScope.getStore();
+  if (scope?.exact === true) return mode;
+  if (rulesAs !== undefined) return rulesAs;
+  return scope?.underReplacement === true && mode === "create"
+    ? "update"
+    : mode;
+}
 
 /**
  * How one instance is judged: as the save path asks, or, in a restore's write
@@ -2434,9 +2475,11 @@ export class FieldGroupMutationService extends BaseService {
         // The data as the write left it names the row each instance is stored as:
         // one it added carries the id it was given here.
         instance.id = written.id;
-        await this.writeNestedPooled(
-          { ...written, fields: componentFields, data: instance },
-          { locale, req, write: params.write, assembledFromStorage }
+        await asUnderReplacement(prepared.replacesTheOne, () =>
+          this.writeNestedPooled(
+            { ...written, fields: componentFields, data: instance },
+            { locale, req, write: params.write, assembledFromStorage }
+          )
         );
       }
 
@@ -2589,11 +2632,13 @@ export class FieldGroupMutationService extends BaseService {
         // Validation only: judge every instance, and the field groups placed directly in it, store
         // none.
         if (validateOnly) {
-          await this.writeNestedInTx(
-            tx,
-            { ...nested, id: existingEntry ? instanceId : undefined },
-            carried,
-            true
+          await asUnderReplacement(prepared.replacesTheOne, () =>
+            this.writeNestedInTx(
+              tx,
+              { ...nested, id: existingEntry ? instanceId : undefined },
+              carried,
+              true
+            )
           );
           continue;
         }
@@ -2635,11 +2680,8 @@ export class FieldGroupMutationService extends BaseService {
         // The data as the write left it names the row each instance is stored as:
         // one it added carries the id it was given here.
         instance.id = written.id;
-        await this.writeNestedInTx(
-          tx,
-          { ...nested, ...written },
-          carried,
-          false
+        await asUnderReplacement(prepared.replacesTheOne, () =>
+          this.writeNestedInTx(tx, { ...nested, ...written }, carried, false)
         );
       }
 
@@ -3036,10 +3078,7 @@ export class FieldGroupMutationService extends BaseService {
       storedId: judgedStoredId,
       rules,
     } = judgingOf(mode, storedId, instance.id);
-    const rulesMode =
-      rulesAs !== undefined && writeScope.getStore()?.exact !== true
-        ? rulesAs
-        : judgedMode;
+    const rulesMode = rulesModeOf(judgedMode, rulesAs);
     refuseUnkeptInstanceId(instance);
     const restoredHashes = rules
       ? await refusingSilentChanges(
@@ -3669,6 +3708,8 @@ export class FieldGroupMutationService extends BaseService {
     componentFields: FieldConfig[];
     instanceId: string | undefined;
     existingEntry: { row: ComponentRow; tableName: string } | undefined;
+    /** Put in place of the field's one stored instance: see `asUnderReplacement`. */
+    replacesTheOne: boolean;
   } | null> {
     const meta = args.metaCache.get(args.componentType);
     if (!meta) return null;
@@ -3705,7 +3746,7 @@ export class FieldGroupMutationService extends BaseService {
       args.assembledFromStorage,
       replacesTheOne ? "update" : undefined
     );
-    return { meta, componentFields, instanceId, existingEntry };
+    return { meta, componentFields, instanceId, existingEntry, replacesTheOne };
   }
 
   private buildRowMap(rows: ComponentRow[]): Map<string, ComponentRow> {
