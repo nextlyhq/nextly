@@ -1,6 +1,6 @@
 ---
 title: nextly ai
-description: The nextly ai commands — setup adds AI to a project, status shows its state without sending anything, test tries each key and model — and the AI settings' operations under the same noun.
+description: The nextly ai commands — setup adds AI to a project, status shows its state without sending anything, test tries each key and model — and the AI settings' operations they run.
 ---
 
 <Callout type="warn">
@@ -18,15 +18,15 @@ Each takes `--json`, and gives one document under its operation's ID: `ai.setup`
 
 ## The AI settings' operations
 
-`@nextlyhq/plugin-ai` adds its settings' operations under the same noun, for this machine's command line and a live site's command door. Each needs "Manage AI settings", is a settings change an agent's approval asks of in a chat, and is never offered to chat apps:
+`@nextlyhq/plugin-ai` adds its settings' operations under the same noun. `nextly ai setup` and `nextly ai status` run them, on this machine and through a live site's command door, and an agent signed in to a site reaches them through its command door (`POST /api/command`, by the operation's ID). They are not commands of their own yet: `nextly ai roles set` and the rest are not typed at the command line. Each needs "Manage AI settings", is a settings change an agent's approval asks of in a chat, and is never offered to chat apps:
 
-| Operation        | Changes                                                                                                  |
-| ---------------- | -------------------------------------------------------------------------------------------------------- |
-| `ai.settings`    | nothing: the summary `nextly ai status` shows                                                            |
-| `ai.roles.set`   | a role's model, and its fallback on another provider                                                     |
-| `ai.roles.clear` | removes a role's saved model                                                                             |
-| `ai.budgets.set` | the site's and each person's monthly budget (`siteUsd`, `perPersonUsd`, or `none`)                       |
-| `ai.keys.save`   | saves a provider's key, sealed under the site's secret; read only from standard input or `NEXTLY_AI_KEY` |
-| `ai.keys.remove` | removes a provider's saved key                                                                           |
+| Operation        | Changes                                                                                                                        |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `ai.settings`    | nothing: the summary `nextly ai status` shows                                                                                  |
+| `ai.roles.set`   | a role's model, and its fallback on another provider                                                                           |
+| `ai.roles.clear` | removes a role's saved model                                                                                                   |
+| `ai.budgets.set` | the site's and each person's monthly budget (`siteUsd`, `perPersonUsd`, or `none`)                                             |
+| `ai.keys.save`   | saves a provider's key, sealed under the site's secret; the key is a secret input, never echoed or kept in an approval request |
+| `ai.keys.remove` | removes a provider's saved key                                                                                                 |
 
 A role's model, and its fallback, decide which provider content is sent to. Providers and their addresses are named in the config alone, so no operation adds one.

@@ -28,9 +28,10 @@ export const KEY_INPUT_VARIABLE = "NEXTLY_AI_KEY";
 const MANAGE = { kind: "permission", name: MANAGE_AI_SETTINGS } as const;
 
 /**
- * Where the settings operations run: this machine's command line, as its
- * local owner, and a live site's command door. Never the chat door: a chat
- * app reaches AI's settings through neither (`chatExposed` is left off).
+ * Where the settings operations run: this machine's door, as its local
+ * owner (where `nextly ai setup` runs them), and a live site's command
+ * door. Never the chat door: a chat app reaches AI's settings through
+ * neither (`chatExposed` is left off).
  */
 const DOORS = ["local", "site"] as const;
 
@@ -166,9 +167,11 @@ function usdOf(micro: number | null): string | null {
 }
 
 /**
- * The AI settings' operations, for the command line and a live site's
- * command door, under core's `ai` noun: the summary, each role's model, the
- * site's and each person's monthly budget, and a provider's saved key. Each
+ * The AI settings' operations, which `nextly ai setup` and `nextly ai
+ * status` run on this machine's door and a live site's command door (not
+ * commands of their own yet), under core's `ai` noun: the summary, each
+ * role's model, the site's and each person's monthly budget, and a
+ * provider's saved key. Each
  * asks for "Manage AI settings" and none is seen by chat apps.
  *
  * Their levels: each change is a site-settings change, `change`, which an

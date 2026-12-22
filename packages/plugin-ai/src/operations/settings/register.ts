@@ -5,8 +5,8 @@ import { startSettings } from "./started";
 
 /**
  * The AI settings' operations, under core's `ai` noun, for this machine's
- * command line and a live site's command door; at start, keeps the stores
- * they reach.
+ * door (which `nextly ai setup` runs them on) and a live site's command
+ * door; at start, keeps the stores they reach.
  */
 export const registerSettingsOperations: FolderRegister = (
   builder,
