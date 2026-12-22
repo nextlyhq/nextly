@@ -198,7 +198,8 @@ for (const dialect of getConfiguredTestDialects()) {
       const res = await rest({ session: "ada" }, "POST", ["api-keys"], {
         name,
         tokenType: "full-access",
-        expiresIn: "unlimited",
+        // An agent's key always ends; any other key here never does.
+        expiresIn: mark.forAgent === true ? "30d" : "unlimited",
         ...mark,
       });
       expect(res.status, await res.clone().text()).toBe(201);
@@ -416,6 +417,26 @@ for (const dialect of getConfiguredTestDialects()) {
       ] as const) {
         expect(JSON.stringify(row?.raw)).not.toContain(made.key);
       }
+    });
+
+    it("refuses to make an agent's key that never ends, and makes no key", async () => {
+      const before = await rest({ session: "ada" }, "GET", ["api-keys"]);
+      const count = async (res: Response) =>
+        ((await res.json()) as { items: unknown[] }).items.length;
+      const listedBefore = await count(before);
+
+      const refused = await rest({ session: "ada" }, "POST", ["api-keys"], {
+        name: "never-ending agent key",
+        tokenType: "full-access",
+        expiresIn: "unlimited",
+        forAgent: true,
+      });
+
+      expect(refused.status, await refused.clone().text()).toBe(400);
+      expect(await refused.text()).toContain("must end");
+      expect(
+        await count(await rest({ session: "ada" }, "GET", ["api-keys"]))
+      ).toBe(listedBefore);
     });
 
     it("marks a key when it is edited, keeps the mark through a rename, and takes it off, each change in the activity log", async () => {

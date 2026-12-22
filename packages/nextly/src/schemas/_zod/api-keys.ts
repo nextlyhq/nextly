@@ -24,6 +24,7 @@ export const ExpiresInSchema = z.enum(["7d", "30d", "90d", "unlimited"], {
  * Refinement rules:
  * - `roleId` is required when `tokenType === "role-based"`
  * - `roleId` must be absent (undefined) when `tokenType` is not "role-based"
+ * - a key made for an agent (`forAgent: true`) always ends: never "unlimited"
  */
 export const CreateApiKeySchema = z
   .object({
@@ -62,6 +63,16 @@ export const CreateApiKeySchema = z
         code: z.ZodIssueCode.custom,
         message: "roleId must not be provided for non-role-based token types",
         path: ["roleId"],
+      });
+    }
+    // An agent's key always ends, as one an agent asks for does: a key that
+    // never ends is never an agent's, whichever way it is made.
+    if (data.forAgent === true && data.expiresIn === "unlimited") {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message:
+          "A key for an agent must end: choose 7d, 30d or 90d, not unlimited",
+        path: ["expiresIn"],
       });
     }
   });

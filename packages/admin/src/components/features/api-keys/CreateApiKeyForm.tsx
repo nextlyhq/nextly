@@ -98,6 +98,16 @@ const createApiKeySchema: z.ZodMiniObject<{
           path: ["roleId"],
         });
       }
+      // The server's own rule, said before submitting: an agent's key always
+      // ends, so it is never unlimited.
+      if (data.forAgent && data.expiresIn === "unlimited") {
+        ctx.addIssue({
+          code: "custom",
+          message:
+            "A key for an agent must end: choose 7d, 30d or 90d, not unlimited",
+          path: ["expiresIn"],
+        });
+      }
     })
   );
 

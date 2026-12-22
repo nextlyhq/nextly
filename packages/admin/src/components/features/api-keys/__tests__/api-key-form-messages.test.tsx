@@ -68,6 +68,35 @@ describe("CreateApiKeyForm", () => {
     ).toBeInTheDocument();
     expect(onSubmit).not.toHaveBeenCalled();
   });
+
+  it("says an agent's key must end, and submits nothing, where an unlimited key isn't an agent's", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn();
+    render(<CreateApiKeyForm onSubmit={onSubmit} isPending={false} />);
+    const unlimited =
+      "A key for an agent must end: choose 7d, 30d or 90d, not unlimited";
+
+    await user.type(
+      screen.getByPlaceholderText("e.g. Frontend App Key"),
+      "Deploy bot"
+    );
+    await user.click(screen.getByRole("combobox", { name: /token duration/i }));
+    await user.click(await screen.findByRole("option", { name: "Unlimited" }));
+    await user.click(screen.getByRole("switch"));
+    await user.click(screen.getByRole("button", { name: "Create API Key" }));
+
+    expect(await screen.findByText(unlimited)).toBeInTheDocument();
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    // The control: the same unlimited key, not an agent's, is submitted.
+    await user.click(screen.getByRole("switch"));
+    await user.click(screen.getByRole("button", { name: "Create API Key" }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(onSubmit.mock.calls[0]?.[0]).toMatchObject({
+      expiresIn: "unlimited",
+      forAgent: false,
+    });
+  });
 });
 
 describe("EditApiKeyForm", () => {
