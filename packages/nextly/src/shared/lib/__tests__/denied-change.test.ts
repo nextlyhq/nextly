@@ -265,6 +265,43 @@ describe("rows named alike in every document the publish judges", () => {
     expect(promoted.lines).toEqual([{ id: "a", label: "new" }]);
   });
 
+  it("publishes a writable edit beside a protected own id field, sent as the publish's payload", async () => {
+    // The rows the rules ran over keep the keys of the rows they ran over, so stripping `id` from
+    // them is no change of the row: only `lines.#a.id` is denied, and it is unchanged.
+    const sent = { lines: [{ id: "a", text: "new" }] };
+    const promoted = await resolvePromotedDocument({
+      applyRules: deniesInRows("lines", "id"),
+      slug: "posts",
+      live: { lines: [{ id: "a", text: "old" }] },
+      before: sent,
+      pending: sent,
+      callerSupplied: sent,
+      // The schema declares the rows' `id`, so it is content, judged as any field is.
+      authoredFieldNames: new Set(["lines", "id", "text"]),
+    });
+    expect(promoted.lines).toEqual([{ id: "a", text: "new" }]);
+  });
+
+  it("refuses a real change of a protected own id field", async () => {
+    // The other side of the case above: a row under another id is another row, and the protected
+    // id of the live one is removed with it.
+    await expect(
+      resolvePromotedDocument({
+        applyRules: deniesInRows("lines", "id"),
+        slug: "posts",
+        live: { lines: [{ id: "a", text: "old" }] },
+        before: { lines: [{ id: "b", text: "old" }] },
+        authoredFieldNames: new Set(["lines", "id", "text"]),
+      })
+    ).rejects.toMatchObject({
+      publicData: {
+        errors: expect.arrayContaining([
+          expect.objectContaining({ path: "lines[0].id" }),
+        ]),
+      },
+    });
+  });
+
   it("refuses a protected list changed into an object holding its rows' keys", async () => {
     await expect(
       resolvePromotedDocument({
