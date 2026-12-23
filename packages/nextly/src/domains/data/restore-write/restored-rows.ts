@@ -28,6 +28,11 @@ import {
 } from "../../versions/document-revision";
 import { BEFORE_RESTORE_LABEL } from "../../versions/draft-save";
 import {
+  draftsKeptByPart,
+  heldDraftAsText,
+  partKeysOf,
+} from "../../versions/part-drafts";
+import {
   releaseAllSharedBases,
   snapshotRecord,
 } from "../../versions/shared-publish-base";
@@ -281,7 +286,12 @@ export async function setAsideWorkingDrafts(
   tx: TransactionContext,
   capture: VersionCaptureService,
   ref: VersionRef,
-  runId: string
+  runId: string,
+  /**
+   * The document's fields. Where its drafts are kept by part, each language's held text of a field
+   * group instance is put back by field name in the version (`heldDraftAsText`), by their keys.
+   */
+  fields: Parameters<typeof partKeysOf>[0]
 ): Promise<void> {
   const repository = new VersionsRepository(tx);
   // As they stand now: the delete below removes the rows as they stand.
@@ -289,11 +299,21 @@ export async function setAsideWorkingDrafts(
     forUpdate: true,
   });
   if (drafts.length === 0) return;
+  // Read on the restore's own transaction, which may have changed the registry it reads.
+  const keys = draftsKeptByPart()
+    ? await partKeysOf(fields, { executor: tx.getDrizzle() })
+    : undefined;
+  const shared = drafts.find(draft => draft.locale === null);
+  const structures = snapshotRecord(shared?.snapshot);
   for (const draft of drafts) {
+    const snapshot = snapshotRecord(draft.snapshot);
     await capture.capture(tx, {
       ref,
       status: "draft",
-      snapshot: snapshotRecord(draft.snapshot),
+      snapshot:
+        keys !== undefined && draft.locale !== null
+          ? heldDraftAsText(snapshot, keys, structures)
+          : snapshot,
       createdBy: draft.createdBy,
       importRunId: runId,
       locale: draft.locale,

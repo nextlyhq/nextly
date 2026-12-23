@@ -6568,7 +6568,7 @@ export class SingleMutationService extends BaseService {
             // text is kept by that id in every copy, and either way a new
             // instance is held as the new row it is, so its publish pairs it
             // with no stored row.
-            pending = withRowIds(pending, fieldConfigs);
+            pending = withRowIds(pending, fieldConfigs, undefined, replaces);
             // The document before and after the save, which a structured
             // field's shares are judged by: one key holds structure and text.
             const heldValues = { before: replaces, after: pending };
@@ -8099,7 +8099,8 @@ export class SingleMutationService extends BaseService {
         tx,
         this.versionCapture,
         { ...ref, entryId: held.id },
-        run.runId
+        run.runId,
+        singleMeta.fields
       );
     }
     await storeRestoredWorkingDrafts(tx, ref, entry.workingDrafts);

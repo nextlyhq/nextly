@@ -679,6 +679,264 @@ export function overlayOver(
   return levelOver(over, under, shape);
 }
 
+/**
+ * Held drafts only. A language's held text for a container, with each one-instance group's text
+ * keyed by the id of the instance it was written for, as a list's rows already are: `{ [id]: { …texts } }`.
+ *
+ * Kept by part, a held change's structure is the shared part's and a language's text its own. A list
+ * row's text is keyed by the row's id, so it can only ever be laid on that row; a group's was kept
+ * by field name alone, so a publish laid it on whatever instance the shared part held, the one a
+ * language never wrote for included (an instance put in place of the stored one). Keyed by its
+ * instance here, it is laid only on that instance (`heldOverlayOn`).
+ *
+ * Live storage keeps a group's text by field name ({@link splitSharedStructure}): only the held
+ * drafts take this form. A held text written before it (by field name: every key a field's name,
+ * which a key here never is) is read as it was, laid on the instance the structure holds.
+ *
+ * @param overlay The container's text as {@link splitSharedStructure} splits it off `structure`.
+ */
+export function heldOverlayOf(
+  overlay: unknown,
+  structure: unknown,
+  shape: SharedStructureShape
+): unknown {
+  if (!isPlainRecord(overlay)) return overlay;
+  const parsed = valueOf(structure);
+  if (shape.kind === "group") {
+    const instance = instanceHeld(parsed);
+    if (!isPlainRecord(instance)) return overlay;
+    const level = innerByStep(
+      overlay,
+      instance,
+      shapeOfRow(instance, shape),
+      heldOverlayOf
+    );
+    const key = rowKeyOf(instance);
+    // A held id is any non-empty text a client gave (a stored one is a UUID). One spelled as a
+    // field's name would read back as text kept by field name (`keyedByInstance`), so that
+    // instance keeps its text by field name, as every instance did before the keying.
+    return key === undefined || groupFieldNames(shape).has(key)
+      ? level
+      : { [key]: level };
+  }
+  return rowsByStep(overlay, parsed, shape, heldOverlayOf);
+}
+
+/** One step of a walk of a held text: one container's text, read against its structure. */
+type HeldStep = (
+  value: unknown,
+  structure: unknown,
+  shape: SharedStructureShape
+) => unknown;
+
+/** `entry`, one row's (or one instance's) text, with each container inside it read by `step`. */
+function innerByStep(
+  entry: OverlayLevel,
+  structure: Record<string, unknown>,
+  shape: SharedStructureShape,
+  step: HeldStep
+): OverlayLevel {
+  const out: OverlayLevel = { ...entry };
+  for (const [name, nested] of Object.entries(shape.inner)) {
+    if (Object.hasOwn(out, name)) {
+      out[name] = step(out[name], structure[name], nested);
+    }
+  }
+  return out;
+}
+
+/** A list's text, keyed by row id, with each row's containers read by `step` against that row. */
+function rowsByStep(
+  overlay: OverlayLevel,
+  parsed: unknown,
+  shape: SharedStructureShape,
+  step: HeldStep
+): OverlayLevel {
+  const rows = keyedRowsOf(parsed);
+  const out: OverlayLevel = {};
+  for (const [key, entry] of Object.entries(overlay)) {
+    const row = rows.get(key);
+    out[key] =
+      row && isPlainRecord(entry)
+        ? innerByStep(entry, row, shapeOfRow(row, shape), step)
+        : entry;
+  }
+  return out;
+}
+
+/**
+ * A language's held text ({@link heldOverlayOf}) as the text that belongs on `structure`, keyed as
+ * {@link splitSharedStructure} keys one (a group's by field name), for every reader of a held
+ * draft. A group's text keyed by another instance's id is none of this instance's: left out. One
+ * held before the text was keyed (by field name) is this instance's, as it was read before.
+ */
+export function heldOverlayOn(
+  held: unknown,
+  structure: unknown,
+  shape: SharedStructureShape
+): unknown {
+  if (!isPlainRecord(held)) return held;
+  const parsed = valueOf(structure);
+  if (shape.kind === "group") {
+    const instance = instanceHeld(parsed);
+    if (!isPlainRecord(instance)) return held;
+    const levelShape = shapeOfRow(instance, shape);
+    if (!keyedByInstance(held, shape)) {
+      return innerByStep(held, instance, levelShape, heldOverlayOn);
+    }
+    const key = rowKeyOf(instance);
+    const entry = key === undefined ? undefined : held[key];
+    return isPlainRecord(entry)
+      ? innerByStep(entry, instance, levelShape, heldOverlayOn)
+      : {};
+  }
+  return rowsByStep(held, parsed, shape, heldOverlayOn);
+}
+
+/** Every name a group's level keeps text under: of every field group a zone offers, in `shape`. */
+function groupFieldNames(shape: SharedStructureShape): ReadonlySet<string> {
+  return new Set([...shape.texts, ...Object.keys(shape.inner)]);
+}
+
+/**
+ * Whether a group's held text is keyed by instance: it holds a key, and none is a name the group's
+ * fields hold. A text held before the keying is keyed by those names, so it is told apart with no
+ * marker: {@link heldOverlayOf} never keys an instance by an id spelled as one of them.
+ */
+function keyedByInstance(
+  level: OverlayLevel,
+  shape: SharedStructureShape
+): boolean {
+  const keys = Object.keys(level);
+  const names = groupFieldNames(shape);
+  return keys.length > 0 && keys.every(key => !names.has(key));
+}
+
+/**
+ * `next`, a language's held text after a save, with each group's text `before` held for another
+ * instance kept beside it: text written for an instance the shared part has since put another in
+ * place of stays the language's until it publishes or discards, laid on nothing meanwhile, and on
+ * that instance again should it come back under its id. Lists keep theirs by row as before.
+ */
+export function withHeldElsewhere(
+  next: unknown,
+  before: unknown,
+  structure: unknown,
+  shape: SharedStructureShape
+): unknown {
+  if (!isPlainRecord(before)) return next;
+  const parsed = valueOf(structure);
+  return shape.kind === "group"
+    ? groupWithHeldElsewhere(next, before, instanceHeld(parsed), shape)
+    : rowsWithHeldElsewhere(next, before, parsed, shape);
+}
+
+/** {@link withHeldElsewhere} for a group's level, whose one instance the structure holds. */
+function groupWithHeldElsewhere(
+  next: unknown,
+  before: OverlayLevel,
+  instance: unknown,
+  shape: SharedStructureShape
+): unknown {
+  const held = isPlainRecord(instance) ? instance : undefined;
+  if (!keyedByInstance(before, shape)) {
+    return byNameWithHeldElsewhere(next, before, held, shape);
+  }
+  const now = isPlainRecord(next) ? next : {};
+  if (Object.keys(now).length > 0 && !keyedByInstance(now, shape)) {
+    return next;
+  }
+  const out = keptBeside(now, before, held, shape);
+  return Object.keys(out).length > 0 ? out : next;
+}
+
+/**
+ * {@link withHeldElsewhere} for a group's level `before` kept by field name. One kept so on both
+ * sides (a group with no id, as a plain group is) is the one instance's: the containers inside it
+ * keep, each in turn, text held for an instance of their own put in another's place. One kept by
+ * field name beside one keyed by instance (text held before the keying, or an id spelled as a
+ * field's name) is laid on the structure's one instance alone, so nothing is kept beside it.
+ */
+function byNameWithHeldElsewhere(
+  next: unknown,
+  before: OverlayLevel,
+  instance: Record<string, unknown> | undefined,
+  shape: SharedStructureShape
+): unknown {
+  if (!isPlainRecord(next) || instance === undefined) return next;
+  return keyedByInstance(next, shape)
+    ? next
+    : elsewhereLevel(next, before, instance, shapeOfRow(instance, shape));
+}
+
+/**
+ * `now`, a group's text keyed by instance, with each instance's text `before` held for another
+ * than `instance` kept beside it, and `instance`'s own containers keeping theirs in turn.
+ */
+function keptBeside(
+  now: OverlayLevel,
+  before: OverlayLevel,
+  instance: Record<string, unknown> | undefined,
+  shape: SharedStructureShape
+): OverlayLevel {
+  const key = instance === undefined ? undefined : rowKeyOf(instance);
+  const out: OverlayLevel = { ...now };
+  for (const [id, entry] of Object.entries(before)) {
+    if (id !== key && !Object.hasOwn(out, id)) out[id] = entry;
+  }
+  if (instance === undefined || key === undefined) return out;
+  const own = out[key];
+  const was = before[key];
+  if (isPlainRecord(own) && isPlainRecord(was)) {
+    out[key] = elsewhereLevel(own, was, instance, shapeOfRow(instance, shape));
+  }
+  return out;
+}
+
+/** {@link withHeldElsewhere} for a list's text: each row's containers in turn, by its id. */
+function rowsWithHeldElsewhere(
+  next: unknown,
+  before: OverlayLevel,
+  parsed: unknown,
+  shape: SharedStructureShape
+): unknown {
+  if (!isPlainRecord(next)) return next;
+  const rows = keyedRowsOf(parsed);
+  const out: OverlayLevel = { ...next };
+  for (const [id, entry] of Object.entries(next)) {
+    const row = rows.get(id);
+    const was = before[id];
+    if (row && isPlainRecord(entry) && isPlainRecord(was)) {
+      out[id] = elsewhereLevel(entry, was, row, shapeOfRow(row, shape));
+    }
+  }
+  return out;
+}
+
+/**
+ * `next`, one row's (or one instance's) text, with each container inside it keeping the text
+ * `before` held for an instance of its own put in another's place ({@link withHeldElsewhere}).
+ */
+function elsewhereLevel(
+  next: OverlayLevel,
+  before: OverlayLevel,
+  structure: Record<string, unknown>,
+  shape: SharedStructureShape
+): OverlayLevel {
+  const out: OverlayLevel = { ...next };
+  for (const [name, nested] of Object.entries(shape.inner)) {
+    if (!Object.hasOwn(before, name)) continue;
+    const kept = withHeldElsewhere(
+      out[name],
+      before[name],
+      structure[name],
+      nested
+    );
+    if (kept !== undefined) out[name] = kept;
+  }
+  return out;
+}
+
 /** {@link overlayOver} for one row's (or one group's) entry. */
 function levelOver(
   over: OverlayLevel,

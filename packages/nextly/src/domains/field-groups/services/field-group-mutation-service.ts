@@ -3163,10 +3163,9 @@ export class FieldGroupMutationService extends BaseService {
    * rolls back, its records with it (they live only in its memory). Nothing is lost, and publishing
    * again stores the instance under a new id.
    *
-   * Not for an instance put in place of the field's one stored
-   * instance, which keeps the rule above: a language's held text there is kept by field name, not
-   * by instance, so it may be the stored instance's, and recorded, every language's text would be
-   * laid on the new instance.
+   * An instance put in place of the field's one stored instance is stored under a fresh id, as
+   * above, and recorded too: a language's held text is kept by the id of the instance it was
+   * written for (`heldOverlayOn`), so only text written for the new instance is laid on it.
    */
   private async newInstanceId(
     store: Pick<TransactionContext, "selectOne">,
@@ -3182,11 +3181,13 @@ export class FieldGroupMutationService extends BaseService {
       givenIds !== undefined &&
       options.owner !== undefined &&
       scope?.exact !== true &&
-      options.replacesTheOne !== true &&
       typeof given === "string" &&
       given !== ""
     ) {
-      const stored = await usableGivenInstanceId(store, tableName, given);
+      const stored =
+        options.replacesTheOne === true
+          ? crypto.randomUUID()
+          : await usableGivenInstanceId(store, tableName, given);
       if (stored !== given)
         givenIds.set(givenIdKey(options.owner, given), stored);
       return stored;

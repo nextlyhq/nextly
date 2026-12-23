@@ -18,12 +18,16 @@ import {
   componentFieldsChangingTranslation,
   componentStructureShape,
   fieldsTurningTranslatedInside,
+  heldOverlayOf,
+  heldOverlayOn,
   holdsUnkeyedText,
   keepsTranslationsInside,
   overlayOver,
   pruneOverlay,
   sharedStructureShape,
   splitSharedStructure,
+  withHeldElsewhere,
+  type SharedStructureShape,
   type StructuredField,
 } from "./shared-structure";
 
@@ -1056,5 +1060,104 @@ describe("fieldsTurningTranslatedInside", () => {
     expect(
       fieldsTurningTranslatedInside(slidesWith(details), slidesWith(details))
     ).toEqual([]);
+  });
+});
+
+describe("a language's held text of one field group instance, kept by its instance", () => {
+  // A group's text, and a list of groups inside it whose rows hold one instance each.
+  const GROUP: SharedStructureShape = {
+    kind: "group",
+    texts: ["words"],
+    inner: {
+      lead: { kind: "group", texts: ["heading"], inner: {} },
+    },
+  };
+  const X = "1f0c2b5e-0000-4000-8000-00000000000x";
+  const Y = "1f0c2b5e-0000-4000-8000-00000000000y";
+  const held = {
+    id: X,
+    words: "X de",
+    lead: { id: "lead-1", heading: "lead de" },
+  };
+
+  it("keys the text by the instance it was written for, at every depth", () => {
+    const { structure, overlay } = splitSharedStructure(held, GROUP);
+    expect(heldOverlayOf(overlay, structure, GROUP)).toEqual({
+      [X]: { words: "X de", lead: { "lead-1": { heading: "lead de" } } },
+    });
+  });
+
+  it("lays it on that instance alone", () => {
+    const { structure, overlay } = splitSharedStructure(held, GROUP);
+    const keyed = heldOverlayOf(overlay, structure, GROUP);
+    expect(
+      heldOverlayOn(keyed, { id: X, lead: { id: "lead-1" } }, GROUP)
+    ).toEqual({
+      words: "X de",
+      lead: { heading: "lead de" },
+    });
+    // Another instance in its place takes none of it.
+    expect(heldOverlayOn(keyed, { id: Y }, GROUP)).toEqual({});
+    // Nor does another instance inside it.
+    expect(
+      heldOverlayOn(keyed, { id: X, lead: { id: "lead-2" } }, GROUP)
+    ).toEqual({ words: "X de", lead: {} });
+  });
+
+  it("reads a text held before the keying, by field name, as it was: on the instance there", () => {
+    expect(heldOverlayOn({ words: "old de" }, { id: Y }, GROUP)).toEqual({
+      words: "old de",
+    });
+  });
+
+  it("keeps the text held for an instance put in another's place beside the new one's", () => {
+    const before = { [X]: { words: "X de" } };
+    const next = { [Y]: { words: "Y de" } };
+    expect(withHeldElsewhere(next, before, { id: Y }, GROUP)).toEqual({
+      [Y]: { words: "Y de" },
+      [X]: { words: "X de" },
+    });
+    // The instance's own text is the save's, never the earlier one's.
+    expect(
+      withHeldElsewhere({ [X]: { words: "new" } }, before, { id: X }, GROUP)
+    ).toEqual({ [X]: { words: "new" } });
+    // A text held before the keying is the save's to replace.
+    expect(
+      withHeldElsewhere(next, { words: "old de" }, { id: Y }, GROUP)
+    ).toEqual(next);
+  });
+
+  it("keeps, through a group with no id, the text held for an instance put in another's place inside it", () => {
+    const before = { lead: { "lead-1": { heading: "lead-1 de" } } };
+    const next = { lead: { "lead-2": { heading: "lead-2 de" } } };
+    expect(
+      withHeldElsewhere(next, before, { lead: { id: "lead-2" } }, GROUP)
+    ).toEqual({
+      lead: {
+        "lead-2": { heading: "lead-2 de" },
+        "lead-1": { heading: "lead-1 de" },
+      },
+    });
+  });
+
+  // A held id is any non-empty text a client gave. Keyed by one spelled as a field's name, the
+  // text would read back as kept by field name, and the entry laid as that field's text.
+  it("keeps by field name the text of an instance whose id is spelled as a field's name", () => {
+    const named = { id: "words", words: "W de" };
+    const { structure, overlay } = splitSharedStructure(named, GROUP);
+    const kept = heldOverlayOf(overlay, structure, GROUP);
+    expect(kept).toEqual({ words: "W de" });
+    expect(heldOverlayOn(kept, { id: "words" }, GROUP)).toEqual({
+      words: "W de",
+    });
+    // Nothing held for an instance it replaced is kept beside it: the level is by field name.
+    expect(
+      withHeldElsewhere(
+        kept,
+        { [X]: { words: "X de" } },
+        { id: "words" },
+        GROUP
+      )
+    ).toEqual({ words: "W de" });
   });
 });

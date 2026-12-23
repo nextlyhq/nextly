@@ -11,10 +11,9 @@
  *   documents sends it: the instance was given a new id once per language, so only one
  *   language's text stayed on the instance that went live;
  * - a stored zone instance replaced by a new one, the new one carrying the same client-made id in
- *   both languages: the default language's text is lost. NOT fixed here: a one-instance field's
- *   held language text is kept by field name, not by instance, so a publish cannot tell text
- *   written for the new instance from text written for the one it replaced. Its case below pins
- *   today's result until the held text records the instance it was written for.
+ *   both languages: the default language's text was lost. A one-instance field's held language
+ *   text is kept by the id of the instance it was written for, so a publish lays it on that
+ *   instance alone, and the replacement, stored under an id of its own, carries every language's.
  *
  * And the id itself: a client-made id no instance uses is kept, so the answer names the instance
  * the client sent; one that belongs to another document never attaches that document's instance
@@ -390,7 +389,7 @@ describeEachDialectAndStorage(
         });
       });
 
-      it(`${kind} block: a stored instance replaced by a new one goes live with the last language's text alone, as today`, async () => {
+      it(`${kind} block: a stored instance replaced by a new one goes live with every language's text`, async () => {
         const path = await published(kind, {
           block: sent("block", { words: "stored en" }),
         });
@@ -403,11 +402,9 @@ describeEachDialectAndStorage(
         );
         await heldInBothThenPublished(path, "block", randomUUID());
 
-        // Today's result, pinned: one new instance under an id of its own, holding the last
-        // language's text alone. The default language's text is lost. Fixed by the follow-up that
-        // keeps a one-instance field's held text by the instance it was written for.
+        // One new instance in every language, under an id of its own, carrying each one's text.
         const live = await liveInBoth(path, "block");
-        expect(live.en).toEqual([{ id: live.de[0]?.id, words: null }]);
+        expect(live.en).toEqual([{ id: live.de[0]?.id, words: "new en" }]);
         expect(live.de).toEqual([{ id: live.de[0]?.id, words: "new de" }]);
         expect(live.de[0]?.id).not.toBe(stored?.id);
       });

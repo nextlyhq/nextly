@@ -18907,7 +18907,9 @@ export class CollectionMutationService extends BaseService {
     // Each field-group list instance the save holds is named by an id before the save is recorded,
     // answered or split: kept by part, its text is kept by that id in every copy, and either way a
     // new instance is held as the new row it is, so its publish pairs it with no stored row.
-    const draftDocument = withRowIds(accumulated, fields);
+    // One instance of a field group held with no id takes the id of the one the save replaced, where
+    // it is that instance, so its text stays keyed to it.
+    const draftDocument = withRowIds(accumulated, fields, undefined, replaces);
     this.keepPendingOverDenied(ctx, existingDraft, draftDocument);
     // A held edit may not change a field an update filter that judged it
     // names, or the entry could leave the filter once the edit is put live.
@@ -26743,7 +26745,13 @@ export class CollectionMutationService extends BaseService {
     // Its pending changes kept in its history and cleared, so the editor
     // shows what the restore wrote; then the backup's own, where it brings any.
     if (held) {
-      await setAsideWorkingDrafts(tx, this.versionCapture, ref, run.runId);
+      await setAsideWorkingDrafts(
+        tx,
+        this.versionCapture,
+        ref,
+        run.runId,
+        fields
+      );
     }
     await storeRestoredWorkingDrafts(tx, ref, entry.workingDrafts);
     // A version naming the run, in each language: of an entry the collection

@@ -15,9 +15,11 @@ import {
 import {
   combinedDraft,
   draftSlotParts,
+  heldDraftAsText,
   partKeysOf,
   partsWritten,
   storePartDrafts,
+  type PartKeys,
 } from "../part-drafts";
 import type { VersionRow, VersionsRepository } from "../versions-repository";
 
@@ -569,9 +571,15 @@ describe("one instance of several component types, live in a list", () => {
           { keys, live: liveNow }
         )
       );
-    // Put in place of the live one, and with none live, under a language's text.
-    expect(combined({ size: 3 })).toEqual(another);
-    expect(combined({ size: 3 }, { lead: [] })).toEqual(another);
+    // Put in place of the live one, and with none live, under a language's text kept for it.
+    expect(combined({ i2: { size: 3 } })).toEqual(another);
+    expect(combined({ i2: { size: 3 } }, { lead: [] })).toEqual(another);
+    // A language holding text for the replaced instance alone lays none on this one: it reads as
+    // the shared part on its own gives it, so it never reads as no instance at all.
+    expect(combined({ i1: { title: "Hola 2" } })).toEqual({
+      ...another,
+      title: null,
+    });
     // What a language holds is laid on it, a text it sets empty included.
     expect(combined({ title: "Nuevo" })).toEqual({
       ...another,
@@ -614,7 +622,8 @@ describe("one instance of several component types, live in a list", () => {
           {},
           {
             shared: row({ lead: another }),
-            language: row({ lead: { size: 3 } }),
+            // The language's text, kept by the instance it was written for.
+            language: row({ lead: { i2: { size: 3 } } }),
           },
           { keys, live: { lead: [hero("Hola")] } }
         )
@@ -678,9 +687,43 @@ describe("one instance of several component types, live in a list", () => {
       existing: {},
     });
     expect(leadOf(written.get(null)!)).toEqual({ ...structure, size: 2 });
+    // The text kept by the instance it was written for.
     expect(written.get("es")).toEqual({
       title: "Uno",
-      lead: { title: "Hola 2" },
+      lead: { i1: { title: "Hola 2" } },
     });
+  });
+});
+
+describe("heldDraftAsText", () => {
+  const X = "1f0c2b5e-0000-4000-8000-0000000000aa";
+  const Y = "1f0c2b5e-0000-4000-8000-0000000000bb";
+  const keys: PartKeys = {
+    language: new Set(["title"]),
+    shared: new Set(),
+    structured: new Map([
+      ["block", { kind: "group" as const, texts: ["words"], inner: {} }],
+    ]),
+  };
+
+  it("puts a group's text back by field name, for the instance the shared draft holds", () => {
+    const language = {
+      title: "eins",
+      block: { [X]: { words: "X de" }, [Y]: { words: "Y de" } },
+    };
+    expect(
+      heldDraftAsText(language, keys, { block: { id: Y, words: null } })
+    ).toEqual({ title: "eins", block: { words: "Y de" } });
+  });
+
+  it("takes the one instance a group's text names where no shared draft holds the field", () => {
+    expect(
+      heldDraftAsText({ block: { [X]: { words: "X de" } } }, keys, {})
+    ).toEqual({ block: { words: "X de" } });
+  });
+
+  it("leaves a text held before it was kept by instance as it is", () => {
+    const legacy = { block: { words: "old de" } };
+    expect(heldDraftAsText(legacy, keys, { block: { id: Y } })).toEqual(legacy);
   });
 });

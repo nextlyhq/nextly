@@ -60,7 +60,7 @@ import {
 } from "../runtime/companion-io";
 import { isCompanionReady } from "../runtime/companion-readiness";
 import { withComponentShapesOf } from "../runtime/component-shapes";
-import type { SharedStructureShape } from "../shared-structure";
+import { heldOverlayOn, type SharedStructureShape } from "../shared-structure";
 
 import {
   assertFieldsEditable,
@@ -410,11 +410,12 @@ async function shownTranslation(
   caller: DocumentCaller,
   named: FieldInLanguage,
   locale: string
-): Promise<{ value: unknown; heldDraft: boolean }> {
+): Promise<{ value: unknown; heldDraft: boolean; container: unknown }> {
   const read = await readableField(document, caller, named, locale, true);
   return {
     value: textIn(document, read, named, store.shape).value,
     heldDraft: showsDraft(read),
+    container: read[fieldOfPath(named.field)],
   };
 }
 
@@ -446,13 +447,15 @@ async function readableSource(
  */
 async function clearedIn(
   store: TranslationStore,
-  shown: unknown
+  shown: unknown,
+  /** The container the text is in, as the held read shows it: whose instances the text is of. */
+  container: unknown
 ): Promise<boolean> {
   const draft = await new VersionsRepository(store.adapter).findWorkingDraft(
     store.document,
     store.field.locale
   );
-  const stored = draftValueOf(store, draft?.snapshot);
+  const stored = draftValueOf(store, draft?.snapshot, container);
   return stored === undefined ? isBlank(shown) : isBlank(stored);
 }
 
@@ -462,7 +465,11 @@ async function clearedIn(
  * leaves the text out. A text of a container is read out of the draft's value of the container the
  * same way the translation table's own reader reads it, whole or by the row it names.
  */
-function draftValueOf(store: TranslationStore, snapshot: unknown): unknown {
+function draftValueOf(
+  store: TranslationStore,
+  snapshot: unknown,
+  container: unknown
+): unknown {
   if (snapshot === null || typeof snapshot !== "object") return undefined;
   const values = snapshot as Record<string, unknown>;
   const top = fieldOfPath(store.field.fieldPath);
@@ -472,9 +479,13 @@ function draftValueOf(store: TranslationStore, snapshot: unknown): unknown {
   // a literal "null" is a translation, not a cleared one. A container's texts
   // are read out of the stored representation, which may hold it as JSON text.
   if (store.shape === undefined) return held;
-  const found = overlayTexts(top, held, store.shape).find(
-    ([address]) => unitProvenancePath(address) === store.field.fieldPath
-  );
+  // A group's held text is kept by the id of the instance it was written for: only the text of
+  // the instance the read shows is this field's (`heldOverlayOn`).
+  const found = overlayTexts(
+    top,
+    heldOverlayOn(held, container, store.shape),
+    store.shape
+  ).find(([address]) => unitProvenancePath(address) === store.field.fieldPath);
   return found === undefined ? undefined : found[1];
 }
 
@@ -506,7 +517,11 @@ export async function readSettled<T extends { settled: boolean }>(
 async function translationNow(
   store: TranslationStore,
   recorded: boolean,
-  read: () => Promise<{ value: unknown; heldDraft: boolean }>
+  read: () => Promise<{
+    value: unknown;
+    heldDraft: boolean;
+    container: unknown;
+  }>
 ): Promise<{ record?: FieldRecord; fingerprint?: string; settled: boolean }> {
   const { adapter, field } = store;
   const keptNow = async () => ({
@@ -514,13 +529,17 @@ async function translationNow(
     stored: (await storedReader(store)(field.locale)).get(field.fieldPath)
       ?.fingerprint,
   });
-  const { value, heldDraft, kept, settled } = await readSettled(async () => {
-    const before = await keptNow();
-    const shown = await read();
-    const kept = await keptNow();
-    return { ...shown, kept, settled: isDeepStrictEqual(before, kept) };
-  });
-  if (heldDraft && (await clearedIn(store, value))) return { settled };
+  const { value, heldDraft, container, kept, settled } = await readSettled(
+    async () => {
+      const before = await keptNow();
+      const shown = await read();
+      const kept = await keptNow();
+      return { ...shown, kept, settled: isDeepStrictEqual(before, kept) };
+    }
+  );
+  if (heldDraft && (await clearedIn(store, value, container))) {
+    return { settled };
+  }
   const record = shownRecords(kept.records, heldDraft).at(0);
   return {
     record,
@@ -686,7 +705,7 @@ export async function keepCurrent(
       logContext: { reason: "translation-provenance-missing" },
     });
   }
-  if (heldDraft && (await clearedIn(store, value))) {
+  if (heldDraft && (await clearedIn(store, value, read[top]))) {
     refuse(
       "field",
       "TRANSLATION_IS_EMPTY",

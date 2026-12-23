@@ -286,11 +286,28 @@ function draftHoldsRow(value: unknown, steps: readonly UnitSegment[]): boolean {
       const index = rowKeys(level).indexOf(at);
       if (index === -1) return false;
       from = level[index];
-    } else if (isPlainObject(level) && Object.hasOwn(level, at)) {
-      from = level[at];
-    } else return false;
+    } else {
+      const held = heldAt(level, at);
+      if (held === undefined) return false;
+      from = held.value;
+    }
   }
   return true;
+}
+
+/**
+ * What a held draft's level holds of the field `at`: its value by the field's name, or, in a
+ * language's held text of a field group holding one instance, kept by the instance's id
+ * (`heldOverlayOf`), the value an instance's text holds. A suggestion's address names no instance,
+ * so any instance's holding it keeps the suggestion, as a held draft's records are kept.
+ */
+function heldAt(level: unknown, at: string): { value: unknown } | undefined {
+  if (!isPlainObject(level)) return undefined;
+  if (Object.hasOwn(level, at)) return { value: level[at] };
+  const instance = Object.values(level).find(
+    entry => isPlainObject(entry) && Object.hasOwn(entry, at)
+  );
+  return isPlainObject(instance) ? { value: instance[at] } : undefined;
 }
 
 /** A document's working draft, as it is stored. */
