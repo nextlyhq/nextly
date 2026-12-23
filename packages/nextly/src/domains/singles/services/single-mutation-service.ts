@@ -137,6 +137,7 @@ import type { Logger } from "../../../shared/types";
 import { editsOver } from "../../audit/lifecycle-fields";
 import { willRecordSingleActivity } from "../../audit/record-activity";
 import { keptEntryId } from "../../collections/services/collection-id";
+import { sharedFieldsEdited } from "../../collections/services/collection-mutation/going-live";
 import { fieldTrustOf } from "../../collections/services/collection-query-service";
 import { publishCallerOf } from "../../collections/services/publish-gate";
 import {
@@ -221,7 +222,10 @@ import { readComponentSubtrees } from "../../field-groups/read-component-subtree
 import { fieldGroupWriteAccessOf } from "../../field-groups/services/field-group-mutation-service";
 import { extractFieldGroupReferences } from "../../field-groups/storage/field-group-field-type";
 import { readFieldGroupType } from "../../field-groups/storage/field-group-type-key";
-import { resolveLocalizedFieldNames } from "../../i18n/classify-fields";
+import {
+  isFieldLocalized,
+  resolveLocalizedFieldNames,
+} from "../../i18n/classify-fields";
 import {
   COMPANION_LOCALE_COLUMN,
   COMPANION_PARENT_COLUMN,
@@ -341,7 +345,10 @@ import {
   draftComponentValues,
   mergeComponentPatches,
 } from "../../versions/draft-components";
-import { resolveDraftHold } from "../../versions/draft-hold";
+import {
+  resolveDraftHold,
+  sharedEditTakingLanguageDownRefusal,
+} from "../../versions/draft-hold";
 import {
   draftDocumentFacts,
   resolveDraftOverlay,
@@ -3096,6 +3103,9 @@ export class SingleMutationService extends BaseService {
     // the event is recorded and carried on every post-event return so a
     // committed-but-hook-failed write still flushes its revalidation.
     let revalidationIntent: RevalidationIntent | undefined;
+    // Whether the committed attempt held its edit as a working draft: the live Single a visitor
+    // reads is then unchanged, so no cached page of it expires.
+    let heldEditCommitted = false;
     // The version this save produced, read inside its own transaction.
     let writtenVersion: string | undefined;
     // Set when the in-transaction transition check refuses the write against the
@@ -4028,6 +4038,36 @@ export class SingleMutationService extends BaseService {
         }
       }
 
+      // As a collection entry's save: a publish of one language other than the default that
+      // carries a shared change is also asked as a publish of the shared part, told every language.
+      // Asked here, off the transaction's connection; used under the lock only where the publish
+      // turns out to carry one.
+      const sharedPublishRefusal =
+        singleHasStatus &&
+        !options.overrideAccess &&
+        transitionNextStatus === "published" &&
+        !sweepAllLocales &&
+        writeLocale !== undefined &&
+        this.localization !== undefined &&
+        writeLocale !== this.localization.defaultLocale
+          ? await withRuleLanguage(
+              writeLanguagesFor(this.localization, EVERY_LOCALE),
+              () =>
+                checkSingleAccess({
+                  slug,
+                  operation: "publish",
+                  user: options.user,
+                  overrideAccess: options.overrideAccess,
+                  trusted: options.trusted,
+                  routeAuthorized: false,
+                  rbacAccessControlService: this.rbacAccessControlService,
+                  visitor: this.fieldRuleVisitor,
+                  authenticatedScope: options.authenticatedScope,
+                  logger: this.logger,
+                })
+            )
+          : null;
+
       // The auto-created default is persisted INSIDE the update transaction
       // below (not here), so the insert commits atomically with the update,
       // component saves, companion upsert, and version capture — a failure in any
@@ -4834,6 +4874,92 @@ export class SingleMutationService extends BaseService {
                   writeLocale
                 )
               : preRowMainStatus;
+          // Every live language shows a shared value, so one this write changes while any
+          // language is live waits for a publish of the shared part, whichever language writes it
+          // and whatever status it names (`resolveDraftHold`). Read under the row lock. A write
+          // taking its own language down while another stays live is refused instead
+          // (`sharedEditTakingLanguageDownRefusal`), as an entry's is.
+          const liveTranslations =
+            companion?.hasStatus === true && companionPhysicallyExists
+              ? await readCompanionLocaleStatusAll(
+                  tx.getDrizzle<
+                    Parameters<typeof readCompanionLocaleStatusAll>[0]
+                  >(),
+                  companion.table,
+                  existingDoc.id,
+                  cachedCompanionReadiness(
+                    this.adapter,
+                    companion.companionTableName
+                  )
+                )
+              : new Map<string, string | null>();
+          const sharedEdited =
+            singleMeta.localized === true &&
+            sharedFieldsEdited(
+              (
+                fieldConfigs as unknown as Parameters<
+                  typeof isFieldLocalized
+                >[0][]
+              ).flatMap(field =>
+                typeof field.name === "string" && field.name !== "status"
+                  ? [
+                      {
+                        name: field.name,
+                        translatable: isFieldLocalized(field, true),
+                      },
+                    ]
+                  : []
+              ),
+              mainPayload,
+              preRow ?? {}
+            ).length > 0;
+          // The language written, and its own status: its translation's where the Single
+          // publishes each language on its own, the default language's included, whose main row
+          // then stands for the shared part; the main row's otherwise.
+          const singleLanguageWritten =
+            writeLocale ?? this.localization?.defaultLocale;
+          const keepsOwnStatus =
+            companion?.hasStatus === true && companionPhysicallyExists;
+          const ownLanguageStatus = keepsOwnStatus
+            ? (liveTranslations.get(singleLanguageWritten ?? "") ?? null)
+            : preRowMainStatus;
+          const namedSingleStatus = (updatePayload as Record<string, unknown>)
+            .status;
+          const takesLanguageDown =
+            ownLanguageStatus === "published" &&
+            typeof namedSingleStatus === "string" &&
+            namedSingleStatus !== "published";
+          const liveElsewhere =
+            (keepsOwnStatus && preRowMainStatus === "published") ||
+            [...liveTranslations].some(
+              ([locale, status]) =>
+                locale !== singleLanguageWritten && status === "published"
+            );
+          if (sharedEdited && takesLanguageDown && liveElsewhere) {
+            throw sharedEditTakingLanguageDownRefusal({
+              single: slug,
+            });
+          }
+          const changesLiveShared =
+            sharedEdited &&
+            !takesLanguageDown &&
+            (preRowMainStatus === "published" ||
+              [...liveTranslations.values()].includes("published"));
+          // A publish of one language that carries a shared change, in what it sends or in the
+          // held shared part it puts live, is judged as a publish of the shared part too.
+          if (
+            sharedPublishRefusal &&
+            (changesLiveShared ||
+              (await this.publishedSaveCarriesSharedDraft(
+                tx,
+                singleMeta,
+                existingDoc.id,
+                "published"
+              )))
+          ) {
+            transitionDeniedResult = sharedPublishRefusal;
+            throw new SingleStatusTransitionDeniedError();
+          }
           const {
             hold: holdEdit,
             draftLocale: singleDraftLocale,
@@ -4849,6 +4975,7 @@ export class SingleMutationService extends BaseService {
             componentSchemas: singleComponentSchemas,
             namedStatus: (updatePayload as Record<string, unknown>).status,
             liveStatus: singleLiveStatus,
+            changesLiveShared,
             // Under per-language storage a component is kept per language
             // even on a Single with no translations of its own, so its held
             // edit is the request's language's, as the editor reads it.
@@ -4859,6 +4986,8 @@ export class SingleMutationService extends BaseService {
                 : null),
             defaultLocale: this.localization?.defaultLocale ?? null,
           });
+          // Set on every attempt, so the one that commits decides.
+          heldEditCommitted = holdEdit;
 
           // A recorded draft save restored onto a published Single must stay
           // pending. A Single that can no longer hold a draft would take it on
@@ -7242,7 +7371,9 @@ export class SingleMutationService extends BaseService {
           // checks from diverging — either the full payload is recorded, or
           // nothing is. (An opt-out that flips true -> false mid-write likewise
           // records nothing here, which is the safe direction.)
-          if (recordingEnabled) {
+          // A held edit changed nothing a reader of the live Single sees, so it records no event,
+          // as an entry's held save records none.
+          if (recordingEnabled && !holdEdit) {
             recorded = await recordMutationEvent(tx, {
               type: "single.updated",
               resource,
@@ -7521,7 +7652,9 @@ export class SingleMutationService extends BaseService {
       // the empty-rows path returns before recording, and an opted-out Single
       // records nothing — either way it owes no delivery/drain.
       eventRecorded = wroteRow && recorded;
-      if (wroteRow) {
+      // A held edit changed nothing a visitor reads, so it expires no cached page, as an entry's
+      // held save expires none.
+      if (wroteRow && !heldEditCommitted) {
         // A single is consumed sitewide, so its one tag is the whole cascade.
         revalidationIntent = buildSingleRevalidationIntent(
           slug,

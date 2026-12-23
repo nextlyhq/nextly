@@ -484,7 +484,11 @@ import {
   draftComponentValues,
   mergeComponentPatches,
 } from "../../versions/draft-components";
-import { resolveDraftHold } from "../../versions/draft-hold";
+import {
+  resolveDraftHold,
+  sharedEditTakingLanguageDownRefusal,
+  type SharedEditWhileLive,
+} from "../../versions/draft-hold";
 import {
   draftDocumentFacts,
   resolveDraftOverlay,
@@ -7543,6 +7547,77 @@ export class CollectionMutationService extends BaseService {
       if (locale !== exceptLocale && status === "published") return true;
     }
     return false;
+  }
+
+  /**
+   * What a write that changes a shared value does while some language of the entry is live: its
+   * main row published, or any translation's own status (`isDocumentAlreadyPublic`), read on `tx`
+   * under the row lock its caller holds. Every live language shows a shared value, so the write
+   * holds it until a publish of the shared part (`resolveDraftHold`), whichever language writes it
+   * and whatever status it names. A write taking its own language down while another stays live
+   * is refused instead: held whole, its language would stay live, and written in place, the
+   * shared value would go live in the others.
+   */
+  private async sharedEditWhileLive(
+    tx: TransactionContext,
+    args: {
+      collection: unknown;
+      collectionName: string;
+      entryId: string;
+      fields: readonly FieldDefinition[];
+      /** What the write would store. */
+      data: Readonly<Record<string, unknown>>;
+      /** The entry's main row, as read under the lock. */
+      liveRow: Readonly<Record<string, unknown>> | undefined;
+      /**
+       * The language the write takes from published to another status, and whether the main
+       * row's status is that language's own; absent where it takes none down.
+       */
+      takesDown?: { locale: string; mainRowIsItsOwn: boolean };
+    }
+  ): Promise<SharedEditWhileLive> {
+    const localized =
+      (args.collection as { localized?: boolean }).localized === true;
+    if (!localized) return "none";
+    const edited = sharedFieldsEdited(
+      args.fields.flatMap(field =>
+        typeof field.name === "string" && field.name !== "status"
+          ? [
+              {
+                name: field.name,
+                translatable: isFieldLocalized(
+                  field as Parameters<typeof isFieldLocalized>[0],
+                  localized
+                ),
+              },
+            ]
+          : []
+      ),
+      args.data,
+      args.liveRow ?? {}
+    );
+    if (edited.length === 0) return "none";
+    const mainStatus = (args.liveRow?.status as string | undefined) ?? null;
+    if (args.takesDown === undefined) {
+      return (await this.isDocumentAlreadyPublic(
+        tx,
+        args.collectionName,
+        args.entryId,
+        mainStatus,
+        undefined
+      ))
+        ? "hold"
+        : "none";
+    }
+    return (await this.isDocumentAlreadyPublic(
+      tx,
+      args.collectionName,
+      args.entryId,
+      args.takesDown.mainRowIsItsOwn ? null : mainStatus,
+      args.takesDown.locale
+    ))
+      ? "refuse"
+      : "none";
   }
 
   /**
@@ -16664,6 +16739,8 @@ export class CollectionMutationService extends BaseService {
     namedStatus: unknown;
     /** The committed status of the row being written. */
     liveStatus: unknown;
+    /** See `DraftHoldInput.changesLiveShared`. */
+    changesLiveShared?: boolean;
     /**
      * The locale this write is for. Omitted by a surface that has no locale
      * concept, which is what makes such a surface decline to hold a localized
@@ -16702,6 +16779,7 @@ export class CollectionMutationService extends BaseService {
       componentSchemas,
       namedStatus: args.namedStatus,
       liveStatus: args.liveStatus,
+      changesLiveShared: args.changesLiveShared,
       requestLocale: args.requestLocale,
       defaultLocale: this.localization?.defaultLocale ?? null,
     });
@@ -19011,6 +19089,30 @@ export class CollectionMutationService extends BaseService {
       // here would let `status: 0`/`false` slip an unpublish past the gate.
       const collectionHasStatus =
         (collection as { status?: boolean }).status === true;
+      // A publish of one language other than the default that changes a shared value, or puts the
+      // held shared part live with it, changes every language: its publish rule is also asked as a
+      // publish of the shared part, told every language, as publishing the shared part asks it.
+      // Asked here, off the transaction's connection; used under the lock only where the publish
+      // turns out to carry a shared change.
+      const sharedPublishRefusal =
+        collectionHasStatus &&
+        !params.overrideAccess &&
+        isNonDefaultLocaleStatusWrite &&
+        transitionNextStatus === "published"
+          ? await withRuleLanguage(
+              writeLanguagesFor(this.localization, EVERY_LOCALE),
+              () =>
+                this.refusalOfLifecycleInLanguage([], schema, {
+                  collectionName: params.collectionName,
+                  operation: "publish",
+                  entryId: params.entryId,
+                  user: accessUser,
+                  overrideAccess: params.overrideAccess,
+                  routeAuthorized: false,
+                  authenticatedScope: params.authenticatedScope,
+                })
+            )
+          : null;
       // The guard carries the pre-resolved PERMISSION denial, judged off this
       // transaction's connection so the under-lock step runs no rule. A write
       // to every language that publishes carries the languages it asked about
@@ -19650,6 +19752,45 @@ export class CollectionMutationService extends BaseService {
           // Eligibility is passed in rather than recomputed: it was resolved
           // off the transaction because it reads the component registry, and
           // the promote path below needs it too.
+          // Every live language shows a shared value, so one this write changes while any
+          // language is live waits for a publish of the shared part, whichever language writes it
+          // and whatever status it names (`resolveDraftHold`). Read under the row lock.
+          const lockedMainRowStatus =
+            ((preUpdateRow as { status?: unknown } | undefined)?.status as
+              | string
+              | undefined) ?? null;
+          // The written language's status before and after this write: its translation's own
+          // where the collection publishes each language on its own, the default language's
+          // included, whose main row then stands for the shared part; the main row's otherwise.
+          const keepsOwnStatus = localizedUpdate?.hasStatus === true;
+          const languageStatusWritten = keepsOwnStatus
+            ? localizedUpdate?.companionData._status
+            : intendedStatus;
+          const languageWritten =
+            localizedUpdate?.writeLocale ?? this.localization?.defaultLocale;
+          const sharedEdit = await this.sharedEditWhileLive(tx, {
+            collection,
+            collectionName: params.collectionName,
+            entryId: params.entryId,
+            fields,
+            data: finalData,
+            liveRow: preUpdateRow as Record<string, unknown> | undefined,
+            takesDown:
+              languageWritten !== undefined &&
+              (keepsOwnStatus ? committedLocaleStatus : lockedMainRowStatus) ===
+                "published" &&
+              typeof languageStatusWritten === "string" &&
+              languageStatusWritten !== "published"
+                ? { locale: languageWritten, mainRowIsItsOwn: !keepsOwnStatus }
+                : undefined,
+          });
+          if (sharedEdit === "refuse") {
+            throw sharedEditTakingLanguageDownRefusal({
+              collection: params.collectionName,
+              entryId: params.entryId,
+            });
+          }
+          const changesLiveShared = sharedEdit === "hold";
           storeAsWorkingDraft = resolveDraftHold({
             collectionHasStatus,
             draftsVersioningEnabled: versionsConfig?.drafts?.enabled === true,
@@ -19658,9 +19799,28 @@ export class CollectionMutationService extends BaseService {
             componentSchemas: splitComponentSchemas,
             namedStatus: namesNoStatus ? undefined : transitionNextStatus,
             liveStatus: draftLiveStatus,
+            changesLiveShared,
             requestLocale: params.locale ?? null,
             defaultLocale: this.localization?.defaultLocale ?? null,
           }).hold;
+          // A publish of one language that carries a shared change, in what it sends or in the
+          // held shared part it puts live, is judged as a publish of the shared part too.
+          if (
+            sharedPublishRefusal &&
+            (changesLiveShared ||
+              (draftsKeptByPart() &&
+                (await new VersionsRepository(tx).findWorkingDraft(
+                  {
+                    scopeKind: "collection",
+                    scopeSlug: params.collectionName,
+                    entryId: params.entryId,
+                  },
+                  SHARED_DRAFT_SLOT
+                )) !== undefined))
+          ) {
+            transitionDeniedResult = sharedPublishRefusal;
+            throw new StatusTransitionDeniedError();
+          }
 
           // A draft held before the `localized-component` rule names no
           // language, so neither a save beside it nor a publish of it can say
@@ -20981,8 +21141,10 @@ export class CollectionMutationService extends BaseService {
               // A companion `_status` is written only for a STRING status on a
               // localized write; it is then the authoritative per-locale status
               // and the companion branch below records its transition, tagged
-              // with the locale.
+              // with the locale. A held save writes no status at all, whatever it
+              // names, so it records no transition.
               const companionStatusWritten =
+                !storeAsWorkingDraft &&
                 typeof localizedUpdate?.companionData._status === "string";
               const companionNext =
                 typeof localizedUpdate?.companionData._status === "string"
@@ -27320,6 +27482,31 @@ export class CollectionMutationService extends BaseService {
       // The same eligibility question the other two paths ask, through the same
       // predicate. Without it a bulk update publishes every held edit in the
       // batch, which is the widest form of the defect: one call, many documents.
+      // As the entry's own save: a shared value it changes while any language is live waits for a
+      // publish of the shared part, read under the lock the row read above took. This path names
+      // no locale, so it writes the default language, whose status is the main row's.
+      const defaultLanguage = this.localization?.defaultLocale;
+      const sharedEdit = await this.sharedEditWhileLive(tx, {
+        collection,
+        collectionName: params.collectionName,
+        entryId,
+        fields,
+        data: finalData,
+        liveRow: existingEntry,
+        takesDown:
+          defaultLanguage !== undefined &&
+          existingEntry.status === "published" &&
+          typeof finalData.status === "string" &&
+          finalData.status !== "published"
+            ? { locale: defaultLanguage, mainRowIsItsOwn: true }
+            : undefined,
+      });
+      if (sharedEdit === "refuse") {
+        throw sharedEditTakingLanguageDownRefusal({
+          collection: params.collectionName,
+          entryId,
+        });
+      }
       const {
         hold: storeAsWorkingDraft,
         componentSchemas: splitComponentSchemas,
@@ -27329,6 +27516,7 @@ export class CollectionMutationService extends BaseService {
         fields,
         namedStatus: finalData.status,
         liveStatus: existingEntry.status,
+        changesLiveShared: sharedEdit === "hold",
         // Inside the caller-owned transaction.
         executor: tx.getDrizzle(),
       });
