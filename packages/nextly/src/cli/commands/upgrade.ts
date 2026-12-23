@@ -10,6 +10,9 @@
  * naming where the work went, having changed nothing: no package, no file
  * and no table.
  *
+ * Once the packages have moved, the coding tools' entries Nextly wrote are brought up to date by
+ * the new release (`upgrade-coding-tools.ts`).
+ *
  * @module cli/commands/upgrade
  */
 
@@ -72,14 +75,25 @@ export async function upgradeAction(
   // Before anything is read: a run with one of those flags moves no package.
   if (hasOldFlag(cmdOptions)) exitWithError(logger, upgradeWorkMoved());
 
+  // Absolute, so the folders above it are the project's own.
+  const projectDir = resolve(globalOpts.cwd ?? process.cwd());
+  const dryRun = cmdOptions.dryRun === true;
   try {
     await upgradePackages({
-      // Absolute, so the folders above it are the project's own.
-      projectDir: resolve(globalOpts.cwd ?? process.cwd()),
+      projectDir,
       version,
-      dryRun: cmdOptions.dryRun === true,
+      dryRun,
       log: line => logger.info(line),
       report: plan => reportDryRun(logger, plan),
+    });
+    // Then the coding tools' entries Nextly wrote, by the release just installed.
+    const { refreshCodingTools, REAL_REFRESH_RUNNER } = await import(
+      "./upgrade-coding-tools"
+    );
+    await refreshCodingTools(projectDir, dryRun, {
+      runNode: REAL_REFRESH_RUNNER,
+      log: line => logger.info(line),
+      warn: line => logger.warn(line),
     });
   } catch (error) {
     exitWithError(logger, error);

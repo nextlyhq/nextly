@@ -492,6 +492,8 @@ describe("what a message tells the user to type", () => {
     // typed in; a nextly flag of the same name would still have to be defined.
     const otherToolsFlags = new Map([
       ["--cached", "git rm --cached"],
+      // npx's own flag in the command a coding tool's MCP file runs, `npx --no nextly mcp`.
+      ["--no", "npx --no"],
       ["--save-exact", "pnpm add -D --save-exact"],
     ]);
     const unknown = new Set<string>();

@@ -21,6 +21,7 @@ import type { OperationDefinition } from "../operations/definition";
 import { getCoreVersion } from "../plugins/core-version";
 
 import { registerAddCommand } from "./commands/add.command";
+import { registerAgentsSetupCommand } from "./commands/agents-setup.command";
 import { registerAISetupCommand } from "./commands/ai-setup.command";
 import { registerAIStatusCommand } from "./commands/ai-status.command";
 import { registerAICommand } from "./commands/ai-test.command";
@@ -345,6 +346,9 @@ function registerCommands(program: Command): void {
   // The local MCP server a coding tool starts: loads `@nextlyhq/plugin-mcp`'s `./stdio` export
   // from the project (experimental).
   registerMcpCommand(program);
+
+  // Sets up the coding tools in use: each one's MCP file and its permission rules (experimental).
+  registerAgentsSetupCommand(program);
 }
 
 /**

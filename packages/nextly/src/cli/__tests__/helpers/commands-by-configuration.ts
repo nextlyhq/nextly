@@ -74,6 +74,8 @@ export const LOAD_CONFIGURATION: ReadonlyArray<readonly string[]> = [
   ["whoami"],
   // On this machine it serves the site's tools from the app's entities, so it reads them first.
   ["mcp"],
+  // Its rules name the plugins' commands too, so it reads the plugins first.
+  ["agents", "setup", "--tools", "claude-code", "--dry-run"],
 ];
 
 /** The commands the check is not asked of, each with why. */

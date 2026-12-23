@@ -150,6 +150,7 @@ describe("the flag vocabulary", () => {
  */
 const WRITES = [
   "add",
+  "agents setup",
   "ai setup",
   "api-keys request",
   "approvals reject",
@@ -205,6 +206,8 @@ const PREVIEWS = [
   "users:clear-plaintext-passwords",
 ];
 const READS = [
+  // A group: run alone, it prints its help.
+  "agents",
   // A key test sends each provider and role the smallest request that proves
   // it and records what it spent; it changes nothing of the site, so a dry
   // run would be a test that tests nothing.

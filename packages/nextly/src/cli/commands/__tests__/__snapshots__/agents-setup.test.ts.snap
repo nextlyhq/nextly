@@ -1,0 +1,68 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`nextly agents setup > shows one question listing every file, entry and rule for each tool found, then the package 1`] = `
+"Coding tools to set up:
+  Claude Code (found .claude)
+    .mcp.json: create
+      + the "nextly" server: npx --no nextly mcp
+    .claude/settings.json: create
+      + allow Bash(npx nextly commands *)
+      + allow Bash(npx nextly info *)
+      + allow Bash(npx nextly completion *)
+      + allow Bash(npx nextly jobs list *)
+      + allow Bash(npx nextly jobs get *)
+      + allow Bash(npx nextly approvals list *)
+      + allow Bash(npx nextly approvals get *)
+      + allow Bash(npx nextly sites list *)
+      + allow Bash(npx nextly telemetry status *)
+      + allow Bash(npx nextly plugins search *)
+      + allow Bash(npx nextly plugins list *)
+      + allow Bash(npx nextly plugins info *)
+      + ask Bash(npx nextly jobs cancel *--site*)
+      + ask Bash(npx nextly jobs resume *--site*)
+      + ask Bash(npx nextly approvals reject *--site*)
+      + ask Bash(npx nextly api-keys request *--site*)
+      + ask mcp__nextly__cancel_jobs
+  Grok Build (formerly Cursor) (found .cursor)
+    .cursor/mcp.json: create
+      + the "nextly" server: npx --no nextly mcp
+    .cursor/permissions.json: create
+      + allow npx nextly commands
+      + allow npx nextly info
+      + allow npx nextly completion
+      + allow npx nextly jobs list
+      + allow npx nextly jobs get
+      + allow npx nextly approvals list
+      + allow npx nextly approvals get
+      + allow npx nextly sites list
+      + allow npx nextly telemetry status
+      + allow npx nextly plugins search
+      + allow npx nextly plugins list
+      + allow npx nextly plugins info
+      ! This list replaces each person's own in-app terminal allowlist in Grok Build for this project. Personal entries can move to ~/.cursor/permissions.json, which Grok Build adds on top.
+      ! Grok Build applies it only in its Allowlist run mode.
+  Codex (found .codex)
+    ! Codex reads a project's .codex/ only once you trust the project: trust this project to turn these on.
+    .codex/config.toml: create
+      + the "nextly" server: npx --no nextly mcp
+      + ask before the cancel_jobs tool
+    .codex/rules/nextly.rules: create
+      + allow npx nextly commands
+      + allow npx nextly info
+      + allow npx nextly completion
+      + allow npx nextly jobs list
+      + allow npx nextly jobs get
+      + allow npx nextly approvals list
+      + allow npx nextly approvals get
+      + allow npx nextly sites list
+      + allow npx nextly telemetry status
+      + allow npx nextly plugins search
+      + allow npx nextly plugins list
+      + allow npx nextly plugins info
+      + ask before npx nextly jobs cancel
+      + ask before npx nextly jobs resume
+      + ask before npx nextly approvals reject
+      + ask before npx nextly api-keys request
+  @nextlyhq/plugin-mcp 0.0.2-alpha.95: add as a development dependency (pnpm add -D --save-exact @nextlyhq/plugin-mcp@0.0.2-alpha.95).
+These rules are how each coding tool asks you before work that runs without Nextly's approval page. They never guard the approval page's list: on a live site, the site holds that work for the page whatever a coding tool's rules allow."
+`;

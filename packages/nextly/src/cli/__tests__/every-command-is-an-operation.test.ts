@@ -32,6 +32,9 @@ import { addOperationCommands, builtOperationOf } from "../render/build";
  */
 const REGISTERED_BY_HAND: readonly string[] = [
   "add",
+  // Writes the coding tools' project files and adds a package on this machine, and reaches no
+  // database, so it runs no operation's run path; its ID is `agents.setup`.
+  "agents setup",
   // Moves onto the list once an operation's run can end with its result and
   // exit 2, as a test whose checks failed does; it keeps the ID `ai.test`.
   "ai test",

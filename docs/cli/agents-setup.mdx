@@ -1,0 +1,93 @@
+---
+title: nextly agents setup
+description: Set up the coding tools that work on your project, each one's MCP file so it starts the project's own nextly mcp, and its permission rules where it honours them.
+---
+
+<Callout type="warn">
+  Experimental. The command, the files it writes and the rules in them may
+  change in a later release.
+</Callout>
+
+`nextly agents setup` sets up the coding tools in use in your project, as the installer's coding tools step does for a new one. For each tool it writes:
+
+- the tool's **MCP file**, so the tool starts this project's own [`nextly mcp`](/docs/cli/mcp);
+- the tool's **permission rules**, where the tool honours a project's own rules.
+
+It also adds `@nextlyhq/plugin-mcp` to the project as a development dependency, at exactly the project's version of `nextly`, with the project's package manager. Where no coding tool is chosen, it writes nothing and adds nothing.
+
+```bash
+npx nextly agents setup
+```
+
+## The one question
+
+Before it writes anything, the command shows its whole plan: for each tool, every file it creates or edits and every entry and rule it adds, changes or takes out, then the package it adds. One question asks whether to go ahead, with "yes" pre-selected. Answer no and nothing changes.
+
+With nobody to ask (no terminal, a coding tool running the command, or `--json`), it shows the plan and stops with [`AGENTS_SETUP_NEEDS_APPROVAL`](/docs/cli/errors/agents-setup-needs-approval). Run it again with `--yes` to take the plan as shown. `--dry-run` shows the plan and changes nothing.
+
+## Which tools
+
+Without `--tools`, the command sets up the tools it finds in use: by their files in the project, or by being the coding tool that runs the command.
+
+| Tool                         | Found by                             | MCP file             | Permission rules                                                                     |
+| ---------------------------- | ------------------------------------ | -------------------- | ------------------------------------------------------------------------------------ |
+| Claude Code                  | `.claude/`, `CLAUDE.md`, `.mcp.json` | `.mcp.json`          | `.claude/settings.json`: allow and ask rules                                         |
+| Grok Build (formerly Cursor) | `.cursor/`, `.cursorrules`           | `.cursor/mcp.json`   | `.cursor/permissions.json`: a read-only allow list                                   |
+| Codex                        | `.codex/`                            | `.codex/config.toml` | `.codex/rules/nextly.rules`, and a prompt before risky tools in `.codex/config.toml` |
+| Gemini CLI                   | `.gemini/`, `GEMINI.md`              | none                 | none: its project policy files are switched off                                      |
+| Antigravity                  | `.agents/mcp_config.json`            | none                 | none: it keeps permission rules in each person's own settings                        |
+
+Name the tools yourself with `--tools claude-code,cursor,codex` (any of them), or `--tools none` to set up none.
+
+Codex reads a project's `.codex/` only once you trust the project. Trust this project in Codex to turn its files on.
+
+## The MCP entry
+
+Each MCP file gets one server named `nextly`, which runs:
+
+```bash
+npx --no nextly mcp
+```
+
+npx runs the `nextly` the project installed, found from the folder the tool starts in or any folder above it. `--no` keeps npx from installing anything: a coding tool starts its servers without a terminal, and without `--no` npx would then install and run the newest `nextly` from the registry wherever the project lacks one. With it, a project without the package gets npx's refusal instead.
+
+## The rules
+
+The rules come from the operation list's risk levels, so a new command lands in the right set by being declared:
+
+- **Allow** each command that changes nothing (`npx nextly jobs list`, `npx nextly commands`, …), so the coding tool runs it without asking.
+- **Ask** before each command that changes something on a live site. Claude Code asks when the command is given `--site`; Codex's rules match only the start of a command, so Codex asks before those commands on your machine too.
+- **Ask** before each tool of the local MCP server whose work others see or can't be undone (Claude Code's `mcp__nextly__<tool>`, and Codex's `approval_mode = "prompt"`).
+
+These rules are how each coding tool asks you before work that runs without Nextly's approval page. They never guard the approval page's list: on a live site, the site holds that work for the page whatever a coding tool's rules allow.
+
+Rules match the command as typed, as `npx nextly …`, the way the docs and Nextly's agent skills write it; the same command typed another way (`pnpm nextly …`) meets no rule, and the tool asks as it does before any command. A live site chosen with `NEXTLY_SITE` in the environment, rather than `--site`, is not seen by any rule.
+
+### Grok Build's allow list
+
+Grok Build's per-repository list in `.cursor/permissions.json` replaces each person's own in-app terminal allowlist for this project. Personal entries can move to `~/.cursor/permissions.json`, which Grok Build adds on top. Grok Build applies the list only in its Allowlist run mode. The plan says both every time it writes the list.
+
+## Files that exist already
+
+In each file only Nextly's own entries change: the `nextly` server, and rules of the shape Nextly writes. Every other server, rule, key and setting stays as it was. In Codex's rules file, Nextly's rules sit between two marker comments, and rules you write outside them are yours.
+
+A file Nextly can't edit safely (JSON with comments, a TOML layout it can't read line by line) is left alone; the plan says why and prints what to add by hand. A file reached through a symbolic link is never written, since the link may lead outside the project, and nothing outside the project is ever written.
+
+## Keeping them up to date
+
+`nextly agents setup --refresh` brings what Nextly set up before up to date: the `nextly` server's entry, and the rules, adding rules for new commands and moving a rule whose command now belongs in another set. It adds no tool, no rules where none were written, and no package. [`nextly upgrade`](/docs/guides/upgrading) runs it with the new release once the packages have moved.
+
+## Options
+
+| Option           | What it does                                                                                                       |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `--tools <list>` | The tools to set up: `claude-code`, `cursor`, `codex`, comma-separated, or `none`                                  |
+| `--no-rules`     | Write the MCP files only, not the permission rules                                                                 |
+| `--refresh`      | Bring what Nextly set up before up to date, and add nothing else                                                   |
+| `--yes`          | Apply the plan without asking; needed with no terminal or with `--json`                                            |
+| `--dry-run`      | Show the plan; change nothing                                                                                      |
+| `--json`         | Write one JSON document to standard output, with the plan and what was done, and everything else to standard error |
+
+## Exit codes
+
+`0` done or nothing to do · `1` failed: the install ([`AGENTS_INSTALL_FAILED`](/docs/cli/errors/agents-install-failed)) or a file ([`AGENTS_FILE_NOT_WRITTEN`](/docs/cli/errors/agents-file-not-written)) · `2` refused before anything changed: nobody to approve the plan ([`AGENTS_SETUP_NEEDS_APPROVAL`](/docs/cli/errors/agents-setup-needs-approval)), a tool Nextly doesn't set up ([`AGENTS_TOOL_UNKNOWN`](/docs/cli/errors/agents-tool-unknown)), or no `nextly` installed ([`AGENTS_NOT_A_PROJECT`](/docs/cli/errors/agents-not-a-project)).
