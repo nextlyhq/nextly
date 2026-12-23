@@ -46,19 +46,32 @@ const REFRESHED_FILE = z.object({
 /** One file the refresh changed. */
 type RefreshedFile = z.output<typeof REFRESHED_FILE>;
 
+/** One file the refresh left alone, and why: not on Nextly's record, a link, or one it can't edit. */
+const LEFT_ALONE_FILE = z.object({ file: z.string(), why: z.string() });
+
+/** One file the refresh left alone. */
+type LeftAloneFile = z.output<typeof LEFT_ALONE_FILE>;
+
 /**
  * @experimental How the refresh ended, as a command's `--json` document carries it:
  * - `not-set-up`: no coding tool here was set up by Nextly, so nothing ran;
  * - `would-refresh`: a dry run, which says the refresh would run;
  * - `no-bin`: no `nextly` is installed to run it;
- * - `refreshed`: it ran, with each file it wrote (none where Nextly's entries were up to date);
+ * - `refreshed`: it ran, with each file it wrote (none where Nextly's entries were up to date),
+ *   each file it left alone and why, and the drift line where a server it couldn't bring up to
+ *   date still starts another version than the project's;
  * - `failed`: it didn't finish, with its exit code, or the code of the error that stopped it.
  */
 export const CODING_TOOLS_REFRESH = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("not-set-up") }),
   z.object({ kind: z.literal("would-refresh") }),
   z.object({ kind: z.literal("no-bin") }),
-  z.object({ kind: z.literal("refreshed"), files: z.array(REFRESHED_FILE) }),
+  z.object({
+    kind: z.literal("refreshed"),
+    files: z.array(REFRESHED_FILE),
+    leftAlone: z.array(LEFT_ALONE_FILE),
+    drift: z.string().nullable(),
+  }),
   z.object({
     kind: z.literal("failed"),
     code: z.union([z.number(), z.string()]),
@@ -103,13 +116,28 @@ const REFRESH_DOCUMENT = z.object({
     .object({
       tools: z.array(
         z.object({
-          files: z.array(REFRESHED_FILE.extend({ written: z.boolean() })),
+          files: z.array(
+            REFRESHED_FILE.extend({
+              written: z.boolean(),
+              status: z.string(),
+              byHand: z.array(z.string()).nullable(),
+            })
+          ),
         })
       ),
+      skipped: z.array(LEFT_ALONE_FILE),
+      leftAlone: z.array(LEFT_ALONE_FILE),
+      drift: z.string().nullable(),
     })
     .nullable(),
   errors: z.array(z.object({ code: z.string() })),
 });
+
+/** The refresh's document, as read. */
+type RefreshDocument = z.output<typeof REFRESH_DOCUMENT>;
+
+/** The status prefix of a file the refresh left alone because it can't edit it. */
+const LEFT_ALONE_STATUS = "left alone: ";
 
 /** The line after a plugin is added where no coding tool was set up by Nextly. */
 const NOT_SET_UP_AFTER_PLUGIN = `No coding tool here was set up by Nextly. \`npx --no nextly agents setup\` sets them up, with this plugin's commands.`;
@@ -148,9 +176,7 @@ const MARK: Record<RefreshedFile["changes"][number]["action"], string> = {
 
 /** The lines that say what the refresh changed: each file, then each entry or rule. */
 function refreshedLines(files: readonly RefreshedFile[]): string[] {
-  if (files.length === 0) {
-    return ["Coding tools: Nextly's entries are up to date."];
-  }
+  if (files.length === 0) return [];
   return [
     "Coding tools: Nextly's entries brought up to date:",
     ...files.flatMap(file => [
@@ -160,6 +186,29 @@ function refreshedLines(files: readonly RefreshedFile[]): string[] {
       ),
     ]),
   ];
+}
+
+/** What the refresh did, said: what it changed, what it left alone and why, and any drift left. */
+function sayRefreshed(
+  refreshed: Extract<CodingToolsRefresh, { kind: "refreshed" }>,
+  handWork: boolean,
+  deps: CodingToolsRefreshDeps
+): void {
+  for (const line of refreshedLines(refreshed.files)) deps.log(line);
+  for (const alone of refreshed.leftAlone) {
+    deps.warn(`Coding tools: ${alone.file} left alone: ${alone.why}.`);
+  }
+  if (handWork) {
+    deps.warn(
+      `Run \`${REFRESH_COMMAND}\` to see what to add by hand to a file Nextly can't edit.`
+    );
+  }
+  if (refreshed.drift !== null) deps.warn(refreshed.drift);
+  const nothingSaid =
+    refreshed.files.length === 0 &&
+    refreshed.leftAlone.length === 0 &&
+    refreshed.drift === null;
+  if (nothingSaid) deps.log("Coding tools: Nextly's entries are up to date.");
 }
 
 /** The refresh's document read from its standard output, or undefined where it can't be. */
@@ -175,13 +224,36 @@ function documentOf(
 }
 
 /** Each file the refresh's document says it wrote, with its changes. */
-function filesWritten(
-  document: z.output<typeof REFRESH_DOCUMENT>
-): RefreshedFile[] {
+function filesWritten(document: RefreshDocument): RefreshedFile[] {
   return (document.result?.tools ?? []).flatMap(tool =>
     tool.files
       .filter(file => file.written && file.changes.length > 0)
       .map(file => ({ file: file.file, changes: file.changes }))
+  );
+}
+
+/**
+ * Each file the refresh's document says it left alone, and why: off the record or gone, a link or
+ * changed meanwhile, or one it can't edit (whose entry may still start the old version).
+ */
+function filesLeftAlone(document: RefreshDocument): LeftAloneFile[] {
+  const result = document.result;
+  if (result === null) return [];
+  const cantEdit = result.tools.flatMap(tool =>
+    tool.files
+      .filter(file => file.status.startsWith(LEFT_ALONE_STATUS))
+      .map(file => ({
+        file: file.file,
+        why: file.status.slice(LEFT_ALONE_STATUS.length),
+      }))
+  );
+  return [...result.skipped, ...result.leftAlone, ...cantEdit];
+}
+
+/** Whether a file the refresh can't edit needs something added by hand. */
+function needsHandWork(document: RefreshDocument): boolean {
+  return (document.result?.tools ?? []).some(tool =>
+    tool.files.some(file => file.byHand !== null)
   );
 }
 
@@ -193,9 +265,14 @@ function ranOutcome(
 ): CodingToolsRefresh {
   const document = documentOf(ran.stdout);
   if (ran.code === 0 && document !== undefined) {
-    const files = filesWritten(document);
-    for (const line of refreshedLines(files)) deps.log(line);
-    return { kind: "refreshed", files };
+    const refreshed = {
+      kind: "refreshed" as const,
+      files: filesWritten(document),
+      leftAlone: filesLeftAlone(document),
+      drift: document.result?.drift ?? null,
+    };
+    sayRefreshed(refreshed, needsHandWork(document), deps);
+    return refreshed;
   }
   const because = document?.errors[0]?.code;
   const ended =

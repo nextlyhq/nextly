@@ -304,6 +304,49 @@ export function isBlankOrComment(line: string): boolean {
   return trimmed === "" || trimmed.startsWith("#");
 }
 
+/** One key of a dotted key path: bare, or quoted either way. */
+const ONE_KEY = String.raw`(?:[A-Za-z0-9_-]+|"(?:[^"\\]|\\.)*"|'[^']*')`;
+
+/** A dotted key path, its parts joined by dots with any space around them. */
+const KEY_PATH = String.raw`${ONE_KEY}(?:\s*\.\s*${ONE_KEY})*`;
+
+/** The key path a line starts with: a header's, or a key line's before its `=`. */
+const LINE_KEYS = new RegExp(
+  String.raw`^\s*(?:\[\[?\s*(${KEY_PATH})\s*\]|(${KEY_PATH})\s*=)`
+);
+
+/**
+ * Whether a line that starts outside any string names a key in double quotes written with an
+ * escape: in a header, or before a key line's `=`. A line that names no key (a value running on
+ * from the line before, an array's next element) is not one, whatever strings it holds.
+ */
+function namesEscapedKey(line: string): boolean {
+  const match = LINE_KEYS.exec(line);
+  const keys = match?.[1] ?? match?.[2];
+  const quoted = keys?.match(/"(?:[^"\\]|\\.)*"/g) ?? [];
+  return quoted.some(key => key.includes("\\"));
+}
+
+/**
+ * Whether any key in `file`, a table's or a line's, is a quoted key written with an escape
+ * (`[mcp_servers."\u006eextly"]`, `"comm\u0061nd" = …`). Such a key names what its escapes spell,
+ * which matching keys by their text would miss, then add the same key again and break the file;
+ * so a file with one is left alone. Lines inside multi-line strings are not keys.
+ */
+export function hasEscapedKey(file: TomlFile): boolean {
+  if (file.tables.some(table => namesEscapedKey(table.header))) return true;
+  return [file.preamble, ...file.tables.map(table => table.body)].some(
+    lines => {
+      let carry: Carry = "none";
+      return lines.some(line => {
+        const escaped = carry === "none" && namesEscapedKey(line);
+        carry = carryAfter(line, carry);
+        return escaped;
+      });
+    }
+  );
+}
+
 /**
  * The key lines of a table's `body`, one for each line: its key and value where the line starts
  * outside any string, and undefined for every other line, so a line inside a multi-line string

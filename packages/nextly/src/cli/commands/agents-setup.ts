@@ -20,7 +20,7 @@
  * @module cli/commands/agents-setup
  * @experimental
  */
-import { relative, resolve, sep } from "node:path";
+import { isAbsolute, normalize, relative, resolve, sep } from "node:path";
 
 import type { Command } from "commander";
 
@@ -64,6 +64,7 @@ import {
 import { createContext } from "../context";
 import { dryRunLines } from "../dry-run";
 import {
+  agentsConfigOutsideProject,
   agentsNotAProject,
   agentsSetupNeedsApproval,
   agentsToolUnknown,
@@ -358,6 +359,14 @@ async function plannedRun(
     deps.config === undefined
       ? recordState.record.config
       : fromProject(deps.projectRoot, deps.config);
+  // Only a file of the project's own, whichever named it: the entries name it from the root, and a
+  // committed record never points this command, or the coding tools, outside the project.
+  if (config !== undefined && leavesProject(config)) {
+    throw agentsConfigOutsideProject(
+      config,
+      deps.config === undefined ? "record" : "flag"
+    );
+  }
   // The configuration first, as every command that loads it: an invalid one is refused alike.
   const sets = ruleSetsOf(await deps.operations(config), deps.handCommands());
   // The version each MCP entry pins, and the package must match.
@@ -380,6 +389,13 @@ async function plannedRun(
     recordState
   );
   return { plan, sets };
+}
+
+/** Whether `file`, a path from the project folder, leads outside it: absolute, or up past it. */
+function leavesProject(file: string): boolean {
+  return (
+    isAbsolute(file) || normalize(file).split(/[\\/]/)[0] === ".."
+  );
 }
 
 /**
@@ -544,12 +560,18 @@ function reportLines(report: AgentsSetupReport, declined: boolean): string[] {
   ];
 }
 
+/** The codes that refuse a run before anything changed. */
+const REFUSED_BEFORE_ANY_CHANGE: ReadonlySet<string> = new Set([
+  "AGENTS_SETUP_NEEDS_APPROVAL",
+  "AGENTS_TOOL_UNKNOWN",
+  "AGENTS_NOT_A_PROJECT",
+  "AGENTS_CONFIG_OUTSIDE_PROJECT",
+]);
+
 /** The exit code a run that ended with `error` ends with: 2 for a refusal before anything changed. */
 function exitStatusOf(error: unknown): 1 | 2 {
   return error instanceof CliError &&
-    (error.code === "AGENTS_SETUP_NEEDS_APPROVAL" ||
-      error.code === "AGENTS_TOOL_UNKNOWN" ||
-      error.code === "AGENTS_NOT_A_PROJECT")
+    REFUSED_BEFORE_ANY_CHANGE.has(error.code)
     ? 2
     : 1;
 }

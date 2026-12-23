@@ -538,6 +538,13 @@ exports[`each code, as a command ends with it > ADMIN_PASSWORDS_DIFFER 1`] = `
   Docs: https://nextlyhq.com/docs/cli/errors/admin-passwords-differ  (ADMIN_PASSWORDS_DIFFER)"
 `;
 
+exports[`each code, as a command ends with it > AGENTS_CONFIG_OUTSIDE_PROJECT 1`] = `
+"✗ The configuration file ../shared/nextly.config.ts is outside the project, so the coding tools were not set up. Nothing was changed.
+  Why:  Each coding tool starts \`nextly mcp\` from the project's root and names the configuration file from there, so it must be one of the project's own files, committed with it.
+  Next: Name a configuration file inside the project with \`--config\`, or move it into the project.
+  Docs: https://nextlyhq.com/docs/cli/errors/agents-config-outside-project  (AGENTS_CONFIG_OUTSIDE_PROJECT)"
+`;
+
 exports[`each code, as a command ends with it > AGENTS_FILE_NOT_WRITTEN 1`] = `
 "✗ .claude/settings.json could not be written, so setup stopped there. Written before it: .mcp.json.
   Why:  Each coding tool's file is written in the project folder; the system refused this one, often for a folder that is not writable.

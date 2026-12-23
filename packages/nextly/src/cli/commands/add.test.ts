@@ -1557,12 +1557,17 @@ export function acmePlugin() {
               files: [
                 {
                   file: ".claude/settings.json",
+                  status: "edit",
+                  byHand: null,
                   written: true,
                   changes: CHANGES,
                 },
               ],
             },
           ],
+          skipped: [],
+          leftAlone: [],
+          drift: null,
         },
         errors: [],
       });
@@ -1588,6 +1593,8 @@ export function acmePlugin() {
       expect(outcome.plan.codingTools).toEqual({
         kind: "refreshed",
         files: [{ file: ".claude/settings.json", changes: CHANGES }],
+        leftAlone: [],
+        drift: null,
       });
       expect(printed.join("")).toContain(
         [
@@ -1626,6 +1633,20 @@ export function acmePlugin() {
       const outcome = await run("@acme/p", { plan: true });
       expect(install.refreshes).toEqual([]);
       expect(outcome.plan.codingTools).toBeUndefined();
+    });
+
+    it("says in the plan to approve that the refresh adding the plugin's rules follows, only where Nextly set them up", async () => {
+      const note =
+        "Once it is added, the coding tools Nextly set up are brought up to date (`nextly agents setup --refresh`), so the plugin's commands get their permission rules: an allow rule for each that changes nothing, an ask rule for each that changes a live site.";
+      await installed(PLAIN);
+      const none = await run("@acme/p", { plan: true });
+      expect(none.plan.notes).not.toContain(note);
+
+      await setUpCodingTools();
+      printed = [];
+      const planned = await run("@acme/p", { plan: true });
+      expect(planned.plan.notes).toContain(note);
+      expect(printed.join("")).toContain(note);
     });
   });
 

@@ -1,8 +1,8 @@
 /**
  * Codes for `nextly agents setup`, which writes the coding tools' MCP files and permission rules
  * in the project and adds `@nextlyhq/plugin-mcp` to it: a plan with nobody to approve it, a tool
- * name it doesn't know, a folder that is not a Nextly project, an install that failed, and a file
- * that could not be written.
+ * name it doesn't know, a folder that is not a Nextly project, a configuration file outside the
+ * project, an install that failed, and a file that could not be written.
  *
  * Each is raised through the builders below, which the error cases call too, so a code's docs
  * example is what the terminal prints.
@@ -28,6 +28,10 @@ export const AGENTS_CODES = defineCodes({
   AGENTS_NOT_A_PROJECT: {
     cause:
       "`nextly agents setup` was run in a folder with no `nextly` installed, so it could not tell which version of `@nextlyhq/plugin-mcp` the project needs, and nothing was changed.",
+  },
+  AGENTS_CONFIG_OUTSIDE_PROJECT: {
+    cause:
+      "`nextly agents setup` was given a configuration file outside the project, by `--config` or on Nextly's record, so nothing was changed.",
   },
   AGENTS_INSTALL_FAILED: {
     cause:
@@ -76,6 +80,28 @@ export function agentsNotAProject(folder: string): CliError {
     why: `The coding tools start the project's own \`nextly mcp\`, which needs ${MCP_PACKAGE} at exactly the project's version of \`nextly\`.`,
     next: "Run `nextly agents setup` in your Nextly project's folder, or name it with `--cwd`, once its packages are installed.",
     context: { folder },
+  });
+}
+
+/**
+ * The configuration file `file`, from `--config` (`from` "flag") or Nextly's record (`from`
+ * "record"), leads outside the project.
+ */
+export function agentsConfigOutsideProject(
+  file: string,
+  from: "flag" | "record"
+): CliError {
+  return new CliError("AGENTS_CONFIG_OUTSIDE_PROJECT", {
+    what: `The configuration file ${file} is outside the project, so the coding tools were not set up. Nothing was changed.`,
+    why:
+      from === "flag"
+        ? "Each coding tool starts `nextly mcp` from the project's root and names the configuration file from there, so it must be one of the project's own files, committed with it."
+        : "Nextly's record, `.nextly-agents.json`, names it. A record committed with the project never points the coding tools, or this command, at a file outside it.",
+    next:
+      from === "flag"
+        ? "Name a configuration file inside the project with `--config`, or move it into the project."
+        : "Run `nextly agents setup --config <your configuration file>`, naming one inside the project, which the record then keeps.",
+    context: { file, from },
   });
 }
 

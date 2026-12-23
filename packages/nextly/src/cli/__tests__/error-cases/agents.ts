@@ -5,6 +5,7 @@
  * @module cli/__tests__/error-cases/agents
  */
 import {
+  agentsConfigOutsideProject,
   agentsFileNotWritten,
   agentsInstallFailed,
   agentsNotAProject,
@@ -22,6 +23,8 @@ export const AGENTS_CASES = {
   AGENTS_TOOL_UNKNOWN: () =>
     agentsToolUnknown(["windsurf"], ["claude-code", "cursor", "codex"]),
   AGENTS_NOT_A_PROJECT: () => agentsNotAProject("/home/sara/notes"),
+  AGENTS_CONFIG_OUTSIDE_PROJECT: () =>
+    agentsConfigOutsideProject("../shared/nextly.config.ts", "flag"),
   AGENTS_INSTALL_FAILED: () => agentsInstallFailed(INSTALL, 1),
   AGENTS_FILE_NOT_WRITTEN: () =>
     agentsFileNotWritten(".claude/settings.json", [".mcp.json"]),

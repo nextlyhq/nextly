@@ -230,6 +230,24 @@ describe("Nextly's tables in Codex's project config", () => {
     expect(setup('mcp_servers.other.command = "x"\n').edit.kind).toBe("write");
   });
 
+  it("leaves alone a file naming a key with escapes, which matching by text would add again", () => {
+    // `"\u006eextly"` is `nextly`: read by its text it would be missed, and a second
+    // `[mcp_servers.nextly]` table added, which no TOML reader accepts.
+    for (const text of [
+      '[mcp_servers."\\u006eextly"]\ncommand = "node"\n',
+      'mcp_servers."\\u006eextly".command = "node"\n',
+      '[mcp_servers.nextly]\n"comm\\u0061nd" = "node"\n',
+    ]) {
+      expect(setup(text).edit).toEqual({
+        kind: "unreadable",
+        reason: "a key in it is written with escapes, which Nextly doesn't read",
+      });
+    }
+    // An escape in a value is no key: another server's array of paths is edited around as before.
+    const values = '[mcp_servers.github]\nargs = [\n  "C:\\\\tools",\n]\n';
+    expect(written(setup(values).edit).startsWith(values)).toBe(true);
+  });
+
   it("never takes a line inside a multi-line string for a header, and keeps Windows line endings", () => {
     const before = [
       'notes = """',

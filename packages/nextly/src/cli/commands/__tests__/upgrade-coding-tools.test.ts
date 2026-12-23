@@ -50,19 +50,43 @@ afterEach(() => {
   rmSync(project, { recursive: true, force: true });
 });
 
-/** A refresh's document, as `nextly agents setup --json` writes it, its tools' files given. */
+/** One file in a refresh's document, as `nextly agents setup --json` reports it. */
+interface DocumentFile {
+  file: string;
+  written: boolean;
+  changes: { action: string; what: string }[];
+  status?: string;
+  byHand?: string[] | null;
+}
+
+/** A refresh's document, its tools' files given, and what it left alone and any drift left. */
 function documentWith(
-  files: readonly {
-    file: string;
-    written: boolean;
-    changes: { action: string; what: string }[];
-  }[],
-  errors: readonly { code: string }[] = []
+  files: readonly DocumentFile[],
+  errors: readonly { code: string }[] = [],
+  rest: {
+    skipped?: { file: string; why: string }[];
+    leftAlone?: { file: string; why: string }[];
+    drift?: string | null;
+  } = {}
 ): string {
   return JSON.stringify({
     schema: "nextly.agents.setup/1",
     ok: errors.length === 0,
-    result: { tools: [{ id: "claude-code", files }] },
+    result: {
+      tools: [
+        {
+          id: "claude-code",
+          files: files.map(file => ({
+            status: file.written ? "edit" : "up to date",
+            byHand: null,
+            ...file,
+          })),
+        },
+      ],
+      skipped: rest.skipped ?? [],
+      leftAlone: rest.leftAlone ?? [],
+      drift: rest.drift ?? null,
+    },
     errors,
   });
 }
@@ -139,6 +163,8 @@ describe("the coding tools' refresh after an upgrade", () => {
     expect(ended).toEqual({
       kind: "refreshed",
       files: [{ file: ".claude/settings.json", changes }],
+      leftAlone: [],
+      drift: null,
     });
     expect(seen.runs).toEqual([
       {
@@ -178,9 +204,77 @@ describe("the coding tools' refresh after an upgrade", () => {
         { projectDir: project, dryRun: false, after: "plugin" },
         deps
       )
-    ).toEqual({ kind: "refreshed", files: [] });
+    ).toEqual({ kind: "refreshed", files: [], leftAlone: [], drift: null });
     expect(seen.logs).toEqual([
       "Coding tools: Nextly's entries are up to date.",
+    ]);
+  });
+
+  it("says each file the refresh left alone, and the drift it left, never that the entries are up to date", async () => {
+    setUp();
+    const drift =
+      "Your coding tools' Nextly server is set to 0.0.2-alpha.95, but this project has 0.0.2-alpha.96. Run `npx --no nextly agents setup --refresh`.";
+    const { deps, seen } = world(async () => ({
+      code: 0,
+      stdout: documentWith(
+        [
+          {
+            file: ".codex/config.toml",
+            written: false,
+            changes: [],
+            status:
+              "left alone: Nextly can't edit it: its args are not on one line",
+            byHand: ['[mcp_servers.nextly]'],
+          },
+        ],
+        [],
+        {
+          skipped: [
+            {
+              file: ".cursor/mcp.json",
+              why: "not set up by Nextly (it isn't on Nextly's record); run `nextly agents setup` to take it over",
+            },
+          ],
+          leftAlone: [
+            {
+              file: ".mcp.json",
+              why: ".claude is a link, which may lead outside the project",
+            },
+          ],
+          drift,
+        }
+      ),
+    }));
+    const ended = await refreshCodingTools(
+      { projectDir: project, dryRun: false, after: "upgrade" },
+      deps
+    );
+    expect(ended).toEqual({
+      kind: "refreshed",
+      files: [],
+      leftAlone: [
+        {
+          file: ".cursor/mcp.json",
+          why: "not set up by Nextly (it isn't on Nextly's record); run `nextly agents setup` to take it over",
+        },
+        {
+          file: ".mcp.json",
+          why: ".claude is a link, which may lead outside the project",
+        },
+        {
+          file: ".codex/config.toml",
+          why: "Nextly can't edit it: its args are not on one line",
+        },
+      ],
+      drift,
+    });
+    expect(seen.logs).toEqual([]);
+    expect(seen.warnings).toEqual([
+      "Coding tools: .cursor/mcp.json left alone: not set up by Nextly (it isn't on Nextly's record); run `nextly agents setup` to take it over.",
+      "Coding tools: .mcp.json left alone: .claude is a link, which may lead outside the project.",
+      "Coding tools: .codex/config.toml left alone: Nextly can't edit it: its args are not on one line.",
+      "Run `npx --no nextly agents setup --refresh` to see what to add by hand to a file Nextly can't edit.",
+      drift,
     ]);
   });
 

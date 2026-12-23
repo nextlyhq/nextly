@@ -31,6 +31,7 @@ import type { EditMode, EntryChange, Owned, OwnedEdit } from "./file-edit";
 import { compactOwned, writeOrKeep } from "./file-edit";
 import {
   isBlankOrComment,
+  hasEscapedKey,
   keyLines,
   pathStartsWith,
   readTomlFile,
@@ -57,6 +58,10 @@ const TOOLS = "tools";
 /** The value Nextly writes for a risky tool, and its line. */
 const PROMPT = "prompt";
 const PROMPT_LINE = `approval_mode = ${tomlString(PROMPT)}`;
+
+/** Why a file with a key written with escapes is left alone: Nextly matches keys by their text. */
+const ESCAPED_KEY =
+  "a key in it is written with escapes, which Nextly doesn't read";
 
 /** Why a file whose server Nextly reads some other way is left alone. */
 const INLINE_SERVER =
@@ -370,6 +375,12 @@ export function editCodexConfig(
         kind: "unreadable",
         reason: "a table header or a multi-line string in it can't be read",
       },
+      owned: input.owned,
+    };
+  }
+  if (hasEscapedKey(file)) {
+    return {
+      edit: { kind: "unreadable", reason: ESCAPED_KEY },
       owned: input.owned,
     };
   }

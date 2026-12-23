@@ -574,6 +574,49 @@ describe("nextly agents setup", () => {
     expect(json(".mcp.json")).toEqual({ mcpServers: { nextly: withConfig } });
   });
 
+  it("refuses a configuration file outside the project, from --config or the record, and changes nothing", async () => {
+    useTools(".claude");
+    const before = tree(project);
+    // Named with --config: up past the project's folder, or absolute somewhere else.
+    for (const config of [
+      "../shared/nextly.config.ts",
+      join(outside, "nextly.config.ts"),
+    ]) {
+      const refused = deps({ config });
+      await expect(setup({ yes: true }, refused.world)).rejects.toMatchObject({
+        code: "AGENTS_CONFIG_OUTSIDE_PROJECT",
+        logContext: { from: "flag" },
+      });
+      // Refused before the configuration is read, or anything written.
+      expect(refused.seen.configs).toEqual([]);
+    }
+    expect(tree(project)).toEqual(before);
+
+    // Named by a committed record: a refresh refuses it too.
+    await setup({ yes: true, rules: false }, deps().world);
+    const record = json(".nextly-agents.json");
+    writeFileSync(
+      join(project, ".nextly-agents.json"),
+      JSON.stringify({
+        ...record,
+        config: "cms/../../elsewhere/nextly.config.ts",
+      })
+    );
+    const refresh = deps();
+    await expect(
+      setup({ refresh: true, yes: true }, refresh.world)
+    ).rejects.toMatchObject({
+      code: "AGENTS_CONFIG_OUTSIDE_PROJECT",
+      logContext: { from: "record" },
+    });
+    expect(refresh.seen.configs).toEqual([]);
+
+    // The control: a file inside the project, the same way up and back, is taken.
+    const inside = deps({ config: "cms/../nextly.config.ts" });
+    await setup({ yes: true, rules: false }, inside.world);
+    expect(inside.seen.configs).toEqual(["nextly.config.ts"]);
+  });
+
   it("says when the coding tools' server is set to another version than the project has, until a refresh", async () => {
     useTools(".claude");
     const set = await setup({ yes: true }, deps().world);

@@ -177,8 +177,9 @@ With `--json`, the document's `result` is the plan with `applied`, what was done
 
 Where [`nextly agents setup`](/docs/cli/agents-setup) set up your coding tools, a run that is done
 then brings their Nextly entries up to date (`nextly agents setup --refresh`), so the plugin's
-commands get their permission rules, and prints each rule it added or took out; `--json` carries
-that as `codingTools`. Where it set up none, the run says how to set them up.
+commands get their permission rules, and prints each rule it added or took out, and each file it
+left alone and why; `--json` carries that as `codingTools`. The plan says this refresh follows,
+before you approve it. Where it set up none, the run says how to set them up.
 
 ### Nothing hidden, and nothing left half done
 

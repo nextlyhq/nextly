@@ -65,6 +65,7 @@ import { pluginLookAlike } from "../../plugins/catalogue/look-alike";
 import { pluginTierOf } from "../../plugins/catalogue/tier";
 import type { PluginSiteFacts } from "../../plugins/declaration/fits-site";
 import type { PluginPackageDeclaration } from "../../plugins/declaration/format";
+import { setUpBefore } from "../agents-setup/plan";
 import {
   createContext,
   type CommandContext,
@@ -140,6 +141,10 @@ export {
   touchedPaths,
   installedPackages,
 } from "./add/apply";
+
+/** The plan's line where Nextly set up the coding tools: the refresh that follows the apply. */
+const CODING_TOOLS_REFRESH_NOTE =
+  "Once it is added, the coding tools Nextly set up are brought up to date (`nextly agents setup --refresh`), so the plugin's commands get their permission rules: an allow rule for each that changes nothing, an ask rule for each that changes a live site.";
 
 /**
  * What the command reads the world through, so a test can stand in for the
@@ -219,6 +224,9 @@ export async function planAdd(
     planOnly,
     notes
   );
+  // Coding tools Nextly set up get the plugin's commands' rules once it is added: said in the plan
+  // the person approves, as the refresh that adds them follows the apply.
+  if (setUpBefore(cwd)) notes.push(CODING_TOOLS_REFRESH_NOTE);
   // The env vars and project files as the project has them now.
   const declared: Partial<PluginPackageDeclaration> =
     check.reading.kind === "declared" ? check.reading.declaration : {};
