@@ -459,7 +459,10 @@ async function retryStuckJobNow(
       "running"
     );
   }
-  if (job.nextAttemptAt === null || job.nextAttemptAt.getTime() <= at.getTime()) {
+  if (
+    job.nextAttemptAt === null ||
+    job.nextAttemptAt.getTime() <= at.getTime()
+  ) {
     return { message: "This job is already due to run on the next pass.", job };
   }
   const retried = await inActionTransaction(

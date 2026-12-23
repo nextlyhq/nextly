@@ -31,10 +31,7 @@ import {
 import { NOTICES_TABLE } from "../../../schemas/notices/table-name";
 import { seedLiveAuthor } from "../../releases/__tests__/helpers/live-author";
 import { JOB_FAILED_NOTICE, jobOfOccurrence } from "../job-failed-notice";
-import {
-  installedJobPersonActionDeps,
-  retryJob,
-} from "../job-person-actions";
+import { installedJobPersonActionDeps, retryJob } from "../job-person-actions";
 import { JobRegistry, defineJob } from "../job-registry";
 import { JobsRepository, type JobRow } from "../jobs-repository";
 import { JOBS_TABLE } from "../jobs-table";
@@ -137,7 +134,10 @@ async function reports(
     const occurrence = String(row.occurrence);
     if (jobOfOccurrence(occurrence) !== jobId) continue;
     const open = row.resolvedAt === null || row.resolvedAt === undefined;
-    byOccurrence.set(occurrence, (byOccurrence.get(occurrence) ?? false) || open);
+    byOccurrence.set(
+      occurrence,
+      (byOccurrence.get(occurrence) ?? false) || open
+    );
   }
   return [...byOccurrence].map(([occurrence, open]) => ({ occurrence, open }));
 }
@@ -418,7 +418,9 @@ describe.each(getConfiguredTestDialects())(
       const [first] = await t.adapter.select<JobRow>(JOBS_TABLE, {
         where: { and: [{ column: "id", op: "=", value: id }] },
       });
-      expect(first?.nextAttemptAt?.getTime()).toBe(START.getTime() + 10 * MINUTE);
+      expect(first?.nextAttemptAt?.getTime()).toBe(
+        START.getTime() + 10 * MINUTE
+      );
       expect(await reports(t, id)).toHaveLength(0);
 
       for (let minute = 1; minute <= 40; minute += 1) {

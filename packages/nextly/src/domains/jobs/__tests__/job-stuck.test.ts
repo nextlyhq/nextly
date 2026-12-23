@@ -43,15 +43,17 @@ describe("jobErrorFingerprint", () => {
     expect(jobErrorFingerprint(SLUG, "NOT_FOUND", "Access denied.")).not.toBe(
       base
     );
-    expect(jobErrorFingerprint("other:job", "NOT_FOUND", "Not found.")).not.toBe(
-      base
-    );
+    expect(
+      jobErrorFingerprint("other:job", "NOT_FOUND", "Not found.")
+    ).not.toBe(base);
   });
 
   it("reads only the first line, so a stack trace does not make every failure new", () => {
     expect(
       jobErrorFingerprint(SLUG, "Error", "boom\n    at handler (job.ts:10:3)")
-    ).toBe(jobErrorFingerprint(SLUG, "Error", "boom\n    at other (x.ts:99:1)"));
+    ).toBe(
+      jobErrorFingerprint(SLUG, "Error", "boom\n    at other (x.ts:99:1)")
+    );
   });
 
   it("takes credentials out before hashing, so two passwords read as one error", () => {

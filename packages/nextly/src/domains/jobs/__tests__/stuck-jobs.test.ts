@@ -62,7 +62,9 @@ function row(over: Partial<JobRow> = {}): JobRow {
  * The jobs table in memory: due rows by the repository's rule, and each
  * recorded outcome applied to its row as the repository writes it.
  */
-function memoryStore(rows: JobRow[]): JobsStore & { finalized: FinalizeInput[] } {
+function memoryStore(
+  rows: JobRow[]
+): JobsStore & { finalized: FinalizeInput[] } {
   const finalized: FinalizeInput[] = [];
   const find = (id: string): JobRow => {
     const found = rows.find(r => r.id === id);
@@ -75,10 +77,13 @@ function memoryStore(rows: JobRow[]): JobsStore & { finalized: FinalizeInput[] }
     (r.nextAttemptAt === null || r.nextAttemptAt <= now);
   return {
     finalized,
-    findDue: async ({ now }) => rows.filter(r => due(r, now)).map(r => ({ ...r })),
+    findDue: async ({ now }) =>
+      rows.filter(r => due(r, now)).map(r => ({ ...r })),
     claimForRun: async (id, _runner, now) => {
       const r = find(id);
-      return due(r, now) ? { kind: "claimed", job: { ...r } } : { kind: "none" };
+      return due(r, now)
+        ? { kind: "claimed", job: { ...r } }
+        : { kind: "none" };
     },
     markAttempt: async (id, _runner, attemptCount) => {
       find(id).attemptCount = attemptCount;
@@ -99,7 +104,8 @@ function memoryStore(rows: JobRow[]): JobsStore & { finalized: FinalizeInput[] }
         r.alertedFingerprint = input.alerted.fingerprint;
         r.alertedAt = input.alerted.at;
       }
-      if (input.outcome === "stuck") r.stuckSince = input.stuckSince ?? input.now;
+      if (input.outcome === "stuck")
+        r.stuckSince = input.stuckSince ?? input.now;
       if (input.outcome === "done" || input.outcome === "failed") {
         r.state = input.outcome;
         r.dedupeKey = null;
@@ -265,7 +271,12 @@ describe("a sweep that runs out of attempts", () => {
 
     // Another changed error 25 hours after the report: reported.
     failure.error = new Error("permission denied for table pages");
-    await pass(store, registry, alerts, new Date(stuckAt.getTime() + 25 * HOUR));
+    await pass(
+      store,
+      registry,
+      alerts,
+      new Date(stuckAt.getTime() + 25 * HOUR)
+    );
     expect(failed).toHaveLength(2);
     expect(failed[1]?.error).toBe("permission denied for table pages");
   });
@@ -282,7 +293,12 @@ describe("a sweep that runs out of attempts", () => {
     // record as reported.
     job.nextAttemptAt = null;
     job.alertedFingerprint = null;
-    await pass(store, registry, alerts, new Date(START.getTime() + 30 * MINUTE));
+    await pass(
+      store,
+      registry,
+      alerts,
+      new Date(START.getTime() + 30 * MINUTE)
+    );
     expect(failed).toHaveLength(2);
     expect(job.stuckSince).toEqual(new Date(START.getTime() + 20 * MINUTE));
   });

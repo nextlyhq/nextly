@@ -179,6 +179,23 @@ describe("the one line Cancel asks with", () => {
 });
 
 describe("the line under the job", () => {
+  it("says when a Stuck job is tried next, a sweep's included", () => {
+    expect(
+      jobRowNote(
+        job({
+          status: "stuck",
+          sweep: true,
+          stuckSince: "2026-12-07T09:00:00.000Z",
+          nextAttemptAt: "2026-12-07T12:40:00.000Z",
+        }),
+        NOW
+      )
+    ).toBe("Keeps failing · next try in 40 minutes");
+    expect(jobRowNote(job({ status: "stuck", nextAttemptAt: null }), NOW)).toBe(
+      "Keeps failing · next try now"
+    );
+  });
+
   it("says who retried it and when", () => {
     const row = job({
       status: "waiting",

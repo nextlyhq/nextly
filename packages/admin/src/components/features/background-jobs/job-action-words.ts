@@ -181,8 +181,8 @@ function latestCancel(job: JobListItem): JobPersonAction | undefined {
 
 /**
  * The line under a job's name: who last retried or cancelled it and when, a
- * running job's requested cancel, or a sweep's "Runs automatically, every
- * round". `null` for a job nobody acted on. The signed-in person's own
+ * running job's requested cancel, when a Stuck job is tried next, or a
+ * sweep's "Runs automatically, every round". `null` for a job nobody acted on. The signed-in person's own
  * actions say "by you" (`viewerId`, see {@link actorName}).
  */
 export function jobRowNote(
@@ -210,6 +210,10 @@ export function jobRowNote(
       ? `Cancelled ${byWhen(latest, now, viewerId)}`
       : `Cancel requested ${byWhen(latest, now, viewerId)}`;
   }
+  // A Stuck job says when it is tried next: it is still queued, on a slow
+  // schedule, which the badge alone does not say.
+  if (job.status === "stuck")
+    return `Keeps failing · next try ${nextTry(job, now)}`;
   return job.sweep ? "Runs automatically, every round" : null;
 }
 

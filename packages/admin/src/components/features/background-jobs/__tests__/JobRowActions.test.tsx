@@ -230,7 +230,9 @@ describe("a job row's Retry and Cancel", () => {
 
   it("tells a refused Retry now of a Stuck job being tried right now in plain words", async () => {
     fetcher.mockRejectedValue(refusal("running"));
-    showTable([job({ status: "stuck", stuckSince: "2026-12-07T11:00:00.000Z" })]);
+    showTable([
+      job({ status: "stuck", stuckSince: "2026-12-07T11:00:00.000Z" }),
+    ]);
     const { user, menu } = await openMenu(/^Actions for email:send, stuck/);
     await user.click(within(menu).getByRole("menuitem", { name: "Retry now" }));
     await waitFor(() =>

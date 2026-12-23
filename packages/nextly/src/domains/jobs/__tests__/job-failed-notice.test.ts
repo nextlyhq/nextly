@@ -86,7 +86,9 @@ describe("the alert's words", () => {
         { slug: "releases:drain", error: "connect ECONNREFUSED", stuck: true },
         1
       )
-    ).toEqual({ title: "'releases:drain' keeps failing: connect ECONNREFUSED" });
+    ).toEqual({
+      title: "'releases:drain' keeps failing: connect ECONNREFUSED",
+    });
   });
 
   it("counts the failures of one kind for a group", () => {
