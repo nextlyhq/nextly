@@ -70,7 +70,7 @@ import {
 import { readsHeldDraft } from "@admin/lib/held-draft";
 import { FieldTypeCompanions } from "@admin/lib/plugins/field-type-companions";
 import { cn } from "@admin/lib/utils";
-import { entryApi } from "@admin/services/entryApi";
+import { entryApi, entryKeys } from "@admin/services/entryApi";
 import type { PreviewLinkDocument } from "@admin/services/previewLinkApi";
 
 import {
@@ -93,6 +93,8 @@ import { ReviewChanges } from "../review/ReviewChanges";
 import { ReviewStatusLine } from "../review/ReviewStatusLine";
 import { StepRefusalNote } from "../review/StepRefusalNote";
 import { useEditorReview } from "../review/useEditorReview";
+import { SharedChangesNote } from "../shared-changes/SharedChangesNote";
+import { useSharedChangesNote } from "../shared-changes/useSharedChangesNote";
 import { TranslationPanes } from "../TranslationMode/TranslationPanes";
 import { useTranslationSource } from "../TranslationMode/useTranslationSource";
 import { useEntryLocaleContext } from "../useEntryLocaleContext";
@@ -1028,6 +1030,27 @@ export function EntryForm({
   );
   const canSave =
     !removedFromCode && (mode === "create" ? canCreate : canUpdateUnnamed);
+  // The shared changes this language's pending change holds, as the editor's
+  // read says, and their discard: put back, then the entry read again.
+  const sharedChangesNote = useSharedChangesNote({
+    document: mode === "edit" ? entry : null,
+    language: editingLanguage,
+    mayDiscard: canSave && !lock.readOnly,
+    unsaved: isDirty,
+    discard: {
+      scope: entry?.id
+        ? {
+            kind: "collection",
+            slug: collection.name,
+            entryId: String(entry.id),
+          }
+        : null,
+      locale,
+      queryKey: entryKeys.detail(collection.name, String(entry?.id ?? "")),
+      version: versionStartedFrom,
+      fields: allFields,
+    },
+  });
   // A refused publish's recovery changes the content, so it is held exactly
   // as the content's own saves are.
   writesHeldNow.current = editsHeld;
@@ -1707,6 +1730,10 @@ export function EntryForm({
             status={editedStatus.status}
             singular={collectionSingularLabel(collection)}
             workflowSlug={review.workflow?.slug ?? null}
+            className={DOCUMENT_COLUMN_INSET}
+          />
+          <SharedChangesNote
+            {...sharedChangesNote}
             className={DOCUMENT_COLUMN_INSET}
           />
           {savedEntryId === "" ? null : (

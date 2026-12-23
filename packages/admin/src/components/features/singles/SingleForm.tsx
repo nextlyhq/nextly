@@ -136,6 +136,8 @@ import { ReviewChanges } from "@admin/components/features/entries/review/ReviewC
 import { ReviewStatusLine } from "@admin/components/features/entries/review/ReviewStatusLine";
 import { StepRefusalNote } from "@admin/components/features/entries/review/StepRefusalNote";
 import { useEditorReview } from "@admin/components/features/entries/review/useEditorReview";
+import { SharedChangesNote } from "@admin/components/features/entries/shared-changes/SharedChangesNote";
+import { useSharedChangesNote } from "@admin/components/features/entries/shared-changes/useSharedChangesNote";
 import { TranslationPanes } from "@admin/components/features/entries/TranslationMode/TranslationPanes";
 import { useTranslationSource } from "@admin/components/features/entries/TranslationMode/useTranslationSource";
 import {
@@ -176,6 +178,7 @@ import { CONTENT_MEASURE_LENGTH } from "@admin/components/layout/content-measure
 import { useEditorRevealHold } from "@admin/components/shared/loading-frame/delayed-reveal";
 import { buildRoute, ROUTES } from "@admin/constants/routes";
 import { useDiscardSingleWorkingDraft } from "@admin/hooks/queries/useDiscardSingleWorkingDraft";
+import { singleDocumentKeys } from "@admin/hooks/queries/useSingles";
 import type { DocumentLatest } from "@admin/hooks/queries/useStoredReferences";
 import { useAutosaveRecovery } from "@admin/hooks/useAutosaveRecovery";
 import { useAutoSlug } from "@admin/hooks/useAutoSlug";
@@ -1610,6 +1613,27 @@ export function SingleForm({
    */
   const unsavedWork = useFormUnsavedWork(isDirty);
   const hasUnsavedWork = unsavedWork.hasUnsavedWork;
+  // The shared changes this language's pending change holds, as the editor's
+  // read says, and their discard: put back, then the Single read again.
+  const sharedChangesNote = useSharedChangesNote({
+    document,
+    language: editingLanguage,
+    mayDiscard: mayEdit && !lock.readOnly,
+    unsaved: hasUnsavedWork,
+    discard: {
+      scope: document.id
+        ? {
+            kind: "single",
+            slug: schema.slug,
+            documentId: String(document.id),
+          }
+        : null,
+      locale,
+      queryKey: singleDocumentKeys.detail(schema.slug),
+      version: version.startedFrom,
+      fields: allFields,
+    },
+  });
   hasUnsavedWorkNow.current = hasUnsavedWork;
   // The page builder's own store included, which the form does not hold.
   lock.now.hasUnsavedWork = hasUnsavedWork;
@@ -2101,6 +2125,10 @@ export function SingleForm({
             status={editedStatus.status}
             singular={schema.label}
             workflowSlug={review.workflow?.slug ?? null}
+            className={DOCUMENT_COLUMN_INSET}
+          />
+          <SharedChangesNote
+            {...sharedChangesNote}
             className={DOCUMENT_COLUMN_INSET}
           />
           <ReviewChanges

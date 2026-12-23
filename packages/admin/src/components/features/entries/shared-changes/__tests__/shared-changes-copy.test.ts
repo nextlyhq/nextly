@@ -1,0 +1,89 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  discardSharedChangesDescription,
+  sharedChangesDiscardedMessage,
+  sharedChangesKeptOf,
+} from "../shared-changes-copy";
+
+const labelOf = (name: string): string =>
+  ({ price: "Price", slug: "Slug", gallery: "Gallery", title: "Title" })[
+    name
+  ] ?? name;
+
+describe("what the editor's read says about shared changes", () => {
+  it("is nothing without the pending signal", () => {
+    expect(sharedChangesKeptOf({})).toBeNull();
+    expect(sharedChangesKeptOf({ _sharedChangesPending: false })).toBeNull();
+    // The kept-whole key alone is no signal.
+    expect(sharedChangesKeptOf({ _sharedChangesKeptWhole: true })).toBeNull();
+    expect(sharedChangesKeptOf(null)).toBeNull();
+  });
+
+  it("tells the two layouts apart", () => {
+    expect(
+      sharedChangesKeptOf({
+        _sharedChangesPending: true,
+        _sharedChangesKeptWhole: true,
+      })
+    ).toBe("whole");
+    expect(sharedChangesKeptOf({ _sharedChangesPending: true })).toBe(
+      "by-part"
+    );
+  });
+});
+
+describe("what the confirmation promises", () => {
+  it("kept whole, resets this language's held shared values only", () => {
+    expect(discardSharedChangesDescription("whole", "French")).toBe(
+      "Resets the shared fields you can edit in French's pending change back to their live values. Its other changes stay."
+    );
+  });
+
+  it("kept by part, warns that other languages' shared saves go too", () => {
+    expect(discardSharedChangesDescription("by-part", "French")).toContain(
+      "Discards the shared changes you can edit, including ones saved from other languages."
+    );
+  });
+});
+
+describe("what the editor is told the discard did", () => {
+  it("names the fields put back and each kept field with why", () => {
+    expect(
+      sharedChangesDiscardedMessage(
+        {
+          discarded: ["price", "title"],
+          kept: [
+            { field: "slug", reason: "may-not-write" },
+            { field: "gallery", reason: "copy-by-hand" },
+          ],
+        },
+        labelOf
+      )
+    ).toBe(
+      "Put back the live Price and Title. Kept Slug (you can't edit this field) and Gallery (kept per language)."
+    );
+  });
+
+  it("counts the fields the caller may not view", () => {
+    expect(
+      sharedChangesDiscardedMessage(
+        {
+          discarded: ["price"],
+          hiddenDiscarded: 2,
+          kept: [],
+          hiddenKept: 1,
+        },
+        labelOf
+      )
+    ).toBe(
+      "Put back the live Price and 2 fields you can't view. Kept 1 field you can't view."
+    );
+  });
+
+  it("says so when there was nothing to discard", () => {
+    expect(
+      sharedChangesDiscardedMessage({ discarded: [], kept: [] }, labelOf)
+    ).toBe("There were no shared changes to discard.");
+  });
+});
