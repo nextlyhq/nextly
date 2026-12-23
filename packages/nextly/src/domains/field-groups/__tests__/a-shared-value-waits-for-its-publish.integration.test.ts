@@ -26,7 +26,7 @@ import {
   superAdminUser,
   userWhoMay,
 } from "../../../__tests__/fixtures/permission-holders";
-import { defineCollection, defineSingle, text } from "../../../config";
+import { defineCollection, defineSingle, json, text } from "../../../config";
 import {
   describeEachDialect,
   STORAGE_MODES,
@@ -71,7 +71,8 @@ describeEachDialect("a shared value waits for its publish", dialect => {
       versions: { drafts: true, maxPerDoc: false },
       fields: [
         text({ name: "title" }),
-        text({ name: "flag", localized: false }),
+        text({ name: "sharedFlag", localized: false }),
+        json({ name: "sharedData", localized: false }),
       ],
     };
     const access = {
@@ -134,7 +135,7 @@ describeEachDialect("a shared value waits for its publish", dialect => {
       });
     }
 
-    /** An entry, or the Single, published in English only, its shared `flag` "live". */
+    /** An entry, or the Single, published in English only, its shared `sharedFlag` "live". */
     async function publishedInEnglish(what: Holder): Promise<string> {
       let path = "singles/wait_home";
       if (what === "an entry") {
@@ -150,12 +151,17 @@ describeEachDialect("a shared value waits for its publish", dialect => {
         await singleAfresh(path);
       }
       await by.ok(
-        by.save(path, "en", { title: "one", flag: "live", status: "published" })
+        by.save(path, "en", {
+          title: "one",
+          sharedFlag: "live",
+          status: "published",
+        })
       );
       return path;
     }
 
-    const liveFlag = async (path: string) => (await by.read(path, "en")).flag;
+    const liveFlag = async (path: string) =>
+      (await by.read(path, "en")).sharedFlag;
 
     it.each(
       HOLDERS.flatMap(what =>
@@ -177,7 +183,7 @@ describeEachDialect("a shared value waits for its publish", dialect => {
         const saved = await as.send(
           "PATCH",
           `${path}?locale=fr&fallback-locale=none${query}`,
-          { title: "un", flag: "held", ...body, _overwrite: true }
+          { title: "un", sharedFlag: "held", ...body, _overwrite: true }
         );
         expect(saved.status, JSON.stringify(saved.json)).toBeLessThan(300);
         // Nothing goes live with the save.
@@ -185,7 +191,7 @@ describeEachDialect("a shared value waits for its publish", dialect => {
         // French's own draft read shows what French saved.
         expect(await by.read(path, "fr", "&status=all&draft=1")).toMatchObject({
           title: "un",
-          flag: "held",
+          sharedFlag: "held",
         });
         // Put live only by a publish that includes the shared part, which one who may only save
         // cannot make.
@@ -216,13 +222,17 @@ describeEachDialect("a shared value waits for its publish", dialect => {
         if (!perLanguageStorage) return;
         const path = await publishedInEnglish(what);
         await by.ok(
-          by.save(path, "fr", { title: "un", flag: "held", status: "draft" })
+          by.save(path, "fr", {
+            title: "un",
+            sharedFlag: "held",
+            status: "draft",
+          })
         );
         for (const locale of ["en", "fr"]) {
           expect(
             await by.read(path, locale, "&status=all&draft=1")
           ).toMatchObject({
-            flag: "held",
+            sharedFlag: "held",
           });
         }
         expect(await liveFlag(path)).toBe("live");
@@ -233,7 +243,9 @@ describeEachDialect("a shared value waits for its publish", dialect => {
     // so it is judged as a publish of the shared part too.
     it.each(
       HOLDERS.flatMap(what =>
-        (["in the publish", "held already"] as const).map(shared => ({
+        (
+          ["in the publish", "held already", "held in French's change"] as const
+        ).map(shared => ({
           what,
           shared,
         }))
@@ -244,15 +256,24 @@ describeEachDialect("a shared value waits for its publish", dialect => {
         const path = await publishedInEnglish(what);
         const frenchPublisher = await documentRequests(t, FRENCH_PUBLISHER);
         if (shared === "held already") {
-          await by.ok(by.save(path, "en", { flag: "held" }));
+          await by.ok(by.save(path, "en", { sharedFlag: "held" }));
+        }
+        if (shared === "held in French's change") {
+          await by.ok(
+            by.save(path, "fr", {
+              title: "un",
+              sharedFlag: "held",
+              status: "draft",
+            })
+          );
         }
         const answer = await frenchPublisher.save(path, "fr", {
           title: "un",
-          ...(shared === "in the publish" ? { flag: "brought" } : {}),
+          ...(shared === "in the publish" ? { sharedFlag: "brought" } : {}),
           status: "published",
         });
         // Kept whole, English's held change is English's own and a French publish leaves it held.
-        if (shared === "in the publish" || perLanguageStorage) {
+        if (shared !== "held already" || perLanguageStorage) {
           expect(
             answer.status,
             JSON.stringify(answer.json)
@@ -270,7 +291,11 @@ describeEachDialect("a shared value waits for its publish", dialect => {
         if (perLanguageStorage) return;
         const path = await publishedInEnglish(what);
         await by.ok(
-          by.save(path, "fr", { title: "un", flag: "held", status: "draft" })
+          by.save(path, "fr", {
+            title: "un",
+            sharedFlag: "held",
+            status: "draft",
+          })
         );
         const refused = await by.publish(path, { locales: ["fr"] });
         expect(
@@ -299,9 +324,11 @@ describeEachDialect("a shared value waits for its publish", dialect => {
           _overwrite: true,
         });
         expect(english.status, JSON.stringify(english.json)).toBeLessThan(300);
-        expect((await by.read(path, "fr")).flag).toBe("live");
-        await by.ok(by.save(path, "en", { flag: "held", status: "draft" }));
-        expect((await by.read(path, "fr")).flag).toBe("live");
+        expect((await by.read(path, "fr")).sharedFlag).toBe("live");
+        await by.ok(
+          by.save(path, "en", { sharedFlag: "held", status: "draft" })
+        );
+        expect((await by.read(path, "fr")).sharedFlag).toBe("live");
       }
     );
 
@@ -311,12 +338,16 @@ describeEachDialect("a shared value waits for its publish", dialect => {
       async what => {
         const path = await publishedInEnglish(what);
         await by.ok(
-          by.save(path, "fr", { title: "un", flag: "from fr", status: "draft" })
+          by.save(path, "fr", {
+            title: "un",
+            sharedFlag: "from fr",
+            status: "draft",
+          })
         );
         await by.ok(
           by.save(path, "de", {
             title: "eins",
-            flag: "from de",
+            sharedFlag: "from de",
             status: "draft",
           })
         );
@@ -334,12 +365,12 @@ describeEachDialect("a shared value waits for its publish", dialect => {
       "holds %s's shared value saved in English while English is published",
       async what => {
         const path = await publishedInEnglish(what);
-        await by.ok(by.save(path, "en", { flag: "held" }));
+        await by.ok(by.save(path, "en", { sharedFlag: "held" }));
         expect(await liveFlag(path)).toBe("live");
       }
     );
 
-    /** An entry, or the Single, live in English and French, its shared `flag` "live". */
+    /** An entry, or the Single, live in English and French, its shared `sharedFlag` "live". */
     async function liveInEnglishAndFrench(what: Holder): Promise<string> {
       const path = await publishedInEnglish(what);
       await by.ok(by.save(path, "fr", { title: "un", status: "draft" }));
@@ -367,12 +398,16 @@ describeEachDialect("a shared value waits for its publish", dialect => {
         }
         // Nothing live yet: French's save writes in place, and its version records "old".
         await by.ok(
-          by.save(path, "fr", { title: "un", flag: "old", status: "draft" })
+          by.save(path, "fr", {
+            title: "un",
+            sharedFlag: "old",
+            status: "draft",
+          })
         );
         await by.ok(
           by.save(path, "en", {
             title: "one",
-            flag: "live",
+            sharedFlag: "live",
             status: "published",
           })
         );
@@ -380,14 +415,14 @@ describeEachDialect("a shared value waits for its publish", dialect => {
         const restored = await by.restore(
           path,
           "fr",
-          snapshot => snapshot.flag === "old"
+          snapshot => snapshot.sharedFlag === "old"
         );
         expect(restored.status, JSON.stringify(restored.json)).toBeLessThan(
           300
         );
         expect(await liveFlag(path)).toBe("live");
         expect(await by.read(path, "fr", "&status=all&draft=1")).toMatchObject({
-          flag: "old",
+          sharedFlag: "old",
         });
       }
     );
@@ -406,7 +441,7 @@ describeEachDialect("a shared value waits for its publish", dialect => {
         const path = await publishedInEnglish(what);
         const data = {
           title: "un",
-          flag: "held",
+          sharedFlag: "held",
           ...(named === "naming a draft" ? { status: "draft" } : {}),
           _overwrite: true,
         };
@@ -444,7 +479,7 @@ describeEachDialect("a shared value waits for its publish", dialect => {
           const batch = await by.send(
             "POST",
             "collections/wait_pages/entries/bulk-update",
-            { ids: [id], data: { flag: "held", _overwrite: true } }
+            { ids: [id], data: { sharedFlag: "held", _overwrite: true } }
           );
           expect(batch.status, JSON.stringify(batch.json)).toBeLessThan(300);
         } else {
@@ -454,12 +489,12 @@ describeEachDialect("a shared value waits for its publish", dialect => {
               tx,
               "wait_pages",
               id,
-              { flag: "held", _overwrite: true },
+              { sharedFlag: "held", _overwrite: true },
               { overrideAccess: true } as never
             )
           );
         }
-        expect((await by.read(path, "fr")).flag).toBe("live");
+        expect((await by.read(path, "fr")).sharedFlag).toBe("live");
       }
     );
 
@@ -475,7 +510,7 @@ describeEachDialect("a shared value waits for its publish", dialect => {
         const path = await liveInEnglishAndFrench(what);
         const other = locale === "fr" ? "en" : "fr";
         const refused = await by.save(path, locale, {
-          flag: "changed",
+          sharedFlag: "changed",
           status: "draft",
         });
         expect(refused.status, JSON.stringify(refused.json)).toBe(409);
@@ -483,14 +518,14 @@ describeEachDialect("a shared value waits for its publish", dialect => {
         expect(JSON.stringify(refused.json)).toContain(
           "unpublish the language on its own first"
         );
-        expect((await by.read(path, other)).flag).toBe("live");
-        expect((await by.read(path, locale)).flag).toBe("live");
+        expect((await by.read(path, other)).sharedFlag).toBe("live");
+        expect((await by.read(path, locale)).sharedFlag).toBe("live");
         const down = await by.send("POST", `${path}/unpublish`, {
           locales: [locale],
           _overwrite: true,
         });
         expect(down.status, JSON.stringify(down.json)).toBeLessThan(300);
-        expect((await by.read(path, other)).flag).toBe("live");
+        expect((await by.read(path, other)).sharedFlag).toBe("live");
       }
     );
 
@@ -522,7 +557,11 @@ describeEachDialect("a shared value waits for its publish", dialect => {
             )
           );
           await by.ok(
-            by.save(path, "fr", { title: "un", flag: "held", status: "draft" })
+            by.save(path, "fr", {
+              title: "un",
+              sharedFlag: "held",
+              status: "draft",
+            })
           );
           // Nor does it record an event telling subscribers the document changed.
           const recorded = (
@@ -536,6 +575,50 @@ describeEachDialect("a shared value waits for its publish", dialect => {
         } finally {
           flush.mockRestore();
         }
+      }
+    );
+
+    // A second held save naming a status keeps what the first held, with its own change on top.
+    it.each(HOLDERS)(
+      "keeps %s's held change when a later French save naming a draft is held too",
+      async what => {
+        const path = await publishedInEnglish(what);
+        await by.ok(
+          by.save(path, "fr", {
+            title: "un",
+            sharedFlag: "first",
+            status: "draft",
+          })
+        );
+        await by.ok(
+          by.save(path, "fr", { sharedFlag: "second", status: "draft" })
+        );
+        expect(await liveFlag(path)).toBe("live");
+        expect(await by.read(path, "fr", "&status=all&draft=1")).toMatchObject({
+          title: "un",
+          sharedFlag: "second",
+        });
+      }
+    );
+
+    // A shared JSON value sent as it is stored changes nothing, however each side carries it.
+    it.each(HOLDERS)(
+      "takes French down when %s's unchanged shared JSON value comes with it",
+      async what => {
+        const path = await publishedInEnglish(what);
+        const data = { blocks: [{ kind: "hero" }] };
+        await by.ok(
+          by.save(path, "en", { sharedData: data, status: "published" })
+        );
+        await by.ok(by.save(path, "fr", { title: "un", status: "draft" }));
+        const french = await by.publish(path, { locales: ["fr"] });
+        expect(french.status, JSON.stringify(french.json)).toBeLessThan(300);
+        const down = await by.save(path, "fr", {
+          sharedData: data,
+          status: "draft",
+        });
+        expect(down.status, JSON.stringify(down.json)).toBeLessThan(300);
+        expect((await by.read(path, "en")).sharedData).toEqual(data);
       }
     );
   });

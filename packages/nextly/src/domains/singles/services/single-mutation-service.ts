@@ -139,6 +139,7 @@ import { willRecordSingleActivity } from "../../audit/record-activity";
 import { keptEntryId } from "../../collections/services/collection-id";
 import { sharedFieldsEdited } from "../../collections/services/collection-mutation/going-live";
 import { fieldTrustOf } from "../../collections/services/collection-query-service";
+import { isJsonFieldType } from "../../collections/services/collection-utils";
 import { publishCallerOf } from "../../collections/services/publish-gate";
 import {
   judgeStatusSave,
@@ -345,6 +346,7 @@ import {
   mergeComponentPatches,
 } from "../../versions/draft-components";
 import {
+  inFieldShape,
   resolveDraftHold,
   sharedEditTakingLanguageDownRefusal,
 } from "../../versions/draft-hold";
@@ -4823,25 +4825,32 @@ export class SingleMutationService extends BaseService {
                   )
                 )
               : new Map<string, string | null>();
+          // The payload carries column names (snake_case) and JSON as text, the row its own shape:
+          // both are read as field values first (`inFieldShape`), so only a real change counts.
+          const sharedFields = (
+            fieldConfigs as unknown as (Parameters<
+              typeof isFieldLocalized
+            >[0] & {
+              hasMany?: boolean;
+              relationTo?: unknown;
+            })[]
+          ).flatMap(field =>
+            typeof field.name === "string" && field.name !== "status"
+              ? [
+                  {
+                    name: field.name,
+                    translatable: isFieldLocalized(field, true),
+                    json: isJsonFieldType(field.type, field),
+                  },
+                ]
+              : []
+          );
           const sharedEdited =
             singleMeta.localized === true &&
             sharedFieldsEdited(
-              (
-                fieldConfigs as unknown as Parameters<
-                  typeof isFieldLocalized
-                >[0][]
-              ).flatMap(field =>
-                typeof field.name === "string" && field.name !== "status"
-                  ? [
-                      {
-                        name: field.name,
-                        translatable: isFieldLocalized(field, true),
-                      },
-                    ]
-                  : []
-              ),
-              mainPayload,
-              preRow ?? {}
+              sharedFields,
+              inFieldShape(sharedFields, mainPayload),
+              inFieldShape(sharedFields, preRow ?? {})
             ).length > 0;
           // The language written, and its own status: its translation's where the Single
           // publishes each language on its own, the default language's included, whose main row
@@ -4876,7 +4885,24 @@ export class SingleMutationService extends BaseService {
             (preRowMainStatus === "published" ||
               [...liveTranslations.values()].includes("published"));
           // A publish of one language that carries a shared change, in what it sends or in the
-          // held shared part it puts live, is judged as a publish of the shared part too.
+          // held change it puts live, is judged as a publish of the shared part too: kept by part,
+          // a waiting shared draft; kept whole, the language's own draft where its shared values
+          // differ from the live row's.
+          const ownDraftChangesShared = async (): Promise<boolean> => {
+            if (draftsKeptByPart()) return false;
+            const own = await new VersionsRepository(tx).findWorkingDraft(
+              { scopeKind: "single", scopeSlug: slug, entryId: existingDoc.id },
+              writeLocale ?? null
+            );
+            return (
+              own !== undefined &&
+              sharedFieldsEdited(
+                sharedFields,
+                inFieldShape(sharedFields, snapshotRecord(own.snapshot)),
+                inFieldShape(sharedFields, preRow ?? {})
+              ).length > 0
+            );
+          };
           if (
             sharedPublishRefusal &&
             (changesLiveShared ||
@@ -4885,7 +4911,8 @@ export class SingleMutationService extends BaseService {
                 singleMeta,
                 existingDoc.id,
                 "published"
-              )))
+              )) ||
+              (await ownDraftChangesShared()))
           ) {
             transitionDeniedResult = sharedPublishRefusal;
             throw new SingleStatusTransitionDeniedError();
