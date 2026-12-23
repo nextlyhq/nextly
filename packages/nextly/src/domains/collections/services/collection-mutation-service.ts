@@ -458,6 +458,7 @@ import {
   sharedComparison,
   type SharedComparison,
 } from "../../singles/services/live-shared-single";
+import { recordLivesEnded } from "../../trash/end-member-lives";
 import {
   moveEntryToTrash,
   sweepTaken,
@@ -3020,12 +3021,32 @@ export class CollectionMutationService extends BaseService {
       user?: UserContext;
       /** The entry's trash record; undefined where the delete is permanent. */
       trashId: string | undefined;
+      /** The entries the delete took with it (`moveDeletedEntryToTrash`). */
+      taken: readonly TakenEntry[];
     }
   ): Promise<void> {
-    const deleted = await this.recordHistoryEvent(tx, collectionName, entryId, {
-      kind: "deleted",
+    const by = {
       actor: actorForWrite(args.actor, args.user),
       personName: args.user?.name ?? null,
+    };
+    // Where no trash record keeps them, the entries the delete took are gone
+    // for good now: their lives end here, as the delete's, on its
+    // transaction, so a delete that fails after this point ends none of them.
+    // A trash record keeps them instead, and they end when it leaves for good.
+    if (args.trashId === undefined) {
+      await recordLivesEnded(
+        tx,
+        this.adapter,
+        args.taken.map(each => ({
+          slug: each.collection,
+          entryId: each.entryId,
+        })),
+        by
+      );
+    }
+    const deleted = await this.recordHistoryEvent(tx, collectionName, entryId, {
+      kind: "deleted",
+      ...by,
     });
     if (args.trashId !== undefined) {
       await noteTrashedEntryDeletion(tx, args.trashId, deleted.id);
@@ -3037,7 +3058,9 @@ export class CollectionMutationService extends BaseService {
    * before anything of it is removed: every row it stores is copied into one
    * trash record (`moveEntryToTrash`), and the delete then removes them as it
    * always has. Answers the trash record's id; undefined on a database the
-   * trash table has not reached yet, where the delete stays permanent.
+   * trash table has not reached yet, where the delete stays permanent. The
+   * entries the delete takes with it are handed to `takenAlong` either way:
+   * with no trash table they are found, asked about and locked all the same.
    */
   private async moveDeletedEntryToTrash(
     tx: TransactionContext,
@@ -3107,12 +3130,11 @@ export class CollectionMutationService extends BaseService {
       },
       this.logger
     );
-    if (!moved.trashed) return undefined;
     args.takenAlong?.({
       revalidation: moved.deletedWithRevalidation,
       entries: moved.taken,
     });
-    return moved.trashId;
+    return moved.trashed ? moved.trashId : undefined;
   }
 
   /**
@@ -25514,6 +25536,7 @@ export class CollectionMutationService extends BaseService {
             actor: params.actor,
             user: params.user,
             trashId: trashed,
+            taken: takenAlongEntries,
           });
 
           // The removed document's final state ships as `data`; there is no
@@ -30691,6 +30714,7 @@ export class CollectionMutationService extends BaseService {
         actor: params.actor,
         user: params.user,
         trashId: trashed,
+        taken: takenAlongEntries,
       });
 
       // Append the outbox event in the same transaction so a batch delete

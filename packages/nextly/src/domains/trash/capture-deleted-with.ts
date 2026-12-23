@@ -141,6 +141,14 @@ type CaptureContext = Pick<
     collection: string,
     entryIds: readonly string[]
   ) => Promise<boolean>;
+  /**
+   * Whether the walk runs only to ask and lock, on a database with no trash
+   * table yet, where the delete keeps nothing: a group no restore could put
+   * back in order is then no reason to refuse it, and a delete past the
+   * bounds is refused in words that name no trash. The bounds still hold,
+   * since every entry found is asked about and locked.
+   */
+  askOnly?: boolean;
 };
 
 /**
@@ -276,6 +284,8 @@ interface Walk {
   /** The cached reads of each entry kept, to drop once the delete commits. */
   revalidation: (RevalidationIntent | undefined)[];
   seen: Set<string>;
+  /** See `CaptureContext.askOnly`. */
+  askOnly: boolean;
 }
 
 /** What a delete takes with the entry: each entry kept, and the cached reads to drop. */
@@ -363,10 +373,10 @@ function reach(walk: Walk, table: string, entryId: string): boolean {
   if (walk.seen.has(seenKey)) return false;
   walk.seen.add(seenKey);
   if (walk.depth > MAX_DEPTH) {
-    throw tooMuch(walk.root, walk.members.length, walk.depth);
+    throw tooMuch(walk, walk.members.length, walk.depth);
   }
   if (walk.members.length >= MAX_MEMBERS) {
-    throw tooMuch(walk.root, walk.members.length + 1, walk.depth);
+    throw tooMuch(walk, walk.members.length + 1, walk.depth);
   }
   return true;
 }
@@ -389,6 +399,7 @@ export async function captureDeletedWith(
     nodes: [],
     revalidation: [],
     seen: new Set([seenKeyOf(root.tableName, root.entryId)]),
+    askOnly: context.askOnly === true,
   };
   let collections: Map<string, CollectionAtTable> | undefined;
   for (let level: Reached[] = [root]; level.length > 0; walk.depth += 1) {
@@ -414,7 +425,14 @@ export async function captureDeletedWith(
     level = next;
   }
   // A group no order can put back is never deleted: refused here, as the
-  // restore would be, before anything is removed.
+  // restore would be, before anything is removed. Where nothing is kept,
+  // there is no restore to refuse for.
+  if (walk.askOnly) {
+    return {
+      members: walk.members,
+      revalidation: mergeIntents(walk.revalidation),
+    };
+  }
   const placed = putBackOrder([
     {
       item: root.slug,
@@ -560,12 +578,21 @@ function requireEachOther(
   });
 }
 
-/** The refusal of a delete that would take more into the trash than it keeps whole. */
-function tooMuch(root: Reached, count: number, depth: number): NextlyError {
+/**
+ * The refusal of a delete that would take more than the walk's bounds: more
+ * than the trash keeps whole, or, where nothing is kept (`askOnly`), more
+ * than one delete asks about and locks at once.
+ */
+function tooMuch(walk: Walk, count: number, depth: number): NextlyError {
+  const { root } = walk;
+  const reach = `more than ${MAX_MEMBERS} other entries, or entries more than ${MAX_DEPTH} relations away`;
   return NextlyError.conflict({
-    message: `Deleting this entry would also delete more than ${MAX_MEMBERS} other entries, or entries more than ${MAX_DEPTH} relations away, which the trash does not keep whole. Delete some of them first.`,
+    message: walk.askOnly
+      ? `Deleting this entry would also delete ${reach}, which is more than one delete takes. Delete some of them first.`
+      : `Deleting this entry would also delete ${reach}, which the trash does not keep whole. Delete some of them first.`,
     logContext: {
       reason: "trash-deleted-with-too-many",
+      askOnly: walk.askOnly,
       table: root.tableName,
       entryId: root.entryId,
       count,

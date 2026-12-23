@@ -5,7 +5,10 @@
  * entry's tables, finds it gone without a filter it could forget.
  *
  * A database that has no trash table yet (`nextly migrate` creates it) keeps
- * deletes permanent, as they were, and says so once.
+ * deletes permanent, as they were, and says so once. The entries such a
+ * delete takes with the entry are still found, asked about and locked as the
+ * trash finds them, so the delete sweeps them as it would have, with nothing
+ * kept.
  *
  * @module domains/trash/move-to-trash
  */
@@ -17,7 +20,11 @@ import type { RequestActor } from "../../auth/request-actor";
 import { lockingReads } from "../../database/locking-reads";
 import { getService } from "../../di/service-access";
 import type { RevalidationIntent } from "../../revalidation/types";
-import { TRASH_TABLE, type KeptRow } from "../../schemas/trash";
+import {
+  TRASH_TABLE,
+  type DeletedWithMember,
+  type KeptRow,
+} from "../../schemas/trash";
 import { mergeIntents } from "../data/held-effects/held-writes";
 import type { FieldGroupRegistryService } from "../field-groups/services/field-group-registry-service";
 import type { SupportedDialect } from "../schema/services/runtime-schema-generator";
@@ -115,7 +122,17 @@ export type MoveEntryToTrashResult =
        */
       taken: TakenEntry[];
     }
-  | { trashed: false };
+  | {
+      trashed: false;
+      /** As for a trashed entry: the cached reads to drop, where any. */
+      deletedWithRevalidation?: RevalidationIntent;
+      /**
+       * As for a trashed entry: the entries the delete takes with it, which
+       * the delete sweeps, and whose lives end with it, since nothing keeps
+       * them. Empty where the entry's row is not there.
+       */
+      taken: TakenEntry[];
+    };
 
 /** An entry a delete took with it: its collection, its id, and its field-group rows by table. */
 export interface TakenEntry {
@@ -208,7 +225,9 @@ export function trashLabelOf(
  * The entries the delete takes with it, through relations the database deletes
  * with their target, are kept in the same record (`captureDeletedWith`);
  * where the caller may not delete one of their collections
- * (`input.mayDeleteWith`), the delete is refused, with nothing written.
+ * (`input.mayDeleteWith`), the delete is refused, with nothing written. With
+ * no trash table they are found, asked about and locked all the same, and
+ * answered as `taken`, though nothing keeps them.
  */
 export async function moveEntryToTrash(
   tx: TransactionContext,
@@ -218,16 +237,8 @@ export async function moveEntryToTrash(
 ): Promise<MoveEntryToTrashResult> {
   // A catalogue read on the delete's own connection: a statement against a
   // missing table would abort the transaction on PostgreSQL.
-  if (!(await db.tableExistsThrough(tx, TRASH_TABLE))) {
-    if (!warnedNoTrash) {
-      warnedNoTrash = true;
-      logger?.warn(
-        "Deleted entries are removed for good: this database has no trash yet. Run `nextly migrate` to keep them in the trash for 30 days.",
-        { table: TRASH_TABLE }
-      );
-    }
-    return { trashed: false };
-  }
+  const keeps = await db.tableExistsThrough(tx, TRASH_TABLE);
+  if (!keeps) warnNoTrashOnce(logger);
   // Every field group's table and definition, read on the delete's
   // transaction as the delete's own walk reads the tables.
   const registry: FieldGroupRegistryService = getService(
@@ -248,7 +259,7 @@ export async function moveEntryToTrash(
     tableExists: table => db.tableExistsThrough(tx, table),
     dialect: db.getCapabilities().dialect,
   });
-  if (captured === undefined) return { trashed: false };
+  if (captured === undefined) return { trashed: false, taken: [] };
   // What the delete takes with the entry, through relations the database
   // deletes with their target, kept whole beside it, so one restore brings
   // them all back. Read before anything is removed; refused, before then,
@@ -288,6 +299,8 @@ export async function moveEntryToTrash(
       ...(input.mayDeleteWith === undefined
         ? {}
         : { mayDeleteWith: input.mayDeleteWith }),
+      // With nothing kept, only to ask and lock.
+      ...(keeps ? {} : { askOnly: true }),
     }
   );
   // Every other entry whose reference to the entry, or to one deleted with
@@ -305,7 +318,14 @@ export async function moveEntryToTrash(
     await registryLookup(reads, table => db.tableExistsThrough(tx, table))
   );
   const dropped = mergeIntents([revalidation, ...referrers]);
-  const groupTables = new Set(fieldGroups.map(group => group.tableName));
+  const found = {
+    ...(dropped === undefined ? {} : { deletedWithRevalidation: dropped }),
+    taken: takenOf(
+      deletedWith,
+      new Set(fieldGroups.map(group => group.tableName))
+    ),
+  };
+  if (!keeps) return { trashed: false, ...found };
   const trashedAt = input.now ?? new Date();
   const trashId = randomUUID();
   // Hidden and password values left out, as every delivery leaves them out:
@@ -339,24 +359,43 @@ export async function moveEntryToTrash(
     trashedAt,
     purgeAt: new Date(trashedAt.getTime() + TRASH_KEEP_DAYS * DAY_MS),
   });
-  return {
-    trashed: true,
-    trashId,
-    ...(dropped === undefined ? {} : { deletedWithRevalidation: dropped }),
-    taken: deletedWith.map(member => ({
-      collection: member.collection,
-      entryId: member.entryId,
-      groupRows: member.stored.tables
-        .filter(kept => groupTables.has(kept.table))
-        .map(kept => ({
-          table: kept.table,
-          ids: kept.rows.flatMap(row => {
-            const id = idHeld(keptColumn(row, "id"));
-            return id === undefined ? [] : [id];
-          }),
-        })),
-    })),
-  };
+  return { trashed: true, trashId, ...found };
+}
+
+/**
+ * Says once per process that this database's deletes are permanent: it has
+ * no trash table yet.
+ */
+function warnNoTrashOnce(logger: TrashLogger | undefined): void {
+  if (warnedNoTrash) return;
+  warnedNoTrash = true;
+  logger?.warn(
+    "Deleted entries are removed for good: this database has no trash yet. Run `nextly migrate` to keep them in the trash for 30 days.",
+    { table: TRASH_TABLE }
+  );
+}
+
+/**
+ * Each entry the walk found, as the delete sweeps it: its collection, its id,
+ * and the ids of its rows in each field group's table (`groupTables`).
+ */
+function takenOf(
+  deletedWith: readonly DeletedWithMember[],
+  groupTables: ReadonlySet<string>
+): TakenEntry[] {
+  return deletedWith.map(member => ({
+    collection: member.collection,
+    entryId: member.entryId,
+    groupRows: member.stored.tables
+      .filter(kept => groupTables.has(kept.table))
+      .map(kept => ({
+        table: kept.table,
+        ids: kept.rows.flatMap(row => {
+          const id = idHeld(keptColumn(row, "id"));
+          return id === undefined ? [] : [id];
+        }),
+      })),
+  }));
 }
 
 /** The id an entry's own kept row stores, as text. */

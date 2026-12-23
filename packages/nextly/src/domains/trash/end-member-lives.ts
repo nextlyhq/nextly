@@ -13,6 +13,10 @@
  * that life, so retention removes them once the window has passed, as it
  * does a deleted entry's (`pruneContentEventsSafely`).
  *
+ * A delete on a database with no trash table yet keeps nothing, so the
+ * entries it takes are gone for good at once: their lives end in the
+ * delete's own transaction, by the same record (`recordLivesEnded`).
+ *
  * @module domains/trash/end-member-lives
  */
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
@@ -103,17 +107,38 @@ export async function endMemberLives(
     members.collectionsNow,
     idFolding(adapter.getCapabilities().dialect)
   );
-  for (const member of ending) {
-    if (held.has(member)) continue;
+  await recordLivesEnded(
+    tx,
+    adapter,
+    ending
+      .filter(member => !held.has(member))
+      .map(member => ({
+        slug: members.collectionsNow.get(member)?.slug ?? member.collection,
+        entryId: member.entryId,
+      })),
+    by
+  );
+}
+
+/**
+ * End the life of each of `entries`, gone for good, on `tx`: one `deleted`
+ * event each, as `by`, recorded as core records any deletion
+ * (`recordWriteEvent`), which stamps every event of that life. One that
+ * cannot be written fails the transaction, so nothing goes for good with its
+ * history open.
+ */
+export async function recordLivesEnded(
+  tx: TransactionContext,
+  adapter: Pick<DrizzleAdapter, "getCapabilities">,
+  entries: readonly { slug: string; entryId: string }[],
+  by: MemberLivesEndedBy
+): Promise<void> {
+  for (const entry of entries) {
     await recordWriteEvent(
       tx,
       { adapter },
       {
-        subject: {
-          kind: "collection",
-          slug: members.collectionsNow.get(member)?.slug ?? member.collection,
-          id: member.entryId,
-        },
+        subject: { kind: "collection", slug: entry.slug, id: entry.entryId },
         kind: "deleted",
         actor: by.actor,
         personName: by.personName ?? null,
