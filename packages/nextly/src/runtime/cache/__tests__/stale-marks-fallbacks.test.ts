@@ -1,0 +1,164 @@
+/**
+ * What a revalidate profile does when its stale mark cannot be kept:
+ *
+ * - with no stale marks published, or no table for them yet, the tags expire
+ *   at once, as before marks were kept, and the table is used as soon as it
+ *   exists, with no restart;
+ * - a stale marks read that fails keeps the marks known before, and the
+ *   expiries read beside it still count;
+ * - a refused stale record is retried as a stale mark, and expired at once
+ *   instead once it has been refused for longer than the retries' bound.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { setNextlyLogger } from "../../../observability/logger";
+import { STALE_MARK_RETRY_MS } from "../record-retry";
+import { publishTagExpiryLedger, TAG_LOOKUP_TTL_MS } from "../tag-expiry-view";
+import useCacheHandler from "../use-cache-handler";
+
+import {
+  MAX,
+  memoryLedger,
+  memoryStaleMarks,
+  resetCacheState,
+  useCacheFill,
+  useCacheRead,
+} from "./stale-marks-fixtures";
+
+const T0 = Date.UTC(2026, 11, 23, 12, 0, 0);
+
+const warn = vi.fn();
+const info = vi.fn();
+const ignore = () => undefined;
+
+/** The warnings logged so far of `kind`. */
+const logged = (kind: string) =>
+  warn.mock.calls.filter(
+    ([payload]) => (payload as { kind?: unknown }).kind === kind
+  );
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.setSystemTime(T0);
+  resetCacheState();
+  warn.mockReset();
+  info.mockReset();
+  setNextlyLogger({ warn, error: ignore, info, debug: ignore });
+});
+afterEach(() => {
+  publishTagExpiryLedger(null);
+  vi.useRealTimers();
+  setNextlyLogger(undefined);
+});
+
+const fill = (key: string, tags: string[]) =>
+  useCacheHandler.set(key, Promise.resolve(useCacheFill("v", tags)));
+
+describe("a profile whose stale mark cannot be kept", () => {
+  it("expires the tags at once when no stale marks are published", async () => {
+    const ledger = memoryLedger();
+    publishTagExpiryLedger(ledger.ledger);
+    await fill("k", ["posts"]);
+    vi.advanceTimersByTime(1);
+
+    await useCacheHandler.updateTags(["posts"], MAX);
+
+    expect(await useCacheRead("k")).toBe("miss");
+    expect(ledger.record).toHaveBeenCalledWith(["posts"]);
+  });
+
+  it("expires the tags at once while the table is missing, and marks them once it exists, with no restart", async () => {
+    const ledger = memoryLedger();
+    const marks = memoryStaleMarks();
+    // No table: the store writes nothing and says so.
+    marks.record.mockResolvedValueOnce(false);
+    publishTagExpiryLedger(ledger.ledger, marks.store);
+    await fill("before-migrate", ["posts"]);
+    vi.advanceTimersByTime(1);
+
+    await useCacheHandler.updateTags(["posts"], MAX);
+    expect(await useCacheRead("before-migrate")).toBe("miss");
+    expect(ledger.record).toHaveBeenCalledTimes(1);
+
+    // `nextly migrate` has run: the same store now records.
+    vi.advanceTimersByTime(1);
+    await fill("after-migrate", ["pages"]);
+    vi.advanceTimersByTime(1);
+    await useCacheHandler.updateTags(["pages"], MAX);
+    expect(await useCacheRead("after-migrate")).toBe("stale");
+    expect(marks.rows.has("pages")).toBe(true);
+    expect(ledger.record).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a stale marks read that fails", () => {
+  it("keeps the marks known before, warns once, and still reads the expiries", async () => {
+    const ledger = memoryLedger();
+    const marks = memoryStaleMarks();
+    publishTagExpiryLedger(ledger.ledger, marks.store);
+    await fill("k", ["posts"]);
+    await fill("other", ["pages"]);
+    vi.advanceTimersByTime(1000);
+    marks.markElsewhere("posts", 60_000);
+    vi.advanceTimersByTime(TAG_LOOKUP_TTL_MS);
+    expect(await useCacheRead("k")).toBe("stale");
+
+    marks.marksOf.mockRejectedValue(new Error("connection reset"));
+    ledger.recordElsewhere("pages");
+    vi.advanceTimersByTime(TAG_LOOKUP_TTL_MS);
+
+    expect(await useCacheRead("k")).toBe("stale");
+    expect(await useCacheRead("other")).toBe("miss");
+    vi.advanceTimersByTime(TAG_LOOKUP_TTL_MS);
+    expect(await useCacheRead("k")).toBe("stale");
+    expect(logged("cache-tag-ledger-unreachable")).toHaveLength(1);
+  });
+});
+
+describe("a refused stale record", () => {
+  it("is retried as a stale mark, and other instances learn of it", async () => {
+    const ledger = memoryLedger();
+    const marks = memoryStaleMarks();
+    marks.record.mockRejectedValueOnce(new Error("deadlock detected"));
+    publishTagExpiryLedger(ledger.ledger, marks.store);
+    await fill("k", ["posts"]);
+    vi.advanceTimersByTime(1);
+
+    await useCacheHandler.updateTags(["posts"], MAX);
+    // This process marked it anyway, and serves it stale meanwhile.
+    expect(await useCacheRead("k")).toBe("stale");
+    expect(marks.rows.has("posts")).toBe(false);
+    expect(logged("cache-tag-stale-mark-failed")).toHaveLength(1);
+
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    expect(marks.rows.has("posts")).toBe(true);
+    expect(ledger.record).not.toHaveBeenCalled();
+    expect(info.mock.calls.map(([payload]) => payload.kind)).toContain(
+      "cache-tag-record-recovered"
+    );
+  });
+
+  it("is expired at once instead once it has been refused for longer than the retries' bound", async () => {
+    const ledger = memoryLedger();
+    const marks = memoryStaleMarks();
+    marks.record.mockRejectedValue(new Error("permission denied"));
+    publishTagExpiryLedger(ledger.ledger, marks.store);
+    await fill("k", ["posts"]);
+    vi.advanceTimersByTime(1);
+
+    await useCacheHandler.updateTags(["posts"], MAX);
+    await vi.advanceTimersByTimeAsync(STALE_MARK_RETRY_MS - 1_000);
+    expect(ledger.record).not.toHaveBeenCalled();
+    expect(marks.record.mock.calls.length).toBeGreaterThan(2);
+
+    await vi.advanceTimersByTimeAsync(31_000);
+
+    // Recorded as an expiry for every other instance, and said once.
+    expect(ledger.rows.has("posts")).toBe(true);
+    expect(logged("cache-tag-stale-mark-expired-at-once")).toHaveLength(1);
+    const tries = marks.record.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(marks.record.mock.calls.length).toBe(tries);
+  });
+});
