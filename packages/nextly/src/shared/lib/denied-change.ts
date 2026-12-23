@@ -207,36 +207,27 @@ export async function resolvePromotedDocument(
       : detachData(input.callerSupplied);
   if (credited) await input.applyRules(credited);
 
-  // Judged against live with each list's rows lined up with `before`'s by id (`liveLinedUp`): a
-  // path is a position, so a row that only moved would otherwise be judged against whichever live
-  // row sits at its index. The document the publish writes is built from live as it is, below.
-  // Lining rows up hides their order, so each list whose kept rows changed order is recorded: a
-  // path the rules deny whole, at or above such a list, is refused for the order alone.
+  // Judged with each list whose rows carry ids keyed by those ids (`keyedByRowId`): a path names a
+  // row by its id, not its place, so the documents compared (the promotion, the pending change,
+  // live, and what the caller sent) agree on which row a path means, whatever order each holds
+  // its rows in. Keying hides order, so each list whose kept rows changed order is recorded: a path
+  // the rules deny whole, at or above such a list, is refused for the order alone. The document the
+  // publish writes is built from the documents as they are, below.
+  const keyed = (document: Record<string, unknown>) =>
+    keyedByRowId(document) as Record<string, unknown>;
+  const judged: PromotionAccessInput = {
+    ...input,
+    before: keyed(input.before),
+    live: keyed(input.live),
+    ...(input.pending === undefined ? {} : { pending: keyed(input.pending) }),
+  };
+  const keyedCredited = credited === undefined ? undefined : keyed(credited);
   const reordered = new Set<string>();
-  const linedUp = liveLinedUp(
-    input.live,
-    input.before,
-    "",
-    reordered
-  ) as Record<string, unknown>;
-  const judged: PromotionAccessInput = { ...input, live: linedUp };
-  // The pending change's own values are judged against live lined up with the pending change,
-  // whose rows the caller's payload may have put in another order (`before`).
-  const livePending =
-    input.pending === undefined
-      ? undefined
-      : (liveLinedUp(input.live, input.pending, "", reordered) as Record<
-          string,
-          unknown
-        >);
-  let permittedLinedUp = permittedLive;
-  if (!isDeepStrictEqual(linedUp, input.live)) {
-    permittedLinedUp = detachData(linedUp);
-    await input.applyRules(permittedLinedUp);
-  }
+  listsReordered(input.live, input.before, "", reordered);
+  if (input.pending) listsReordered(input.live, input.pending, "", reordered);
   const denied = collectDenied(judged, [
-    [input.before, permittedBefore],
-    [linedUp, permittedLinedUp],
+    [judged.before, keyed(permittedBefore)],
+    [judged.live, keyed(permittedLive)],
   ]);
   // The document this publish writes: what the rules allow of `before`, and every value they deny
   // back at live.
@@ -248,20 +239,23 @@ export async function resolvePromotedDocument(
   ) as Record<string, unknown>;
   // The pending change judged on its own, with one exemption (`allowedAsProduced`): a plain value
   // the document the publish writes allows, though the draft's own siblings denied it.
-  if (input.pending && permittedPending) {
-    await addPendingDenials(
-      { ...input, live: livePending ?? input.live },
-      permittedPending,
-      persisted,
-      denied
-    );
+  if (judged.pending && permittedPending) {
+    await addPendingDenials(judged, keyed(permittedPending), persisted, denied);
   }
-  const refusals = [...denied].flatMap(path => [
-    ...refusedLeaves(judged, path, credited, livePending),
-    ...(reorderedUnder(path, reordered) && !pathExists(credited, path)
-      ? [path]
-      : []),
-  ]);
+  const refusals = [...denied]
+    .flatMap(path => [
+      ...refusedLeaves(judged, path, keyedCredited),
+      ...(reorderedUnder(path, reordered) && !pathExists(keyedCredited, path)
+        ? [path]
+        : []),
+    ])
+    .map(path =>
+      placedPath(path, [
+        input.pending ?? input.before,
+        input.before,
+        input.live,
+      ])
+    );
   if (refusals.length > 0) refuse(input, refusals);
 
   return persisted;
@@ -882,18 +876,14 @@ function collectDenied(
 function refusedLeaves(
   input: PromotionAccessInput,
   path: string,
-  credited: Record<string, unknown> | undefined,
-  livePending: Record<string, unknown> | undefined
+  credited: Record<string, unknown> | undefined
 ): string[] {
   const leaves = new Set([
     ...leafPaths(valueAt(input.before, path), path),
     ...leafPaths(valueAt(input.live, path), path),
     ...(input.pending ? leafPaths(valueAt(input.pending, path), path) : []),
-    ...(livePending ? leafPaths(valueAt(livePending, path), path) : []),
   ]);
-  return [...leaves].filter(leaf =>
-    isRefusal(input, leaf, credited, livePending)
-  );
+  return [...leaves].filter(leaf => isRefusal(input, leaf, credited));
 }
 
 /**
@@ -925,14 +915,12 @@ function reorderedUnder(path: string, reordered: ReadonlySet<string>): boolean {
 function isRefusal(
   input: PromotionAccessInput,
   leaf: string,
-  credited: Record<string, unknown> | undefined,
-  livePending: Record<string, unknown> | undefined
+  credited: Record<string, unknown> | undefined
 ): boolean {
   if (isStoreBookkeeping(leaf, input.authoredFieldNames)) return false;
   if (pathExists(credited, leaf)) return false;
-  // The pending change against live lined up with it; `before` against live lined up with it.
   const promoted = input.pending ?? input.before;
-  const live = input.pending ? (livePending ?? input.live) : input.live;
+  const live = input.live;
   // A leaf the promoted document lacks and live holds no value at (`undefined` and `null` alike)
   // changes nothing: removing a row or an instance takes only the values it holds.
   return !sameStoredValue(
@@ -942,63 +930,100 @@ function isRefusal(
 }
 
 /**
- * `live` with each list's rows lined up with `before`'s, at every depth (`pairRowsById`, live the
- * stored side): the live row a row of `before` names at that row's index, nothing at a new row's,
- * and each live row `before` no longer names after them all, where its removal is judged. A list
- * whose live rows carry no ids is left in its order, as those pair by place.
+ * `value` with each list whose rows carry ids turned into a record of its rows, keyed `#<id>`
+ * (a row without one, or repeating an id, `#<id>~<n>` or `~<index>`), at every depth, so a path
+ * names a row by its id in every document alike. A list whose rows carry no ids stays a list,
+ * whose rows pair by place.
  */
-function liveLinedUp(
-  live: unknown,
-  before: unknown,
-  path: string,
-  reordered: Set<string>
-): unknown {
-  if (Array.isArray(live) && Array.isArray(before)) {
-    return listLinedUp(live, before, path, reordered);
-  }
-  if (isRecord(live) && isRecord(before)) {
-    const out: Record<string, unknown> = {};
-    for (const key of Object.keys(live)) {
-      const at = path ? `${path}.${key}` : key;
-      assign(
-        out,
-        key,
-        hasOwn(before, key)
-          ? liveLinedUp(live[key], before[key], at, reordered)
-          : live[key]
-      );
+function keyedByRowId(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    if (!value.some(row => rowId(row) !== undefined)) {
+      return value.map(keyedByRowId);
     }
+    const out: Record<string, unknown> = {};
+    value.forEach((row, index) => {
+      const id = rowId(row);
+      let key = id === undefined ? `~${String(index)}` : `#${id}`;
+      for (let n = 2; hasOwn(out, key); n++)
+        key = `#${String(id)}~${String(n)}`;
+      assign(out, key, keyedByRowId(row));
+    });
     return out;
   }
-  return live;
+  if (!isRecord(value)) return value;
+  const out: Record<string, unknown> = {};
+  for (const key of Object.keys(value))
+    assign(out, key, keyedByRowId(value[key]));
+  return out;
 }
 
-/** {@link liveLinedUp} for one list, recording it in `reordered` where its kept rows moved. */
-function listLinedUp(
-  live: readonly unknown[],
-  before: readonly unknown[],
+/**
+ * Record in `reordered`, by its keyed path (`keyedByRowId`), each list whose rows `live` and
+ * `other` both hold sit in another order in each, at every depth.
+ */
+function listsReordered(
+  live: unknown,
+  other: unknown,
   path: string,
   reordered: Set<string>
-): unknown[] {
-  const lineUp = (row: unknown, index: number) =>
-    liveLinedUp(row, before[index], `${path}[${index}]`, reordered);
-  if (!live.some(row => rowId(row) !== undefined)) {
-    return live.map((row, index) =>
-      index < before.length ? lineUp(row, index) : row
+): void {
+  if (Array.isArray(live) && Array.isArray(other)) {
+    const ids = (rows: readonly unknown[]) =>
+      rows.map(rowId).filter((id): id is string => id !== undefined);
+    const inOther = new Set(ids(other));
+    const inLive = new Set(ids(live));
+    const liveOrder = ids(live).filter(id => inOther.has(id));
+    const otherOrder = ids(other).filter(id => inLive.has(id));
+    if (liveOrder.join("\u0000") !== otherOrder.join("\u0000"))
+      reordered.add(path);
+    for (const row of live) {
+      const id = rowId(row);
+      if (id === undefined) continue;
+      const match = other.find(candidate => rowId(candidate) === id);
+      listsReordered(row, match, `${path}.#${id}`, reordered);
+    }
+    return;
+  }
+  if (!isRecord(live) || !isRecord(other)) return;
+  for (const key of Object.keys(live)) {
+    listsReordered(
+      live[key],
+      other[key],
+      path ? `${path}.${key}` : key,
+      reordered
     );
   }
-  const pairs = pairRowsById(live, before);
-  // The kept rows, in `before`'s order, sit in live in another: the list was reordered.
-  const order = pairs.kept.map(([stored]) => stored);
-  if (order.some((stored, at) => at > 0 && stored < order[at - 1])) {
-    reordered.add(path);
+}
+
+/**
+ * A keyed path (`keyedByRowId`) as the place it names, `lines[1].secret`, in the first of
+ * `documents` that holds each row it names; a row none holds keeps its key.
+ */
+function placedPath(path: string, documents: readonly unknown[]): string {
+  let out = "";
+  let at: unknown[] = [...documents];
+  for (const step of path.split(".")) {
+    const id = step.startsWith("#") ? step.slice(1).split("~")[0] : undefined;
+    const index = step.startsWith("~") ? Number(step.slice(1)) : undefined;
+    if (id !== undefined || index !== undefined) {
+      const found = at.map(list =>
+        Array.isArray(list)
+          ? id === undefined
+            ? (index ?? -1)
+            : list.findIndex(row => rowId(row) === id)
+          : -1
+      );
+      const where = found.findIndex(i => i >= 0);
+      out += where >= 0 ? `[${String(found[where])}]` : `.${step}`;
+      at = at.map((list, n) =>
+        Array.isArray(list) && found[n] >= 0 ? list[found[n]] : undefined
+      );
+      continue;
+    }
+    out += out ? `.${step}` : step;
+    at = at.map(node => (isRecord(node) ? node[step] : undefined));
   }
-  const liveOf = new Map(pairs.kept.map(([stored, sent]) => [sent, stored]));
-  const rows = before.map((_, index) => {
-    const at = liveOf.get(index);
-    return at === undefined ? {} : lineUp(live[at], index);
-  });
-  return [...rows, ...pairs.deleted.map(index => live[index])];
+  return out;
 }
 
 /**
@@ -1047,7 +1072,13 @@ async function allowedAsProduced(
   path: string
 ): Promise<boolean> {
   const value = valueAt(input.pending, path);
-  if (path.includes("[") || isRecord(value) || Array.isArray(value)) {
+  // A value inside a list (a path through a row, by place or by id) keeps its own judgment.
+  if (
+    path.includes("[") ||
+    path.includes("#") ||
+    isRecord(value) ||
+    Array.isArray(value)
+  ) {
     return false;
   }
   // A component's field rules are chosen by its type, so a value whose component the publish
