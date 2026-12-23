@@ -47,16 +47,30 @@ const FR_ONLY = "fr-only";
 const EN_ONLY = "en-only";
 const FIELD_BOUND = "field-bound";
 const EVERYWHERE = "everywhere";
-const USERS = [FR_ONLY, EN_ONLY, FIELD_BOUND, EVERYWHERE] as const;
+/** Publishers whose rule reads the language it is asked in alone: one refusing French, one German. */
+const LOCALE_NOT_FR = "locale-not-fr";
+const LOCALE_NOT_DE = "locale-not-de";
+const USERS = [
+  FR_ONLY,
+  EN_ONLY,
+  FIELD_BOUND,
+  EVERYWHERE,
+  LOCALE_NOT_FR,
+  LOCALE_NOT_DE,
+] as const;
 
 /** The update, publish and unpublish rule, told the languages a write involves. */
 function rule(args: {
   user?: { id?: unknown } | null;
+  locale?: string;
   locales?: readonly string[];
 }): boolean {
   const id = args.user?.id;
   const locales = args.locales ?? [];
   if (id === EVERYWHERE || id === FIELD_BOUND) return true;
+  // Keyed on the language the rule is asked in, not on the languages the write involves.
+  if (id === LOCALE_NOT_FR) return args.locale !== "fr";
+  if (id === LOCALE_NOT_DE) return args.locale !== "de";
   if (id === FR_ONLY) return locales.length > 0 && !locales.includes("en");
   if (id === EN_ONLY) return locales.length > 0 && !locales.includes("fr");
   return false;
@@ -333,6 +347,29 @@ describe.each(
           const doc = await documentOf(kind, "draft");
           await route(doc, FR_ONLY, "publish-all", { _overwrite: true });
           expect(await seen(doc, "en")).toBeNull();
+        });
+
+        // A publish of every language asks the rule once in each language: a rule keyed on the
+        // language it is asked in judges French there, and refuses; one refusing a language the
+        // site does not have lets it through.
+        it(`[${reach}] a publisher whose rule refuses the French it is asked in may not publish every language`, async () => {
+          const doc = await documentOf(kind, "draft");
+          const status = await route(doc, LOCALE_NOT_FR, "publish-all", {
+            _overwrite: true,
+          });
+          expect(status).toBe(403);
+          expect(await seen(doc, "en")).toBeNull();
+          expect(await seen(doc, "fr")).toBeNull();
+        });
+
+        it(`[${reach}] control: a publisher whose rule refuses only a language the site does not have publishes every language`, async () => {
+          const doc = await documentOf(kind, "draft");
+          const status = await route(doc, LOCALE_NOT_DE, "publish-all", {
+            _overwrite: true,
+          });
+          expect(status).toBe(200);
+          expect(await seen(doc, "en")).not.toBeNull();
+          expect(await seen(doc, "fr")).not.toBeNull();
         });
 
         it.each(["publish", "publish-all"] as const)(
