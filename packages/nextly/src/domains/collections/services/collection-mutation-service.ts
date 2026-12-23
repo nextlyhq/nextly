@@ -499,6 +499,7 @@ import {
   mayChangeShared,
   namedFieldShapes,
   resolveDraftHold,
+  sharedEditCannotWaitRefusal,
   sharedEditTakingLanguageDownRefusal,
   type SharedEditWhileLive,
   structuredSharesChanged,
@@ -536,12 +537,14 @@ import {
 import {
   decideRewriteCopies,
   draftsBehindLive,
+  eachLanguageJudges,
   fieldRewriteEvent,
   moveRewrittenDraftBases,
   refuseRewriteKeptByFieldRules,
+  type RewriteCopiesDecided,
   rewrittenCopies,
   saveRewrittenDraft,
-  type RewriteCopiesDecided,
+  sharedRewriteJudgedIn,
 } from "../../versions/field-rewrite-copies";
 import { languagesHoldingWorkingDrafts } from "../../versions/held-working-drafts";
 import { sharedConflictAnswered } from "../../versions/left-over-refusal";
@@ -557,6 +560,7 @@ import {
   partsPromoted,
   partsWritten,
   SHARED_DRAFT_SLOT,
+  sharedChangeIn,
   sharedFieldsJudged,
   storePartDrafts,
   translatedWhenSharedChanged,
@@ -689,6 +693,7 @@ import {
   localizedFilterContext,
   type FilterConditionSources,
 } from "../query/filter-condition";
+import { withSystemTextFields } from "../system-text-fields";
 
 import {
   PUBLISH_ALL_LOCALES,
@@ -733,7 +738,6 @@ import type {
 } from "./collection-mutation/going-live";
 import {
   draftUntilLive,
-  sharedFieldsEdited,
   storedLiveOf,
   refuseIfAddressCameSince,
   refuseIfWentLive,
@@ -853,6 +857,7 @@ import {
   languageWithChange,
   type PartsState,
   publishValueIssues,
+  sharedEditsPendingIssues,
 } from "./publish-parts";
 import { requiresEveryLanguage } from "./require-every-language";
 import {
@@ -6878,6 +6883,12 @@ export class CollectionMutationService extends BaseService {
       }
       const denied = await this.rewriteRefusal(params, collection, locale);
       if (denied) return denied;
+      // A shared field's rewrite of a translated entry, judged told every language while another
+      // language is live: asked here, off the transaction's connection.
+      const sharedRewrite =
+        localized && !translated
+          ? await this.sharedRewriteJudgement(params, collection, companion)
+          : undefined;
       // Resolved before the transaction: they take a pooled connection.
       const grants = await this.resolvedGrants(
         params.user,
@@ -6909,6 +6920,7 @@ export class CollectionMutationService extends BaseService {
             staleWrite,
             grants,
             actor,
+            ...(sharedRewrite === undefined ? {} : { sharedRewrite }),
           }),
         undefined,
         loadedRegistryRowOf(collection, { [field.name]: true }, { tries })
@@ -7036,7 +7048,20 @@ export class CollectionMutationService extends BaseService {
       args,
       translatedIn
     );
-    const decided = await this.decideRewriteValues(tx, args, ref, translatedIn);
+    // A shared field's rewrite while another language is live is judged as a publish of the shared
+    // part is; the languages whose field rules judge each copy, or null.
+    const judgedIn = await this.judgeSharedRewriteUnderLock(
+      tx,
+      args,
+      filteredWrites
+    );
+    const decided = await this.decideRewriteValues(
+      tx,
+      args,
+      ref,
+      translatedIn,
+      judgedIn
+    );
     const { liveChanges, drafts } = decided;
     // Whether each language's pending change was already behind the live
     // shared values on a field other than this one, read before the live
@@ -7169,6 +7194,132 @@ export class CollectionMutationService extends BaseService {
   }
 
   /**
+   * How a rewrite of a shared field of a translated entry is judged while a language other than the
+   * default is live, read before the transaction: such a rewrite changes what every language shows,
+   * so it is judged as a publish of the shared part is, the person's update and publish told every
+   * language (null where they allow it, or for the system); and whether the entry's languages keep
+   * a status of their own, which says how to read which are live under the row lock.
+   */
+  private async sharedRewriteJudgement(
+    params: RewriteParams,
+    collection: unknown,
+    companion: CompanionSchema | null | undefined
+  ): Promise<NonNullable<RewriteInTx["sharedRewrite"]>> {
+    return {
+      refusal: params.overrideAccess
+        ? null
+        : await withRuleLanguage(
+            writeLanguagesFor(this.localization, EVERY_LOCALE),
+            () => this.rewriteRefusal(params, collection, undefined)
+          ),
+      languagesKeepStatus:
+        companion?.hasStatus === true &&
+        !(await this.companionLacksStatus(params.collectionName)),
+    };
+  }
+
+  /**
+   * A person's update and, where the collection has a publish lifecycle, publish of the entry,
+   * asked on the locked row in the language the rules are told, so a change since the check before
+   * the transaction cannot move the entry out of a rule's filter and still be written. A rule that
+   * answers a filter has it kept in `filteredWrites`, so the row the rewrite leaves is judged
+   * against it before the transaction commits. Nothing for the system.
+   */
+  private async refuseRewriteUnderLock(
+    tx: TransactionContext,
+    args: RewriteInTx,
+    filteredWrites: FilteredTransactionWrite[],
+    locale: string | undefined
+  ): Promise<void> {
+    const { params } = args;
+    if (params.overrideAccess) return;
+    const operations: FilteredWrite[] =
+      (args.collection as { status?: boolean }).status === true
+        ? ["update", "publish"]
+        : ["update"];
+    for (const operation of operations) {
+      const deniedUnderLock = await this.refusalOfWriteInTransaction(
+        tx,
+        {
+          collectionName: params.collectionName,
+          operation,
+          entryId: params.entryId,
+          user: params.user,
+          overrideAccess: false,
+          routeAuthorized: false,
+          authenticatedScope: params.authenticatedScope,
+          executor: tx.getDrizzle(),
+        },
+        filteredWrites,
+        locale
+      );
+      if (deniedUnderLock) throw errorFromServiceEnvelope(deniedUnderLock);
+    }
+  }
+
+  /**
+   * A rewrite of a shared field, judged under the row lock while a language other than the default
+   * shows the live copy as a publish of the shared part is (`sharedRewriteJudgedIn`): the refusal
+   * asked before the transaction, then the person's update and publish again on the locked row,
+   * told every language. Answers the languages whose field rules judge each copy; null for a
+   * translated field's rewrite, or while the default alone shows it.
+   */
+  private async judgeSharedRewriteUnderLock(
+    tx: TransactionContext,
+    args: RewriteInTx,
+    filteredWrites: FilteredTransactionWrite[]
+  ): Promise<readonly string[] | null> {
+    if (args.sharedRewrite === undefined) return null;
+    const judgedIn = sharedRewriteJudgedIn({
+      showing: await this.languagesShowingLiveOn(tx, args),
+      defaultLocale: this.localization?.defaultLocale,
+      refusal: args.sharedRewrite.refusal,
+    });
+    if (judgedIn !== null) {
+      await withRuleLanguage(
+        writeLanguagesFor(this.localization, EVERY_LOCALE),
+        () => this.refuseRewriteUnderLock(tx, args, filteredWrites, undefined)
+      );
+    }
+    return judgedIn;
+  }
+
+  /**
+   * The languages that show the entry live, as `tx` reads it under the rewrite's row lock: each
+   * whose own status is published, and the default where the entry itself is; where languages
+   * keep no status of their own, every configured language once the entry is published.
+   */
+  private async languagesShowingLiveOn(
+    tx: TransactionContext,
+    args: RewriteInTx
+  ): Promise<string[]> {
+    const { params, tableName } = args;
+    const main = await tx.selectOne<{ status?: unknown }>(tableName, {
+      columns: ["status"],
+      where: { and: [{ column: "id", op: "=", value: params.entryId }] },
+    });
+    const configured = (this.localization?.locales ?? []).map(l => l.code);
+    if (args.sharedRewrite?.languagesKeepStatus !== true) {
+      return main?.status === "published" ? configured : [];
+    }
+    const live = await this.livePartsOn(tx, {
+      collectionName: params.collectionName,
+      entryId: params.entryId,
+      mainStatus: main?.status,
+      companion: await this.fileManager.loadCompanionSchema(
+        params.collectionName,
+        tx.getDrizzle()
+      ),
+    });
+    const defaultLocale = this.localization?.defaultLocale;
+    return configured.filter(
+      locale =>
+        live.languages.includes(locale) ||
+        (locale === defaultLocale && live.shared)
+    );
+  }
+
+  /**
    * Take the entry's row lock and judge the rewrite under it: a person's
    * update rule asked again on the locked row, and the version given against
    * the main row and the languages it names. Answers the entry's translation
@@ -7191,30 +7342,12 @@ export class CollectionMutationService extends BaseService {
     // rule that answers a filter has it kept, so the row the rewrite leaves
     // is judged against it before the transaction commits.
     const filteredWrites: FilteredTransactionWrite[] = [];
-    if (!params.overrideAccess) {
-      const operations: FilteredWrite[] =
-        (args.collection as { status?: boolean }).status === true
-          ? ["update", "publish"]
-          : ["update"];
-      for (const operation of operations) {
-        const deniedUnderLock = await this.refusalOfWriteInTransaction(
-          tx,
-          {
-            collectionName: params.collectionName,
-            operation,
-            entryId: params.entryId,
-            user: params.user,
-            overrideAccess: false,
-            routeAuthorized: false,
-            authenticatedScope: params.authenticatedScope,
-            executor: tx.getDrizzle(),
-          },
-          filteredWrites,
-          translatedIn ?? undefined
-        );
-        if (deniedUnderLock) throw errorFromServiceEnvelope(deniedUnderLock);
-      }
-    }
+    await this.refuseRewriteUnderLock(
+      tx,
+      args,
+      filteredWrites,
+      translatedIn ?? undefined
+    );
     const companion = await this.fileManager.loadCompanionSchema(
       params.collectionName,
       tx.getDrizzle()
@@ -7259,7 +7392,9 @@ export class CollectionMutationService extends BaseService {
     tx: TransactionContext,
     args: RewriteInTx,
     ref: VersionRef,
-    translatedIn: string | null
+    translatedIn: string | null,
+    /** Each language whose field rules judge every copy, for a shared rewrite; null otherwise. */
+    judgedIn: readonly string[] | null
   ): Promise<
     RewriteCopiesDecided & {
       liveBefore: Awaited<
@@ -7275,7 +7410,9 @@ export class CollectionMutationService extends BaseService {
       liveValue: liveBefore.value,
       workingDrafts: await new VersionsRepository(tx).findAllWorkingDrafts(ref),
       allowed: (copy, value, current) =>
-        this.assertRewrittenValueAllowed(tx, args, copy, { value, current }),
+        eachLanguageJudges(judgedIn, () =>
+          this.assertRewrittenValueAllowed(tx, args, copy, { value, current })
+        ),
     });
     return { ...decided, liveBefore };
   }
@@ -8024,21 +8161,33 @@ export class CollectionMutationService extends BaseService {
     > & { locale: string | null }
   ): Promise<SharedComparison & { live: Record<string, unknown> }> {
     const row = args.liveRow ?? {};
+    const fields = this.sharedJudgedFields(args.fields);
     return this.liveSharedDocument(tx, {
       collectionName: args.collectionName,
       entryId: args.entryId,
       tableName: collectionTableName(args.collection, args.collectionName),
-      fields: args.fields,
+      fields,
       // Read by field name whichever way the row spells its columns.
       main: this.deserializeJsonFieldsForSnapshot(
         convertTimestampsToCamelCase({
           ...row,
-          ...inFieldShape(namedFieldShapes(args.fields), row),
+          ...inFieldShape(namedFieldShapes(fields), row),
         }),
-        args.fields
+        fields
       ),
       locale: args.locale,
     });
+  }
+
+  /**
+   * The fields a shared change of an entry is judged on: its declared fields, with the system
+   * `title` and `slug` its rows carry without declaring them (`withSystemTextFields`), which sit
+   * on the shared row, as the parts a held change is kept in place them (`partKeysOf`).
+   */
+  private sharedJudgedFields(
+    fields: readonly FieldDefinition[]
+  ): FieldDefinition[] {
+    return withSystemTextFields(fields);
   }
 
   /**
@@ -8056,7 +8205,7 @@ export class CollectionMutationService extends BaseService {
     // A save of translated values alone changes nothing shared: no live read for it.
     if (
       !mayChangeShared(
-        args.fields,
+        this.sharedJudgedFields(args.fields),
         touched,
         await this.translatedWholeOn(tx, args.collectionName, args.fields)
       )
@@ -8078,7 +8227,10 @@ export class CollectionMutationService extends BaseService {
   ): Set<string> {
     return new Set([
       ...Object.keys(
-        inFieldShape(namedFieldShapes(args.fields), args.save.values)
+        inFieldShape(
+          namedFieldShapes(this.sharedJudgedFields(args.fields)),
+          args.save.values
+        )
       ),
       ...Object.keys(args.save.components),
       ...Object.keys(args.save.manyToMany),
@@ -8112,7 +8264,7 @@ export class CollectionMutationService extends BaseService {
     return (
       draftsKeptByPart() &&
       mayChangeShared(
-        args.fields,
+        this.sharedJudgedFields(args.fields),
         this.keysSaveSends(args),
         await this.translatedWholeOn(tx, args.collectionName, args.fields)
       ) &&
@@ -8148,10 +8300,9 @@ export class CollectionMutationService extends BaseService {
     comparison: SharedComparison & { live: Record<string, unknown> },
     against: { base: Record<string, unknown>; judged: ReadonlySet<string> }
   ): Promise<string[]> {
-    const values = inFieldShape(
-      namedFieldShapes(args.fields),
-      args.save.values
-    );
+    // The system `title` and `slug` included, as the live document is read with them.
+    const fields = this.sharedJudgedFields(args.fields);
+    const values = inFieldShape(namedFieldShapes(fields), args.save.values);
     const touched = this.keysSaveSends(args);
     // The save's own values in the shape the live document is read in, its field groups tagged
     // with their types, as the held save that would keep them shapes them.
@@ -8162,7 +8313,7 @@ export class CollectionMutationService extends BaseService {
           components: args.save.components,
           manyToMany: args.save.manyToMany,
         },
-        args.fields,
+        fields,
         tx
       )
     );
@@ -12434,22 +12585,42 @@ export class CollectionMutationService extends BaseService {
 
           // The value rules judged before the transaction, judged again on the entry as this
           // transaction locked it: a change saved since is what goes live, so it is what they judge.
-          if (valueRulesApply) {
-            const lockedIssues = publishValueIssues(
-              await this.partsStateOf(
-                {
-                  collectionName: params.collectionName,
-                  entryId: params.entryId,
-                  row: preImageRow,
-                  collection: publishCollection as {
-                    localized?: boolean;
-                    fields?: FieldDefinition[];
-                  },
+          // So is whether a change a publish of chosen languages puts live, leaving the shared part
+          // as it is, also edits shared fields (`sharedEditsPendingIssues`), kept whole.
+          const judgesSharedEdits =
+            publishes &&
+            params.parts !== undefined &&
+            !movesShared(params.parts) &&
+            !draftsKeptByPart();
+          if (valueRulesApply || judgesSharedEdits) {
+            const lockedState = await this.partsStateOf(
+              {
+                collectionName: params.collectionName,
+                entryId: params.entryId,
+                row: preImageRow,
+                collection: publishCollection as {
+                  localized?: boolean;
+                  fields?: FieldDefinition[];
                 },
-                tx
-              ),
-              params.parts === undefined ? "all" : [...params.parts.locales]
+                withSharedEdits: judgesSharedEdits,
+              },
+              tx
             );
+            const lockedIssues = [
+              ...(valueRulesApply
+                ? publishValueIssues(
+                    lockedState,
+                    params.parts === undefined
+                      ? "all"
+                      : [...params.parts.locales]
+                  )
+                : []),
+              ...(judgesSharedEdits && params.parts !== undefined
+                ? sharedEditsPendingIssues(lockedState, [
+                    ...params.parts.locales,
+                  ])
+                : []),
+            ];
             if (lockedIssues.length > 0) {
               const refusal = NextlyError.validation({ errors: lockedIssues });
               publishRefused = refusal;
@@ -14226,9 +14397,10 @@ export class CollectionMutationService extends BaseService {
    * shared values too, the shared fields those changes edit against the live row (a later save's
    * value over an earlier one's). Undefined where the publish changes no shared value.
    */
-  private sharedChangeOf(
+  private async sharedChangeOf(
+    tx: TransactionContext,
     args: Parameters<CollectionMutationService["promotionsJudgedOnTx"]>[1]
-  ): Record<string, unknown> | undefined {
+  ): Promise<Record<string, unknown> | undefined> {
     // The changes as the publish resolved them, field by field, which is what it writes: never a
     // stored draft an earlier or later save left with an older copy of a shared value.
     const slot = args.changes.find(
@@ -14236,42 +14408,24 @@ export class CollectionMutationService extends BaseService {
     );
     if (slot !== undefined) return snapshotRecord(slot.snapshot);
     if (draftsKeptByPart()) return undefined;
-    // Translated or shared as the storage keeps each field (`translatedAsStored`): the fields a
-    // group with no name lays out are stored on the row, as top-level ones are, and a relation
-    // kept in a junction is every language's whatever it declares.
-    const translated = translatedAsStored(
-      args.companion?.localizedFields,
-      args.fields
-    ).names;
-    const fields = addressableFieldsOf(args.fields).flatMap(field =>
-      typeof field.name === "string"
-        ? [{ name: field.name, translatable: translated.has(field.name) }]
-        : []
-    );
-    // A many-to-many relation is kept in a junction, not on the row, so its live value is the
-    // stored document's. Both sides are compared as id sets, since a junction keeps no order.
-    const relations = args.manyToManyFields.flatMap(field =>
-      typeof field.name === "string" ? [field.name] : []
-    );
-    const liveDocument =
-      args.storedBefore.get(null) ?? [...args.storedBefore.values()][0];
-    const live: Record<string, unknown> = { ...args.row };
-    for (const name of relations) {
-      if (!Object.hasOwn(live, name)) {
-        live[name] = asIdSet(liveDocument?.[name] ?? []);
-      }
-    }
+    // Each language's whole change judged as a publish of it alone judges it
+    // (`wholeChangeSharedEdits`): on the whole live document, field groups and links included,
+    // and a group or repeater keeping text inside by its shared structure, which a change to its
+    // shared values alters even though its text is the language's.
     const edited: Record<string, unknown> = {};
     for (const change of args.changes) {
       if (change.locale === null) continue;
       const snapshot = snapshotRecord(change.snapshot);
-      const comparable = { ...snapshot };
-      for (const name of relations) {
-        if (Object.hasOwn(comparable, name)) {
-          comparable[name] = asIdSet(comparable[name]);
-        }
-      }
-      for (const name of sharedFieldsEdited(fields, comparable, live)) {
+      for (const name of await this.sharedEditsOfWholeChange(tx, {
+        collectionName: args.collectionName,
+        entryId: args.entryId,
+        row: args.row,
+        fields: args.fields,
+        tableName: args.tableName,
+        companion: args.companion,
+        locale: change.locale,
+        snapshot,
+      })) {
         edited[name] = snapshot[name];
       }
     }
@@ -14291,7 +14445,7 @@ export class CollectionMutationService extends BaseService {
     args: Parameters<CollectionMutationService["promotionsJudgedOnTx"]>[1],
     promotion: NonNullable<LifecycleAllLocalesReady["promotion"]>
   ): Promise<void> {
-    const sharedChange = this.sharedChangeOf(args);
+    const sharedChange = await this.sharedChangeOf(tx, args);
     const grants = promotion.grants;
     // Only a trusted caller skips the field rules, and a caller no field rule could ask: an API
     // key is judged like a person, whether or not a user comes with it.
@@ -14329,9 +14483,6 @@ export class CollectionMutationService extends BaseService {
     const keys = await partKeysOf(args.fields, {
       executor: tx.getDrizzle(),
     });
-    const shared = args.changes.find(
-      change => change.locale === SHARED_DRAFT_SLOT
-    );
     const issues: ValidationIssue[] = [];
     for (const locale of showing) {
       const ownLive = documents.get(locale) ?? live;
@@ -14341,13 +14492,10 @@ export class CollectionMutationService extends BaseService {
           this.promotionAccessIssues(promotion.context, {
             collectionName: args.collectionName,
             entryId: args.storedId,
-            // Kept by part, the change holds its repeaters, groups and field
-            // groups without their text: judged with this language's live text
-            // on them, so no text counts as one it edits.
-            snapshot:
-              draftsKeptByPart() && shared !== undefined
-                ? combinedDraft({}, { shared }, { keys, live: ownLive })
-                : sharedChange,
+            // Its repeaters, groups and field groups by their structure, with
+            // this language's live text on them, so no text counts as one it
+            // edits, whether the change is kept by part or whole.
+            snapshot: sharedChangeIn(sharedChange, { keys, live: ownLive }),
             restoreCtx: promotion.restoreContext,
             live: ownLive,
             user: args.caller.user,
@@ -14457,10 +14605,11 @@ export class CollectionMutationService extends BaseService {
     // The fields every language shares, whose promoted values land beneath
     // each language judged below: those the storage keeps on the shared row
     // (`translatedAsStored`), a group with no name's included.
+    // Translated whole only: a group or repeater keeping text inside holds shared structure too.
     const storedTranslated = translatedAsStored(
       args.companion?.localizedFields,
       args.fields
-    ).names;
+    ).whole;
     const sharedNames = new Set(
       addressableFieldsOf(args.fields).flatMap(field =>
         typeof field.name === "string" && !storedTranslated.has(field.name)
@@ -14473,7 +14622,7 @@ export class CollectionMutationService extends BaseService {
     const sharedPromoted =
       args.caller.parts !== undefined &&
       movesShared(args.caller.parts) &&
-      this.sharedChangeOf(args) !== undefined;
+      (await this.sharedChangeOf(tx, args)) !== undefined;
     await this.assertLanguagesGoLiveValid({
       parts: args.caller.parts,
       ...(sharedPromoted
@@ -15113,24 +15262,25 @@ export class CollectionMutationService extends BaseService {
       snapshot: Record<string, unknown>;
     }
   ): Promise<string[]> {
+    const fields = this.sharedJudgedFields(args.fields);
     const comparison = await this.liveSharedDocument(tx, {
       collectionName: args.collectionName,
       entryId: args.entryId,
       tableName: args.tableName,
-      fields: args.fields,
+      fields,
       // Read by field name whichever way the row spells its columns.
       main: this.deserializeJsonFieldsForSnapshot(
         convertTimestampsToCamelCase({
           ...args.row,
-          ...inFieldShape(namedFieldShapes(args.fields), args.row),
+          ...inFieldShape(namedFieldShapes(fields), args.row),
         }),
-        args.fields
+        fields
       ),
       locale: args.locale,
     });
     return wholeChangeSharedEdits({
       comparison,
-      fields: args.fields,
+      fields,
       // Each container's shape read with the components it places, as the write splits it.
       refs: await withComponentShapes(
         args.companion?.localizedFields ?? [],
@@ -17491,6 +17641,8 @@ export class CollectionMutationService extends BaseService {
     hold: boolean;
     componentSchemas: ComponentSchemas | null;
     draftLocale: string | null;
+    /** See `DraftHoldDecision.refusesSharedEdit`. */
+    refusesSharedEdit: boolean;
   }> {
     const collectionHasStatus =
       (args.collection as { status?: boolean }).status === true;
@@ -17509,7 +17661,7 @@ export class CollectionMutationService extends BaseService {
             args.executor
           )
         : null;
-    const { hold, draftLocale } = resolveDraftHold({
+    const { hold, draftLocale, refusesSharedEdit } = resolveDraftHold({
       collectionHasStatus,
       draftsVersioningEnabled: versionsConfig?.drafts?.enabled === true,
       documentLocalized,
@@ -17522,7 +17674,7 @@ export class CollectionMutationService extends BaseService {
       requestLocale: args.requestLocale,
       defaultLocale: this.localization?.defaultLocale ?? null,
     });
-    return { hold, componentSchemas, draftLocale };
+    return { hold, componentSchemas, draftLocale, refusesSharedEdit };
   }
 
   /** The live document a held save leaves in place, at a draft's shape. */
@@ -20660,7 +20812,7 @@ export class CollectionMutationService extends BaseService {
               },
               draftLocale: draftLocaleKey,
             }));
-          storeAsWorkingDraft = resolveDraftHold({
+          const holdDecision = resolveDraftHold({
             collectionHasStatus,
             draftsVersioningEnabled: versionsConfig?.drafts?.enabled === true,
             documentLocalized,
@@ -20672,7 +20824,25 @@ export class CollectionMutationService extends BaseService {
             continuesHeldDraft,
             requestLocale: params.locale ?? null,
             defaultLocale: this.localization?.defaultLocale ?? null,
-          }).hold;
+          });
+          // Server code's own save may write it: it is trusted to publish every language.
+          if (
+            holdDecision.refusesSharedEdit &&
+            !(params.overrideAccess === true && !params.routeAuthorized)
+          ) {
+            throw sharedEditCannotWaitRefusal({
+              collection: params.collectionName,
+              entryId: params.entryId,
+            });
+          }
+          storeAsWorkingDraft = holdDecision.hold;
+          // Whether this write promotes the held change: the one answer the promotion below and
+          // the shared-part check that judges what it promotes both read. A document that can
+          // keep no pending change promotes none, a draft left from before included.
+          const promotesHeldDraft =
+            promotePossible &&
+            promoteRestoreCtx !== null &&
+            !storeAsWorkingDraft;
           // A publish of one language that carries a shared change, in what it sends or in the
           // held shared part it puts live, is judged as a publish of the shared part too.
           // The default language's publish is asked so only while another language is live: its
@@ -20689,23 +20859,24 @@ export class CollectionMutationService extends BaseService {
                   languageWritten
                 )))) &&
             (changesLiveShared ||
-              (await this.promotedDraftChangesShared(tx, {
-                collection,
-                collectionName: params.collectionName,
-                entryId: params.entryId,
-                fields,
-                draftLocale: draftLocaleKey,
-                liveRow: preUpdateRow as Record<string, unknown> | undefined,
-                locale: localizedUpdate?.writeLocale ?? params.locale,
-                // The publish's own values win over the draft's, as its promotion writes them.
-                save: {
-                  values: finalData,
-                  components: componentFieldData,
-                  manyToMany: manyToManyData,
-                },
-                componentSchemas: splitComponentSchemas,
-                liveShared,
-              })))
+              (promotesHeldDraft &&
+                (await this.promotedDraftChangesShared(tx, {
+                  collection,
+                  collectionName: params.collectionName,
+                  entryId: params.entryId,
+                  fields,
+                  draftLocale: draftLocaleKey,
+                  liveRow: preUpdateRow as Record<string, unknown> | undefined,
+                  locale: localizedUpdate?.writeLocale ?? params.locale,
+                  // The publish's own values win over the draft's, as its promotion writes them.
+                  save: {
+                    values: finalData,
+                    components: componentFieldData,
+                    manyToMany: manyToManyData,
+                  },
+                  componentSchemas: splitComponentSchemas,
+                  liveShared,
+                }))))
           ) {
             if (sharedPublishRefusal) {
               transitionDeniedResult = sharedPublishRefusal;
@@ -20930,7 +21101,7 @@ export class CollectionMutationService extends BaseService {
           // A save held as a working draft promotes nothing: it names a status only where it also
           // changes a shared value, which waits (`changesLiveShared`), and folding the draft
           // there would store it and then consume it.
-          if (promotePossible && promoteRestoreCtx && !storeAsWorkingDraft) {
+          if (promotesHeldDraft && promoteRestoreCtx) {
             const promoteRef = {
               scopeKind: "collection" as const,
               scopeSlug: params.collectionName,
@@ -21912,10 +22083,14 @@ export class CollectionMutationService extends BaseService {
               // sidecar and a later publish would promote it over the restored
               // content. A restore deliberately does not fold the sidecar, so drop
               // it here. A no-op when none exists; a restore to `published` keeps
-              // the invariant and is left untouched.
+              // the invariant and is left untouched. A restore held as the working
+              // draft (it changes a shared value while a language is live) left
+              // the live row as it was, and the draft it just stored is the
+              // restore itself: kept, never dropped.
               if (
                 isRestoreWrite &&
                 splitEnabled &&
+                !storeAsWorkingDraft &&
                 transitionNextStatus !== undefined &&
                 transitionNextStatus !== "published"
               ) {
@@ -28467,6 +28642,7 @@ export class CollectionMutationService extends BaseService {
         hold: storeAsWorkingDraft,
         componentSchemas: splitComponentSchemas,
         draftLocale,
+        refusesSharedEdit,
       } = await this.resolveWorkingDraftHold({
         collection,
         fields,
@@ -28499,6 +28675,16 @@ export class CollectionMutationService extends BaseService {
         // Inside the caller-owned transaction.
         executor: tx.getDrizzle(),
       });
+      // Server code's own save may write it: it is trusted to publish every language.
+      if (
+        refusesSharedEdit &&
+        !(params.overrideAccess === true && !params.routeAuthorized)
+      ) {
+        throw sharedEditCannotWaitRefusal({
+          collection: params.collectionName,
+          entryId,
+        });
+      }
 
       // The same split the single-entry update performs, for the same reason
       // the create path above needs one: a localized collection's translatable
