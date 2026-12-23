@@ -5221,7 +5221,8 @@ function holdRefusalOf(error: unknown): unknown {
 /**
  * The count of what `save` deletes, checked in the file that deletes it: built from the fields
  * before and after it and the counts the person confirmed (`deletionHoldOf`); undefined where the
- * save carries none.
+ * save carries none. The columns its planned moves carry (`movedColumnsOf`) are kept, not counted:
+ * the collection editor confirms a moved field's count with the deletions, and a move deletes none.
  */
 function deletionHoldOfSave(
   deps: CollectionSaveDeps,
@@ -5235,6 +5236,11 @@ function deletionHoldOfSave(
     previous: (save.previous?.fields ?? []) as unknown as FieldDefinition[],
     next: (save.entity?.fields ?? []) as unknown as FieldDefinition[],
     renamed: save.renamedFields,
+    // Planned only where there are counts to hold: without them nothing is compared.
+    moved:
+      save.confirmedDeletions === undefined
+        ? []
+        : movedColumnsOf(deps, save, table),
     confirmed: save.confirmedDeletions,
     // Where the kind keeps a removed many-to-many's values: a field group in its own row.
     builtBy: SAVE_KINDS[save.kind ?? "collection"].builtBy,

@@ -269,7 +269,7 @@ interface Executes {
  * A field is removed where its column goes: the fields stored on the row (`fieldsStoredOnRow`, so
  * a field inside a group with no name counts as the row's own) in a column before the save and in
  * none after it, whether gone or changed to a shape with no column, apart from those the save
- * renames (`renamed`), whose values the save keeps.
+ * renames (`renamed`) or moves (`moved`), whose values the save keeps.
  */
 export function deletionHoldOf(args: {
   dialect: SupportedDialect;
@@ -280,6 +280,12 @@ export function deletionHoldOf(args: {
   next: readonly FieldDefinition[];
   /** The fields the save renames, by name before and after: kept, with their values. */
   renamed?: ReadonlyArray<{ from: string; to: string }>;
+  /**
+   * The row columns the save's moves carry to another place before they go (`movedColumnsOf`):
+   * kept, with their values, so a moved field is never held to a count of values it deletes. The
+   * review lists such a field among the removed, with its count, as it compares fields by place.
+   */
+  moved?: readonly string[];
   confirmed: readonly ConfirmedDeletion[] | undefined;
   /** The generator that built the entity's table (`storedOnTheRow`); a collection's by default. */
   builtBy?: ColumnOrigin;
@@ -320,7 +326,10 @@ export function deletionHoldOf(args: {
         !before.has(rename.to)
     )
     .map(rename => rename.from);
-  const kept = new Set([...after, ...renamedAway]);
+  // A moved column's values are copied to the field's new place by the save's own statements, so
+  // its column going deletes none of them.
+  const moved = (args.moved ?? []).map(columnOf);
+  const kept = new Set([...after, ...renamedAway, ...moved]);
   // The links a many-to-many's link table holds go with it where the save removes the field, or
   // keeps it by name but moves its links out of the table or to another: counted in that table, as
   // a column's values are counted in their column. Which ones go is the save's own decision

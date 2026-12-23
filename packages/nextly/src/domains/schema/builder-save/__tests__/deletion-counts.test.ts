@@ -11,6 +11,8 @@
  * - one that ignores the save's renames compares a renamed field, whose values the save keeps, and
  *   refuses the save when it holds any; one that takes every rename answer as a rename skips a
  *   field whose answer names no field after the save, and whose column goes;
+ * - one that ignores the save's moves compares a field moved into a group, whose column goes but
+ *   whose values the save copies first, and refuses the save on a count of values it keeps;
  * - one that keeps every field whose name stays misses a field changed to a shape with no column
  *   (a relationship made many-to-many, a field made virtual), whose column goes;
  * - one that places a translatable field by the entity's own setting alone reads the main table
@@ -117,6 +119,28 @@ describe("the fields a save that removes fields compares", () => {
     });
 
     expect(hold).toBeUndefined();
+  });
+
+  it("leaves out a field the save moves, and still compares one it deletes beside it", async () => {
+    const meta = {
+      name: "meta",
+      type: "group",
+      fields: [text("views")],
+    } as unknown as FieldDefinition;
+    const hold = deletionHoldOf({
+      dialect: "sqlite",
+      tableName: "dc_notes",
+      localized: false,
+      previous: [text("label"), text("views"), text("old")],
+      next: [text("label"), meta],
+      moved: ["views"],
+      confirmed: [],
+    });
+
+    expect(hold).toBeDefined();
+    expect(await refusedFields(hold!.compare(countingSqlite(2)))).toEqual([
+      "fields.old",
+    ]);
   });
 
   // A many-to-many keeps its links in a link table, which a save drops where it removes the field,
