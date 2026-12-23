@@ -246,8 +246,12 @@ export interface TrashSelection {
   purgeDueBy?: Date;
 }
 
-/** The where clause of `selection`; undefined for the whole trash. */
-function whereOf(selection: TrashSelection): WhereClause | undefined {
+/**
+ * The where clause of `selection`; undefined for the whole trash. Shared with
+ * the write that takes one entry's records out (`findTrashedForWrite`), so a
+ * record of a collection made again under the slug is told apart one way.
+ */
+export function whereOf(selection: TrashSelection): WhereClause | undefined {
   const and: NonNullable<WhereClause["and"]> = [];
   if (selection.collections !== undefined) {
     and.push({
