@@ -4,7 +4,10 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { holdsNothingUncompared } from "../discard-shared-edits";
+import {
+  discardSharedEdits,
+  holdsNothingUncompared,
+} from "../discard-shared-edits";
 
 describe("holdsNothingUncompared", () => {
   const LINES = {
@@ -65,5 +68,40 @@ describe("holdsNothingUncompared", () => {
         input
       )
     ).toBe(false);
+  });
+});
+
+describe("discardSharedEdits", () => {
+  // Broken by judging a value put back on no document, which passes it unjudged.
+  it("refuses a discard kept by part where no language is configured", async () => {
+    await expect(
+      discardSharedEdits({} as never, {} as never, {
+        ref: { scopeKind: "collection", scopeSlug: "pages", entryId: "1" },
+        locale: "fr",
+        pending: { sharedFlag: "held" },
+        own: undefined,
+        comparison: {
+          live: { sharedFlag: "live" },
+          shared: ["sharedFlag"],
+          views: {},
+          byHand: new Set(),
+        },
+        languageLive: { sharedFlag: "live" },
+        fields: [{ name: "sharedFlag", type: "text" }],
+        refs: [],
+        createdBy: null,
+        rulesIn: () => () => Promise.resolve(),
+        byPart: {
+          sharedRow: {} as never,
+          keys: {
+            language: new Set(),
+            shared: new Set(["sharedFlag"]),
+            structured: new Map(),
+          },
+          languages: [],
+          removeSharedDraft: () => Promise.resolve(),
+        },
+      })
+    ).rejects.toMatchObject({ code: "CONFLICT" });
   });
 });

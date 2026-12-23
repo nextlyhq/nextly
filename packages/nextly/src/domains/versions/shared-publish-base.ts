@@ -609,8 +609,11 @@ export async function writableOnEvery(
   // Of these fields, those every document's rules leave as they were, judged on copies so a rule
   // that changes what it is handed changes nothing it is compared with.
   const passing = async (fields: readonly string[]) => {
+    const documents = documentsFor(fields);
+    // No document to judge them on: none passes, rather than every one unjudged.
+    if (documents.length === 0) return [];
     const left = new Set(fields);
-    for (const document of documentsFor(fields)) {
+    for (const document of documents) {
       const data = structuredClone(document.data);
       await document.applyWriteRules(data);
       for (const name of fields) {

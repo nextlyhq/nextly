@@ -8,6 +8,7 @@
 
 import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 
+import { NextlyError } from "../../errors";
 import { ruleDocuments } from "../../shared/lib/rule-documents";
 import {
   splitSharedStructure,
@@ -119,6 +120,16 @@ export async function discardSharedEdits(
       versionNo: null,
       removed: false,
     };
+  }
+  // Kept by part, a value put back is judged in every language that shows the shared part: with
+  // none configured there is no document to judge it on, and nothing is put back unjudged.
+  if (input.byPart && input.byPart.languages.length === 0) {
+    throw NextlyError.conflict({
+      reason: "state",
+      message:
+        "No languages are configured, so the shared changes can't be judged where they show.",
+      logContext: { reason: "discard-shared-no-languages" },
+    });
   }
   const pending = input.pending;
   const editsIn = (change: Record<string, unknown>) =>
