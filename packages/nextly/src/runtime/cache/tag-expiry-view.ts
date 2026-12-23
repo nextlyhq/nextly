@@ -605,24 +605,27 @@ function forgetSupersededRecords(view: ViewState, now: number): void {
 
 /**
  * Asks the ledger, and the stale marks beside it, about `tags`: both tables by
- * key, at once, as one bounded call, so a refresh costs two primary-key reads
- * and no more time than the slower of them. A stale marks read that fails
- * leaves what was known of the marks, without failing the expiries read
- * beside it.
+ * key, one after the other, as one bounded call. A lookup so holds at most one
+ * of the database's connections at a time, as it did with the ledger alone:
+ * a site on a pool of one or two connections, as serverless functions often
+ * are, keeps the rest for its own queries, and a refresh costs one more
+ * primary-key read rather than one more connection. A stale marks read that
+ * fails leaves what was known of the marks, without failing the expiries read
+ * before it; an expiries read that fails asks the marks nothing.
  */
 function askLedger(view: ViewState, ledger: TagExpiryLedger, tags: string[]) {
   const marks = view.staleMarks;
-  return withinLedgerBound(view, "lookup", () =>
-    Promise.all([
-      ledger.expiriesOf(tags),
+  return withinLedgerBound(view, "lookup", async () => {
+    const expiries = await ledger.expiriesOf(tags);
+    const markLookup =
       marks === undefined
         ? undefined
-        : marks.marksOf(tags).catch((error: unknown) => {
+        : await marks.marksOf(tags).catch((error: unknown) => {
             warnOnce("the cache tag stale marks could not be read", error);
             return MARKS_UNREAD;
-          }),
-    ])
-  );
+          });
+    return [expiries, markLookup] as const;
+  });
 }
 
 /** What {@link askLedger} answers when both reads answered in time. */
@@ -673,8 +676,8 @@ function rememberAnswered(
 ): void {
   const finishedAt = Date.now();
   // A read that found no rows carries no clock to learn from. Each read that
-  // found one gives a lower bound, and the two ran together, so the larger is
-  // the tighter.
+  // found one gives a lower bound on the offset as this answer arrives (its
+  // statement ran before then), so the larger is the tighter.
   const marksRead = markLookup === MARKS_UNREAD ? undefined : markLookup?.now;
   const read = Math.max(expiries?.now ?? -Infinity, marksRead ?? -Infinity);
   if (Number.isFinite(read)) view.lowerOffsetMs = read - finishedAt;

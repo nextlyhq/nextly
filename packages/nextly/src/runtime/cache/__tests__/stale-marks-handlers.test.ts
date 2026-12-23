@@ -320,3 +320,49 @@ describe("another instance's mark on a clock ahead of this process's", () => {
     expect(await useCacheRead("k")).toBe("fresh");
   });
 });
+
+describe("a lookup of the expiries and the stale marks", () => {
+  it("reads one table after the other, so it never holds two connections at once", async () => {
+    const ledger = memoryLedger();
+    const marks = memoryStaleMarks();
+    let inFlight = 0;
+    let most = 0;
+    const order: string[] = [];
+    // Each read counts as holding a connection from its start until it
+    // answers, a few turns later; two reads started together would overlap.
+    const counted =
+      <A extends unknown[], R>(
+        name: string,
+        read: (...args: A) => Promise<R>
+      ) =>
+      async (...args: A): Promise<R> => {
+        inFlight += 1;
+        most = Math.max(most, inFlight);
+        order.push(name);
+        try {
+          await Promise.resolve();
+          await Promise.resolve();
+          return await read(...args);
+        } finally {
+          inFlight -= 1;
+        }
+      };
+    publishTagExpiryLedger(
+      {
+        ...ledger.ledger,
+        expiriesOf: counted("expiries", ledger.ledger.expiriesOf),
+      },
+      { ...marks.store, marksOf: counted("marks", marks.store.marksOf) }
+    );
+    marks.markElsewhere("posts", 60_000);
+    // Filled after the mark, so it reads as fresh once both tables answer.
+    vi.advanceTimersByTime(1);
+    await HANDLERS["use cache"].fill("k", ["posts"]);
+    vi.advanceTimersByTime(TAG_LOOKUP_TTL_MS);
+
+    expect(await useCacheRead("k")).toBe("fresh");
+    // Both tables asked at the fill and again at the read, never together.
+    expect(order).toEqual(["expiries", "marks", "expiries", "marks"]);
+    expect(most).toBe(1);
+  });
+});
