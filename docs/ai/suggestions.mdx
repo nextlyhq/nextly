@@ -62,6 +62,8 @@ An accept is written into the field **as that person's own save**, through the o
 
 A person who could edit the entry when the suggestion was made but no longer can is refused, and the suggestion still waits. Accepting needs no AI permission: it is the person's own edit, judged by their right to edit the content. Two accepts at once write once; the second is told the suggestion was already decided.
 
+The save and the accept stand or fall together: the person's save, the suggestion marked accepted, the run's ledger row and the record of what made the version are written in one transaction, so an accept that fails part-way leaves nothing saved and the suggestion still open.
+
 ### When the field changed
 
 When the field changed after the suggestion was made, the suggestion is **outdated**, and is accepted only once the person has seen the field's current value beside it. `GET /suggestions/:id` answers the suggestion with the field's current value and that value's hash (`currentHash`); the accept then hands back the hash the person was shown:
@@ -71,7 +73,7 @@ POST /admin/api/plugins/@nextlyhq/plugin-ai/suggestions/<id>/accept
 { "seenHash": "<currentHash>" }
 ```
 
-An accept of an outdated suggestion with no hash, or with a stale one, is refused (`409`), and the refusal doesn't include the current hash. The accept is also made against the entry version the person read, so a save made in between fails as stale rather than being written over.
+An accept of an outdated suggestion with no hash, or with a stale one, is refused (`409`), and the refusal doesn't include the current hash. The accept is also made against the entry version the person read, so a save made in between is refused (`409`, "This entry changed while the suggestion was being accepted, so nothing was saved.") rather than written over.
 
 ### Dismissing
 
