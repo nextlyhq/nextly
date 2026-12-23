@@ -48,7 +48,11 @@ that sends content somewhere new, declare the email with `defineSuperAdminEmail`
 experimental.
 
 ```ts
-import { defineSuperAdminEmail, definePlugin } from "@nextlyhq/plugin-sdk";
+import {
+  defineSuperAdminEmail,
+  definePlugin,
+  type PluginContext,
+} from "@nextlyhq/plugin-sdk";
 
 const PROVIDERS_CHANGED = defineSuperAdminEmail({
   event: "providers-changed",
@@ -62,23 +66,30 @@ export const myPlugin = definePlugin({
   version: "1.0.0",
   nextly: "*",
   contributes: { superAdminEmails: [PROVIDERS_CHANGED] },
-  async init(ctx) {
-    const result = await ctx.notify?.superAdmins({
-      event: PROVIDERS_CHANGED,
-      subject: "AI providers changed",
-      body: "Added: Mistral (mistral)",
-      dedupeKey: "provider-set:7",
-      adminPath: "/admin/settings/activity-log",
-    });
-    if (result?.status === "invalid") ctx.logger.warn(result.problem);
-  },
 });
+
+// Called by your own code when it sees the change happen, with a key that
+// names that one change, so the same change is never emailed twice.
+async function providersChanged(
+  ctx: PluginContext,
+  change: { generation: number; added: string[] }
+) {
+  const result = await ctx.notify?.superAdmins({
+    event: PROVIDERS_CHANGED,
+    subject: "AI providers changed",
+    body: `Added: ${change.added.join(", ")}`,
+    dedupeKey: `provider-set:${change.generation}`,
+    adminPath: "/admin/settings/activity-log",
+  });
+  if (result?.status === "invalid") ctx.logger.warn(result.problem);
+}
 ```
 
 Core sends it, and enforces each of these rules itself:
 
-- **Declared events only.** `event` is the declaration, so a name you never declared doesn't
-  compile. The site's start refuses more than 5 events, an event declared twice, a missing or
+- **Declared events only.** `event` is the declaration, so a bare event name doesn't compile. A
+  declaration you left out of `contributes.superAdminEmails` compiles, and is refused when sent
+  (`invalid` with `undeclared-event`). The site's start refuses more than 5 events, an event declared twice, a missing or
   multi-line `label` or `why`, and a `perDay` outside 1 to 3.
 - **Production only.** Nothing is sent, counted or written while the site isn't production, or
   is held (for example, running on a copied database).
@@ -95,12 +106,15 @@ Core sends it, and enforces each of these rules itself:
   is refused.
 - **No links but core's own.** A URL, `www.`, an email address or a host name other than the
   site's own is refused (file names such as `nextly.config.ts` are fine). Pass `adminPath`, a
-  path under `/admin/`, and core adds the one link, on the site's own address.
+  path under `/admin/`, and core adds the one link, on the site's own address. Where core knows no
+  public address for the site, as in a background job with neither `NEXT_PUBLIC_APP_URL` nor a
+  Vercel production address, the email goes without the link; set `NEXT_PUBLIC_APP_URL` and it
+  always has one.
 
 It never throws: the result is `queued`, `skipped` (with why), `refused` (rate-limited, with when
 to try again), `invalid` (your mistake, by code) or `unavailable`. Call it outside any
-transaction. Owners can turn each of your emails off; `GET /api/plugin-super-admin-emails` lists
-them and `PATCH` turns one off or on. List the same emails in your package's declaration under
+transaction. Owners can turn each of your emails off: `GET /api/plugin-super-admin-emails` lists
+them and `PATCH` turns one off or on. The Settings screen for it follows in a later release. List the same emails in your package's declaration under
 `access.superAdminEmails` (`event`, `label`, `why`), so `nextly plugins add` shows them before
 your plugin is installed.
 
