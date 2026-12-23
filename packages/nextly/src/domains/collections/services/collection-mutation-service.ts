@@ -557,6 +557,7 @@ import {
   partsPromoted,
   partsWritten,
   SHARED_DRAFT_SLOT,
+  sharedChangeIn,
   sharedFieldsJudged,
   storePartDrafts,
   translatedWhenSharedChanged,
@@ -727,7 +728,6 @@ import type {
 } from "./collection-mutation/going-live";
 import {
   draftUntilLive,
-  sharedFieldsEdited,
   storedLiveOf,
   refuseIfAddressCameSince,
   refuseIfWentLive,
@@ -13905,9 +13905,10 @@ export class CollectionMutationService extends BaseService {
    * shared values too, the shared fields those changes edit against the live row (a later save's
    * value over an earlier one's). Undefined where the publish changes no shared value.
    */
-  private sharedChangeOf(
+  private async sharedChangeOf(
+    tx: TransactionContext,
     args: Parameters<CollectionMutationService["promotionsJudgedOnTx"]>[1]
-  ): Record<string, unknown> | undefined {
+  ): Promise<Record<string, unknown> | undefined> {
     // The changes as the publish resolved them, field by field, which is what it writes: never a
     // stored draft an earlier or later save left with an older copy of a shared value.
     const slot = args.changes.find(
@@ -13915,42 +13916,24 @@ export class CollectionMutationService extends BaseService {
     );
     if (slot !== undefined) return snapshotRecord(slot.snapshot);
     if (draftsKeptByPart()) return undefined;
-    // Translated or shared as the storage keeps each field (`translatedAsStored`): the fields a
-    // group with no name lays out are stored on the row, as top-level ones are, and a relation
-    // kept in a junction is every language's whatever it declares.
-    const translated = translatedAsStored(
-      args.companion?.localizedFields,
-      args.fields
-    ).names;
-    const fields = addressableFieldsOf(args.fields).flatMap(field =>
-      typeof field.name === "string"
-        ? [{ name: field.name, translatable: translated.has(field.name) }]
-        : []
-    );
-    // A many-to-many relation is kept in a junction, not on the row, so its live value is the
-    // stored document's. Both sides are compared as id sets, since a junction keeps no order.
-    const relations = args.manyToManyFields.flatMap(field =>
-      typeof field.name === "string" ? [field.name] : []
-    );
-    const liveDocument =
-      args.storedBefore.get(null) ?? [...args.storedBefore.values()][0];
-    const live: Record<string, unknown> = { ...args.row };
-    for (const name of relations) {
-      if (!Object.hasOwn(live, name)) {
-        live[name] = asIdSet(liveDocument?.[name] ?? []);
-      }
-    }
+    // Each language's whole change judged as a publish of it alone judges it
+    // (`wholeChangeSharedEdits`): on the whole live document, field groups and links included,
+    // and a group or repeater keeping text inside by its shared structure, which a change to its
+    // shared values alters even though its text is the language's.
     const edited: Record<string, unknown> = {};
     for (const change of args.changes) {
       if (change.locale === null) continue;
       const snapshot = snapshotRecord(change.snapshot);
-      const comparable = { ...snapshot };
-      for (const name of relations) {
-        if (Object.hasOwn(comparable, name)) {
-          comparable[name] = asIdSet(comparable[name]);
-        }
-      }
-      for (const name of sharedFieldsEdited(fields, comparable, live)) {
+      for (const name of await this.sharedEditsOfWholeChange(tx, {
+        collectionName: args.collectionName,
+        entryId: args.entryId,
+        row: args.row,
+        fields: args.fields,
+        tableName: args.tableName,
+        companion: args.companion,
+        locale: change.locale,
+        snapshot,
+      })) {
         edited[name] = snapshot[name];
       }
     }
@@ -13970,7 +13953,7 @@ export class CollectionMutationService extends BaseService {
     args: Parameters<CollectionMutationService["promotionsJudgedOnTx"]>[1],
     promotion: NonNullable<LifecycleAllLocalesReady["promotion"]>
   ): Promise<void> {
-    const sharedChange = this.sharedChangeOf(args);
+    const sharedChange = await this.sharedChangeOf(tx, args);
     const grants = promotion.grants;
     // Only a trusted caller skips the field rules, and a caller no field rule could ask: an API
     // key is judged like a person, whether or not a user comes with it.
@@ -14008,9 +13991,6 @@ export class CollectionMutationService extends BaseService {
     const keys = await partKeysOf(args.fields, {
       executor: tx.getDrizzle(),
     });
-    const shared = args.changes.find(
-      change => change.locale === SHARED_DRAFT_SLOT
-    );
     const issues: ValidationIssue[] = [];
     for (const locale of showing) {
       const ownLive = documents.get(locale) ?? live;
@@ -14020,13 +14000,10 @@ export class CollectionMutationService extends BaseService {
           this.promotionAccessIssues(promotion.context, {
             collectionName: args.collectionName,
             entryId: args.storedId,
-            // Kept by part, the change holds its repeaters, groups and field
-            // groups without their text: judged with this language's live text
-            // on them, so no text counts as one it edits.
-            snapshot:
-              draftsKeptByPart() && shared !== undefined
-                ? combinedDraft({}, { shared }, { keys, live: ownLive })
-                : sharedChange,
+            // Its repeaters, groups and field groups by their structure, with
+            // this language's live text on them, so no text counts as one it
+            // edits, whether the change is kept by part or whole.
+            snapshot: sharedChangeIn(sharedChange, { keys, live: ownLive }),
             restoreCtx: promotion.restoreContext,
             live: ownLive,
             user: args.caller.user,
@@ -14136,10 +14113,11 @@ export class CollectionMutationService extends BaseService {
     // The fields every language shares, whose promoted values land beneath
     // each language judged below: those the storage keeps on the shared row
     // (`translatedAsStored`), a group with no name's included.
+    // Translated whole only: a group or repeater keeping text inside holds shared structure too.
     const storedTranslated = translatedAsStored(
       args.companion?.localizedFields,
       args.fields
-    ).names;
+    ).whole;
     const sharedNames = new Set(
       addressableFieldsOf(args.fields).flatMap(field =>
         typeof field.name === "string" && !storedTranslated.has(field.name)
@@ -14152,7 +14130,7 @@ export class CollectionMutationService extends BaseService {
     const sharedPromoted =
       args.caller.parts !== undefined &&
       movesShared(args.caller.parts) &&
-      this.sharedChangeOf(args) !== undefined;
+      (await this.sharedChangeOf(tx, args)) !== undefined;
     await this.assertLanguagesGoLiveValid({
       parts: args.caller.parts,
       ...(sharedPromoted

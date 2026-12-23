@@ -22,11 +22,10 @@ import {
 } from "../../schema/services/field-column-descriptor";
 import type { LocalizedFieldRef } from "../companion-join";
 import {
-  hasTranslationColumn,
-  keepsTranslationsInside,
   placesComponent,
   shapeBeforeComponents,
   type StructuredField,
+  translationColumnOf,
 } from "../shared-structure";
 
 import { buildCompanionRuntimeTable } from "./companion-registration";
@@ -107,25 +106,28 @@ export function localizedFieldRefs(
   );
   // A field translated whole, and a repeater or group keeping translations inside, whose ref
   // carries what it translates there, so a read assembles it and a write splits it.
-  return fields
-    .filter(field => hasTranslationColumn(field, true))
-    .map(field => {
-      // Null for a field translated whole: a container marked so keeps no shape. A container
-      // placing a component keeps its definition too, for its shape to be read again with the
-      // component's fields (`withComponentShapes`).
-      const keepsInside = keepsTranslationsInside(field, true);
-      const shape = keepsInside ? shapeBeforeComponents(field) : null;
-      return {
+  return fields.flatMap(field => {
+    // The column the field has there: the one answer every judgement of a translated value reads
+    // too (`translationColumnOf`).
+    const column = translationColumnOf(field);
+    if (column === null) return [];
+    // Null for a field translated whole: a container marked so keeps no shape. A container
+    // placing a component keeps its definition too, for its shape to be read again with the
+    // component's fields (`withComponentShapes`).
+    const shape = column.keepsInside ? shapeBeforeComponents(field) : null;
+    return [
+      {
         name: field.name,
         column: toColumn(field.name),
         ...(unique.has(field.name) ? { unique: true } : {}),
         ...(json.has(field.name) ? { json: true } : {}),
         ...(shape ? { sharedStructure: shape } : {}),
-        ...(keepsInside && placesComponent(field)
+        ...(column.keepsInside && placesComponent(field)
           ? { placingComponents: field }
           : {}),
-      };
-    });
+      },
+    ];
+  });
 }
 
 /**

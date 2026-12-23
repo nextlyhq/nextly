@@ -15,11 +15,7 @@
 
 import { usesJunctionTable } from "../schema/field-rules";
 
-import {
-  hasTranslationColumn,
-  keepsTranslationsInside,
-  type StructuredField,
-} from "./shared-structure";
+import { translationColumnOf } from "./shared-structure";
 
 /** A field of the translations table, as a companion schema lists it (`localizedFields`). */
 export interface TranslationColumnRef {
@@ -79,14 +75,12 @@ export function translationColumnsOf(
   fields: readonly unknown[]
 ): TranslationColumnRef[] {
   return fields.flatMap(field => {
-    const { name } = field as { name?: unknown };
-    if (typeof name !== "string" || name === "") return [];
-    const structured = field as StructuredField & { name: string };
-    if (!hasTranslationColumn(structured, true)) return [];
+    const column = translationColumnOf(field);
+    if (column === null) return [];
     return [
-      keepsTranslationsInside(structured, true)
-        ? { name, sharedStructure: true }
-        : { name },
+      column.keepsInside
+        ? { name: column.name, sharedStructure: true }
+        : { name: column.name },
     ];
   });
 }

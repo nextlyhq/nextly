@@ -8,7 +8,6 @@ import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 import type { FieldDefinition } from "@nextly/schemas/dynamic-collections";
 
 import { NextlyError } from "../../../../errors";
-import { toSnakeCase } from "../../../../shared/lib/case-conversion";
 import type { IssueReader } from "../../../../shared/lib/unreadable-field-issues";
 import type {
   CompanionSchema,
@@ -77,38 +76,6 @@ export interface StoredDocument {
   parentRow: Record<string, unknown>;
   components: Record<string, unknown>;
   manyToMany: Record<string, string[]>;
-}
-
-/**
- * The shared fields a language's pending change edits, judged against the entry's live row: each
- * shared field the change holds whose value differs from the live one. Read where a language's
- * change holds the shared values too, so a publish of it alone would write them. A field the row
- * does not carry under its name or its column name is not judged.
- */
-export function sharedFieldsEdited(
-  fields: readonly { name: string; translatable: boolean }[],
-  pending: Readonly<Record<string, unknown>>,
-  live: Readonly<Record<string, unknown>>
-): string[] {
-  const comparable = (value: unknown): string =>
-    JSON.stringify(
-      value instanceof Date ? value.toISOString() : (value ?? null)
-    );
-  return fields.flatMap(field => {
-    // Own keys only, here and below: a name an object inherits is no value it holds.
-    if (field.translatable || !Object.hasOwn(pending, field.name)) return [];
-    // Spelled as the write spells a column (`toSnakeCase`), so every name shape matches.
-    const column = toSnakeCase(field.name);
-    const key = Object.hasOwn(live, field.name)
-      ? field.name
-      : Object.hasOwn(live, column)
-        ? column
-        : undefined;
-    if (key === undefined) return [];
-    return comparable(pending[field.name]) === comparable(live[key])
-      ? []
-      : [field.name];
-  });
 }
 
 /**
