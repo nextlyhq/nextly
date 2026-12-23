@@ -39,6 +39,9 @@ export const FIRST_LINE_ARGUMENTS: Readonly<Record<string, readonly string[]>> =
     "api-keys": [],
     // Without `--site` the run is refused before anything is read.
     "api-keys request": ["--name", "Deploy bot", "--token-type", "read-only"],
+    activity: [],
+    "activity export": ["--format", "csv"],
+    "activity list": [],
     codemods: [],
     // A report over the test's own folder: it changes nothing.
     "codemods run": ["checked-server-calls"],
@@ -46,6 +49,10 @@ export const FIRST_LINE_ARGUMENTS: Readonly<Record<string, readonly string[]>> =
     // A shell's script: it reads nothing, so any shell names it.
     completion: ["bash"],
     "db:sync": [],
+    email: [],
+    "email templates": [],
+    "email templates list": [],
+    "email test": [],
     events: [],
     "events abandon": [],
     "events report": [],
@@ -92,6 +99,9 @@ export const FIRST_LINE_ARGUMENTS: Readonly<Record<string, readonly string[]>> =
     prune: [],
     "repair-columns": [],
     "setup-token": [],
+    settings: [],
+    "settings get": [],
+    "settings set": ["applicationName", "First line"],
     setup: [],
     "setup token": [],
     sites: [],

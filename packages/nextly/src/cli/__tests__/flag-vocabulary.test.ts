@@ -152,6 +152,12 @@ const WRITES = [
   "add",
   "ai setup",
   "api-keys request",
+  // Records the export in the log.
+  "activity export",
+  // Sends one email.
+  "email test",
+  // Changes one of the site's settings.
+  "settings set",
   "approvals reject",
   "build",
   "db:sync",
@@ -213,6 +219,13 @@ const READS = [
   "ai status",
   "ai test",
   "api-keys",
+  "activity",
+  "activity list",
+  "email",
+  "email templates",
+  "email templates list",
+  "settings",
+  "settings get",
   "approvals",
   "approvals get",
   "approvals list",
