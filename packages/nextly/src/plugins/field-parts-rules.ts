@@ -17,6 +17,7 @@
  */
 import { getService } from "../di";
 import type { FieldGroupDataService } from "../domains/field-groups/services/field-group-data-service";
+import { NextlyError } from "../errors/nextly-error";
 import type { CollectionsHandler } from "../services/collections-handler";
 import { addressableFields } from "../shared/addressable-fields";
 import { fieldGroupHasWriteRule } from "../shared/lib/field-level-registry";
@@ -40,18 +41,32 @@ export interface FieldPartsSources {
  * or among its groups and lists, whose fields declare a create or update
  * rule at any depth (their own groups and lists, and the field groups they
  * hold in turn), any rule but one written as `true`. False for a field the
- * collection doesn't list.
+ * collection doesn't list, or a collection the site doesn't have. A lookup
+ * that fails otherwise is thrown, never read as "no rules": a caller that
+ * must store a value whole is refused rather than let through on a guess.
  */
 export async function fieldPartsHaveEditRules(
   check: FieldPartsCheck
 ): Promise<boolean> {
   const handler: CollectionsHandler = getService("collectionsHandler");
-  const found = await handler.getCollection({
-    collectionName: check.collection,
-  });
-  const data = found.success
-    ? (found.data as { fields?: unknown } | null)
-    : null;
+  const found = await handler
+    .getCollection({ collectionName: check.collection })
+    .catch((error: unknown) => {
+      if (NextlyError.is(error) && error.code === "NOT_FOUND") return null;
+      throw error;
+    });
+  if (found === null) return false;
+  if (!found.success) {
+    if (found.statusCode === 404 || found.code === "NOT_FOUND") return false;
+    throw NextlyError.internal({
+      logContext: {
+        reason: "field-parts-collection-unread",
+        collection: check.collection,
+        statusCode: found.statusCode,
+      },
+    });
+  }
+  const data = found.data as { fields?: unknown } | null;
   const field = addressableFields(data?.fields).find(
     each => (each as { name?: unknown }).name === check.field
   );

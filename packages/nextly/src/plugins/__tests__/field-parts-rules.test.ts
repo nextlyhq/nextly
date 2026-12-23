@@ -3,17 +3,31 @@
  * own: the walk over the field groups a field reaches, and the registry's
  * answer for one field group, each judged as the save would judge it.
  */
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { NextlyError } from "../../errors/nextly-error";
 import {
   clearFieldFunctions,
   fieldGroupHasWriteRule,
   registerFieldFunctions,
 } from "../../shared/lib/field-level-registry";
 import {
+  fieldPartsHaveEditRules,
   reachesRuledFieldGroup,
   type FieldPartsSources,
 } from "../field-parts-rules";
+
+/** The services the lookup reads, by name, as a test stands them in. */
+const services = vi.hoisted(() => ({}) as Record<string, unknown>);
+vi.mock("../../di", () => ({ getService: (name: string) => services[name] }));
+
+/** A collections handler whose `getCollection` answers `answer`. */
+function handlerAnswering(answer: () => Promise<unknown>) {
+  services["collectionsHandler"] = { getCollection: answer };
+  services["fieldGroupDataService"] = {
+    getComponentFields: () => Promise.resolve(null),
+  };
+}
 
 /** Field groups by slug, and which of them have a rule of their own. */
 function sourcesOf(
@@ -142,5 +156,68 @@ describe("a field group's own write rules, as the registry holds them", () => {
     expect(fieldGroupHasWriteRule("nested")).toBe(true);
     expect(fieldGroupHasWriteRule("open")).toBe(false);
     expect(fieldGroupHasWriteRule("unknown")).toBe(false);
+  });
+});
+
+describe("the lookup of the field a check names", () => {
+  const check = { collection: "kits", field: "ruled" };
+
+  it("answers no for a collection the site doesn't have, answered or thrown as missing", async () => {
+    handlerAnswering(() =>
+      Promise.resolve({
+        success: false,
+        statusCode: 404,
+        code: "NOT_FOUND",
+        message: "Not found",
+        data: null,
+      })
+    );
+    expect(await fieldPartsHaveEditRules(check)).toBe(false);
+    handlerAnswering(() => Promise.reject(NextlyError.notFound()));
+    expect(await fieldPartsHaveEditRules(check)).toBe(false);
+  });
+
+  it("refuses, never answering no, where the collection can't be read for any other reason", async () => {
+    handlerAnswering(() =>
+      Promise.resolve({
+        success: false,
+        statusCode: 500,
+        message: "The database is unavailable",
+        data: null,
+      })
+    );
+    await expect(fieldPartsHaveEditRules(check)).rejects.toMatchObject({
+      code: "INTERNAL_ERROR",
+    });
+    handlerAnswering(() => Promise.reject(new Error("connection lost")));
+    await expect(fieldPartsHaveEditRules(check)).rejects.toThrow(
+      "connection lost"
+    );
+  });
+
+  it("answers from the field the collection lists, as read", async () => {
+    handlerAnswering(() =>
+      Promise.resolve({
+        success: true,
+        statusCode: 200,
+        message: "ok",
+        data: {
+          fields: [
+            { name: "ruled", type: "component", component: "kit_ruled" },
+          ],
+        },
+      })
+    );
+    registerFieldFunctions("fieldGroup", "kit_ruled", [
+      { name: "code", type: "text", access: { update: () => false } },
+    ]);
+    try {
+      expect(await fieldPartsHaveEditRules(check)).toBe(true);
+      expect(
+        await fieldPartsHaveEditRules({ collection: "kits", field: "unlisted" })
+      ).toBe(false);
+    } finally {
+      clearFieldFunctions();
+    }
   });
 });

@@ -9,6 +9,7 @@ import {
   type ServiceOpts,
 } from "@nextlyhq/plugin-sdk";
 import { isUniqueViolation } from "@nextlyhq/plugin-sdk/schema";
+import { savedKeptBack } from "nextly/ai-contract";
 
 import { updateRunResult } from "../ledger/record";
 
@@ -354,9 +355,7 @@ export async function reviewSuggestion(
   req: Request,
   id: string
 ): Promise<AISuggestionReview> {
-  const row = await recovered(site, id);
-  if (row === null) throw notFound();
-  const entry = await readFieldAs(ctx, req, row);
+  const { row, entry } = await readableAndRecovered(site, ctx, req, id);
   const currentValue = entry[row.field] ?? null;
   const currentHash = contentHashOf(currentValue);
   const now = await reconcile(site, row, currentHash);
@@ -379,6 +378,29 @@ async function recovered(
   }
   await putBack(site, row, "waiting", "lapsed");
   return findSuggestion(site.db, id);
+}
+
+/**
+ * A suggestion the caller may see, as it stands once a lapsed claim on it is
+ * settled, beside the caller's read of its entry. The caller's read comes
+ * first, of the row as it is found: a caller who may not read its entry or
+ * field is answered as if it weren't there before anything is settled, so
+ * no claim is reopened, no suggestion removed and no run discarded for one.
+ * Only then is a lapsed claim settled ({@link recovered}), under its own
+ * guard, as the list settles them after its own read.
+ */
+async function readableAndRecovered(
+  site: SuggestionSite,
+  ctx: PluginRouteContext,
+  req: Request,
+  id: string
+): Promise<{ row: SuggestionRow; entry: Record<string, unknown> }> {
+  const found = await findSuggestion(site.db, id);
+  if (found === null) throw notFound();
+  const entry = await readFieldAs(ctx, req, found);
+  const row = await recovered(site, id);
+  if (row === null) throw notFound();
+  return { row, entry };
 }
 
 /**
@@ -493,9 +515,7 @@ export async function acceptSuggestion(
   seenHash: string | undefined
 ): Promise<{ suggestion: AISuggestionView; rev: string | null }> {
   const decider = requirePerson(ctx);
-  const row = await recovered(site, id);
-  if (row === null) throw notFound();
-  const entry = await readFieldAs(ctx, req, row);
+  const { row, entry } = await readableAndRecovered(site, ctx, req, id);
   const currentHash = contentHashOf(entry[row.field] ?? null);
   const before = stateOf(await reconcile(site, row, currentHash));
   if (before === "accepted" || before === "accepting") {
@@ -543,7 +563,7 @@ export async function acceptSuggestion(
         acceptedValues(row, entry[REV]),
         asCaller
       );
-      await assertStored(ctx, row, saved);
+      await assertStored(ctx, row, entry[row.field], saved);
       // Accepted only while this accept's claim still holds it: one whose
       // lease lapsed during the save, and that was reopened or claimed
       // again, is someone else's to decide now, and the save goes with it.
@@ -702,24 +722,35 @@ async function mayWriteProposal(
  * it kept back and the parts it wrote alike; the claim is put back, and the
  * suggestion stays open.
  *
- * A field stored exactly as proposed kept nothing back. One stored
- * otherwise may have had a part stripped by the field rules, or may hold
- * what the save's hooks made of the proposal (a trimmed copy of it, say),
- * and the stored value alone can't tell which. Core's write check is asked
- * again for that one ({@link mayWriteProposal}, in the suggestion's
- * language, with the whole proposal, judged at every depth): where the
- * person may still write all of it, nothing was stripped, and the save went
- * through as the hooks made it.
+ * A leaf the proposal changed that the save left at its value from before
+ * is judged refused (`savedKeptBack`, at every depth), since the field
+ * rules put a refused value back as it was; a normalisation that lands
+ * exactly on the previous value is refused with it, the safe reading. A
+ * field stored exactly as proposed kept nothing back. Any other difference
+ * may be what the save's hooks made of the proposal (a trimmed copy of it,
+ * say): core's write check is asked again for that one
+ * ({@link mayWriteProposal}, in the suggestion's language, with the whole
+ * proposal, judged at every depth), and where the person may still write
+ * all of it, the save went through as the hooks made it.
  *
  * @throws NextlyError (`FORBIDDEN`) naming the field, never a value.
  */
 async function assertStored(
   ctx: PluginRouteContext,
   row: SuggestionRow,
+  previous: unknown,
   written: unknown
 ): Promise<void> {
   const item = isRecord(written) ? written["item"] : undefined;
   if (!isRecord(item) || !Object.hasOwn(item, row.field)) {
+    throw notStored(row);
+  }
+  // A leaf the proposal changed that the save left at its value from
+  // before: the save's field rules put a refused value back as it was, so
+  // it is judged refused, failing closed.
+  // TODO: precise per-field write refusals from core (`entryWriteRefusals`)
+  // replace this inference.
+  if (savedKeptBack(proposedOf(row), previous, item[row.field])) {
     throw notStored(row);
   }
   if (isDeepStrictEqual(item[row.field], proposedOf(row))) return;
@@ -867,9 +898,7 @@ export async function dismissSuggestion(
       logContext: { reason: "ai-suggestion-dismiss-no-staff" },
     });
   }
-  const row = await recovered(site, id);
-  if (row === null) throw notFound();
-  await readFieldAs(ctx, req, row);
+  const { row } = await readableAndRecovered(site, ctx, req, id);
   // A person dismisses where they may edit the entry in the suggestion's
   // language: core's write check for this entry, asked in that language, as
   // their own save in it is judged.

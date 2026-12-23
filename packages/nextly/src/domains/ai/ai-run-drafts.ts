@@ -33,11 +33,12 @@ import { schemaDraftSplit } from "../versions/draft-split-eligibility";
 import { resolvedCollectionView } from "../versions/resolved-collection-view";
 import { versionConflictRetries } from "../versions/version-conflict";
 
-import type {
-  AIRunDraftSaveOptions,
-  AIRunDraftSaved,
-  AIRunDraftWriter,
-  AIRunTarget,
+import {
+  savedKeptBack,
+  type AIRunDraftSaveOptions,
+  type AIRunDraftSaved,
+  type AIRunDraftWriter,
+  type AIRunTarget,
 } from "./ai-contract";
 import { refuseRuledFieldParts } from "./ai-run-field-parts";
 import { collectionRecordOf, refuseSharedInLanguage } from "./ai-run-language";
@@ -179,6 +180,18 @@ async function writableFields(
   );
 }
 
+/** The refusal of a draft whose save kept back part of what was asked, never a value. */
+function draftKeptBack(
+  collection: string,
+  fields: readonly string[]
+): NextlyError {
+  return new NextlyError({
+    code: "FORBIDDEN",
+    publicMessage: `Part of this draft couldn't be saved, as you may not change all of ${fields.join(", ")}, so nothing was saved.`,
+    logContext: { reason: "ai-draft-value-kept-back", collection, fields },
+  });
+}
+
 /** The refusal of a draft naming fields the caller may not change, never a value. */
 function draftNotWritable(
   collection: string,
@@ -201,11 +214,13 @@ function draftNotWritable(
  * otherwise at the save than before it (a hook the save runs first may
  * change what a rule reads), and the save strips such a field, or keeps a
  * refused child of a group or a list's row as stored, while it saves the
- * rest. A field stored exactly as asked kept nothing back; one stored
- * otherwise (stripped, or what the save's hooks made of the value) has the
- * same write check asked again ({@link writableFields}, at every depth): where
- * the caller may still set it, the hooks made what's stored. Thrown inside
- * the transaction, so nothing of the save stands.
+ * rest. A leaf the draft changed that the save left at its value from
+ * before is judged refused ({@link savedKeptBack}), as a refused value is
+ * put back as it was. Any other field not stored exactly as asked (what the
+ * save's hooks made of the value, say) has the same write check asked again
+ * ({@link writableFields}, at every depth): where the caller may still set
+ * it, the hooks made what's stored. Thrown inside the transaction, so
+ * nothing of the save stands.
  *
  * @throws NextlyError (`FORBIDDEN`) naming the fields, never a value.
  */
@@ -213,10 +228,20 @@ async function assertStoredWhole(
   collection: string,
   values: Readonly<Record<string, unknown>>,
   item: unknown,
+  previous: Readonly<Record<string, unknown>>,
   asCaller: ServiceOpts,
   storedId: string
 ): Promise<void> {
   const stored = isRecord(item) ? item : {};
+  // A leaf the draft changed that the save left at its value from before:
+  // the save's field rules put a value they refuse back as it was, so it is
+  // judged refused, failing closed.
+  // TODO: precise per-field write refusals from core (`entryWriteRefusals`)
+  // replace this inference.
+  const keptBack = Object.keys(values).filter(field =>
+    savedKeptBack(values[field], previous[field], stored[field])
+  );
+  if (keptBack.length > 0) throw draftKeptBack(collection, keptBack);
   const differ = Object.keys(values).filter(
     field =>
       !Object.hasOwn(stored, field) ||
@@ -376,6 +401,15 @@ function createRunDraftWriter(sources: RunDraftSources): AIRunDraftWriter {
       // below writes every value asked or none.
       await assertWritable(target.collection, written, asCaller, storedId);
       const body = draftBody(written, rev, engine, target.locale);
+      // The editable values as they stand before the save (the working
+      // draft where one is held), what the save puts a refused value back
+      // to, for the guard after it.
+      const before: unknown = await runDetachedFromRequest(() =>
+        content.findEntryById(target.collection, storedId, {
+          ...asCaller,
+          withWorkingDraft: true,
+        })
+      );
       // Outside the request it may be made inside, as the run's reads are:
       // the save names the caller's own scope, and no request's other. One
       // save: its hooks run once.
@@ -397,16 +431,22 @@ function createRunDraftWriter(sources: RunDraftSources): AIRunDraftWriter {
           target.collection,
           written,
           (saved as { item?: unknown }).item,
+          isRecord(before) ? before : {},
           asCaller,
           storedId
         );
         return saved;
       };
+      // No transaction to hold it, no draft: a save the guard couldn't undo
+      // is refused rather than made.
       const adapter = getAdapterFromDI();
+      if (adapter === undefined) {
+        throw NextlyError.serviceUnavailable({
+          logContext: { reason: "ai-draft-no-transaction" },
+        });
+      }
       const result = await runDetachedFromRequest(() =>
-        adapter === undefined
-          ? saveWhole()
-          : adapter.transaction(() => saveWhole(), versionConflictRetries())
+        adapter.transaction(() => saveWhole(), versionConflictRetries())
       );
       const item: unknown = (result as { item?: unknown }).item;
       return savedOf(target.id, item, result.versions ?? []);

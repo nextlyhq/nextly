@@ -20,7 +20,7 @@
  * - the API key a run names is attribution only: a provider that changes it
  *   changes nothing a save is judged by.
  */
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
 import { apiKeyScopeFrom } from "../../../auth/authenticated-scope";
@@ -41,6 +41,7 @@ import {
   repeater,
   text,
 } from "../../../config";
+import * as diHelpers from "../../../dispatcher/helpers/di";
 import { NextlyError } from "../../../errors/nextly-error";
 import { definePlugin } from "../../../plugins/plugin-context";
 import {
@@ -204,6 +205,12 @@ const PLUGIN_RULED = defineFieldGroup({
  */
 const guardFlip = { armed: false, closed: false };
 
+/**
+ * While armed, the next save of `aid_parts` has a `beforeUpdate` hook write
+ * its `screened` field as "blocked", a value that field's rule refuses.
+ */
+const screenRewrite = { armed: false };
+
 /** Drafts, and field groups whose parts have edit rules, and ones whose parts don't. */
 const PARTS = defineCollection({
   slug: "aid_parts",
@@ -212,6 +219,14 @@ const PARTS = defineCollection({
   fields: [
     text({ name: "title" }),
     text({ name: "alt" }),
+    // Refused only for the value "blocked", which a hook may write mid-save.
+    text({
+      name: "screened",
+      access: {
+        update: ({ data }: { data?: Record<string, unknown> }) =>
+          data?.["screened"] !== "blocked",
+      },
+    }),
     // Open until the stub plugin's `beforeUpdate` hook closes it, mid-save.
     text({ name: "guarded", access: { update: () => !guardFlip.closed } }),
     fieldGroup({ name: "ruled", component: "aid_ruled" } as never),
@@ -363,7 +378,12 @@ function stubAI() {
           guardFlip.armed = false;
           guardFlip.closed = true;
         }
-        return (hook as { data?: Record<string, unknown> }).data;
+        const data = (hook as { data?: Record<string, unknown> }).data;
+        if (screenRewrite.armed) {
+          screenRewrite.armed = false;
+          return { ...data, screened: "blocked" };
+        }
+        return data;
       });
       // A site's hook on a collection built in the admin, which adds a value
       // to its many-to-many (kept in a table of its own) as a save is made.
@@ -766,6 +786,67 @@ export function describeAIRunDrafts(dialect: TestDialect): void {
         const draft = await read("aid_parts", id, true);
         expect(draft["alt"]).toBe("before");
         expect(draft["guarded"]).toBe("old guard");
+      });
+
+      it("undoes a draft save a hook rewrote into a value its field's rule refuses, the values it did write with it", async () => {
+        const made = (await t.nextly.create({
+          overrideAccess: true,
+          collection: "aid_parts",
+          data: {
+            title: "t",
+            alt: "before",
+            screened: "old screen",
+            status: "published",
+          },
+        } as never)) as unknown as { item: { id: string | number } };
+        const id = String(made.item.id);
+        screenRewrite.armed = true;
+        let outcome: Outcome;
+        try {
+          // "allowed" passes the rule before the save; the hook makes it
+          // "blocked", which the save's own field rules refuse.
+          outcome = await runAs("editor", "aid_parts", id, request =>
+            writerOf(request).save({ screened: "allowed", alt: "new alt" })
+          );
+        } finally {
+          screenRewrite.armed = false;
+        }
+        expect(outcome).toEqual({ refused: "FORBIDDEN" });
+        const draft = await read("aid_parts", id, true);
+        expect(draft["screened"]).toBe("old screen");
+        expect(draft["alt"]).toBe("before");
+        // The control: the same field, with no hook rewriting it, saves.
+        const saved = await runAs("editor", "aid_parts", id, request =>
+          writerOf(request).save({ screened: "allowed" })
+        );
+        expect(saved).toHaveProperty("saved");
+        expect((await read("aid_parts", id, true))["screened"]).toBe("allowed");
+      });
+
+      it("refuses a draft save when there is no transaction to hold it, and writes nothing", async () => {
+        const made = (await t.nextly.create({
+          overrideAccess: true,
+          collection: "aid_parts",
+          data: { title: "t", alt: "before", status: "published" },
+        } as never)) as unknown as { item: { id: string | number } };
+        const id = String(made.item.id);
+        const missing = vi
+          .spyOn(diHelpers, "getAdapterFromDI")
+          .mockReturnValue(undefined);
+        let outcome: Outcome;
+        let looked = 0;
+        try {
+          outcome = await runAs("editor", "aid_parts", id, request =>
+            writerOf(request).save({ alt: "unheld alt" })
+          );
+        } finally {
+          looked = missing.mock.calls.length;
+          missing.mockRestore();
+        }
+        // The control: the writer did look for the adapter, and found none.
+        expect(looked).toBeGreaterThan(0);
+        expect(outcome).toEqual({ refused: "SERVICE_UNAVAILABLE" });
+        expect((await read("aid_parts", id, true))["alt"]).toBe("before");
       });
 
       it("names the versions an update recorded on the plugin facade alone, never in a REST or Direct API answer", async () => {

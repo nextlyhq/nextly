@@ -167,6 +167,76 @@ export interface AIRunTarget {
 /** @experimental The longest field name a run's target may name. */
 export const AI_RUN_TARGET_FIELD_MAX = 200;
 
+/**
+ * @experimental Whether a save kept back part of a proposed value: at some
+ * leaf the proposal changes (`proposed` differs there from `previous`, the
+ * value as it stood before the save), the stored value is the previous one
+ * exactly. A save's field rules put a value they refuse back at its stored
+ * value, while a hook that normalises a value (trims it, say) leaves one of
+ * its own, so a leaf the proposal changed that comes back unchanged is
+ * judged refused. Compared at every depth: an object's keys, and a list's
+ * rows matched by their `id` (by position where a row has none).
+ *
+ * A normalisation that lands exactly on the previous value is judged the
+ * same way, and refused though it changed nothing: the safe reading where
+ * the two can't be told apart.
+ *
+ * TODO: precise per-field write refusals from core (`entryWriteRefusals`)
+ * replace this inference.
+ */
+export function savedKeptBack(
+  proposed: unknown,
+  previous: unknown,
+  stored: unknown
+): boolean {
+  if (Array.isArray(proposed)) {
+    const before = Array.isArray(previous) ? previous : [];
+    const after = Array.isArray(stored) ? stored : [];
+    return proposed.some((row, index) =>
+      savedKeptBack(
+        row,
+        rowMatching(row, before, index),
+        rowMatching(row, after, index)
+      )
+    );
+  }
+  if (isPlainRecord(proposed)) {
+    const before = isPlainRecord(previous) ? previous : {};
+    const after = isPlainRecord(stored) ? stored : {};
+    return Object.keys(proposed).some(key =>
+      savedKeptBack(proposed[key], before[key], after[key])
+    );
+  }
+  return !sameValue(proposed, previous) && sameValue(stored, previous);
+}
+
+/** The row of `rows` that `row` stands for: the one with its id, else the one at its place. */
+function rowMatching(
+  row: unknown,
+  rows: readonly unknown[],
+  index: number
+): unknown {
+  const id = isPlainRecord(row) ? row["id"] : undefined;
+  if (typeof id === "string" || typeof id === "number") {
+    return rows.find(each => isPlainRecord(each) && each["id"] === id);
+  }
+  return rows[index];
+}
+
+/** `value` as an object with keys, or undefined. */
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** Whether two leaves hold the same value, none and null alike. */
+function sameValue(left: unknown, right: unknown): boolean {
+  const a = left ?? null;
+  const b = right ?? null;
+  if (a === b) return true;
+  if (typeof a !== "object" || typeof b !== "object") return false;
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
 /** @experimental An agent acting for the person, recorded with the run. */
 export interface AIAgent {
   /** The agent's stable id. */

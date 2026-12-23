@@ -96,6 +96,11 @@ function task(
 const altHiddenFrom = new Set<string>();
 /** The people the notes' `alt` field is closed to, by its update rule. */
 const altLockedFor = new Set<string>();
+/**
+ * While armed, the next note update has a `beforeUpdate` hook write its
+ * `screened` field as "blocked", a value that field's rule refuses.
+ */
+const screenRewrite = { armed: false };
 /** The people the notes' list rows' `secret` child is closed to, by its update rule. */
 const rowSecretLockedFor = new Set<string>();
 /** The people the notes' `meta.secret` child is hidden from, by its read rule. */
@@ -2870,7 +2875,7 @@ function describeSuggestions(dialect: TestDialect): void {
       );
 
       it(
-        "completes an accept whose save a hook turns back into the value the field already holds",
+        "refuses an accept whose save a hook turns back into the value the field already holds, the case a refused value can't be told from",
         async () => {
           const id = await entry("notes", "padded alt");
           const suggestions = await startedSuggestions();
@@ -2883,14 +2888,139 @@ function describeSuggestions(dialect: TestDialect): void {
               proposedValue: { value: "  padded alt  " },
             }
           );
+          // The trimmed proposal lands exactly on the value the field held,
+          // as a value the field rules refused is put back: judged refused,
+          // failing closed, though it changed nothing.
+          const refused = await route("POST", `suggestions/${kept.id}/accept`, {
+            cookie: site.cookies.editor,
+          });
+          expect(refused.status, JSON.stringify(refused.json)).toBe(403);
+          expect((await read("notes", id))["alt"]).toBe("padded alt");
+          expect((await rowsOf(id))[0]).toMatchObject({
+            state: "waiting",
+            reviewerId: null,
+          });
+        },
+        SLOW
+      );
+
+      it(
+        "refuses an accept whose save a hook rewrote into a value the field's rule refuses, and saves nothing",
+        async () => {
+          const suggestions = await startedSuggestions();
+          /** A note holding `screened`, and a suggestion of "allowed" for it. */
+          const screenedNote = async () => {
+            const made = await site.t.nextly.create({
+              collection: "notes",
+              overrideAccess: true,
+              data: { title: "A heron", alt: "screen", screened: "old screen" },
+            } as never);
+            const id = String(
+              (made as unknown as { item: { id: string | number } }).item.id
+            );
+            const { kept } = await keepSuggestion(
+              suggestions.db,
+              suggestions.dialect,
+              {
+                ...seedOf(id, "screened"),
+                contentHash: hashOf("old screen"),
+                proposedValue: { value: "allowed" },
+              }
+            );
+            return { id, suggestionId: kept.id };
+          };
+          // "allowed" passes the rule before the save; the hook makes it
+          // "blocked", which the save's own field rules refuse.
+          const rewritten = await screenedNote();
+          screenRewrite.armed = true;
+          let refused: Answer;
+          try {
+            refused = await route(
+              "POST",
+              `suggestions/${rewritten.suggestionId}/accept`,
+              { cookie: site.cookies.editor }
+            );
+          } finally {
+            screenRewrite.armed = false;
+          }
+          expect(refused.status, JSON.stringify(refused.json)).toBe(403);
+          expect((await read("notes", rewritten.id))["screened"]).toBe(
+            "old screen"
+          );
+          expect((await rowsOf(rewritten.id))[0]).toMatchObject({
+            state: "waiting",
+            reviewerId: null,
+          });
+          // The control: the same proposal, with no hook rewriting it, is
+          // accepted whole.
+          const plain = await screenedNote();
           const accepted = await route(
             "POST",
-            `suggestions/${kept.id}/accept`,
+            `suggestions/${plain.suggestionId}/accept`,
             { cookie: site.cookies.editor }
           );
           expect(accepted.status, JSON.stringify(accepted.json)).toBe(200);
-          expect((await read("notes", id))["alt"]).toBe("padded alt");
-          expect((await rowsOf(id))[0]?.state).toBe("accepted");
+          expect((await read("notes", plain.id))["screened"]).toBe("allowed");
+        },
+        SLOW
+      );
+
+      it(
+        "settles nothing of a suggestion for a caller who may not read it: a lapsed claim stays claimed, a superseded one stays, and its run stays waiting",
+        async () => {
+          const id = await entry("articles", "unread alt");
+          // A run's suggestion, claimed by an accept whose lease lapsed.
+          await run("alt-suggestion", "articles", id, {
+            user: site.ids.editor ?? "",
+          });
+          const claimed = await openOne("articles", id);
+          const claimedId = String(claimed["id"]);
+          const runId = (claimed["attribution"] as { runId: string }).runId;
+          const db = site.suggestions().db;
+          await claimForAccept(db, claimedId, {
+            reviewerId: site.ids.editor ?? "",
+            reviewedAt: new Date(Date.now() - ACCEPT_CLAIM_LEASE_MS - 60_000),
+          });
+          const asClaimed = async () =>
+            (await rowsOf(id)).find(row => row.id === claimedId);
+          const before = await asClaimed();
+          expect(before).toMatchObject({
+            state: "accepting",
+            reviewerId: site.ids.editor,
+          });
+          // The reader may read notes, never articles: every route answers
+          // the suggestion as missing, and settles nothing of it.
+          const tryAll = async () => {
+            for (const [method, path] of [
+              ["GET", `suggestions/${claimedId}`],
+              ["POST", `suggestions/${claimedId}/accept`],
+              ["DELETE", `suggestions/${claimedId}`],
+            ] as const) {
+              const answer = await route(method, path, {
+                cookie: site.cookies.reader,
+              });
+              expect(answer.status, `${method} ${path}`).toBe(404);
+            }
+          };
+          await tryAll();
+          expect(await asClaimed()).toMatchObject({
+            state: "accepting",
+            reviewerId: site.ids.editor,
+          });
+          expect((await ledgerRow(runId))?.result).toBe("waiting");
+          // A newer suggestion takes the target: the lapsed claim's recovery
+          // would remove it and discard its run, which a caller who may not
+          // read it never sets going either.
+          await keepSuggestion(db, site.suggestions().dialect, {
+            ...seedOf(id, "alt"),
+            collection: "articles",
+          });
+          await tryAll();
+          expect(await asClaimed()).toMatchObject({
+            state: "accepting",
+            reviewerId: site.ids.editor,
+          });
+          expect((await ledgerRow(runId))?.result).toBe("waiting");
         },
         SLOW
       );
@@ -3664,6 +3794,15 @@ async function startSite(dialect: TestDialect): Promise<Site> {
             },
           },
           {
+            // Refused only for the value "blocked", which a hook may write.
+            name: "screened",
+            type: "text" as const,
+            access: {
+              update: ({ data }: { data?: Record<string, unknown> }) =>
+                data?.["screened"] !== "blocked",
+            },
+          },
+          {
             name: "related",
             type: "relationship" as const,
             relationTo: "articles",
@@ -3783,6 +3922,16 @@ async function startSite(dialect: TestDialect): Promise<Site> {
             // Reads nothing of the entry for its request.
             task("alt-blind", "suggestion", []),
           ],
+        },
+        init(ctx) {
+          // Rewrites a note's `screened` field as "blocked" once armed, as a
+          // save of it runs its `beforeUpdate` hooks: before its field rules.
+          ctx.hooks.on("beforeUpdate", "notes", hook => {
+            const data = (hook as { data?: Record<string, unknown> }).data;
+            if (!screenRewrite.armed) return data;
+            screenRewrite.armed = false;
+            return { ...data, screened: "blocked" };
+          });
         },
       }),
       ai,
