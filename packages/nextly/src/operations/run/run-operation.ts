@@ -205,7 +205,7 @@ async function planFor(
   try {
     // Inside the `try`: a door's handle that can't be read ends the plan as
     // a failure, never as a throw out of the run.
-    phase = inPhase(context, "plan");
+    phase = inPhase(context, "plan", op);
     const draft = await op.plan(phase.context, input);
     const plan = makePlan(op, input, draft);
     made.latest = plan;
@@ -373,7 +373,8 @@ const NOTHING_HELD = (): Promise<undefined> => Promise.resolve(undefined);
  */
 function inPhase<C extends OperationContext>(
   given: C,
-  phase: "plan" | "run"
+  phase: "plan" | "run",
+  op: Pick<RunnableOperation, "id" | "source">
 ): Phase<C> {
   // A plan reads only: the runs and approval requests it is given can be read, never steered or
   // withdrawn.
@@ -385,6 +386,9 @@ function inPhase<C extends OperationContext>(
     "plan" in context ? (context.plan as OperationPlan | null) : null;
   const handle = boundedSite(context.site, {
     phase,
+    // Which operation's code holds the handle: a call opened to named
+    // operations answers only theirs.
+    operation: { id: op.id, core: op.source.kind === "core" },
     access: context.access,
     ...(plan?.version === undefined ? {} : { version: plan.version }),
   });
@@ -887,7 +891,7 @@ async function ranToEnd(
   try {
     // Inside the `try`, as for the plan: a handle that can't be read ends
     // the run as a failure, with its plan.
-    phase = inPhase(withHandOver(op, context, sink), "run");
+    phase = inPhase(withHandOver(op, context, sink), "run", op);
     ran = { threw: false, result: await op.run(phase.context, input) };
   } catch (error) {
     ran = { threw: true, error };

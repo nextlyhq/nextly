@@ -127,6 +127,13 @@ describe.each(getConfiguredTestDialects())("site settings (%s)", dialect => {
 
   it("lets a person who may change the settings but not read them change one", async () => {
     site = await installSite(dialect);
+    // A value the writer may not read, set by someone who may.
+    await runLocal(
+      site,
+      "settings.set",
+      { key: "applicationName", value: "Unread name" },
+      site.ada
+    );
     const writer = await site.person("wri", "Wri", [["update", "settings"]]);
     const planned = await runLocal(
       site,
@@ -136,6 +143,12 @@ describe.each(getConfiguredTestDialects())("site settings (%s)", dialect => {
       { dryRun: true }
     );
     expect(planned).toMatchObject({ status: "planned", exitCode: 0 });
+    // The plan shows nothing the writer may not read: not the value now, in
+    // its steps or its target.
+    expect(JSON.stringify(planned.plan)).not.toContain("Unread name");
+    expect(planned.plan).toMatchObject({
+      steps: ['Change applicationName to "Written blind".'],
+    });
     const done = await runLocal(
       site,
       "settings.set",

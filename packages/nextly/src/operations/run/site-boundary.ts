@@ -85,18 +85,51 @@ const NAMESPACES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Namespaces open to named calls only, each with the calls an operation may
- * make there: the site's settings and Activity log, read and changed as the
- * caller, and of email only the one-address test send and the templates'
- * list, never a send to any address the operation names. A call off its
- * namespace's list is refused as one off `NAMESPACES` is.
+ * Namespaces open to named calls only, each call to the core operations named
+ * for it and to no other operation: the site's settings and Activity log, read
+ * and changed as the caller, and of email only the one-address test send and
+ * the templates' list, never a send to any address an operation names. Each
+ * guards what its own operation declares (the settings change's raise for a
+ * sign-in setting, the export's place on this machine alone), so another
+ * operation, a plugin's or core's, reaching the same call would go round it.
+ * A call off its namespace's list, or made by an operation not named for it,
+ * is refused as one off `NAMESPACES` is, while planning and running alike.
  */
-const NAMED_CALLS_ONLY: ReadonlyMap<string, ReadonlySet<string>> = new Map([
-  ["settings", new Set(["get", "update"])],
-  ["activity", new Set(["list", "export"])],
-  ["email", new Set(["sendTest"])],
-  ["emailTemplates", new Set(["find"])],
+const NAMED_CALLS_ONLY: ReadonlyMap<
+  string,
+  ReadonlyMap<string, readonly string[]>
+> = new Map([
+  [
+    "settings",
+    new Map([
+      ["get", ["settings.get", "settings.set"]],
+      ["update", ["settings.set"]],
+    ]),
+  ],
+  [
+    "activity",
+    new Map([
+      ["list", ["activity.list"]],
+      ["export", ["activity.export"]],
+    ]),
+  ],
+  ["email", new Map([["sendTest", ["email.test"]]])],
+  ["emailTemplates", new Map([["find", ["email.templates.list"]]])],
 ]);
+
+/** Whether the operation `bounds` runs for may make the named call `call` of `namespace`. */
+function namedCallOpen(
+  bounds: Bounds,
+  namespace: string,
+  call: string
+): boolean {
+  const operations = NAMED_CALLS_ONLY.get(namespace)?.get(call);
+  return (
+    operations !== undefined &&
+    bounds.operation.core &&
+    operations.includes(bounds.operation.id)
+  );
+}
 
 /** A namespace's calls a plan may make: reads, by the names the Direct API gives them. */
 const NAMESPACE_READS: ReadonlySet<string> = new Set([
@@ -152,6 +185,8 @@ const PERSON_REFUSED_OPTIONS: readonly string[] = [
 /** What the boundary holds the handle to. */
 interface Bounds {
   readonly phase: "plan" | "run";
+  /** The operation whose code holds the handle: its ID, and whether it is core's own. */
+  readonly operation: { readonly id: string; readonly core: boolean };
   readonly access: Exclude<OperationAccess, { kind: "project" }>;
   readonly version?: OperationPlanVersion;
   /** The plan's target as this handle last knew it (`TargetVersion`); made by `boundedSite`. */
@@ -806,11 +841,12 @@ function viewOf<T extends object>(
 /** A namespace of the Direct API, held to `held`. */
 function boundedNamespace(namespace: object, held: Held, path: string): object {
   const { bounds } = held;
-  // The calls a namespace open to named calls only allows, at its top level.
-  const named = NAMED_CALLS_ONLY.get(path);
+  // A namespace open to named calls only answers, at its top level, only the
+  // calls named for the operation holding the handle.
+  const namedOnly = NAMED_CALLS_ONLY.has(path);
   return viewOf(key => {
     const call = `${path}.${key}`;
-    if (named !== undefined && listed(bounds) && !named.has(key)) {
+    if (namedOnly && listed(bounds) && !namedCallOpen(bounds, path, key)) {
       throw refused("not on the list", call);
     }
     // Only the namespace's own keys: what it inherits (`valueOf`,

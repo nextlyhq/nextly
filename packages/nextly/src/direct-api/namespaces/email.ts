@@ -322,8 +322,10 @@ export function createEmailNamespace(ctx: NextlyContext): EmailNamespace {
       // The site's default provider, where one is stored, is tested as the
       // providers screen tests it: under the environment's email rule, with
       // its test delivery recorded, answering where the email really went.
+      // Only an active one: a send skips a default that is switched off, so a
+      // test of it would pass for a provider the site never uses.
       const stored = await ctx.emailProviderService.getDefaultProvider();
-      if (stored !== null) {
+      if (stored !== null && stored.isActive !== false) {
         const tested = await ctx.emailProviderService.testProvider(
           stored.id,
           to
@@ -353,11 +355,15 @@ export function createEmailNamespace(ctx: NextlyContext): EmailNamespace {
         })
       );
       // A provider set in the site's code has no stored row to test: its send
-      // goes as every site email goes, and is answered as the send answered.
+      // goes as every site email goes, under the environment's email rule, and
+      // is answered as the send answered, with the rule it followed and where
+      // it went (the catch-all address, on a site whose rule sends there).
+      const rule = await ctx.emailSendService.emailRuleInEffect();
       const sent = directResult(result);
       return {
         success: sent.success,
-        to,
+        to: rule?.route === "catch-all" ? rule.address : to,
+        ...(rule === null || rule.route === "normal" ? {} : { rule }),
         ...(sent.error === undefined ? {} : { error: sent.error }),
         ...(sent.held === true ? { held: true as const } : {}),
         ...(sent.messageId === undefined ? {} : { messageId: sent.messageId }),
