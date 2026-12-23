@@ -496,10 +496,9 @@ describe("componentStructureShape", () => {
     };
     expect(componentStructureShape(one, fieldsOf)?.fieldGroup).toBeUndefined();
     expect(componentStructureShape(zone, fieldsOf)?.fieldGroup).toBe(true);
-    const shell = componentStructureShape(
-      { name: "shell", type: "component", component: "shell" },
-      placing
-    )!;
+    // As its config declares it, the field group it places among its keys.
+    const shellField = { name: "shell", type: "component", component: "shell" };
+    const shell = componentStructureShape(shellField, placing)!;
     // Placed directly in a field group: a row of its own, written in place.
     expect(shell.inner.inside?.fieldGroup).toBeUndefined();
     // Inside a group: part of the group's value, which keeps the id it is sent.
