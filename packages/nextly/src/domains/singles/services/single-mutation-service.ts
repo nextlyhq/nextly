@@ -40,7 +40,10 @@ import {
   singleNotMigrated,
 } from "../../../database/with-db-errors";
 import type { RBACAccessControlService } from "../../../domains/auth/services/rbac-access-control-service";
-import { errorEnvelopeFields } from "../../../errors/from-service-envelope";
+import {
+  errorEnvelopeFields,
+  errorFromServiceEnvelope,
+} from "../../../errors/from-service-envelope";
 import { NextlyError } from "../../../errors/nextly-error";
 import { rethrowIfRuleCouldNotRun } from "../../../errors/rule-could-not-run";
 import {
@@ -249,6 +252,7 @@ import {
 } from "../../i18n/localization-source";
 import { reachesLocalizedFieldGroup } from "../../i18n/per-language-fields";
 import {
+  contentDiffersByLanguage,
   publishesPerLanguage,
   storesPerLanguage,
 } from "../../i18n/per-language-storage";
@@ -4164,6 +4168,32 @@ export class SingleMutationService extends BaseService {
                 })
             )
           : null;
+      // A Single with no Draft/Published lifecycle puts every save live at once, in every language
+      // that shows it: a save changing a shared value of content that differs by language is
+      // asked the person's update told every language. Asked here, off the transaction's
+      // connection; used under the lock only where the save changes a shared value.
+      const sharedSaveRefusal =
+        !singleHasStatus &&
+        !options.overrideAccess &&
+        this.localization !== undefined &&
+        contentDiffersByLanguage(singleMeta as never)
+          ? await withRuleLanguage(
+              writeLanguagesFor(this.localization, EVERY_LOCALE),
+              () =>
+                checkSingleAccess({
+                  slug,
+                  operation: "update",
+                  user: options.user,
+                  overrideAccess: options.overrideAccess,
+                  trusted: options.trusted,
+                  routeAuthorized: false,
+                  rbacAccessControlService: this.rbacAccessControlService,
+                  visitor: this.fieldRuleVisitor,
+                  authenticatedScope: options.authenticatedScope,
+                  logger: this.logger,
+                })
+            )
+          : null;
 
       // The auto-created default is persisted INSIDE the update transaction
       // below (not here), so the insert commits atomically with the update,
@@ -5055,8 +5085,11 @@ export class SingleMutationService extends BaseService {
                 liveShared,
               })
             ).length > 0;
+          // Keyed on whether the content differs by language, as the rules are
+          // (`contentDiffersByLanguage`): a Single not marked translated whose values are kept per
+          // language shows a shared value in every language too.
           const sharedEdited =
-            singleMeta.localized === true &&
+            contentDiffersByLanguage(singleMeta as never) &&
             !takesEveryLanguageDown &&
             (takesLanguageDown ? liveElsewhere : liveAnywhere) &&
             (await sharedChangeOfSave());
@@ -5064,6 +5097,10 @@ export class SingleMutationService extends BaseService {
             throw sharedEditTakingLanguageDownRefusal({
               single: slug,
             });
+          }
+          // With no lifecycle, a save changing a shared value is live in every language at once.
+          if (sharedSaveRefusal && (await sharedChangeOfSave())) {
+            throw errorFromServiceEnvelope(sharedSaveRefusal);
           }
           const changesLiveShared = sharedEdited && !takesLanguageDown;
           // Whether the held change a publish promotes changes a shared value: kept by part, a
@@ -5222,6 +5259,9 @@ export class SingleMutationService extends BaseService {
             draftsVersioningEnabled:
               singleMeta.versions?.drafts?.enabled === true,
             documentLocalized: singleMeta.localized === true,
+            contentDiffersByLanguage: contentDiffersByLanguage(
+              singleMeta as never
+            ),
             entityKind: "single",
             fields: fieldConfigs,
             componentSchemas: singleComponentSchemas,
@@ -5659,17 +5699,26 @@ export class SingleMutationService extends BaseService {
           // write's own values laid over it: those were judged in its language above.
           if (
             !holdEdit &&
-            singleMeta.localized === true &&
+            contentDiffersByLanguage(singleMeta as never) &&
             companion &&
-            (updatePayload as Record<string, unknown>).status === "published" &&
+            ((updatePayload as Record<string, unknown>).status ===
+              "published" ||
+              (singleMeta as { status?: boolean }).status !== true) &&
             !(options.overrideAccess === true && !options.routeAuthorized)
           ) {
-            const others = [...liveTranslations]
-              .filter(
-                ([locale, status]) =>
-                  status === "published" && locale !== singleLanguageWritten
-              )
-              .map(([locale]) => locale);
+            // Every language shows the change where the Single has no lifecycle, or its languages
+            // keep no status of their own (`publishesPerLanguage`).
+            const everyLanguageShows = !publishesPerLanguage(singleMeta);
+            const others = everyLanguageShows
+              ? (this.localization?.locales ?? [])
+                  .map(language => language.code)
+                  .filter(locale => locale !== singleLanguageWritten)
+              : [...liveTranslations]
+                  .filter(
+                    ([locale, status]) =>
+                      status === "published" && locale !== singleLanguageWritten
+                  )
+                  .map(([locale]) => locale);
             const change =
               others.length > 0
                 ? await sharedChangeGoingLive(promotesHeldDraft)

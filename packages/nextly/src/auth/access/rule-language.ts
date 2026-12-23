@@ -226,12 +226,7 @@ function registeredLocalization(): SanitizedLocalizationConfig | undefined {
  */
 function storedByLanguage(target: AccessRuleTarget): boolean | undefined {
   const content = registeredContent();
-  const declaredIn = {
-    collection: content?.collections,
-    single: content?.singles,
-    component: content?.fieldGroups,
-  }[target.kind];
-  const declared = declaredIn?.find(entity => entity.slug === target.slug);
+  const declared = declaredContentOf(target, content);
   if (declared === undefined) return undefined;
   // Translated, or under `experimental.perLanguageStorage` with a translatable value to keep per
   // language: one whose every field is shared is the same in every language.
@@ -240,6 +235,33 @@ function storedByLanguage(target: AccessRuleTarget): boolean | undefined {
     target.kind !== "component" &&
     hasLocalizedFieldGroup(declared, content?.fieldGroups ?? [])
   );
+}
+
+/** The collection, Single or field group `target` names, as the configuration declares it. */
+function declaredContentOf(
+  target: AccessRuleTarget,
+  content: RegisteredContent | undefined
+): DeclaredContent | undefined {
+  const declaredIn = {
+    collection: content?.collections,
+    single: content?.singles,
+    component: content?.fieldGroups,
+  }[target.kind];
+  return declaredIn?.find(entity => entity.slug === target.slug);
+}
+
+/**
+ * Whether publishing or taking down what `target` stores moves one language alone: only where
+ * each language keeps a status of its own, which an entity marked translated does. One not marked
+ * translated keeps one status for every language, even where its values differ by language
+ * (`contentDiffersByLanguage`), so publishing it or taking it down in one language moves it in
+ * every language. `undefined` where the configuration does not declare it.
+ */
+function statusKeptByLanguage(target: AccessRuleTarget): boolean | undefined {
+  if (target.kind === "component") return undefined;
+  const declared = declaredContentOf(target, registeredContent());
+  if (declared === undefined) return undefined;
+  return declared.localized === true;
 }
 
 /**
@@ -270,8 +292,20 @@ function hasLocalizedFieldGroup(
  */
 export function languagesOfContent(
   target: AccessRuleTarget,
-  language: RuleLanguage
+  language: RuleLanguage,
+  /**
+   * The operation the rule judges, where one is: a publish or an unpublish of an entity whose
+   * languages share one status moves every language (`statusKeptByLanguage`), so its rule is told
+   * every language whatever language the request names.
+   */
+  operation?: string
 ): RuleLanguage {
+  if (
+    (operation === "publish" || operation === "unpublish") &&
+    statusKeptByLanguage(target) === false
+  ) {
+    return everyLanguage();
+  }
   return storedByLanguage(target) === false ? everyLanguage() : language;
 }
 
