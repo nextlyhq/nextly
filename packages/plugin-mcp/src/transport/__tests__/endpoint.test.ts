@@ -24,6 +24,11 @@ const manifest = require("../../../package.json") as { version: string };
  */
 const ENDPOINT = "https://cms.example.com/admin/api/mcp";
 
+/**
+ * The endpoint's own routes: those at its path. The routes of apps added by
+ * hand answer under that path and are not the endpoint; their suite is
+ * `__tests__/oauth/apps-by-hand.integration.test.ts`.
+ */
 function endpointRoutes(
   options: Parameters<typeof mcpPlugin>[0] = {}
 ): PluginRoute[] {
@@ -32,7 +37,8 @@ function endpointRoutes(
     allowedHosts: ["cms.example.com"],
     ...options,
   });
-  return definition.contributes?.routes ?? [];
+  const path = options.path ?? "/mcp";
+  return (definition.contributes?.routes ?? []).filter(r => r.path === path);
 }
 
 function routeFor(method: string, options?: Parameters<typeof mcpPlugin>[0]) {
