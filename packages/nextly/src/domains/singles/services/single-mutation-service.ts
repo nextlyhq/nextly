@@ -1902,7 +1902,7 @@ export class SingleMutationService extends BaseService {
       entryId,
     };
     const locale = workingDraftLocale({
-      documentLocalized: true,
+      documentLocalized: singleMeta.localized === true,
       requestLocale: params.locale ?? null,
       defaultLocale: this.localization?.defaultLocale ?? null,
     });
@@ -1924,21 +1924,35 @@ export class SingleMutationService extends BaseService {
       entryId,
       version.stale
     );
+    const liveIn = (language: string | null) =>
+      this.liveSharedDocument(tx, singleMeta, entryId, companion, language);
+    // A language's live document with its translated text, which the shared row alone lacks: a
+    // structure's text laid on the structure that document holds.
+    const textIn = async (language: string | null) => {
+      const { live } = await liveIn(language);
+      return language === null
+        ? live
+        : {
+            ...live,
+            ...(await readCompanionValuesInTx(
+              tx,
+              companion,
+              entryId,
+              language,
+              live
+            )),
+          };
+    };
+    const comparison = await liveIn(locale);
     const did = await discardSharedEdits(tx, this.versionCapture, {
       ref,
       locale,
-      byPart,
       pending: stored ? snapshotRecord(stored.snapshot) : undefined,
       own: own ? snapshotRecord(own.snapshot) : undefined,
       // A Single carries no system fields of its own: its declared fields are what a publish
       // compares.
-      comparison: await this.liveSharedDocument(
-        tx,
-        singleMeta,
-        entryId,
-        companion,
-        locale
-      ),
+      comparison,
+      languageLive: await textIn(locale),
       fields: singleMeta.fields,
       // Each container's shape read with the components it places, as a save splits it.
       refs: await withComponentShapes(
@@ -1947,21 +1961,47 @@ export class SingleMutationService extends BaseService {
       ),
       createdBy: params.user?.id ?? null,
       maxPerDoc: singleMeta.versions?.maxPerDoc,
-      // Only what this caller may write: a field rule that refuses them a value refuses them
-      // putting its live one back too.
-      applyWriteRules: data =>
-        applyFieldWriteAccess({
-          kind: "single",
-          slug: params.slug,
-          data,
-          operation: "update",
-          user: params.user,
-          authenticatedScope: params.authenticatedScope,
-          overrideAccess: params.overrideAccess,
-          id: entryId,
-          grants,
-        }),
-      removeSharedDraft: () => this.removeSharedDraftInTx(tx, ref, params),
+      // Only what this caller may write, as their field rules answer in each language: a rule that
+      // refuses them a value refuses them putting its live one back too.
+      rulesIn: language => data =>
+        withRuleLanguage(
+          writeLanguagesFor(this.localization, language ?? undefined),
+          () =>
+            applyFieldWriteAccess({
+              kind: "single",
+              slug: params.slug,
+              data,
+              operation: "update",
+              user: params.user,
+              authenticatedScope: params.authenticatedScope,
+              overrideAccess: params.overrideAccess,
+              id: entryId,
+              grants,
+            })
+        ),
+      ...(byPart && stored
+        ? {
+            byPart: {
+              sharedRow: stored,
+              keys: await partKeysOf(singleMeta.fields, {
+                executor: tx.getDrizzle(),
+              }),
+              // Every language shows the shared part: each one's live document and own draft.
+              languages: await Promise.all(
+                (this.localization?.locales ?? []).map(async ({ code }) => ({
+                  locale: code,
+                  live: await textIn(code),
+                  own:
+                    code === locale
+                      ? own
+                      : await versions.findWorkingDraft(ref, code),
+                }))
+              ),
+              removeSharedDraft: () =>
+                this.removeSharedDraftInTx(tx, ref, params),
+            },
+          }
+        : {}),
     });
     if (did.discarded.length > 0) {
       await this.recordSharedDiscardInTx(tx, params, {
@@ -2102,6 +2142,19 @@ export class SingleMutationService extends BaseService {
         // A write: refused in production where the Single was never registered.
         { intent: "write" }
       );
+      // Without languages every field is the Single's own: nothing is shared with another
+      // language, so there is nothing shared to discard.
+      if (singleMeta && singleMeta.localized !== true) {
+        throw NextlyError.conflict({
+          reason: "state",
+          message:
+            "This Single has no languages, so its pending work holds no shared changes to discard.",
+          logContext: {
+            reason: "discard-shared-unlocalized",
+            single: params.slug,
+          },
+        });
+      }
       const companion = singleMeta ? this.translationsOf(singleMeta) : null;
       // Resolved before the transaction: they take a pooled connection.
       const grants = await resolvedCallerGrants(

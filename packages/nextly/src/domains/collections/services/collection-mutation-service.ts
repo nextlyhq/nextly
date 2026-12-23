@@ -6229,6 +6229,19 @@ export class CollectionMutationService extends BaseService {
       const collection = await this.collectionService.getCollection(
         params.collectionName
       );
+      // Without languages every field is the document's own: nothing is shared with another
+      // language, so there is nothing shared to discard.
+      if ((collection as { localized?: boolean }).localized !== true) {
+        throw NextlyError.conflict({
+          reason: "state",
+          message:
+            "This collection has no languages, so its pending work holds no shared changes to discard.",
+          logContext: {
+            reason: "discard-shared-unlocalized",
+            collection: params.collectionName,
+          },
+        });
+      }
       // Resolved before the transaction: they take a pooled connection.
       const grants = await this.resolvedGrants(
         params.user,
@@ -6333,22 +6346,39 @@ export class CollectionMutationService extends BaseService {
       params.collectionName,
       tx.getDrizzle()
     );
-    const did = await discardSharedEdits(tx, this.versionCapture, {
-      ref,
-      locale: draftLocale,
-      byPart,
-      pending: read.pending,
-      own: read.own,
-      // Read and judged on the fields a publish compares, the system `title` and `slug` its rows
-      // carry without declaring them included, so whatever holds a publish back can be discarded.
-      comparison: await this.liveSharedOf(tx, {
+    // Read and judged on the fields a publish compares, the system `title` and `slug` its rows
+    // carry without declaring them included, so whatever holds a publish back can be discarded.
+    const liveIn = (locale: string | null) =>
+      this.liveSharedOf(tx, {
         collection,
         collectionName: params.collectionName,
         entryId: params.entryId,
         fields,
         liveRow: read.row,
-        locale: draftLocale,
-      }),
+        locale,
+      });
+    // A language's live document with its translated text, which the shared row alone lacks.
+    const textIn = async (locale: string | null) => {
+      const { live } = await liveIn(locale);
+      return locale === null
+        ? live
+        : {
+            ...live,
+            ...(await this.readCompanionLocalizedValues(
+              tx,
+              params.collectionName,
+              params.entryId,
+              locale
+            )),
+          };
+    };
+    const did = await discardSharedEdits(tx, this.versionCapture, {
+      ref,
+      locale: draftLocale,
+      pending: read.stored ? snapshotRecord(read.stored.snapshot) : undefined,
+      own: read.own ? snapshotRecord(read.own.snapshot) : undefined,
+      comparison: await liveIn(draftLocale),
+      languageLive: await textIn(draftLocale),
       fields: this.sharedJudgedFields(fields),
       // Each container's shape read with the components it places, as a save splits it.
       refs: await withComponentShapes(
@@ -6358,21 +6388,48 @@ export class CollectionMutationService extends BaseService {
       createdBy: params.user?.id ?? null,
       maxPerDoc: (collection as { versions?: ResolvedVersionsConfig | null })
         .versions?.maxPerDoc,
-      // Only what this caller may write: a field rule that refuses them a value refuses them
-      // putting its live one back too.
-      applyWriteRules: data =>
-        applyFieldWriteAccess({
-          kind: "collection",
-          slug: params.collectionName,
-          data,
-          operation: "update",
-          user: params.user,
-          authenticatedScope: params.authenticatedScope,
-          overrideAccess: params.overrideAccess,
-          id: String(read.row.id),
-          grants,
-        }),
-      removeSharedDraft: () => this.removeSharedDraftInTx(tx, ref, params),
+      // Only what this caller may write, as their field rules answer in each language: a rule that
+      // refuses them a value refuses them putting its live one back too.
+      rulesIn: locale => data =>
+        withRuleLanguage(
+          writeLanguagesFor(this.localization, locale ?? undefined),
+          () =>
+            applyFieldWriteAccess({
+              kind: "collection",
+              slug: params.collectionName,
+              data,
+              operation: "update",
+              user: params.user,
+              authenticatedScope: params.authenticatedScope,
+              overrideAccess: params.overrideAccess,
+              id: String(read.row.id),
+              grants,
+            })
+        ),
+      ...(byPart && read.stored
+        ? {
+            byPart: {
+              sharedRow: read.stored,
+              keys: await partKeysOf(fields, { executor: tx.getDrizzle() }),
+              // Every language shows the shared part: each one's live document and own draft.
+              languages: await Promise.all(
+                (this.localization?.locales ?? []).map(async ({ code }) => ({
+                  locale: code,
+                  live: await textIn(code),
+                  own:
+                    code === draftLocale
+                      ? read.own
+                      : await new VersionsRepository(tx).findWorkingDraft(
+                          ref,
+                          code
+                        ),
+                }))
+              ),
+              removeSharedDraft: () =>
+                this.removeSharedDraftInTx(tx, ref, params),
+            },
+          }
+        : {}),
     });
     if (did.discarded.length > 0) {
       await this.recordSharedDiscardInTx(tx, params, {
@@ -6401,8 +6458,8 @@ export class CollectionMutationService extends BaseService {
       byPart: boolean;
     }
   ): Promise<{
-    pending: Record<string, unknown> | undefined;
-    own: Record<string, unknown> | undefined;
+    stored: VersionRow | undefined;
+    own: VersionRow | undefined;
     row: Record<string, unknown>;
   } | null> {
     const schema = await this.fileManager.loadDynamicSchema(
@@ -6443,11 +6500,7 @@ export class CollectionMutationService extends BaseService {
       .where(eq(schema.id, params.entryId))
       .limit(1);
     if ((!stored && !own) || !row) return null;
-    return {
-      pending: stored ? snapshotRecord(stored.snapshot) : undefined,
-      own: own ? snapshotRecord(own.snapshot) : undefined,
-      row: row as Record<string, unknown>,
-    };
+    return { stored, own, row: row as Record<string, unknown> };
   }
 
   /** Removes the shared part's draft a discard emptied, as a discard of that draft does. */

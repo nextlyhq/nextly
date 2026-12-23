@@ -49,6 +49,10 @@ const FRENCH_PUBLISHER = "discard-french-publisher";
 const ENGLISH_PUBLISHER = "discard-english-publisher";
 /** May read the documents, and neither update nor publish them. */
 const READER = "discard-reader";
+/** May update the documents, and not read them. */
+const UNREADER = "discard-unreader";
+/** May update French alone, under the update rule of the collection keeping its editors to it. */
+const FRENCH_EDITOR = "discard-french-editor";
 
 /**
  * The publish rule: for the French publisher, where every language the publish involves is French;
@@ -87,6 +91,8 @@ describeEachDialect("discarding the shared changes", dialect => {
     let reader: Awaited<ReturnType<typeof documentRequests>>;
     let singles = 0;
     const SINGLES = 11;
+    const LOCKED_SINGLES = 3;
+    let lockedSingles = 0;
 
     const shape = {
       localized: true,
@@ -128,6 +134,79 @@ describeEachDialect("discarding the shared changes", dialect => {
       read: () => true,
       update: () => true,
       publish: frenchOnlyPublish,
+    };
+    // No declared title: the system `title` its entries carry is shared, as its column is.
+    const plainShape = {
+      localized: true,
+      status: true,
+      versions: { drafts: true, maxPerDoc: false as const },
+      fields: [text({ name: "sharedFlag", localized: false })],
+    };
+    // Rules reading a sibling: the shared flag refuses a change while the title reads "locked",
+    // and a row's tone a change while its caption does, to all but the maker.
+    const lockedShape = {
+      ...shape,
+      fields: [
+        text({ name: "title" }),
+        text({
+          name: "sharedFlag",
+          localized: false,
+          access: {
+            update: ({ data }: { data?: Record<string, unknown> }) =>
+              data?.title !== "locked",
+          },
+        }),
+        repeater({
+          name: "lines",
+          fields: [
+            text({ name: "caption" }),
+            text({
+              name: "tone",
+              localized: false,
+              access: {
+                update: ({
+                  data,
+                  user,
+                }: {
+                  data?: Record<string, unknown>;
+                  user?: unknown;
+                }) =>
+                  (user as { id?: unknown } | undefined)?.id === MAKER ||
+                  data?.caption !== "locked",
+              },
+            }),
+          ],
+        }),
+      ],
+    };
+    // A shared field the French publisher may not read.
+    const hiddenShape = {
+      ...shape,
+      fields: [
+        ...shape.fields,
+        text({
+          name: "secretFlag",
+          localized: false,
+          access: {
+            read: ({ user }: { user?: unknown }) =>
+              (user as { id?: unknown } | undefined)?.id !== FRENCH_PUBLISHER,
+          },
+        }),
+      ],
+    };
+    // Its editors may update French alone.
+    const frenchEditing = {
+      ...access,
+      update: ({
+        user,
+        locales,
+      }: {
+        user?: unknown;
+        locales?: readonly string[];
+      }) =>
+        (user as { id?: unknown } | undefined)?.id !== FRENCH_EDITOR ||
+        ((locales ?? []).length > 0 &&
+          (locales ?? []).every(locale => locale === "fr")),
     };
     // A save that only takes the document down to a draft also stamps a shared value, as a hook
     // keeping an archive date would.
@@ -176,6 +255,34 @@ describeEachDialect("discarding the shared changes", dialect => {
             access: { create: () => true, ...access },
             hooks: archiveHooks,
           }),
+          defineCollection({
+            slug: "discard_plain",
+            ...plainShape,
+            access: { create: () => true, ...access },
+          }),
+          defineCollection({
+            slug: "discard_locked",
+            ...lockedShape,
+            access: { create: () => true, ...access },
+          }),
+          defineCollection({
+            slug: "discard_hidden",
+            ...hiddenShape,
+            access: { create: () => true, ...access },
+          }),
+          defineCollection({
+            slug: "discard_french_editing",
+            ...shape,
+            access: { create: () => true, ...frenchEditing },
+          }),
+          // No languages: nothing shared with another language.
+          defineCollection({
+            slug: "discard_unlocalized",
+            status: true,
+            versions: { drafts: true },
+            fields: [text({ name: "body" })],
+            access: { create: () => true, ...access },
+          }),
         ],
         singles: [
           ...Array.from({ length: SINGLES }, (_, n) =>
@@ -192,6 +299,20 @@ describeEachDialect("discarding the shared changes", dialect => {
             access,
             hooks: archiveHooks,
           }),
+          ...Array.from({ length: LOCKED_SINGLES }, (_, n) =>
+            defineSingle({
+              slug: `discard_locked_home_${n + 1}`,
+              ...lockedShape,
+              access,
+            })
+          ),
+          defineSingle({
+            slug: "discard_unlocalized_home",
+            status: true,
+            versions: { drafts: true },
+            fields: [text({ name: "body" })],
+            access,
+          }),
         ],
         localization: { locales: ["en", "fr"], defaultLocale: "en" },
       });
@@ -202,9 +323,22 @@ describeEachDialect("discarding the shared changes", dialect => {
         "discard_archive_home",
         "discard_guarded",
         "discard_guarded_home",
+        "discard_plain",
+        "discard_locked",
+        "discard_hidden",
+        "discard_french_editing",
+        "discard_unlocalized",
+        "discard_unlocalized_home",
         ...Array.from({ length: SINGLES }, (_, n) => `discard_home_${n + 1}`),
+        ...Array.from(
+          { length: LOCKED_SINGLES },
+          (_, n) => `discard_locked_home_${n + 1}`
+        ),
       ];
       await userWhoMay(t, READER, "read", slugs);
+      await userWhoMay(t, UNREADER, "update", slugs);
+      await userWhoMay(t, FRENCH_EDITOR, "read", slugs);
+      await grantTo(t, FRENCH_EDITOR, "update", slugs);
       for (const publisher of [FRENCH_PUBLISHER, ENGLISH_PUBLISHER]) {
         await userWhoMay(t, publisher, "read", slugs);
         for (const action of ["update", "publish"]) {
@@ -276,6 +410,81 @@ describeEachDialect("discarding the shared changes", dialect => {
     const frenchDraft = (path: string) =>
       by.read(path, "fr", "&status=all&draft=1");
 
+    /** The working drafts of the document at `path` kept under `locale` (null: the shared part). */
+    async function draftRows(path: string, locale: string | null) {
+      const [, slug, , entryId] = path.split("/");
+      const rows = await t.adapter.select<{
+        scopeSlug: string;
+        entryId: string;
+        locale: string | null;
+        versionNo: number | null;
+        snapshot: unknown;
+      }>("nextly_versions", {});
+      return rows.filter(
+        row =>
+          row.versionNo === null &&
+          row.locale === locale &&
+          row.scopeSlug === slug &&
+          (entryId === undefined || String(row.entryId) === entryId)
+      );
+    }
+
+    /**
+     * A document of `collection` (an entry) or the Single at `single`, live in English and French
+     * with `values` (English) and `french` (French) saved as each language's publish.
+     */
+    async function publishedIn(
+      what: Holder,
+      at: { collection: string; single: string },
+      values: Doc,
+      french: (english: Doc) => Doc
+    ): Promise<string> {
+      let path = `singles/${at.single}`;
+      if (what === "an entry") {
+        const created = await by.ok(
+          by.send(
+            "POST",
+            `collections/${at.collection}/entries?locale=en&fallback-locale=none`,
+            { ...values, status: "published" }
+          )
+        );
+        path = `collections/${at.collection}/entries/${String(created.id)}`;
+      } else {
+        await by.ok(by.save(path, "en", { ...values, status: "published" }));
+      }
+      const english = await by.read(path, "en");
+      await by.ok(
+        by.save(path, "fr", { ...french(english), status: "published" })
+      );
+      return path;
+    }
+
+    /** A document of the collection and Singles whose rules read a sibling, live in both. */
+    const lockedLive = (what: Holder, french: Partial<Doc> = {}) =>
+      publishedIn(
+        what,
+        {
+          collection: "discard_locked",
+          single:
+            what === "the Single"
+              ? `discard_locked_home_${++lockedSingles}`
+              : "",
+        },
+        {
+          title: "one",
+          sharedFlag: "live",
+          lines: [{ caption: "line en", tone: "calm" }],
+        },
+        english => {
+          const [row] = english.lines as Doc[];
+          return {
+            title: "un",
+            lines: [{ id: row?.id, caption: "ligne fr", tone: "calm" }],
+            ...french,
+          };
+        }
+      );
+
     it.each(HOLDERS)(
       "lets one who may publish French alone publish %s once its shared changes are discarded",
       async what => {
@@ -294,6 +503,12 @@ describeEachDialect("discarding the shared changes", dialect => {
           discarded: ["sharedFlag"],
           kept: [],
         });
+        // Kept by part, the shared part's draft is gone, nothing being left in it; French's own
+        // draft stays.
+        if (perLanguageStorage) {
+          expect(await draftRows(path, null)).toEqual([]);
+          expect(await draftRows(path, "fr")).toHaveLength(1);
+        }
         // French's own value stays; the shared one is live's again.
         expect(await frenchDraft(path)).toMatchObject({
           title: "deux",
@@ -595,6 +810,308 @@ describeEachDialect("discarding the shared changes", dialect => {
         });
       }
     );
+
+    // Broken by judging the discard on the declared fields alone: an entry's system `slug`, held
+    // beside a shared value, went with the shared draft unjudged, or stayed and kept the publish
+    // refused.
+    it("discards an entry's held system slug with the shared value beside it", async () => {
+      const path = await liveInBoth("an entry");
+      const { slug } = await by.read(path, "en");
+      await by.ok(
+        by.save(path, "fr", { slug: "un-autre", sharedFlag: "held" })
+      );
+      const discarded = await discard(french, path);
+      expect(discarded.status, JSON.stringify(discarded.json)).toBe(200);
+      expect([...((discarded.doc.discarded as string[]) ?? [])].sort()).toEqual(
+        ["sharedFlag", "slug"]
+      );
+      expect(discarded.doc.kept).toEqual([]);
+      if (perLanguageStorage) expect(await draftRows(path, null)).toEqual([]);
+      const published = await french.save(path, "fr", { status: "published" });
+      expect(published.status, JSON.stringify(published.json)).toBeLessThan(
+        300
+      );
+      expect(await by.read(path, "fr")).toMatchObject({
+        slug,
+        sharedFlag: "live",
+      });
+    });
+
+    // Broken as above: a pending change holding only the system title discarded nothing, so the
+    // title went on with French's publish.
+    it("discards a held system title on a collection that declares none", async () => {
+      const path = await publishedIn(
+        "an entry",
+        { collection: "discard_plain", single: "" },
+        { title: "one", sharedFlag: "live" },
+        () => ({})
+      );
+      await by.ok(by.save(path, "fr", { title: "Titre" }));
+      const discarded = await discard(french, path);
+      expect(discarded.status, JSON.stringify(discarded.json)).toBe(200);
+      expect(discarded.doc).toMatchObject({ discarded: ["title"], kept: [] });
+      if (perLanguageStorage) expect(await draftRows(path, null)).toEqual([]);
+      const published = await french.save(path, "fr", { status: "published" });
+      expect(published.status, JSON.stringify(published.json)).toBeLessThan(
+        300
+      );
+      expect(await by.read(path, "en")).toMatchObject({ title: "one" });
+      expect(await by.read(path, "fr")).toMatchObject({ title: "one" });
+    });
+
+    // Broken by laying the language's held text alone on the live rows: a row French took out came
+    // back with no caption, and French's publish wrote that over its live one.
+    it.each(HOLDERS)(
+      "brings back a row French took out of %s's list with French's live text",
+      async what => {
+        const path = await publishedIn(
+          what,
+          {
+            collection: "discard_pages",
+            single: what === "the Single" ? `discard_home_${++singles}` : "",
+          },
+          {
+            title: "one",
+            sharedFlag: "live",
+            lines: [
+              { caption: "a", tone: "calm" },
+              { caption: "b", tone: "calm" },
+            ],
+          },
+          english => {
+            const [r1, r2] = english.lines as Doc[];
+            return {
+              title: "un",
+              lines: [
+                { id: r1?.id, caption: "a fr", tone: "calm" },
+                { id: r2?.id, caption: "b fr", tone: "calm" },
+              ],
+            };
+          }
+        );
+        const [r1, r2] = (await by.read(path, "fr")).lines as Doc[];
+        await by.ok(
+          by.save(path, "fr", {
+            lines: [{ id: r1?.id, caption: "a fr", tone: "calm" }],
+          })
+        );
+        const discarded = await discard(french, path);
+        expect(discarded.doc).toMatchObject({ discarded: ["lines"] });
+        const published = await french.save(path, "fr", {
+          status: "published",
+        });
+        expect(published.status, JSON.stringify(published.json)).toBeLessThan(
+          300
+        );
+        const lines = (await by.read(path, "fr")).lines as Doc[];
+        expect(lines.map(row => [row.id, row.caption])).toEqual([
+          [r1?.id, "a fr"],
+          [r2?.id, "b fr"],
+        ]);
+      }
+    );
+
+    // Broken by judging the shared draft alone: a rule reading the language's held title saw none,
+    // and the shared value was put back past it.
+    it.each(HOLDERS)(
+      "keeps on %s a shared value whose rule refuses it beside French's held title",
+      async what => {
+        const path = await lockedLive(what);
+        await by.ok(by.save(path, "fr", { sharedFlag: "held" }));
+        await by.ok(by.save(path, "fr", { title: "locked" }));
+        const discarded = await discard(french, path);
+        expect(discarded.status, JSON.stringify(discarded.json)).toBe(200);
+        expect(discarded.doc).toMatchObject({
+          discarded: [],
+          kept: [{ field: "sharedFlag", reason: "may-not-write" }],
+        });
+        expect(await frenchDraft(path)).toMatchObject({
+          title: "locked",
+          sharedFlag: "held",
+        });
+      }
+    );
+
+    // Broken by judging the live list whole: its live caption, which the discard does not keep,
+    // refused a tone the saved row's caption allows.
+    it.each(HOLDERS)(
+      "puts back %s's list where its rule allows the caption the discard keeps",
+      async what => {
+        const path = await lockedLive(what);
+        const [row] = (await frenchDraft(path)).lines as Doc[];
+        await by.ok(
+          by.save(path, "fr", {
+            lines: [{ id: row?.id, caption: "locked", tone: "calm" }],
+            status: "published",
+          })
+        );
+        await by.ok(
+          by.save(path, "fr", {
+            lines: [{ id: row?.id, caption: "open", tone: "loud" }],
+          })
+        );
+        const discarded = await discard(french, path);
+        expect(discarded.status, JSON.stringify(discarded.json)).toBe(200);
+        expect(discarded.doc).toMatchObject({ discarded: ["lines"], kept: [] });
+        expect(((await frenchDraft(path)).lines as Doc[])[0]).toMatchObject({
+          caption: "open",
+          tone: "calm",
+        });
+      }
+    );
+
+    // Broken as above, the other way: the live caption allowed a tone the saved row's caption
+    // refuses, and the discard wrote it.
+    it.each(HOLDERS)(
+      "keeps %s's list where its rule refuses the caption the discard keeps",
+      async what => {
+        const path = await lockedLive(what);
+        const [row] = (await frenchDraft(path)).lines as Doc[];
+        // Set by the maker, whom the rule does not ask.
+        await by.ok(
+          by.save(path, "fr", {
+            lines: [{ id: row?.id, caption: "locked", tone: "loud" }],
+          })
+        );
+        const discarded = await discard(french, path);
+        expect(discarded.status, JSON.stringify(discarded.json)).toBe(200);
+        expect(discarded.doc).toMatchObject({
+          discarded: [],
+          kept: [{ field: "lines", reason: "may-not-write" }],
+        });
+        expect(((await frenchDraft(path)).lines as Doc[])[0]).toMatchObject({
+          caption: "locked",
+          tone: "loud",
+        });
+      }
+    );
+
+    // Broken by answering a document with no languages as one with nothing to discard.
+    it.each(HOLDERS)(
+      "refuses a discard on %s that has no languages",
+      async what => {
+        const path =
+          what === "an entry"
+            ? `collections/discard_unlocalized/entries/${String(
+                (
+                  await by.ok(
+                    by.send("POST", "collections/discard_unlocalized/entries", {
+                      title: "one",
+                      body: "live",
+                      status: "published",
+                    })
+                  )
+                ).id
+              )}`
+            : "singles/discard_unlocalized_home";
+        if (what === "the Single") {
+          await by.ok(
+            by.send("PATCH", path, {
+              body: "live",
+              status: "published",
+              _overwrite: true,
+            })
+          );
+        }
+        const refused = await discard(french, path);
+        expect(refused.status, JSON.stringify(refused.json)).toBe(409);
+      }
+    );
+
+    // Broken by writing pending work without the version it was read at: the discard would replace
+    // a change saved since, unasked.
+    it.each(HOLDERS)(
+      "refuses a discard on %s that names no version, or a stale one",
+      async what => {
+        const path = await liveInBoth(what);
+        await by.ok(by.save(path, "fr", { sharedFlag: "held" }));
+        const at = `${path}/versions/working-draft/shared-changes?locale=fr&fallback-locale=none`;
+        const unversioned = await french.send("DELETE", at);
+        expect(unversioned.status, JSON.stringify(unversioned.json)).toBe(428);
+        const read = (await frenchDraft(path))._rev as string;
+        await by.ok(by.save(path, "fr", { sharedFlag: "held again" }));
+        const stale = await french.send(
+          "DELETE",
+          `${at}&_rev=${encodeURIComponent(read)}`
+        );
+        expect(stale.status, JSON.stringify(stale.json)).toBe(409);
+        expect(await frenchDraft(path)).toMatchObject({
+          sharedFlag: "held again",
+        });
+      }
+    );
+
+    // Broken by asking the update rule in the language of the read rather than the discard's.
+    it("refuses a discard of English's shared changes to one who may update French alone", async () => {
+      const path = await publishedIn(
+        "an entry",
+        { collection: "discard_french_editing", single: "" },
+        {
+          title: "one",
+          sharedFlag: "live",
+          lines: [{ caption: "line en", tone: "calm" }],
+        },
+        () => ({ title: "un" })
+      );
+      await by.ok(by.save(path, "en", { sharedFlag: "held" }));
+      const editor = await documentRequests(t, FRENCH_EDITOR);
+      const inEnglish = await editor.send(
+        "DELETE",
+        `${path}/versions/working-draft/shared-changes?locale=en&fallback-locale=none&_overwrite=true`
+      );
+      expect(inEnglish.status, JSON.stringify(inEnglish.json)).toBe(403);
+      expect(await by.read(path, "en", "&status=all&draft=1")).toMatchObject({
+        sharedFlag: "held",
+      });
+      expect((await discard(editor, path)).status).toBe(200);
+    });
+
+    // Broken by authorizing a key by its owner's grants alone: a key that may only read may not
+    // discard.
+    it("refuses a discard to a key that may only read", async () => {
+      const path = await liveInBoth("an entry");
+      await by.ok(by.save(path, "fr", { sharedFlag: "held" }));
+      const readOnly = await documentRequests(t, FRENCH_PUBLISHER, "read-only");
+      const refused = await discard(readOnly, path);
+      expect(refused.status, JSON.stringify(refused.json)).toBe(403);
+      expect(await frenchDraft(path)).toMatchObject({ sharedFlag: "held" });
+    });
+
+    // Broken by telling one who may not read the document that it exists.
+    it("answers a discard on an entry the caller may not read as missing", async () => {
+      const path = await liveInBoth("an entry");
+      await by.ok(by.save(path, "fr", { sharedFlag: "held" }));
+      const unreader = await documentRequests(t, UNREADER);
+      const refused = await discard(unreader, path);
+      expect(refused.status, JSON.stringify(refused.json)).toBe(404);
+      expect(await frenchDraft(path)).toMatchObject({ sharedFlag: "held" });
+    });
+
+    // Broken by naming a field the caller may not read: it is counted, never named.
+    it("counts a discarded field the caller may not read, and names it nowhere", async () => {
+      const path = await publishedIn(
+        "an entry",
+        { collection: "discard_hidden", single: "" },
+        {
+          title: "one",
+          sharedFlag: "live",
+          secretFlag: "live",
+          lines: [{ caption: "line en", tone: "calm" }],
+        },
+        () => ({ title: "un" })
+      );
+      await by.ok(
+        by.save(path, "fr", { sharedFlag: "held", secretFlag: "held" })
+      );
+      const discarded = await discard(french, path);
+      expect(discarded.status, JSON.stringify(discarded.json)).toBe(200);
+      expect(discarded.doc).toMatchObject({
+        discarded: ["sharedFlag"],
+        kept: [],
+        hiddenDiscarded: 1,
+      });
+      expect(JSON.stringify(discarded.json)).not.toContain("secretFlag");
+    });
 
     it.each(HOLDERS)(
       "answers with nothing discarded where %s holds no shared change",
