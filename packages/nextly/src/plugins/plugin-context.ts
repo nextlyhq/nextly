@@ -34,6 +34,8 @@ import type { CollectionRegistryService } from "../domains/collections/services/
 import { collectionFields } from "../domains/collections/services/collection-utils";
 import type { StoredReads } from "../domains/collections/services/stored-field-read";
 import type { ContentEventSubject } from "../domains/content-events/record";
+import type { DataRuns } from "../domains/data/runs/data-runs";
+import type { RunKindRegistry } from "../domains/data/runs/run-kinds";
 import {
   type ForgetSendsInput,
   forgetPluginSends,
@@ -171,6 +173,7 @@ import { usersForPlugin } from "./plugin-users";
 import { pluginVersionReads, pluginVersionWrites } from "./plugin-versions";
 import { pluginWorkflowsService } from "./plugin-workflows";
 import { createPluginPrincipals } from "./principals/api";
+import { contextRunsService } from "./runs/plugin-runs";
 import {
   createKeyedDigests,
   type DigestKeyAdapter,
@@ -1027,11 +1030,15 @@ export function createPluginContext(
                                   ? JobRegistry
                                   : T extends "jobsDatabase"
                                     ? JobsPassDatabase
-                                    : T extends "webhookFastDrainScheduler"
-                                      ? WebhookFastDrainScheduler | null
-                                      : T extends "metaService"
-                                        ? DigestKeyStore
-                                        : never,
+                                    : T extends "dataRuns"
+                                      ? DataRuns
+                                      : T extends "dataRunKinds"
+                                        ? RunKindRegistry
+                                        : T extends "webhookFastDrainScheduler"
+                                          ? WebhookFastDrainScheduler | null
+                                          : T extends "metaService"
+                                            ? DigestKeyStore
+                                            : never,
   hookRegistry: {
     register: (
       hookType: HookContextPhase,
@@ -1751,18 +1758,11 @@ export function createPluginContext(
       get singles() {
         return wrapSinglesForPlugin(getServiceFn("singleRegistryService"));
       },
-      // Queueing work for later. Lazy like its neighbours above and for the same
-      // reason: this module is exported, so a context built by a caller that
-      // never queues a job must not require the runner to be resolved first.
-      //
-      // Reached through `ctx.services` rather than by re-exporting the Direct
-      // API from the SDK. A plugin that declares a job type with `defineJob`
-      // needs somewhere to ASK for one; without this the only route was
-      // importing the core `nextly` entry directly, crossing the boundary the
-      // SDK exists to draw.
-      //
-      // Built for THIS plugin, so running a sweep now is limited to the sweeps
-      // it contributes; see `plugin-jobs`.
+      // Queueing work, and (below) long runs of the plugin's own kinds: lazy
+      // like their neighbours, so a context that never asks resolves no
+      // runner; reached here rather than through the Direct API, which the
+      // SDK does not offer; and built for THIS plugin, so a sweep run now or
+      // a run steered is its own (`plugin-jobs`, `plugin-runs`).
       get jobs() {
         return pluginJobsNamespace(
           plugin?.name,
@@ -1771,6 +1771,9 @@ export function createPluginContext(
             database: () => getServiceFn("jobsDatabase"),
           })
         );
+      },
+      get runs() {
+        return contextRunsService(plugin, getServiceFn);
       },
       plugins: buildPluginServicesNamespace(),
     },

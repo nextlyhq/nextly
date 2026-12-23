@@ -24,6 +24,7 @@ import type { PluginSinglesService } from "../plugin-singles";
 import type { PluginUserService } from "../plugin-users";
 import type { PluginWorkflowsService } from "../plugin-workflows";
 import type { PluginPrincipalsApi } from "../principals/types";
+import type { PluginRunsService } from "../runs/plugin-runs";
 import type { PluginSelf } from "../self";
 import type {
   PluginCollectionService,
@@ -131,6 +132,13 @@ export interface PluginContext {
      * plugin asks for one of them to happen.
      */
     jobs: PluginJobsNamespace;
+    /**
+     * @experimental Long-running work of this plugin's own kinds, declared in
+     * `contributes.runKinds`: start a run, read and list them, cancel and
+     * resume one, and drive a pass of one now (`driveNow`). Runs of another
+     * plugin's kinds or core's read as not there.
+     */
+    runs: PluginRunsService;
     /**
      * @experimental Services contributed by plugins, keyed by plugin name
      * then service name. Lazily resolved (instantiated on first access). Runtime

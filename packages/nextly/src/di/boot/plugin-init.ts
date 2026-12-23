@@ -14,6 +14,8 @@ import {
   readAuthRateLimit,
 } from "../../auth/handlers/deps-bridge";
 import { resolveRelations } from "../../database/resolve-relations";
+import type { DataRuns } from "../../domains/data/runs/data-runs";
+import type { RunKindRegistry } from "../../domains/data/runs/run-kinds";
 import {
   getEmailProviderRegistry,
   resetEmailProviderRegistry,
@@ -278,6 +280,10 @@ export async function initializePlugins(
     // on the instance its context belongs to.
     jobRegistry: () => services.container.get<JobRegistry>("jobRegistry"),
     jobsDatabase: () => services.container.get<JobsPassDatabase>("adapter"),
+    // This registration's run record, so a plugin's runs are started and
+    // steered on the instance its context belongs to.
+    dataRuns: () => services.container.get<DataRuns>("dataRuns"),
+    dataRunKinds: () => services.container.get<RunKindRegistry>("dataRunKinds"),
     // Through the same box, so a plugin's committed webhook event is offered
     // to this registration's drain, never the next one's; null where
     // webhooks are not registered.

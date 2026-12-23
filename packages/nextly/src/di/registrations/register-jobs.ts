@@ -78,6 +78,7 @@ import { createWebhookDrainJob } from "../../domains/webhooks/webhook-drain-job"
 import { createWorkflowNoticeEmailJob } from "../../domains/workflows/workflow-notices";
 import { env } from "../../lib/env";
 import { collectJobs } from "../../plugins/jobs/collect-jobs";
+import { registerPluginRunKinds } from "../../plugins/runs/collect-run-kinds";
 import type { CacheRevalidator } from "../../revalidation/types";
 import type { CollectionsHandler } from "../../services/collections-handler";
 import type { Logger } from "../../services/shared";
@@ -237,17 +238,24 @@ export function registerJobServices(ctx: RegistrationContext): void {
   // reads or steers a run uses this record, so a kind registered once runs
   // everywhere and a cancel from any door releases the run's held side
   // effects the same way.
-  container.registerSingleton<RunKindRegistry>("dataRunKinds", () => {
-    const kinds = coreRunKinds();
-    // A long approved plan's run, one item a step. Its steps reach the
-    // command door's operations and callers, loaded when a step runs.
-    kinds.register(
-      approvalRunKind(async () =>
-        (await import("../../api/approvals/live")).liveApprovedRunDeps()
-      )
-    );
-    return kinds;
-  });
+  //
+  // Built EAGERLY, here, like the job list above: a plugin's kind outside its
+  // namespace, or under a taken name, is a configuration error, and it stops
+  // the start that introduced it rather than every pass that meets the run.
+  // Core's kinds are registered first, so no plugin can take one's name.
+  const dataRunKinds = coreRunKinds();
+  // A long approved plan's run, one item a step. Its steps reach the
+  // command door's operations and callers, loaded when a step runs.
+  dataRunKinds.register(
+    approvalRunKind(async () =>
+      (await import("../../api/approvals/live")).liveApprovedRunDeps()
+    )
+  );
+  registerPluginRunKinds(dataRunKinds, ctx.config.plugins ?? []);
+  container.registerSingleton<RunKindRegistry>(
+    "dataRunKinds",
+    () => dataRunKinds
+  );
   container.registerSingleton<DataRuns>(
     "dataRuns",
     () =>

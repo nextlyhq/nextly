@@ -1,0 +1,489 @@
+/**
+ * A booted plugin's own run kinds, against a REAL database, on every dialect
+ * the integration run configures (CI covers SQLite, PostgreSQL and MySQL).
+ *
+ * The plugin starts, reads and steers its runs through the `ctx.services.runs`
+ * it was handed, and drives their passes with `driveNow`, as a site with no
+ * scheduler would. What each case holds:
+ *
+ * - a kind that runs as its starter runs every step as them, and stops, with
+ *   no work done for the next step, once they no longer stand: the person
+ *   deactivated, the API key they started it on revoked, or the permission
+ *   the kind needs taken from them;
+ * - a step that pauses leaves the run paused with its reason as the stage,
+ *   no pass driven, until it is resumed; a step that puts the run off leaves
+ *   no pass due until then, and a cancel stops it at once;
+ * - runs of another plugin's kind, or of core's, read as not there.
+ *
+ * What separates a correct path from a plausible broken one: a caller kept
+ * from the start rather than judged again at each step (the step after a
+ * deactivation still runs), a key judged on its creator's authority, a
+ * standing check made after the step's work rather than before, a paused run
+ * a pass still moves, a put-off pass run early, and another's run answered
+ * or steered.
+ */
+import { afterEach, describe, expect, it } from "vitest";
+
+import { apiKeyScopeFrom } from "../../../auth/authenticated-scope";
+import { defineCollection, text } from "../../../config";
+import type { DataRuns } from "../../../domains/data/runs/data-runs";
+import { RUN_STARTER_NO_LONGER_STANDS } from "../../../domains/data/runs/run-as";
+import {
+  defineRunKind,
+  type RunAsCaller,
+} from "../../../domains/data/runs/run-kinds";
+import { JOBS_TABLE } from "../../../domains/jobs/jobs-table";
+import {
+  person,
+  role,
+} from "../../../domains/workflows/__tests__/helpers/step-harness";
+import { NextlyError } from "../../../errors/nextly-error";
+import type { ReadCaller } from "../../../services/dashboard/readable-resources";
+import { definePlugin, type PluginContext } from "../../plugin-context";
+import {
+  createTestNextly,
+  getConfiguredTestDialects,
+  type TestNextly,
+} from "../../test-nextly";
+
+let current: TestNextly | undefined;
+
+afterEach(async () => {
+  await current?.destroy();
+  current = undefined;
+});
+
+/** Each step a kind took: its run, and who it acted as. */
+interface Taken {
+  run: string;
+  as: RunAsCaller | undefined;
+}
+
+const HOUR_MS = 60 * 60 * 1000;
+
+/**
+ * The plugin under test, with four kinds, and another plugin with one. Each
+ * step of `test-runs.count` ends its pass (it puts the next one off until
+ * now), so one `driveNow` takes one step.
+ */
+function plugins(taken: Taken[]) {
+  const contexts: { own?: PluginContext; other?: PluginContext } = {};
+  const own = definePlugin({
+    name: "@test/runs",
+    version: "1.0.0",
+    nextly: ">=0.0.0",
+    contributes: {
+      runKinds: [
+        defineRunKind<{ total: number }, { i: number }>({
+          kind: "test-runs.count",
+          runAs: { permissions: ["read-posts"] },
+          start: async () => ({
+            position: { i: 0 },
+            stage: "counting",
+            counts: {},
+          }),
+          step: async context => {
+            taken.push({ run: context.runId, as: context.runAs });
+            const i = context.position.i + 1;
+            return {
+              position: { i },
+              stage: "counting",
+              counts: { items: { done: i, total: context.input.total } },
+              ...(i === context.input.total
+                ? { finished: { result: { counted: i } } }
+                : { retryAt: context.now }),
+            };
+          },
+        }),
+        defineRunKind<Record<string, never>, { i: number }>({
+          kind: "test-runs.pausing",
+          start: async () => ({
+            position: { i: 0 },
+            stage: "waiting",
+            counts: {},
+          }),
+          step: async context => {
+            taken.push({ run: context.runId, as: context.runAs });
+            const i = context.position.i + 1;
+            return i === 1
+              ? {
+                  position: { i },
+                  stage: "working",
+                  counts: {},
+                  pause: {
+                    reason: {
+                      code: "waiting_on_test",
+                      text: "Waiting for the test to let it go.",
+                    },
+                  },
+                }
+              : {
+                  position: { i },
+                  stage: "done",
+                  counts: {},
+                  finished: { result: { steps: i } },
+                };
+          },
+        }),
+        defineRunKind<Record<string, never>, { i: number }>({
+          kind: "test-runs.later",
+          start: async () => ({
+            position: { i: 0 },
+            stage: "waiting",
+            counts: {},
+          }),
+          step: async context => {
+            taken.push({ run: context.runId, as: context.runAs });
+            return {
+              position: { i: context.position.i + 1 },
+              stage: "waiting an hour",
+              counts: {},
+              retryAt: new Date(context.now.getTime() + HOUR_MS),
+            };
+          },
+        }),
+      ],
+    },
+    init(ctx) {
+      contexts.own = ctx;
+    },
+  });
+  const other = definePlugin({
+    name: "@test/other",
+    version: "1.0.0",
+    nextly: ">=0.0.0",
+    contributes: {
+      runKinds: [
+        defineRunKind({
+          kind: "test-other.sync",
+          start: async () => ({ position: {}, stage: "s", counts: {} }),
+          step: async () => ({
+            position: {},
+            stage: "s",
+            counts: {},
+            finished: { result: {} },
+          }),
+        }),
+      ],
+    },
+    init(ctx) {
+      contexts.other = ctx;
+    },
+  });
+  return { list: [own, other], contexts };
+}
+
+interface Direct {
+  users: {
+    create(a: {
+      email: string;
+      password: string;
+      data: Record<string, unknown>;
+    }): Promise<{ item: { id: string } }>;
+    update(a: { id: string; data: Record<string, unknown> }): Promise<unknown>;
+  };
+  roles: {
+    setPermissions(a: {
+      roleId: string;
+      permissionIds: string[];
+    }): Promise<unknown>;
+  };
+}
+
+/** A site with the plugins, the posts collection, and Ed, who may read posts. */
+async function install(dialect: string) {
+  const taken: Taken[] = [];
+  const { list, contexts } = plugins(taken);
+  current = await createTestNextly({
+    ...(dialect === "sqlite" ? {} : { dialect: dialect as never }),
+    collections: [
+      defineCollection({ slug: "posts", fields: [text({ name: "title" })] }),
+    ],
+    plugins: list,
+  });
+  const t = current;
+  const direct = t.nextly as unknown as Direct;
+  // The install's first account holds super-admin; Ed is another.
+  await direct.users.create({
+    email: "root@example.com",
+    password: "Str0ng-P@ssw0rd!",
+    data: { name: "Root", isActive: true },
+  });
+  await person(t, "ed", [["read", "posts"]]);
+  const { own, other } = contexts;
+  if (own === undefined || other === undefined) {
+    throw new Error("the plugins were not set up");
+  }
+  return {
+    t,
+    direct,
+    taken,
+    runs: own.services.runs,
+    otherRuns: other.services.runs,
+    record: t.getService("dataRuns") as unknown as DataRuns,
+  };
+}
+
+/** Ed as a route hands a session caller on. */
+const ED: ReadCaller = { user: { id: "ed" } };
+
+/** An API key Ed makes on his own role, and the caller a route hands on for it. */
+async function edsKey(t: TestNextly): Promise<{ id: string; as: ReadCaller }> {
+  const keys = t.getService("apiKeyService");
+  const roleId = await role(t, "ed-key-role", [["read", "posts"]]);
+  const made = await keys.createApiKey("ed", {
+    name: "ed's run key",
+    tokenType: "role-based",
+    roleId,
+    expiresIn: "30d",
+  });
+  const id = String(made.meta.id);
+  const standing = await keys.keyStandingById(id);
+  if (standing.verdict !== "active") throw new Error("the key does not stand");
+  return {
+    id,
+    as: {
+      user: { id: "ed" },
+      authenticatedScope: apiKeyScopeFrom({
+        grants: standing.grants,
+        roles: standing.roles,
+        apiKeyId: id,
+      }),
+    },
+  };
+}
+
+async function codeOf(work: Promise<unknown>): Promise<unknown> {
+  const error = await work.then(
+    () => undefined,
+    (e: unknown) => e
+  );
+  return NextlyError.is(error) ? error.code : error;
+}
+
+describe.each(getConfiguredTestDialects())(
+  "a plugin's own run kinds (%s)",
+  dialect => {
+    describe("a kind that runs as its starter", () => {
+      it("runs each step as the person who started it, and stops before the next step once they are deactivated", async () => {
+        const site = await install(dialect);
+        const run = await site.runs.start({
+          kind: "test-runs.count",
+          input: { total: 5 },
+          as: ED,
+        });
+        expect(await site.runs.driveNow(run.id)).toEqual({ ran: true });
+        expect(site.taken).toHaveLength(1);
+        expect(site.taken[0]?.as?.user.id).toBe("ed");
+        expect(site.taken[0]?.as?.authenticatedScope).toBeUndefined();
+
+        await site.direct.users.update({
+          id: "ed",
+          data: { isActive: false },
+        });
+        expect(await site.runs.driveNow(run.id)).toEqual({ ran: true });
+
+        // No work for the step after: it failed before it began.
+        expect(site.taken).toHaveLength(1);
+        const after = await site.runs.get(run.id);
+        expect(after).toMatchObject({ state: "failed", position: { i: 1 } });
+        expect(after?.error?.startsWith(RUN_STARTER_NO_LONGER_STANDS)).toBe(
+          true
+        );
+      });
+
+      it("runs each step on the API key it was started on, and stops before the next step once the key is revoked", async () => {
+        const site = await install(dialect);
+        const key = await edsKey(site.t);
+        const run = await site.runs.start({
+          kind: "test-runs.count",
+          input: { total: 5 },
+          as: key.as,
+        });
+        // The run keeps the key's id for itself; the plugin sees its own input.
+        expect(run.input).toEqual({ total: 5 });
+        expect(await site.runs.driveNow(run.id)).toEqual({ ran: true });
+        expect(site.taken).toHaveLength(1);
+        const first = site.taken[0]?.as;
+        expect(first?.apiKeyId).toBe(key.id);
+        expect(first?.authenticatedScope?.permissions).toContain("read-posts");
+
+        await site.t.getService("apiKeyService").revokeApiKey(key.id, "ed");
+        expect(await site.runs.driveNow(run.id)).toEqual({ ran: true });
+
+        expect(site.taken).toHaveLength(1);
+        const after = await site.runs.get(run.id);
+        expect(after?.state).toBe("failed");
+        expect(after?.error?.startsWith(RUN_STARTER_NO_LONGER_STANDS)).toBe(
+          true
+        );
+      });
+
+      it("stops before the next step once the permission the kind needs is taken away", async () => {
+        const site = await install(dialect);
+        const run = await site.runs.start({
+          kind: "test-runs.count",
+          input: { total: 5 },
+          as: ED,
+        });
+        expect(await site.runs.driveNow(run.id)).toEqual({ ran: true });
+        expect(site.taken).toHaveLength(1);
+
+        // Ed's own role, made by the harness, loses its one permission.
+        const roles = await site.t.nextly.roles.find({ limit: 100 });
+        const eds = (roles.items as Array<{ id: string; slug: string }>).find(
+          each => each.slug === "holds-ed"
+        );
+        if (eds === undefined) throw new Error("no role for Ed");
+        await site.direct.roles.setPermissions({
+          roleId: eds.id,
+          permissionIds: [],
+        });
+        expect(await site.runs.driveNow(run.id)).toEqual({ ran: true });
+
+        expect(site.taken).toHaveLength(1);
+        const after = await site.runs.get(run.id);
+        expect(after?.state).toBe("failed");
+        expect(after?.error?.startsWith(RUN_STARTER_NO_LONGER_STANDS)).toBe(
+          true
+        );
+      });
+
+      it("goes on to the end while the starter stands (control)", async () => {
+        const site = await install(dialect);
+        const run = await site.runs.start({
+          kind: "test-runs.count",
+          input: { total: 3 },
+          as: ED,
+        });
+        for (let pass = 0; pass < 3; pass += 1) {
+          expect(await site.runs.driveNow(run.id)).toEqual({ ran: true });
+        }
+        expect(site.taken).toHaveLength(3);
+        expect(await site.runs.get(run.id)).toMatchObject({
+          state: "done",
+          result: { counted: 3 },
+        });
+      });
+
+      it("is not started without a starter, nor by one who lacks what it needs, and records nothing then", async () => {
+        const site = await install(dialect);
+        expect(
+          await codeOf(
+            site.runs.start({ kind: "test-runs.count", input: { total: 1 } })
+          )
+        ).toBe("INVALID_INPUT");
+        await person(site.t, "carol", []);
+        expect(
+          await codeOf(
+            site.runs.start({
+              kind: "test-runs.count",
+              input: { total: 1 },
+              as: { user: { id: "carol" } },
+            })
+          )
+        ).toBe("FORBIDDEN");
+        expect(await site.runs.list()).toEqual([]);
+      });
+    });
+
+    describe("a step that pauses or puts off its run", () => {
+      it("pauses the run with its reason, moves it by no pass, and goes on once resumed", async () => {
+        const site = await install(dialect);
+        const run = await site.runs.start({
+          kind: "test-runs.pausing",
+          input: {},
+        });
+        expect(await site.runs.driveNow(run.id)).toEqual({ ran: true });
+        expect(await site.runs.get(run.id)).toMatchObject({
+          state: "paused",
+          stage: "waiting_on_test: Waiting for the test to let it go.",
+          position: { i: 1 },
+        });
+        expect(await site.runs.driveNow(run.id)).toEqual({ ran: false });
+        expect(site.taken).toHaveLength(1);
+
+        expect((await site.runs.resume(run.id)).state).toBe("queued");
+        expect(await site.runs.driveNow(run.id)).toEqual({ ran: true });
+        expect(await site.runs.get(run.id)).toMatchObject({
+          state: "done",
+          result: { steps: 2 },
+        });
+        expect(site.taken).toHaveLength(2);
+      });
+
+      it("leaves no pass due until the time a step put it off to, its runner not taken for stopped, and stops it at once on a cancel", async () => {
+        const site = await install(dialect);
+        const run = await site.runs.start({
+          kind: "test-runs.later",
+          input: {},
+        });
+        expect(await site.runs.driveNow(run.id)).toEqual({ ran: true });
+        expect(site.taken).toHaveLength(1);
+
+        const waiting = await site.record.get(run.id);
+        expect(waiting).toMatchObject({
+          state: "running",
+          runnerStopped: false,
+          cancelsAtOnce: true,
+        });
+        // Its next pass is queued for an hour from now.
+        const [pass] = await site.t.adapter.select<{ runAt: Date | string }>(
+          JOBS_TABLE,
+          {
+            where: {
+              and: [{ column: "id", op: "=", value: waiting?.runnerId ?? "" }],
+            },
+          }
+        );
+        expect(new Date(pass?.runAt ?? 0).getTime()).toBeGreaterThan(
+          Date.now() + HOUR_MS - 5 * 60_000
+        );
+        // Not run early.
+        expect(await site.runs.driveNow(run.id)).toEqual({ ran: false });
+        expect(site.taken).toHaveLength(1);
+
+        expect((await site.runs.cancel(run.id)).state).toBe("cancelled");
+      });
+    });
+
+    describe("whose runs a plugin sees", () => {
+      it("reads another plugin's run and core's as not there, and steers neither", async () => {
+        const site = await install(dialect);
+        const theirs = await site.otherRuns.start({
+          kind: "test-other.sync",
+          input: {},
+        });
+        const cores = await site.record.start({
+          kind: "approvals.run",
+          input: { requestId: "r1" },
+          waitForApproval: true,
+        });
+        const mine = await site.runs.start({
+          kind: "test-runs.pausing",
+          input: {},
+        });
+
+        for (const id of [theirs.id, cores.id]) {
+          expect(await site.runs.get(id)).toBeNull();
+          expect(await codeOf(site.runs.cancel(id))).toBe("NOT_FOUND");
+          expect(await codeOf(site.runs.resume(id))).toBe("NOT_FOUND");
+          expect(await codeOf(site.runs.driveNow(id))).toBe("NOT_FOUND");
+        }
+        expect((await site.runs.list()).map(run => run.id)).toEqual([mine.id]);
+        expect(
+          await codeOf(site.runs.start({ kind: "test-other.sync", input: {} }))
+        ).toBe("FORBIDDEN");
+        // Untouched by any of it.
+        expect(
+          (await site.record.get(theirs.id))?.cancelRequestedAt
+        ).toBeNull();
+        expect((await site.record.get(cores.id))?.state).toBe(
+          "waiting_for_approval"
+        );
+        // And the other plugin sees its own.
+        expect((await site.otherRuns.get(theirs.id))?.id).toBe(theirs.id);
+      });
+    });
+  }
+);

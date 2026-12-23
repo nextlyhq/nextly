@@ -1,0 +1,203 @@
+/**
+ * `ctx.services.runs`'s ownership rule, over a fake record: a plugin starts,
+ * reads and steers runs of its own kinds, and runs of anyone else's read as
+ * not there.
+ *
+ * What separates a correct service from a plausible broken one: a run of
+ * another plugin's or core's kind answered, steered, or driven (or refused
+ * as forbidden, which tells the plugin it exists); a check made after the
+ * steer rather than before it; and a pass driven for longer than the jobs
+ * route's own budget.
+ */
+import { describe, expect, it, vi } from "vitest";
+
+import type { DataRunView } from "../../../domains/data/runs/data-runs";
+import {
+  defineRunKind,
+  RunKindRegistry,
+} from "../../../domains/data/runs/run-kinds";
+import { NextlyError } from "../../../errors/nextly-error";
+import {
+  PLUGIN_RUN_DRIVE_NOW_MAX_MS,
+  pluginRunsService,
+  type PluginRunsHost,
+} from "../plugin-runs";
+
+/** The installation's kinds: one of each plugin's, and one of core's. */
+function kinds(): RunKindRegistry {
+  const registry = new RunKindRegistry();
+  const kind = (name: string) =>
+    defineRunKind({
+      kind: name,
+      start: async () => ({ position: {}, stage: "s", counts: {} }),
+      step: async () => ({ position: {}, stage: "s", counts: {} }),
+    });
+  registry.register(kind("approvals.run"));
+  registry.register(kind("acme-billing.export"), { plugin: "@acme/billing" });
+  registry.register(kind("acme-other.sync"), { plugin: "@acme/other" });
+  return registry;
+}
+
+function view(id: string, kind: string, extra: Partial<DataRunView> = {}) {
+  return {
+    id,
+    kind,
+    state: "running",
+    stage: "working",
+    counts: null,
+    position: null,
+    input: { items: 2 },
+    step: 1,
+    planDigest: null,
+    startedBy: "u1",
+    onBehalfOf: null,
+    siteRole: null,
+    backupId: null,
+    runsIn: "jobs",
+    runnerId: "job-7",
+    heldUntil: null,
+    cancelRequestedAt: null,
+    error: null,
+    result: null,
+    queuedAt: new Date(0),
+    startedAt: null,
+    endedAt: null,
+    updatedAt: new Date(0),
+    noRunner: null,
+    runnerStopped: false,
+    cancelsAtOnce: true,
+    ...extra,
+  } satisfies DataRunView;
+}
+
+const RUNS: Record<string, DataRunView> = {
+  mine: view("mine", "acme-billing.export"),
+  theirs: view("theirs", "acme-other.sync"),
+  core: view("core", "approvals.run"),
+};
+
+function host() {
+  const record = {
+    start: vi.fn(async (request: { kind: string }) =>
+      view("new", request.kind)
+    ),
+    get: vi.fn(async (id: string) => RUNS[id] ?? null),
+    list: vi.fn(async (_: { kinds?: readonly string[] }) => [RUNS.mine]),
+    cancel: vi.fn(async (id: string) => RUNS[id]),
+    resume: vi.fn(async (id: string) => RUNS[id]),
+    kindOf: vi.fn(async (id: string) => RUNS[id]?.kind ?? null),
+  };
+  const runPass = vi.fn(async () => ({ claimed: 1 }));
+  const registry = kinds();
+  const h: PluginRunsHost = {
+    record: () => record,
+    kinds: () => registry,
+    runPass,
+  };
+  return { host: h, record, runPass };
+}
+
+const codeOf = async (work: Promise<unknown>) => {
+  const error = await work.then(
+    () => undefined,
+    (e: unknown) => e
+  );
+  return NextlyError.is(error) ? error.code : error;
+};
+
+describe("a plugin's own runs", () => {
+  it("reads its own run, and reads another plugin's or core's as not there", async () => {
+    const { host: h } = host();
+    const runs = pluginRunsService("@acme/billing", h);
+    expect((await runs.get("mine"))?.id).toBe("mine");
+    expect(await runs.get("theirs")).toBeNull();
+    expect(await runs.get("core")).toBeNull();
+    expect(await runs.get("missing")).toBeNull();
+  });
+
+  it("steers and drives only its own runs, refusing another's as not found before touching it", async () => {
+    const { host: h, record, runPass } = host();
+    const runs = pluginRunsService("@acme/billing", h);
+    for (const id of ["theirs", "core", "missing"]) {
+      expect(await codeOf(runs.cancel(id)), id).toBe("NOT_FOUND");
+      expect(await codeOf(runs.resume(id)), id).toBe("NOT_FOUND");
+      expect(await codeOf(runs.driveNow(id)), id).toBe("NOT_FOUND");
+    }
+    expect(record.cancel).not.toHaveBeenCalled();
+    expect(record.resume).not.toHaveBeenCalled();
+    expect(runPass).not.toHaveBeenCalled();
+
+    // The control: its own run is steered and driven.
+    expect((await runs.cancel("mine")).id).toBe("mine");
+    expect((await runs.resume("mine")).id).toBe("mine");
+    expect(await runs.driveNow("mine")).toEqual({ ran: true });
+    expect(record.cancel).toHaveBeenCalledWith("mine");
+    expect(runPass).toHaveBeenCalledWith("job-7", PLUGIN_RUN_DRIVE_NOW_MAX_MS);
+  });
+
+  it("starts only its own kinds, refusing another's as forbidden before recording anything", async () => {
+    const { host: h, record } = host();
+    const runs = pluginRunsService("@acme/billing", h);
+    for (const kind of [
+      "acme-other.sync",
+      "approvals.run",
+      "acme-billing.nope",
+    ]) {
+      expect(await codeOf(runs.start({ kind, input: {} })), kind).toBe(
+        "FORBIDDEN"
+      );
+    }
+    expect(record.start).not.toHaveBeenCalled();
+    const started = await runs.start({
+      kind: "acme-billing.export",
+      input: { items: 1 },
+    });
+    expect(started.kind).toBe("acme-billing.export");
+    expect(record.start).toHaveBeenCalledWith({
+      kind: "acme-billing.export",
+      input: { items: 1 },
+      runsIn: "jobs",
+    });
+  });
+
+  it("lists only its own kinds, and nothing for another's kind asked by name", async () => {
+    const { host: h, record } = host();
+    const runs = pluginRunsService("@acme/billing", h);
+    await runs.list();
+    expect(record.list).toHaveBeenLastCalledWith({
+      limit: 20,
+      kinds: ["acme-billing.export"],
+    });
+    await runs.list({ kind: "acme-other.sync", limit: 500 });
+    expect(record.list).toHaveBeenLastCalledWith({ limit: 100, kinds: [] });
+  });
+
+  it("drives a pass for at most the jobs route's budget, and none for a run with no pass due", async () => {
+    const { host: h, runPass } = host();
+    const runs = pluginRunsService("@acme/billing", h);
+    await runs.driveNow("mine", { maxDurationMs: 120_000 });
+    expect(runPass).toHaveBeenLastCalledWith("job-7", 20_000);
+    await expect(
+      runs.driveNow("mine", { maxDurationMs: Number.NaN })
+    ).rejects.toThrow(/maxDurationMs/);
+
+    RUNS.paused = view("paused", "acme-billing.export", {
+      state: "paused",
+      runnerId: null,
+    });
+    runPass.mockClear();
+    expect(await runs.driveNow("paused")).toEqual({ ran: false });
+    expect(runPass).not.toHaveBeenCalled();
+    delete RUNS.paused;
+  });
+
+  it("gives the run without what core keeps on its input", async () => {
+    RUNS.keyed = view("keyed", "acme-billing.export", {
+      input: { items: 2, "nextly:runAs": { keyId: "key-1" } },
+    });
+    const { host: h } = host();
+    const runs = pluginRunsService("@acme/billing", h);
+    expect((await runs.get("keyed"))?.input).toEqual({ items: 2 });
+    delete RUNS.keyed;
+  });
+});

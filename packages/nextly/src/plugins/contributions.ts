@@ -13,6 +13,7 @@ import type { JsonValue as JobJsonValue } from "../direct-api/types/jobs";
 import type { GeneratedTypes } from "../direct-api/types/shared";
 import type { PluginAuditFilterDeclaration } from "../domains/audit/plugin-audit-filters";
 import type { PluginAuditKindDeclaration } from "../domains/audit/plugin-audit-kinds";
+import type { AnyRunKind } from "../domains/data/runs/run-kinds";
 import type { RegisteredEmailProvider } from "../domains/email/provider-definition";
 import type { EmailSampleRecords } from "../domains/email/sample-records";
 import type { WrittenDocument } from "../domains/email/written/document";
@@ -1106,6 +1107,20 @@ export interface PluginContributions<W extends AnyWidget = AnyWidget> {
    * so — the enqueue succeeds and every drain defers the row forever.
    */
   jobs?: AnyJobDefinition[];
+  /**
+   * @experimental Kinds of long-running work this plugin declares, each a
+   * `defineRunKind(...)` result: work done in bounded steps on the site's
+   * jobs runner, which keeps its place between passes, can pause or put off
+   * its next pass, can run every step as the person who started it, and can
+   * narrow who may steer it. Started and steered through
+   * `ctx.services.runs`, which sees only this plugin's own kinds.
+   *
+   * Each kind's name begins with the plugin's slug and a dot
+   * (`acme-billing.export` for `@acme/billing`), as its events' names do.
+   * A start that meets a kind outside that namespace, or one whose name is
+   * taken, by core or another plugin, refuses to boot, naming the plugin.
+   */
+  runKinds?: AnyRunKind[];
   /**
    * @experimental AI tasks this plugin declares, each a `defineAITask(...)`
    * result. Known by the plugin's name and the task's, so two plugins may
